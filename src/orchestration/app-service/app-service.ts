@@ -5,6 +5,7 @@ import type { ModuleProjection } from "./projections/module-projection.js"
 import type { RuntimeConfigProjection } from "./projections/runtime-config-projection.js"
 import type { ProviderModelPreferenceService } from "./auth/models/provider-model-preference-service.js"
 import { readAppVersion } from "../../infra/update/distribution/app-version.js"
+import { projectShellFor } from "../../infra/substrate/person-shell.js"
 import { runningDisplayBuildId } from "../../infra/update/distribution/running-build.js"
 import { isUnreadChatsMutation } from "../../protocol/session/unread-protocol-types.js"
 import type { MutationResult, FrontendMutation, FrontendEvent, RuntimeClient, RuntimeQuery, RuntimeQueryOptions, RuntimeQueryResult, SessionCatalogRow, Unsubscribe } from "../../protocol/runtime/app-service-types.js"
@@ -230,7 +231,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
       case "snapshot": {
         const snapshotPosition = bus.snapshotPosition(runtimeReadAnchor(request.type))
         const local = await deps.projection.snapshot()
-        return { ...local, rows: local.rows.map((row) => mergeCatalogRow(catalogRows.get(row.id), row)), snapshotPosition, projectRoot: deps.projectRoot, runtimeVersion: await runtimeVersion, runtimeBuildId: runningDisplayBuildId(), chatDefault: deps.chatDefault(),
+        return { ...local, rows: local.rows.map((row) => mergeCatalogRow(catalogRows.get(row.id), row)), snapshotPosition, projectRoot: deps.projectRoot, projectShell: projectShellFor(process.platform), runtimeVersion: await runtimeVersion, runtimeBuildId: runningDisplayBuildId(), chatDefault: deps.chatDefault(),
           // A runtime that answers this read is the process serving the
           // sessions; only the account that owns its generations, and serves
           // this process, states more.

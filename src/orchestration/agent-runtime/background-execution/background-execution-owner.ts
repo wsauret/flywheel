@@ -186,8 +186,9 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     },
     async release(processId) {
       await adoption;
-      if (closing || tasks.processRecord(processId)?.status !== "running") return undefined;
-      return tasks.processCommand(processId)?.release();
+      const command = tasks.liveCommands().get(processId);
+      if (closing || !command || command.stoppedBy() !== undefined) return undefined;
+      return command.release();
     },
     close() {
       closing ??= drain();

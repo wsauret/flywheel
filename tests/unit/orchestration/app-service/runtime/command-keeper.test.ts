@@ -6,6 +6,8 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, CorruptEventRowError, type
 import { readOutcomeRecord, writeOutcomeRecord } from "../../../../../src/infra/supervision/launch/command-handover.js"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { newPersonShellId } from "../../../../../src/infra/substrate/person-shell.js"
+import type { BackgroundCommandRecord } from "../../../../../src/infra/substrate/runtime-facts/runtime-fact-types.js"
 import { createBackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
 import { createCommandKeeper, type CommandKeeper, type KeptOutputChange } from "../../../../../src/orchestration/app-service/runtime/command-keeper.js"
@@ -62,7 +64,10 @@ describe("the executor's keeper of handed-over commands", () => {
       takeKept: (stored, receiveOutput) => keeper.take(stored, receiveOutput),
     })
     const row: CommandHandoverRow = handedOverRow(dir, STEP, options.row)
+    // The script beside the log, as a launch leaves it.
+    const scriptPath = row.logPath.replace(/\.log$/, process.platform === "win32" ? ".ps1" : ".sh")
     await Bun.write(row.logPath, "server ready\n")
+    await Bun.write(scriptPath, "printf 'server ready'\n")
     await Bun.write(row.recordPath, JSON.stringify({ version: 1, handedOverAtMs: 1 }))
     await writer.putInFlight(row.sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, row)
     closing.push(async () => {
@@ -72,6 +77,7 @@ describe("the executor's keeper of handed-over commands", () => {
     })
     return {
       keeper, authority, row, events, container,
+      rawFiles: () => [row.logPath, scriptPath].filter((file) => existsSync(file)).length,
       rows: async () => (await commandHandoversOfAsync(reader, STEP.sessionId, STEP.conversationId)).map((stored) => stored.row),
       shown: () => keptCommandsOf(reader, STEP.sessionId),
       held: () => store.readInFlight(STEP.sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map((stored) => ({ key: stored.key, conversationId: stored.payload.conversationId })),
@@ -96,11 +102,104 @@ describe("the executor's keeper of handed-over commands", () => {
     expect(fixture.held()).toEqual([{ key: `command:${fixture.row.processId}`, conversationId: STEP.conversationId }])
   })
 
+  test("keeps a person's command alive with bounded redacted output and retires it on Stop without holding a notification", async () => {
+    const toolUseId = newPersonShellId()
+    const fixture = await kept({ row: { toolUseId, description: "inspect" } })
+    const finals: string[] = []
+    fixture.keeper.onLiveOutput((_sessionId, change) => {
+      if (change.kind === "settled") finals.push(change.event.output)
+    })
+    const lines = "old\n".repeat(100_000)
+    await Bun.write(fixture.row.logPath, `${lines}Bearer ${"a".repeat(30)}\nready\n`)
+    await fixture.keep()
+    expect(fixture.keeper.sessions()).toEqual([STEP.sessionId])
+    expect(fixture.keeper.agentSessions()).toEqual([])
+    expect(await fixture.shown()).toMatchObject([{ toolUseId }])
+    expect(fixture.keeper.liveCommands(STEP.sessionId, STEP.conversationId)).toMatchObject([{ toolUseId }])
+    expect(fixture.keeper.liveCommands(STEP.sessionId, "other")).toBeUndefined()
+    await until(() => fixture.keeper.liveOutput(STEP.sessionId)[toolUseId]?.content?.endsWith("ready\n") === true)
+    const live = fixture.keeper.liveOutput(STEP.sessionId)[toolUseId]?.content
+    expect(live).toEndWith("[redacted secret]\nready\n")
+    expect(live?.length).toBeLessThan(lines.length)
+
+    expect(fixture.keeper.terminate(STEP.sessionId, toolUseId)).toBe(true)
+    await fixture.keeper.close()
+
+    expect(fixture.events).toEqual(["terminate"])
+    expect(fixture.commandRecords()).toMatchObject([
+      { toolUseId, description: "inspect", state: "running" },
+      { toolUseId, description: "inspect", state: "settled", status: "stopped" },
+    ])
+    expect(fixture.recordedOutputs()).toEqual([toolUseId])
+    expect(finals).toEqual([expect.stringContaining("[redacted secret]\nready\n")])
+    expect(finals[0]?.length).toBeLessThan(lines.length)
+    expect(await fixture.rows()).toEqual([])
+    expect(fixture.held()).toEqual([])
+    // The redacted tail is durable, so the raw command and output go.
+    expect(fixture.rawFiles()).toBe(0)
+  })
+
+  test("refreshes the final row when a person's command exits in the keeper without output", async () => {
+    const toolUseId = newPersonShellId()
+    const fixture = await kept({ row: { toolUseId } })
+    const finals: string[] = []
+    fixture.keeper.onLiveOutput((_sessionId, change) => {
+      if (change.kind === "settled") finals.push(change.toolUseId)
+    })
+    await Bun.write(fixture.row.logPath, "")
+    await fixture.keep()
+    fixture.container.end(0)
+    await fixture.keeper.close()
+    expect(fixture.commandRecords().at(-1)).toMatchObject({ toolUseId, state: "settled", status: "completed", exitCode: 0 })
+    expect(finals).toEqual([toolUseId])
+    expect(await fixture.rows()).toEqual([])
+    expect(fixture.held()).toEqual([])
+  })
+
+  test.each(["running", "ended"] as const)("the chat adopts a person's %s command after replacement without an agent process or completion", async (state) => {
+    const toolUseId = newPersonShellId()
+    const fixture = await kept({
+      row: { toolUseId },
+      ...(state === "ended" ? { adopt: (): AdoptionAnswer => ({ kind: "ended", record: readOutcomeRecord(fixture.row.recordPath) }) } : {}),
+    })
+    if (state === "running") await fixture.keep()
+    else writeOutcomeRecord(fixture.row.recordPath, {
+      version: 1, handedOverAtMs: 1,
+      outcome: { code: 0, signal: null, deadlineExpired: false, endedAtMs: Date.now() },
+    })
+    const notifications: string[] = []
+    const records: BackgroundCommandRecord[] = []
+    const outputs: Array<[string, string]> = []
+    const host = createBackgroundExecutionOwner(createBackgroundWorkRegistry({
+      kind: "chat",
+      enqueueNotification: (text) => { notifications.push(text) },
+      onCommandRecorded: (record) => { records.push(record) },
+      onExecutionOutputRecorded: (id, text) => { outputs.push([id, text]) },
+    }), { authority: fixture.authority, ...STEP, holder: "conversation", deliver: async ({ text }) => { notifications.push(text) } })
+    closing.push(() => host.close())
+    await host.adoptHandedOver()
+    expect(host.tasks.processRecords()).toEqual([])
+    expect(host.tasks.awaitedTaskCount()).toBe(0)
+    expect(await fixture.rows()).toEqual([])
+    expect(fixture.keeper.sessions()).toEqual([])
+    if (state === "running") {
+      expect(host.tasks.activeBackgroundCommands()).toMatchObject([{ toolUseId }])
+      fixture.container.end(0)
+      await until(() => !host.shell.hasActiveCommands())
+    }
+    expect(records.at(-1)).toMatchObject({ state: "settled", toolUseId, status: "completed", exitCode: 0 })
+    expect(outputs).toEqual([[toolUseId, "server ready\n"]])
+    expect(notifications).toEqual([])
+    expect(fixture.held()).toEqual([])
+    await until(() => fixture.rawFiles() === 0)
+  })
+
   test("Stop ends a kept command, whose end records its settled tail and retires its row with the one completion, and the status it reports then shows it no more", async () => {
     const outputWrite = Promise.withResolvers<void>()
     const fixture = await kept({ writeOutput: (event) => outputWrite.promise.then(() => fixture.authority.writer.append(event)) })
     await fixture.keep()
     const shownAtChange: number[] = []
+    expect(fixture.keeper.agentSessions()).toEqual([STEP.sessionId])
     fixture.keeper.onChange(() => { void fixture.shown().then((shown) => { shownAtChange.push(shown.length) }) })
 
     expect(fixture.keeper.terminate(STEP.sessionId, "toolu_previous")).toBe(true)
@@ -121,6 +220,8 @@ describe("the executor's keeper of handed-over commands", () => {
     expect(fixture.commandRecords().at(-1)).toMatchObject({ toolUseId: "toolu_previous", processId: fixture.row.processId, state: "settled", status: "stopped" })
     // The completion carries what the record held, so the record goes.
     expect(existsSync(fixture.row.recordPath)).toBe(false)
+    // The agent reads its command's log after the end.
+    expect(fixture.rawFiles()).toBe(2)
     expect(fixture.keeper.sessions()).toEqual([])
   })
 

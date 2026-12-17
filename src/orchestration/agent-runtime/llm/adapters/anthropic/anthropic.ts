@@ -29,6 +29,7 @@ import { anthropicThinkingMode } from "../../../../../infra/providers/llm/models
 import { throwIfLivenessFailure, withStreamAttempt, type StreamAttempt } from "../../stream/stream-attempt.js";
 import { invokeProviderAttempt } from "../../stream/provider-attempt-boundary.js";
 import { normalizeProviderAttemptFailure } from "../../stream/provider-failure.js";
+import { canonicalToolCallId } from "../../conversions/provider-id.js";
 import { ANTHROPIC_CACHE_RATES } from "../../provider-description.js";
 import {
   ANTHROPIC_STALL_THRESHOLDS,
@@ -468,8 +469,9 @@ export async function createAnthropicAdapter(
                 const block = event.content_block;
                 if (block.type === "tool_use") {
                   const name = canonicalNames.get(block.name) ?? overrides?.toolPresentation?.canonicalName?.(block.name) ?? block.name;
-                  toolInputBuffers.set(event.index, { id: block.id, name, json: "", schema: inputSchemas.get(name) });
-                  yield { kind: "tool_input_start", toolUseId: block.id, name } as const;
+                  const toolUseId = canonicalToolCallId(block.id);
+                  toolInputBuffers.set(event.index, { id: toolUseId, name, json: "", schema: inputSchemas.get(name) });
+                  yield { kind: "tool_input_start", toolUseId, name } as const;
                 } else if (block.type === "thinking") {
                   streamLiveness.begin(`${runId}:${event.index}`);
                   thinkingBuffers.set(event.index, { thinking: "", signature: "" });

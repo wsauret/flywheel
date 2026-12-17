@@ -41,7 +41,7 @@ A chat or subagent records its canonical execution directory in its own session 
 
 ## ARCH-DIRECTORIES-007: One use-time resolution gives paths their meaning
 
-At each path-sensitive use, one resolver selects the owner's execution directory in effect at that point, else the project root. Live work uses the current directory. History, such as tool rendering and projections of the project store, uses the directory in effect when each entry ran, whether or not it still exists. Live execution, resume, workers, and children that would start in a missing directory are refused with a message that names it, and the work never moves to another directory. Resolution never reads the current process directory, writes fallback metadata or a fact, or changes project identity.
+At each use, one resolver selects the owner's execution directory, else the project root. An agent uses its current directory. The runtime starts a person's shell command in the selected project root, without a client directory override. History uses the directory in effect when each entry ran, whether or not it still exists. Live execution, resume, workers, and children that would start in a missing directory are refused with a message that names it. Resolution never reads the process directory, writes fallback metadata or a fact, or changes project identity.
 Because: Where state is stored does not decide what a path means, and a fallback to the process directory would change what recorded relative paths mean after a restart.
 Not: Letting resume adopt the current process directory.
 
@@ -62,7 +62,7 @@ Because: The project's store, sessions, and tools stay on the machine that serve
 
 ## ARCH-DIRECTORIES-011: Project identity is not execution containment
 
-Selecting a project root controls only Flywheel-owned durable state and project context. It never limits the operating-system capabilities of tools in the execution directory, and no document or interface describes project-state isolation as process containment. Restricting process capabilities needs an external containment boundary.
+Selecting a project root controls Flywheel-owned durable state, project context and the starting directory of a person's shell commands. It never limits the operating-system capabilities of processes, and no document or interface describes project-state isolation as process containment. Restricting process capabilities needs an external containment boundary.
 
 Not: Treating the project root as a security sandbox.
 

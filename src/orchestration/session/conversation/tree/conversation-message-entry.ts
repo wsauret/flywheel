@@ -1,5 +1,31 @@
+import { Schema } from "effect"
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
-import type { MessageEntry } from "../conversation-entry-types.js"
+import { isPersonShellId, ProjectShellSchema } from "../../../../infra/substrate/person-shell.js"
+import type { ConversationEntry, MessageEntry } from "../conversation-entry-types.js"
+import type { StoredConversationEntry } from "../conversation-entry-schemas.js"
+
+// The old reader rejects extra fields on the message and presents rejected
+// bytes to the model. Keep the launch details inside the existing display-only
+// content, including the original directory even if the project later moves.
+const PersonShellContent = Schema.fromJsonString(Schema.Struct({
+  shell: ProjectShellSchema, projectRoot: Schema.NonEmptyString, command: Schema.String,
+}))
+
+/** Encode a redacted command with the shell and directory selected at launch. */
+export const encodePersonShellContent = Schema.encodeSync(PersonShellContent)
+
+/** Read the launch evidence without invalidating an otherwise readable chat. */
+export const decodePersonShellContent = Schema.decodeUnknownOption(PersonShellContent)
+
+/** Whether an entry is a display-only command under the runtime's reserved id. */
+export function isPersonShellEntry(entry: ConversationEntry | StoredConversationEntry): boolean {
+  return entry.kind === "message" && entry.message.kind === "system" && entry.displayOnly === true && isPersonShellId(entry.id)
+}
+
+/** Input that keeps a chat available, whether or not it started an agent turn. */
+export function isChatInputEntry(entry: ConversationEntry | StoredConversationEntry): boolean {
+  return entry.kind === "message" && (entry.message.kind === "user" || isPersonShellEntry(entry))
+}
 
 // A canonical message becomes a conversation entry here, the one place that
 // decides its persisted shape.

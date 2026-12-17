@@ -1,4 +1,10 @@
-import type { GuardedEventStoreAppend } from "../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, GuardedEventStoreAppend } from "../../../infra/substrate/store/event-store-types.js"
+import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
+import { hydrateToolContentFact } from "../../../infra/substrate/store/tool-content-hydration.js"
+import { extractToolContentFact } from "../../../infra/substrate/runtime-facts/tool-content-extraction.js"
+import { parseSessionRuntimeFact } from "../runtime-facts/session-runtime-event-types.js"
+import { isPersonShellEntry } from "../conversation/tree/conversation-message-entry.js"
+import type { ConversationEntry } from "../conversation/conversation-entry-types.js"
 import {
   buildSessionAuthProfileSelectedFact,
   buildSessionChildLinkedFact,
@@ -10,6 +16,31 @@ import type { ReplayedSession, Session } from "../metadata/schemas.js"
 import { forkSessionTitles } from "../metadata/session-title.js"
 import { parseConversationCheckpointFact, type ConversationCheckpoint } from "../persistence/conversation-checkpoint-facts.js"
 import { conversationPromptFixedFact, type ConversationPromptBaseline } from "../conversation-records/conversation-prompt-baseline.js"
+
+/** Publish only settled commands on the copied branch. A running process belongs
+ *  to its original session. Referenced output must resolve in the fork's own
+ *  content store, even if the source session is later deleted. */
+export async function forkCommandResults(
+  reader: AsyncEventStateReadSurface, sourceSessionId: string, sessionId: string, entries: readonly ConversationEntry[],
+): Promise<GuardedEventStoreAppend[]> {
+  const toolUseIds = entries.filter(isPersonShellEntry).map(entry => entry.id)
+  if (!toolUseIds.length) return []
+  const { facts, toolContent } = await reader.readSlice({
+    aggregateId: `session:${sourceSessionId}`, toolUseIds, types: ["tool.background_command.recorded", "tool.execution_output.recorded"],
+  })
+  const results: GuardedEventStoreAppend[] = []
+  const settled = new Set<string>()
+  for (const event of facts) {
+    if (event instanceof Error) throw event
+    const fact = parseProjectionFact(hydrateToolContentFact(event, toolContent), parseSessionRuntimeFact)
+    if (fact.type === "tool.background_command.recorded" && fact.payload.state === "settled") {
+      settled.add(fact.payload.toolUseId)
+    } else if (fact.type !== "tool.execution_output.recorded" || !settled.has(fact.payload.toolUseId)) continue
+    const { fact: stored, contentRows } = extractToolContentFact(fact)
+    results.push({ aggregateId: `session:${sessionId}`, sessionId, timestamp: event.timestamp, ...stored, ...(contentRows ? { contentRows } : {}) })
+  }
+  return results
+}
 
 /** Prepares an inactive independent chat and its ancestry links. The caller
  * validates the destination conversation before atomically publishing these

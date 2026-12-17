@@ -12,7 +12,9 @@ export interface KeptOutputProjectionDeps {
   readonly keeper: Pick<CommandKeeper, "onLiveOutput" | "drainLiveOutput" | "liveOutput">
   /** Includes the durable final block for every settlement notified before this read. */
   readonly readSequence: (sessionId: string) => Promise<OutputSequence | null>
-  readonly projectSettled: (sessionId: string, change: Extract<KeptOutputChange, { kind: "settled" }>) => void
+  /** Applies a settlement to the session's resident display. A returned
+   *  promise settles before the next `readSequence` of the session. */
+  readonly projectSettled: (sessionId: string, change: Extract<KeptOutputChange, { kind: "settled" }>) => Promise<void> | void
   /** The owner of what the session's clients hold, shared with the session
    *  store's output projection. */
   readonly shipped: Pick<ShippedOutput, "ship" | "forget" | "watches">
@@ -25,12 +27,14 @@ export interface KeptOutputProjectionDeps {
 export function createKeptOutputProjection(deps: KeptOutputProjectionDeps) {
   let disposed = false
   const pending = new Map<string, Set<string>>()
+  const projecting = new Map<string, Promise<unknown>>()
   const unsubscribe = deps.keeper.onLiveOutput((sessionId, change) => {
     if (disposed) return
     const existing = pending.get(sessionId)
     const settled = existing ?? new Set<string>()
     if (change.kind === "settled") {
-      deps.projectSettled(sessionId, change)
+      const projected = deps.projectSettled(sessionId, change)
+      if (projected) projecting.set(sessionId, Promise.all([projecting.get(sessionId), projected]))
       settled.add(change.toolUseId)
     }
     if (existing) return
@@ -42,6 +46,7 @@ export function createKeptOutputProjection(deps: KeptOutputProjectionDeps) {
       if (!deps.shipped.watches(sessionId)) {
         deps.keeper.drainLiveOutput(sessionId)
         pending.delete(sessionId)
+        projecting.delete(sessionId)
         return
       }
       if (settled.size === 0) {
@@ -56,6 +61,7 @@ export function createKeptOutputProjection(deps: KeptOutputProjectionDeps) {
       do {
         if (disposed) return
         count = settled.size
+        await projecting.get(sessionId)
         sequence = await deps.readSequence(sessionId)
         if (disposed || !sequence) return
         const current = sequence
@@ -73,6 +79,7 @@ export function createKeptOutputProjection(deps: KeptOutputProjectionDeps) {
       } while (count !== settled.size)
       const changedTools = deps.keeper.drainLiveOutput(sessionId)
       pending.delete(sessionId)
+      projecting.delete(sessionId)
       const streamingToolText = deps.keeper.liveOutput(sessionId)
       deps.shipped.ship(sessionId, {
         visibleMessageCount: sequence.visibleMessageCount,
@@ -94,6 +101,7 @@ export function createKeptOutputProjection(deps: KeptOutputProjectionDeps) {
       disposed = true
       unsubscribe()
       pending.clear()
+      projecting.clear()
     },
   }
 }

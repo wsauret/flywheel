@@ -13,7 +13,7 @@
  */
 
 import { mergeAbortSignals } from "../../../../infra/timing/abort.js";
-import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js";
+import { PersistenceWriteRefused, type AsyncEventReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { NO_MODULE_RUNTIMES, type ModuleRuntimes } from "../../../../infra/definitions/modules/module-runtime.js";
@@ -78,6 +78,8 @@ export interface ToolExecutionGateInput {
   readonly sessionId?: string;
   readonly executionCwd: string;
   readonly preparedReservedPaths: readonly string[];
+  /** A chat action can run before an agent has assembled its module runtimes. */
+  readonly projectionReader?: AsyncEventReadSurface;
   /** The runtimes of this runner's enabled modules; a gate reads its own through its handle. */
   readonly modules: ModuleRuntimes;
 }

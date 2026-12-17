@@ -28,6 +28,7 @@ import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js
 import type { SessionReadingSource } from "./agents/session-reading.js"
 import { renderDiff } from "./text/markdown.js"
 import { createToolHydration, ToolText } from "./text/tool-output.js"
+import { PersonShellRow } from "./text/person-shell.js"
 import { Markdown } from "./text/markdown-view.js"
 import { MessageImagePreviews, UserMessage } from "./message/message.js"
 import { formatClock } from "../../../client/format/format-time.js"
@@ -354,7 +355,9 @@ export interface ToolProps extends Pick<BlockProps,
 
 function Tool(props: ToolProps) {
   const tool = createToolPresentation(props)
-  return <ToolRow entry={props.entry} tool={tool} meta={props.meta} />
+  return <Show when={props.entry.personShell} fallback={<ToolRow entry={props.entry} tool={tool} meta={props.meta} />}>
+    <PersonShellRow entry={props.entry} tool={tool} onHydrate={props.onHydrate} />
+  </Show>
 }
 
 export function ToolRow(props: {
@@ -473,6 +476,8 @@ export function createToolPresentation(props: ToolProps) {
   // call is in flight, then the chevron or the resting dot the row settles to.
   return {
     open,
+    activity,
+    contentBody,
     continuation,
     fileHeading: () => mergeableRead(props.entry) || title() === "Edit" || title() === "Write",
     expansionPending,

@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import type { exactStruct } from "../infra/guards/exact-struct.js"
 import type { ModuleId } from "./runtime/module-ids.js"
 import type { QuickAccessSurface, SettingLink } from "./settings/setting-catalog.js"
 import type { RuntimePosition } from "./runtime/runtime-ui-protocol-types.js"
@@ -89,13 +90,26 @@ type AnyProtocolQuery = ProtocolQuery<string, Schema.Struct.Fields, unknown>
 export interface ProtocolMutation<Type extends string, Fields extends Schema.Struct.Fields, Result> {
   readonly type: Type
   readonly fields: Fields
+  /** A mutation can seal its request against unrecognized launch options. */
+  readonly requestSchema?: typeof exactStruct
   readonly result: Schema.Codec<Result>
   /** Closed admission answers through the module's result codec when its
    *  refusal differs from the standard { ok: false, error } result. */
   readonly refuse?: (message: string) => Result
   /** The editor host omits this mutation from its client when set. Default exposed. */
   readonly editor?: "omitted"
+  /** `person` marks a person's own input, which asks a paused project for
+   *  execution and so restarts an ended executor. Absent, the mutation
+   *  waits for a restart that is scheduled and never schedules one. */
+  readonly asker?: "person"
+  /** `adopt` opens the durable chat that the request's `sessionId` names
+   *  before dispatch when the chat has no message yet, because activation
+   *  loads a runner only from history. */
+  readonly blankChat?: "adopt"
 }
+
+/** Only a mutation whose request names a session can adopt its blank chat. */
+type BlankChatScope<Fields extends Schema.Struct.Fields> = Schema.Struct.Type<Fields> extends { readonly sessionId: string } ? unknown : { readonly blankChat?: never }
 
 export type AnyProtocolMutation = ProtocolMutation<string, Schema.Struct.Fields, unknown>
 
@@ -180,7 +194,7 @@ export function defineProtocolQuery<const Q extends ProtocolQuery<string, Schema
   return query
 }
 
-export function defineProtocolMutation<const Type extends string, const Fields extends Schema.Struct.Fields, Result>(mutation: ProtocolMutation<Type, Fields, Result>): ProtocolMutation<Type, Fields, Result> {
+export function defineProtocolMutation<const Type extends string, const Fields extends Schema.Struct.Fields, Result>(mutation: ProtocolMutation<Type, Fields, Result> & BlankChatScope<Fields>): ProtocolMutation<Type, Fields, Result> {
   return mutation
 }
 
@@ -287,7 +301,8 @@ export function protocolReadSchema<Request>(read: ProtocolRead<string>): Schema.
 
 /** The wire codec of one mutation's request, typed by the registry's mutation union. */
 export function protocolMutationSchema<Request>(mutation: AnyProtocolMutation): Schema.Codec<Request> {
-  const erased: Schema.Codec<unknown> = Schema.Struct({ type: Schema.Literal(mutation.type), ...mutation.fields })
+  const request = Schema.Struct({ type: Schema.Literal(mutation.type), ...mutation.fields })
+  const erased: Schema.Codec<unknown> = mutation.requestSchema ? mutation.requestSchema(request) : request
   // SAFETY: the struct is the declared fields beside the type literal, which is exactly what `ProtocolMutationRequest` reads from the declaration.
   // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: registry-composed wire codec, checked by the registry test against the derived request type
   return erased as Schema.Codec<Request>

@@ -129,6 +129,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
   // change is minted in that coordinate (ARCH-PROTOCOL-054), so no consumer
   // translates it.
   private sequenceStart = 0;
+  private evicted?: OutputChangeBatch["evicted"];
   private phase: ResponsePhase | null = null;
   private _streamingOutputChars = 0;
   // Changes are recorded at the write site instead of reconstructed later by
@@ -214,7 +215,8 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     const changed = this.streamingText.drainChanged();
     const changedTools = this.needsFullResync ? NO_CHANGED_TOOLS : changed;
     if (this.pendingChanges.length === 0 && !this.needsFullResync && changedTools.size === 0) return EMPTY_OUTPUT_CHANGE_BATCH;
-    const batch: OutputChangeBatch = { changes: this.pendingChanges, fullResync: this.needsFullResync, changedTools };
+    const batch: OutputChangeBatch = { changes: this.pendingChanges, fullResync: this.needsFullResync, changedTools, ...(this.evicted ? { evicted: this.evicted } : {}) };
+    this.evicted = undefined;
     this.pendingChanges = [];
     this.needsFullResync = false;
     return batch;
@@ -333,8 +335,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     const following = this.blocks[index + 1];
     this.blocks.splice(index, 1);
     const changed = () => {
-      rebuildBlockIndexes(this.blocks, this.agentIndexById, this.contentIndexById);
-      this.rebuildToolIndex();
+      this.rebuildIndexes();
       this.recordStructuralChange();
       this.notifyChange();
     };
@@ -375,8 +376,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     this.phase = nextResponsePhase(this.phase, { kind: "claimed" });
     this.blocks.splice(toolIndex, 0, { kind: "text", id: blockKey, content: text, timestamp });
     this._visibleMessageCountSuffix++;
-    rebuildBlockIndexes(this.blocks, this.agentIndexById, this.contentIndexById);
-    this.rebuildToolIndex();
+    this.rebuildIndexes();
     this.recordBlock("insert", toolIndex);
     this.notifyChange();
   }
@@ -452,7 +452,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     });
   }
   pushStandaloneToolEntry(tool: ToolEntry): number {
-    this.completeThinking(tool.timestamp);
+    if (!tool.personShell) this.completeThinking(tool.timestamp);
     const idx = this.insertBlock(tool);
     this.enforceBlocksCap();
     this.notifyChange();
@@ -553,7 +553,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     if (provisionalIndex >= 0) {
       this.stepRows.remove(this.blocks[provisionalIndex]);
       this.blocks[provisionalIndex] = { kind: "question", toolUseId, questions, timestamp };
-      this.rebuildToolIndex();
+      this.toolIndexById.delete(toolUseId);
       this.recordBlock("upsert", provisionalIndex);
       this.notifyChange();
       return provisionalIndex;
@@ -609,6 +609,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     if (this.blocks.length > 0) this.recordStructuralChange();
     this.blocks.splice(0, this.blocks.length, ...prior);
     this.sequenceStart = sequenceStart;
+    this.evicted = undefined;
     this._visibleMessageCountSuffix = 0;
     this.openThoughts.clear();
     this.watches.seed(prior, watchCommands);
@@ -616,8 +617,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
       if (isVisibleMessageBlock(block)) this._visibleMessageCountSuffix++;
       if (block.kind === "thinking" && block.status === "streaming") this.openThoughts.add(block.id);
     }
-    rebuildBlockIndexes(this.blocks, this.agentIndexById, this.contentIndexById);
-    this.rebuildToolIndex();
+    this.rebuildIndexes();
     this.notifyChange();
   }
   resetTracking(): void {
@@ -645,8 +645,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
       if (block !== undefined && isVisibleMessageBlock(block)) this._visibleMessageCountSuffix--;
     }
     this.blocks = this.blocks.filter((_, i) => !indices.has(i));
-    rebuildBlockIndexes(this.blocks, this.agentIndexById, this.contentIndexById);
-    this.rebuildToolIndex();
+    this.rebuildIndexes();
     this.recordStructuralChange();
     this.notifyChange();
   }
@@ -658,8 +657,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     if (index < 0) return;
     this.stepRows.remove(this.blocks[index]);
     this.blocks.splice(index, 1);
-    rebuildBlockIndexes(this.blocks, this.agentIndexById, this.contentIndexById);
-    this.rebuildToolIndex();
+    this.rebuildIndexes();
     this.recordStructuralChange();
     this.notifyChange();
   }
@@ -683,23 +681,21 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     }
   }
   private enforceBlocksCap() {
-    const evicted = enforceOutputBlockCap(this.indexes(), this.blocksCap);
+    const evicted = enforceOutputBlockCap(this.indexes(), this.blocksCap, this.toolIndexById, this.systemIds);
     if (evicted.length > 0) {
+      let visibleMessages = 0;
       for (const block of evicted) {
+        this.watches.evict(block, this.sequenceStart++);
         this.stepRows.remove(block);
-        if (isVisibleMessageBlock(block)) this._visibleMessageCountSuffix--;
+        if (isVisibleMessageBlock(block)) visibleMessages++;
       }
-      this.rebuildToolIndex();
+      this._visibleMessageCountSuffix -= visibleMessages;
+      this.evicted = { blocks: (this.evicted?.blocks ?? 0) + evicted.length, visibleMessages: (this.evicted?.visibleMessages ?? 0) + visibleMessages };
       this.recordStructuralChange();
     }
   }
-  private rebuildToolIndex(): void {
-    this.toolIndexById.clear();
-    this.systemIds.clear();
-    for (const [i, block] of this.blocks.entries()) {
-      if (block.kind === "tool") this.toolIndexById.set(block.id, i);
-      if (block.kind === "system") this.systemIds.add(block.id);
-    }
+  private rebuildIndexes(): void {
+    rebuildBlockIndexes(this.blocks, this.agentIndexById, this.contentIndexById, this.toolIndexById, this.systemIds);
   }
   // Why mutable refs: indexes() is private; the refs go only to extracted
   // helper functions in structured-output-state.ts, not to external consumers.

@@ -74,6 +74,8 @@ export interface WorkflowDeps extends AccountDirectories {
   /** Runs one owned command for the git probes this host's handoff validation
    *  and artifact diffs make. */
   readonly runOwnedCommand: OwnedCommandRunner
+  /** The same use-time observer the shell tools read, for launches outside a model request. */
+  readonly enforcedShellWriteGuard?: () => Promise<boolean>
   /** Resolves the `<env>` block every runner and compaction below shares. */
   readonly resolveEnvSnapshot: EnvCaptureResolver
   /** Captures current policy at each request or host-construction boundary. */
@@ -294,6 +296,7 @@ export async function prepareWorkflowDeps(input: PrepareWorkflowDepsInput): Prom
     definitions: input.definitions,
     moduleSelection: runtime.moduleSelection,
     runOwnedCommand,
+    ...(input.enforcedShellWriteGuard ? { enforcedShellWriteGuard: input.enforcedShellWriteGuard } : {}),
     resolveEnvSnapshot,
     captureRuntimeConfig: input.captureRuntimeConfig,
     createAgent: overrides?.createAgent ?? runtime.createAgent,

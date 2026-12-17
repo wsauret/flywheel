@@ -24,7 +24,7 @@ import { forkConversationTree } from "./conversation/tree/conversation-tree-fork
 import { reconstructRawSessionMessages, validateRawForkBranchWork } from "./conversation/tree/conversation-tree-context.js"
 import { runInTaskSlices } from "../../infra/process/task-scheduling.js"
 import type { ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js"
-import { prepareChatBranchPublication } from "./publication/session-chat-branch-publication.js"
+import { forkCommandResults, prepareChatBranchPublication } from "./publication/session-chat-branch-publication.js"
 import { readConversationCheckpoint } from "./conversation-records/conversation-checkpoint.js"
 import { readConversationPromptBaseline } from "./conversation-records/conversation-prompt-baseline.js"
 import { buildSessionForkedFact } from "./metadata/session-fork-facts.js"
@@ -401,6 +401,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager {
     const destinationEvents: GuardedEventStoreAppend[] = [
       // The fork copies the source's whole branch, moves included.
       ...prepareChatBranchPublication({ sourceSessionId, source, checkpoint, promptBaseline, targetSessionId, targetConversationId, executionCwd: recordedExecutionCwd(source, projectRoot), now }),
+      ...await forkCommandResults(projectionReader, sourceSessionId, targetSessionId, capture.entries.slice(0, copied.entryCount)),
       {
         aggregateId: `session:${targetSessionId}`,
         type: forkFact.type,

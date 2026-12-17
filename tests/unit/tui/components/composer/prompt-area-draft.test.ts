@@ -3,6 +3,8 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { createMemo, createRoot, createSignal } from "solid-js"
+import { TextareaRenderable } from "@opentui/core"
+import { processStatus, statusView } from "../../../../helpers/runtime-views.js"
 import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
 import type { ChatInputLike } from "../../../../../src/infra/substrate/events/chat-input.js"
 import type { QuestionBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
@@ -11,7 +13,8 @@ import { createComposerPopupKeySlot } from "../../../../../src/tui/components/co
 import type { ForegroundTarget } from "../../../../../src/tui/hooks/state/shell-state.js"
 import { createSessionCreator } from "../../../../../src/tui/hooks/sessions/create-session-creator.js"
 import { createTabState } from "../../../../../src/tui/hooks/create-tabs.js"
-import { mountPrompt, typeAsHuman } from "./prompt-area-fixture.js"
+import { idleSpinnerSource, mountPrompt, typeAsHuman } from "./prompt-area-fixture.js"
+import { resolvedTheme, spanColor } from "./frame/prompt-border-fixtures.js"
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -20,6 +23,139 @@ function deferred<T>() {
 }
 
 describe("Composer draft loading", () => {
+  it("keeps shell input in the live editor, and Escape leaves only the command for chat", async () => {
+    const draftCache = createDraftCache()
+    const [foregroundId, switchTo] = createSignal("first")
+    const [agentCwd, move] = createSignal("/work/store")
+    const slot = createComposerPopupKeySlot()
+    const sent: string[] = []
+    const agentState = () => "active" as const
+    const result = await mountPrompt({
+      draftCache, foregroundId, agentState, width: 40, promptPopupKeySlot: slot, kittyKeyboard: true,
+      spinnerSource: idleSpinnerSource({ agentState, status: () => ({ ...statusView("generating"), ...processStatus({ managed: ["still-running"] }) }) }),
+      projectShell: () => ({ shell: "Bash", projectRoot: "/work/store", agentCwd: agentCwd(), run: async () => { throw new Error("unexpected launch") } }),
+      onSubmit: input => { sent.push(input.text); return true },
+    })
+    try {
+      await result.renderOnce()
+      await result.mockInput.pasteBracketedText("! git status --short")
+      await result.flush()
+      expect(result.captureCharFrame()).toContain("Bash · Run in /work/store")
+      expect(spanColor(result.captureSpans(), "Bash")?.equals(resolvedTheme.accent)).toBe(true)
+      expect(result.captureCharFrame()).not.toContain("Agent in")
+      move("/work/store/.worktrees/feature/cart")
+      switchTo("second")
+      await result.flush()
+      expect(result.captureCharFrame()).not.toContain("Run in")
+      switchTo("first")
+      await result.flush()
+      const frame = result.captureCharFrame()
+      expect(frame).toContain("! git status --short")
+      expect(frame).toMatch(/Agent in .*cart/)
+      expect(frame).toContain("GPT-6.3 · high")
+      expect(frame).toContain("Generating")
+      expect(frame).toContain("enter run · esc chat")
+      expect(slot.input({ name: "escape" })).toBe(true)
+      result.mockInput.pressEscape()
+      await result.flush()
+      expect(slot.input({ name: "escape" })).toBe(false)
+      expect(result.captureCharFrame()).not.toContain("Run in")
+      expect(draftCache.get("first").text).toBe("git status --short")
+      result.mockInput.pressEnter()
+      expect(sent).toEqual(["git status --short"])
+    } finally { result.renderer.destroy() }
+  })
+
+  it("runs only a visible command on Enter, preserving exact spacing, refusals and other tabs", async () => {
+    const draftCache = createDraftCache()
+    const [foregroundId, switchTo] = createSignal("first")
+    const request = deferred<string | undefined>()
+    const runs: string[] = []
+    const sent: string[] = []
+    const warnings: string[] = []
+    const result = await mountPrompt({
+      draftCache, foregroundId, warn: message => warnings.push(message),
+      projectShell: () => ({ shell: "PowerShell", projectRoot: "D:\\shop", agentCwd: null,
+        run: async command => { runs.push(command); return runs.length === 1 ? undefined : request.promise } }),
+      onSubmit: input => { sent.push(input.text); return true },
+    })
+    try {
+      await result.renderOnce()
+      const ordinary = ["!!", "!pwd", "![alt](photo)", " ! pwd"]
+      for (const text of ordinary) {
+        await result.mockInput.pasteBracketedText(text)
+        result.mockInput.pressEnter()
+      }
+      const command = "  echo 'one  two'  "
+      await result.mockInput.pasteBracketedText(`! ${command}`)
+      await result.flush()
+      expect(result.captureCharFrame()).toContain("PowerShell · Run in D:\\shop")
+      const editor = result.renderer.currentFocusedRenderable
+      if (!(editor instanceof TextareaRenderable)) throw new Error("Expected a focused command editor")
+      editor.submit()
+      expect(runs).toEqual([])
+      expect(sent).toEqual(ordinary)
+      const hints = result.captureCharFrame().split("\n")
+      const run = hints.findIndex(line => line.includes("enter run"))
+      await result.mockMouse.click(hints[run]?.indexOf("run") ?? -1, run)
+      await result.flush()
+      expect(draftCache.get("first").text).toBe(`! ${command}`)
+      result.mockInput.pressEnter()
+      switchTo("next")
+      await result.mockInput.pasteBracketedText("next message")
+      request.resolve("first")
+      await result.flush()
+      expect(draftCache.hasDraft("first")).toBe(false)
+      expect(draftCache.get("next").text).toBe("next message")
+      const invalid = ["! ", "! pwd\nls", `! ${"echo hidden; ".repeat(30)}`]
+      for (const [i, text] of invalid.entries()) {
+        switchTo(`invalid${i}`)
+        await result.mockInput.pasteBracketedText(text)
+        result.mockInput.pressEnter()
+        expect(draftCache.hasDraft(`invalid${i}`)).toBe(true)
+      }
+      expect(warnings).toHaveLength(invalid.length)
+      expect(runs).toEqual([command, command])
+      expect(sent).toEqual(ordinary)
+      editor.clear()
+      await result.mockInput.pasteBracketedText("! echo ")
+      const refused = path.join(os.tmpdir(), "no-image-for-shell-command.png")
+      await result.mockInput.pasteBracketedText(refused)
+      await result.flush()
+      expect(draftCache.get(foregroundId()).text).toBe(`! echo ${refused}`)
+      result.mockInput.pressEnter()
+      expect(runs).toEqual([command, command])
+      expect(warnings.at(-1)).toContain("Edit")
+    } finally { result.renderer.destroy() }
+  })
+
+  it("blocks mixed drafts and preserves attachments and folded text when Escape removes the prefix", async () => {
+    const draftCache = createDraftCache()
+    const attachment = { marker: "[Image #1]", mediaType: "image/png", data: "aW1n" }
+    const content = "a very long pasted message".repeat(10)
+    const marker = "[Pasted ~4 lines]"
+    const start = "! echo ".length
+    draftCache.set("tab", { text: `! echo ${marker} ${attachment.marker}`, attachments: [attachment],
+      pastes: [{ start, end: start + marker.length, text: content }] })
+    const sent: ChatInputLike[] = []
+    const warnings: string[] = []
+    const result = await mountPrompt({
+      draftCache, foregroundId: () => "tab", kittyKeyboard: true,
+      projectShell: () => ({ shell: "Bash", projectRoot: "/work", agentCwd: null, run: async () => { throw new Error("Unexpected launch") } }),
+      warn: message => warnings.push(message),
+      onSubmit: input => { sent.push(input); return true },
+    })
+    try {
+      await result.flush()
+      result.mockInput.pressEnter()
+      expect(warnings).toHaveLength(1)
+      expect(sent).toEqual([])
+      result.mockInput.pressEscape()
+      result.mockInput.pressEnter()
+      expect(sent).toEqual([{ text: `echo ${content} ${attachment.marker}`, attachments: [attachment] }])
+    } finally { result.renderer.destroy() }
+  })
+
   it.each([
     ["/code-revew", "enter", "/code-review "],
     ["/pair", "enter", "/fly.raindrop-audit "],
@@ -170,7 +306,7 @@ describe("Composer draft loading", () => {
         foregroundTarget, foregroundId,
         setForegroundTarget: (target: ForegroundTarget | undefined) => { if (target) setForegroundTarget(target) },
         setForegroundId: (sessionId: string | undefined) => { if (sessionId) setForegroundTarget({ kind: "session", sessionId }) },
-        sessionShortTitle: () => "", statusView: () => undefined, chatMark: () => undefined, outputView: () => undefined,
+        sessionShortTitle: () => "", statusView: () => undefined, chatMark: () => undefined, outputView: () => undefined, pendingDiscards: (): ReadonlySet<string> => new Set(),
       }
       const tabs = createTabState({ signals, sessions: () => [] })
       tabs.openSessionTab("reuse")
@@ -225,7 +361,7 @@ describe("Composer draft loading", () => {
       const signals = {
         foregroundTarget, foregroundId, setForegroundTarget,
         setForegroundId: (sessionId: string | undefined) => setForegroundTarget(sessionId ? { kind: "session", sessionId } : undefined),
-        sessionShortTitle: () => "", statusView: () => undefined, chatMark: () => undefined, outputView: () => undefined,
+        sessionShortTitle: () => "", statusView: () => undefined, chatMark: () => undefined, outputView: () => undefined, pendingDiscards: (): ReadonlySet<string> => new Set(),
       }
       const tabs = createTabState({ signals, sessions: () => [] })
       tabs.openSessionTab("other")

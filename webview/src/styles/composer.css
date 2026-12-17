@@ -195,6 +195,41 @@
 .composer-stop svg { display: block; width: 44%; height: 44%; }
 .composer-send .icon, .composer-stop .icon { stroke-width: 1.8; }
 
+.composer-target {
+  margin: var(--fw-s3) var(--fw-s3) 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fw-text-sm);
+  color: var(--fw-input-fg);
+}
+.composer-directory { display: flex; align-items: baseline; gap: var(--fw-s1); }
+.composer-directory > span { flex: none; white-space: nowrap; }
+.composer-target strong { color: var(--fw-teal); }
+.composer-agent-path { color: var(--fw-fg-muted); }
+.shell-input textarea { font-family: var(--fw-font-mono); max-height: min(220px, 25dvh); }
+.composer-back, .composer-run {
+  display: inline-flex;
+  gap: var(--fw-s2);
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: auto;
+  height: var(--composer-control);
+  padding: 0 var(--fw-s3);
+  border-radius: var(--composer-control-radius);
+  white-space: nowrap;
+}
+.composer-back { background: var(--fw-bg-raised); color: var(--fw-input-fg); }
+.composer-back:hover { background: var(--fw-bg-raised-strong); }
+.shell-input kbd { font: inherit; font-size: var(--fw-text-xs); opacity: 0.8; }
+@container pane (max-width: 40rem) {
+  .shell-input kbd { display: none; }
+}
+@media (pointer: coarse) {
+  .shell-input kbd { display: none; }
+  .shell-input { --composer-control: calc(var(--fw-s6) + var(--fw-s2)); }
+  .composer-back, .composer-run { font-size: var(--fw-text); }
+}
+
 /* Attachments wait as chips at the top of the card, one control high, so the
    field still reads as one card with its files above its words. An image
    shows itself; a text file shows a glyph and its name. */

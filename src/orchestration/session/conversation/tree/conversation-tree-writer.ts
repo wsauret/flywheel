@@ -65,7 +65,13 @@ export interface ConversationTreeWriter {
    *  starts after the user turn landed. When already in a turn (the user sent
    *  a follow-up before the previous turn settled), it queues like any other
    *  completion-dependent message, lands at the next save point alongside the
-   *  assistant response, and returns null because no durable id exists yet. */
+   *  assistant response, and returns null because no durable id exists yet.
+   *
+   *  A display-only system message is the exception: it appends at once, in
+   *  or out of a turn and behind a waiting question too, and returns its id.
+   *  It stands outside every exchange (the write gate and the turn walks skip
+   *  it), so its place is where it was accepted, and it never runs
+   *  interruption recovery: a live turn's open calls are not a dead turn's. */
   commitUserTurn(message: ConversationMessage, id?: string): Promise<string | null>;
   /** Append the live owner's record that `by` interrupted its own turn. Like
    *  `commitUserTurn` it queues mid-turn, but at idle it skips the sweep for
@@ -178,6 +184,9 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
   }
 
   async function commitUserTurn(message: ConversationMessage, id?: string): Promise<string | null> {
+    // In the drain lane, so it lands after a save point already committing
+    // and before the next one, which then chains off it.
+    if (message.kind === "system" && message.displayOnly === true) return drains.run(() => tree.appendMessage(message, id));
     if (phase === "idle") {
       // Ahead of the turn, so a turn a dead process left unfinished is recorded
       // where it happened rather than after the message that resumes it. Idle
@@ -332,7 +341,8 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     // A question that waits holds the conversation (ARCH-SESSIONS-050):
     // nothing held lands behind it, not even at a turn's end, because the
     // person's answer must follow the call.
-    const questionWaits = questionExchangeOf([...tree.lastExchange(), ...turnBatch.map((message) => tailEntry(message))]) === "waiting";
+    const exchange = tree.lastExchange();
+    const questionWaits = questionExchangeOf([...exchange, ...turnBatch.map((message) => tailEntry(message))]) === "waiting";
     // A turn that ends while its question waits, as a person's interrupt of
     // the parked ask or a stop ends it, moves the notices it held into their
     // durable holds, where they wait for the answer as idle input does.
@@ -342,7 +352,11 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
         held.splice(held.indexOf(notice), 1);
       }
     }
-    const releasing = !questionWaits && (options.release === true || !awaitsToolResults(tail));
+    // A save point can commit the first of several results. A held notice
+    // must follow all of them.
+    const partial = held.length > 0 && tail?.kind === "toolResult" &&
+      unansweredCalls([...exchange.flatMap((entry) => entry.kind === "message" ? [entry.message] : []), ...turnBatch]).size > 0;
+    const releasing = !questionWaits && (options.release === true || (!partial && !awaitsToolResults(tail)));
     const released = releasing ? held.length : 0;
     const releasedHeld = held.slice(0, released);
     const batch = [...turnBatch];
@@ -360,7 +374,7 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
       }
       ids.push(notice.id);
     }
-    closeAbandonedCalls(tree.lastExchange(), batch, ids, options.protectedToolUseIds ?? new Set());
+    closeAbandonedCalls(exchange, batch, ids, options.protectedToolUseIds ?? new Set());
     if (batch.length > 0) {
       const keyedIds = await notificationEntryIds(batch, ids);
       const outcome = await tree.appendMessages(batch, keyedIds, (options.finalizedCheckpointSwaps ?? []).map((swap) => ({
@@ -529,9 +543,15 @@ function awaitsToolResults(message: MessageTail | undefined): boolean {
     && message.content.some((block) => block.type === "tool_use");
 }
 
+/** The newest committed entry that takes part in an exchange: a display-only
+ *  record can follow a call that still awaits its results. */
 async function committedTail(conversationTree: ConversationTree): Promise<MessageTail | undefined> {
-  const tail = (await conversationTree.getBranchTail(() => true)).at(-1);
+  const tail = (await conversationTree.getBranchTail((chunk) => chunk.some((entry) => !isDisplayOnly(entry)))).findLast((entry) => !isDisplayOnly(entry));
   return tail?.kind === "message" ? tail.message : undefined;
+}
+
+function isDisplayOnly(entry: ConversationEntry): boolean {
+  return entry.kind === "message" && entry.displayOnly === true;
 }
 
   return {

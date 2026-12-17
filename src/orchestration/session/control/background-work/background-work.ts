@@ -13,6 +13,7 @@
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import type { PausedBy } from "../../../../infra/substrate/events/output-blocks.js";
+import { isPersonShellId } from "../../../../infra/substrate/person-shell.js";
 import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js";
 import { watchEventKey } from "../../../../infra/substrate/events/watch-notices.js";
 import {
@@ -118,6 +119,10 @@ interface TrackArgs {
    *  replacement's close hands to the next build. Its process record keeps
    *  it for as long as the record lasts. */
   command?: ManagedCommand;
+  /** Removes a person's raw command files. The registry calls it once the
+   *  settled tail is durable; a registry that settles kept commands leaves it
+   *  to the handover row's retirement instead. */
+  removePersonShellFiles?: () => Promise<void>;
 }
 
 interface TaskLifecycle extends BackgroundWorkProgress {
@@ -126,7 +131,12 @@ interface TaskLifecycle extends BackgroundWorkProgress {
   pendingDeliveryCount(): number;
   /** Snapshot of active background tasks available for targeted control. */
   activeBackgroundCommands(): ActiveBackgroundCommandDescriptor[];
-  /** Session-scoped active and settled process records, keyed by task metadata id. */
+  /** The managed commands this host holds, keyed by process id: a person's
+   *  among them, unlike the agent process table, and one whose stop is under
+   *  way. The managed shell owner reads its presence, its ownership, and its
+   *  handover from this one live view; copy it to keep a snapshot. */
+  liveCommands(): ReadonlyMap<string, ManagedCommand>;
+  /** The agent's active and settled process records, keyed by task metadata id. */
   processRecords(): BackgroundProcessRecord[];
   processRecord(processId: string): BackgroundProcessRecord | undefined;
   /** The managed command a session process is, running or settled, for as
@@ -172,9 +182,6 @@ interface TaskLifecycle extends BackgroundWorkProgress {
    *  killing it or publishing its completion, for work another owner took
    *  over. False when the task is not live here. */
   detach(processId: string): boolean;
-  /** Every running managed command, for a planned replacement's close, which
-   *  hands over the ones this host owns. */
-  handoverCandidates(): ManagedCommand[];
   /** Delivers one event of a watch this registry tracks, keyed by the log
    *  position where its lines end, as a completion is delivered: it wakes the
    *  owner's agent and ends its parked wait (PI-AGENT-136). False, with
@@ -256,6 +263,9 @@ interface RegistryOptions {
   /** A background command as it starts and as it settles, which the owner
    *  records durably for the background index of its session. */
   onCommandRecorded?: (record: BackgroundCommandRecord) => void;
+  /** A keeper retires its handover row instead of notifying a live agent.
+   *  The row must stay until the output write succeeds. */
+  settleKeptCommand?: (command: ManagedCommand, result: BackgroundWorkResult, output: void | Promise<void>) => void;
   /** Whether the owner's agent cannot take a turn now: it was interrupted,
    *  waits on the person's answer, or waits for model capacity. A watch
    *  reads nothing meanwhile and keeps its place (PI-AGENT-136). Absent, it
@@ -302,6 +312,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
 export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundWorkRegistry {
   const active = new Map<string, ActiveEntry>();
   const activeByToolUse = new Map<string, ActiveEntry>();
+  const liveCommands = new Map<string, ManagedCommand>();
   const completedSubagents: CompletedEntry[] = [];
   const processes = createBackgroundProcessTable(active);
   const lastExecutionOutputs = new Map<string, string>();
@@ -314,7 +325,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   // parent's work until its Resume tracks it again or its end reaches the
   // parent through reconciliation (PI-AGENT-025).
   const interruptedByPerson = new Map<string, ActiveEntry>();
-  const parentWork = (): ActiveEntry[] => [...active.values(), ...interruptedByPerson.values()];
+  const parentWork = (): ActiveEntry[] => [...active.values(), ...interruptedByPerson.values()].filter((entry) => !isPersonShellId(entry.meta.toolUseId));
   const workListeners = new Set<() => void>();
   const outstanding = () => {
     const live = parentWork();
@@ -390,9 +401,10 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     armStall();
     active.set(args.meta.id, entry);
     if (args.meta.toolUseId !== undefined) activeByToolUse.set(args.meta.toolUseId, entry);
+    if (args.command !== undefined) liveCommands.set(args.meta.id, args.command);
     entry.stopObservingInterruption = args.interruption?.observe(() => { interruptionChanged(entry); });
     recordCommand(commandIndexRecord(args.meta, entry.startedAtMs));
-    notifyChange();
+    notifyChange(entry);
 
     const settle = (outcome: { ok: true; result: BackgroundWorkResult } | { ok: false; err: unknown }) => {
       // A detached entry already left, and a later task may track under its id.
@@ -409,9 +421,15 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       // an index read for the change does not find the command running with
       // no owner and show it as ended.
       recordCommand(commandIndexRecord(entry.meta, entry.startedAtMs, { result, settledAtMs: Date.now() }));
-      notifyChange();
+      notifyChange(entry);
       if (entry.suppressNotification) return;
-      recordSettledOutput(entry.meta, result);
+      const output = recordSettledOutput(entry.meta, result);
+      if (entry.command && opts.settleKeptCommand) return opts.settleKeptCommand(entry.command, result, output);
+      if (isPersonShellId(entry.meta.toolUseId)) {
+        // A rejected write keeps the raw files with the only full output.
+        if (args.removePersonShellFiles) void Promise.resolve(output).then(args.removePersonShellFiles, () => {});
+        return;
+      }
       onSettled(entry, result, outcome.ok);
       notifyChange();
     };
@@ -496,11 +514,14 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     clearStall(entry);
     active.delete(entry.meta.id);
     if (entry.meta.toolUseId !== undefined) activeByToolUse.delete(entry.meta.toolUseId);
+    liveCommands.delete(entry.meta.id);
     entry.stopObservingInterruption?.();
   }
 
-  function notifyChange(): void {
-    for (const listener of workListeners) listener();
+  function notifyChange(entry?: ActiveEntry): void {
+    if (!isPersonShellId(entry?.meta.toolUseId)) {
+      for (const listener of workListeners) listener();
+    }
     const next = activeBackgroundCommands();
     // Descriptor fields are constant per id, so the id list is the identity.
     const ids = next.map((command) => command.id).join("\n");
@@ -518,7 +539,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     });
     if (!retryable) return;
     entry.stopRequestedBy = undefined;
-    notifyChange();
+    notifyChange(entry);
   }
 
   /** The one transition of a task's stop request. Every stop, whether a
@@ -533,7 +554,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       recordKillFailure(entry, err instanceof Error ? err : new Error(String(err)), retryable);
       return "refused";
     }
-    notifyChange();
+    notifyChange(entry);
     return "requested";
   }
 
@@ -544,7 +565,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
 
   function terminateProcess(processId: string, source: BackgroundKillSource): StopDecision {
     const entry = active.get(processId);
-    return entry ? requestStop(entry, source, true) : "refused";
+    if (!entry || (source === "agent" && isPersonShellId(entry.meta.toolUseId))) return "refused";
+    return requestStop(entry, source, true);
   }
 
   function detach(processId: string): boolean {
@@ -552,7 +574,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     if (!entry) return false;
     entry.suppressNotification = true;
     release(entry);
-    notifyChange();
+    notifyChange(entry);
     return true;
   }
 
@@ -587,7 +609,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   function recordSettledOutput(meta: BackgroundWorkMeta, { executionOutputTail, mutationEvidence }: BackgroundWorkResult): void | Promise<void> {
     // A mutating command that printed nothing still records its settled mutation, with an empty tail.
     if (!meta.toolUseId || (executionOutputTail === undefined && mutationEvidence === undefined)) return;
-    return publishExecutionOutput(meta.toolUseId, executionOutputTail ?? "", identityOf(meta), true, mutationEvidence ? { mutationEvidence } : {});
+    // A person's command has no process history entry to evict a cached tail.
+    return publishExecutionOutput(meta.toolUseId, executionOutputTail ?? "", identityOf(meta), !isPersonShellId(meta.toolUseId), mutationEvidence ? { mutationEvidence } : {});
   }
 
   function publishExecutionOutput(toolUseId: string, output: string, identity: ToolCallIdentity, retain: boolean, mutation: SettledProjectMutation): void | Promise<void> {
@@ -701,6 +724,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     observeWorkChanges: (listener) => { workListeners.add(listener); return () => { workListeners.delete(listener); }; },
     holdsWait: (toolUseId) => activeByToolUse.get(toolUseId)?.wait === true,
     activeBackgroundCommands,
+    liveCommands: () => liveCommands,
     processRecords: processes.records,
     processRecord: processes.record,
     processCommand: processes.command,
@@ -717,7 +741,6 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     terminate,
     terminateProcess,
     detach,
-    handoverCandidates: () => [...active.values()].flatMap(({ command }) => command === undefined ? [] : [command]),
     deliverWatchEvent: (meta, event) => {
       if (!admitting || active.get(meta.id)?.meta !== meta || opts.holdsWatchEvents?.() === true) return false;
       void enqueueNotification(formatWatchEvent({ processId: meta.id, description: meta.description, ...(meta.summary === undefined ? {} : { commandSummary: meta.summary }), text: event.text, dropped: event.dropped }), watchEventKey(meta.id, event.position), [meta]);

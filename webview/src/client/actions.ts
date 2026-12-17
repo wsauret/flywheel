@@ -59,6 +59,8 @@ export interface ClientActions {
   /** Sends text and files, returning whether the runtime accepted them. Reports a failure once.
    *  Empty text is allowed when files are attached. */
   send(text: string, attachments?: readonly ProtocolChatAttachment[]): Promise<boolean>
+  /** Launch once in the displayed chat, opening an empty one if needed. Return the accepting chat id, or report the failure. */
+  runShell(source: string | undefined, command: string): Promise<string | undefined>
   /** Interrupts or resumes the open session. Workflow targets select items or agents; omitted targets act on the whole workflow. */
   interrupt(targets?: readonly string[]): void
   resume(targets?: readonly string[]): void
@@ -315,6 +317,28 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     send: (text, attachments) => attempt(() => session.send(text, attachments), (cause) => {
       if (cause instanceof DraftKeptRefusal) deps.report("warning", cause.message)
       else reportFailure(cause)
+    }),
+    runShell: (source, command) => join(actionKey("bash.run"), async () => {
+      const connection = deps.connection
+      if (connection.state !== "connected") {
+        deps.report("warning", "Wait for Flywheel to reconnect, then run the command.")
+        return
+      }
+      try {
+        let sessionId = source
+        if (source !== session.sessionId) throw new Error("The selected chat changed. Try again.")
+        if (sessionId === undefined) {
+          // Opening a chat survives a lost connection. Permission to launch does not.
+          let disconnected = false
+          const stop = connection.onStateChange(state => { if (state !== "connected") disconnected = true })
+          try { sessionId = await session.newChat() } finally { stop() }
+          if (disconnected) throw new Error("The connection changed. Run the command again.")
+          if (sessionId !== session.sessionId) throw new Error("The selected chat changed. Try again.")
+        }
+        const result = await connection.dispatch({ type: "bash.run", sessionId, command })
+        if (!result.ok) { deps.report("warning", result.error); return }
+        return sessionId
+      } catch (cause) { reportFailure(cause); return }
     }),
     interrupt: (targets) => perform(controlActionKey("interrupt", selected(), targets), () => session.interrupt(targets)),
     resume: (targets) => perform(controlActionKey("resume", selected(), targets), async () => {

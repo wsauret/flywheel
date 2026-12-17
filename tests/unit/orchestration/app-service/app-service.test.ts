@@ -58,6 +58,7 @@ describe("FlywheelAppService", () => {
 
     const initial = await service.query({ type: "snapshot" })
     expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("snapshot"))(initial)).toEqual(initial)
+    expect(initial.projectShell).toBe(process.platform === "win32" ? "PowerShell" : "Bash")
     expect(initial.chatDefault).toEqual({ kind: "none" })
 
     chatDefault = { kind: "model", model: "anthropic/claude-sonnet-4", effort: "high" }

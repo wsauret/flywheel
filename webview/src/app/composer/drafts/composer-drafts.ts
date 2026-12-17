@@ -41,9 +41,9 @@ export function createComposerDrafts(inactive: Map<string, Draft>, initialSessio
       return undefined
     },
     /** Removes accepted words from their source draft, including an inactive owner. */
-    settle(source: string | undefined, acceptedText: string, active: Draft): Draft {
+    settle(source: string | undefined, acceptedText: string, active: Draft, match: "prefix" | "exact" = "prefix"): Draft {
       const input = source === sessionId ? active : source === undefined ? newChat : read(source)
-      if (!input?.text.startsWith(acceptedText)) return active
+      if (!input || (match === "exact" ? input.text !== acceptedText : !input.text.startsWith(acceptedText))) return active
       const remaining = { ...input, text: input.text.slice(acceptedText.length) }
       if (source === sessionId) return remaining
       keep(source, remaining.text || remaining.attachments.length ? remaining : undefined)

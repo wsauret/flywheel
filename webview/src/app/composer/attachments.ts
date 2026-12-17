@@ -57,11 +57,11 @@ const SCALE_STEPS = [1, 0.75, 0.5, 0.35, 0.25] as const
  *  paste, or a drop. Each is read and bounded here, in the browser, so the
  *  message that leaves is already within what the runtime and the relay
  *  carry; a file that cannot be attached is reported in words and skipped. */
-export function createComposerAttachments(report: (message: string) => void) {
+export function createComposerAttachments() {
   const [items, setItems] = createSignal<readonly ComposerAttachment[]>([])
   const [pending, setPending] = createSignal<readonly Promise<void>[]>([])
 
-  async function prepare(files: Iterable<File>): Promise<void> {
+  async function prepare(files: Iterable<File>, report: (message: string) => void): Promise<void> {
     for (const file of files) {
       const current = items()
       const ordinal = nextAttachmentOrdinal(current.map((item) => item.marker))
@@ -78,8 +78,9 @@ export function createComposerAttachments(report: (message: string) => void) {
   return {
     items,
     preparing: () => pending().length > 0,
-    add(files: Iterable<File>): Promise<void> {
-      const work = prepare(files)
+    /** `report` receives each refusal, which belongs to the draft that added the files. */
+    add(files: Iterable<File>, report: (message: string) => void): Promise<void> {
+      const work = prepare(files, report)
       setPending(current => [...current, work])
       const finished = () => { setPending(current => current.filter(item => item !== work)) }
       void work.then(finished, finished)

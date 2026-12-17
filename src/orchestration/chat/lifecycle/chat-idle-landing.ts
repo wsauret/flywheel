@@ -1,7 +1,10 @@
+import { Log } from "../../../infra/diagnostics/log.js"
 import type { ChatTurnLease, ChatTurnSlot } from "../turn-slot.js"
 import type { ChatTurnMailbox } from "../turn-mailbox.js"
 import type { ChatWaitState } from "../runner-wait-state.js"
 import type { ChatQueuedInputRecall } from "./chat-queued-input-recall.js"
+
+const log = Log.create({ service: "chat" })
 
 /** One landing of input while no turn runs: whether it commits, and whether
  *  it starts its own turn. The chat runner owns the turn-slot sequence. */
@@ -18,7 +21,11 @@ export interface ChatIdleLandingPorts {
   readonly mailbox: Pick<ChatTurnMailbox, "observeUserInput">
   readonly wait: Pick<ChatWaitState, "awaitsPerson">
   readonly recalls: Pick<ChatQueuedInputRecall, "open">
+  readonly sessionId: string
   ended(): boolean
+  /** `ChatSessionDeps.agentWorkWaits`: input that would wake a turn then
+   *  stays in history for the next turn that the directory admits. */
+  agentWorkWaits(): boolean
   onTreeFailure(error: unknown): void
   startQueuedInputTurn(): void
 }
@@ -35,6 +42,11 @@ export interface ChatIdleLandingPorts {
  *  runner ended. A failed commit releases the slot and rejects. */
 export function createChatIdleLanding(ports: ChatIdleLandingPorts) {
   const { turns, mailbox, wait, recalls } = ports
+  const admitsAgentWork = (): boolean => {
+    if (!ports.agentWorkWaits()) return true
+    log.info("chat work refused", { sessionId: ports.sessionId, kind: "missing-execution-directory", landing: "held" })
+    return false
+  }
   return async function landWhileIdle<T>(reservation: ChatTurnLease, landing: IdleLanding<T>): Promise<T> {
     const userInputArrived = mailbox.observeUserInput()
     const admission = landing.admit(await wait.awaitsPerson())
@@ -55,7 +67,7 @@ export function createChatIdleLanding(ports: ChatIdleLandingPorts) {
     // The one ended check after the last await: the runner can end during
     // the commit or the recall, and no turn starts after it ended.
     if (ports.ended()) turns.releaseTurn(reservation)
-    else if (admission.landing === "wake") landing.wake()
+    else if (admission.landing === "wake" && admitsAgentWork()) landing.wake()
     else if (userInputArrived()) ports.startQueuedInputTurn()
     else turns.releaseTurn(reservation)
     return admission.result

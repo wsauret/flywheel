@@ -9,6 +9,7 @@ import { startupTrace } from "../../../infra/diagnostics/startup-trace.js"
 import { mergeCatalogRow } from "../../../protocol/client/session/known-totals.js"
 import { runtimeSnapshotScopeKey } from "../../../protocol/client/runtime/family-intake.js"
 import type { RuntimeIdentity } from "../../../protocol/client/runtime/runtime-identity.js"
+import type { ProjectShell } from "../../../infra/substrate/person-shell.js"
 import { createOrderedPatchReceiver } from "./create-ordered-patch-receiver.js"
 
 interface SessionCatalogCache {
@@ -17,6 +18,8 @@ interface SessionCatalogCache {
 
 export interface SessionCatalog {
   seed(row: SessionCatalogRow): void
+  /** Drops a session the runtime removed, with its errors. The removal patch
+   *  does the same, so a confirmed removal may come from either first. */
   remove(sessionId: string): void
   /** The current catalog row for a session, or undefined if not present. Reactive:
    *  reads track the disposable cache the patch stream feeds. */
@@ -26,6 +29,8 @@ export interface SessionCatalog {
   /** Workspace project identity, as the runtime reports it in each snapshot.
    *  Seeded from the startup selection so the first render has a value. */
   projectRoot(): string
+  /** The shell this lane confirmed for a command in the project directory. */
+  projectShell(): ProjectShell | undefined
   /** The account projection's exact resolved assignment for a new chat. */
   chatDefault(): RuntimeChatDefault
   /** What the runtime states about the process that runs this project's sessions. */
@@ -64,6 +69,7 @@ export function createSessionCatalog(deps: {
   const [order, setOrder] = createSignal<readonly string[]>([])
   const [sessionCatalogErrors, setSessionErrors] = createSignal<readonly SessionCatalogError[]>([])
   const [projectRoot, setProjectRoot] = createSignal(deps.projectRoot)
+  const [projectShell, setProjectShell] = createSignal<ProjectShell>()
   const [chatDefault, setChatDefault] = createSignal<RuntimeChatDefault>({ kind: "pending" })
   const [executor, setExecutor] = createSignal<RuntimeExecutorState>({ kind: "serving" })
   const [service, setService] = createSignal<RuntimeServiceState>({ kind: "serving" })
@@ -100,6 +106,8 @@ export function createSessionCatalog(deps: {
 
   createOrderedPatchReceiver({
     client: deps.appService,
+    // The transport can queue a call during reconnect. Never queue a command.
+    onInvalidate: () => setProjectShell(undefined),
     onConnected() {
       endConnection("ready")
       if (firstSnapshot() || initial) {
@@ -172,6 +180,7 @@ export function createSessionCatalog(deps: {
         setOrder(snapshot.rows.map((row) => row.id))
         setSessionErrors(snapshot.errors)
         setProjectRoot(snapshot.projectRoot)
+        setProjectShell(snapshot.projectShell)
         setChatDefault(snapshot.chatDefault)
         setExecutor(snapshot.executor)
         setService(snapshot.service)
@@ -204,9 +213,7 @@ export function createSessionCatalog(deps: {
           requested--
           removed++
         }
-        setOrder((ids) => ids.filter((id) => id !== sessionId))
-        setCache(produce((state) => { Reflect.deleteProperty(state, sessionId) }))
-        clearSessionError(sessionId)
+        remove(sessionId)
         endIntake?.("ready", { removals: 1 })
         finishInitial()
         // Keep the held position: releasing it would make any later patch on
@@ -246,12 +253,12 @@ export function createSessionCatalog(deps: {
   }
 
   function remove(sessionId: string): void {
-    setOrder((ids) => ids.filter((id) => id !== sessionId))
-    setCache(produce((state) => { Reflect.deleteProperty(state, sessionId) }))
-  }
-
-  /** Deletion is authoritative for every error scope of the removed session. */
-  function clearSessionError(sessionId: string): void {
+    // Both the discard reply and the removal patch confirm the same deletion.
+    if (cache[sessionId] !== undefined) {
+      setOrder((ids) => ids.filter((id) => id !== sessionId))
+      setCache(produce((state) => { Reflect.deleteProperty(state, sessionId) }))
+    }
+    // Deletion is authoritative for every error scope of the removed session.
     setSessionErrors((errors) => errors.some((error) => error.sessionId === sessionId)
       ? errors.filter((error) => error.sessionId !== sessionId)
       : errors)
@@ -264,6 +271,7 @@ export function createSessionCatalog(deps: {
     rows: () => resolveCatalogRows(order(), cache),
     errors: sessionCatalogErrors,
     projectRoot,
+    projectShell,
     chatDefault,
     executor,
     service,

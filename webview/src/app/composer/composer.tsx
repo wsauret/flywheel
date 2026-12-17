@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import { offeredControls, summaryOf } from "../../client/session/view-state.js"
@@ -18,7 +18,8 @@ import type { ConversationInput } from "../../web-module-client.js"
 import { createMentionPanel } from "./menus/mention-panel.js"
 import { createAttachMenu } from "./menus/attach-menu.js"
 import { createComposerAttachments, transferredFiles } from "./attachments.js"
-import { formatBytes } from "../../../../src/protocol/client/chat/attachments.js"
+import { createShellInput } from "./drafts/person-shell.js"
+import { AttachmentPicker } from "./drafts/attachment-picker.js"
 import { CLAIMED_ELSEWHERE, isBareTypingKey } from "./composer-claim.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
@@ -97,8 +98,11 @@ export function Composer(props: {
    *  that history holds aside. */
   const [box, setBox] = createSignal<ComposerText>({ kind: "live", text: "" })
   const draft = createMemo(() => box().text)
-  /** Every write of the text other than history navigation is an edit, so it is live. */
+  /** Shows a draft that moved here from another place, which is not an edit. */
+  const showDraft = (text: string): void => { setBox({ kind: "live", text }) }
+  /** Every other write of the text, except history navigation, is the person's edit, so it is live. */
   const setDraft = (next: string | ((current: string) => string)): void => {
+    drafts.edited()
     setBox((current) => ({ kind: "live", text: typeof next === "string" ? next : next(current.text) }))
   }
   // Where the caret is, kept beside the draft: the `@` picker reads the token
@@ -109,7 +113,15 @@ export function Composer(props: {
 
   /** Files waiting to ride with the next message, from the chooser, a paste,
    *  or a drop. A file that cannot attach is reported in words and skipped. */
-  const attachments = createComposerAttachments((message) => client.report("warning", message))
+  const fileFailure = (source: string | undefined, message: string) => {
+    drafts.refuseFile(source)
+    client.report("warning", message)
+  }
+  const attachments = createComposerAttachments()
+  const removeFile = (marker: string) => {
+    drafts.edited()
+    attachments.remove(marker)
+  }
   /** Adds files to the draft. An agent view's composer takes words only,
    *  so it says that and adds nothing. */
   const addFiles = (files: readonly File[]) => {
@@ -117,7 +129,9 @@ export function Composer(props: {
       client.report("warning", "This message takes words only, so the file was not added.")
       return
     }
-    void attachments.add(files)
+    const source = state().sessionId
+    const refuse = (message: string) => fileFailure(source, message)
+    void attachments.add(files, refuse).catch(() => refuse("Flywheel could not read the file."))
   }
   let fileInput: HTMLInputElement | undefined
   const [dropping, setDropping] = createSignal(false)
@@ -241,20 +255,6 @@ export function Composer(props: {
     close: () => setDraft(""),
   })
 
-  const mention = createMentionPanel({
-    client,
-    token: () => mentionAt(draft(), caret()),
-    pick: (entry) => {
-      const token = mentionAt(draft(), caret())
-      if (!token) return
-      const next = insertMention(draft(), token, entry.path, entry.directory)
-      setDraft(next.text)
-      composer?.focus()
-      composer?.setSelectionRange(next.caret, next.caret)
-      setCaret(next.caret)
-    },
-  })
-
   /** Each session keeps its own unsent words and files, so a person who checks another session and
    *  comes back finds the message as they left it, and words typed for one
    *  session never go to another. The new chat's pane keeps its own while no
@@ -268,11 +268,29 @@ export function Composer(props: {
   const drafts = createComposerSessionDrafts({
     sessionId: () => state().sessionId, parentSessionId: () => state().rootSessionId, created: () => client.residents.destination.created === true,
     finished: () => state().windowCurrent && subagentFinished(), inactive: client.residents.places?.drafts ?? new Map(), read: activeDraft,
-    write: (input) => { setDraft(input.text); attachments.adopt(input.attachments ?? []) }, commit: setDraft,
+    write: (input) => { showDraft(input.text); attachments.adopt(input.attachments ?? []) }, commit: showDraft,
     send: (input) => { history.add(input.text); return client.actions.send(input.text, input.attachments) },
     report: () => client.report("info", "This subagent finished. Your unsent draft is in the parent chat's composer."),
   })
   const focusKey = (action: string, item?: string) => JSON.stringify(["composer", state().sessionId ?? null, action, item])
+  const shell = createShellInput({
+    draft, edit: setDraft, field: () => composer, focusKey, accepted: drafts.acceptCommand, fileRefused: drafts.fileRefused,
+    files: () => attachments.preparing() || attachments.items().length > 0,
+    otherInput: () => props.input?.() !== undefined,
+  })
+  const mention = createMentionPanel({
+    client,
+    token: () => shell.active() ? undefined : mentionAt(draft(), caret()),
+    pick: (entry) => {
+      const token = mentionAt(draft(), caret())
+      if (!token) return
+      const next = insertMention(draft(), token, entry.path, entry.directory)
+      setDraft(next.text)
+      composer?.focus()
+      composer?.setSelectionRange(next.caret, next.caret)
+      setCaret(next.caret)
+    },
+  })
 
   function moveHistory(delta: 1 | -1): boolean {
     const next = browseHistory(box(), sentMessages(state().blocks), delta)
@@ -288,6 +306,7 @@ export function Composer(props: {
   }
 
   const submit = () => {
+    if (shell.active()) return shell.run()
     const text = draft().trim()
     const attached = attachments.items().length > 0
     if (submissionHeld()) {
@@ -400,6 +419,12 @@ export function Composer(props: {
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing) return
+    if (event.key === "Escape" && shell.active()) {
+      event.preventDefault()
+      shell.back()
+      return
+    }
     if (mention.onKeyDown(event)) return
     if (panel.onKeyDown(event)) return
     if (event.key === "Enter" && !event.shiftKey) {
@@ -446,7 +471,7 @@ export function Composer(props: {
       const active = drafts.adopt(saved)
       questionInteractions.adopt(saved.questions)
       attachments.adopt(active?.attachments ?? [])
-      setDraft(active?.text ?? "")
+      showDraft(active?.text ?? "")
     },
     focus: () => composer?.focus(),
     insertText: (text) => {
@@ -535,13 +560,13 @@ export function Composer(props: {
       {mention.view()}
       {panel.view()}
       <Key each={dockedQuestions()} by={(question) => `${question.sessionId}\u0000${question.block.toolUseId}`}>
-        {(question) => <QuestionPanel block={() => question().block} sessionId={() => question().sessionId} interactions={questionInteractions} current={() => state().windowCurrent} hidden={panel.open} expand={questionAttention.request} />}
+        {(question) => <QuestionPanel block={() => question().block} sessionId={() => question().sessionId} interactions={questionInteractions} current={() => state().windowCurrent} hidden={() => panel.open() || (shell.active() && !questionAttention.panelHidden())} expand={questionAttention.request} />}
       </Key>
 
       <div
         class="composer-field"
         style={{ display: subagentFinished() ? "none" : undefined }}
-        classList={{ dropping: dropping() }}
+        classList={{ dropping: dropping(), "shell-input": shell.active() }}
         // Keep the textarea's focus and keyboard while tapping its actions.
         onPointerDown={(event) => { if (event.target.closest("button")) event.preventDefault() }}
         onMouseDown={(event) => { if (event.target.closest("button")) event.preventDefault() }}
@@ -557,36 +582,8 @@ export function Composer(props: {
           addFiles(files)
         }}
       >
-        <Show when={attachments.items().length > 0}>
-          <div class="composer-attachments" role="list" aria-label="Attachments">
-            <For each={attachments.items()}>
-              {(item) => (
-                <div class="attachment-chip" role="listitem" title={`${item.name ?? item.marker} · ${formatBytes(item.bytes)}`}>
-                  <Show when={item.preview} fallback={<span class="attachment-file"><Icon path={ICONS.file} /></span>}>
-                    {(preview) => <img class="attachment-thumb" src={preview()} alt="" />}
-                  </Show>
-                  <span class="attachment-name">{item.name ?? item.marker}</span>
-                  <button data-input-focus={focusKey("remove", item.marker)} class="attachment-remove" type="button" title="Remove" aria-label={`Remove ${item.name ?? item.marker}`} onClick={() => attachments.remove(item.marker)}>
-                    <Icon path={ICONS.close} size={12} />
-                  </button>
-                </div>
-              )}
-            </For>
-          </div>
-        </Show>
-        {/* The chooser itself. No accept list: the person may pick anything,
-            and a file Flywheel cannot carry is refused with the reason. */}
-        <input
-          ref={(el) => (fileInput = el)}
-          type="file"
-          multiple
-          hidden
-          onChange={(event) => {
-            const files = Array.from(event.currentTarget.files ?? [])
-            event.currentTarget.value = ""
-            addFiles(files)
-          }}
-        />
+        <AttachmentPicker attachments={attachments} remove={removeFile} addFiles={addFiles} focusKey={focusKey} register={el => { fileInput = el }} />
+        <Show when={shell.active()}>{shell.target()}</Show>
         <textarea
           data-input-focus={focusKey("text")}
           ref={(el) => (composer = el)}
@@ -597,8 +594,11 @@ export function Composer(props: {
           rows="1"
           placeholder={composerPlaceholder()}
           value={draft()}
-          autocapitalize="sentences"
-          enterkeyhint="send"
+          // iOS reads these at focus, before the command prefix exists.
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck={false}
+          enterkeyhint={shell.active() ? "go" : "send"}
           disabled={!editable()}
           onInput={(event) => {
             setDraft(event.currentTarget.value)
@@ -617,7 +617,8 @@ export function Composer(props: {
           }}
         />
         <div class="composer-actions">
-          <Show when={!child()}>
+          <Show when={shell.active()}>{shell.backButton()}</Show>
+          <Show when={!child() && !shell.active()}>
             <button
               class="composer-slash"
               data-input-focus={focusKey("commands")}
@@ -661,6 +662,7 @@ export function Composer(props: {
               is how a queued message goes now instead of after the current
               tool call. Resume sits beside it while the session waits to
               continue. */}
+          <Show when={!shell.active()} fallback={shell.runButton()}>
           <Show when={!child()} fallback={
             <>
               <Show when={controls().message}>
@@ -726,6 +728,7 @@ export function Composer(props: {
                 </svg>
               </button>
             </Show>
+          </Show>
           </Show>
         </div>
       </div>

@@ -598,6 +598,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     snapshotPosition: bus.snapshotPosition,
     hasLiveSession: projections.projection.hasLiveSession,
     openChatRunner,
+    openCommandHost: async (sessionId) => await runtimeSupervisor.activateSession(sessionId, { forCommand: true }) ? sessionStore.get(sessionId)?.runner ?? undefined : undefined,
     background: backgroundLane.moduleSnapshot,
     modules: workflowRunOwner().protocolServices({ modules: moduleServices.services, projectRoot, controller: workflows, auth: authRuntime.workflowAuth, authStatus: authRuntime.authStatusProjection, supervisor: runtimeSupervisor, deletion: manager, bus, hosts: workflowHosts }),
   }, () => moduleSelection().enabledModuleIds, options.notify !== undefined), (owned) => { owned.dispose() })
@@ -652,7 +653,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     members: async (rootSessionId) => sessionSubtree(await heldSessionLineage(eventReader).replay(), rootSessionId),
     awaitAcceptedWork: runtimeSupervisor.awaitAcceptedWork,
     runningChildren: (sessionIds) => runningChildSessionIds(eventReader, sessionIds),
-    keptSessions: keeper.sessions,
+    keptSessions: keeper.agentSessions,
     pendingTurnSettlement: (sessionId) => { const entry = sessionStore.get(sessionId); return entry?.kind === "chat" ? entry.runner?.pendingTurnSettlement : undefined },
     backgroundWork: (sessionId) => sessionStore.get(sessionId)?.runner?.backgroundTasks,
     failed: (sessionId) => runtimeSupervisor.runtimeState(sessionId)?.kind === "failed",

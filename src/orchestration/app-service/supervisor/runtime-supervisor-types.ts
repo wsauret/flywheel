@@ -187,8 +187,11 @@ export interface RuntimeSupervisor {
   /** Persist module work before admitting it to the chat's ordinary save point. */
   acceptRetainedOperation(sessionId: string, operation: RetainedOperationAcceptance): Promise<boolean>
   /** Opens the session and attaches its runner. `shown` when a client shows it, which the client's hold keeps until its
-   *  release (`releaseSession`); absent when the runtime opens it for work of its own. */
-  activateSession(sessionId: string, options?: { readonly shown?: true }): Promise<boolean>
+   *  release (`releaseSession`); absent when the runtime opens it for work of its own. `forCommand` attaches the runner
+   *  for a person's shell command, without a turn: it attaches also while the agent's current directory is gone,
+   *  because the command starts in the project root, and agent work stays refused until the directory exists again
+   *  (ARCH-DIRECTORIES-007). */
+  activateSession(sessionId: string, options?: { readonly shown?: true; readonly forCommand?: true }): Promise<boolean>
   /** No client shows the session any more: its runner ends once its turn is
    *  at rest, and the durable session stays as it is (ARCH-RUNTIME-023). Resolves
    *  when the session's actor has taken the release, not when the runner

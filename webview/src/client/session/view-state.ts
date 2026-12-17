@@ -157,6 +157,7 @@ export interface ClientViewState {
    *  reads through `sessionActiveMs`, as the terminal does. */
   readonly activeTime?: Pick<StatusView, "accumulatedActiveMs" | "streamingStartedAt">
   readonly projectRoot?: string
+  readonly projectShell?: SessionState["projectShell"]
   readonly runtimeVersion?: string
   readonly runtimeBuildId?: string | null
   readonly git: GitView
@@ -413,6 +414,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     ...waitingOnOf(status, summaryOf(lists, session.sessionId)?.parentSessionId),
     ...(status === undefined ? {} : { processStatus: status, activeTime: status }),
     ...(session.projectRoot === undefined ? {} : { projectRoot: session.projectRoot }),
+    projectShell: session.projectShell,
     ...(session.runtimeVersion === undefined ? {} : { runtimeVersion: session.runtimeVersion }),
     ...(session.runtimeBuildId === undefined ? {} : { runtimeBuildId: session.runtimeBuildId }),
     git: session.git,

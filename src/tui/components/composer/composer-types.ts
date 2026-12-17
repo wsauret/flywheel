@@ -2,6 +2,7 @@ import type { ModuleRowAction } from "../../../protocol/protocol-module.js"
 import type { ProjectFileEntry } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { Accessor, Component } from "solid-js"
 import type { ChatInput, ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
+import type { ProjectShell } from "../../../infra/substrate/person-shell.js"
 import type { QuestionBlock } from "../../../infra/substrate/events/output-blocks.js"
 import type { AgentInputAnswer } from "../../../protocol/session/question-protocol-types.js"
 import type { LocalRecall } from "../../../protocol/client/chat/chat-submissions.js"
@@ -33,6 +34,14 @@ export interface ComposerHandle {
  *  refuses, then costs the person no retyping. */
 export type ComposerSubmitResult = boolean | { readonly accepted: Promise<boolean> }
 
+export type ShellPrompt = { readonly problem: string } | {
+  readonly shell: ProjectShell
+  readonly projectRoot: string
+  readonly agentCwd: string | null
+  /** Resolves with the accepting chat, or undefined to leave the draft in place. */
+  readonly run: (command: string) => Promise<string | undefined>
+}
+
 export interface ComposerProps {
   ref?: (handle: ComposerHandle) => void
   foregroundId: Accessor<string | undefined>
@@ -41,6 +50,7 @@ export interface ComposerProps {
   interruptible: Accessor<boolean>
   pendingQuestion: Accessor<QuestionBlock | undefined>
   inChat: Accessor<boolean>
+  projectShell: Accessor<ShellPrompt>
   lineWidth: Accessor<number>
   completableNames: () => string[]
   dispatchableNames: () => string[]

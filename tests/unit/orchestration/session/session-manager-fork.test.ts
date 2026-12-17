@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it } from "bun:test"
 import { mkdirSync, realpathSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { planSessionContent } from "../../../../src/infra/substrate/session-content"
+import { newPersonShellId } from "../../../../src/infra/substrate/person-shell"
+import { extractToolContentFact } from "../../../../src/infra/substrate/runtime-facts/tool-content-extraction"
+import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type LocalSqliteEventStore, type GuardedEventStoreAppend } from "../../../../src/infra/substrate/store/event-store-types"
 import { createSessionManager, SessionForkRefusal } from "../../../../src/orchestration/session/manager"
@@ -96,6 +99,53 @@ function appendSourceTelemetry(store: LocalSqliteEventStore, sourceSessionId: st
 afterEach(cleanupTmpRoot)
 
 describe("SessionManager.forkChat", () => {
+  it("keeps the selected branch's shell results in the fork without taking its running command", async () => {
+    const { deps, store } = makeDepsWithStore(makeTmpDir())
+    const manager = createSessionManager(deps)
+    const { sourceSessionId, source } = await seedChat(manager, store)
+    const writer = asAsyncEventWriter(store)
+    const record = createSessionFactWriter({ writer, sessionId: sourceSessionId })
+    const tree = new ConversationTree(await ConversationTreeStorage.open({
+      conversationId: source.conversationId, sessionId: sourceSessionId, store: asAsyncEventReadSurface(store), writer,
+    }))
+    const commands = [
+      { id: newPersonShellId(), output: "small", exitCode: 0 },
+      { id: newPersonShellId(), output: "retained\n".repeat(500), exitCode: 2 },
+      { id: newPersonShellId(), output: undefined, exitCode: undefined },
+    ]
+    try {
+      for (const { id, output, exitCode } of commands) {
+        const description = "echo example"
+        const content = JSON.stringify({ shell: "Bash", projectRoot: "/original", command: description })
+        await tree.appendMessage({ kind: "system", content, displayOnly: true }, id)
+        const command = { toolUseId: id, processId: `process-${id}`, description, startedAtMs: 100 }
+        await record.record({ type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { ...command, state: "running" } })
+        if (output === undefined) continue
+        await record.record({ type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: {
+          ...command, state: "settled", status: exitCode === 0 ? "completed" : "failed", exitCode, settledAtMs: 150,
+        } })
+        const tail = extractToolContentFact({ type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, output } })
+        await record.record(tail.fact, tail.contentRows)
+      }
+    } finally { tree.dispose(); record.dispose() }
+    const sessionId = await manager.forkChat(sourceSessionId)
+    const fork = await manager.read(sessionId)
+    if (fork?.kind !== "chat") throw new Error("expected fork")
+    expect(store.read({ aggregateId: `session:${sessionId}`, types: ["tool.background_command.recorded"] }).map(row => row.payload.state)).toEqual(["settled", "settled"])
+    const projection = new SessionTranscriptProjection({ sessionId, conversationId: fork.conversationId, executionCwd: deps.projectRoot, store: asAsyncEventReadSurface(store) })
+    try {
+      const history = await projection.read()
+      if (!history) throw new Error("expected fork history")
+      for (const { id, output, exitCode } of commands) {
+        if (exitCode === undefined) continue
+        expect(await history.readBlock(history.indexOf(`tool:${id}`))).toMatchObject({
+          id, exitCode, content: output, endedAt: 150, executionCwd: "/original", personShell: { shell: "Bash", outcome: exitCode === 0 ? "completed" : "failed" },
+        })
+      }
+      expect(history.pendingWatchIds).toEqual([])
+    } finally { await projection.dispose() }
+  })
+
   it("copies private tool data across a reset, but not the open exchange or a context-only seed", async () => {
     const { deps, store } = makeDepsWithStore(makeTmpDir())
     const counter = countStateRequests(deps.projectionReader)

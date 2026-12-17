@@ -128,12 +128,26 @@ export async function missingCurrentExecutionCwd(session: ReplayedSession | null
  *  over its current directory. A current directory that is gone refuses the
  *  chat's work, as a send to a chat with no runner meets it, and the refusal
  *  writes its one record. */
-export async function chatRunnerExecutionCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }): Promise<string> {
+async function chatRunnerExecutionCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }): Promise<string> {
   try {
     return executionCwdFromSession(session, ids.sessionId, projectRoot, currentExecutionCwd(session, projectRoot, await readExecutionDirectoryMoves(reader)))
   } catch (error) {
     if (error instanceof MissingExecutionDirectoryError) recordMissingExecutionDirectoryRefusal(ids)
     throw error
+  }
+}
+
+/** The directory that a chat's runner starts in (`chatRunnerExecutionCwd`),
+ *  and whether agent work waits for it. A person's shell command starts in the
+ *  project root, so a runner `forCommand` starts also while the chat's current
+ *  directory is gone, in that directory's recorded path, and agent work then
+ *  waits until the directory exists again. */
+export async function chatRunnerStartCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventStateReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }, forCommand: boolean): Promise<{ readonly executionCwd: string; readonly agentDirectoryGone: boolean }> {
+  try {
+    return { executionCwd: await chatRunnerExecutionCwd(session, projectRoot, reader, ids), agentDirectoryGone: false }
+  } catch (error) {
+    if (!forCommand || !(error instanceof MissingExecutionDirectoryError)) throw error
+    return { executionCwd: await readCurrentExecutionCwd(session, projectRoot, reader), agentDirectoryGone: true }
   }
 }
 

@@ -63,6 +63,23 @@ interface ToolEntryProps {
 }
 
 export function ToolEntry(props: ToolEntryProps) {
+  return <Show when={props.block.personShell} fallback={<AgentToolEntry {...props} />}>
+    <PersonShellRow {...props} />
+  </Show>
+}
+
+function PersonShellRow(props: ToolEntryProps) {
+  const rowWidth = useRowWidth()
+  const measured = createMeasuredWidth(() => rowWidth.width() - BLOCK_GUTTER_WIDTH)
+  return <BlockFrame active={() => toolProcess(props.rowControls?.status(), props.block.id).managed}>
+    <box ref={measured.ref}>
+      <ToolRow tool={props.block} streamingToolText={props.streamingToolText} rowControls={props.rowControls}
+        onHydrateBody={props.onHydrateBody} availWidth={measured.width()} padLeft={0} hideStatusIcon />
+    </box>
+  </BlockFrame>
+}
+
+function AgentToolEntry(props: ToolEntryProps) {
   const themeCtx = useTheme()
   const { theme } = themeCtx
   const navigateUri = useNavigateUri()

@@ -138,6 +138,8 @@ describe("protocol package closure", () => {
         "infra/substrate/output/run-labels.ts",
         "infra/substrate/output/text/summary-line.ts",
         "infra/substrate/output/tools/tool-row-header.ts",
+        // The project shell and row codecs use Effect Schema and Web Crypto only.
+        "infra/substrate/person-shell.ts",
         "infra/substrate/session-content-schema.ts",
         // Reviewed: a client names the chat it opens with the one session id
         // allocator, which needs only the Web Crypto global.

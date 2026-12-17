@@ -5,7 +5,7 @@ import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../..
 import { InvariantViolation } from "../../../../src/infra/guards/invariant";
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence";
-import { countToolCall, createToolExecutionProjection as createAsyncToolExecutionProjection, initialToolCallCount, TOOL_EXECUTION_FACT_TYPES } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection";
+import { countToolCall, createToolExecutionProjection as createAsyncToolExecutionProjection, initialToolCallCount, recordToolCallOutcome, TOOL_EXECUTION_FACT_TYPES, unfinishedToolUseIds } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection";
 import type { SessionRuntimeFact } from "../../../../src/orchestration/session/runtime-facts/session-runtime-event-types";
 
 const directory = temporaryDirectories();
@@ -170,6 +170,29 @@ describe("tool execution identity projection", () => {
       kind: "schema-mismatch", eventPosition: conflict.position,
       detail: expect.stringContaining(`position ${conflict.position} duplicates terminal evidence`),
     });
+  });
+
+  it("does not recover a person's inline or referenced shell output as a missing agent call", async () => {
+    const sessionId = "shell-output";
+    appendFact(sessionId, outputFact("person-shell:inline"));
+    const output = "saved output\n".repeat(200);
+    const evidence = contentEvidence(output);
+    store.append({
+      aggregateId: `session:${sessionId}`, type: "tool.execution_output.recorded", version: 2, timestamp: Date.now(), actor: "flywheel", sessionId,
+      payload: { toolUseId: "person-shell:stored", output: { sha256: evidence.sha256, bytes: evidence.bytes, preview: evidence.preview } },
+      contentRows: [{ sha256: evidence.sha256, content: output, bytes: evidence.bytes }],
+    });
+    const state = await replay(sessionId);
+    const count = initialToolCallCount();
+    const outcomes = new Map();
+    for (const fact of store.read({ aggregateId: `session:${sessionId}`, types: TOOL_EXECUTION_FACT_TYPES })) {
+      countToolCall(count, fact);
+      recordToolCallOutcome(outcomes, fact);
+    }
+    expect([...unfinishedToolUseIds(state)]).toEqual([]);
+    expect(state.toolCount).toBe(0);
+    expect(count.topLevel).toBe(0);
+    expect(outcomes.size).toBe(0);
   });
 
   it("counts the calls the reducer holds from stored facts, without tool content", async () => {

@@ -149,6 +149,8 @@ export interface TuiModule {
   readonly faultNotice?: (notice: TuiFaultNotice, health: RuntimeHealth, host: TuiFaultNoticeHost) => TuiFaultNotice
   readonly createClient?: (host: import("./tui-module-client.js").TuiModuleClientHost) => import("./tui-module-client.js").TuiModuleClient
   readonly id: ModuleId
+  /** Runs a person's command once, in the runtime's project directory. */
+  readonly runShell?: (client: Pick<RuntimeClient, "dispatch">, sessionId: string, command: string) => Promise<{ ok: true } | { ok: false; error: string }>
   /** Rendered above the composer for the foreground session, in registry order. */
   readonly strip?: (props: TuiStripProps) => JSX.Element
   /** Read only when the person opens Status. */

@@ -1,5 +1,6 @@
 import { MutationEvidenceSchema } from "../file-mutations/mutation-evidence-schema.js"
 import { ToolResultActionSchema } from "./tool-result-action.js"
+import { PersonShellSchema } from "../person-shell.js"
 import { ToolActionSchema } from "../../definitions/workflow/workflow-types.js"
 import { Schema } from "effect"
 import type { MessageProducer } from "./chat-input.js"
@@ -18,8 +19,8 @@ import { SessionRelationSchema } from "./chat-input-schema.js"
 //   - ToolEntry.{invocationBody,linkUri,diff,content,filetype,exitCode}: set only when the tool surfaces them.
 //     Generated mutation input uses content/filetype as provisional evidence
 //     through pending and failure; mutationEvidence names settled evidence.
-//   - ToolEntry.executionCwd: set on every row that a model's tool call produced, as the directory in effect
-//     when that call ran. A row that no call produced, such as a provider-less tool, has none.
+//   - ToolEntry.executionCwd: the directory in effect when the model's call ran, or the project root
+//     for a person's shell command.
 //   - ToolEntry.targetSessionId: set only for a call whose display declares the session it addresses.
 //     The transcript projection reads it and the wire edges (frontend-output-blocks.ts) drop it.
 //   - ToolEntry.mutationEvidence: set only from the recorded result of a tool that publishes a durable mutation
@@ -182,6 +183,7 @@ const ToolEntryBaseSchema = Schema.Struct({
   /** Bounded settlement summary. File descriptors and patch bytes stay in the manifest. */
   mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
   background: Schema.optionalKey(Schema.Boolean),
+  personShell: Schema.optionalKey(PersonShellSchema),
   /** When work that outlived the call ended, such as a background command
    *  that ran on after its launch returned. Absent while that work runs and
    *  when no end was recorded. */

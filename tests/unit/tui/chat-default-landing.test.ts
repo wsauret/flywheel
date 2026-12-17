@@ -5,7 +5,10 @@ import { commandsToOptions } from "../../../src/tui/commands/command-catalog.js"
 import { buildCommandCatalog, publishedCommands } from "../../helpers/command-catalog.js"
 import { buildCommandDefinitions } from "../../../src/tui/commands/command-definitions.js"
 import { createCommandDispatch } from "../../../src/tui/commands/command-dispatch.js"
-import { useCommands } from "../../../src/tui/hooks/composer/use-commands.js"
+import { projectShellPrompt, useCommands } from "../../../src/tui/hooks/composer/use-commands.js"
+import { bashTui } from "../../../src/tui/modules/bash/index.js"
+import { mountPrompt } from "./components/composer/prompt-area-fixture.js"
+import type { ComposerHandle } from "../../../src/tui/components/composer/composer-types.js"
 import type { BuiltInCommandDescriptor, OffCommandDescriptor, RuntimeCommandInvocation } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { ChatInput } from "../../../src/infra/substrate/events/chat-input.js"
 import { createSessionCreator, type SessionCreator } from "../../../src/tui/hooks/sessions/create-session-creator.js"
@@ -94,19 +97,22 @@ function createLandingHarness(id?: string) {
       statusView: () => undefined,
       chatMark: () => undefined,
       outputView: () => undefined,
+      pendingDiscards: (): ReadonlySet<string> => new Set(),
     }
     const draftCache = createDraftCache()
+    let adoptDraft = draftCache.adopt
+    const mount = (handle: ComposerHandle) => { adoptDraft = handle.adoptDraft }
     const tabs = createTabState({ signals, sessions: () => [] })
     const dispatch = mock((_command: Extract<FrontendMutation, { type: "chat.open" }>) => { entered.resolve(); return request.promise })
     let settlement: ReturnType<SessionCreator["startChat"]> | undefined
     const showToast = mock((_toast: { message: string; variant: string }) => {})
     const h = createHarness({ signals, showToast, startChat: (input) => { settlement = creator.startChat(input); return settlement } })
     const creator = createSessionCreator({
-      signals, appService: { dispatch }, ...tabs, draftCache, adoptDraft: draftCache.adopt,
+      signals, appService: { dispatch }, ...tabs, draftCache, adoptDraft: (key, sessionId) => adoptDraft(key, sessionId),
       seedSessionCatalogRow: () => {}, startKnownEmptyTranscript: () => {}, retireTransientSession: () => {},
       showToast,
     })
-    return { ...h, showToast, creator, signals, draftCache, tabs, dispatch, request, entered: entered.promise, settled: () => settlement! }
+    return { ...h, showToast, creator, signals, draftCache, mount, tabs, dispatch, request, entered: entered.promise, settled: () => settlement! }
   })
 }
 
@@ -138,6 +144,65 @@ describe("Chat as Default Landing — /new command", () => {
 })
 
 describe("no-session commands", () => {
+  it("addresses the foreground chat only and leaves an uncertain result for a person to check", async () => {
+    const h = createLandingHarness("here")
+    const dispatch = recordedDispatch(h.runtimeMutations, runtimeDispatch({ "bash.run": () => { throw new Error("connection lost") } }))
+    const deps = {
+      signals: {
+        ...h.signals, projectRoot: () => "/project", sessionExecutionCwd: () => "/project/worktree",
+        sessionInputMode: () => ({ kind: "chat" } as const), projectShell: () => "Bash" as const, runtimeHealth: () => ({ kind: "healthy" } as const),
+      },
+      services: { appService: { dispatch, query: async () => { throw new Error("Unexpected read") } }, showToast: h.showToast },
+      startChat: h.deps.startChat, runShell: () => bashTui.runShell, drafts: h.draftCache,
+    }
+    expect(projectShellPrompt({ ...deps, runShell: () => undefined })).not.toHaveProperty("run")
+    expect(projectShellPrompt({ ...deps, signals: { ...deps.signals, projectShell: () => undefined } })).not.toHaveProperty("run")
+    expect(projectShellPrompt({ ...deps, signals: { ...deps.signals, sessionInputMode: () => ({ kind: "message" }) } })).not.toHaveProperty("run")
+    const target = projectShellPrompt(deps)
+    if ("problem" in target) throw new Error(target.problem)
+    expect(target.projectRoot).toBe("/project")
+    expect(target.agentCwd).toBe("/project/worktree")
+    expect(await target.run("pwd")).toBeUndefined()
+    expect(h.runtimeMutations.mock.calls).toEqual([[{ type: "bash.run", sessionId: "here", command: "pwd" }]])
+    expect(h.showToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Check the transcript") }))
+    expect(h.deps.sendMessage).not.toHaveBeenCalled()
+    expect(h.dispatch).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])("opens an empty chat before running only the visible project command (opened: %s)", async opened => {
+    const h = createLandingHarness()
+    const appService = { dispatch: recordedDispatch(h.runtimeMutations, runtimeDispatch({ "bash.run": () => ({ ok: true }) })), query: async () => { throw new Error("Unexpected read") } }
+    const result = await mountPrompt({
+      draftCache: h.draftCache, ref: h.mount,
+      foregroundId: () => { const target = h.signals.foregroundTarget(); return target?.kind === "pending" ? target.key : target?.sessionId },
+      projectShell: () => projectShellPrompt({
+        signals: {
+          ...h.signals, projectRoot: () => "/project", sessionExecutionCwd: () => null,
+          sessionInputMode: () => ({ kind: "chat" }), projectShell: () => "Bash", runtimeHealth: () => ({ kind: "healthy" }),
+        },
+        services: { appService, showToast: h.showToast }, startChat: h.deps.startChat, runShell: () => bashTui.runShell, drafts: h.draftCache,
+      }),
+      onSubmit: h.handleComposerSubmit,
+    })
+    try {
+      await result.flush()
+      await result.mockInput.pasteBracketedText("! pwd")
+      result.mockInput.pressEnter()
+      expect(h.dispatch.mock.calls).toEqual([[{ type: "chat.open" }]])
+      expect(h.runtimeMutations).not.toHaveBeenCalled()
+      h.request.resolve(opened ? { ok: true, sessionId: "created" } : { ok: false, error: "cannot open" })
+      await result.flush()
+      expect(h.deps.sendMessage).not.toHaveBeenCalled()
+      if (opened) {
+        expect(h.runtimeMutations.mock.calls).toEqual([[{ type: "bash.run", sessionId: "created", command: "pwd" }]])
+        expect(result.captureCharFrame()).not.toContain("! pwd")
+      } else {
+        expect(h.runtimeMutations).not.toHaveBeenCalled()
+        expect(result.captureCharFrame()).toContain("! pwd")
+      }
+    } finally { result.renderer.destroy() }
+  })
+
   it("opens status without a foreground session", () => {
     const { deps, handleComposerSubmit } = createHarness({ signals: { foregroundId: () => undefined, foregroundTarget: () => undefined, sessionInputMode: () => null } })
 

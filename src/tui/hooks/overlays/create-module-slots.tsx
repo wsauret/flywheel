@@ -43,6 +43,7 @@ export interface ModuleSlots {
   /** The rows every module contributes to the welcome card, the status
    *  modal, and Settings, for the foreground session, in registry order. */
   readonly composerStatus: Accessor<readonly ModuleComposerStatus[]>
+  readonly runShell: Accessor<TuiModule["runShell"]>
   readonly introRows: Accessor<readonly ModuleRow[]>
   readonly statusRows: Accessor<readonly ModuleRow[]>
   readonly settingsRows: Accessor<readonly ModuleSettingsRow[]>
@@ -63,6 +64,7 @@ export interface ModuleSlots {
 export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
   const foreground = createDomainReader(deps.intakes, deps.foregroundId, deps.answering)
   const composerStatus = createMemo(() => moduleComposerStatus(foreground, deps.enabled()))
+  const runShell = () => deps.modules.find(module => module.runShell && deps.enabled()?.includes(module.id))?.runShell
   const introRows = createMemo(() => moduleRows("intro", foreground, deps.enabled()))
   const settingsRows = createMemo(() => moduleRows("settings", foreground, deps.enabled()))
   // Until the runtime publishes a selection, every module counts as enabled.
@@ -196,7 +198,7 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
     })
   }
 
-  return { composerStatus, introRows, statusRows, settingsRows, refreshStatus, Strips, surfaces }
+  return { composerStatus, runShell, introRows, statusRows, settingsRows, refreshStatus, Strips, surfaces }
 }
 
 /** The keys every surface answers: the surface's own handler first, then

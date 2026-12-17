@@ -386,7 +386,7 @@ describe("executor generations", () => {
     await f.clock.advance(STABLE_LIFETIME_MS)
     // Nothing refuses the person's message: the replacement waits for its
     // opening, then cuts its work for the successor to continue.
-    const message = f.generations.serving("person")
+    const message = f.generations.serving(executionAskerOf({ type: "bash.run", sessionId: "chat", command: "pwd" }))
     expect(f.generations.replacementHold()).toBe("opening")
     expect((await message).generation).toBe(2)
     await settle()

@@ -50,6 +50,8 @@ const noActions = {
   background: noAction,
   watch: noAction,
   resume: noAction,
+  run: noAction,
+  chat: noAction,
 } satisfies { [Action in ComposerControlAction]: () => void }
 
 export function spanColor(frame: CapturedFrame, text: string): RGBA | undefined {

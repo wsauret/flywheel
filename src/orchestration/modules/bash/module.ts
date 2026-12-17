@@ -5,6 +5,9 @@ import type { ToolDeclaration } from "../../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
 import { backgroundShellModuleRequirements } from "../../module-contract/module-requirements.js"
 import { moduleDisabledReason } from "../../../protocol/runtime/module-ids.js"
+import { bashProtocol } from "../../../protocol/modules/bash.js"
+import { moduleProtocol } from "../../app-service/module-protocol-host.js"
+import { bashHost, createBashHost, createBashProtocol } from "./protocol.js"
 
 function holdMs(kernel: KernelToolDeps): number | undefined {
   const seconds = kernel.foregroundBashHoldSeconds
@@ -68,7 +71,9 @@ export const bashModule = {
   id: "bash",
   headless: { order: 0 },
   dependencies: [],
+  protocol: moduleProtocol({ contract: bashProtocol, create: createBashProtocol }),
   contributions: [
+    { domain: "chatHosts", id: "bash", value: { handle: bashHost, create: createBashHost } },
     { domain: "tools", id: "bash", value: { kind: "tool", name: "bash", declaration: bash } },
     // Methods that only a shell can run, such as the worktree lifecycle that the shell's worktree gate names (ARCH-STRUCTURE-031).
     { domain: "definitions", id: "bash", value: { kind: "bundle", root: fileURLToPath(new URL("definitions", import.meta.url)) } },

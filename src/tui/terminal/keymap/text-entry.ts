@@ -110,7 +110,7 @@ export interface TextEntryKeyEvent extends PrintableTextKeyEvent {
 }
 
 /** Resolves a terminal key without consuming application-owned control chords. */
-function resolveTextEntryAction(event: TextEntryKeyEvent): TextEntryAction | undefined {
+export function resolveTextEntryAction(event: TextEntryKeyEvent): TextEntryAction | undefined {
   return TEXT_ENTRY_KEY_BINDINGS.find((binding) => bindingMatches(binding, event))?.action
 }
 

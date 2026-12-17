@@ -117,6 +117,16 @@ describe("request stream", () => {
     expect(stream.promptEnded(TEXT_RESULT)).toEqual([]);
   });
 
+  test("an ACP call cannot claim a person's command identity", () => {
+    const { stream } = requestStream();
+    const events = [...feed(stream, [{ ...TOOL_CALL, toolCallId: "person-shell:reserved" }]), ...stream.toolCall(MCP_CALL)];
+    const ids = events.flatMap(event => event.kind === "tool_use" ? [event.toolCall.id]
+      : event.kind === "tool_input_start" || event.kind === "tool_input_delta" ? [event.toolUseId] : []);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(1);
+    expect(ids[0]).not.toStartWith("person-shell:");
+  });
+
   test("the call and final answer report their own rows and only the answer checks the prompt aggregate", () => {
     const ledger = rowLedger(
       { inputTokens: 2120, cacheReadTokens: 2732, outputTokens: 30, reasoningTokens: 0 },

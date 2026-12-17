@@ -138,6 +138,8 @@ export interface ConversationTreeWriterController {
   commitBackgroundNotification(notification: HeldBackgroundNotification): Promise<string | null>
   /** Commit a transcript-only system message. It appends immediately while
    *  idle and queues behind the current turn while foreground work is active.
+   *  A display-only message appends immediately in every case, as the
+   *  writer's `commitUserTurn` states, and answers its entry id.
    *  A structured input additionally persists the review evidence under the
    *  summary; a bare string is the same message with no evidence. */
   commitSystemMessage(message: string | SystemMessageInput): Promise<string | null>

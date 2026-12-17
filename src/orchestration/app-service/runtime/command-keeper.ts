@@ -40,10 +40,9 @@ import { mapRuntimeEventToSessionRuntimeFacts } from "../../../infra/substrate/r
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
 import { extractToolContentFact } from "../../../infra/substrate/runtime-facts/tool-content-extraction.js"
 import { createBackgroundExecutionOwner, type BackgroundExecutionOwner } from "../../agent-runtime/background-execution/background-execution-owner.js"
-import { createBackgroundWorkRegistry } from "../../session/control/background-work/background-work.js"
-import { settleCommandHandover, type CommandHandoverAuthority } from "../../agent-runtime/background-execution/command-handover.js"
+import { createBackgroundWorkRegistry, type ActiveBackgroundCommandDescriptor } from "../../session/control/background-work/background-work.js"
+import { completionOf, settleCommandHandover, type CommandHandoverAuthority } from "../../agent-runtime/background-execution/command-handover.js"
 import { emitBackgroundCommandRecorded, emitToolExecutionOutputRecorded } from "../../agent-runtime/runner/emit.js"
-import type { ManagedCommand } from "../../agent-runtime/tools/bash/execution/managed-command.js"
 import { commandHandoversOfAsync, type StoredCommandHandover } from "../../session/command-handover.js"
 import type { SessionManager } from "../../session/manager.js"
 import { createSessionFactWriter } from "../../session/persistence/session-fact-writer.js"
@@ -61,6 +60,10 @@ export interface CommandKeeper {
   take(stored: StoredCommandHandover, receiveOutput: (text: string) => void): Promise<OwnedProcess | undefined>
   /** The sessions a kept command runs in, which keep the project open. */
   sessions(): readonly string[]
+  /** Only sessions whose agent still awaits a kept command. */
+  agentSessions(): readonly string[]
+  /** Stoppable commands of one resident conversation, without a history read. */
+  liveCommands(sessionId: string, conversationId: string): readonly ActiveBackgroundCommandDescriptor[] | undefined
   /** Stop from a kept command's card; false when no kept command answers. */
   terminate(sessionId: string, toolUseId: string): boolean
   /** Told the session whose kept commands changed. */
@@ -87,10 +90,7 @@ type StreamingToolTextSnapshot = ReturnType<StreamingToolTextStore["snapshot"]>
 
 interface KeptConversation {
   readonly sessionId: string
-  readonly conversationId: string
-  readonly authority: CommandHandoverAuthority
   readonly owner: BackgroundExecutionOwner
-  readonly outputWrites: Map<string, Promise<void>>
 }
 
 export function createCommandKeeper(input: {
@@ -130,8 +130,6 @@ export function createCommandKeeper(input: {
     tails.clearSilently(toolUseId)
   }
   const keyOf = (owner: { readonly sessionId: string; readonly conversationId: string }): string => `${owner.sessionId}\0${owner.conversationId}`
-  const commandsOf = (owner: BackgroundExecutionOwner): ManagedCommand[] =>
-    owner.tasks.processRecords().flatMap((record) => owner.tasks.processCommand(record.id) ?? [])
   const track = (write: Promise<void>, failure: string, sessionId: string): void => {
     const tracked: Promise<void> = write
       .catch((err: unknown) => { log.warn(failure, { sessionId, error: errorMessage(err) }) })
@@ -173,43 +171,26 @@ export function createCommandKeeper(input: {
     }
   }
 
-  /** Retires the row of a kept command that ended with its completion, which
-   *  the retirement holds for its conversation, and then removes the record
-   *  its supervisor kept, which the completion now carries. */
-  const retire = (kept: KeptConversation, text: string, key: string | undefined): void => {
-    const command = commandsOf(kept.owner).find((candidate) => candidate.meta.notificationKey === key)
-    if (key === undefined || command === undefined) return
-    track((async () => {
-      const output = command.meta.toolUseId === undefined ? undefined : kept.outputWrites.get(command.meta.toolUseId)
-      const stored = (await commandHandoversOfAsync(kept.authority.projectionReader, kept.sessionId, kept.conversationId)).find(({ row }) => row.processId === command.meta.id)
-      if (stored === undefined) return
-      try {
-        await settleCommandHandover(input.writer, stored, { key, text }, output)
-      } finally {
-        if (command.meta.toolUseId !== undefined) kept.outputWrites.delete(command.meta.toolUseId)
-      }
-      changed(kept.sessionId)
-    })(), "a kept command ended, and its row could not be retired; a later generation settles it", kept.sessionId)
-  }
-
   const hold = (current: CommandHandoverAuthority, sessionId: string, conversationId: string): KeptConversation => {
     const recordOutput = outputRecorder(sessionId)
     const recordCommand = commandRecorder(sessionId)
-    const kept: KeptConversation = {
+    return {
       sessionId,
-      conversationId,
-      authority: current,
-      outputWrites: new Map(),
       owner: createBackgroundExecutionOwner(createBackgroundWorkRegistry({
         kind: "chat",
-        enqueueNotification: (text, key) => { retire(kept, text, key) },
+        enqueueNotification: () => {},
+        settleKeptCommand: (command, result, output) => {
+          track((async () => {
+            const stored = (await commandHandoversOfAsync(current.projectionReader, sessionId, conversationId)).find(({ row }) => row.processId === command.meta.id)
+            if (stored === undefined) return
+            await settleCommandHandover(input.writer, stored, completionOf(command, result), output)
+            changed(sessionId)
+          })(), "a kept command ended, and its row could not be retired; a later generation settles it", sessionId)
+        },
         onChange: () => { changed(sessionId) },
         onExecutionOutput: (toolUseId, output) => { growLiveTail(sessionId, toolUseId, output) },
-        onExecutionOutputRecorded: (toolUseId, output, identity, edits) => {
-          const recorded = emitToolExecutionOutputRecorded((event) => recordOutput(event, toolUseId), toolUseId, output, identity, edits)
-          kept.outputWrites.set(toolUseId, recorded)
-          return recorded
-        },
+        onExecutionOutputRecorded: (toolUseId, output, identity, edits) =>
+          emitToolExecutionOutputRecorded((event) => recordOutput(event, toolUseId), toolUseId, output, identity, edits),
         onCommandRecorded: (record) => { emitBackgroundCommandRecorded(recordCommand, record) },
         // No agent of the conversation can take a turn while the keeper
         // holds its commands, so a kept watch keeps its place for the host
@@ -217,13 +198,12 @@ export function createCommandKeeper(input: {
         holdsWatchEvents: () => true,
       }), { authority: current, sessionId, conversationId, holder: "keeper" }),
     }
-    return kept
   }
 
   /** Ends every command `kept` holds and waits for each end, whose
    *  completion retires its row. */
   const endHeld = async (kept: KeptConversation): Promise<void> => {
-    const running = commandsOf(kept.owner).filter((command) => kept.owner.tasks.processRecord(command.meta.id)?.status === "running")
+    const running = [...kept.owner.tasks.liveCommands().values()]
     for (const command of running) command.stop()
     await Promise.all(running.map((command) => command.done))
   }
@@ -233,7 +213,7 @@ export function createCommandKeeper(input: {
     const ending = [...conversations].filter(([, kept]) => kept.sessionId === sessionId)
     for (const [key] of ending) conversations.delete(key)
     liveTails.delete(sessionId)
-    const commands = ending.reduce((sum, [, kept]) => sum + commandsOf(kept.owner).length, 0)
+    const commands = ending.reduce((sum, [, kept]) => sum + kept.owner.tasks.liveCommands().size, 0)
     if (commands > 0) log.info("ending the kept commands of a deleted session", { sessionId, commands })
     await Promise.all(ending.map(([, kept]) => kept.owner.close()))
   }
@@ -269,6 +249,8 @@ export function createCommandKeeper(input: {
       return taken
     },
     sessions: () => [...new Set([...conversations.values()].filter(({ owner }) => owner.shell.hasActiveCommands()).map(({ sessionId }) => sessionId))],
+    agentSessions: () => [...new Set([...conversations.values()].filter(({ owner }) => owner.tasks.awaitedTaskCount() > 0).map(({ sessionId }) => sessionId))],
+    liveCommands: (sessionId, conversationId) => conversations.get(keyOf({ sessionId, conversationId }))?.owner.tasks.activeBackgroundCommands(),
     terminate(sessionId, toolUseId) {
       return [...conversations.values()].some((kept) => kept.sessionId === sessionId && kept.owner.tasks.terminate(toolUseId))
     },

@@ -1,15 +1,17 @@
 import { describe, expect, it } from "bun:test"
+import { join } from "node:path"
 import { openExistingTree, transcriptFixture, transcriptStores } from "./_transcript-projection-fixtures"
 import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
 import { createTranscriptProjectionCache } from "../../../../src/orchestration/app-service/projections/output/transcript-projection-cache"
 import { readAllOutputBlocks } from "../../../helpers/indexed-output"
 import { planStoredAttachment } from "../../../../src/infra/substrate/stored-images"
+import { projectShellFor } from "../../../../src/infra/substrate/person-shell"
 
 let baseDir: string
 let store: LocalSqliteEventStore
 
-const { appendSessionFact, createChat } = transcriptFixture(() => store, () => baseDir)
+const { appendSessionFact, createChat, immediateWriter } = transcriptFixture(() => store, () => baseDir)
 transcriptStores((nextStore, directory) => {
   store = nextStore
   baseDir = directory
@@ -211,5 +213,36 @@ describe("SessionTranscriptProjection questions", () => {
     })
     await projection.dispose()
     writer.dispose()
+  })
+
+  it("shows a person's command where it was accepted, in the project root, before and after the question it follows settles", async () => {
+    const { sessionId, conversationId } = await createChat()
+    const tree = await openExistingTree({ conversationId, sessionId, store, writer: immediateWriter() })
+    const id = "person-shell:0c6f0d3e-8f4e-4b55-9d0a-6f2d8e1b7a90"
+    await tree.appendMessages([
+      { kind: "user", content: "ask" },
+      { kind: "assistant", content: [{ type: "tool_use", id: "ask-1", name: "ask_user", input: {} }] },
+    ])
+    const shell = projectShellFor(process.platform)
+    const content = JSON.stringify({ shell, projectRoot: baseDir, command: "pwd" })
+    await tree.appendMessage({ kind: "system", content, displayOnly: true }, id)
+    await tree.appendMessage({ kind: "system", content: "other notice", displayOnly: true }, "notice")
+    const read = async () => {
+      const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(store), executionCwd: join(baseDir, "worktree") })
+      try {
+        return await readAllOutputBlocks(await projection.read())
+      } finally {
+        await projection.dispose()
+      }
+    }
+    const pending = await read()
+    const row = pending.findIndex((block) => "id" in block && block.id === id)
+    expect(pending[row]).toMatchObject({ kind: "tool", presentation: { name: `You · ${shell}`, detail: "pwd" }, executionCwd: baseDir, personShell: { shell } })
+    expect(pending[row + 1]).toMatchObject({ kind: "system", id: "notice", message: "other notice" })
+    await tree.appendMessage({ kind: "toolResult", toolUseId: "ask-1", content: [{ type: "text", text: "yes" }] })
+    const settled = await read()
+    expect(settled.findIndex((block) => "id" in block && block.id === id)).toBe(row)
+    expect(settled.filter((block) => "id" in block && block.id === id)).toHaveLength(1)
+    tree.dispose()
   })
 })

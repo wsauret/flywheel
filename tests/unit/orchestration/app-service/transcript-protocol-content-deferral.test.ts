@@ -11,6 +11,9 @@ import { FIXTURE_EXECUTION_CWD } from "../../../helpers/directories.js"
 import { createMutationEvidenceRecovery } from "../../../../src/orchestration/session/history/mutation-evidence-recovery.js"
 import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
+import { createRuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
+import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper.js"
+import { extractToolContentFact } from "../../../../src/infra/substrate/runtime-facts/tool-content-extraction.js"
 
 async function openExistingTree(options: Parameters<typeof tryOpenConversationTree>[0]) {
   const tree = await tryOpenConversationTree(options)
@@ -368,6 +371,37 @@ describe("bounded output history content deferral", () => {
       } finally {
         await recreated.dispose()
       }
+    })
+  })
+
+  it("ships each person's command with its bounded tail and reads the whole output only by identity", async () => {
+    await withDerivedChatHistory([{ kind: "assistant", content: "before" }], async (projection, store) => {
+      const tree = await openExistingTree({ conversationId: "conv-1", sessionId: "session-1", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+      const outputs = ["short final", "", `${"x".repeat(49_987)}FINAL SUMMARY`]
+      try {
+        for (const [index, output] of outputs.entries()) {
+          const command = { toolUseId: `person-shell:${index}`, processId: `process-${index}`, description: "make", startedAtMs: 100 }
+          const content = JSON.stringify({ shell: "Bash", projectRoot: FIXTURE_EXECUTION_CWD, command: command.description })
+          await tree.appendMessage({ kind: "system", content, displayOnly: true }, command.toolUseId)
+          for (const event of [
+            createRuntimeEvent("tool.background_command.recorded", { ...command, state: "settled", status: "completed", exitCode: 0, settledAtMs: 200 }),
+            createRuntimeEvent("tool.execution_output.recorded", { tool_use_id: command.toolUseId, output }),
+          ]) for (const mapped of mapRuntimeEventToSessionRuntimeFacts(event)) {
+            const { fact, contentRows } = extractToolContentFact(mapped)
+            store.append({ ...fact, sessionId: "session-1", aggregateId: "session:session-1", timestamp: 200, ...(contentRows ? { contentRows } : {}) })
+          }
+        }
+      } finally {
+        tree.dispose()
+      }
+      const range = await projection.outputRange("session-1", { anchor: { kind: "tail" }, maxBlocks: 3, maxBytes: 32_000 })
+      if (range.kind !== "ok") throw new Error("expected hydrated range")
+      expect(range.blocks.map(block => block.kind === "tool" ? { id: block.id, content: block.content, omitted: block.contentOmittedLines } : block.kind)).toEqual([
+        { id: "person-shell:0", content: "short final", omitted: undefined },
+        { id: "person-shell:1", content: "", omitted: undefined },
+        { id: "person-shell:2", content: `${"x".repeat(2035)}FINAL SUMMARY`, omitted: 1 },
+      ])
+      expect(await projection.outputBlockBody("session-1", { blockId: "tool:person-shell:2" })).toEqual({ blockId: "tool:person-shell:2", content: outputs[2] })
     })
   })
 

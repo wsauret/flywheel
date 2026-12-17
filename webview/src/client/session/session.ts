@@ -576,6 +576,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     get desktopNotifier() { return notifier },
     get commands() { return commands },
     get projectRoot() { return catalog.projectRoot },
+    get projectShell() { return catalog.projectShell },
     get runtimeVersion() { return catalog.runtimeVersion },
     get runtimeBuildId() { return catalog.runtimeBuildId },
     get git() { return git },

@@ -79,13 +79,15 @@ type WrapperResolution =
 
 /** The one wrapper grammar of every shell rule (ARCH-TOOLS-010): removes the
  * supported wrappers option by option and reports each `env` change to
- * `environment`. */
-export function resolveShellWrappers(command: Pick<ShellWriteCommand, "name" | "rawArgs">, dialect: ShellDialect, environment?: WrapperEnvironment): WrapperResolution {
+ * `environment`. A job-control check sees each program, including wrappers
+ * that do not appear in the resolved command. */
+export function resolveShellWrappers(command: Pick<ShellWriteCommand, "name" | "rawArgs">, dialect: ShellDialect, environment?: WrapperEnvironment, onProgram?: (name: string) => void): WrapperResolution {
   const literal = (raw: string): string => expandShellWord(raw, () => undefined, dialect)?.value ?? raw;
   let name = shellExecutable(literal(command.name));
   const args = [...command.rawArgs];
   let stdinTargets = false;
   for (let depth = 0; depth < 16; depth++) {
+    onProgram?.(name);
     if (name === "env") {
       while (args.length > 0) {
         const arg = literal(args[0] ?? "");

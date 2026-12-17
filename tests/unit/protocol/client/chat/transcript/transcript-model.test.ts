@@ -134,6 +134,7 @@ describe("foldTranscript: stretches of tool work", () => {
       tool("edit", "edit", "file_edit", 2),
       { ...tool("write", "write", "file_write", 2), runCategoryOverride: "execute" as const },
       { ...bash("change", 2, "pending"), declaresMutation: true as const },
+      { ...bash("person-shell:1", 2), background: true, personShell: { shell: "Bash" as const } },
       tool("handoff", "handoff", "handoff_write", 2, "error", "Checks passed"),
     ]) {
       const model = foldTranscript([read("r1", 1), split, search("s1", 3)], true)

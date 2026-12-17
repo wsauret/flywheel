@@ -54,11 +54,17 @@ export function rebuildBlockIndexes(
   blocks: AnyBlock[],
   agentIndexById: Map<string, number>,
   contentIndexById: Map<string, number>,
+  toolIndexById?: Map<string, number>,
+  systemIds?: Set<string>,
 ): void {
   agentIndexById.clear();
   contentIndexById.clear();
+  toolIndexById?.clear();
+  systemIds?.clear();
   for (const [i, block] of blocks.entries()) {
     if (block.kind === "agentGroup") agentIndexById.set(block.id, i);
     if (block.kind === "text" || block.kind === "thinking") contentIndexById.set(contentKey(block.kind, block.id), i);
+    if (block.kind === "tool") toolIndexById?.set(block.id, i);
+    if (block.kind === "system") systemIds?.add(block.id);
   }
 }

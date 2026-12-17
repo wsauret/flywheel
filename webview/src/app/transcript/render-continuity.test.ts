@@ -11,11 +11,92 @@ import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
 import { fanoutView, REVIEW_KEYS, type AgentFixture, type FanoutFixture } from "../../../../tests/unit/protocol/client/work/workflow/_workflow-card-fixtures.js"
 import type { WorkflowReading } from "../../modules/workflows/inspection.js"
 import type { WorkflowSurface } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
-import { mountMarkdown } from "./render-ownership-loader-fixture.js"
+import { mountMarkdown, mountToolGroup } from "./render-ownership-loader-fixture.js"
+import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createElement, createTextNode, MemoryElement, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
 import { patchMarkdownChildren } from "./blocks/text/markdown-dom.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
 import type { ComposerCheckpoint } from "../../client/input/input-reload-checkpoint.js"
+
+test("a personal command stays outside folded work and patches its output, controls and time in place", () => {
+  const launch: FrontendToolEntry = {
+    kind: "tool", name: "bash", action: "shell_exec", id: "person-shell:mine", timestamp: 1000, status: "completed",
+    background: true, personShell: { shell: "PowerShell" }, executionCwd: "C:\\project folder",
+    presentation: { name: "You · PowerShell", detail: "echo <b>literal</b>" },
+  }
+  const before: FrontendOutputBlock[] = [
+    { kind: "userMessage", id: "person", timestamp: 100, pending: false, injected: false, content: "Inspect" },
+    { kind: "tool", id: "agent", timestamp: 500, status: "completed", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "ls" } },
+  ]
+  const reply: FrontendOutputBlock = { kind: "text", id: "reply", timestamp: 2000, content: "Done" }
+  const mounted = mountToolGroup([...before, launch, reply])
+  const processStatus = { activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], activeBackgroundCommands: [{ id: "process", toolUseId: launch.id, description: "Shell", startedAtMs: 1000 }] }
+  const row = () => mounted.rows().find(item => item.id === `tool:${launch.id}`)?.node
+  try {
+    const initial = row()
+    assert.ok(initial)
+    assert.match(initial.textContent, /Status unknown/)
+    const directory = nodes(initial).find(child => child.tag === "button" && child.textContent.includes("C:\\project folder"))
+    assert.ok(directory)
+    assert.equal(directory.properties["aria-expanded"], false)
+    directory.click()
+    mounted.publish({ activity: "idle", interruptible: false, processStatus, streamingToolText: { [launch.id]: { content: "alpha" } } })
+    const node = row()
+    assert.ok(node, "the command has its own row")
+    assert.equal(node, initial)
+    assert.match(node.textContent, /You · PowerShell/)
+    assert.match(node.textContent, /Running/)
+    assert.ok(node.textContent.includes("C:\\project folder"))
+    assert.ok(node.textContent.includes("echo <b>literal</b>"))
+    const output = nodes(node).find(child => child.tag === "pre")
+    const time = nodes(node).find(child => child.tag === "time")
+    const stop = nodes(node).find(child => child.tag === "button" && child.textContent === "Stop")
+    assert.ok(time && stop && output)
+    assert.equal(output.textContent, "alpha")
+    stop.focus()
+    const long = `${"b".repeat(100_000)}\n<latest>`
+    mounted.publish({ blocks: structuredClone([...before, launch, reply]), streamingToolText: { [launch.id]: { content: long } } })
+    assert.equal(row(), node)
+    assert.ok(nodes(node).includes(stop))
+    assert.equal(stop.ownerDocument.activeElement, stop)
+    assert.ok(output.textContent.length < long.length)
+    assert.match(output.textContent, /<latest>/)
+    stop.click()
+    assert.deepEqual(mounted.terminated(), [launch.id])
+    mounted.toggleFold()
+    assert.equal(row(), node)
+    const more = nodes(node).find(child => child.tag === "button" && child.properties["aria-expanded"] === false)
+    assert.ok(more)
+    more.click()
+    assert.equal(output.textContent, long)
+    const result: FrontendToolEntry = { ...launch, personShell: { shell: "PowerShell", outcome: "completed" }, exitCode: 2, endedAt: 46_600, content: "last line", contentOmittedLines: 5 }
+    mounted.publish({ blocks: [...before, result, reply], streamingToolText: {}, processStatus: { ...processStatus, activeBackgroundCommands: [] } })
+    assert.equal(row(), node)
+    assert.ok([output, more, time, directory].every(child => nodes(node).includes(child)))
+    assert.equal(directory.properties["aria-expanded"], true)
+    assert.ok(!nodes(node).includes(stop))
+    assert.match(node.textContent, /Exit 2/)
+    assert.match(time.textContent, /45s/)
+    assert.equal(output.textContent, "last line")
+    assert.deepEqual(mounted.hydrationRequests, [launch.id])
+    mounted.publish({ bodies: { [launch.id]: { blockId: launch.id, content: long } } })
+    assert.equal(output.textContent, long)
+    assert.equal(more.properties["aria-expanded"], true)
+    const reopened = mountToolGroup([{ ...result, content: undefined }])
+    try {
+      const shell = reopened.elements().find(child => child.properties.class === "block person-shell")
+      assert.ok(shell)
+      reopened.show(shell)
+      assert.deepEqual(reopened.hydrationRequests, [], "visible history never requests omitted output without a tap")
+      const all = nodes(shell).find(child => child.tag === "button" && child.textContent === "Show all output")
+      assert.ok(all)
+      all.click()
+      assert.deepEqual(reopened.hydrationRequests, [launch.id], "only a deliberate expansion requests the whole output")
+      reopened.publish({ bodies: { [launch.id]: { blockId: launch.id, content: "saved output" } } })
+      assert.match(shell.textContent, /saved output/)
+    } finally { reopened.dispose() }
+  } finally { mounted.dispose() }
+})
 
 test("replacement transfers active, inactive, and new-chat drafts without renumbering prepared files", async () => {
   const original = mountComposerSubmission()

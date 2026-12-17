@@ -12,7 +12,7 @@
    It answers the person's own tap, so it shows at once with no rise: a rise
    would flash the queued copy and play again when the runtime's copy replaces
    it. */
-.block.user {
+.block.person-shell, .block.user {
   animation: none;
   display: flex;
   flex-direction: column;
@@ -440,6 +440,57 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
   white-space: nowrap;
 }
 .tool-action:hover { background: var(--fw-bg-raised-strong); border-color: var(--fw-focus); }
+
+/* Keep Stop in flow, clear of the command, output and the timed block's own gutter. */
+.block.person-shell {
+  min-width: 0;
+  gap: var(--fw-s1);
+  overflow-wrap: anywhere;
+}
+/* Stop and the exit status stay in view while long output scrolls under them.
+   The head sticks at the scroller's top edge, above its padding, and below
+   any open find hits. Its ground is opaque because the band's own ground is a
+   translucent tint. */
+.person-shell-head {
+  position: sticky;
+  top: calc(var(--fw-find-hits-height, 0px) - var(--fw-s4));
+  background: linear-gradient(var(--fw-bg-raised-strong), var(--fw-bg-raised-strong)), var(--fw-bg);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--fw-s1) var(--fw-s2);
+  min-height: var(--fw-s5);
+  font-size: var(--fw-text-sm);
+}
+.person-shell-head strong { color: var(--fw-fg-prose); }
+.person-shell-head [role="status"] { color: var(--fw-fg-muted); font-variant-numeric: tabular-nums; }
+.person-shell-head [role="status"].success { color: var(--fw-success); }
+.person-shell-head [role="status"].failure { color: var(--fw-error); }
+.person-shell-head .tool-actions {
+  position: static;
+  margin-left: auto;
+  padding: 0;
+  background: transparent;
+}
+.person-shell-head .tool-action { min-height: var(--fw-s5); }
+.person-shell-command, .person-shell-output {
+  font-family: var(--fw-font-mono);
+  white-space: pre-wrap;
+  min-width: 0;
+}
+.person-shell .shell-directory { align-self: flex-start; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
+.person-shell-output {
+  margin: 0;
+  padding-block: var(--fw-s1);
+  border-top: 1px solid var(--fw-hairline);
+  font-size: var(--fw-text-sm);
+}
+.person-shell-output:empty { display: none; }
+.person-shell .hydrate { align-self: flex-start; }
+@media (pointer: coarse) {
+  .person-shell-head, .person-shell-head .tool-action, .person-shell .hydrate { min-height: calc(var(--fw-s6) + var(--fw-s2)); }
+  .person-shell-head .tool-action, .person-shell .hydrate { padding-inline: var(--fw-s3); font-size: var(--fw-text); }
+}
 /* A held command still runs: its note is information in the info color, never
    the muted color that reads as finished or skipped work. */
 .processor-wait { color: var(--fw-info); font-size: var(--fw-text-xs); white-space: nowrap; }

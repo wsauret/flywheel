@@ -1,6 +1,6 @@
 import { Option, Result, Schema } from "effect";
 import { redactSecrets } from "../../../redact-secrets.js";
-import { AgentFailureDisplaySchema, type AgentFailureDisplay, type ToolEntry } from "../../events/output-blocks.js";
+import { AgentFailureDisplaySchema, TOOL_PREVIEW_LINE_LIMIT, type AgentFailureDisplay, type ToolEntry } from "../../events/output-blocks.js";
 import { isDeliveryConfirmationText } from "../notify/delivery-confirmation.js";
 import type { LlmToolOutputPart } from "../../../providers/llm/tool-output-part-schema.js";
 import { contractReadRow, getToolDisplay } from "../tools/tool-display-registry.js";
@@ -189,6 +189,32 @@ export const LIVE_TOOL_BODY_BYTES = 2048;
 export interface ResultTextDigest {
   readonly bytes: number;
   readonly lines: number;
+  /** A person's command keeps the end of its output, which its row shows without reading the text. */
+  readonly tail?: OutputTail;
+}
+
+/** The end of a command's output as a person's row previews it: at most
+ *  `TOOL_PREVIEW_LINE_LIMIT` lines and `LIVE_TOOL_BODY_BYTES` bytes. Show
+ *  complete lines where possible, or the end of an oversized final line.
+ *  `contentOmittedLines` counts the lines that the preview leaves out or shows
+ *  only in part; it is absent when the preview is the whole output. */
+export type OutputTail = Pick<ToolEntry, "contentOmittedLines"> & { readonly content: string };
+
+export function outputTail(output: string): OutputTail {
+  const terminator = output.endsWith("\n") ? "\n" : "";
+  const end = output.length - terminator.length;
+  let total = 1;
+  for (let index = output.indexOf("\n"); index >= 0 && index < end; index = output.indexOf("\n", index + 1)) total += 1;
+  // One extra UTF-16 unit tells us whether the bound split a line.
+  const bytes = Buffer.from(output.slice(-LIVE_TOOL_BODY_BYTES - 1, end), "utf8");
+  let start = Math.max(0, bytes.length + terminator.length - LIVE_TOOL_BODY_BYTES);
+  while (start < bytes.length && (bytes.readUInt8(start) & 0xc0) === 0x80) start++;
+  const partial = start > 0 && bytes[start - 1] !== 10;
+  const lines = bytes.subarray(start).toString("utf8").split("\n");
+  const complete = Math.min(TOOL_PREVIEW_LINE_LIMIT, lines.length - (partial ? 1 : 0));
+  const content = lines.slice(-Math.max(1, complete)).join("\n") + terminator;
+  const omitted = total - complete;
+  return omitted > 0 ? { content, contentOmittedLines: omitted } : { content };
 }
 
 /** Measures `text`, already formatted by its contract's `formatResult`, as a row shows it. */

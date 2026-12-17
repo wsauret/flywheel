@@ -61,7 +61,6 @@ export function quotePowerShell(value: string): string {
  *  that a person or the runtime ended left an empty folder behind. The log is
  *  opened inheritable, so native children receive the handle. */
 function buildPowerShellBackgroundScript(command: string, logPath: string): string {
-  const body = command.trimEnd();
   return [
     ...POWERSHELL_PREAMBLE,
     "$flywheelImport = [System.Runtime.InteropServices.DllImportAttribute]",
@@ -81,7 +80,7 @@ function buildPowerShellBackgroundScript(command: string, logPath: string): stri
     "[Console]::SetOut($flywheelLog)",
     "[Console]::SetError($flywheelLog)",
     "& {",
-    body,
+    command,
     "} *>&1 | ForEach-Object { $flywheelLog.WriteLine([string]$_) }",
     "$success = $?",
     "$nativeExitCode = $global:LASTEXITCODE",
@@ -111,7 +110,7 @@ export function quoteBashSingle(value: string): string {
 export function buildBackgroundScript(command: string, logPath: string, platform: RuntimePlatform): string {
   if (isWindows(platform)) return buildPowerShellBackgroundScript(command, logPath);
   const log = quoteBashSingle(logPath);
-  return [`(umask 077 && : >${log})`, `exec >${log} 2>&1`, command.trimEnd()].join("\n");
+  return [`(umask 077 && : >${log})`, `exec >${log} 2>&1`, command].join("\n");
 }
 
 /** The `bun` and `bunx` launchers that make a packaged Flywheel binary act as

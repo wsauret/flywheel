@@ -10,6 +10,7 @@ import { isStretchNoticeEntry, watchDeliveryWindow } from "../../../../protocol/
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { FindBlockScope } from "@tui/context/find/find-highlight.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
+import { personShellStatus } from "../../../../protocol/client/chat/person-shell.js"
 import { useNavigateUri } from "@tui/context/navigation.js"
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme.js"
@@ -103,7 +104,7 @@ export function ToolRow(props: ToolRowProps) {
   const disclosure = useBlockDisclosure()
   const reportWatch = useContext(WatchVisibilityContext)
   const landingBackground = useLandingBackground(() => [props.tool.id])
-  const outputExpanded = () => props.readSection || disclosure.disclosure(outputKey()) === true
+  const outputExpanded = () => props.readSection || (disclosure.disclosure(outputKey()) ?? !!props.tool.personShell)
   const contentKey = () => `${identity()}#content`
   const contentExpanded = () => disclosure.disclosure(contentKey()) === true
   const presentation = createMemo(() => {
@@ -117,7 +118,9 @@ export function ToolRow(props: ToolRowProps) {
     const liveContent = liveOutput()
     const content = authored() ? props.tool.invocationBody?.content : liveContent ?? props.tool.content
     const watch = props.tool.watchCommand
-    if (!watch && (liveContent === undefined || props.readSection)) {
+    // A person's command previews its latest lines, running or ended, so its final summary stays in view.
+    const tail = props.tool.personShell !== undefined && !contentExpanded()
+    if (!watch && !tail && (liveContent === undefined || props.readSection)) {
       const text = !authored() && content?.endsWith("\n") ? content.slice(0, -1) : content
       const before = text ? text.split("\n", contentExpanded() ? undefined : TOOL_PREVIEW_LINE_LIMIT + 1) : []
       return { before, match: undefined }
@@ -141,18 +144,20 @@ export function ToolRow(props: ToolRowProps) {
   // (e.g. the tool completes and the durable view replaces the live block),
   // and an expanded row must always show its lines. setBlockBody clears the
   // count, so a successful fetch never refires; a failed one retries on the
-  // next toggle.
+  // next toggle. A person's command carries its latest lines, so only a
+  // deliberate expansion reads the rest.
   createEffect(() => {
     hydrateOnPaint = undefined
     if (!outputExpanded() || !hasExpandableOutput()) return
     const omitted = authored() ? props.tool.invocationBodyOmittedBytes : props.tool.contentOmittedLines
     if (!omitted || !props.onHydrateBody) return
     const hydrate = props.onHydrateBody
-    if (!props.readSection || contentExpanded()) {
+    if ((!props.readSection && !props.tool.personShell) || contentExpanded()) {
       hydrate(identity())
       return
     }
-    // A read fetch returns the entire result. Wait for the section to reach
+    if (props.tool.personShell) return
+    // A body fetch returns the entire result. Wait for the preview to reach
     // the viewport, except when Find has already expanded its full content.
     hydrateOnPaint = { id: identity(), hydrate }
   })
@@ -207,6 +212,7 @@ export function ToolRow(props: ToolRowProps) {
   const bodyChunks = createMemo(() => {
     const chunks = toolBodyChunks({ ...props.tool, presentation: presentation() }, theme, {
       interrupted: isInterrupted(),
+      active: active(),
       runningLine: runningLine(),
       // Inline invocation rows carry their chevron after the source body;
       // disclosure-only invocation rows use the ordinary header chevron.
@@ -232,7 +238,7 @@ export function ToolRow(props: ToolRowProps) {
     const live = !isInterrupted() && active()
     const head: TextChunk[] = []
     if (props.connector) chunks.push(railChunk(props.connector, live))
-    else if (live) head.push(blink(stFg(theme.success)("●")))
+    else if (live && !props.tool.personShell) head.push(blink(stFg(theme.success)("●")))
     else if (!props.hideStatusIcon) head.push(stFg(theme.warning)(BULLET))
     if (displayName) {
       const nameChunk = stFg(theme.chatCodeType)(displayName)
@@ -290,7 +296,7 @@ export function ToolRow(props: ToolRowProps) {
     // A row in a run hangs its output at the connector, under the first column
     // of its tool name, so a long name never pushes the output to the right
     // and every row of the run lines its output up in one column.
-    const hangWidth = props.readSection ? 4 : props.connector ? displayWidth(props.connector) : prefixWidth()
+    const hangWidth = props.tool.personShell ? 2 : props.readSection ? 4 : props.connector ? displayWidth(props.connector) : prefixWidth()
     const pad = " ".repeat(Math.max(0, hangWidth - chunkDisplayWidth(rail)))
     return pad.length > 0 ? [...rail, stFg(theme.textMuted)(pad)] : [...rail]
   })
@@ -313,14 +319,18 @@ export function ToolRow(props: ToolRowProps) {
   const outputPreview = createMemo(() => {
     const lines = outputLines().before
     if (!lines.length) return { lines: [], truncated: false }
-    const bounded = !contentExpanded() && !props.tool.watchCommand && (liveOutput() === undefined || props.readSection)
-    const visible = bounded ? lines.slice(0, TOOL_PREVIEW_LINE_LIMIT) : lines
+    const live = () => liveOutput() !== undefined && !props.readSection
+    const bounded = !contentExpanded() && !props.tool.watchCommand && (!live() || props.tool.personShell)
+    const preview = <T,>(items: T[]) => live() || props.tool.personShell ? items.slice(-TOOL_PREVIEW_LINE_LIMIT) : items.slice(0, TOOL_PREVIEW_LINE_LIMIT)
+    // The wire can carry a person's tail alone and count the lines before it.
+    const remote = props.tool.personShell !== undefined && (props.tool.contentOmittedLines ?? 0) > 0
+    const visible = bounded ? preview(lines) : lines
     const wrapped = authored()
       ? wrapBodyLines(splitLines(syntaxBodyStyledText({ content: visible.join("\n"), filetype: props.tool.invocationBody?.filetype, theme }).chunks))
       : wrapOutput(visible)
     if (!bounded) return { lines: wrapped, truncated: false }
     const rows = wrapped.flatMap(splitLines)
-    return { lines: rows.slice(0, TOOL_PREVIEW_LINE_LIMIT), truncated: lines.length > visible.length || rows.length > TOOL_PREVIEW_LINE_LIMIT }
+    return { lines: preview(rows), truncated: remote || lines.length > visible.length || rows.length > TOOL_PREVIEW_LINE_LIMIT }
   })
   const styledLines = (lines: TextChunk[][]) => {
     const chunks: TextChunk[] = []
@@ -458,7 +468,7 @@ export function ToolRow(props: ToolRowProps) {
 function toolBodyChunks(
   tool: ToolRenderEntry,
   theme: TuiTheme,
-  state: { interrupted: boolean; runningLine: boolean; expandable: boolean; expanded: boolean; hovered: boolean; linkUri: string | undefined },
+  state: { interrupted: boolean; active: boolean; runningLine: boolean; expandable: boolean; expanded: boolean; hovered: boolean; linkUri: string | undefined },
   detailFallback: string | undefined,
 ) {
   // A running shell mutation's detail is a status line, and a summary shown in
@@ -473,7 +483,13 @@ function toolBodyChunks(
     if (watch.dropped) status.push(stFg(theme.warning)(` · ${watch.dropped} dropped`))
     if (watch.outcome) status.push(stFg(theme.text)(` · ${watch.outcome}`))
   }
-  if (!watch?.outcome) appendToolExitAndError(status, tool, theme)
+  if (tool.personShell) {
+    const label = personShellStatus(tool, state.active)
+    const color = state.active ? theme.textSubtle : tool.personShell.outcome === "failed" || (tool.exitCode ?? 0) !== 0
+      ? theme.error : tool.exitCode === 0 ? theme.success : theme.textMuted
+    status.push(stFg(color)(` ·\u00a0${label.replace(" ", "\u00a0")}`))
+    if (tool.executionCwd) status.push(stFg(theme.textMuted)(` ·\u00a0${tool.executionCwd}`))
+  } else if (!watch?.outcome) appendToolExitAndError(status, tool, theme)
   const suffix = state.interrupted ? interruptedToolChunks(status, theme, state) : disclosureToolChunks(status, theme, state)
   if (suffix.length > 0 && detail.length > 0 && !suffix[0]?.text.startsWith(" ")) suffix.unshift(stFg(theme.text)(" "))
   return {

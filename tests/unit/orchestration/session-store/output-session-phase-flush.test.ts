@@ -14,6 +14,46 @@ describe("createOutputSession — model phase + flush", () => {
     session = null
   })
 
+  it("streams a person's command in place without claiming the agent's phase or its moving directory", () => {
+    const { updateEntry } = createMocks()
+    session = createOutputSession({ updateEntry, executionCwd: () => "/workspace/worktree", projectRoot: "/workspace" })
+    const toolUseId = "person-shell:2c595c84-3110-4501-b0e9-e0156ded66bf"
+    const command = { toolUseId, processId: "proc", description: "pwd", startedAtMs: 100 }
+    session.pushUserMessage("next turn", 101, { queued: true })
+    session.dispatchRuntimeEvent({ type: "model.content.delta", data: { delta: { type: "thinking_delta", thinking: "thinking" }, block_key: "idea" } })
+    session.dispatchRuntimeEvent({ type: "tool.background_command.recorded", data: { ...command, state: "running" } })
+    expect(session.getBlocks()).toMatchObject([
+      { kind: "thinking", status: "streaming" },
+      { kind: "tool", id: toolUseId, name: "bash", executionCwd: "/workspace", status: "completed", background: true, personShell: { shell: process.platform === "win32" ? "PowerShell" : "Bash" }, presentation: { detail: "pwd" } },
+      { kind: "userMessage", pending: true },
+    ])
+    expect(session.streamPhase).toBe("thinking")
+    expect(updateEntry.mock.calls.at(-1)?.[0].step).toBeUndefined()
+    session.dispatchRuntimeEvent({ type: "tool.execution_output.delta", data: { tool_use_id: toolUseId, output: "partial" } })
+    session.endTurn()
+    session.flush()
+    expect(updateEntry.mock.calls.at(-1)?.[0].streamingToolText?.[toolUseId]).toMatchObject({ content: "partial" })
+    session.dispatchRuntimeEvent({ type: "tool.background_command.recorded", data: { ...command, state: "settled", status: "failed", exitCode: 2, settledAtMs: 140 } })
+    expect(updateEntry.mock.calls.at(-1)?.[0].outputChanges).toMatchObject({
+      fullResync: false, changes: [{ kind: "upsert", index: 1, block: { id: toolUseId, endedAt: 140, exitCode: 2, personShell: { outcome: "failed" } } }],
+    })
+    session.dispatchRuntimeEvent({ type: "tool.execution_output.recorded", data: { tool_use_id: toolUseId, output: "final" } })
+    session.flush()
+    expect(session.getBlocks()[1]).toMatchObject({ id: toolUseId, content: "final", exitCode: 2 })
+    expect(updateEntry.mock.calls.at(-1)?.[0].streamingToolText?.[toolUseId]).toBeUndefined()
+  })
+
+  it("shows a failed launch with no prior running record or output, without starting a turn", () => {
+    const { updateEntry } = createMocks()
+    session = createOutputSession({ updateEntry, executionCwd: "/other", projectRoot: "/workspace" })
+    const toolUseId = "person-shell:32b4321a-7bda-431b-b1cc-2d3bed45554f"
+    session.dispatchRuntimeEvent({ type: "tool.background_command.recorded", data: {
+      toolUseId, processId: "proc", description: "pwd", startedAtMs: 100, state: "settled", status: "failed", settledAtMs: 100,
+    } })
+    expect(session.getBlocks()).toMatchObject([{ kind: "tool", id: toolUseId, executionCwd: "/workspace", endedAt: 100, personShell: { outcome: "failed" } }])
+    expect(session.streamPhase).toBeNull()
+  })
+
   // ── Model phase transitions ──
 
   it("publishes a standalone settled thought without a live phase", async () => {

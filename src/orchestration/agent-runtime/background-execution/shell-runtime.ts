@@ -89,8 +89,7 @@ export function createShellRuntime(tasks: BackgroundWorkRegistry, dependencies: 
   };
   const worktrees = createCreatedWorktrees();
   const client: ShellRuntimeClient = Object.freeze({
-    hasActiveCommands: () => active.size > 0 || tasks.processRecords().some((process) =>
-      process.kind === "background_command" && (process.status === "running" || process.status === "stopping")),
+    hasActiveCommands: () => active.size > 0 || tasks.liveCommands().size > 0,
     run: launch,
     privateCopies,
     worktrees,
@@ -100,7 +99,7 @@ export function createShellRuntime(tasks: BackgroundWorkRegistry, dependencies: 
     // The running commands are read here, when the handover begins, so a
     // command that settles from now on is the handover's to account for.
     handOver: async (host) => {
-      await Promise.all([handOverCommands(host, tasks.handoverCandidates()), handOverCreatedWorktrees(host, worktrees.entries())]);
+      await Promise.all([handOverCommands(host, [...tasks.liveCommands().values()]), handOverCreatedWorktrees(host, worktrees.entries())]);
     },
     adopt: async (host, quiet) => {
       await adoptCreatedWorktrees(host, worktrees.adopt);
@@ -108,7 +107,7 @@ export function createShellRuntime(tasks: BackgroundWorkRegistry, dependencies: 
         privateCopies,
         stream: (toolUseId, text) => tasks.streamExecutionOutput(toolUseId, text),
         start: (row, owned) => startHandedOver(host, row, owned),
-        holds: (processId) => tasks.processCommand(processId) !== undefined,
+        holds: (processId) => tasks.liveCommands().has(processId) || tasks.processCommand(processId) !== undefined,
         record: (command, result, settledAtMs) => tasks.recordSettlement(command.meta, result, { startedAtMs: command.startedAtMs, settledAtMs }),
       }, quiet);
     },

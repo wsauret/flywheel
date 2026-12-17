@@ -132,7 +132,7 @@ Every client shows the same messages, calls, results, subagents, and selected th
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-On every client, consecutive reads, listings, searches, shell commands, benchmarks, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. Edit, Write and Handoff appear as standalone tool rows. Handoff shows the first nonempty line of its summary when present. Conversation messages, visible thoughts, questions, agent cards and standalone tool rows separate groups. Each row inside an open group names its tool. The terminal heading shows no duration.
+On every client, consecutive reads, listings, searches, agent shell commands, benchmarks, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. Edit, Write and Handoff appear as standalone tool rows. Handoff shows the first nonempty line of its summary when present. Conversation messages, visible thoughts, questions, agent cards and standalone rows separate groups. Each row inside an open group names its tool. The terminal heading shows no duration.
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
@@ -354,7 +354,7 @@ In the terminal, every key hint line shortens its names and then wraps whole hin
 
 ## PI-INTERACTION-030: Files are mentioned from a picker on every client
 
-In the terminal and web client, typing an at sign in the composer lists matching project files and folders, best match first. It never offers ignored files, Flywheel's own state, or the repository's object store. Enter, Tab, or a click inserts a mention: an at sign and the file's project-relative path, quoted when it holds a space, then a space. The agent reads exactly that file. A bare at sign lists the top level, folders first. Picking a folder inserts its mention with a closing slash and lists the folder's contents. Escape closes the list and leaves what was typed.
+In a message, typing an at sign lists matching project files and folders, best match first. It never offers ignored files, Flywheel's own state, or the repository's object store. Enter, Tab, or a click inserts a mention: an at sign and the file's project-relative path, quoted when it holds a space, then a space. The agent reads exactly that file. A bare at sign lists the top level, folders first. Picking a folder inserts its mention with a closing slash and lists the folder's contents. Escape closes the list and leaves what was typed.
 
 ## PI-INTERACTION-130: Web menus start a file mention
 
@@ -406,7 +406,7 @@ When the background service cannot start for a cause that the kill command alone
 
 ## PI-INTERACTION-037: The background list shows a chat's background work
 
-Each chat has one background list, which shows the background commands that the chat ran and the subagents and workflows that it started, in the order they started. A subagent or a workflow that another child started shows under that child. Each row is one tool call whose work continues in the background, so a workflow is one row and its agents have no rows of their own. The list is complete, also for work whose card is outside the loaded part of the transcript and for work that finished before Flywheel restarted.
+Each chat has one background list, which shows its background commands, subagents and workflows in the order they started. A subagent or a workflow that another child started shows under that child. Each row is one command or tool call whose work continues in the background, so a workflow is one row and its agents have no rows of their own. The list is complete, also for work whose card is outside the loaded part of the transcript and for work that finished before Flywheel restarted.
 
 ## PI-INTERACTION-092: The background list opens on active work
 
@@ -456,11 +456,11 @@ People can edit a session's tab title and longer description independently. Tab 
 
 ## PI-INTERACTION-042: An open session is always served
 
-A session open in a tab is always served. After a runtime restart it returns on its own, idle or waiting for model capacity, with interrupted work marked in the transcript. The person never sees it unserved or has to act to bring it back. If its runner cannot start, as when its auth profile is gone, the tab stays open. The transcript shows one failure notice until the next successful start. The next activation or message retries, and a message sent meanwhile stays in the conversation. Escape on an idle chat with no question at the prompt does nothing.
+A session open in a tab is always served. After a runtime restart it returns on its own, idle or waiting for model capacity, with interrupted work marked in the transcript. The person never sees it unserved or has to act to bring it back. If its runner cannot start, as when its auth profile is gone, the tab stays open. The transcript shows one failure notice until the next successful start. The next activation or message retries, and a message sent meanwhile stays in the conversation. Escape in an idle message prompt with no question does nothing.
 
 ## PI-INTERACTION-043: A chat turn is interrupted, never stopped
 
-A running chat turn has one way to stop, which is interrupt, and a chat offers no terminal stop. Every surface's control interrupts the turn, and so does Escape while no question waits at the prompt. Interrupting cuts the turn at once, including a tool call or a wait that it is in, keeps everything already committed, and leaves the session idle. Subagents, workflows, and background commands that the turn started keep running. Each subagent and workflow has its own Cancel, and each command its own Stop.
+A running chat turn has one way to stop, which is interrupt, and a chat offers no terminal stop. Every surface's control interrupts the turn, and so does Escape in the message prompt when no question waits. Interrupting cuts the turn at once, including a tool call or a wait that it is in, keeps everything already committed, and leaves the session idle. Subagents, workflows, and background commands that the turn started keep running. Each subagent and workflow has its own Cancel, and each command its own Stop.
 
 ## PI-INTERACTION-101: Interrupted work says who interrupted it
 
@@ -784,7 +784,7 @@ The terminal shows one summary of open notifications at startup and one toast fo
 
 ## PI-INTERACTION-075: An empty chat leaves no row behind
 
-An empty chat has no name that the person gave and no message from the person. It is removed when its tab closes and when its project stops with no client holding it. A runtime restart, planned or not, keeps every empty chat, and each open tab reattaches to the same chat.
+An empty chat has no name, message or shell command from the person. It is removed when its tab closes and when its project stops with no client holding it. A runtime restart, planned or not, keeps every empty chat, and each open tab reattaches to the same chat.
 
 ## PI-INTERACTION-076: A malformed configuration file keeps the last valid settings
 
@@ -848,4 +848,12 @@ When Reclaim storage can give back more than 1 GiB, the welcome card suggests it
 
 ## PI-INTERACTION-194: A chat can move its work into another directory
 
-An agent can move its chat's work into another existing directory, such as a worktree that it created. Later tool calls, commands, and child agents start there, and children that already run keep their directory. Earlier history keeps the meaning of its paths, also after a restart or a fork. Every client shows the current directory, and the model gets a reminder of each move.
+An agent can move its chat's work into another existing directory, such as a worktree that it created. The agent's later tool calls, commands, and child agents start there, and children that already run keep their directory. Earlier history keeps the meaning of its paths, also after a restart or a fork. Every client shows the current directory, and the model gets a reminder of each move.
+
+## PI-INTERACTION-218: People run shell commands in the project they opened
+
+In a chat, an initial exclamation mark and space switch the prompt to a shell command. Before submission, every client names the shell and the project directory where it runs, and shows the agent's directory if different. Enter or Run executes the visible command. Escape or Back to chat returns the command text to the message prompt. Each command starts in the project directory, even after the agent moves. A directory change inside the command affects only that command.
+
+## PI-INTERACTION-219: The person's shell command has its own row
+
+The transcript shows who ran the command, the command, its starting directory and live output in one standalone row. The row offers Stop while running and shows the outcome and retained output when finished. The command can run alongside an agent. It neither starts nor interrupts a turn, and Flywheel does not send the command or output to the model. Reconnecting never runs the command again.

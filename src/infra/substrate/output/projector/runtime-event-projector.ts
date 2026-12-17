@@ -2,6 +2,7 @@ import type { AssistantEventData, RateLimitEventData, RuntimeEvent } from "../..
 import { extractToolResultRecords } from "../../runtime-facts/runtime-tool-records.js";
 import { redactSecrets } from "../../../redact-secrets.js";
 import { watchNoticeRow } from "../../events/watch-notices.js";
+import { isPersonShellId } from "../../person-shell.js";
 import { AssistantDraftProjector } from "./assistant-draft-projector.js";
 import type { OutputProjector } from "./output-projector.js";
 import { extractDisplayMeta } from "./structured-event-tool-results.js";
@@ -28,7 +29,7 @@ export class RuntimeEventProjector {
   private readonly assistantDraft: AssistantDraftProjector;
   private readonly handlers: RuntimeEventProjectorDecisions;
 
-  constructor(private readonly projector: OutputProjector) {
+  constructor(private readonly projector: OutputProjector, projectRoot?: string) {
     this.assistantDraft = new AssistantDraftProjector(projector);
     this.handlers = {
       "model.assistant_message.recorded": (event, now) => this.handleAssistant(event.data, this.parentToolUseId(event), now),
@@ -67,7 +68,8 @@ export class RuntimeEventProjector {
         if (!parentToolUseId) this.handleWatchNotice(event.data, now);
       },
       "tool.background_command.recorded": (event) => {
-        if (event.data.watch) this.projector.apply({ type: "watch-command", record: event.data });
+        if (projectRoot !== undefined && isPersonShellId(event.data.toolUseId)) this.projector.recordPersonShell(event.data, projectRoot);
+        else if (event.data.watch) this.projector.apply({ type: "watch-command", record: event.data });
         else if (event.data.state === "settled") this.projector.apply({ type: "tool-work-ended", toolUseId: event.data.toolUseId, endedAt: event.data.settledAtMs });
       },
       "agent.error.observed": null,

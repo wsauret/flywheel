@@ -13,6 +13,8 @@
  * boundary, not a command policy of the product (ARCH-TOOLS-039).
  */
 
+import type { LauncherScope } from "../../../../infra/process-supervisor.js";
+
 type Environment = { readonly [name: string]: string | undefined };
 
 /** The release harness identity of the macOS acceptance harness. It differs
@@ -32,6 +34,11 @@ export function restrictedArgv(restriction: ShellRestriction | undefined, argv: 
   if (!restriction && worktreeProfile === undefined) return [...argv];
   const profile = worktreeProfile ?? "(version 1)\n(allow default)";
   return ["/usr/bin/sandbox-exec", "-p", restriction ? `${profile}\n${restriction.rules}` : profile, ...argv];
+}
+
+/** `spawnOwned` with every launch under `restriction`; `spawnOwned` itself without one. */
+export function restrictedLauncher(restriction: ShellRestriction | undefined, spawnOwned: LauncherScope["spawnOwned"]): LauncherScope["spawnOwned"] {
+  return restriction ? (argv, options) => spawnOwned(restrictedArgv(restriction, argv), options) : spawnOwned;
 }
 
 /** The environment that launches a build under the macOS acceptance harness with `rules`. */

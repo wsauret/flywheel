@@ -27,6 +27,7 @@ import { isHeartbeatStreamEvent } from "../../stream/stream-liveness.js";
 import { normalizeProviderAttemptFailure } from "../../stream/provider-failure.js";
 import { invokeProviderAttempt, normalizeProviderAttemptIterator } from "../../stream/provider-attempt-boundary.js";
 import { yieldOpenAIReasoningItem } from "./openai-reasoning-events.js";
+import { canonicalToolCallId } from "../../conversions/provider-id.js";
 import type { ConnectedClient, LLMClient, ProviderStreamEvent, StreamOptions } from "../../types.js";
 const log = Log.create({ service: "llm-openai" });
 
@@ -214,7 +215,7 @@ export async function createOpenAIAdapter(
               stream = normalizeProviderAttemptIterator(sse, failProviderAttempt);
             }
 
-            const toolCallIdsByOutputIndex = new Map<number, string>();
+            const toolUseIdsByOutputIndex = new Map<number, string>();
             const customToolCallsByOutputIndex = new Map<number, { callId: string; itemId?: string; name: string; input: string; inputClosed: boolean }>();
             // Keyed by item id when the wire supplies one: some proxies
             // (OpenCode Go's grok) report streamed output_index values that
@@ -263,7 +264,7 @@ export async function createOpenAIAdapter(
                 yield {
                   kind: "tool_use",
                   toolCall: {
-                    id: item.call_id,
+                    id: canonicalToolCallId(item.call_id),
                     name: item.name,
                     input: toolInput,
                     ...(parseError ? { inputParseError: parseError } : {}),
@@ -271,7 +272,7 @@ export async function createOpenAIAdapter(
                     providerCallId: item.call_id,
                   },
                 } as const;
-                toolCallIdsByOutputIndex.delete(outputIndex);
+                toolUseIdsByOutputIndex.delete(outputIndex);
                 return;
               }
               if (item.type === "custom_tool_call") {
@@ -279,12 +280,12 @@ export async function createOpenAIAdapter(
                 emittedToolCallIds.add(item.call_id);
                 const buffered = customToolCallsByOutputIndex.get(outputIndex);
                 if (buffered && !buffered.inputClosed) {
-                  yield { kind: "tool_input_delta", toolUseId: item.call_id, partialJson: '"}', generationText: "" } as const;
+                  yield { kind: "tool_input_delta", toolUseId: canonicalToolCallId(item.call_id), partialJson: '"}', generationText: "" } as const;
                 }
                 yield {
                   kind: "tool_use",
                   toolCall: {
-                    id: item.call_id,
+                    id: canonicalToolCallId(item.call_id),
                     name: item.name,
                     input: { input: item.input || buffered?.input || "" },
                     ...(item.id ? { providerItemId: item.id } : {}),
@@ -367,12 +368,14 @@ export async function createOpenAIAdapter(
                 case "response.output_item.added": {
                   const addedItem = event.item;
                   if (addedItem.type === "function_call") {
-                    toolCallIdsByOutputIndex.set(event.output_index, addedItem.call_id);
-                    yield { kind: "tool_input_start", toolUseId: addedItem.call_id, name: addedItem.name } as const;
+                    const toolUseId = canonicalToolCallId(addedItem.call_id);
+                    toolUseIdsByOutputIndex.set(event.output_index, toolUseId);
+                    yield { kind: "tool_input_start", toolUseId, name: addedItem.name } as const;
                   } else if (addedItem.type === "custom_tool_call") {
                     customToolCallsByOutputIndex.set(event.output_index, { callId: addedItem.call_id, itemId: addedItem.id, name: addedItem.name, input: addedItem.input ?? "", inputClosed: false });
-                    yield { kind: "tool_input_start", toolUseId: addedItem.call_id, name: addedItem.name } as const;
-                    yield { kind: "tool_input_delta", toolUseId: addedItem.call_id, partialJson: '{"input":"', generationText: "" } as const;
+                    const toolUseId = canonicalToolCallId(addedItem.call_id);
+                    yield { kind: "tool_input_start", toolUseId, name: addedItem.name } as const;
+                    yield { kind: "tool_input_delta", toolUseId, partialJson: '{"input":"', generationText: "" } as const;
                   } else if (addedItem.type === "reasoning") {
                     streamLiveness.begin(streamReasoning(addedItem.id, event.output_index));
                     yield { kind: "thinking_delta", text: "", blockKey: currentReasoningBlockKey } as const;
@@ -381,9 +384,9 @@ export async function createOpenAIAdapter(
                 }
 
                 case "response.function_call_arguments.delta": {
-                  const callId = toolCallIdsByOutputIndex.get(event.output_index);
-                  if (callId !== undefined) {
-                    yield { kind: "tool_input_delta", toolUseId: callId, partialJson: event.delta } as const;
+                  const toolUseId = toolUseIdsByOutputIndex.get(event.output_index);
+                  if (toolUseId !== undefined) {
+                    yield { kind: "tool_input_delta", toolUseId, partialJson: event.delta } as const;
                   }
                   break;
                 }
@@ -392,7 +395,7 @@ export async function createOpenAIAdapter(
                   const call = customToolCallsByOutputIndex.get(event.output_index);
                   if (call) {
                     call.input += event.delta;
-                    yield { kind: "tool_input_delta", toolUseId: call.callId, partialJson: JSON.stringify(event.delta).slice(1, -1), generationText: event.delta } as const;
+                    yield { kind: "tool_input_delta", toolUseId: canonicalToolCallId(call.callId), partialJson: JSON.stringify(event.delta).slice(1, -1), generationText: event.delta } as const;
                   }
                   break;
                 }
@@ -402,7 +405,7 @@ export async function createOpenAIAdapter(
                   if (call) {
                     call.input = event.input;
                     call.inputClosed = true;
-                    yield { kind: "tool_input_delta", toolUseId: call.callId, partialJson: '"}', generationText: "" } as const;
+                    yield { kind: "tool_input_delta", toolUseId: canonicalToolCallId(call.callId), partialJson: '"}', generationText: "" } as const;
                   }
                   break;
                 }

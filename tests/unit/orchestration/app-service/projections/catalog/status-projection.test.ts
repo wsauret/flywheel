@@ -234,7 +234,7 @@ describe("status projection", () => {
     const release = Promise.withResolvers<void>()
     try {
       const { statusProjection } = await createFrontendProjections(scope, {
-        sessionStore, manager, keeper, backgroundLane, projectRoot: dbDirectory,
+        sessionStore, manager, keeper, backgroundLane, projectRoot: dbDirectory, refreshDisplay: async () => {},
         eventReader: reader, projectionReader: reader, onStored: reader.onStored,
         bus: {
           snapshotPosition: sequencer.snapshotPosition,
@@ -390,6 +390,7 @@ describe("status of a session a planned replacement cut", () => {
         },
         handedOver: {
           commands: async (sessionId: string) => handedOver.get(sessionId) ?? [],
+          liveCommands: (sessionId: string) => handedOver.get(sessionId),
           onChange(listener: (sessionId: string) => void) {
             keptListeners.add(listener)
             return () => { keptListeners.delete(listener) }
@@ -526,6 +527,28 @@ describe("status of a session a planned replacement cut", () => {
     expect(out.patches.at(-1)).toMatchObject({ cursor: { sessionId: "workflow-paused" }, payload: { kind: "status.removed" } })
     projection.dispose()
   })
+  test("a session the store holds without the runner that would take its kept command shows the command beside its own, until the keeper says it changed", async () => {
+    const own = { id: "bash-bg-own", description: "ls", toolUseId: "toolu_own", startedAtMs: 3 }
+    const server = { id: "bash-bg-server", description: "bun run dev", toolUseId: "toolu_server", startedAtMs: 7 }
+    const handedOver = new Map([["chat-1", [server, own]]])
+    const successor = owing(new Set(), handedOver)
+    let durableReads = 0
+    const read = successor.deps.handedOver.commands
+    successor.deps.handedOver.commands = (id) => { durableReads++; return read(id) }
+    const s = store({ "chat-1": entry({ runnerState: "idle", activeBackgroundCommands: [own] }) })
+    const out = sink()
+    const projection = createStatusProjection({ sessionStore: s.store, publish: out.publish, flushOutput: async () => {}, outputPosition: out.outputPosition, ...successor.deps })
+    await flush()
+
+    for (let i = 0; i < 3; i++) expect((await projection.snapshot("chat-1"))?.activeBackgroundCommands).toEqual([own, server])
+    expect(durableReads).toBe(0)
+    handedOver.delete("chat-1")
+    successor.handedOverChanged("chat-1")
+    await flush()
+    expect(out.patches.at(-1)).toMatchObject({ cursor: { sessionId: "chat-1" }, payload: { kind: "status.updated", status: { activeBackgroundCommands: [own] } } })
+    projection.dispose()
+  })
+
   test("a refresh whose reads fail is recorded at WARN, and a later refresh still publishes", async () => {
     spyOn(DebugLog, "isOpen").mockReturnValue(true)
     const record = spyOn(DebugLog, "record").mockImplementation(() => {})

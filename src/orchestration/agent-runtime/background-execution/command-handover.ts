@@ -30,6 +30,7 @@
  */
 
 import { handoverChannelAddress, removeHandoverRemains, type OutcomeRecordRead } from "../../../infra/supervision/launch/command-handover.js"
+import { isPersonShellId } from "../../../infra/substrate/person-shell.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
@@ -42,7 +43,7 @@ import type { BackgroundWorkResult } from "../../session/control/background-work
 import { commandCompletionText } from "../../session/control/background-work/background-work-notifications.js"
 import { handedOverPrivateCopy } from "../tools/bash/private-copy/bash-project-mutation.js"
 import type { PrivateCopyPool } from "../tools/bash/private-copy/bash-private-copy-pool.js"
-import { startManagedCommand, type ManagedCommand, type ManagedCommandEnd } from "../tools/bash/execution/managed-command.js"
+import { removePersonShellFiles, startManagedCommand, type ManagedCommand, type ManagedCommandEnd } from "../tools/bash/execution/managed-command.js"
 
 const log = Log.create({ service: "command-handover" })
 
@@ -177,8 +178,9 @@ async function handOverCommand(host: CommandHandoverScope, handoffId: string, co
   }
 }
 
-/** The completion of `command`, under the key its live publication uses. */
-function completionOf(command: ManagedCommand, result: BackgroundWorkResult): CommandCompletion {
+/** Only an agent's command owes its conversation a completion (ARCH-RUNTIME-072). */
+export function completionOf(command: ManagedCommand, result: BackgroundWorkResult): CommandCompletion | undefined {
+  if (isPersonShellId(command.meta.toolUseId)) return undefined
   return { key: command.meta.notificationKey, text: commandCompletionText(command.meta, result) }
 }
 
@@ -312,17 +314,18 @@ async function settleRow(host: CommandHandoverHost, stored: StoredCommandHandove
   const { durationMs } = await command.settlement
   const completion = completionOf(command, result)
   if (!await settleCommandHandover(host.authority.writer, stored, completion, registry.record(command, result, command.startedAtMs + durationMs))) return false
-  if (host.holder === "conversation") await host.deliver(completion)
+  if (completion && host.holder === "conversation") await host.deliver(completion)
   return true
 }
 
 /** Waits for final-output durability before retiring recovery state and
- * deleting supervisor evidence. A rejected write leaves both intact.
- * Returns false when another consumer retired the row first. */
-export async function settleCommandHandover(writer: AsyncEventWriter, stored: StoredCommandHandover, completion: CommandCompletion, output: void | Promise<void>): Promise<boolean> {
+ * deleting supervisor evidence and a person's raw command files. A rejected
+ * write leaves all of them intact. Returns false when another consumer
+ * retired the row first. */
+export async function settleCommandHandover(writer: AsyncEventWriter, stored: StoredCommandHandover, completion: CommandCompletion | undefined, output: void | Promise<void>): Promise<boolean> {
   await output
   if (!await retireCommandHandover(writer, stored, completion)) return false
-  await removeHandoverRemains(stored.row)
+  await Promise.all([removeHandoverRemains(stored.row), removePersonShellFiles(stored.row)])
   return true
 }
 

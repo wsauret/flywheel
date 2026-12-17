@@ -4,7 +4,7 @@ import type { RuntimeExecutorState, RuntimeServiceState, SessionCatalogError, Se
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { createFamilyIntake } from "../../../../../src/protocol/client/runtime/family-intake.js"
 import { mergeCatalogRow } from "../../../../../src/protocol/client/session/known-totals.js"
-import { sessionCursor, workspaceDomainCursor, type RuntimeUiPatch } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import { sessionCursor, workspaceDomainCursor, type RuntimeUiPatch, type RuntimeUiSnapshot } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 
 /** The session catalog as the client holds it: one row per session, fed by
  *  the `session` domain's ordered patches and rebuilt from a snapshot when a
@@ -33,6 +33,7 @@ export interface SessionCatalog {
    *  becomes an error is not a delete. */
   records(sessionId: string): boolean
   readonly projectRoot: string | undefined
+  readonly projectShell: RuntimeUiSnapshot["projectShell"]
   readonly runtimeVersion: string | undefined
   /** The runtime's build identifier; null when it names none, undefined before the first snapshot. */
   readonly runtimeBuildId: string | null | undefined
@@ -65,6 +66,7 @@ export function createSessionCatalog(options: SessionCatalogOptions): SessionCat
   let rows: readonly SessionCatalogRow[] = []
   let errors: readonly SessionCatalogError[] = []
   let projectRoot: string | undefined
+  let projectShell: RuntimeUiSnapshot["projectShell"]
   let runtimeVersion: string | undefined
   let runtimeBuildId: string | null | undefined
   let executor: RuntimeExecutorState = { kind: "serving" }
@@ -100,6 +102,7 @@ export function createSessionCatalog(options: SessionCatalogOptions): SessionCat
       setSteps(reconcile(lines))
       errors = snapshot.errors.filter((error) => error.scope === "metadata")
       projectRoot = snapshot.projectRoot
+      projectShell = snapshot.projectShell
       runtimeVersion = snapshot.runtimeVersion
       runtimeBuildId = snapshot.runtimeBuildId
       executor = snapshot.executor
@@ -149,6 +152,7 @@ export function createSessionCatalog(options: SessionCatalogOptions): SessionCat
     get errors() { return errors },
     records: (sessionId) => byId.has(sessionId) || errors.some((error) => error.sessionId === sessionId),
     get projectRoot() { return projectRoot },
+    get projectShell() { return projectShell },
     get runtimeVersion() { return runtimeVersion },
     get runtimeBuildId() { return runtimeBuildId },
     get executor() { return executor },

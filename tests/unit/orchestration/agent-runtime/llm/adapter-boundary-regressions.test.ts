@@ -13,7 +13,8 @@ import { isProviderAttributedFailure, normalizeProviderAttemptFailure, ProviderA
 import { createProviderAvailability } from "../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability.js";
 import { createAvailabilityAuthority } from "../../../../../src/infra/providers/llm/access/availability-store.js";
 import { availabilityFixtures } from "./_provider-availability-harness.js";
-import type { LLMClient, StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
+import type { LLMClient, StreamOptions, ToolCall } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
+import { isPersonShellId, newPersonShellId } from "../../../../../src/infra/substrate/person-shell.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import type { ModelInfo } from "../../../../../src/infra/providers/llm/models/models.js";
 import { providerModelInfo } from "../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
@@ -252,6 +253,50 @@ describe("adapter provider boundaries", () => {
     const failure = await failureOf(await google(source), { telemetry: { observe(event) { if (event.source === "provider") throw local; } } });
     expect(failure).toBe(local);
     expect(cleaned).toBe(true);
+  });
+
+  // A provider names its calls, but the person-shell namespace marks a person's command. A provider id in it keeps one
+  // ordinary id through the call's start, deltas, and dispatch, and OpenAI keeps the raw id for its replay.
+  it("keeps every provider-named tool call out of the person-shell namespace", async () => {
+    const reserved = newPersonShellId();
+    const toolUseIds = async (client: LLMClient) => {
+      const ids: string[] = [];
+      const calls: ToolCall[] = [];
+      for await (const event of client.streamWithTools(options)) {
+        if (event.kind === "tool_input_start" || event.kind === "tool_input_delta") ids.push(event.toolUseId);
+        if (event.kind === "tool_use") { ids.push(event.toolCall.id); calls.push(event.toolCall); }
+      }
+      expect(ids.filter(isPersonShellId)).toEqual([]);
+      return { ids, calls };
+    };
+    const item = { type: "function_call", id: "fc_1", call_id: reserved, name: "bash", arguments: "{}", status: "completed" };
+    const openaiCall = await toolUseIds(await openai([
+      { type: "response.output_item.added", output_index: 0, item: { ...item, arguments: "" } },
+      { type: "response.function_call_arguments.delta", output_index: 0, item_id: "fc_1", delta: "{}" },
+      { type: "response.output_item.done", output_index: 0, item },
+      { type: "response.completed", response: { id: "response", status: "completed", output: [item] } },
+    ]));
+    expect(new Set(openaiCall.ids).size).toBe(1);
+    expect(openaiCall.calls.map((call) => call.providerCallId)).toEqual([reserved]);
+
+    const anthropicCall = await toolUseIds(await anthropic([
+      { type: "message_start", message: { id: "msg_1", usage: { input_tokens: 1, output_tokens: 0 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: reserved, name: "bash", input: {} } },
+      { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{}" } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ]));
+    expect(new Set(anthropicCall.ids).size).toBe(1);
+
+    // Google names a call without an id after its function name, which the model also chooses.
+    const googleCall = await toolUseIds(await google((async function* () {
+      yield Object.assign(new GenerateContentResponse(), {
+        candidates: [{ content: { parts: [{ functionCall: { id: reserved, name: "bash", args: {} } }, { functionCall: { name: reserved, args: {} } }] }, finishReason: "STOP" }],
+      });
+    })()));
+    expect(googleCall.calls).toHaveLength(2);
+    expect(new Set(googleCall.ids).size).toBe(2);
   });
 });
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";

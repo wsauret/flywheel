@@ -16,7 +16,6 @@ import { TITLE_GENERATION_ROLE_ID } from "../config/roles.js"
 import { wireSessionSubscribers } from "../session/persistence/create-session-infra.js"
 import { createOutputSession } from "../session-store/output-session.js"
 import { SessionEventAdapter } from "../session-store/event-adapter.js"
-import { deleteSessionArtifacts } from "../session/persistence/storage/session-artifacts.js"
 import { type SessionTitleGeneration, generateSessionTitle } from "../agent-runtime/session-title-generation.js"
 import { createAskUserController } from "../agent-runtime/tools/sessions/ask-user-controller.js"
 import { voidUnclaimedDecisions } from "../session/agent-input/agent-input-decision.js"
@@ -61,7 +60,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
   const wiredSubscribers = wireSessionSubscribers(eventBus, infra, sessionId, deps.metricsWriter)
   const eventUnsubs: Unsubscribe[] = [...wiredSubscribers.unsubscribes]
 
-  const session = createOutputSession({ updateEntry, sessionId, executionCwd: () => deps.executionCwd })
+  const session = createOutputSession({ updateEntry, sessionId, projectRoot, executionCwd: () => deps.executionCwd })
   const applyNestedStoredFact = async (stored: Parameters<typeof infra.toolExecutionStore.applyStoredFact>[0]): Promise<void> => {
     // Hydrate before the fact crosses the infra boundary: nested-fact
     // projection reads payload text directly and must never see a
@@ -259,9 +258,8 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
       // output/budget/transcript dispose after the tree.
       await end()
       await Effect.runPromise(Scope.close(deps.resourceScope, Exit.void))
-      if (!firstMessageSent) {
-        deleteSessionArtifacts(sessionId, projectRoot)
-      }
+      // Only session deletion removes scratch. Even a chat with no message
+      // can have handed a running command and its output to the next build.
     })
   }
 

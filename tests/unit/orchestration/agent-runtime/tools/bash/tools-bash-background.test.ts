@@ -520,8 +520,20 @@ describe("bash tool: background commands under capability policy", () => {
 
 describe("bash background-job check", () => {
   it("matches shell operators without treating redirection or arithmetic as jobs", () => {
-    expect(hasShellBackgroundJob("echo $(server &)")).toBe(true);
-    for (const command of ["echo hi 2>&1", "value=$((1 & 2))", "cat <<'EOF'\nignored &\nEOF\necho done"]) expect(hasShellBackgroundJob(command)).toBe(false);
+    for (const command of ["echo $(server &)", "& server"]) expect(hasShellBackgroundJob(command, "bash")).toBe(true);
+    for (const command of ["echo hi 2>&1", "value=$((1 & 2))", "cat <<'EOF'\nignored &\nEOF\necho done"]) expect(hasShellBackgroundJob(command, "bash")).toBe(false);
+  });
+
+  it("tells the PowerShell call operator from the background operator", () => {
+    for (const command of [
+      "Write-Output hi &", "Write-Output hi & Write-Output done", "& server &", "Write-Output a=b & server",
+      "Write-Output $(server &)", "Write-Output \"$(server &)\"", "if ($ready) { server & }", "Write-Output @\"\n$(server &)\n\"@",
+    ]) expect(hasShellBackgroundJob(command, "powershell")).toBe(true);
+    for (const command of [
+      "& Write-Output hi", "& \"./build.ps1\"", "$tool = 'git'; & $tool status", "$out=& server", "Get-Item . | & { process { $_ } }",
+      "(& server).Length", "Write-Output \"$(& server)\"", "& a && & b", "server 2>&1 *>&1", "cmd /c 'a & b' \"c & d\"",
+      "Write-Output a`&b", "server # later &", "<# & #> server", "Write-Output @'\nliteral & text\n'@", "& server `\n  -Flag",
+    ]) expect(hasShellBackgroundJob(command, "powershell")).toBe(false);
   });
 });
 

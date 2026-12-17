@@ -1,10 +1,12 @@
 import { isActiveActivity, type FrontendEvent, type FrontendMutation, type MutationResult, type RuntimeClient, type RuntimeQuery, type RuntimeQueryOptions, type RuntimeQueryResult } from "../../../protocol/runtime/app-service-types.js"
+import { adoptsBlankChat } from "../../../protocol/modules.js"
 import { settlementCursor, type ChatSettlementOutcome, type ChatSettlementResult, type ChatTurnEnding } from "../../../protocol/session/chat-settlement-protocol-types.js"
 import type { RuntimeUiBus } from "../projections/runtime-ui-bus.js"
 import type { StatusView } from "../../../protocol/session/status-protocol-types.js"
 import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
 import { durableBranchHasUserMessage } from "../../session/conversation/tree/conversation-tree-handle.js"
-import type { RuntimeChatKernel } from "./runtime-chat-kernel.js"
+import type { SessionManager } from "../../session/manager.js"
+import type { SessionStore } from "../../session-store/types.js"
 import type { RuntimeSupervisor } from "./runtime-supervisor-types.js"
 import type { WorkflowHosts } from "../../workflow-host/host-collection.js"
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
@@ -58,14 +60,17 @@ export function createSessionWorkSettlement<Startup>(startup: () => Promise<Star
  * outcome remains unchanged.
  */
 export function createSettledRuntimeDispatch(
-  deps: Pick<RuntimeChatKernel, "manager" | "sessionStore" | "eventReader"> & {
+  deps: {
+    readonly manager: Pick<SessionManager, "read">
+    readonly sessionStore: Pick<SessionStore, "has">
+    readonly eventReader: AsyncEventStateReadSurface
     readonly client: RuntimeClient
     readonly supervisor: Pick<RuntimeSupervisor, "adoptBlankChat">
   },
 ): RuntimeClient["dispatch"] {
   function dispatch<C extends FrontendMutation>(command: C): Promise<MutationResult<C>>
   async function dispatch(command: FrontendMutation): Promise<MutationResult<FrontendMutation>> {
-    if (command.type === "session.activate" || command.type === "session.send") {
+    if (command.type === "session.activate" || command.type === "session.send" || adoptsBlankChat(command)) {
       const session = await deps.manager.read(command.sessionId)
       // An empty durable chat has no history from which activation can load a runner.
       if (session?.kind === "chat" && !deps.sessionStore.has(command.sessionId)

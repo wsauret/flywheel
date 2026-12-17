@@ -12,12 +12,13 @@ import { isReviewNotice } from "../../../../../src/protocol/transcript/review-no
 export type TurnFileEdit = { readonly callId: string; readonly executionCwd: string | undefined; readonly evidence: NonNullable<FrontendToolEntry["mutationEvidence"]>; readonly entry: Extract<MutationFilesView["files"][number], { kind: "applied" | "display" }> }
 
 const personMessage = (row: TranscriptViewRow) => row.kind === "userMessage" && !row.pending && !row.injected && row.from === undefined
-const isWork = (row: TranscriptViewRow) => row.kind === "toolGroup" || row.kind === "tool" || row.kind === "agentGroup" || row.kind === "thinking" || row.kind === "text" || row.kind === "question"
+const personalCommand = (row: TranscriptViewRow) => row.kind === "tool" && row.personShell !== undefined
+const isWork = (row: TranscriptViewRow) => row.kind === "toolGroup" || (row.kind === "tool" && !personalCommand(row)) || row.kind === "agentGroup" || row.kind === "thinking" || row.kind === "text" || row.kind === "question"
 const reviewOnly = (row: TranscriptViewRow) => row.kind === "toolGroup" && row.members.length > 0 && row.members.every(isReviewNotice)
 /** A workflow card stays in view after its turn folds, in its finished
  *  form: it says what the workflow did, which the fold line cannot. */
 const isWorkflowCard = (row: TranscriptViewRow) => row.kind === "agentGroup" && row.containerKind === "workflow"
-const staysVisible = (row: TranscriptViewRow) => isWorkflowCard(row) || (row.kind === "system" && isReturnedInputNotice(row.id))
+const staysVisible = (row: TranscriptViewRow) => personalCommand(row) || isWorkflowCard(row) || (row.kind === "system" && isReturnedInputNotice(row.id))
 const hasError = (row: TranscriptViewRow): boolean => {
   if (row.kind === "system") return row.level === "error"
   if (row.kind === "agentGroup") return row.status === "error"

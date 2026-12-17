@@ -59,6 +59,7 @@ interface PromptAttachmentOptions {
   readonly findImagePath?: (paths: readonly string[]) => Promise<string | undefined>
   readonly onChange?: () => void
   readonly onReady?: () => void
+  readonly onRefusal?: (owner: string) => void
   readonly readPathAttachment?: (path: string) => Promise<ReadAttachment>
   readonly report?: (message: string) => void
   readonly onBackgroundSettled?: (owner: string, marker: string, result: ComposerDraftAttachment | string) => void
@@ -304,6 +305,7 @@ export function createPromptAttachments(
     } else if (owner) {
       options.onBackgroundSettled?.(owner, marker, result)
     }
+    if (owner && typeof result === "string") options.onRefusal?.(owner)
   }
 
   async function attachPastedPath(paste: { paths: readonly string[]; text: string }, token: { owner: string | undefined; marker: string; active: boolean }): Promise<boolean> {
@@ -355,7 +357,8 @@ export function createPromptAttachments(
     const item = attachmentFromPaste(event)
     if (item) {
       event.preventDefault()
-      appendOne(item)
+      const owner = untrack(foregroundId)
+      if (!appendOne(item) && owner) options.onRefusal?.(owner)
       return true
     }
     return false
@@ -428,7 +431,9 @@ export function createPromptAttachments(
     if (!ownership || ownership.owner !== owner) return false
     const image = await clipboard.readImage()
     if (!image || !stillOwns(ownership)) return false
-    return appendOne(image)
+    const attached = appendOne(image)
+    if (!attached && owner) options.onRefusal?.(owner)
+    return attached
   }
 
   function toSubmission(text: string): ChatInput {

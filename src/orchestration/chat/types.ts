@@ -2,6 +2,7 @@ import type { Scope } from "effect"
 import type { AuthContext } from "../../infra/providers/auth/auth-context.js"
 import type { EnvCaptureResolver } from "../../infra/environment/env-detection.js"
 import type { OwnedCommandRunner } from "../../infra/owned-command.js"
+import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { EventBus } from "../../infra/substrate/events/event-bus.js"
 import type { ModelFamily } from "../../infra/providers/llm/models/model-family.js"
 import type { AgentDefinition } from "../../infra/definitions/agent-definition.js"
@@ -69,6 +70,9 @@ export interface ChatSessionDeps {
   resolveEnvSnapshot: EnvCaptureResolver
   /** Runs bounded experiment and Git commands through this session's owned launch scope. */
   runOwnedCommand?: OwnedCommandRunner
+  /** Session-owned commands use the executor's launch authority even before a model turn. */
+  spawnOwned?: LauncherScope["spawnOwned"]
+  enforcedShellWriteGuard?: () => Promise<boolean>
   /** The executor's command handover, through which this chat's background
    *  owner hands its commands to the next build and adopts what a previous
    *  build handed to its conversation. Absent where no account serves. */
@@ -91,6 +95,10 @@ export interface ChatSessionDeps {
    *  input held behind a settled question (ARCH-SESSIONS-050). The caller
    *  asks only while its display shows nothing that the conversation lacks. */
   refreshDisplay: () => Promise<void>
+  /** True while the runner holds only a person's commands, because it
+   *  started while the chat's current directory was gone. Agent work never
+   *  starts then (ARCH-DIRECTORIES-007). Absent means agent work runs. */
+  agentWorkWaits?: () => boolean
   metricsWriter?: MetricsWriter
   /** Persists chat metadata (provider continuation token) outside the live
    *  entry so a later process can resume the same prompt-cache slot. */

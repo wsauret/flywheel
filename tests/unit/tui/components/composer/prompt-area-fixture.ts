@@ -32,6 +32,9 @@ interface MountOptions {
   readonly onRecallQueued?: () => ChatInputLike | null | Promise<ChatInputLike | null>
   readonly onRecallLocal?: () => LocalRecall | null
   readonly onSubmit?: ComposerProps["onSubmit"]
+  readonly projectShell?: ComposerProps["projectShell"]
+  readonly warn?: ComposerProps["onAttachmentWarning"]
+  readonly width?: number
   readonly pendingQuestion?: () => QuestionBlock | undefined
   readonly slashCatalog?: () => ComposerProps["slashCatalog"]
   readonly dispatchableNames?: ComposerProps["dispatchableNames"]
@@ -84,7 +87,8 @@ export async function mountPrompt(options: MountOptions) {
                   interruptible: () => (options.agentState?.() ?? "idle") === "active",
                   pendingQuestion: options.pendingQuestion ?? (() => undefined),
                   inChat: () => true,
-                  lineWidth: () => 80,
+                  lineWidth: () => options.width ?? 80,
+                  projectShell: options.projectShell ?? (() => ({ problem: "Shell unavailable" })),
                   completableNames: () => options.slashCatalog?.().map(row => row.value.slice(1)) ?? [],
                   dispatchableNames: options.dispatchableNames ?? (() => options.slashCatalog?.().map(row => row.value.slice(1)) ?? []),
                   get slashCatalog() { return options.slashCatalog?.() ?? [] },
@@ -92,12 +96,12 @@ export async function mountPrompt(options: MountOptions) {
                   promptPopupKeySlot: options.promptPopupKeySlot ?? { register: () => {}, input: () => false },
                   promptAttachSlot: { register: () => () => {}, capture: () => undefined },
                   spinnerSource: options.spinnerSource ?? idleSpinnerSource(),
-                  promptBorderLayout: () => ({ modelLabel: undefined, update: undefined, composerStatus: [], hints: [], sessionsClickHint: null }),
+                  promptBorderLayout: () => ({ modelLabel: "GPT-6.3 · high", update: undefined, composerStatus: [], hints: [], sessionsClickHint: null }),
                   needsYouCount: () => 0,
                   onDismissUpdate: () => {},
                   history: options.history ?? createHistory(),
                   commandFrequency: () => new Map<string, number>(),
-                  onAttachmentWarning: () => {},
+                  onAttachmentWarning: options.warn ?? (() => {}),
                   onSubmit: options.onSubmit ?? (() => true),
                   ...(options.onRecallQueued ? { onRecallQueued: options.onRecallQueued } : {}),
                   ...(options.onRecallLocal ? { onRecallLocal: options.onRecallLocal } : {}),
@@ -121,7 +125,7 @@ export async function mountPrompt(options: MountOptions) {
         })
       },
     }),
-    { width: 100, height: 8, kittyKeyboard: options.kittyKeyboard },
+    { width: options.width ?? 100, height: 8, kittyKeyboard: options.kittyKeyboard },
   )
 }
 

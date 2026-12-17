@@ -12,6 +12,7 @@ import { InvariantViolation } from "../../infra/guards/invariant.js"
 import { exactStruct } from "../../infra/guards/exact-struct.js"
 import { isSessionId } from "../../infra/substrate/session-id.js"
 import { ToolStreamingTextSchema } from "../../infra/substrate/events/output-blocks.js"
+import { ProjectShellSchema } from "../../infra/substrate/person-shell.js"
 import { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js"
 import { AgentInputAnswerSchema, QuestionImageQuerySchema, QuestionImageResultSchema } from "../session/question-protocol-types.js"
 import { ModuleIdSchema } from "../runtime/module-ids.js"
@@ -100,7 +101,7 @@ const RuntimeRestartReadinessSchema: Schema.Codec<RuntimeRestartReadiness> = Sch
 ])
 
 const ConnectionStateSchema = Schema.Union([Schema.Literal("connected"), Schema.Literal("retrying"), Schema.Literal("connecting"), Schema.Literal("reconnecting"), Schema.Literal("down")])
-const RuntimeUiSnapshotSchema: Schema.Codec<RuntimeUiSnapshot> = SessionCatalogSnapshotSchema.pipe(Schema.fieldsAssign({ snapshotPosition: RuntimePositionSchema, projectRoot: Schema.String, runtimeVersion: Schema.String, runtimeBuildId: Schema.NullOr(Schema.String), chatDefault: RuntimeChatDefaultSchema, executor: RuntimeExecutorStateSchema, service: RuntimeServiceStateSchema }))
+const RuntimeUiSnapshotSchema: Schema.Codec<RuntimeUiSnapshot> = SessionCatalogSnapshotSchema.pipe(Schema.fieldsAssign({ snapshotPosition: RuntimePositionSchema, projectRoot: Schema.String, projectShell: Schema.optionalKey(ProjectShellSchema), runtimeVersion: Schema.String, runtimeBuildId: Schema.NullOr(Schema.String), chatDefault: RuntimeChatDefaultSchema, executor: RuntimeExecutorStateSchema, service: RuntimeServiceStateSchema }))
 const RuntimeBackgroundSummaryRequestSchema = Schema.Struct({
   projectRoot: Schema.NonEmptyString,
   sessionIds: Schema.Array(Schema.String),

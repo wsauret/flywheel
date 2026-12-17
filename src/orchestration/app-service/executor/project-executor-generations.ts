@@ -4,6 +4,7 @@ import type { Log } from "../../../infra/diagnostics/log.js"
 import type { FrontendMutation, RuntimeExecutorState, RuntimeQuery } from "../../../protocol/runtime/app-service-types.js"
 import { ExecutorNotRunningError } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 import { workspaceDomainCursor } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
+import { moduleMutationAsker } from "../../../protocol/modules.js"
 import type { ExecutorWedgeWaiter, ProjectExecutorClient, ProjectExecutorStop, ProjectExecutorWaiter } from "./project-executor-client.js"
 import type { SuccessorRows } from "./project-executor-protocol.js"
 import type { ProjectStateResult } from "../project-state/project-state-protocol.js"
@@ -122,7 +123,7 @@ export function executionAskerOf(command: FrontendMutation): ExecutionAsker | un
     || command.type === "session.delete" && command.inactiveBefore === undefined
     || command.type === "chat.open" && command.initialMessage !== undefined
     ? "person"
-    : undefined
+    : moduleMutationAsker(command)
 }
 
 /** Transcript and mutation-evidence reads ask as the surface that opens them.

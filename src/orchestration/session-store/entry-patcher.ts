@@ -43,6 +43,10 @@ export function createSessionEntryPatcher(deps: SessionEntryPatcherDeps): Sessio
       probe("patch.blocks")
       deps.blockSetters.get(sessionId)?.(outputBlocks)
       entry.visibleMessageCountSuffix = visibleMessageCountSuffix
+      if (outputChanges?.evicted) {
+        entry.outputSequenceStart += outputChanges.evicted.blocks
+        entry.visibleMessageCountPrefix += outputChanges.evicted.visibleMessages
+      }
     }
     if (hasChange) {
       const activity = entryActivity(entry)

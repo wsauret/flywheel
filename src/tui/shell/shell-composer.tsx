@@ -20,7 +20,7 @@ import { createComposerBorderLayout } from "../hooks/composer/create-composer-bo
 import { createKeyboardHandler } from "./create-keyboard-handler.js"
 import { onceWhen } from "../hooks/wiring/once-when.js"
 import { useShellState } from "../hooks/state/shell-state.js"
-import { useCommands } from "../hooks/composer/use-commands.js"
+import { projectShellPrompt, useCommands } from "../hooks/composer/use-commands.js"
 import type { ShellComposerCore } from "./shell-composer-core.js"
 import type { ShellPlaces } from "./shell-places.js"
 import type { ShellOverlays } from "./shell-overlays.js"
@@ -151,6 +151,7 @@ export function ShellComposer(props: {
         interruptible={signals.interruptible}
         pendingQuestion={signals.pendingQuestion}
         inChat={inChat}
+        projectShell={() => projectShellPrompt({ signals, services, startChat: places.startChat, runShell: slots.runShell, drafts: composer.draftCache })}
         lineWidth={lineWidth}
         completableNames={commands.dispatch.completableNames}
         dispatchableNames={commands.dispatch.dispatchableNames}

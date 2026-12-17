@@ -30,7 +30,7 @@ test("the open session's pending question follows the question projection's snap
   const listeners = new Set<(event: FrontendEvent) => void>()
   const lanes = fakeLanes()
   const query = runtimeQuery({
-    snapshot: async () => ({ ...snapshot, rows, projectRoot: "/scratch/project" }),
+    snapshot: async () => ({ ...snapshot, rows, projectRoot: "/scratch/project", projectShell: "PowerShell" }),
     questionSnapshot: async (request) => { questionReads++; asked.push(...request.sessionIds); return current },
     waitingSessionsSnapshot: async () => ({ snapshotPosition: 0, sessions: waiting }),
   }, base.query)
@@ -45,6 +45,7 @@ test("the open session's pending question follows the question projection's snap
     assert.equal(project(session).newestQuestionOpenedAt, undefined)
     await settle()
     assert.equal(session.projectRoot, "/scratch/project")
+    assert.equal(project(session).projectShell, "PowerShell")
     // A listed chat that already waited at attach counts before any question
     // read answers, so a dismissed push offer reopens for it (PI-REMOTE-031).
     // A session in the set that no row lists does not count.

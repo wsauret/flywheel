@@ -29,6 +29,7 @@ import type { ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import type { SessionNotice } from "../../infra/substrate/events/session-notice.js"
 import type { MutationEvidence } from "../../infra/substrate/file-mutations/mutation-evidence.js"
 import type { ToolResultAction } from "../../infra/substrate/events/tool-result-action.js"
+import type { PersonShell } from "../../infra/substrate/person-shell.js"
 import type { ToolAction } from "../../infra/definitions/workflow/workflow-types.js"
 import type { AgentFailureDisplay, ContainerKind, DegradedBlock, DiffOmission, MessageSender, ProvisionalDiff, PausedBy, SystemWatch, ToolPresentation, WatchCommand, WorkflowCard } from "../../infra/substrate/events/output-blocks.js"
 import type {
@@ -272,9 +273,8 @@ interface FrontendToolEntryBase {
   readonly runCategoryOverride?: "execute"
   readonly invocationBody?: { readonly content: string; readonly filetype: string; readonly presentation?: "disclosure" }
   /** The directory that the call ran in, which the row's relative paths name
-   *  (ARCH-DIRECTORIES-007). A later move of the chat never changes it. Absent
-   *  from a row that no call produced, which resolves against the session's
-   *  current directory. */
+   *  (ARCH-DIRECTORIES-007). A later move of the chat never changes it.
+   *  A person's command records the project root here. */
   readonly executionCwd?: string
   readonly linkUri?: string
   readonly diff?: string
@@ -282,6 +282,7 @@ interface FrontendToolEntryBase {
   readonly filetype?: string
   readonly exitCode?: number
   readonly background?: boolean
+  readonly personShell?: PersonShell
   /** When work that outlived the call ended, such as a background command
    *  that ran on after its launch returned. Absent while that work runs and
    *  when no end was recorded. */

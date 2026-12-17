@@ -39,7 +39,7 @@ import { createQuestionCache } from "./sessions/create-question-cache.js"
 import { createUpdateStatusCache } from "./runtime/create-update-status-cache.js"
 import { createModuleCache } from "./domains/create-module-cache.js"
 import { createCommandCatalog } from "./create-command-catalog.js"
-import { createSessionCatalog } from "./create-session-catalog.js"
+import { createSessionCatalog, type SessionCatalog } from "./create-session-catalog.js"
 import { createStatusCache } from "./sessions/create-status-cache.js"
 import { createAuthStatusCache } from "./create-auth-status-cache.js"
 import { createRoleCache } from "./sessions/create-role-cache.js"
@@ -175,8 +175,15 @@ export interface ShellSignals {
   sessionCatalogRows: Accessor<readonly SessionCatalogRow[]>
   sessionCatalogErrors: Accessor<readonly SessionCatalogError[]>
   /** The rows the Sessions list shows: every catalog row except the
-   *  foreground's empty new chat, which its tab already stands for. */
+   *  foreground's empty new chat, which its tab already stands for, and the
+   *  chats in `pendingDiscards`. */
   listedSessions: Accessor<readonly SessionCatalogRow[]>
+  /** The empty chats whose discard this terminal requested and the runtime
+   *  has not answered. Navigation treats them as gone: the tab bar, tab
+   *  switching, close fallback, activation, and the Sessions list skip them.
+   *  Tab membership and runner holds keep them, so a chat the runtime keeps
+   *  returns to its place. */
+  pendingDiscards: Accessor<ReadonlySet<string>>
   /** How many sessions the Sessions list shows. */
   sessionCount: Accessor<number>
   /** The account projection's exact resolved assignment for a new chat. */
@@ -210,6 +217,7 @@ export interface ShellSignals {
   sessionState: Accessor<SessionLifecycleState | null>
   /** The project directory the runtime opened. Project identity only. */
   projectRoot: Accessor<string>
+  projectShell: SessionCatalog["projectShell"]
   /** Execution directory of the selected session, from its own metadata, so an
    *  inactive or historical session reports where it actually ran. Null when no
    *  session is selected: the shell never substitutes its own directory. */
@@ -230,6 +238,12 @@ export interface ShellServices {
   startDeferredReadings: () => void
   showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success"; duration?: number }) => void
   seedSessionCatalogRow: (row: SessionCatalogRow) => void
+  /** Adds a chat to `pendingDiscards` when its discard request goes out, and
+   *  answers the call that settles it. Settling with `removed` true drops the
+   *  chat's catalog row in the same update, because the reply can arrive
+   *  before the ordered removal patch; settling with false restores it. Each
+   *  chat settles on its own. Neither changes the foreground. */
+  beginDiscard: (sessionId: string) => (removed: boolean) => void
   startKnownEmptyTranscript: OutputTranscriptCache["startKnownEmpty"]
 
   /** The command layer's response to OutputWindow's onNearEdge: page the
@@ -478,6 +492,18 @@ export function createShellState(deps: {
     const id = foregroundId()
     return sessionModelLabel(id === undefined ? undefined : roleCache.view(id), sessionCatalog.chatDefault())
   })
+  const [pendingDiscards, setPendingDiscards] = createSignal<ReadonlySet<string>>(new Set())
+  function beginDiscard(sessionId: string): (removed: boolean) => void {
+    setPendingDiscards((ids) => new Set(ids).add(sessionId))
+    return (removed) => batch(() => {
+      if (removed) sessionCatalog.remove(sessionId)
+      setPendingDiscards((ids) => {
+        const remaining = new Set(ids)
+        remaining.delete(sessionId)
+        return remaining
+      })
+    })
+  }
   // The one rule for which sessions the Sessions list shows. The status line
   // counts these rows, so the count never includes a row the list hides.
   // Names the foreground only while it is an empty new chat, so a new
@@ -488,8 +514,9 @@ export function createShellState(deps: {
   })
   const listedSessions = createMemo(() => {
     const hidden = hiddenForeground()
+    const discarding = pendingDiscards()
     const rows = sessionCatalog.rows()
-    return hidden === undefined ? rows : rows.filter((row) => row.id !== hidden)
+    return hidden === undefined && discarding.size === 0 ? rows : rows.filter((row) => row.id !== hidden && !discarding.has(row.id))
   })
   const needsYou = createMemo(() => selectNeedsYou({ waiting: intake.waitingSessions.view(), unread: intake.unreadChats.view(), listed: listedSessions() }))
   const marks = createMemo(() => chatMarks(needsYou()))
@@ -692,6 +719,7 @@ export function createShellState(deps: {
     sessionCatalogRows: sessionCatalog.rows,
     sessionCatalogErrors: sessionCatalog.errors,
     listedSessions,
+    pendingDiscards,
     sessionCount: () => listedSessions().length,
     chatDefault: sessionCatalog.chatDefault,
     runtimeIdentity: sessionCatalog.runtimeIdentity,
@@ -707,6 +735,7 @@ export function createShellState(deps: {
     sessionInputMode,
     sessionState,
     projectRoot: sessionCatalog.projectRoot,
+    projectShell: () => moduleCache.current() ? sessionCatalog.projectShell() : undefined,
     sessionExecutionCwd,
     pendingQuestion,
     compactionStartedAt,
@@ -717,6 +746,7 @@ export function createShellState(deps: {
   const services = {
     showToast: deps.showToast,
     seedSessionCatalogRow: sessionCatalog.seed,
+    beginDiscard,
     startKnownEmptyTranscript: transcriptCache.startKnownEmpty,
     pageForegroundOutput: foregroundSurface.pageOutput,
     refreshCommandCatalog: commandCatalog.refresh,

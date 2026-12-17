@@ -4,6 +4,7 @@ import { compactGroupChild, projectFrontendOutputBlock } from "../../../../../..
 import { hydrateDerivedOutputBlockBody } from "../../../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
 import { indexOutputBlocks } from "../../../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
 import { rowPresentation } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { personShellRow } from "../../../../../../src/infra/substrate/output/projector/structured-output-state.js"
 import type { MutationEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import { buildMutationDiffEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 
@@ -62,6 +63,22 @@ describe("projectFrontendOutputBlock", () => {
     expect(await hydrateDerivedOutputBlockBody(indexOutputBlocks([block]), { blockId: `tool:${block.id}` })).toEqual({ blockId: `tool:${block.id}`, content })
     const small = { ...block, content: "y".repeat(2048) }
     expect(projectFrontendOutputBlock(small)).toBe(small)
+  })
+
+  it.each([
+    {
+      output: `${Array.from({ length: 400 }, (_, index) => `line ${index}`).join("\n")}\nFINAL SUMMARY\n`,
+      content: `${Array.from({ length: 19 }, (_, index) => `line ${381 + index}`).join("\n")}\nFINAL SUMMARY\n`, contentOmittedLines: 381,
+    },
+    // A cut line keeps its end, starts on a whole character, and counts as omitted.
+    { output: `${"界".repeat(1000)}FINAL SUMMARY`, content: `${"界".repeat(678)}FINAL SUMMARY`, contentOmittedLines: 1 },
+    { output: `${"x".repeat(2048)}\n`, content: `${"x".repeat(2047)}\n`, contentOmittedLines: 1 },
+    { output: `${"x".repeat(5000)}\nsummary\n`, content: "summary\n", contentOmittedLines: 1 },
+  ])("keeps the bounded tail of a person's output over the byte limit", ({ output, content, contentOmittedLines }) => {
+    const row = { ...personShellRow("person-shell:1", "make", { timestamp: 1, outcome: "completed", endedAt: 2 }, "Bash", "/work"), content: output }
+    const wire = projectFrontendOutputBlock(row)
+    expect(wire).toEqual({ ...row, content, contentOmittedLines })
+    expect(Buffer.byteLength(content)).toBeLessThanOrEqual(2048)
   })
 
   it("defers even short disclosed input without losing the result or exposing the input on compact rows", async () => {

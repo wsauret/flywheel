@@ -1,5 +1,6 @@
 import { createComponent, createRoot, createSignal } from "solid-js"
-import type { FrontendActivity, ProtocolChatAttachment } from "../../../../src/protocol/runtime/app-service-types.js"
+import type { FrontendActivity, FrontendMutation, ProtocolChatAttachment } from "../../../../src/protocol/runtime/app-service-types.js"
+import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { createClientActions } from "../../client/actions.js"
 import { DraftKeptRefusal } from "../../client/session/session-input.js"
 import { createCommandRoster } from "../../client/commands/command-choices.js"
@@ -94,7 +95,8 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     },
     subscribeRoleAssignments: (sessionId) => { roleSubscriptions.push(sessionId); return () => {} },
     subscribeStatus: () => () => {},
-    settings: fakePanelSettings({ compactionThreshold: 270_000, workflowMode: "ask" }),
+    projectRoot: "/work/store", projectShell: "Bash", executionCwd: "/work/store",
+    settings: fakePanelSettings({ moduleIds: ["bash"], compactionThreshold: 270_000, workflowMode: "ask" }),
     ...(options.activeModel === undefined ? {} : { activeModel: options.activeModel }),
   }))
   /** A selected workflow child, which no catalog lists (ARCH-PROTOCOL-048), with a
@@ -143,6 +145,12 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   const questionSkips: string[] = []
   const session = fakeRuntimeSession({
     get sessionId() { return state().sessionId },
+    async newChat() {
+      await answered()
+      created = "fresh"
+      if (state().sessionId === undefined) setState(current => ({ ...current, sessionId: created }))
+      return created
+    },
     send(text: string, attachments?: readonly ProtocolChatAttachment[]) {
       sent.push({ text, attachments })
       return new Promise<void>((resolve, reject) => {
@@ -168,7 +176,19 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     commands: roster,
     interrupt: async (targets) => { interrupts.push(state().sessionId); interruptTargets.push(targets) },
   })
-  const connection = fakeRuntimeConnection({ queries: { restartReadiness: () => ({ kind: "ready", serviceStart: "one" }) } })
+  const shells: FrontendMutation[] = []
+  let shellFailure: string | undefined
+  const listeners = new Set<Parameters<RuntimeConnection["onStateChange"]>[0]>()
+  const connection = fakeRuntimeConnection({
+    queries: { restartReadiness: () => ({ kind: "ready", serviceStart: "one" }) },
+    mutations: { "bash.run": async mutation => {
+      shells.push(mutation)
+      await answered()
+      return shellFailure ? { ok: false, error: shellFailure } : { ok: true }
+    } },
+  }, {
+    onStateChange(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+  })
   /** The chat the runtime created for the new chat's first message. */
   let created: string | undefined
   const actions = createClientActions({
@@ -259,22 +279,23 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     }
     // The composer reads its textarea's value and caret on edge keys; the
     // memory host keeps the bound value in `properties`.
+    let selection: readonly [number, number] | undefined
     const textarea = (): ReturnType<typeof createElement> => {
       const node = field()
       if (!("value" in node)) {
         const caret = () => (options.caret === "end" ? String(node.properties.value ?? "").length : 0)
         Object.defineProperties(node, {
           value: { get: () => node.properties.value ?? "" },
-          selectionStart: { get: caret },
-          selectionEnd: { get: caret },
-          setSelectionRange: { value() {} },
+          selectionStart: { get: () => selection?.[0] ?? caret() },
+          selectionEnd: { get: () => selection?.[1] ?? caret() },
+          setSelectionRange: { value(start: number, end: number) { selection = [start, end] } },
         })
       }
       return node
     }
-    const key = (pressed: string) => {
+    const key = (pressed: string, isComposing = false) => {
       let stopped = false
-      const event = { key: pressed, shiftKey: false, preventDefault() {}, stopPropagation() { stopped = true } }
+      const event = { key: pressed, isComposing, shiftKey: false, preventDefault() {}, stopPropagation() { stopped = true } }
       for (const capture of captures) capture(event)
       if (!stopped) dispatch(textarea(), "onKeyDown", event)
     }
@@ -284,6 +305,17 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     Object.defineProperty(file, "click", { value() { filePicks += 1 } })
     return {
       sent, reports, commands, opened, prompts, confirmations, settings, rows, key, roleSubscriptions, questionAnswers, questionSkips,
+      shells,
+      shellFailure: (message: string) => { shellFailure = message },
+      reconnect() {
+        for (const next of ["recovering", "connected"] as const) {
+          for (const listener of listeners) listener(next)
+        }
+      },
+      disableShell: () => setState(current => ({ ...current, settings: fakePanelSettings({ moduleIds: [] }) })),
+      publish: (changes: Partial<ClientViewState>) => setState(current => ({ ...current, ...changes })),
+      selectText: (start: number, end: number) => { textarea(); selection = [start, end] },
+      selection: () => selection,
       field,
       sendButton,
       stage: (stage: ClientViewState["stage"]) => setState((current) => ({ ...current, stage })),
@@ -410,6 +442,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       editable: () => !field().properties.disabled,
       attachmentCount: () => nodes(root).filter((node) => node.properties.class === "attachment-chip").length,
       type(text: string) {
+        selection = undefined
         dispatch(field(), "onInput", { currentTarget: { value: text, selectionStart: text.length, style: {}, scrollHeight: 20 } })
       },
       send: () => dispatch(sendButton(), "onClick", {}),
@@ -419,10 +452,10 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
         if (!button) throw new Error(`No attachment ${name}`)
         dispatch(button, "onClick", {})
       },
-      async attach(name: string) {
+      async attach(name: string, type = "text/plain") {
         const input = nodes(root).find((node) => node.tag === "input" && node.properties.type === "file")
         if (!input) throw new Error("Composer has no file input")
-        dispatch(input, "onChange", { currentTarget: { files: [new File(["contents"], name, { type: "text/plain" })], value: name } })
+        dispatch(input, "onChange", { currentTarget: { files: [new File(["contents"], name, { type })], value: name } })
         await settle()
       },
       async accept() { accept(); await settle() },

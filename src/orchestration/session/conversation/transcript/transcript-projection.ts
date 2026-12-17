@@ -392,7 +392,7 @@ export class SessionTranscriptProjection {
     const read = new Map<number, AnyBlock | Promise<AnyBlock>>()
     const collapsedRead = new Map<number, AnyBlock | Promise<AnyBlock>>()
     return {
-      pendingWatchIds: watches.pending,
+      pendingWatchIds: [...watches.pending, ...meta.pendingPersonShellIds],
       blockCount: rows,
       visibleMessageCount: view.frontier.visibleMessages,
       consistencyToken,

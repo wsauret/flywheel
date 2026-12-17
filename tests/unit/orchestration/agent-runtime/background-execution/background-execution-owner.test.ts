@@ -12,6 +12,8 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { createBackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work"
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types"
+import type { BackgroundCommandRecord } from "../../../../../src/infra/substrate/runtime-facts/runtime-fact-types"
+import { newPersonShellId } from "../../../../../src/infra/substrate/person-shell"
 import { bridgeExternalPromise } from "../../../../../src/orchestration/agent-runtime/external-promise-bridge"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND, commandHandoversOfAsync, retireCommandHandover, type CommandCompletion, type CommandHandoverRow } from "../../../../../src/orchestration/session/command-handover"
 import { CREATED_WORKTREES_IN_FLIGHT_KIND } from "../../../../../src/orchestration/agent-runtime/background-execution/worktree-handover"
@@ -244,7 +246,14 @@ function handoverOwner(input: { readonly heard?: boolean; readonly stopping?: bo
   const authority = handoverAuthority({ reader: store, writer, stopping: true, ...input })
   const notifications: Array<{ readonly text: string; readonly key: string | undefined }> = []
   const delivered: CommandCompletion[] = []
-  const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text, key) => { notifications.push({ text, key }) } })
+  const records: BackgroundCommandRecord[] = []
+  const outputs: Array<[string, string]> = []
+  const tasks = createBackgroundWorkRegistry({
+    kind: "chat",
+    enqueueNotification: (text, key) => { notifications.push({ text, key }) },
+    onCommandRecorded: (record) => { records.push(record) },
+    onExecutionOutputRecorded: (id, output) => { outputs.push([id, output]) },
+  })
   const { detach, terminateAll } = tasks
   tasks.detach = (processId) => { events.push("detach"); return detach(processId) }
   tasks.terminateAll = async () => { events.push("terminateAll"); await terminateAll() }
@@ -253,18 +262,19 @@ function handoverOwner(input: { readonly heard?: boolean; readonly stopping?: bo
     deliver: async (completion) => { delivered.push(completion) },
   }, { adoptionRetryFirstMs: 5 })
   const heldCompletions = () => store.readInFlight(SESSION, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map((row) => ({ key: row.key, conversationId: row.payload.conversationId, text: String(row.payload.text) }))
-  return { dir, store, writer, authority, events, owner, tasks, notifications, delivered, heldCompletions }
+  return { dir, store, writer, authority, events, owner, tasks, notifications, delivered, heldCompletions, records, outputs }
 }
 
 /** Launches one background command through the owner's shell runtime. */
-async function launch(fixture: ReturnType<typeof handoverOwner>, owned: OwnedProcess, timeoutSec?: number, privateCopy?: PrivateCopy): Promise<string> {
+async function launch(fixture: ReturnType<typeof handoverOwner>, owned: OwnedProcess, timeoutSec?: number, privateCopy?: PrivateCopy, personShellId?: string): Promise<string> {
   await fixture.owner.shell.run({
-    command: "bun run dev",
+    command: personShellId ? `echo Bearer ${"a".repeat(30)}` : "bun run dev",
+    ...(personShellId ? { personShell: { description: "echo [redacted secret]", record: async () => {}, failed: () => {} } } : {}),
     context: {
       executionCwd: fixture.dir,
       userDataRoot: `${fixture.dir}/.test-account`, projectRoot: fixture.dir,
       scratchDir: fixture.dir,
-      toolUseId: "toolu_1",
+      toolUseId: personShellId ?? "toolu_1",
       artifactScopeId: SESSION, retrievalSessionId: SESSION, sessionId: SESSION,
     },
     spawnOwned: async () => owned,
@@ -298,6 +308,39 @@ async function until(label: string, accept: () => boolean): Promise<void> {
 }
 
 describe("BackgroundExecutionOwner command handover", () => {
+  it.each(["close", "exited", "handed_over"] as const)("handles a person's command on owner teardown (%s) without a completion for the agent", async (mode) => {
+    const fixture = handoverOwner({ stopping: mode !== "close" })
+    const container = fakeContainer(fixture.events, mode === "close" ? undefined : mode)
+    const toolUseId = newPersonShellId()
+    try {
+      const id = await launch(fixture, container.owned, undefined, undefined, toolUseId)
+      const command = fixture.tasks.liveCommands().get(id)
+      if (!command) throw new Error("missing command")
+      await Bun.write(command.logPath, "command output\n")
+      await fixture.owner.close()
+      const rows = await commandHandoversOfAsync(fixture.authority.reader, SESSION, CONVERSATION)
+      if (mode === "handed_over") {
+        expect(rows).toMatchObject([{ row: { toolUseId, processId: id, description: "echo [redacted secret]" } }])
+        expect(fixture.records).toMatchObject([{ state: "running", toolUseId }])
+        expect(fixture.events).not.toContain("terminate")
+      } else {
+        expect(rows).toEqual([])
+        expect(fixture.records).toMatchObject([
+          { state: "running", toolUseId, description: "echo [redacted secret]" },
+          { state: "settled", toolUseId, description: "echo [redacted secret]", status: "failed", ...(mode === "exited" ? { exitCode: 3 } : {}) },
+        ])
+        expect(fixture.outputs).toEqual([[toolUseId, "command output\n"]])
+        if (mode === "close") expect(fixture.events).toContain("terminate")
+      }
+      expect(fixture.notifications).toEqual([])
+      expect(fixture.heldCompletions()).toEqual([])
+    } finally {
+      container.end(0)
+      await fixture.owner.close()
+      fixture.store.close()
+    }
+  })
+
   it("hands a running command over at a close in its executor's stop for a heard handoff: row, handover word, then detach, all before terminateAll", async () => {
     const fixture = handoverOwner()
     const container = fakeContainer(fixture.events, "handed_over")

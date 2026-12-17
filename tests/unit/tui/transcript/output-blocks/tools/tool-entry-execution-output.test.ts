@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test"
 import { TextAttributes } from "@opentui/core"
 import { spinnerPattern } from "../../../../../helpers/tui-render.js"
 import type { ToolEntry as ToolEntryType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import { personShellRow } from "../../../../../../src/infra/substrate/output/projector/structured-output-state.js"
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js"
 import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { captureToolRun, renderToolEntry } from "./_tool-entry-render.js"
@@ -22,6 +23,90 @@ function pendingBashEntry(id = "bash-1"): ToolEntryType {
 }
 
 describe("tool entry execution output", () => {
+  it("shows the person's live output and exact Stop target, then the exit and retained preview in the same standalone row", async () => {
+    const { createSignal, batch } = await import("solid-js")
+    const { createStore, reconcile } = await import("solid-js/store")
+    const tool = personShellRow("person-shell:run", "git status --short", { timestamp: Date.now() }, "Bash", "/work/store")
+    const [block, settle] = createSignal<ToolEntryType>(tool)
+    const [managed, setManaged] = createSignal(new Set(["other"]))
+    const [streamingToolText, stream] = createStore<{ [id: string]: { content: string } }>({})
+    const onStop = mock((_id: string) => {})
+    const result = await renderToolEntry(block, { width: 40, managed, onStop, streamingToolText })
+    try {
+      await result.renderOnce()
+      expect(result.captureCharFrame().replaceAll("\u00a0", " ")).toContain("Status unknown")
+      expect(result.captureCharFrame()).not.toMatch(/Ended|Running|stop/)
+      setManaged(new Set([tool.id, "other"]))
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("You · Bash git status --short")
+      expect(result.captureCharFrame()).toContain("Running")
+      expect(result.captureCharFrame()).toContain("/work/store")
+      expect(result.captureCharFrame()).not.toContain("▾")
+      stream(tool.id, { content: `${"earlier\n".repeat(30)}latest` })
+      await result.flush()
+      const lines = result.captureCharFrame().split("\n")
+      expect(lines.join("\n")).toContain("latest")
+      expect(lines.join("\n")).toContain("click to expand")
+      const row = lines.findIndex(line => line.includes("stop"))
+      expect(row).toBeGreaterThanOrEqual(0)
+      await result.mockMouse.click(lines[row]!.indexOf("stop"), row)
+      expect(onStop).toHaveBeenCalledWith(tool.id)
+      batch(() => {
+        setManaged(new Set(["other"]))
+        stream(reconcile({}))
+        settle({ ...tool, endedAt: Date.now(), personShell: { shell: "Bash", outcome: "completed" }, exitCode: 0, content: "final line" })
+      })
+      await result.flush()
+      const frame = result.captureCharFrame()
+      expect(frame.replaceAll("\u00a0", " ")).toContain("Exit 0")
+      expect(result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Exit"))?.fg.equals(theme.success)).toBe(true)
+      expect(frame).not.toContain("stop")
+      expect(frame).not.toContain("latest")
+      expect(frame).toContain("final line")
+      await result.mockMouse.click(5, 0)
+      await result.flush()
+      expect(result.captureCharFrame()).not.toContain("final line")
+    } finally { result.renderer.destroy() }
+  })
+
+  it("keeps a person's latest lines in view through settlement and reads the omitted lines only on expansion", async () => {
+    const { createSignal, batch } = await import("solid-js")
+    const { createStore, reconcile } = await import("solid-js/store")
+    const tool = personShellRow("person-shell:tail", "make", { timestamp: 1 }, "Bash", "/work")
+    const [block, setBlock] = createSignal<ToolEntryType>(tool)
+    const [managed, setManaged] = createSignal<ReadonlySet<string>>(new Set([tool.id]))
+    const content = `${Array.from({ length: 26 }, (_, i) => `output line ${i}`).join("\n")}\n${"wrapping words ".repeat(24)}\nFINAL SUMMARY\n`
+    const [streamingToolText, stream] = createStore<{ [id: string]: { content: string } }>({ [tool.id]: { content } })
+    const onHydrateBody = mock((_id: string) => {})
+    const result = await renderToolEntry(block, { width: 40, height: 45, managed, streamingToolText, onHydrateBody })
+    try {
+      await result.flush()
+      const running = result.captureCharFrame()
+      expect(running).toContain("FINAL SUMMARY")
+      expect(running).toContain("wrapping words wrapping words")
+      const settled = { ...tool, endedAt: 2, personShell: { shell: "Bash" as const, outcome: "completed" as const }, exitCode: 0 }
+      batch(() => {
+        setManaged(new Set<string>())
+        stream(reconcile({}))
+        setBlock({ ...settled, content })
+      })
+      await result.flush()
+      const outputOf = (frame: string) => frame.slice(frame.indexOf("output line")).trimEnd()
+      expect(outputOf(result.captureCharFrame())).toBe(outputOf(running))
+      // A range or a settlement over the byte limit carries only the tail and counts the lines before it.
+      setBlock({ ...settled, content: "FINAL SUMMARY", contentOmittedLines: 27 })
+      await result.flush()
+      const frame = result.captureCharFrame()
+      expect(frame).toContain("FINAL SUMMARY")
+      expect(onHydrateBody).not.toHaveBeenCalled()
+      const lines = frame.split("\n")
+      const toggle = lines.findIndex(line => line.includes("click to expand"))
+      await result.mockMouse.click(lines[toggle]!.indexOf("click"), toggle)
+      await result.flush()
+      expect(onHydrateBody.mock.calls).toEqual([[`tool:${tool.id}`]])
+    } finally { result.renderer.destroy() }
+  })
+
   it("shows the handoff summary beside a closed group and opens its report separately", async () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" })
     const input = { summary: "Checked src/lib/engine.ts and tests.", path: "report.md" }
@@ -307,7 +392,7 @@ describe("tool entry execution output", () => {
     })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toMatch(new RegExp(`${spinnerPattern.source} Bash bun run test Waiting for CPU {2} stop `))
+      expect(result.captureCharFrame()).toMatch(new RegExp(`${spinnerPattern.source} Bash bun run test Waiting for CPU {2}\u00a0stop\u00a0`))
       const note = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Waiting for CPU"))
       expect(note?.fg.equals(theme.info)).toBe(true)
       expect(note?.fg.equals(theme.textMuted)).toBe(false)
@@ -315,7 +400,7 @@ describe("tool entry execution output", () => {
       setProcessorHeld(new Set<string>())
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("Waiting for CPU")
-      expect(result.captureCharFrame()).toMatch(new RegExp(`${spinnerPattern.source} Bash bun run test {2} stop `))
+      expect(result.captureCharFrame()).toMatch(new RegExp(`${spinnerPattern.source} Bash bun run test {2}\u00a0stop\u00a0`))
     } finally {
       result.renderer.destroy()
     }

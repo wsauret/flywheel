@@ -55,6 +55,19 @@ export interface ExperimentsRuntime {
 
 export const experimentsRuntime = moduleRuntimeHandle<ExperimentsRuntime>("experiments")
 
+/** The chat and its agent read the same policy, even before the first model request. */
+export function experimentGuard(current: ExperimentSnapshot | undefined, executionCwd: string): ExperimentGuard | undefined {
+  if (!current) return undefined
+  return {
+    active: current.mode.active,
+    initialized: current.configuration !== null,
+    workDir: current.mode.workDir ?? executionCwd,
+    protectedPaths: current.protectedPaths,
+    sealedPaths: current.sealedPaths,
+    revision: current.guardRevision,
+  }
+}
+
 /** Builds the loop for the interactive chat runner alone. Every loop step and
  *  Git settlement runs a command through the owned launcher and records
  *  through the session's durable writer, so a runner without either has no
@@ -87,18 +100,7 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
   const snapshot = (): Promise<ExperimentSnapshot | undefined> => projection.replay()
   const audits: ExperimentAudits = new Map()
   const finalizations: ExperimentFinalizations = new Map()
-  const guard = async (): Promise<ExperimentGuard | undefined> => {
-    const current = await snapshot()
-    if (!current) return undefined
-    return {
-      active: current.mode.active,
-      initialized: current.configuration !== null,
-      workDir: current.mode.workDir ?? currentDirectory(),
-      protectedPaths: current.protectedPaths,
-      sealedPaths: current.sealedPaths,
-      revision: current.guardRevision,
-    }
-  }
+  const guard = async () => experimentGuard(await snapshot(), currentDirectory())
   return {
     operation,
     tools: {

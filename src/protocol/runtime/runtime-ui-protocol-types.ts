@@ -1,4 +1,5 @@
 import type { RuntimeChatDefault, RuntimeExecutorState, RuntimeServiceState, SessionCatalogRow, SessionCatalogSnapshot } from "./app-service-types.js"
+import type { ProjectShell } from "../../infra/substrate/person-shell.js"
 import type { SessionDetailPatchPayload } from "../session/session-detail-protocol-types.js"
 import type { CommandCatalogPatchPayload } from "../commands/command-catalog-protocol-types.js"
 import type { BudgetPatchPayload } from "../session/budget-protocol-types.js"
@@ -135,10 +136,11 @@ export interface RuntimeUiSnapshot extends SessionCatalogSnapshot {
   readonly runtimeVersion: string
   /** Code identity of the connected runtime process: a build id or source snapshot digest, null when unknown. */
   readonly runtimeBuildId: string | null
-  /** The directory that owns this workspace's durable project state, as the
-   *  runtime opened it (ARCH-DIRECTORIES-001). Project identity only: it says nothing about
-   *  where any session's tools execute. */
+  /** The project root the runtime opened, where a person's shell commands
+   *  start even after the agent moves (ARCH-DIRECTORIES-007). */
   readonly projectRoot: string
+  /** The shell on the project host. Older runtimes do not advertise one. */
+  readonly projectShell?: ProjectShell
   readonly chatDefault: RuntimeChatDefault
   /** What a person should know about the process that runs this project's
    *  sessions; the `executor` workspace domain carries each change. */

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { StyledText, fg as stFg, type TextareaRenderable, type TextChunk, type TextRenderable } from "@opentui/core"
+import { StyledText, TextAttributes, fg as stFg, type TextareaRenderable, type TextChunk, type TextRenderable } from "@opentui/core"
 import type { Accessor, JSX } from "solid-js"
 import { createEffect, createMemo, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
@@ -12,6 +12,8 @@ import { ChromeControl } from "../../chrome/chrome-control.js"
 import type { ModuleRowAction } from "../../../../protocol/protocol-module.js"
 import type { ComposerBorderControl, ComposerControlAction, ComposerControlLabel } from "./composer-border-labels.js"
 import { NATIVE_TEXT_ENTRY_KEY_BINDINGS } from "../../../terminal/keymap/text-entry.js"
+import { displayWidth, graphemes, truncateToWidth } from "../../../terminal/text.js"
+import type { ShellPrompt } from "../composer-types.js"
 
 const PROMPT_FRAME_SIDE_PADDING = 1
 const PROMPT_FRAME_SIDE_BORDER = 1
@@ -20,9 +22,30 @@ const PROMPT_FRAME_HORIZONTAL_INSET = 2 * (PROMPT_FRAME_SIDE_BORDER + PROMPT_FRA
 export const PROMPT_LEFT_INSET = 3
 
 /** Ordinary prompt geometry, including the empty prompt's breathing room. */
-export function composerBodyGeometry(width: number, lines: number) {
-  const height = Math.max(3, lines)
-  return { width: Math.max(0, width - PROMPT_FRAME_HORIZONTAL_INSET), height, top: lines === 1 ? 1 : 0 }
+export function composerBodyGeometry(width: number, lines: number, shell?: ShellPrompt) {
+  const footer = shell && "agentCwd" in shell && shell.agentCwd && shell.agentCwd !== shell.projectRoot ? shell.agentCwd : undefined
+  const height = Math.max(3, lines + (shell ? 1 : 0) + (footer ? 1 : 0))
+  return { width: Math.max(0, width - PROMPT_FRAME_HORIZONTAL_INSET), height, top: shell || lines === 1 ? 1 : 0, ...(footer ? { footer } : {}) }
+}
+
+/** Keep the directory name, unless two paths end alike. Then keep the part that differs. */
+function shellDirectory(path: string, other: string | null | undefined, width: number): string {
+  if (displayWidth(path) <= width) return path
+  const parts = graphemes(path)
+  let start = path.length
+  let space = width - 1
+  for (const { segment, index } of parts.toReversed()) {
+    space -= displayWidth(segment)
+    if (space < 0) break
+    start = index
+  }
+  const end = path.slice(start)
+  const boundary = end.search(/[/\\]/)
+  const tail = boundary < 0 ? end : end.slice(boundary)
+  if (!other?.endsWith(tail)) return `…${tail}`
+  const difference = parts.find(({ index, segment }) => !other.startsWith(segment, index))
+  const offset = difference ? path.slice(0, difference.index).search(/[^/\\]*$/) : start
+  return truncateToWidth(offset > 0 ? `…${path.slice(offset)}` : path, width, "…")
 }
 
 /** The normal multiline editor body. Callers own input and focus, never styling. */
@@ -32,17 +55,36 @@ export function ComposerBody(props: {
   lines: number
   text: string
   placeholder: string
+  shell?: ShellPrompt | undefined
   attach: (prompt: TextareaRenderable) => void
   onSubmit: () => void
   children?: JSX.Element
 }) {
   const themeContext = useTheme()
-  const geometry = () => composerBodyGeometry(props.width, props.lines)
+  const geometry = () => composerBodyGeometry(props.width, props.lines, props.shell)
+  const cue = createMemo(() => {
+    const input = props.shell
+    if (!input) return undefined
+    if ("problem" in input) return { title: input.problem, color: props.theme.warning }
+    const width = geometry().width - 1
+    const project = shellDirectory(input.projectRoot, geometry().footer, width - displayWidth(`${input.shell} · Run in `))
+    const agent = geometry().footer
+    return { title: input.shell, color: props.theme.accent, project, agent: agent && shellDirectory(agent, input.projectRoot, width - "Agent in ".length) }
+  })
   return <box position="relative" width={geometry().width} height={geometry().height} overflow="hidden">
+    <Show when={cue()}>{label => <>
+      <text position="absolute" top={0} left={1} height={1} wrapMode="none" selectable={false}>
+        <span style={{ fg: label().color, attributes: TextAttributes.BOLD }}>{label().title}</span>
+        <span style={{ fg: props.theme.textSubtle }}>{label().project ? ` · Run in ${label().project}` : ""}</span>
+      </text>
+      <Show when={label().agent}>
+        <text position="absolute" bottom={0} left={1} height={1} wrapMode="none" selectable={false} fg={props.theme.textMuted}>{`Agent in ${label().agent}`}</text>
+      </Show>
+    </>}</Show>
     <text fg={props.theme.textMuted} position="absolute" top={geometry().top} left={PROMPT_LEFT_INSET - 2} selectable={false}>{">"}</text>
     <textarea ref={props.attach}
       position="absolute" top={geometry().top} left={PROMPT_LEFT_INSET}
-      width={Math.max(0, geometry().width - PROMPT_LEFT_INSET)} height={Math.max(1, geometry().height - geometry().top)} wrapMode="word"
+      width={Math.max(0, geometry().width - PROMPT_LEFT_INSET)} height={Math.max(1, geometry().height - geometry().top - (geometry().footer ? 1 : 0))} wrapMode="word"
       cursorColor={themeContext.cursorColor}
       selectionBg={props.theme.selectionBackground} selectionFg={props.theme.selectionForeground}
       textColor={props.theme.text} focusedTextColor={props.theme.text}

@@ -164,7 +164,7 @@ describe("runtime protocol contract", () => {
     expect(() => decodeRuntimeUiPatch(patch)).toThrow()
   })
 
-  test("output patches preserve semantic tool result actions", () => {
+  test("output patches preserve tool result actions and the person's command outcome", () => {
     const patch = {
       cursor: { scope: "session", domain: "output", sessionId: "s1" },
       position: 2,
@@ -186,6 +186,24 @@ describe("runtime protocol contract", () => {
               resultAction: "created",
               invocationBody: { content: "Exact papercut observation", filetype: "text", presentation: "disclosure" },
               timestamp: 1,
+            },
+          }, {
+            kind: "upsert",
+            index: 1,
+            blockId: "tool:person-shell:1",
+            block: {
+              kind: "tool",
+              id: "person-shell:1",
+              name: "bash",
+              action: "shell_exec",
+              presentation: { name: "You · PowerShell", detail: "Get-Location" },
+              status: "completed",
+              background: true,
+              executionCwd: "C:\\project",
+              personShell: { shell: "PowerShell", outcome: "stopped" },
+              exitCode: 1,
+              timestamp: 2,
+              endedAt: 3,
             },
           }],
         },
@@ -395,6 +413,18 @@ describe("runtime protocol contract", () => {
     const command = { type: "bash.detach", sessionId: "chat-1", toolUseId: "toolu_bash" } as const
     expect(Schema.decodeUnknownSync(schema!)(command)).toEqual(command)
     expect(() => Schema.decodeUnknownSync(schema!)({ type: "bash.detach", sessionId: "chat-1" })).toThrow()
+  })
+
+  test("bash.run accepts only the chat and a single command, without launch options", () => {
+    const decode = Schema.decodeUnknownSync(RuntimeProtocolRpc.requests.get("RuntimeDispatch")!.payloadSchema)
+    const request = { type: "bash.run", sessionId: "chat-1", command: "  printf 'hi'  " } as const
+    expect(decode(request)).toEqual(request)
+    for (const extra of [{ cwd: "/other" }, { shell: "Bash" }, { background: false }, { toolUseId: "chosen" }, { sessionId: "" }]) {
+      expect(() => decode({ ...request, ...extra })).toThrow()
+    }
+    for (const command of ["", "  ", "one\ntwo", "one\rtwo", "one\0two"]) {
+      expect(() => decode({ ...request, command })).toThrow()
+    }
   })
 
 

@@ -1,5 +1,8 @@
+import { rm } from "node:fs/promises";
+
 import type { CommandHandover } from "../../../../../infra/supervision/launch/command-handover.js";
 import { createStreamingSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
+import { isPersonShellId } from "../../../../../infra/substrate/person-shell.js";
 import type { HandoverAnswer, OwnedProcess } from "../../../../../infra/supervision/launch/owned-subprocess.js";
 import { formatDuration } from "../../../../../protocol/client/format.js";
 import { formatNotAppliedFiles } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
@@ -13,8 +16,27 @@ import { Log } from "../../../../../infra/diagnostics/log.js";
 import { watchEndKey } from "../../../../../infra/substrate/events/watch-notices.js";
 import { formatWatchEnded } from "../../../../session/control/background-work/background-work-notifications.js";
 import { createWatchStream, type WatchLimiterState, type WatchOverLimit } from "./watch-stream.js";
+import { scriptExtension } from "../bash-script.js";
+import { errnoCode } from "../../../../../infra/platform/files/system-error.js";
 
 const log = Log.create({ service: "watch" });
+const spoolLog = Log.create({ service: "shell-runtime" });
+
+/** Removes the script and the log of a person's command, which hold its
+ *  unredacted text and output in agent-readable scratch. Call it only once
+ *  the command's redacted settled tail is durable, because until then a
+ *  successor settles the command from its log. The script sits beside the
+ *  log under the same name. An agent's command keeps both, because its
+ *  agent reads the log after the end. */
+export async function removePersonShellFiles(command: { readonly toolUseId?: string | undefined; readonly logPath: string }): Promise<void> {
+  if (!isPersonShellId(command.toolUseId)) return;
+  const scriptPath = command.logPath.replace(/\.log$/, `.${scriptExtension(process.platform)}`);
+  try {
+    await Promise.all([rm(command.logPath, { force: true }), rm(scriptPath, { force: true })]);
+  } catch (error) {
+    spoolLog.warn("failed to remove a person's command files", { toolUseId: command.toolUseId, code: errnoCode(error) });
+  }
+}
 
 /** Where a watch reads from and what it delivered before: 0 and 0 for a new
  *  watch, and what the handover row carries for a successor (ARCH-TOOLS-059). */
@@ -471,12 +493,16 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       const { notificationTail } = output;
       const executionOutputTail = settledLandingOutput(output.executionOutputTail, landing);
       const exit = end.kind === "exited" ? commandExit(end) : undefined;
+      const status = exit !== undefined && "code" in exit && exit.code === 0 ? "completed" : "failed";
+      // No agent message. Even an empty tail tells the keeper's clients to
+      // replace the live row with its durable outcome.
+      if (isPersonShellId(meta.toolUseId)) return { status, content: "", executionOutputTail, ...(exit ? { exit } : {}) };
       const expired = deadlineExpired || (end.kind === "exited" && end.recorded?.deadlineExpired === true);
       if (watch !== undefined && watchPlace !== undefined) {
         // A person's Stop is stated inside the watch's own notice, which
         // stays its outermost element, so its row survives the stop.
         return {
-          status: stoppedBy === "user" ? "stopped" : exit !== undefined && "code" in exit && exit.code === 0 ? "completed" : "failed",
+          status: stoppedBy === "user" ? "stopped" : status,
           content: await watchEnding({ end, durationMs, expired, landing }),
           ...(exit !== undefined ? { exit } : {}),
           ...(executionOutputTail ? { executionOutputTail } : {}),
@@ -492,7 +518,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
         exit !== undefined && "code" in exit ? silentFailureStderr(exit.code, notificationTail.trim(), stderrTail.text()) : undefined,
       ].filter((part) => part !== undefined).join("\n");
       return {
-        status: exit !== undefined && "code" in exit && exit.code === 0 ? "completed" : "failed",
+        status,
         content: landing ? `${content}\n\n${landing.report}` : content,
         ...(exit !== undefined ? { exit } : {}),
         ...(executionOutputTail ? { executionOutputTail } : {}),
@@ -558,6 +584,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
             void owned.terminate();
           } } } : { hostClose: "detach" as const }),
           readOutput: (request) => readBackgroundProcessOutput(logPath, request),
+          ...(isPersonShellId(meta.toolUseId) ? { removePersonShellFiles: () => removePersonShellFiles({ toolUseId: meta.toolUseId, logPath }) } : {}),
         });
         tracked = true;
       } catch (error) {

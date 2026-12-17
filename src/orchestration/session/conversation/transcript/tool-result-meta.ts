@@ -4,10 +4,10 @@ import { heldProjection } from "../../../../infra/substrate/projection/projectio
 import { openProjectionPages, ProjectionPageError, type ProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 import type { ToolEntry, WatchCommand } from "../../../../infra/substrate/events/output-blocks.js"
 import { recordedWatchCommand } from "../../../../infra/substrate/output/projector/structured-output-state.js"
-import { extractDisplayMeta, LIVE_TOOL_BODY_BYTES, resultDisplayText, resultReadContract, resultStatusMessage, resultTargetName, resultTextDigest, type ToolResultIdentity } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
+import { isPersonShellId } from "../../../../infra/substrate/person-shell.js"
+import { extractDisplayMeta, resultDisplayText, resultReadContract, resultStatusMessage, resultTargetName, type ToolResultIdentity } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 import { elideToolContentFact, hydrateToolContentFact } from "../../../../infra/substrate/store/tool-content-hydration.js"
-import { InvariantViolation } from "../../../../infra/guards/invariant.js"
-import { NO_CONTENT, resolveToolContentReference, TOOL_TEXT_SITES, type ContentResolver, type ToolTextSite } from "../../../../infra/substrate/runtime-facts/tool-content.js"
+import { NO_CONTENT, type ContentResolver } from "../../../../infra/substrate/runtime-facts/tool-content.js"
 import { sanitizeExternalText } from "../../../../infra/substrate/output/control-characters.js"
 import { canonicalize } from "../../../../infra/providers/canonical-name.js"
 import { installedRuntimeInvocationTool } from "../../../module-contract/module-catalog.js"
@@ -15,11 +15,11 @@ import { getToolDisplay, isHiddenFromTranscript } from "../../../../infra/substr
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js"
 import { createMicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
-import { parseSessionRuntimeFact, parseStoredSessionRuntimeFact, type SessionRuntimeFact, type ToolContentReferenceFact } from "../../runtime-facts/session-runtime-event-types.js"
+import { parseStoredSessionRuntimeFact, type SessionRuntimeFact, type ToolContentReferenceFact } from "../../runtime-facts/session-runtime-event-types.js"
 import { loadToolExecutionTimelineFromEvents, TOOL_EXECUTION_FACT_TYPES } from "../../runtime-facts/tool-execution-projection.js"
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js"
 import { projectHistoricalContainerChild, projectHistoricalExecuteChild } from "./tool-child-presentation.js"
-import type { ResultBodyDigests, RowResultMeta, ToolResultDisplayMeta } from "./tool-result-display-meta.js"
+import { measuredBodies, measuredSite, recordCommandMeta, salvageToolResultDisplayFact, type ResultBodyDigests, type RowResultMeta, type ToolResultDisplayMeta } from "./tool-result-display-meta.js"
 import { insertTool, toolIdAt, toolSourceTable, visiblePrefix, type Branches, type ToolSpan } from "./tool-source-index.js"
 
 const TOOL_RESULT_DISPLAY_META_FACT_TYPES = ["tool.result.recorded", "tool.execution_output.recorded", "tool.background_command.recorded"] as const
@@ -39,6 +39,8 @@ export interface ToolResultDisplayMetaCatchUp {
   readonly subagentTargets: ReadonlyMap<string, readonly string[]>
   /** Command identities only. Reading a notice never resolves the command's output. */
   readonly watchCommands: ReadonlyMap<string, WatchCommand>
+  /** Commands a runner must still patch even outside its display tail. */
+  readonly pendingPersonShellIds: readonly string[]
   readonly childrenByParent: ReadonlyMap<string, readonly ToolDisplaySource[]>
   readonly parentPositions: ReadonlyMap<string, number>
   /** Latest insertion of a nested call. A result never changes row order. */
@@ -282,8 +284,9 @@ interface ToolSourceIndex {
 /** The format of a session's persisted tool sources. It survives builds, so
  *  a change to what a source holds, to row order, or to how a call's
  *  visibility or canonical name derives from its input fact needs a new
- *  version. 6: the `subagent` calls that name each session are indexed. */
-const TOOL_SOURCE_PAGES_VERSION = 6
+ *  version. 7: the manifest names unsettled person commands. 8: a person
+ *  command's output digest keeps the output's tail. */
+const TOOL_SOURCE_PAGES_VERSION = 8
 
 interface ViewTables {
   readonly sources: Pick<ReadonlyMap<string, ToolDisplaySource>, "get">
@@ -297,6 +300,7 @@ interface ParentViews {
 
 interface SourceManifest {
   sessionRoot?: ToolSpan
+  pendingPersonShellIds?: readonly string[]
   newestVisibleId?: string
   runtimeInvocationPosition: number
   childLayoutPosition: number
@@ -324,7 +328,7 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
   const parentViews = new WeakMap<ToolSpan, ParentViews>()
   let publications = 0
   let position = pages?.position ?? 0
-  let { sessionRoot, newestVisibleId, runtimeInvocationPosition, childLayoutPosition } = pages?.manifest<SourceManifest>() ?? { runtimeInvocationPosition: 0, childLayoutPosition: 0 }
+  let { sessionRoot, newestVisibleId, runtimeInvocationPosition, childLayoutPosition, pendingPersonShellIds = [] } = pages?.manifest<SourceManifest>() ?? { runtimeInvocationPosition: 0, childLayoutPosition: 0 }
 
   const readEvents = createSourceFactReader(reader, sessionId, "eager")
   const readElidedEvents = createSourceFactReader(reader, sessionId, "deferred")
@@ -421,6 +425,7 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
       sources: capturedSources,
       subagentTargets: subagentTargets.publish(),
       watchCommands: watchCommands.publish(),
+      pendingPersonShellIds,
       get childrenByParent() {
         lists ??= new Map([...capturedParents].map(([parent, group]) => [parent, Array.from({ length: group.count }, (_, i) => {
           // SAFETY: The order contains only ids of registered sources.
@@ -479,12 +484,20 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
   function fold(events: readonly StoredFact[], through: number, toolContent: ContentResolver): void {
       if (events.length === 0) return
       const shown: ViewTables = { sources: sources.published(), branches: branches.published() }
+      let pending: Set<string> | undefined
       for (const event of events) {
         position = event.position
         const fact = salvageStoredDisplayFact(event)
         if (!fact) continue
         const toolUseId = fact.payload.toolUseId
         if (fact.type === "tool.background_command.recorded" && fact.payload.watch) watchCommands.set(toolUseId, recordedWatchCommand(fact.payload))
+        // The exit and final tail commit separately. A spawn refusal has no
+        // running record, so it never needs an earlier-row patch target.
+        if (isPersonShellId(toolUseId) && (fact.type === "tool.execution_output.recorded" || (fact.type === "tool.background_command.recorded" && fact.payload.state === "running"))) {
+          pending ??= new Set(pendingPersonShellIds)
+          if (fact.type === "tool.background_command.recorded") pending.add(toolUseId)
+          else pending.delete(toolUseId)
+        }
         const previous = sources.get(toolUseId)
         const startsRuntimeInvocation = fact.type === "tool.runtime_invocation.recorded"
         const initial = previous?.order !== undefined
@@ -546,8 +559,9 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
         }
         if (source.parentToolUseId) parentPositions.set(source.parentToolUseId, position)
       }
+      if (pending) pendingPersonShellIds = [...pending]
       current = snapshot()
-      pages?.save(position, through, { sessionRoot, newestVisibleId, runtimeInvocationPosition, childLayoutPosition } satisfies SourceManifest)
+      pages?.save(position, through, { sessionRoot, newestVisibleId, runtimeInvocationPosition, childLayoutPosition, pendingPersonShellIds } satisfies SourceManifest)
   }
   return { current: () => current, fold }
 }
@@ -641,11 +655,7 @@ function applyToolResultMetaEvents(
       continue
     }
     if (fact.type === "tool.background_command.recorded") {
-      if (fact.payload.watch || fact.payload.state === "settled") toolResultMeta.set(fact.payload.toolUseId, {
-        ...toolResultMeta.get(fact.payload.toolUseId),
-        ...(fact.payload.watch ? { watchCommand: recordedWatchCommand(fact.payload) } : {}),
-        ...(fact.payload.state === "settled" ? { endedAt: fact.payload.settledAtMs } : {}),
-      })
+      recordCommandMeta(toolResultMeta, fact.payload)
       continue
     }
     if (fact.type !== "tool.result.recorded") continue
@@ -680,52 +690,5 @@ function failedResultEvidence(details: unknown, identity: ToolResultIdentity): T
   return {
     ...(agentFailure !== undefined ? { agentFailure } : {}),
     ...(mutationEvidence !== undefined ? { mutationEvidence } : {}),
-  }
-}
-
-/** The digests a source holds after `event`, merged as its meta merges: the
- *  newest ok result with a display text, and the newest execution output. A
- *  text that a row shows at or under the live cap has no digest. A row reads
- *  without its stored texts, so a stored text that it shows within the cap
- *  leaves the source `unmeasured`. */
-function measuredBodies(bodies: ResultBodyDigests | undefined, event: StoredFact, toolContent: ContentResolver): ResultBodyDigests | undefined {
-  const site = measuredSite(event)
-  if (!site) return bodies
-  let text: string | undefined
-  try {
-    const fact = salvageToolResultDisplayFact(elideToolContentFact(event))
-    const shown = fact?.type === "tool.execution_output.recorded" || (fact?.type === "tool.result.recorded" && fact.payload.outcome === "ok")
-    const stored = !shown || typeof site.text === "string" ? undefined
-      : site.replace(resolveToolContentReference(toolContent, event.sessionId, site.text, { eventType: event.type, eventPosition: event.position, aggregateId: event.aggregateId }))
-    text = !shown ? undefined
-      : fact.type === "tool.execution_output.recorded" ? typeof stored === "string" ? stored : fact.payload.output
-      : resultDisplayText(stored ?? fact.payload.details)
-  } catch (error) {
-    // The row that shows the text reads it, and reports the damage itself.
-    if (error instanceof InvariantViolation) return { ...bodies, unmeasured: true }
-    throw error
-  }
-  if (text === undefined) return bodies
-  const key = site.field === "output" ? "output" : "display"
-  const { [key]: _replaced, ...others } = bodies ?? {}
-  const digest = Buffer.byteLength(text, "utf8") > LIVE_TOOL_BODY_BYTES ? resultTextDigest(text) : undefined
-  const next = digest && digest.bytes > LIVE_TOOL_BODY_BYTES ? { ...others, [key]: digest }
-    : typeof site.text === "string" ? others : { ...others, unmeasured: true as const }
-  return Object.keys(next).length > 0 ? next : undefined
-}
-
-/** The site of the one text of `event` that its result meta shows: a
- *  command's output or a result's display text. Only that text is read to
- *  measure it, never the full result text a nested call records. */
-function measuredSite(event: StoredFact): ToolTextSite | undefined {
-  if (event.type === "tool.execution_output.recorded") return TOOL_TEXT_SITES[event.type](event.payload).find(({ field }) => field === "output")
-  return event.type === "tool.result.recorded" ? TOOL_TEXT_SITES[event.type](event.payload).find(({ field }) => field === "details") : undefined
-}
-
-function salvageToolResultDisplayFact(event: StoredFact): ReturnType<typeof parseSessionRuntimeFact> | undefined {
-  try {
-    return parseProjectionFact(event, parseSessionRuntimeFact)
-  } catch {
-    return undefined
   }
 }

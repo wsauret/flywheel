@@ -1,0 +1,26 @@
+/* A shell command's directory, in the composer and in the transcript row. */
+.shell-directory {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-s1);
+  min-width: 0;
+  max-width: 100%;
+  border: none;
+  padding: 0;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-family: var(--fw-font-mono);
+}
+.shell-directory .icon { flex: none; }
+.shell-directory > span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Ellipsize at the start while the inner bdi keeps path separators in order. */
+.shell-directory[aria-expanded="false"] > span {
+  direction: rtl;
+  white-space: pre;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+@media (hover: hover) { .shell-directory:hover { background: var(--fw-press); } }
+@media (pointer: coarse) { .shell-directory { min-height: calc(var(--fw-s6) + var(--fw-s2)); } }

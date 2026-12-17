@@ -31,6 +31,8 @@ const noActions = {
   background: noAction,
   watch: noAction,
   resume: noAction,
+  run: noAction,
+  chat: noAction,
 } satisfies { [Action in ComposerControlAction]: () => void }
 
 async function renderPopupFrame(input: {

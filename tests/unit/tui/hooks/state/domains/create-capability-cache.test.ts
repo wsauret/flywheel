@@ -89,9 +89,15 @@ describe("createModuleCache", () => {
         const noProviders = "No providers contributions are enabled"
         const reconnected = view({ warnings: [noTools], capabilities: [], workflowsMode: "off", error: "flywheel.toml cannot be parsed" })
         fake.setSnapshot(reconnected)
+        fake.deferNextSnapshot()
         fake.reconnect()
         await settle()
+        expect(cache.view()).toEqual(view())
+        expect(cache.current()).toBe(false)
+        fake.settleSnapshot()
+        await settle()
         expect(cache.view()).toEqual(reconnected)
+        expect(cache.current()).toBe(true)
 
         const next = view({ capabilities: ["skills"], workflowsMode: "off", warnings: [noTools, noProviders] })
         fake.live(next)

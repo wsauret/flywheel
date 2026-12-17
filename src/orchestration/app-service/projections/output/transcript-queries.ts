@@ -202,6 +202,8 @@ function visibleDerivedBlock(block: ReturnType<typeof projectFrontendOutputBlock
     const preview = headLines(tool.content, TOOL_PREVIEW_LINE_LIMIT)
     return preview.omitted > 0 ? { ...tool, content: preview.text, contentOmittedLines: preview.omitted } : tool
   }
+  // A person's command already carries its bounded tail, and empty output stays empty.
+  if (tool.personShell) return tool
   const { content, ...shell } = tool
   return { ...shell, contentOmittedLines: countLines(content) }
 }

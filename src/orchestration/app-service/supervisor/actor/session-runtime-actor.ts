@@ -3,6 +3,7 @@ import { holdQueuedUserInput, queuedUserInputKey } from "../../../session/conver
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
+import { isPersonShellId } from "../../../../infra/substrate/person-shell.js"
 import { durationMs, recordBackgroundFailure } from "../../../../infra/diagnostics/operation-log.js"
 import { createSessionWorkSettlement } from "../runtime-work-settlement.js"
 import type { ChatRunner } from "../../../chat/runner-types.js"
@@ -19,7 +20,7 @@ import type { ActorLifecycle, DispatchOutcome, DispatchResult, RunnerStartup, Se
 import { loadAgentInputProjection } from "../../../session/agent-input/agent-input-projection.js"
 import { holdChildReconciliationIndex } from "../../../session/control/children/child-reconciliation-index.js"
 import { createBackgroundNotificationDelivery } from "../session-background-notifications.js"
-import { chatRunnerExecutionCwd, MissingExecutionDirectoryError, missingCurrentExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
+import { chatRunnerStartCwd, MissingExecutionDirectoryError, missingCurrentExecutionCwd, requireSessionExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
 import { reconcileAgentInput } from "../../../session/history/agent-input-reconciliation.js"
 import { moduleRequirementsForContribution } from "../../../module-contract/module-requirements.js"
 import { chatInputParts, observeSessionDispatch, questionSettlementDisplay, recordQuestionSettlement, runnerSendOutcome, settleWithin, validAgentInputAnswers } from "./session-runtime-actor-helpers.js"
@@ -59,6 +60,11 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
   // when `closeAtRest`, once the turn comes to rest.
   let restWatch: (() => void) | undefined
   let closeAtRest = false
+  // The conversation of a runner that started for a person's command while
+  // the agent's current directory was gone. The runner holds the chat's
+  // commands, and its agent work, pending input and a parked turn, waits
+  // until the directory exists again (ARCH-DIRECTORIES-007).
+  let agentWorkDeferredFor: string | undefined
   let pending: PendingDelivery[] = []
   const deliveredEntryIds = new Set<string>()
   // Every ordered phase runs here, one after another. A failed phase
@@ -142,9 +148,9 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     }
   }
 
-  async function startChatRunner(conversationId: string): Promise<ChatRunner> {
+  async function startChatRunner(conversationId: string, forCommand: boolean): Promise<ChatRunner> {
     const start = performance.now()
-    log.debug("chat runner start", { sessionId, conversationId })
+    log.debug("chat runner start", { sessionId, conversationId, forCommand })
     const shell = ctx.sessionStore.get(sessionId)
     if (shell?.kind !== "chat") throw new StaleStartupError(sessionId)
     let runner: ChatRunner
@@ -155,10 +161,12 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
       if (!admitsWork()) throw new StaleStartupError(sessionId)
       await ensureDurableChatSession(durability, conversationId)
       const durableSession = await ctx.manager.read(sessionId)
-      const executionCwd = await chatRunnerExecutionCwd(durableSession, ctx.directories.projectRoot, ctx.projectionReader, { sessionId, conversationId })
+      const { executionCwd, agentDirectoryGone } = await chatRunnerStartCwd(durableSession, ctx.directories.projectRoot, ctx.projectionReader, { sessionId, conversationId }, forCommand)
+      // Set before the attach: agent work that joins this start reads it.
+      agentWorkDeferredFor = agentDirectoryGone ? conversationId : undefined
       runner = await capabilities.runnerLoader.createRunner(chatRunnerDeps({
         ctx, sessionId, conversationId, executionCwd, shell, durableSession, capabilities,
-        generateTitleForNextMessage: titlePending, onFinish: enqueueChatFinish,
+        generateTitleForNextMessage: titlePending, onFinish: enqueueChatFinish, agentWorkWaits: () => agentWorkDeferredFor !== undefined,
       }))
       await attachReadyRunner(runner, conversationId, capabilities.childSessions)
     } catch (err) {
@@ -167,6 +175,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
       else if (!(err instanceof MissingExecutionDirectoryError)) log.error("chat runner failed", { sessionId, conversationId, durationMs: durationMs(start), error: errorMessage(err), errorDetail: errorDetail(err) })
       throw err
     }
+    if (agentWorkDeferredFor !== undefined) return runner
     drainPending(runner)
     await restoreParkedTurn(runner, conversationId)
     return runner
@@ -270,7 +279,9 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
   function turnAtRest(): boolean {
     const entry = ctx.sessionStore.get(sessionId)
     if (entry?.kind !== "chat" || startup.kind === "failed") return true
+    // A person's command holds the host without putting the agent in a wait.
     return pending.length === 0 && isTurnAtRest({ activity: entryActivity(entry), waitingOnBackgroundWork: entry.waitingOnBackgroundWork })
+      && !entry.activeBackgroundCommands.some(({ toolUseId }) => isPersonShellId(toolUseId))
   }
 
   /** No client shows the chat any more (ARCH-RUNTIME-023). Its runner ends now when
@@ -381,12 +392,24 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     return deletion
   }
 
+  /** The runner of agent work. A runner that started for a person's command
+   *  serves agent work only once the agent's current directory exists again,
+   *  and is refused as a cold start is while it does not. */
   async function ensureChatRunner(): Promise<ChatRunner> {
+    const runner = await ensureRunner(false)
+    const deferred = agentWorkDeferredFor
+    if (deferred !== undefined) await requireSessionExecutionCwd(ctx.manager, sessionId, ctx.directories.projectRoot, ctx.projectionReader)
+    agentWorkDeferredFor = undefined
+    drainPending(runner)
+    if (deferred !== undefined) await restoreParkedTurn(runner, deferred)
+    return runner
+  }
+
+  async function ensureRunner(forCommand: boolean): Promise<ChatRunner> {
     const current = ctx.sessionStore.get(sessionId)
     if (current?.kind !== "chat") throw new Error(`No chat shell for ${sessionId}`)
     if (current.runner) {
       log.debug("ensure chat runner reused runner", { sessionId })
-      drainPending(current.runner)
       return current.runner
     }
     if (ctx.isDisposed() || lifecycle.kind !== "open") throw new StaleStartupError(sessionId)
@@ -394,7 +417,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
       log.debug("ensure chat runner joined startup", { sessionId })
       return startup.promise
     }
-    const promise = startChatRunner(current.conversationId)
+    const promise = startChatRunner(current.conversationId, forCommand)
     const starting: RunnerStartup = { kind: "starting", promise }
     startup = starting
     log.debug("ensure chat runner created startup", { sessionId })
@@ -438,7 +461,8 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     // Read again after the ledger's read: a runner can attach meanwhile.
     const entry = ctx.sessionStore.get(sessionId)
     if (entry?.kind !== "chat") return unavailable
-    const runner = entry.runner
+    // A runner that a person's command started takes agent work only through its admission.
+    const runner = entry.runner && agentWorkDeferredFor !== undefined ? await ensureChatRunner() : entry.runner
     let activeOutcome: Promise<SendChatOutcome> | undefined
     if (runner) {
       const capabilities = await ctx.runnerCapabilities()
@@ -497,7 +521,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
   function runRequestContext(input: ChatInputLike, context: string): () => Promise<boolean> {
     const entry = ctx.sessionStore.get(sessionId)
     if (entry?.kind !== "chat") return () => Promise.resolve(false)
-    if (entry.runner) {
+    if (entry.runner && agentWorkDeferredFor === undefined) {
       const runner = entry.runner
       return async () => {
         await (await ctx.runnerCapabilities()).authAdmission.admit(sessionId)
@@ -557,7 +581,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
    *  never starts a model turn. Only a user input wakes the continuation, so
    *  question settlement passes `wake`, with `late` when its settlement
    *  landed as its own entry (`settleLateQuestion`). */
-  async function runActivation(options?: { readonly wake: { readonly late: boolean } }): Promise<() => Promise<boolean>> {
+  async function runActivation(options?: { readonly wake: { readonly late: boolean } }, forCommand = false): Promise<() => Promise<boolean>> {
     if (lifecycle.kind !== "open" || ctx.isDisposed()) return ready(false)
     clearFailure()
     const activation = await activateDurableChat(ctx, sessionId)
@@ -594,7 +618,9 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     if (!attachRunner) return ready(activation.status !== "unavailable")
     return async () => {
       try {
-        await ensureChatRunner()
+        // The runner of a person's command holds the chat's commands without a turn. A command
+        // that joins an agent start that the agent's gone directory refused starts it for itself.
+        await (forCommand ? ensureRunner(true).catch((error: unknown) => error instanceof MissingExecutionDirectoryError ? ensureRunner(true) : Promise.reject(error)) : ensureChatRunner())
         return true
       } catch (error) {
         // A close, release, or disposal superseded the startup, so the chat
@@ -712,7 +738,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
       case "session.activate":
         cancelRestWork()
         if (command.shown) show(true)
-        return runActivation()
+        return runActivation(undefined, command.forCommand === true)
       case "session.release":
         show(false)
         await runRelease()

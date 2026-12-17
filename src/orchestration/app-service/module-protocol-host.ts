@@ -39,6 +39,13 @@ export interface ModuleProtocolServices {
    *  be activated. Module work that continues under a parent session, such as
    *  a child's resume, runs through the parent's runner. */
   readonly openChatRunner?: (sessionId: string) => Promise<ChatRunner | undefined>
+  /** Attaches a chat session's runner, idle, for a person's shell command,
+   *  activating the session first when no client holds it open. Unlike
+   *  `openChatRunner`, it attaches also while the agent's current directory is
+   *  gone, because the command starts in the project root; agent work stays
+   *  refused until the directory exists again. Undefined when the session
+   *  cannot be activated. */
+  readonly openCommandHost?: (sessionId: string) => Promise<ChatRunner | undefined>
   /** Durable history for a session that is not live, read on the background
    *  Worker through the module's own background reader. */
   readonly background: <Domain extends ProtocolBackgroundDomain>(domain: Domain, sessionId: string) => Promise<ProtocolBackgroundSnapshot<Domain>>

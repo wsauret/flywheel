@@ -269,9 +269,9 @@ function literalWords(node: Node): string[] | undefined {
   return words;
 }
 
-function resolveShellCommand(node: Node): ResolvedShellCommand {
+function resolveShellCommand(node: Node, onProgram?: (name: string) => void): ResolvedShellCommand {
   const written = extractShellCommand(node);
-  const resolution = resolveShellWrappers(written, "bash");
+  const resolution = resolveShellWrappers(written, "bash", undefined, onProgram);
   // Wrappers only remove leading words, so the effective arguments are a suffix of the written ones.
   const effective = resolution.kind === "command"
     ? { ...written, name: resolution.name, rawArgs: resolution.rawArgs, args: written.args.slice(written.args.length - resolution.rawArgs.length) }
@@ -290,7 +290,7 @@ const analysisFailures = coalesceRepeats<void>({
  *  Awaits the shared parser load, so analysis never depends on warmup. Returns null when the
  *  parser cannot load, parsing yields no tree, or extraction throws; the failure is logged by
  *  phase only, never with command content. */
-async function inspectBashCommand(command: string): Promise<BashCommandInspection | null> {
+async function inspectBashCommand(command: string, onProgram?: (name: string) => void): Promise<BashCommandInspection | null> {
   let phase = "load";
   let tree: Tree | null = null;
   try {
@@ -300,7 +300,7 @@ async function inspectBashCommand(command: string): Promise<BashCommandInspectio
     if (!tree) throw new Error("bash parse produced no tree");
     phase = "extract";
     const parsed = tree;
-    const resolved = { hasError: parsed.rootNode.hasError, commands: bashCommandNodes(parsed.rootNode).map(resolveShellCommand) };
+    const resolved = { hasError: parsed.rootNode.hasError, commands: bashCommandNodes(parsed.rootNode).map(node => resolveShellCommand(node, onProgram)) };
     return { tree: parsed, resolved, close: () => parsed.delete() };
   } catch {
     tree?.delete();
@@ -325,6 +325,8 @@ export interface BashPolicyOptions {
   ids?: { readonly sessionId?: string; readonly toolUseId?: string; readonly modelRequestId?: string };
   /** Receives the resolved commands of a command that parsed, so the caller reads this one parse. */
   onResolved?: (resolved: ResolvedShellCommands) => void;
+  /** Receives every executable name, including wrappers, in the same parse. */
+  onProgram?: (name: string) => void;
 }
 
 /** The command that each rule judges: the program that runs, or the command as written when its wrappers cannot
@@ -366,7 +368,7 @@ async function outsideWriteBlock(inspection: BashCommandInspection, options: Bas
 /** Applies the bash command policy. Analysis fails open: when the command cannot be parsed, only the
  *  text-pattern forbidden, sleep, and interactive checks apply, for every agent role. */
 export async function interceptBashCommand(command: string, options?: BashPolicyOptions): Promise<BashInterception | null> {
-  const inspection = await inspectBashCommand(command);
+  const inspection = await inspectBashCommand(command, options?.onProgram);
   if (!inspection) {
     const unsafe = treeSafetyBlock(command, undefined);
     if (unsafe) return unsafe;

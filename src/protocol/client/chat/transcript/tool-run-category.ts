@@ -14,7 +14,7 @@ import { skillChangePresentation } from "../../../transcript/review-notice.js"
  *  rows used on agent cards. */
 type ToolRunCategory = "explore" | "exec" | "execute"
 
-type GroupTool = Pick<FrontendToolEntry, "name" | "declaresMutation" | "mutationEvidence" | "background" | "endedAt" | "watchCommand" | "fileChangeKind"> & {
+type GroupTool = Pick<FrontendToolEntry, "name" | "declaresMutation" | "mutationEvidence" | "background" | "endedAt" | "watchCommand" | "fileChangeKind" | "personShell"> & {
   readonly status?: FrontendToolEntry["status"]
   readonly action?: ToolAction | undefined
   readonly runCategoryOverride?: "execute" | undefined
@@ -28,11 +28,11 @@ function shellEdit(tool: GroupTool): boolean {
   return tool.watchCommand ? tool.watchCommand.outcome === undefined : tool.background === true && tool.endedAt === undefined
 }
 
-/** File changes, handoffs and provisional questions sit outside routine calls.
+/** A person's commands, file changes, handoffs and provisional questions sit outside routine calls.
  * Agent cards and the actual questions are separate block kinds. */
 export function toolRunCategoryFor(tool: GroupTool): ToolRunCategory | null {
   if (shellEdit(tool) || tool.fileChangeKind || tool.action === "file_edit" || tool.action === "file_write") return null
-  if (tool.action === "handoff_write") return null
+  if (tool.personShell || tool.action === "handoff_write") return null
   if (tool.action === "ask_user" && (tool.status === "pending" || tool.status === "streaming")) return null
   if (tool.runCategoryOverride) return tool.runCategoryOverride
   // A lookup of the code tool's contract explores rather than runs a script.

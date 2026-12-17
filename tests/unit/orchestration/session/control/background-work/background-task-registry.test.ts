@@ -3,12 +3,62 @@ import { describe, expect, it } from "bun:test";
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js";
 import type { BackgroundWorkMeta, BackgroundWorkResult } from "../../../../../../src/orchestration/session/control/background-work/background-work-types.js";
 import type { PausedBy } from "../../../../../../src/infra/substrate/events/output-blocks.js";
+import { newPersonShellId } from "../../../../../../src/infra/substrate/person-shell.js";
 
 function delay(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
 describe("createBackgroundWorkRegistry (chat)", () => {
+  it("keeps a person's command visible and stoppable without adding it to the agent's work or process history", async () => {
+    const notes: string[] = [];
+    const stops: string[] = [];
+    const person = Promise.withResolvers<BackgroundWorkResult>();
+    const agent = Promise.withResolvers<BackgroundWorkResult>();
+    const toolUseId = newPersonShellId();
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notes.push(text); } });
+    registry.track({
+      meta: { id: "agent", type: "background_command", description: "build", toolUseId: "agent-call" },
+      done: agent.promise,
+      kill: { run: () => { stops.push("agent"); } },
+    });
+    const changes: number[] = [];
+    registry.observeWorkChanges(() => { changes.push(registry.awaitedTaskCount()); });
+    registry.track({
+      meta: { id: "person", type: "background_command", description: "pwd", toolUseId },
+      done: person.promise,
+      kill: { run: (source) => { stops.push(source); } },
+      readOutput: async () => "private",
+    });
+
+    expect(registry.activeBackgroundCommands().map((command) => command.toolUseId)).toEqual(["agent-call", toolUseId]);
+    expect(registry.activeTaskCount()).toBe(1);
+    expect(registry.liveWorkReferences()).toEqual([{ kind: "command", processId: "agent" }]);
+    expect(registry.assertHandoffReady()?.activeDescriptions).toEqual(["build"]);
+    expect(registry.processRecords().map(({ id }) => id)).toEqual(["agent"]);
+    expect(registry.processRecord("person")).toBeUndefined();
+    expect(await registry.readProcessOutput("person", { limit: 1 })).toEqual({ ok: false, reason: "unknown" });
+    expect(registry.terminateProcess("person", "agent")).toBe("refused");
+    expect(changes).toEqual([]);
+
+    agent.resolve({ status: "completed", content: "built", exit: { code: 0 } });
+    await agent.promise;
+    expect(registry.awaitedTaskCount()).toBe(0);
+    expect(registry.assertHandoffReady()).toBeNull();
+    changes.length = 0;
+    expect(registry.terminate(toolUseId)).toBe(true);
+    expect(registry.terminate(toolUseId)).toBe(false);
+    expect(registry.activeBackgroundCommands()).toMatchObject([{ toolUseId }]);
+    person.resolve({ status: "failed", content: "private", exit: { signal: "SIGTERM" } });
+    await person.promise;
+    expect(stops).toEqual(["user"]);
+    expect(registry.activeBackgroundCommands()).toEqual([]);
+    expect(registry.processRecords().map(({ id }) => id)).toEqual(["agent"]);
+    expect(await registry.readProcessOutput("person", { limit: 1 })).toEqual({ ok: false, reason: "unknown" });
+    expect(notes).toEqual([expect.stringContaining("built")]);
+    expect(changes).toEqual([]);
+  });
+
   it("delivers a subagent whose child publication failed at once, counting the subagents that remain active", async () => {
     const notes: string[] = [];
     const first = Promise.withResolvers<BackgroundWorkResult>();

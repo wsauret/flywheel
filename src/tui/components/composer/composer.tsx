@@ -6,6 +6,8 @@ import { useTickPool } from "@tui/context/tick-pool-context"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { normalizeChatInput, type ChatInput, type ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import { base64ByteLength } from "../../../protocol/client/chat/attachments.js"
+import { personShellCommand } from "../../../protocol/client/chat/person-shell.js"
+import { personShellProblem } from "../../../protocol/session/person-shell-command.js"
 import { createComposerFocus } from "./create-composer-focus.js"
 import { createComposerQuestionHandoff } from "./create-composer-question-handoff.js"
 import { createSpinnerStatus, spinnerAnimates } from "../activity/create-spinner-status.js"
@@ -16,7 +18,7 @@ import { createPromptAttachments } from "./attachments/composer-attachments.js"
 import { createLiveRenderableRef } from "./create-live-renderable-ref.js"
 import { adoptDraftAttachments, mergeInputIntoDraft, UNBOUND_COMPOSER_DRAFT } from "./create-draft-cache.js"
 import { replaceDraftMarker, type ComposerDraftPaste } from "./composer-draft.js"
-import { normalizedPrintableText } from "../../terminal/keymap/text-entry.js"
+import { normalizedPrintableText, resolveTextEntryAction } from "../../terminal/keymap/text-entry.js"
 import { ComposerBody, ComposerFrame, composerBodyGeometry } from "./frame/composer-frame.js"
 import { createPromptBorderChunks } from "./frame/composer-border-labels.js"
 import type { ComposerProps } from "./composer-types.js"
@@ -31,6 +33,8 @@ export function Composer(props: ComposerProps) {
   // The lifecycle-bound ref is the imperative OpenTUI state; inputText is its
   // reactive projection, synced only in widget callbacks.
   const [inputText, setInputText] = createSignal("")
+  const shellMode = createMemo(() => personShellCommand(inputText()) !== undefined)
+  const shell = createMemo(() => shellMode() ? props.projectShell() : undefined)
 
   const promptRef = createLiveRenderableRef<TextareaRenderable>()
   let pasteCollapse: ReturnType<typeof createPasteCollapse> | null = null
@@ -45,12 +49,19 @@ export function Composer(props: ComposerProps) {
   // signal timing.
   const draftOwnerId = () => props.foregroundId() ?? UNBOUND_COMPOSER_DRAFT
   let bufferOwnerId = untrack(draftOwnerId)
+  // An unreadable image becomes a literal path. It must not become shell
+  // input just because the pending marker went away, even on a hidden tab.
+  const refusedShellDrafts = new Map<string, string>()
   const promptAttachments = createPromptAttachments(
     () => themeCtx.syntax,
     draftOwnerId,
     untrack(() => props.clipboard),
     {
       onChange: syncComposerText,
+      onRefusal: (owner) => {
+        const text = props.draftCache.get(owner).text
+        if (personShellCommand(text) !== undefined) refusedShellDrafts.set(owner, text)
+      },
       onReady: () => {
         persistCurrentDraft()
         promptAttachments.syncExtmarks()
@@ -104,7 +115,7 @@ export function Composer(props: ComposerProps) {
   const attachComposerFocus = createComposerFocus(() => props.captureFocus() && !pendingQuestionOwner(), () => props.foregroundId())
 
   const editor = createComposerEditor({
-    inputText, replaceContent, edited: syncComposerText, submit: handleSubmit,
+    inputText: () => shellMode() ? "" : inputText(), replaceContent, edited: syncComposerText, submit: handleSubmit,
     slashCatalog: () => props.slashCatalog,
     completableNames: () => props.completableNames(),
     dispatchableNames: () => props.dispatchableNames(),
@@ -115,7 +126,8 @@ export function Composer(props: ComposerProps) {
   const { historyPopup } = editor
   onMount(() => {
     // eslint-disable-next-line solid/reactivity -- the shell probes ownership when the key arrives
-    props.promptPopupKeySlot.register((key) => !props.pendingQuestion() && editor.claimsPopupKey(key))
+    props.promptPopupKeySlot.register((key) => !props.pendingQuestion() && (editor.claimsPopupKey(key)
+      || (key.name === "escape" && (shellMode() || personShellCommand(textWithPendingPaste(inputText())) !== undefined))))
   })
 
   function replaceContent(text: string, options: { persist?: boolean } = {}): void {
@@ -142,11 +154,14 @@ export function Composer(props: ComposerProps) {
   }
 
   function syncComposerText(): void {
+    // Native marker replacement sends more than one content event.
+    const text = promptRef.current()?.plainText ?? ""
+    if (refusedShellDrafts.get(bufferOwnerId) !== text) refusedShellDrafts.delete(bufferOwnerId)
     promptAttachments.reconcilePendingMarkers()
     // Ordinary editing dismisses the history browser; it never edits back.
     historyPopup.close()
     promptRevision += 1
-    setInputText(promptRef.current()?.plainText ?? "")
+    setInputText(text)
     persistCurrentDraft()
     promptAttachments.syncExtmarks()
     recalcComposerHeight()
@@ -284,11 +299,66 @@ export function Composer(props: ComposerProps) {
     })
   }
 
+  function backToChat(): void {
+    pasteBurst.flushBeforeModifiedInput()
+    const prompt = promptRef.current()
+    if (!prompt || !shellMode()) return
+    const caret = prompt.cursorOffset
+    // A negated command starts with another bang. Keep the separator
+    // so the draft is now chat, not a second shell prefix.
+    const remove = personShellCommand(prompt.plainText.slice(2)) === undefined ? 2 : 1
+    prompt.deleteRange(0, 0, 0, remove)
+    prompt.cursorOffset = Math.max(0, caret - remove)
+    syncComposerText()
+  }
+
+  let launching = false
+  function runCommand(): void {
+    const target = shell()
+    const owner = draftOwnerId()
+    const draft = currentDraft()
+    const command = personShellCommand(draft.text)
+    if (!target || launching || command === undefined || owner !== bufferOwnerId || props.pendingQuestion() || !props.captureFocus()) return
+    if ("problem" in target) {
+      props.onAttachmentWarning(target.problem)
+      return
+    }
+    if (refusedShellDrafts.get(owner) === draft.text) {
+      props.onAttachmentWarning("A file could not be added. Edit the command before running it.")
+      return
+    }
+    const problem = draft.text !== inputText() || draft.pastes.length || draft.attachments.length || promptAttachments.hasPending(draft.text, owner)
+      ? "Use a visible command without attachments."
+      : personShellProblem(command)
+    if (problem) {
+      props.onAttachmentWarning(problem)
+      return
+    }
+    launching = true
+    void target.run(command).then(sessionId => {
+      launching = false
+      if (!sessionId) return
+      // A fresh chat adopts the unbound draft. Only clear the exact draft
+      // it accepted, not a newer edit or the tab now in front.
+      const displayed = sessionId === bufferOwnerId && promptRef.current()
+      const current = displayed ? currentDraft() : props.draftCache.get(sessionId)
+      if (current.text !== draft.text || current.pastes.length || current.attachments.length) return
+      if (displayed) replaceContent("", { persist: false })
+      props.draftCache.clear(sessionId)
+    })
+  }
+
   function handleSubmit(): void {
     pasteBurst.flushBeforeModifiedInput()
     const visible = promptRef.current()?.plainText ?? ""
     const v = pasteCollapse?.expandForSubmit() ?? promptRef.current()?.plainText ?? ""
     const originFgId = draftOwnerId()
+    // A popup or other synthetic submit is never permission to run a command.
+    if (personShellCommand(visible) !== undefined) return
+    if (personShellCommand(v) !== undefined) {
+      props.onAttachmentWarning("Use a visible command without attachments.")
+      return
+    }
     if (promptAttachments.hasPending(v, originFgId)) {
       const revision = promptRevision
       const request = ++pendingSubmit
@@ -364,6 +434,16 @@ export function Composer(props: ComposerProps) {
     }
     pasteBurst.flushBeforeModifiedInput()
     if (editor.handleKey(key, prompt)) { key.preventDefault?.(); return }
+    if (shellMode() && key.name === "escape") {
+      key.preventDefault?.()
+      backToChat()
+      return
+    }
+    if (shellMode() && resolveTextEntryAction(key) === "submit") {
+      key.preventDefault?.()
+      runCommand()
+      return
+    }
     if (key.name === "v" && (key.ctrl || key.super)) {
       key.preventDefault?.()
       const owner = draftOwnerId()
@@ -389,7 +469,7 @@ export function Composer(props: ComposerProps) {
     return props.interruptible() ? `${text} · esc to interrupt` : text
   })
 
-  const geometry = createMemo(() => composerBodyGeometry(props.lineWidth(), promptHeight()))
+  const geometry = createMemo(() => composerBodyGeometry(props.lineWidth(), promptHeight(), shell()))
   // The composer owns its status line's fold, so no visibility gate can come
   // between them: the frame stays on screen under an overlay, such as a child
   // viewer, and must show the foreground session's current state there.
@@ -398,7 +478,13 @@ export function Composer(props: ComposerProps) {
   const { status: spinnerStatus } = createSpinnerStatus({ source: spinnerSource, terminalWidth: () => Math.max(20, props.lineWidth() - 4), tick: spinnerTick })
   const borderChunks = createPromptBorderChunks({
     theme,
-    layout: () => props.promptBorderLayout(),
+    layout: () => {
+      const layout = props.promptBorderLayout()
+      const target = shell()
+      if (!target || props.pendingQuestion()) return layout
+      const chat = { key: "esc", label: "chat" }
+      return { ...layout, sessionsClickHint: null, hints: "problem" in target ? [chat] : [{ key: "enter", label: "run" }, chat] }
+    },
     lineWidth: () => props.lineWidth(),
     status: spinnerStatus,
     idle: () => props.agentState() === "idle",
@@ -430,11 +516,13 @@ export function Composer(props: ComposerProps) {
               background: props.onOpenBackground,
               watch: () => props.onRevealWatch?.(),
               resume: props.onResume,
+              run: runCommand,
+              chat: backToChat,
             }}
             popupHeight={editor.popupHeight()}
             popup={<editor.Popup width={geometry().width} />}
           >
-            <ComposerBody theme={theme} width={props.lineWidth()} lines={promptHeight()} text={inputText()} placeholder={placeholder()} onSubmit={handleSubmit}
+            <ComposerBody theme={theme} width={props.lineWidth()} lines={promptHeight()} shell={shell()} text={inputText()} placeholder={placeholder()} onSubmit={handleSubmit}
                 attach={(r: TextareaRenderable) => {
                   promptRef.attach(r)
                   const pc = createPasteCollapse(r, () => themeCtx.syntax)

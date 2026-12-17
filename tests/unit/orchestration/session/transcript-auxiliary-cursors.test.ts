@@ -11,6 +11,9 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, CorruptEventRowError, type
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
 import { OutputProjector } from "../../../../src/infra/substrate/output/projector/output-projector"
 import { readDisplaySeed } from "../../../../src/orchestration/session/conversation/transcript/branch-history-builder"
+import { createSessionManager } from "../../../../src/orchestration/session/manager"
+import { isEmptyChat } from "../../../../src/orchestration/session/conversation-records/empty-chat"
+import { durableBranchHasUserMessage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { openExistingTree, transcriptFixture, transcriptStores } from "./_transcript-projection-fixtures"
 import {
   createToolResultDisplayMetaCursorReader,
@@ -35,6 +38,67 @@ transcriptStores((nextStore, directory) => {
 })
 
 describe("transcript auxiliary cursor readers", () => {
+  it.each([3, 100])("retains command-only history and joins late output across %i notices and a reopen", async (later) => {
+    const { sessionId, conversationId } = await createChat()
+    const tree = await openExistingTree({ sessionId, conversationId, store })
+    const counter = countStateRequests(asAsyncEventReadSurface(store))
+    const reader = counter.reader
+    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+    const chat = await manager.read(sessionId)
+    const options = { sessionId, conversationId, store: reader, executionCwd: "/other" }
+    const projection = new SessionTranscriptProjection(options)
+    const id = "person-shell:adcac643-efd9-46b3-865c-4c6cc36e5809"
+    const shell = "PowerShell"
+    const command = { toolUseId: id, processId: "proc", description: "Get-Location", startedAtMs: 100 }
+    try {
+      await tree.appendMessage({ kind: "system", content: "notice", displayOnly: true })
+      expect(await isEmptyChat(chat, reader)).toBe(true)
+      const content = JSON.stringify({ shell, projectRoot: baseDir, command: command.description })
+      await tree.appendMessage({ kind: "system", content, displayOnly: true }, id)
+      expect(await isEmptyChat(chat, reader)).toBe(false)
+      expect(await durableBranchHasUserMessage(options)).toBe(true)
+      expect(await tree.captureRawLiveMessages()).toEqual([])
+      appendSessionFact(sessionId, { type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { ...command, state: "running" } })
+      await tree.appendMessages(Array.from({ length: later }, () => ({ kind: "system" as const, content: "after", displayOnly: true })))
+      const history = await projection.read()
+      expect(history?.indexOf(`tool:${id}`)).toBe(1)
+      expect(await history?.readBlock(1)).toMatchObject({
+        kind: "tool", id, name: "bash", status: "completed", background: true, timestamp: 100, executionCwd: baseDir,
+        presentation: { name: `You · ${shell}`, detail: "Get-Location" }, personShell: { shell },
+      })
+      expect((await readDisplaySeed(history, 1)).watchCommands).toMatchObject([{ index: 1, block: { id } }])
+      counter.take()
+      appendSessionFact(sessionId, { type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { ...command, state: "settled", status: "stopped", settledAtMs: 200 } })
+      const stopped = await projection.read()
+      expect(await stopped?.readBlock(1)).toMatchObject({ endedAt: 200, personShell: { outcome: "stopped" } })
+      // Read only the change and this command's two records, not the intervening notices.
+      expect(factsRead(counter.take())).toBe(3)
+      const between = await readDisplaySeed(stopped, 1)
+      const output = new OutputProjector({ executionCwd: baseDir, onChange: () => {} })
+      output.seedBlocks(between.tail, between.blockCount - between.tail.length, between.watchCommands)
+      output.drainChanges()
+      output.apply({ type: "tool-execution-output-recorded", toolUseId: id, output: "retained" })
+      expect(output.drainChanges().changes).toMatchObject([
+        { kind: "upsert", index: 1, block: { id, content: "retained", personShell: { outcome: "stopped" } } },
+      ])
+      appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, output: "retained" } })
+      const settled = await projection.read()
+      expect(await settled?.readBlock(1, { omitLargeBodies: true })).toMatchObject({ id, content: "retained", endedAt: 200 })
+      expect((await readDisplaySeed(settled, 1)).watchCommands).toBeUndefined()
+    } finally {
+      tree.dispose()
+      await projection.dispose()
+    }
+    const reopened = new SessionTranscriptProjection(options)
+    try {
+      const history = await reopened.read()
+      expect(history?.blockCount).toBe(later + 2)
+      expect(await history?.readBlock(1)).toMatchObject({ id, content: "retained", personShell: { shell, outcome: "stopped" }, executionCwd: baseDir })
+    } finally {
+      await reopened.dispose()
+    }
+  })
+
   it("pages a watch independently of its notices and resumes its delivered count beyond the display seed", async () => {
     const { sessionId, conversationId } = await createChat()
     const tree = await openExistingTree({ sessionId, conversationId, store })

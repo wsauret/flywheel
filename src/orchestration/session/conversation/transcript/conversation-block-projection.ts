@@ -2,6 +2,7 @@ import { canonicalize } from "../../../../infra/providers/canonical-name.js";
 import { isAgentInFlight, isVisibleMessageBlock, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry, type WatchCommand } from "../../../../infra/substrate/events/output-blocks.js";
 import { isDeliveryConfirmationText } from "../../../../infra/substrate/output/notify/delivery-confirmation.js";
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js";
+import { personShellFields } from "../../../../infra/substrate/output/projector/structured-output-state.js";
 import { blockedStatusLine, formatAgentFailureDisplay, launderToolError, resolveAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js";
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js";
 import { agentResultSummary, LIVE_TOOL_BODY_BYTES, resultTextDigest, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
@@ -161,6 +162,7 @@ export class TreeBlockProjection {
 
   /** The directory that a projected call ran in, for a reader that resolves what the call names. */
   toolExecutionCwd(block: ToolEntry | AgentGroupBlock): string {
+    if (block.kind === "tool" && block.personShell && block.executionCwd) return block.executionCwd;
     return this.sources.tool(block.id)?.executionCwd ?? this.sources.executionCwd;
   }
 
@@ -200,7 +202,8 @@ export class TreeBlockProjection {
         const entry = this.entryOf(slot.entryId);
         const row = this.projectionOf(entry, slot.resumed === true).items.find((item) => item.kind === "block" && blockIdentity(item.block) === slot.identity);
         if (row?.kind !== "block") throw new Error(`Transcript entry ${entry.id} has no row ${slot.identity}`);
-        return row.block;
+        return row.block.kind === "tool" && row.block.personShell
+          ? personShellResult(row.block, this.toolResultMeta.get(row.block.id)) : row.block;
       }
     }
   }
@@ -210,6 +213,7 @@ export class TreeBlockProjection {
    *  takes that summary as its owner measured it, so a card states the
    *  figures its run's history measures while the fold reads none. */
   toolBlockReader(block: ToolEntry | AgentGroupBlock, scope: RenderScope = this.scope(), source: ToolSource | undefined = scope.view.tool(block.id)): ToolBlockReader {
+    if (block.kind === "tool" && block.personShell) return { read: (meta) => personShellResult(block, meta) };
     if (!source) return { read: () => block };
     const { part, timestamp } = this.callOf(source);
     // The reader keeps the result this revision of the fold saw.
@@ -231,6 +235,7 @@ export class TreeBlockProjection {
    *  over the live cap states its line count, so neither it nor its result
    *  entry is read, and result meta can state its texts as digests. */
   toolRowReader(block: ToolEntry, scope: RenderScope, source: ToolSource | undefined = scope.view.tool(block.id)): ToolRowReader {
+    if (block.personShell) return { read: (meta) => personShellResult(block, meta) };
     if (!source) return { read: () => block };
     const { part, timestamp } = this.callOf(source);
     const result = source.collapsedResult ?? this.resultOf(source, timestamp)?.result;
@@ -687,6 +692,21 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage | CollapsedR
   return result.isError === true && result.blocked !== true
     ? resetFailedFileChange(projected)
     : projected;
+}
+
+/** The anchor is an entry, not a model tool exchange. Only the managed
+ *  process can supply its outcome and the separately recorded output. An
+ *  output over the live cap shows its tail, as a live row does. */
+function personShellResult(block: ToolEntry, meta: RowResultMeta | undefined): ToolEntry {
+  if (!meta || !block.personShell) return block;
+  const output = meta.executionOutput;
+  // SAFETY: The tool source fold keeps the tail of every person's output that it digests.
+  const shown = output === undefined ? {} : typeof output === "string" ? { content: output } : output.tail!;
+  return {
+    ...block,
+    ...(meta.personShell ? personShellFields(block.personShell.shell, meta.personShell) : {}),
+    ...shown,
+  };
 }
 
 function resultText(result: ToolResultMessage): string {

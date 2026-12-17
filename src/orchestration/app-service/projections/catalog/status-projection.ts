@@ -43,6 +43,8 @@ export interface StatusProjectionDeps {
    *  changed. */
   readonly handedOver: {
     commands(sessionId: string): Promise<StatusView["activeBackgroundCommands"]>
+    /** A resident conversation reads its live owner, not the in-flight store. */
+    liveCommands(sessionId: string, conversationId: string): StatusView["activeBackgroundCommands"] | undefined
     readonly onChange: CommandKeeper["onChange"]
   }
   /** The sessions a session waits on for a reply now, from the waits it
@@ -128,7 +130,9 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
     if (turn.activity === "idle") await deps.flushOutput(sessionId)
     const sourceStart = turn.activity === entryActivity(entry) || (turn.waitingOnBackgroundWork && replyWaits.length > 0) ? entry.activityStartedAt : null
     const startedAt = displayedStart(sessionId, turn, replyWaits, sourceStart)
-    return statusView(sessionId, entry, deps.outputPosition, turn, replyWaits, startedAt, deps.processorHolds.heldToolCallIds(sessionId))
+    const status = statusView(sessionId, entry, deps.outputPosition, turn, replyWaits, startedAt, deps.processorHolds.heldToolCallIds(sessionId))
+    const kept = deps.handedOver.liveCommands(sessionId, entry.conversationId)
+    return kept?.length ? { ...status, activeBackgroundCommands: withKept(status.activeBackgroundCommands, kept) } : status
   }
   // The sessions no runner holds whose working status this projection last
   // projected: a fact of such a session, such as a person's turn end over
@@ -212,6 +216,17 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
       projection.dispose()
     },
   }
+}
+
+/** A store entry's commands and, after them, each command the keeper holds
+ *  for the session, with its Stop, until a runner takes it over: an entry
+ *  whose runner could not attach, or whose runner has not taken it yet,
+ *  shows it too. The id of a command that its taker shows already is the
+ *  taker's, while the keeper's row of it retires. */
+function withKept(own: StatusView["activeBackgroundCommands"], kept: StatusView["activeBackgroundCommands"]): StatusView["activeBackgroundCommands"] {
+  const owned = new Set(own.map((command) => command.toolUseId))
+  const added = kept.filter((command) => !owned.has(command.toolUseId))
+  return added.length === 0 ? own : [...own, ...added]
 }
 
 /** The status of a session no runner holds: the turn it shows

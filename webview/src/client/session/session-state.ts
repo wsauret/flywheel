@@ -6,6 +6,7 @@ import type { ListedTurns } from "../../../../src/protocol/client/session/sessio
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { RuntimeAuthStatusSnapshotResult } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { UpdateStatusView } from "../../../../src/protocol/runtime/update-protocol-types.js"
+import type { RuntimeUiSnapshot } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { GitAiAttributionStatus } from "../../../../src/protocol/git/git-ai-attribution-protocol-types.js"
 import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
@@ -112,6 +113,7 @@ export interface SessionState {
   /** The directory that owns this workspace's durable state (ARCH-DIRECTORIES-001). Project
    *  identity only; where a session's tools execute is `executionCwd`. */
   readonly projectRoot: string | undefined
+  readonly projectShell?: RuntimeUiSnapshot["projectShell"]
   /** The runtime's own build version, from the session snapshot. */
   readonly runtimeVersion: string | undefined
   /** The runtime's build identifier; null when it names none, undefined before the first snapshot. */

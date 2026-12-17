@@ -190,6 +190,16 @@ describe("child session viewer input owner", () => {
     expect(moved).toEqual([accepted ? " edits" : "sent edits"])
     expect(input.text()).toBe("")
   })
+  it("keeps project commands out of a child agent's messages", async () => {
+    const send = mock(async () => true)
+    const report = mock((_message: string) => {})
+    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: send, composer: { ...viewerComposer(), report } })
+    input.onPaste("! pwd")
+    input.submit()
+    expect(send).not.toHaveBeenCalled()
+    expect(report).toHaveBeenCalledTimes(1)
+    expect(input.text()).toBe("! pwd")
+  })
   it("routes slash text through the command dispatcher, never to the agent, and keeps a refused command", async () => {
     const sent: string[] = []
     const dispatched: string[] = []

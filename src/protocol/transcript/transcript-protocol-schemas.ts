@@ -3,6 +3,7 @@ import { MutationEvidenceSchema } from "../../infra/substrate/file-mutations/mut
 import { AgentFailureDisplaySchema, ContainerKindSchema, DegradedBlockSchema, DiffOmissionSchema, MessageSenderSchema, ProvisionalDiffSchema, SystemWatchSchema, ToolPresentationSchema, ToolStreamingTextSchema, UserMessageImageSchema, WatchCommandSchema, WorkflowCardSchema } from "../../infra/substrate/events/output-blocks.js"
 import { ToolActionSchema } from "../../infra/definitions/workflow/workflow-types.js"
 import { ToolResultActionSchema } from "../../infra/substrate/events/tool-result-action.js"
+import { PersonShellSchema } from "../../infra/substrate/person-shell.js"
 import type {
   HydratedOutputBlockBody,
   HydratedOutputGroupChildrenBatch,
@@ -84,6 +85,7 @@ const ToolEntryBaseSchema = Schema.Struct({
   proposedDiff: Schema.optionalKey(ProvisionalDiffSchema),
   mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
   background: Schema.optionalKey(Schema.Boolean),
+  personShell: Schema.optionalKey(PersonShellSchema),
   endedAt: Schema.optionalKey(Schema.Number),
   watchCommand: Schema.optionalKey(WatchCommandSchema),
   diffOmission: Schema.optionalKey(DiffOmissionSchema),

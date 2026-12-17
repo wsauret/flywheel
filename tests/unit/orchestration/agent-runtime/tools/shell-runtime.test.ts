@@ -1,12 +1,15 @@
 import { describe, expect, it } from "bun:test";
+import { readdirSync } from "node:fs";
 
 import type { DebugLogRecordInput } from "../../../../../src/infra/diagnostics/debug-log.js";
 import { Log } from "../../../../../src/infra/diagnostics/log.js";
+import { newPersonShellId } from "../../../../../src/infra/substrate/person-shell.js";
 import { createBackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import { createForegroundBashHoldController } from "../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { createShellRuntime } from "../../../../../src/orchestration/agent-runtime/background-execution/shell-runtime.js";
 import { commandOutputOps, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe, streamOf, type OwnedExit } from "./bash/_bash-fixtures.js";
+import { fakeContainer } from "../_command-handover-fixtures.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { processSettled } from "../../../../helpers/process-settled.js";
 
@@ -20,6 +23,15 @@ function owner() {
   }));
 }
 
+function shellContext(toolUseId: string) {
+  return {
+    executionCwd: "/scratch",
+    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    artifactScopeId: "shell-runtime-test", retrievalSessionId: "shell-runtime-test", sessionId: "shell-runtime-test",
+    toolUseId,
+  };
+}
+
 /** What a held foreground call adds to a launch: its call id, its hold, the
  *  runtime cap it may run for, and its deadline. */
 function heldForeground(toolUseId: string) {
@@ -28,13 +40,14 @@ function heldForeground(toolUseId: string) {
     foregroundBashHold: createForegroundBashHoldController(() => {}),
     timeoutSec: 60,
     totalYieldMs: 60_000,
-    context: {
-      executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
-      artifactScopeId: "shell-runtime-test", retrievalSessionId: "shell-runtime-test", sessionId: "shell-runtime-test",
-      toolUseId,
-    },
+    context: shellContext(toolUseId),
   };
+}
+
+/** Resolves once `check` holds: each step settles through a few microtasks. */
+async function until(check: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 500 && !check(); attempt++) await Bun.sleep(1);
+  expect(check()).toBe(true);
 }
 
 /** The message of a captured log record. */
@@ -46,37 +59,38 @@ function messageOf(record: DebugLogRecordInput): string | undefined {
 describe("shell runtime host generation", () => {
   it("tracks a command until settlement and refuses new launches after owner shutdown", async () => {
     const background = owner();
-    let settle!: () => void;
-    const done = new Promise<{ status: "completed"; content: string }>((resolve) => {
-      settle = () => resolve({ status: "completed", content: "done" });
-    });
-    background.tasks.track({
-      done,
-      meta: { id: "shell-test-1", type: "background_command", description: "test" },
-    });
-
-    const settled = processSettled(background.tasks, "shell-test-1");
+    const container = fakeContainer([]);
+    const options = {
+      foreground: false as const,
+      rawOutput: false,
+      context: shellContext("shell-test-1"),
+      env: {},
+      operations: makeMockOps(),
+      platform: "linux" as const,
+      tempDir: temporaryDirectory("fw-shell-runtime-"),
+      executionOutputThrottleMs: 0,
+    };
     try {
+      await background.shell.run({
+        ...options,
+        command: "test",
+        spawnOwned: async () => container.owned,
+      });
+      const [command] = background.tasks.activeBackgroundCommands();
+      if (!command) throw new Error("the command was not tracked");
+      const settled = processSettled(background.tasks, command.id);
       expect(background.shell.hasActiveCommands()).toBe(true);
-      settle();
+      container.end(0);
       expect(await settled).toBe(true);
       expect(background.shell.hasActiveCommands()).toBe(false);
     } finally {
-      settle();
       await background.close();
     }
 
     expect(() => background.shell.run({
+      ...options,
       command: "late",
-      foreground: false,
-      rawOutput: false,
-      context: { executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "shell-runtime-test", retrievalSessionId: "shell-runtime-test", sessionId: "shell-runtime-test" },
       spawnOwned: async () => { throw new Error("a closed runtime launched a command"); },
-      env: {},
-      operations: makeMockOps(),
-      platform: "linux",
-      tempDir: temporaryDirectory("fw-shell-runtime-"),
-      executionOutputThrottleMs: 0,
     })).toThrow("shell runtime is closed");
   });
   it("terminates and joins foreground work when the runtime closes", async () => {
@@ -225,6 +239,60 @@ describe("shell runtime host generation", () => {
     expect(result.content).toContain("timed out");
     expect(settledForeground).toBe(true);
     await runtime.close();
+  });
+
+  it.each(["person", "agent"] as const)("a %s's background command: only a person's ends its marked descendants at exit and loses its raw script and log once its settled tail is durable", async (who) => {
+    const durable = Promise.withResolvers<void>();
+    const recorded: string[] = [];
+    const tasks = createBackgroundWorkRegistry({
+      kind: "chat",
+      enqueueNotification: () => {},
+      onExecutionOutputRecorded: (toolUseId) => { recorded.push(toolUseId); return durable.promise; },
+    });
+    const runtime = createShellRuntime(tasks);
+    const dir = temporaryDirectory("fw-shell-runtime-");
+    const toolUseId = who === "person" ? newPersonShellId() : "toolu_agent";
+    const exit = Promise.withResolvers<OwnedExit>();
+    const policies: Array<string | undefined> = [];
+    const rawFiles = () => readdirSync(dir).map((name) => name.replace(/^.*\./, "")).sort();
+    try {
+      await runtime.client.run({
+        command: "printf raw",
+        foreground: false,
+        rawOutput: true,
+        ...(who === "person" ? { personShell: { description: "printf raw", record: async () => {}, failed: () => {} } } : {}),
+        context: { executionCwd: dir, userDataRoot: dir, projectRoot: dir, artifactScopeId: "shell-runtime-test", retrievalSessionId: "shell-runtime-test", sessionId: "shell-runtime-test", toolUseId },
+        spawnOwned: async (_command, options) => {
+          policies.push(options?.onPayloadExit);
+          return makeMockOwnedProcess({ stdout: streamOf(""), exited: exit.promise });
+        },
+        env: {},
+        operations: commandOutputOps("raw output\n", { writeScript: async (path, content) => { await Bun.write(path, content); return content.length; } }),
+        platform: process.platform,
+        tempDir: dir,
+        executionOutputThrottleMs: 0,
+        postExitDrainGraceMs: 10,
+      });
+      expect(policies).toEqual([who === "person" ? "end-descendants" : undefined]);
+      const launched = ["log", process.platform === "win32" ? "ps1" : "sh"].sort();
+      expect(rawFiles()).toEqual(launched);
+
+      exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+      await until(() => recorded.length === 1);
+      // The raw output stays until its settled tail is durable.
+      expect(rawFiles()).toEqual(launched);
+      durable.resolve();
+      if (who === "person") await until(() => rawFiles().length === 0);
+      else {
+        await Bun.sleep(5);
+        // The agent reads its command's log after the end.
+        expect(rawFiles()).toEqual(launched);
+      }
+    } finally {
+      exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+      durable.resolve();
+      await runtime.close();
+    }
   });
 
   it("removes provisional process state when launch fails", async () => {

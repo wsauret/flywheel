@@ -20,6 +20,8 @@ export type OutputSessionOptions = {
    *  index of the first one. */
   prior?: { readonly blocks: readonly AnyBlock[]; readonly sequenceStart: number; readonly watchCommands?: WatchCommandSeed }
   sessionId?: string
+  /** Only an interactive chat accepts commands in its fixed project directory. */
+  projectRoot?: string
   /** The owning session's execution directory (ARCH-DIRECTORIES-007), so
    *  rendered paths resolve the way the live run did. */
   executionCwd: string | (() => string)
@@ -189,7 +191,7 @@ export function createOutputSession(options: OutputSessionOptions): OutputSessio
   // no consumer to re-arm it, silencing every later change until the
   // end-of-turn flush.
   const projector = new OutputProjector({ executionCwd: options.executionCwd, sessionId: () => sessionId ?? undefined, onChange: scheduleSync })
-  const eventProjector = new RuntimeEventProjector(projector)
+  const eventProjector = new RuntimeEventProjector(projector, options.projectRoot)
 
   if (options.prior !== undefined) projector.seedBlocks(options.prior.blocks, options.prior.sequenceStart, options.prior.watchCommands)
 

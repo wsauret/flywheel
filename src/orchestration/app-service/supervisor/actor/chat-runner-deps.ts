@@ -21,6 +21,8 @@ export function chatRunnerDeps(input: {
   readonly durableSession: Awaited<ReturnType<SessionRuntimeActorContext["manager"]["read"]>>
   readonly capabilities: RuntimeRunnerCapabilities
   readonly generateTitleForNextMessage: boolean
+  /** `ChatSessionDeps.agentWorkWaits`. */
+  readonly agentWorkWaits: () => boolean
   /** The runner ended, with `message` when it failed. */
   readonly onFinish: (message?: string) => void
 }): ChatRunnerDeps {
@@ -35,6 +37,7 @@ export function chatRunnerDeps(input: {
     manager: ctx.manager,
     updateEntry: (patch) => ctx.sessionStore.updateChatEntry(sessionId, patch),
     refreshDisplay: () => refreshOpenChatDisplay(ctx, sessionId),
+    agentWorkWaits: input.agentWorkWaits,
     attachChildProjection: childSessionProjectionAttachment(ctx.sessionStore),
     // The durable label is the single gate: updateLabel refuses generated
     // titles once the session is user-named, and only an accepted write

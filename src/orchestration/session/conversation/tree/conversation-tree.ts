@@ -1,5 +1,5 @@
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
-import { createConversationMessageEntries, createConversationMessageEntry } from "./conversation-message-entry.js";
+import { createConversationMessageEntries, createConversationMessageEntry, isChatInputEntry } from "./conversation-message-entry.js";
 import { hasInterruptedWork, interruptedTurnEntryId, interruptedWorkMessage, type InterruptedTurnReason } from "./interrupted-turn-summary.js";
 import { chatTurnEndOf, endsAtTurnEnd, isPlannedCut, isSkippedByWalk, lastExchangeOf, questionExchangeOf, restoreDecision, tailDecision, type TailDecider } from "../turn-end-record.js";
 import { decodeQueuedUserInput, QUEUED_USER_INPUT_IN_FLIGHT_KIND, queuedInputDrops, queuedInputMessage, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../queued-user-inputs.js";
@@ -76,7 +76,7 @@ function branchHasUserMessage(state: Pick<ConversationTreeProjectionState, "leaf
         detail: `active branch references missing entry ${currentId}`,
       });
     }
-    if (entry.kind === "message" && entry.message.kind === "user") return true;
+    if (isChatInputEntry(entry)) return true;
     currentId = entry.parentId;
   }
   return false;

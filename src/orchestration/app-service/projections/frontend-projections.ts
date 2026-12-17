@@ -39,6 +39,8 @@ interface FrontendProjectionDeps {
   readonly transcriptCache: TranscriptProjectionCache
   readonly backgroundLane: RuntimeBackgroundLane
   readonly keeper: CommandKeeper
+  /** Replaces the display of an open chat with its durable tail. */
+  readonly refreshDisplay: (sessionId: string) => Promise<void>
 }
 
 /** The kernel protocol projections the app service reads and publishes
@@ -68,7 +70,7 @@ export async function createFrontendProjections(scope: RuntimeOwnership, deps: F
     awaitsContinuation: (sessionId) => awaitsPlannedContinuation({ reader: eventReader, projectionReader, manager }, sessionId),
     recordedActiveMs: async (sessionId) => (await readSessionDurationFromReader(projectionReader, sessionId)).accumulatedActiveMs,
     onStored: eventStore.onStored,
-    handedOver: { commands: (sessionId) => keptCommandsOf(eventReader, sessionId), onChange: deps.keeper.onChange },
+    handedOver: { commands: (sessionId) => keptCommandsOf(eventReader, sessionId), liveCommands: deps.keeper.liveCommands, onChange: deps.keeper.onChange },
     replyWaits: {
       addressees: (sessionId) => readReplyWaitViews(projectionReader, manager.read, sessionId),
       onChange: (listener) => onReplyWaitsChanged(projectionReader, listener),
@@ -84,7 +86,13 @@ export async function createFrontendProjections(scope: RuntimeOwnership, deps: F
   const historyProjection = createSessionDetailProjection({ sessionStore, keptOutput: deps.keeper, manager, reader: eventReader, projectionReader, projectRoot, transcriptCache, summaries, shipped: shippedOutput, processorHolds: sharedProcessorClaims() })
   scope.own("kept-output-projection", createKeptOutputProjection({
     keeper: deps.keeper,
-    projectSettled: (sessionId, change) => { sessionStore.get(sessionId)?.runner?.applyProjectionEvent(change.event) },
+    projectSettled: (sessionId, change) => {
+      const entry = sessionStore.get(sessionId)
+      if (entry?.runner) entry.runner.applyProjectionEvent(change.event)
+      // An open entry that no runner holds, such as one whose runner could
+      // not attach, shows the durable row that the settlement recorded.
+      else if (entry) return deps.refreshDisplay(sessionId)
+    },
     readSequence: async (sessionId) => {
       // Kept output belongs to a session with durable metadata, so a session
       // without it fails the read instead of answering an empty transcript.

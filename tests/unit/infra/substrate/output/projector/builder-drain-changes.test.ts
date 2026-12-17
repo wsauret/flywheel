@@ -3,6 +3,7 @@ import type { AnyBlock } from "../../../../../../src/infra/substrate/events/outp
 import { AssistantDraftProjector } from "../../../../../../src/infra/substrate/output/projector/assistant-draft-projector";
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector";
 import { StructuredOutputBuilder } from "../../../../../../src/infra/substrate/output/projector/structured-output-builder";
+import { personShellRow } from "../../../../../../src/infra/substrate/output/projector/structured-output-state";
 import { EMPTY_OUTPUT_CHANGE_BATCH } from "../../../../../../src/infra/substrate/output/output-block-delta";
 import { askUserDisplay } from "../../../../../../src/infra/substrate/output/tools/displays/ask-user";
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity";
@@ -184,6 +185,23 @@ describe("StructuredOutputBuilder — drainChanges (write-site delta minting)", 
     expect(capped.visibleMessageCountSuffix).toBe(2);
     capped.pushSystemMessage("evict all", 5);
     expect(capped.visibleMessageCountSuffix).toBe(0);
+  });
+
+  it("keeps a command's absolute patch position across cap eviction until its final output arrives", () => {
+    const capped = new StructuredOutputBuilder({ onChange: () => {}, blocksCap: 2 });
+    const command = personShellRow("person-shell:test", "pwd", { timestamp: 1 }, "Bash", "/project");
+    capped.seedBlocks([{ kind: "text", id: "earlier", content: "answer", timestamp: 0 }, command], 100);
+    capped.pushSystemMessage("evict", 2);
+    capped.drainChanges();
+    capped.patchCommand(command.id, { endedAt: 3, personShell: { shell: "Bash", outcome: "completed" } });
+    capped.patchCommand(command.id, { content: "" });
+    capped.pushSystemMessage("next", 4);
+    expect(capped.drainChanges().changes).toMatchObject([
+      { kind: "upsert", index: 101, block: { id: command.id, endedAt: 3 } },
+      { kind: "upsert", index: 101, block: { id: command.id, endedAt: 3, content: "" } },
+      { kind: "insert", index: 103, block: { message: "next" } },
+    ]);
+    expect(capped.commandBlock(command.id)).toBeUndefined();
   });
 
   it("counts assistant text inserted before a tool", () => {

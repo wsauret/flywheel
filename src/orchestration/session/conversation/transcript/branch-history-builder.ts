@@ -30,7 +30,7 @@ function indexEntries(identities: readonly string[]): Map<string, number> {
 }
 
 export interface IndexedTranscript extends IndexedBlockReader {
-  /** Calls that can still receive deliveries before a bounded display tail. */
+  /** Watches and person commands still receiving updates before the display tail. */
   readonly pendingWatchIds?: readonly string[]
   readonly consistencyToken: string
   readonly tipEntryId: string | null
@@ -40,7 +40,7 @@ export interface IndexedTranscript extends IndexedBlockReader {
 }
 
 /** Reactivation reads one display tail plus just the earlier calls that can
- *  still receive watch deliveries. All selected rows share one batched read. */
+ *  still receive deliveries or command output. All selected rows share one batched read. */
 export async function readDisplaySeed(history: IndexedTranscript | null, limit = 64) {
   const blockCount = history?.blockCount ?? 0
   const start = Math.max(0, blockCount - limit)

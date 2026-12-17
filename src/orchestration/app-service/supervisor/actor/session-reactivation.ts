@@ -30,7 +30,9 @@ type ReactivationDeps = Pick<SessionRuntimeActorContext, "sessionStore" | "proje
 type DisplaySeedDeps = Pick<SessionRuntimeActorContext, "projectionReader"> & {
   readonly transcriptCache: Pick<SessionRuntimeActorContext["transcriptCache"], "read">
 }
-type OpenDisplayDeps = DisplaySeedDeps & Pick<SessionRuntimeActorContext, "sessionStore" | "manager" | "directories">
+type OpenDisplayDeps = DisplaySeedDeps & Pick<SessionRuntimeActorContext, "sessionStore" | "manager"> & {
+  readonly directories: Pick<SessionRuntimeActorContext["directories"], "projectRoot">
+}
 type DisplaySeed = Awaited<ReturnType<typeof readBoundedChatDisplaySeed>>
 type RefreshOptions = { readonly keep: "turnInFlight" | "runningTurn" }
 

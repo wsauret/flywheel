@@ -36,8 +36,10 @@ export interface AgentInputAnswers {
  *  disposition the supervisor reaches only after its synchronous
  *  `shouldTombstone` guard passes. */
 export type SessionMutation =
-  /** `shown` when a client shows the session; absent when the runtime opens it for work of its own. */
-  | { readonly kind: "session.activate"; readonly shown?: true }
+  /** `shown` when a client shows the session; absent when the runtime opens it for work of its own.
+   *  `forCommand` attaches the runner for a person's shell command, which starts in the project root,
+   *  also while the agent's current directory is gone. */
+  | { readonly kind: "session.activate"; readonly shown?: true; readonly forCommand?: true }
   | { readonly kind: "session.release" }
   /** No client shows the session, while its runner stays for a client that comes back. */
   | { readonly kind: "session.hide" }

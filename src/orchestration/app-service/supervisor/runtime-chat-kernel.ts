@@ -20,6 +20,7 @@ import { createTranscriptProjectionCache, type TranscriptProjectionCache } from 
 import { createFrontendProjections } from "../projections/frontend-projections.js"
 import type { RuntimeBackgroundLane } from "../background/runtime-background-lane.js"
 import { createCommandKeeper, type CommandKeeper } from "../runtime/command-keeper.js"
+import { refreshOpenChatDisplay } from "./actor/session-reactivation.js"
 import { createMutationEvidenceRecovery } from "../../session/history/mutation-evidence-recovery.js"
 
 const log = Log.create({ service: "runtime-chat-kernel" })
@@ -125,6 +126,9 @@ export async function assembleRuntimeChatKernel(
     transcriptCache,
     backgroundLane,
     keeper,
+    // A chat that no runner holds shows a seed of its log, which a kept
+    // command's settlement passes. A runner's own turn keeps its display.
+    refreshDisplay: (sessionId) => refreshOpenChatDisplay({ sessionStore, manager, projectionReader, transcriptCache, directories: { projectRoot } }, sessionId, { keep: "turnInFlight" }),
   })
   startupTrace("runtime session store created")
   startupTrace("runtime session manager created")

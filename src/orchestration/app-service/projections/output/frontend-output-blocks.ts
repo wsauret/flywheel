@@ -1,7 +1,7 @@
 import type { AnyBlock, ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
 import type { FrontendOutputBlock } from "../../../../protocol/runtime/app-service-types.js"
 import { fileChangeDetail, isShellMutationEntry } from "../../../../protocol/client/chat/transcript/file-change-body.js"
-import { LIVE_TOOL_BODY_BYTES } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
+import { LIVE_TOOL_BODY_BYTES, outputTail } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 
 export function projectFrontendOutputBlocks(blocks: readonly AnyBlock[]): FrontendOutputBlock[] {
   return blocks.map(projectFrontendOutputBlock)
@@ -29,9 +29,11 @@ function frontendToolEntry(tool: ToolEntry): ToolEntry {
     row = { ...shell, invocationBodyOmittedBytes: Buffer.byteLength(invocationBody.content, "utf8") }
   }
   // A row read for a range states a body over the cap as its line count, which goes last as the omission puts it.
+  // A person's command keeps the tail it showed while it ran, so its final lines stay in view.
   const { content, contentOmittedLines, ...bodiless } = row
-  if (content !== undefined) return Buffer.byteLength(content, "utf8") <= LIVE_TOOL_BODY_BYTES ? row : { ...bodiless, contentOmittedLines: content.split("\n").length }
-  return contentOmittedLines === undefined ? row : { ...bodiless, contentOmittedLines }
+  if (content === undefined) return contentOmittedLines === undefined ? row : { ...bodiless, contentOmittedLines }
+  if (Buffer.byteLength(content, "utf8") <= LIVE_TOOL_BODY_BYTES) return row
+  return row.personShell ? { ...bodiless, ...outputTail(content) } : { ...bodiless, contentOmittedLines: content.split("\n").length }
 }
 
 function withoutTarget(tool: ToolEntry): ToolEntry {

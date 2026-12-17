@@ -1,4 +1,4 @@
-import { createEffect, createMemo, on, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, on, untrack } from "solid-js"
 import type { ProtocolChatInputObject } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { createComposerDrafts } from "./composer-drafts.js"
 import type { SessionPlaces } from "../../../client/session/residents/session-holds.js"
@@ -23,6 +23,17 @@ export function createComposerSessionDrafts(options: {
   let sending: { source: string | undefined; parent: string | undefined; finished: boolean } | undefined
   const drafts = createComposerDrafts(options.inactive, current)
   const empty = { text: "", attachments: [] }
+  /** The drafts in which a file could not be added. A mark stays with its draft
+   *  until the person edits that draft, so a switch away and back keeps it. */
+  const [refused, setRefused] = createSignal<ReadonlySet<string | undefined>>(new Set())
+  const markRefused = (id: string | undefined, refusedNow: boolean) => setRefused(marks => {
+    if (marks.has(id) === refusedNow) return marks
+    const next = new Set(marks)
+    if (refusedNow) next.add(id)
+    else next.delete(id)
+    return next
+  })
+  const fileRefused = createMemo(() => refused().has(sessionId()))
   function appendInput(id: string, input: ProtocolChatInputObject): void {
     if (id !== current) { drafts.append(id, { text: input.text, attachments: input.attachments ?? [] }); return }
     const active = options.read()
@@ -49,6 +60,11 @@ export function createComposerSessionDrafts(options: {
   })))
   createEffect(on(options.finished, (finished) => { if (finished) untrack(finish) }))
   return {
+    fileRefused,
+    /** A file failure belongs to the draft it was added to, also when it arrives after a switch. */
+    refuseFile: (source: string | undefined) => markRefused(source, true),
+    /** The person changed the shown draft, which confirms it after a refused file. */
+    edited: () => markRefused(current, false),
     capture: drafts.capture,
     adopt: drafts.adopt,
     appendInput,
@@ -61,6 +77,13 @@ export function createComposerSessionDrafts(options: {
       const active = options.read()
       const restored = drafts.restoreCommand(source, text, { text: active.text, attachments: active.attachments ?? [] })
       if (restored) options.write(restored)
+    },
+    /** A command edit during launch is a new draft, not a suffix of the command. */
+    acceptCommand(source: string, text: string) {
+      const input = options.read()
+      const active = { text: input.text, attachments: input.attachments ?? [] }
+      const remaining = drafts.settle(source, text, active, "exact")
+      if (remaining !== active) options.write(remaining)
     },
     /** Sends `shown`, the words the box shows, with the draft's files. An
      *  admitted send first commits `shown` as the draft, so a recalled

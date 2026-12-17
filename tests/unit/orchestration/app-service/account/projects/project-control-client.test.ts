@@ -187,7 +187,7 @@ describe("account project control client", () => {
     expect(await client.dispatch(shortRename)).toMatchObject({ ok: true, sessionCatalogRow: { title: "Chosen session name", shortTitle: "12345678901234" } })
     expect(await client.dispatch({ type: "session.rename", sessionId: "local-1", title: "Long description ".repeat(10) })).toMatchObject({ ok: true, sessionCatalogRow: { title: "Long description ".repeat(10).trim(), shortTitle: "12345678901234" } })
     expect(await client.dispatch({ type: "session.activate", sessionId: "local-1" })).toMatchObject({ ok: true })
-    expect(await client.query({ type: "snapshot" })).toMatchObject({ rows: [{ id: "local-1", title: "Long description ".repeat(10).trim(), shortTitle: "12345678901234" }], activeRuntimeCount: 0, runtimeVersion: "test-version" })
+    expect(await client.query({ type: "snapshot" })).toMatchObject({ rows: [{ id: "local-1", title: "Long description ".repeat(10).trim(), shortTitle: "12345678901234" }], activeRuntimeCount: 0, runtimeVersion: "test-version", projectShell: process.platform === "win32" ? "PowerShell" : "Bash" })
     await client.close()
     expect(f.changes.size).toBe(0)
     expect(f.stored.listenerCount()).toBe(0)

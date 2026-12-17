@@ -165,6 +165,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
   const questionHold = createChatQuestionHold({ treeWriter: deps.treeWriter, mailbox, session, ended: () => state.ended, refreshDisplay: deps.refreshDisplay })
   const landWhileIdle = createChatIdleLanding({
     turns, mailbox, wait, recalls, ended: () => state.ended, onTreeFailure: (error) => deps.onTreeFailure(error), startQueuedInputTurn,
+    sessionId, agentWorkWaits: () => deps.agentWorkWaits?.() === true,
   })
 
   async function completeCurrentModelTurn(turn: RunningChatTurn, runtimeConfig?: TurnEndedContext["runtimeConfig"]): Promise<void> {

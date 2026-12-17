@@ -1,6 +1,7 @@
 import type { FunctionCall, PartialArg } from "@google/genai";
 import { isRecord } from "../../../../../infra/guards/record.js";
 import { LlmStreamError } from "../../errors.js";
+import { canonicalToolCallId } from "../../conversions/provider-id.js";
 import type { ProviderStreamEvent, ToolDef } from "../../types.js";
 
 function malformed(): never {
@@ -25,8 +26,10 @@ export class GoogleFunctionCalls {
       if (!this.current) {
         const { name } = call;
         if (!name || typeof name !== "string" || (call.id !== undefined && typeof call.id !== "string")) malformed();
-        // Gemini sometimes reuses an id for parallel calls. The dispatcher would drop the second one.
-        const id = call.id && !this.ids.has(call.id) ? call.id : this.nextId(name);
+        // Gemini sometimes reuses an id for parallel calls. The dispatcher would drop the second one. A call without an
+        // id is named after its function, which the model chooses, so both kinds of id are canonicalized.
+        const provided = call.id && canonicalToolCallId(call.id);
+        const id = provided && !this.ids.has(provided) ? provided : canonicalToolCallId(this.nextId(name));
         this.ids.add(id);
         yield { kind: "tool_input_start", toolUseId: id, name };
         if (!call.willContinue && call.partialArgs === undefined) {

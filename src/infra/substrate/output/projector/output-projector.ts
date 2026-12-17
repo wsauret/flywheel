@@ -1,6 +1,9 @@
 import { Log } from "../../../diagnostics/log.js";
 import type { AnyBlock, StreamPhase, ToolStreamingText, UserMessageBlock, WatchCommandSeed } from "../../events/output-blocks.js";
 import type { OutputChangeBatch } from "../output-block-delta.js";
+import type { BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
+import { projectShellFor } from "../../person-shell.js";
+import { personShellFields, personShellRow, personShellTiming } from "./structured-output-state.js";
 import type { OutputProjectionEvent, SettledAssistantContent } from "../output-projection-events.js";
 import { OutputToolProjector } from "./output-tool-projector.js";
 import { StructuredOutputBuilder } from "./structured-output-builder.js";
@@ -79,6 +82,19 @@ export class OutputProjector {
    *  it after every step of the event, never between two of them. */
   apply(event: OutputProjectionEvent): void {
     this.builder.asOneChange(() => { this.applySteps(event); });
+  }
+
+  /** Insert a project command at launch or patch its existing row at settlement. */
+  recordPersonShell(record: BackgroundCommandRecord, projectRoot: string): void {
+    const id = record.toolUseId;
+    const prior = this.builder.commandBlock(id);
+    const timing = personShellTiming(record);
+    if (prior?.personShell) {
+      this.builder.patchCommand(id, personShellFields(prior.personShell.shell, timing));
+    } else if (record.state === "running" || (record.status === "failed" && record.exitCode === undefined)) {
+      // A failed spawn has an anchor and a failure record but never ran.
+      this.builder.pushStandaloneToolEntry(personShellRow(id, record.description, timing, projectShellFor(process.platform), projectRoot));
+    }
   }
 
   private applySteps(event: OutputProjectionEvent): void {

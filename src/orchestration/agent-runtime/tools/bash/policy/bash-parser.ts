@@ -2,6 +2,7 @@ import type { Node, Parser } from "web-tree-sitter";
 import { errorDetail, errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { loadTreeSitterParser } from "../../../../../infra/parsing/tree-sitter-parser.js";
+import type { ShellDialect } from "./bash-write-words.js";
 
 export async function loadBashParser(): Promise<Parser> {
   return loadTreeSitterParser("bash");
@@ -64,10 +65,64 @@ function withoutHeredocBodies(command: string): string {
   return kept.join("");
 }
 
-/** Whether `command` starts a shell-level background job (`&`), which can escape managed ownership. A lexer, not
- *  the tree-sitter parse, decides, so the check holds also when the parser cannot load or parse. */
+/** Whether `command` starts a shell-level background job (`&`) in `dialect`, which can escape managed ownership. A
+ *  lexer, not the tree-sitter parse, decides, so the check holds also when the parser cannot load or parse. */
+export function hasShellBackgroundJob(command: string, dialect: ShellDialect = "bash"): boolean {
+  return dialect === "powershell" ? hasPowerShellBackgroundJob(command) : hasBashBackgroundJob(command);
+}
+
+const POWERSHELL_HERE_STRING = /@(["'])[ \t]*\r?\n/y;
+
+/** PowerShell reads `&` as the call operator where a command begins (`& "./build.ps1"`) and, in PowerShell 7, as
+ *  the background operator after one (`server &`). An `&` this lexer cannot place at a command start counts as a
+ *  background job, so an unusual spelling is refused rather than detached. */
 // eslint-disable-next-line complexity -- Exact shell grammar classification requires explicit lexical branches.
-export function hasShellBackgroundJob(command: string): boolean {
+function hasPowerShellBackgroundJob(command: string): boolean {
+  // Code groups close with `)` or `}`; an expandable string reopens code at each `$(`.
+  const frames: Array<"code" | '"' | '@"'> = [];
+  let commandStart = true;
+  // A statement that begins with a variable or a type is an expression, so its `=` starts an assigned command.
+  let expression = false;
+  for (let index = 0; index < command.length;) {
+    const char = command.charAt(index);
+    const frame = frames.at(-1);
+    if (frame === '"' || frame === '@"') {
+      if (char === "`") index += 2;
+      else if (command.startsWith("$(", index)) { frames.push("code"); commandStart = true; index += 2; }
+      else if (frame === '"' ? char === '"' : char === "\n" && command.startsWith('"@', index + 1)) { frames.pop(); commandStart = false; index += frame === '"' ? 1 : 3; }
+      else index++;
+      continue;
+    }
+    POWERSHELL_HERE_STRING.lastIndex = index;
+    const hereString = POWERSHELL_HERE_STRING.exec(command)?.[1];
+    if (hereString === '"') { frames.push('@"'); index = POWERSHELL_HERE_STRING.lastIndex; continue; }
+    const literalClose = hereString === "'" ? "\n'@" : char === "'" ? "'" : undefined;
+    if (literalClose) { const end = command.indexOf(literalClose, index + 1); commandStart = false; index = end < 0 ? command.length : end + literalClose.length; continue; }
+    if (char === '"') { frames.push('"'); index++; continue; }
+    if (command.startsWith("<#", index)) { const end = command.indexOf("#>", index + 2); index = end < 0 ? command.length : end + 2; continue; }
+    if (char === "#" && (index === 0 || /[\s;|&(){}]/.test(command.charAt(index - 1)))) { const newline = command.indexOf("\n", index); index = newline < 0 ? command.length : newline; continue; }
+    if (char === "`" && /^`\r?\n/.test(command.slice(index, index + 3))) { index += command.charAt(index + 1) === "\r" ? 3 : 2; continue; }
+    const group = /^[$@]?[({]/.exec(command.slice(index, index + 2))?.[0];
+    if (group) { frames.push("code"); commandStart = true; index += group.length; continue; }
+    if (char === ")" || char === "}") { frames.pop(); commandStart = false; index++; continue; }
+    if (char === ";" || char === "\n" || char === "|") { commandStart = true; index++; continue; }
+    if (char === "&") {
+      if (command.charAt(index + 1) === "&") { commandStart = true; index += 2; continue; }
+      if (command.charAt(index - 1) !== ">" && !commandStart) return true;
+      commandStart = false; index++; continue;
+    }
+    if (char === "=" && expression) { commandStart = true; index++; continue; }
+    if (/\s/.test(char)) { index++; continue; }
+    if (commandStart) expression = char === "$" || char === "[";
+    commandStart = false;
+    // A backtick escapes the next character into the word.
+    index += char === "`" ? 2 : 1;
+  }
+  return false;
+}
+
+// eslint-disable-next-line complexity -- Exact shell grammar classification requires explicit lexical branches.
+function hasBashBackgroundJob(command: string): boolean {
   const source = withoutHeredocBodies(command);
   const contexts: Array<"arithmetic" | "arithmetic_group" | "quoted_arithmetic" | "quoted_shell" | "shell"> = [];
   // A `#` starts a comment only at the start of a word.

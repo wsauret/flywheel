@@ -34,7 +34,7 @@ interface PromptBorderChunksDeps {
   idle: Accessor<boolean>
 }
 
-export type ComposerControlAction = "update" | "model" | "sessions" | "new" | "close" | "switch" | StatusAction | "resume"
+export type ComposerControlAction = "update" | "model" | "sessions" | "new" | "close" | "switch" | StatusAction | "resume" | "run" | "chat"
 export type ComposerControlLabel = "topRight" | "bottomLeft" | "bottomRight"
 
 export interface ComposerBorderControl {
@@ -77,8 +77,10 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
     if (!status) return { chunks: [], controls: [] }
 
     let parts = statusLineParts(status)
-    while (parts.length > 3 && 2 + parts.reduce((sum, part) => sum + part.text.length, 0) > maxWidth) {
-      parts = parts.slice(0, -2)
+    // Drop each separator with its metadata, then the optional rule fill
+    // after a short verb. A narrow prompt still shows the spinner.
+    while (parts.length > 1 && 2 + parts.reduce((sum, part) => sum + part.text.length, 0) > maxWidth) {
+      parts = parts.slice(0, parts.length === 2 ? -1 : -2)
     }
 
     const textChunks: TextChunk[] = [
@@ -102,9 +104,8 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
       offset += chunksLength([chunk])
     }
 
-    return chunksLength(textChunks) <= maxWidth
-      ? { chunks: textChunks, controls }
-      : { chunks: [], controls: [] }
+    if (chunksLength(textChunks) <= maxWidth) return { chunks: textChunks, controls }
+    return { chunks: maxWidth >= 3 ? [...textChunks.slice(0, 2), stFg(props.theme.textMuted)(" ")] : [], controls: [] }
   })
   return display
 }
@@ -141,7 +142,7 @@ function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
 }
 
 /** The clickable bottom-right hints, by the label each one shows. */
-const hintLabelActions = new Map<string, ComposerBorderControl["action"]>([["new", "new"], ["close tab", "close"], ["switch", "switch"], ["resume", "resume"]])
+const hintLabelActions = new Map<string, ComposerBorderControl["action"]>([["new", "new"], ["close tab", "close"], ["switch", "switch"], ["resume", "resume"], ["run", "run"], ["chat", "chat"]])
 
 function promptHintsDisplay(theme: TuiTheme, layout: ComposerBorderLayout) {
   if (layout.hints.length === 0) return { chunks: [], controls: [] }

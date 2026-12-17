@@ -11,6 +11,9 @@ import { interruptedLabel, RESUMED_LABEL, UNEXPECTED_EXIT_LABEL } from "../../..
 import { isContextResetRecord, isHistoricalCompletionEntry, isVisibleTurnEnd, turnEndOfEntry, CONTINUATION_MESSAGES } from "../turn-end-record.js";
 import { isBriefEntry } from "../tree/brief-entry.js";
 import { watchNoticeRow } from "../../../../infra/substrate/events/watch-notices.js";
+import { personShellRow } from "../../../../infra/substrate/output/projector/structured-output-state.js";
+import { Option } from "effect";
+import { decodePersonShellContent, isPersonShellEntry } from "../tree/conversation-message-entry.js";
 import type { ToolResultMessage, ToolUsePart } from "./display-sources.js";
 
 /** System-notice line for a completed compaction. Token counts are the
@@ -128,6 +131,16 @@ export function projectEntry(entry: ConversationEntry, awaitingResume: boolean):
       items.push({ kind: "result", message });
       return result(awaiting);
     case "system":
+      if (isPersonShellEntry(entry)) {
+        const launch = decodePersonShellContent(message.content);
+        if (Option.isSome(launch)) {
+          const { command, shell, projectRoot } = launch.value;
+          row(personShellRow(entry.id, command, { timestamp }, shell, projectRoot));
+        } else {
+          row({ kind: "system", id: entry.id, timestamp, level: "error", message: "Cannot read the saved shell command." });
+        }
+        return result(awaiting);
+      }
       row({
         kind: "system",
         id: entry.id,

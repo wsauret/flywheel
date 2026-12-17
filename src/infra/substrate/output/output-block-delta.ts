@@ -61,6 +61,8 @@ export const NO_CHANGED_TOOLS: ReadonlySet<string> = new Set();
  *  complexity: the consumer re-reads the current block array and streaming
  *  text from the session's base offset instead. */
 export interface OutputChangeBatch {
+  /** Applied by the session store before it queues the resync. */
+  readonly evicted?: { readonly blocks: number; readonly visibleMessages: number };
   readonly changes: readonly OutputBlockChange[];
   readonly fullResync: boolean;
   readonly changedTools: ReadonlySet<string>;

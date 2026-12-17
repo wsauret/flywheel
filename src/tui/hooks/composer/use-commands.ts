@@ -2,7 +2,10 @@ import { createEffect, createRoot, getOwner } from "solid-js"
 import { normalizeChatInput, type ChatInput, type ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import type { CommandDispatch } from "../../commands/command-dispatch.js"
 import { createAsyncReporter } from "../../context/toast-presenter.js"
-import type { ComposerSubmitResult } from "../../components/composer/composer-types.js"
+import type { ComposerSubmitResult, ShellPrompt } from "../../components/composer/composer-types.js"
+import type { ModuleSlots } from "../overlays/create-module-slots.js"
+import type { DraftCache } from "../../components/composer/create-draft-cache.js"
+import { personShellCommand } from "../../../protocol/client/chat/person-shell.js"
 import type { ShellServices, ShellSignals } from "../state/shell-state.js"
 import type { OpenSettingsDestination } from "../../modals/settings/settings-destination.js"
 import { automaticDialogsEnabled } from "../overlays/questions/automatic-dialogs.js"
@@ -27,6 +30,51 @@ export interface CommandsHook {
    *  so local routing cannot swallow it. A command answers with its pending
    *  acceptance, and the prompt gets the input back when the command refuses it. */
   handleComposerSubmit: (rawInput: ChatInputLike) => ComposerSubmitResult
+}
+
+/** A shell submission belongs to the chat in front, never the message outbox. */
+export function projectShellPrompt(deps: {
+  signals: Pick<ShellSignals, "projectRoot" | "projectShell" | "runtimeHealth" | "sessionExecutionCwd" | "foregroundTarget" | "sessionInputMode">
+  services: Pick<ShellServices, "appService" | "showToast">
+  startChat: SessionCreator["startChat"]
+  runShell: ModuleSlots["runShell"]
+  drafts: DraftCache
+}): ShellPrompt {
+  const { signals, services } = deps
+  const target = signals.foregroundTarget()
+  if (target?.kind === "pending") return { problem: "Chat is still opening" }
+  if (target && signals.sessionInputMode()?.kind !== "chat") return { problem: "Open a chat to run commands" }
+  const shell = signals.projectShell()
+  if (!shell || signals.runtimeHealth().kind !== "healthy") return { problem: "Waiting for the project shell" }
+  const run = deps.runShell()
+  if (!run) return { problem: "Shell commands unavailable" }
+  const projectRoot = signals.projectRoot()
+  return {
+    shell, projectRoot, agentCwd: signals.sessionExecutionCwd(),
+    async run(command) {
+      let sessionId = target?.sessionId
+      if (!sessionId) {
+        const opened = await deps.startChat()
+        if (opened.kind !== "foregrounded") return undefined
+        sessionId = opened.sessionId
+        // Opening a tab can adopt an existing draft or lose the connection.
+        const current = signals.foregroundTarget()
+        const draft = deps.drafts.get(sessionId)
+        if (current?.kind !== "session" || current.sessionId !== sessionId
+          || signals.projectRoot() !== projectRoot || signals.projectShell() !== shell
+          || signals.runtimeHealth().kind !== "healthy" || deps.runShell() !== run
+          || personShellCommand(draft.text) !== command || draft.pastes.length || draft.attachments.length) return undefined
+      }
+      try {
+        const result = await run(services.appService, sessionId, command)
+        if (result.ok) return sessionId
+        services.showToast({ message: result.error, variant: "error" })
+      } catch {
+        services.showToast({ message: "Could not confirm the command. Check the transcript before running it again.", variant: "warning" })
+      }
+      return undefined
+    },
+  }
 }
 
 /** Owns prompt-submission routing after built-in execution is bound by definitions. */

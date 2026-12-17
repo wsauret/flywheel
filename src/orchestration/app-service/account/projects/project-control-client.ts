@@ -1,4 +1,5 @@
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { projectShellFor } from "../../../../infra/substrate/person-shell.js"
 import { createSessionPlacements } from "../../../session/metadata/catalog/session-metadata-store.js"
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js"
@@ -565,7 +566,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       // stay, and the next snapshot admits again.
       void summaries.admit([...rows.values()].filter((row) => row.activity === "absent").map((row) => row.id))
       const snapshotPosition = bus.snapshotPosition(runtimeReadAnchor(request.type))
-      return { rows: [...rows.values()], activeRuntimeCount: [...rows.values()].filter((row) => isActiveActivity(row.activity)).length, errors, snapshotPosition, projectRoot: options.directories.projectRoot, runtimeVersion: options.runtimeVersion, runtimeBuildId: options.runtimeBuildId, chatDefault: options.chatDefault(), executor: options.executorState(), service: options.service.state() }
+      return { rows: [...rows.values()], activeRuntimeCount: [...rows.values()].filter((row) => isActiveActivity(row.activity)).length, errors, snapshotPosition, projectRoot: options.directories.projectRoot, projectShell: projectShellFor(process.platform), runtimeVersion: options.runtimeVersion, runtimeBuildId: options.runtimeBuildId, chatDefault: options.chatDefault(), executor: options.executorState(), service: options.service.state() }
     }
     if (request.type === "restartReadiness") return options.service.restartReadiness()
     if (request.type === "fontStatus") return options.service.fontStatus()

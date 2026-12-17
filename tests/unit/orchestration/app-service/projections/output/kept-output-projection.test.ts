@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { StreamingToolTextOp } from "../../../../../../src/infra/substrate/output/output-block-delta.js"
 import type { ToolEntry, ToolStreamingText } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import type { CommandKeeper, KeptOutputChange } from "../../../../../../src/orchestration/app-service/runtime/command-keeper.js"
-import { createKeptOutputProjection } from "../../../../../../src/orchestration/app-service/projections/output/kept-output-projection.js"
+import { createKeptOutputProjection, type KeptOutputProjectionDeps } from "../../../../../../src/orchestration/app-service/projections/output/kept-output-projection.js"
 import { readOutputSequence, type OutputSequence } from "../../../../../../src/orchestration/app-service/projections/output/output-sequence.js"
 import { indexOutputBlocks } from "../../../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
 import { outputCursor } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
@@ -46,7 +46,7 @@ describe("the output of commands a keeper holds for a session no host holds", ()
     expect(snapshot?.streamingToolText).toEqual({ toolu_kept: TAIL })
   })
 
-  function projected(readSequence: (sessionId: string) => Promise<OutputSequence | null> = async () => sequence()) {
+  function projected(readSequence: (sessionId: string) => Promise<OutputSequence | null> = async () => sequence(), projectSettled: KeptOutputProjectionDeps["projectSettled"] = () => {}) {
     let notify: (sessionId: string, change: KeptOutputChange) => void = () => {}
     const published: RuntimeUiPatchInput[] = []
     let live: { [toolUseId: string]: ToolStreamingText } = {}
@@ -58,7 +58,7 @@ describe("the output of commands a keeper holds for a session no host holds", ()
         liveOutput: () => live,
       },
       readSequence,
-      projectSettled: () => {},
+      projectSettled,
       shipped: createShippedOutput({ publish: (input: RuntimeUiPatchInput) => { published.push(input); return { ...input, position: published.length, prevPosition: published.length - 1 } } }),
     }
     const forgotten: string[] = []
@@ -130,6 +130,23 @@ describe("the output of commands a keeper holds for a session no host holds", ()
       streamingToolTextOps: [REMOVE],
     } } })
     expect(forgotten).toEqual(["paused"])
+    projection.dispose()
+  })
+
+  test("reads the final row only after the settlement's projection into the resident display finished", async () => {
+    const projecting = Promise.withResolvers<void>()
+    const order: string[] = []
+    const { projection, published, notify } = projected(async () => { order.push("read"); return sequence() }, () => projecting.promise.then(() => { order.push("projected") }))
+    notify({ kind: "grew" }, { toolu_kept: TAIL })
+    await Bun.sleep(0)
+    published.length = 0
+    notify(settled(), {})
+    await Bun.sleep(0)
+    expect(order).toEqual([])
+    projecting.resolve()
+    await Bun.sleep(0)
+    expect(order).toEqual(["projected", "read"])
+    expect(published).toHaveLength(1)
     projection.dispose()
   })
 

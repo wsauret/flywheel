@@ -139,7 +139,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
       () => deps.manager.forkChat(sourceSessionId),
     )
   }
-  async function activateSession(sessionId: string, options?: { readonly shown?: true }): Promise<boolean> {
+  async function activateSession(sessionId: string, options?: { readonly shown?: true; readonly forCommand?: true }): Promise<boolean> {
     // The supervisor's steps are DEBUG: the app-service dispatch record is the
     // one record of the user's mutation, and the actor records the session's
     // activation and close.

@@ -1,4 +1,5 @@
 import { LlmStreamError, OutputLengthExceededError } from "../../agent-runtime/llm/errors.js";
+import { canonicalToolCallId } from "../../agent-runtime/llm/conversions/provider-id.js";
 import type { StreamLiveness } from "../../agent-runtime/llm/stream/stream-liveness.js";
 import type { ProviderStreamEvent, ToolCall } from "../../agent-runtime/llm/types.js";
 import type { CompletedStopReason } from "../../../infra/providers/llm/conversation/messages.js";
@@ -138,8 +139,8 @@ export function createRequestStream(options: RequestStreamOptions): RequestStrea
 
   /** The request's single call, once agy revealed it over ACP and parked it over MCP, in either order. */
   const settleCall = (): ProviderStreamEvent[] => {
-    const toolUseId = revealedCallId;
-    if (toolUseId === undefined || parked === undefined) return [];
+    if (revealedCallId === undefined || parked === undefined) return [];
+    const toolUseId = canonicalToolCallId(revealedCallId);
     const { name, arguments: input } = parked;
     settled = true;
     return [

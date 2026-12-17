@@ -18,6 +18,7 @@ import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyInput, type
 import { normalizeChatInput, type ChatInput } from "../../infra/substrate/events/chat-input.js"
 import { handleComposerDown, handleComposerUp } from "../components/composer/composer-recall.js"
 import type { ChatSubmissions } from "../../protocol/client/chat/chat-submissions.js"
+import { personShellCommand } from "../../protocol/client/chat/person-shell.js"
 import { createPromptAttachments } from "../components/composer/attachments/composer-attachments.js"
 import type { ComposerAttachSlot } from "../components/composer/attachments/create-composer-attach-slot.js"
 import { mergeComposerDrafts } from "../components/composer/composer-draft.js"
@@ -144,6 +145,10 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
     if (!messaging.admits()) return
     if (!messaging.shown()) return
     const raw = draftText()
+    if (personShellCommand(raw) !== undefined) {
+      deps.report("Run shell commands in a chat, not an agent view.")
+      return
+    }
     const value = raw.trim()
     if (!value || submitting) return
     submitting = true

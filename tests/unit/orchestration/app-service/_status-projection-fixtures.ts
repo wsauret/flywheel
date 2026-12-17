@@ -17,7 +17,7 @@ export async function until(what: string, condition: () => boolean, limit = 500)
 }
 
 /** A runtime whose sessions no successor owes a continuation. */
-export const NOTHING_OWED = { awaitsContinuation: async () => false, recordedActiveMs: async () => 0, onStored: () => () => {}, handedOver: { commands: async () => [], onChange: () => () => {} }, replyWaits: { addressees: async () => [], onChange: () => () => {}, onSessionsChanged: () => () => {} }, processorHolds: { heldToolCallIds: () => [], onHoldsChanged: () => () => {} } }
+export const NOTHING_OWED = { awaitsContinuation: async () => false, recordedActiveMs: async () => 0, onStored: () => () => {}, handedOver: { commands: async () => [], liveCommands: () => undefined, onChange: () => () => {} }, replyWaits: { addressees: async () => [], onChange: () => () => {}, onSessionsChanged: () => () => {} }, processorHolds: { heldToolCallIds: () => [], onHoldsChanged: () => () => {} } }
 
 export function entry(overrides: Partial<ChatSessionEntry> = {}): ChatSessionEntry {
   return {

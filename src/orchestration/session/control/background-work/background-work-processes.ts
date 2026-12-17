@@ -7,6 +7,7 @@
  * it settles (`commandIndexRecord`).
  */
 
+import { isPersonShellId } from "../../../../infra/substrate/person-shell.js";
 import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js";
 import type { BackgroundKillSource, BackgroundWorkMeta, BackgroundWorkResult, CommandExit } from "./background-work-types.js";
 import type { ManagedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
@@ -124,8 +125,9 @@ function liveRecord({ meta, startedAtMs, stopRequestedBy }: LiveProcessTask & { 
   return { id: meta.id, kind: meta.type, description: meta.description, startedAtMs, status: stopRequestedBy === undefined ? "running" : "stopping" };
 }
 
+/** The process tool and its bounded history belong to the agent, not to the host. */
 function isLiveProcess(task: LiveProcessTask | undefined): task is LiveProcessTask & { readonly meta: { readonly type: BackgroundProcessKind } } {
-  return task !== undefined && isProcessKind(task.meta.type);
+  return task !== undefined && isProcessKind(task.meta.type) && !isPersonShellId(task.meta.toolUseId);
 }
 
 /** The process view of `live`, the registry's map of live tasks by id, and

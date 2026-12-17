@@ -25,6 +25,13 @@ type ShellCommandHold =
 
 export type ManagedShellExecutionOptions = ShellCommandHold & {
   command: string;
+  /** A person's command must enter history before launch. Only the redacted
+   *  description can reach the registry, including a replacement's copy. */
+  personShell?: {
+    readonly description: string;
+    readonly record: () => Promise<void>;
+    readonly failed: (processId: string) => void;
+  };
   /** What the command is for, as its agent wrote it and normalized
    *  (PI-AGENT-158); absent when the call states none. */
   summary?: string;

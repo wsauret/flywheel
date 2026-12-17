@@ -1,7 +1,6 @@
 import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import type { StoredConversationEntry } from "../conversation/conversation-entry-schemas.js"
-import type { ConversationEntry } from "../conversation/conversation-entry-types.js"
+import { isChatInputEntry } from "../conversation/tree/conversation-message-entry.js"
 import { salvageConversationTreeFact } from "../conversation/conversation-facts.js"
 import type { ReplayedSession } from "../metadata/schemas.js"
 
@@ -13,7 +12,7 @@ const log = Log.create({ service: "empty-chat" })
 const SCAN_PAGE_BATCHES = 8
 
 /** Whether a session is an empty chat: a chat that holds nothing of the
- *  person, with no name the person gave it and no message of the person in
+ *  person, with no name the person gave it and no message or command in
  *  its conversation. The close of its tab and a stop that no client holds
  *  its project through remove an empty chat (PI-INTERACTION-075). The error of a runner
  *  that failed is not durable, so it keeps nothing. A message on any branch
@@ -56,15 +55,12 @@ function readBatch(batch: StoredFact): "message" | "none" | "unreadable" {
   const decoded = salvageConversationTreeFact({ type: batch.type, version: batch.version, actor: batch.actor, payload: batch.payload })
   switch (decoded.kind) {
     case "recovered":
-      return decoded.fact.type === "chat.entries.appended" && decoded.fact.payload.entries.some(isUserMessage) ? "message" : "none"
+      return decoded.fact.type === "chat.entries.appended" && decoded.fact.payload.entries.some(isChatInputEntry) ? "message" : "none"
     case "entries":
-      if (decoded.items.some((item) => item.kind === "entry" && isUserMessage(item.entry))) return "message"
+      if (decoded.items.some((item) => item.kind === "entry" && isChatInputEntry(item.entry))) return "message"
       return decoded.items.some((item) => item.kind === "degraded") ? "unreadable" : "none"
     case "degraded":
       return "unreadable"
   }
 }
 
-function isUserMessage(entry: ConversationEntry | StoredConversationEntry): boolean {
-  return entry.kind === "message" && entry.message.kind === "user"
-}

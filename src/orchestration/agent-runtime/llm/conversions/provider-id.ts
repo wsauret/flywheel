@@ -1,3 +1,5 @@
+import { isPersonShellId } from "../../../../infra/substrate/person-shell.js";
+
 const PROVIDER_ID_MAX_LENGTH = 64;
 const PROVIDER_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
@@ -18,6 +20,13 @@ function foreignId(prefix: string, rawId: string): string {
   const available = PROVIDER_ID_MAX_LENGTH - prefix.length - suffix.length - 1;
   const stem = safeStem(rawId).slice(0, Math.max(0, available));
   return `${prefix}${stem ? `${stem}_` : ""}${suffix}`;
+}
+
+/** The Flywheel id of a tool call that a provider or its model named. The person-shell namespace marks a person's command,
+ *  so an id in it maps to the foreign id that the replay normalizer sends for it. The mapping is a pure function of the
+ *  raw id: every event of one call gets the same id, and the call's replay keeps its wire id. Every other id is kept. */
+export function canonicalToolCallId(rawId: string): string {
+  return isPersonShellId(rawId) ? foreignId("call_", rawId) : rawId;
 }
 
 export interface CanonicalProviderIds {

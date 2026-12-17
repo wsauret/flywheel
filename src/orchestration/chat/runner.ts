@@ -56,6 +56,8 @@ export interface ChatRunnerDeps {
   updateEntry: ChatUpdateEntryFn
   /** `ChatSessionDeps.refreshDisplay`. */
   refreshDisplay: () => Promise<void>
+  /** `ChatSessionDeps.agentWorkWaits`. */
+  agentWorkWaits?: () => boolean
   attachChildProjection?: AttachChildSessionProjection
   runtime: EventStoreRuntime
   projectionReader: AsyncEventStateReadSurface
@@ -245,7 +247,8 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
         return async () => { unsubscribeSession(); await unsubscribeProfiles() }
       },
       resolveEnvSnapshot: workflowDeps.resolveEnvSnapshot,
-      ...(deps.launcher ? { runOwnedCommand: ownedCommandRunner(deps.launcher) } : {}),
+      ...(deps.launcher ? { runOwnedCommand: ownedCommandRunner(deps.launcher), spawnOwned: deps.launcher.spawnOwned } : {}),
+      ...(workflowDeps.enforcedShellWriteGuard ? { enforcedShellWriteGuard: workflowDeps.enforcedShellWriteGuard } : {}),
       ...(deps.commandHandover ? { commandHandover: deps.commandHandover } : {}),
       // Profile state is admitted by the supervisor before each interactive turn.
       get availableModels() { return currentWorkflowDeps().availableModels },
@@ -259,6 +262,7 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
       metricsWriter: updateEntry,
       updateEntry,
       refreshDisplay: deps.refreshDisplay,
+      ...(deps.agentWorkWaits ? { agentWorkWaits: deps.agentWorkWaits } : {}),
       onChatMetadata: deps.onChatMetadata,
       onSessionName: deps.onSessionName,
       hasPriorBlocks: deps.hasPriorBlocks,

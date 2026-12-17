@@ -15,6 +15,7 @@ import type { ConversationEntry } from "../conversation/conversation-entry-types
 import { lastExchangeOf, newestFirst, questionExchangeOf } from "../conversation/turn-end-record.js"
 import { persistDanglingToolResults, tryOpenConversationTree } from "../conversation/tree/conversation-tree-handle.js"
 import type { ConversationTree } from "../conversation/tree/conversation-tree.js"
+import { isPersonShellEntry } from "../conversation/tree/conversation-message-entry.js"
 import { holdQueuedBackgroundNotification } from "../conversation/queued-background-notifications.js"
 import type { AgentInputAnswers } from "../../../protocol/session/question-protocol-types.js"
 
@@ -378,14 +379,20 @@ function withoutResults(toolUseIds: readonly string[], tree: ConversationTree): 
  *  the entry before it, which is all that `findOpenAskAssistant` and
  *  `hasCompleteToolResultTail` read. */
 function endsResultRun(chunk: readonly ConversationEntry[]): boolean {
-  return chunk.some((entry) => entry.kind !== "message" || entry.message.kind !== "toolResult")
+  return chunk.some((entry) => !inResultRun(entry))
+}
+
+/** A person's project command commits where the person ran it, also while a
+ *  question waits, and closes nothing: the result run reads through it. */
+function inResultRun(entry: ConversationEntry): boolean {
+  return (entry.kind === "message" && entry.message.kind === "toolResult") || isPersonShellEntry(entry)
 }
 
 // A crash-shaped leaf: the results end the branch. A display-only marker
 // after them, such as a person's interrupt, means the turn did not crash.
 function hasCompleteToolResultTail(entries: readonly ConversationEntry[], toolUseIds: readonly string[]): boolean {
   if (toolUseIds.length === 0) return false
-  const tail = entries.slice(-toolUseIds.length)
+  const tail = entries.filter((entry) => !isPersonShellEntry(entry)).slice(-toolUseIds.length)
   if (tail.length !== toolUseIds.length) return false
   const resultIds = tail.flatMap((entry) => entry.kind === "message" && entry.message.kind === "toolResult" ? [entry.message.toolUseId] : [])
   return resultIds.length === toolUseIds.length && toolUseIds.every((id) => resultIds.includes(id))
@@ -399,7 +406,7 @@ function findOpenAskAssistant(entries: readonly ConversationEntry[], interaction
   let index = entries.length - 1
   while (index >= 0) {
     const entry = entries[index]
-    if (entry?.kind !== "message" || entry.message.kind !== "toolResult") break
+    if (!entry || !inResultRun(entry)) break
     index -= 1
   }
   const entry = entries[index]

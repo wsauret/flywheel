@@ -75,10 +75,12 @@ const TRANSFER_REASONS = {
 export async function runManagedShell(options: ManagedShellExecutionOptions & ExecutionOwnership): Promise<ToolResult> {
   const { command, context, spawnOwned, env, operations, platform, tempDir, executionOutputThrottleMs, totalYieldMs, foreground, rawOutput, timeoutSec, onForegroundSettled, privateCopy, registry } = options;
   const scriptId = randomUUID().slice(0, 8);
+  const processId = `bash-bg-${scriptId}`;
   const backgroundDir = context.scratchDir ?? tempDir;
   const logPath = join(backgroundDir, `${BACKGROUND_COMMAND_FILE_PREFIX}${scriptId}.log`);
   const scriptPath = join(backgroundDir, `${BACKGROUND_COMMAND_FILE_PREFIX}${scriptId}.${scriptExtension(platform)}`);
-  const stripped = command.trim();
+  // A trailing space can be an escaped argument in a person's command.
+  const script = options.personShell ? command : command.trim();
   const releaseSpool = async (keepLog: boolean): Promise<void> => {
     if (!keepLog) await removeSpoolFile(logPath);
     try {
@@ -90,9 +92,18 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
   const foregroundHold = options.foreground && context.toolUseId ? options.foregroundBashHold.register(context.toolUseId) : undefined;
   let owned: Awaited<ReturnType<OwnedSpawn>>;
   try {
-    await operations.writeScript(scriptPath, buildBackgroundScript(stripped, logPath, platform));
+    await operations.writeScript(scriptPath, buildBackgroundScript(script, logPath, platform));
+    if (options.personShell) await options.personShell.record();
     // Every managed command can cross a planned replacement without a stdin producer.
-    owned = await spawnOwned(shellInvocation(platform, scriptPath), { cwd: context.executionCwd, env, handover: true, stdin: "ignore" });
+    // A person's command may not leave a detached helper running after its
+    // row settles, so its exit also ends every marked descendant; an agent's
+    // command keeps the ordinary natural exit.
+    try {
+      owned = await spawnOwned(shellInvocation(platform, scriptPath), { cwd: context.executionCwd, env, handover: true, stdin: "ignore", ...(options.personShell ? { onPayloadExit: "end-descendants" as const } : {}) });
+    } catch (error) {
+      options.personShell?.failed(processId);
+      throw error;
+    }
   } catch (error) {
     foregroundHold?.cleanup();
     await releaseSpool(false);
@@ -100,7 +111,6 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
   }
   foregroundHold?.running();
   if (options.onExited) void owned.exited.then(options.onExited, options.onExited);
-  const processId = `bash-bg-${scriptId}`;
   const startedAtMs = Date.now();
   const toolUseId = context.toolUseId;
   const heldTime = options.heldTime(owned.token);
@@ -109,7 +119,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
   const managed = startManagedCommand({
     source: { owned },
     processId,
-    description: stripped,
+    description: options.personShell?.description ?? script,
     ...(options.summary === undefined ? {} : { summary: options.summary }),
     logPath,
     startedAtMs,

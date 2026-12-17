@@ -4,10 +4,10 @@ import type { AsyncEventReadSurface, AsyncEventStateReadSurface, StoredFact } fr
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import { emptyPrefixView, prefixAppend, prefixGet, type PrefixView } from "../../../infra/substrate/output/text/prefix-view.js"
 import { installedRuntimeInvocationTool } from "../../module-contract/module-catalog.js"
-import { storedToolCallIdentity } from "../../../infra/substrate/store/tool-content-hydration.js"
+import { isPersonShellId } from "../../../infra/substrate/person-shell.js"
 import { workflowCallLaunched } from "../../../infra/substrate/output/tools/workflow-call-source.js"
 import type { ToolOutcome } from "../../../infra/substrate/runtime-facts/tool-outcome.js"
-import { parseSessionRuntimeFact, parseStoredSessionRuntimeFact, type SessionRuntimeFact, type ToolContentReferenceFact } from "./session-runtime-event-types.js"
+import { parseStoredSessionRuntimeFact, type SessionRuntimeFact, type ToolContentReferenceFact } from "./session-runtime-event-types.js"
 import type { ToolExecutionEntry, ToolExecutionState, ToolExecutionStatus } from "./tool-execution-types.js"
 
 /** The name a tool carries when only its follow-up facts survived. */
@@ -117,10 +117,15 @@ export function countToolCall(count: ToolCallCount, stored: StoredFact): void {
   requireIdentityParity(first, asserted, stored)
 }
 
+/** A person's saved shell output has no tool input to recover, even on an interrupted launch. */
+function executionFact(stored: StoredFact) {
+  const fact = parseProjectionFact(stored, parseStoredSessionRuntimeFact)
+  return fact.type === "tool.execution_output.recorded" && isPersonShellId(fact.payload.toolUseId) ? undefined : fact
+}
+
 function toolCallOf(stored: StoredFact): ToolCallFact | undefined {
-  const referenced = storedToolCallIdentity(stored)
-  if (referenced) return { ...referenced, opens: false }
-  const fact = parseProjectionFact(stored, parseSessionRuntimeFact)
+  const fact = executionFact(stored)
+  if (!fact) return undefined
   switch (fact.type) {
     case "tool.input.completed":
     case "tool.validation.failed":
@@ -162,13 +167,8 @@ const UNRECORDED_CALL: ToolCallOutcome = { toolName: UNRECORDED_TOOL_NAME, input
  *  was. The session's tool-execution projection owns every other check of
  *  the same history. */
 export function recordToolCallOutcome(calls: Map<string, ToolCallOutcome>, stored: StoredFact): void {
-  const referenced = storedToolCallIdentity(stored)
-  if (referenced) {
-    const call = calls.get(referenced.toolUseId) ?? UNRECORDED_CALL
-    calls.set(referenced.toolUseId, referenced.outcome === undefined ? call : { ...call, outcome: referenced.outcome })
-    return
-  }
-  const fact = parseProjectionFact(stored, parseSessionRuntimeFact)
+  const fact = executionFact(stored)
+  if (!fact) return
   switch (fact.type) {
     case "tool.input.completed":
       if (!calls.has(fact.payload.toolUseId)) calls.set(fact.payload.toolUseId, { toolName: fact.payload.toolName })
@@ -262,7 +262,8 @@ function initialState(): ToolExecutionProjectionState {
  *  loaded, and a missing or corrupt content row fails only the reader that
  *  displays that text. */
 function reduceToolExecutionEvent(state: ToolExecutionProjectionState, event: StoredFact): ToolExecutionProjectionState {
-  const fact = parseProjectionFact(event, parseStoredSessionRuntimeFact)
+  const fact = executionFact(event)
+  if (!fact) return state
 
   switch (fact.type) {
     case "tool.input.completed":

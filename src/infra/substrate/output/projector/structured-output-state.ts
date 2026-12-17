@@ -1,11 +1,39 @@
 import type { AnyBlock, QuestionAnswerRecord, QuestionBlock, QuestionEntry, SystemWatch, ToolEntry, UserMessageBlock, WatchCommand, WatchCommandSeed } from "../../events/output-blocks.js";
 import { watchEventLineCount } from "../../events/output-blocks.js";
 import type { BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
-import { sanitizePresentationText } from "../control-characters.js";
+import type { ProjectShell } from "../../person-shell.js";
+import { sanitizePresentationBody, sanitizePresentationText } from "../control-characters.js";
 import { INITIALIZING_DESCRIPTION } from "./deferred-agent-meta.js";
 import { contentKey, insertBlockBeforePinnedTail, rebuildBlockIndexes } from "./structured-output-helpers.js";
 
 const CAP_EVICTION_HEADROOM = 512;
+
+/** A person's command is a completed launch, not a pending agent call.
+ *  The process, keyed by this same id, owns the remaining work. */
+export function personShellRow(id: string, command: string, timing: ReturnType<typeof personShellTiming>, shell: ProjectShell, projectRoot: string): ToolEntry {
+  return {
+    kind: "tool", id, name: "bash", action: "shell_exec",
+    presentation: { name: `You · ${shell}`, detail: sanitizePresentationBody(command) },
+    executionCwd: projectRoot, status: "completed", background: true,
+    ...personShellFields(shell, timing),
+  };
+}
+
+/** Both live events and recorded history refine the anchor with these fields. */
+export function personShellFields(shell: ProjectShell, { outcome, ...timing }: ReturnType<typeof personShellTiming>) {
+  return { ...timing, personShell: { shell, ...(outcome ? { outcome } : {}) } };
+}
+
+/** The process clock, not a deferred conversation commit, times this row. */
+export function personShellTiming(record: BackgroundCommandRecord) {
+  return {
+    timestamp: record.startedAtMs,
+    ...(record.state === "settled" ? {
+      outcome: record.status, endedAt: record.settledAtMs,
+      ...(record.exitCode !== undefined ? { exitCode: record.exitCode } : {}),
+    } : {}),
+  };
+}
 
 /** The command record is the only link between a call and its process.
  *  Held notices may arrive after settlement and add a more precise outcome. */
@@ -49,11 +77,18 @@ export class LiveWatchCommands {
     return this.earlier.get(id)?.block;
   }
 
+  /** A command can leave the resident suffix between its exit and its last output. */
+  evict(block: AnyBlock, index: number): void {
+    if (block.kind === "tool" && block.personShell && block.content === undefined) this.earlier.set(block.id, { index, block });
+  }
+
   patchPrior(id: string, patch: Partial<ToolEntry>) {
     const prior = this.earlier.get(id);
     if (!prior) return;
     prior.block = applyToolPatch(prior.block, patch);
     if (prior.block.watchCommand && !this.origins.has(prior.block.watchCommand.processId)) this.earlier.delete(id);
+    // Even a lost process with no observed exit publishes a final tail.
+    if (prior.block.personShell && prior.block.content !== undefined) this.earlier.delete(id);
     return { kind: "upsert" as const, index: prior.index, block: prior.block };
   }
 
@@ -106,6 +141,7 @@ export class LiveStepRows {
    *  delta so a sync never has to walk back over empty rows. */
   track(block: AnyBlock | undefined, appended = false): void {
     if (block?.kind !== "tool" && block?.kind !== "text" && block?.kind !== "agentGroup") return;
+    if (block.kind === "tool" && block.personShell) return;
     // Launch cards replace their provisional tool in the same position.
     const kind = block.kind === "agentGroup" ? "tool" : block.kind;
     const key = `${kind}:${block.id}`;
@@ -209,12 +245,12 @@ export function pushQuestionBlock(
   });
 }
 
-export function enforceOutputBlockCap(state: OutputBuilderIndexes, blockCap: number): AnyBlock[] {
+export function enforceOutputBlockCap(state: OutputBuilderIndexes, blockCap: number, tools?: Map<string, number>, systems?: Set<string>): AnyBlock[] {
   if (state.blocks.length <= blockCap) return [];
   const overflow = state.blocks.length - blockCap;
   const evicted = overflow + Math.min(CAP_EVICTION_HEADROOM, blockCap);
   const removed = state.blocks.splice(0, evicted);
-  rebuildBlockIndexes(state.blocks, state.agentIndexById, state.contentIndexById);
+  rebuildBlockIndexes(state.blocks, state.agentIndexById, state.contentIndexById, tools, systems);
   return removed;
 }
 

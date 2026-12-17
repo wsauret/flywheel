@@ -23,6 +23,7 @@ const settled = (promise: Promise<unknown>) => promise.then((value) => ({ ok: tr
 describe("runtime connection lanes", () => {
   test("dispatch preserves admitted request and destination IDs through the production RPC boundary", async () => {
     const mutations: readonly FrontendMutation[] = [
+      { type: "bash.run", sessionId: "parent", command: "pwd" },
       { type: "side-question.ask", sessionId: "parent", question: "Why?" },
       { type: "side-question.keep", sessionId: "parent", exchangeId: "exchange" },
       { type: "session.fork", sessionId: "parent" },
@@ -33,6 +34,7 @@ describe("runtime connection lanes", () => {
     ]
     // The runtime's own answer to each mutation is what the connection must return.
     const dispatch = runtimeDispatch({
+      "bash.run": async () => ({ ok: false, error: "Shell unavailable" }),
       "side-question.ask": async () => ({ ok: true, requestId: "admitted-request" }),
       "side-question.keep": async () => ({ ok: true, destinationSessionId: "durable-fork" }),
       "session.fork": async () => ({ ok: true, sessionId: "kernel-fork" }),

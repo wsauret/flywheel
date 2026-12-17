@@ -2,7 +2,8 @@ import { isAbsolute, relative, resolve } from "node:path"
 import { refusedShellWrite } from "../../../agent-runtime/tools/bash/policy/bash-command-policy.js"
 import type { ToolExecutionGate, ToolExecutionGateInput } from "../../../agent-runtime/tools/dispatch/tool-dispatch.js"
 import type { ExperimentGuardSnapshot } from "../../../agent-runtime/tools/types.js"
-import { experimentsRuntime } from "../runtime.js"
+import { experimentGuard, experimentsRuntime } from "../runtime.js"
+import { createExperimentProjection } from "../state/projection.js"
 import { EXPERIMENT_CHARTER_PATH } from "../charter.js"
 import { charterPathConflict, isCharterPathMatch, physicalCharter } from "./protected-paths.js"
 import { hasKind } from "../../../agent-runtime/tools/files/tool-paths.js"
@@ -23,11 +24,12 @@ function beforeInitAllowed(input: ToolExecutionGateInput): boolean {
   return input.tool === "read" && input.input.path === EXPERIMENT_CHARTER_PATH
 }
 
-/** The charter-policy gate the experiments module registers on the toolExecution
- *  seam. It reads the guard from its own runtime, so a runner without one
- *  (workflow workers, subagents) is allowed. */
+/** A chat action reads the held projection directly, even if the chat has no
+ *  agent yet. Model calls use their module runtime, absent for workers and children. */
 export const experimentToolExecutionGate: ToolExecutionGate = async (input): Promise<Decision> => {
-  const guard = await input.modules.get(experimentsRuntime)?.guard()
+  const guard = input.projectionReader && input.sessionId
+    ? experimentGuard(await createExperimentProjection(input.projectionReader, input.sessionId).replay(), input.executionCwd)
+    : await input.modules.get(experimentsRuntime)?.guard()
   if (!guard?.active) return { kind: "allow" }
   if (!guard.initialized && !beforeInitAllowed(input)) return veto("experiment is not initialized", guard.workDir)
 

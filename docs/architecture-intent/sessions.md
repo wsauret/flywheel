@@ -73,9 +73,9 @@ Not: A generic cascade over launch and fork lineage.
 
 Each module that launches child sessions registers the owner of its child kind, which supplies the child's Stop, the parent's Resume, the child's latest cut, and its progress. The kernel finds a child from its durable launch binding, never from the parent runner's memory, and routes each control to that owner, so kernel code reads no module-owned fact. A parent controls only its own children through the kernel's process control, the dispatch tool starts children and never controls them, and progress derives from the child's own records on every read.
 
-## ARCH-SESSIONS-016: Stop belongs to the parent's tool call
+## ARCH-SESSIONS-016: Stop addresses one call
 
-Every Stop of a subagent, a child workflow, or a background command is addressed through and terminates the parent's tool call, never through the child's chat interrupt. Stop is durable and distinct by actor. A child's Stop is its Cancel and is final: no later Resume or message continues the child, and it cancels the child's non-final children. Concurrent Cancel and Resume of one waiting run cannot both take effect, so neither settles or starts the wrong attempt.
+Stop targets the parent's call for a subagent, a child workflow or an agent's background command. A person's shell command has its own identity for Stop. Neither uses chat interrupt. Stop is durable and distinct by actor. A child's Stop is its Cancel and is final: no later Resume or message continues the child, and it cancels the child's non-final children. Concurrent Cancel and Resume of one waiting run cannot both take effect, so neither settles or starts the wrong attempt.
 Not: A child-specific Stop control or a Stop through the child's chat interrupt.
 
 ## ARCH-SESSIONS-017: Child controls run only after their call commits
@@ -110,7 +110,7 @@ Not: A parallel deduplication table or delivery receipt for completions.
 
 ## ARCH-SESSIONS-023: One outstanding-work set governs waits and handoff
 
-A session's background registry holds its running work and its owed results as one outstanding-work set, which waits, automatic completion, and handoff readiness all read. Standing work, such as a comment watch, runs until it is stopped and wakes the session with notices. It owes no result, so no wait parks on it and it holds no turn open, but it blocks a handoff until the agent stops it. A child that its parent or the runtime interrupted leaves the set, while a child that a person interrupted stays in it. ARCH-TOOLS-031 states how background commands enter the set.
+A session's background registry holds the agent's work and owed results as one set, which waits, automatic completion and handoff readiness all read. The person's commands stay outside that set (ARCH-TOOLS-031). Standing work, such as a comment watch, runs until stopped and wakes the session with notices. It owes no result, so no wait parks on it and it holds no turn open, but it blocks a handoff until the agent stops it. A child that its parent or the runtime interrupted leaves the set, while a child that a person interrupted stays in it.
 
 ## ARCH-SESSIONS-024: Handoff admission is one verdict at stream start
 

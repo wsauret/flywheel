@@ -1,9 +1,17 @@
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import type { AgentFailureDisplay, AnyBlock, SystemWatch, WatchCommand } from "../../../../infra/substrate/events/output-blocks.js"
-import { advanceWatchCommand } from "../../../../infra/substrate/output/projector/structured-output-state.js"
+import { advanceWatchCommand, recordedWatchCommand, personShellTiming } from "../../../../infra/substrate/output/projector/structured-output-state.js"
+import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js"
+import { isPersonShellId } from "../../../../infra/substrate/person-shell.js"
 import type { ToolResultAction } from "../../../../infra/substrate/events/tool-result-action.js"
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js"
-import type { ResultTextDigest } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
+import { LIVE_TOOL_BODY_BYTES, outputTail, resultDisplayText, resultTextDigest, type ResultTextDigest } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
+import { parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
+import type { StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
+import { elideToolContentFact } from "../../../../infra/substrate/store/tool-content-hydration.js"
+import { InvariantViolation } from "../../../../infra/guards/invariant.js"
+import { resolveToolContentReference, TOOL_TEXT_SITES, type ContentResolver, type ToolTextSite } from "../../../../infra/substrate/runtime-facts/tool-content.js"
+import { parseSessionRuntimeFact } from "../../runtime-facts/session-runtime-event-types.js"
 
 /** Display meta a completed tool's `tool.result.recorded` fact carried.
  *  Edit/replace diffs and filetypes live in the result `details`, not in the
@@ -36,6 +44,21 @@ export interface ToolResultDisplayMeta {
    *  background index record. */
   readonly endedAt?: number
   readonly watchCommand?: WatchCommand
+  readonly personShell?: ReturnType<typeof personShellTiming>
+}
+
+/** An agent's background launch is reported by its result. A watch or a
+ *  person's command has display evidence even before its first output. */
+export function recordCommandMeta(meta: Map<string, ToolResultDisplayMeta>, record: BackgroundCommandRecord): void {
+  const id = record.toolUseId
+  const person = isPersonShellId(id)
+  if (!person && !record.watch && record.state === "running") return
+  meta.set(id, {
+    ...meta.get(id),
+    ...(person ? { personShell: personShellTiming(record) } : {}),
+    ...(record.watch ? { watchCommand: recordedWatchCommand(record) } : {}),
+    ...(record.state === "settled" ? { endedAt: record.settledAtMs } : {}),
+  })
 }
 
 /** The digests of the texts over the live cap that a call's result meta
@@ -99,5 +122,55 @@ export class WatchDeliveries {
       return block
     }
     return { pending, decorate }
+  }
+}
+
+/** The digests a source holds after `event`, merged as its meta merges: the
+ *  newest ok result with a display text, and the newest execution output. A
+ *  text that a row shows at or under the live cap has no digest. A row reads
+ *  without its stored texts, so a stored text that it shows within the cap
+ *  leaves the source `unmeasured`. */
+export function measuredBodies(bodies: ResultBodyDigests | undefined, event: StoredFact, toolContent: ContentResolver): ResultBodyDigests | undefined {
+  const site = measuredSite(event)
+  if (!site) return bodies
+  let text: string | undefined
+  let person = false
+  try {
+    const fact = salvageToolResultDisplayFact(elideToolContentFact(event))
+    const shown = fact?.type === "tool.execution_output.recorded" || (fact?.type === "tool.result.recorded" && fact.payload.outcome === "ok")
+    person = fact?.type === "tool.execution_output.recorded" && isPersonShellId(fact.payload.toolUseId)
+    const stored = !shown || typeof site.text === "string" ? undefined
+      : site.replace(resolveToolContentReference(toolContent, event.sessionId, site.text, { eventType: event.type, eventPosition: event.position, aggregateId: event.aggregateId }))
+    text = !shown ? undefined
+      : fact.type === "tool.execution_output.recorded" ? typeof stored === "string" ? stored : fact.payload.output
+      : resultDisplayText(stored ?? fact.payload.details)
+  } catch (error) {
+    // The row that shows the text reads it, and reports the damage itself.
+    if (error instanceof InvariantViolation) return { ...bodies, unmeasured: true }
+    throw error
+  }
+  if (text === undefined) return bodies
+  const key = site.field === "output" ? "output" : "display"
+  const { [key]: _replaced, ...others } = bodies ?? {}
+  const digest = Buffer.byteLength(text, "utf8") > LIVE_TOOL_BODY_BYTES ? resultTextDigest(text) : undefined
+  // The row shows the output as recorded, so its tail is cut from that text.
+  const next = digest && digest.bytes > LIVE_TOOL_BODY_BYTES ? { ...others, [key]: person ? { ...digest, tail: outputTail(text) } : digest }
+    : typeof site.text === "string" ? others : { ...others, unmeasured: true as const }
+  return Object.keys(next).length > 0 ? next : undefined
+}
+
+/** The site of the one text of `event` that its result meta shows: a
+ *  command's output or a result's display text. Only that text is read to
+ *  measure it, never the full result text a nested call records. */
+export function measuredSite(event: StoredFact): ToolTextSite | undefined {
+  if (event.type === "tool.execution_output.recorded") return TOOL_TEXT_SITES[event.type](event.payload).find(({ field }) => field === "output")
+  return event.type === "tool.result.recorded" ? TOOL_TEXT_SITES[event.type](event.payload).find(({ field }) => field === "details") : undefined
+}
+
+export function salvageToolResultDisplayFact(event: StoredFact): ReturnType<typeof parseSessionRuntimeFact> | undefined {
+  try {
+    return parseProjectionFact(event, parseSessionRuntimeFact)
+  } catch {
+    return undefined
   }
 }

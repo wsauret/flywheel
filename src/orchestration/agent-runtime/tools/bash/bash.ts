@@ -11,6 +11,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { processLoginShellPath } from "../../../../infra/environment/login-shell-path.js";
 import { SCRATCH_MUTATIONS_DIR } from "../../../../infra/platform/files/paths.js";
 import { interceptBashCommand, type BashPolicyOptions, type ResolvedShellCommands } from "./policy/bash-command-policy.js";
+import type { ShellDialect } from "./policy/bash-write-words.js";
 import { recordShellFileReads, recordShownFileVersions } from "./bash-file-reads.js";
 import { hasShellBackgroundJob } from "./policy/bash-parser.js";
 import { bashToolSurface, type BashSurfaceOptions, type FileEditToolName } from "./bash-guidance.js";
@@ -23,7 +24,7 @@ import type { ShellRuntimeClient } from "./execution/shell-runtime-types.js";
 import { DEFAULT_EXECUTION_OUTPUT_THROTTLE_MS, POST_EXIT_DRAIN_GRACE_MS } from "./execution/shell-execution.js";
 import { createToolEnvironmentFactory, refuseBackgroundCommand, runPersistentCommand } from "./shell-environment.js";
 import { runInPrivateCopy, type MutationExecution } from "./private-copy/bash-project-mutation.js";
-import { harnessShellRestriction, restrictedArgv, type ShellRestriction } from "./shell-restriction.js";
+import { harnessShellRestriction, restrictedLauncher, type ShellRestriction } from "./shell-restriction.js";
 import { WATCH_DEFAULT_DEADLINE_SEC } from "./execution/watch-stream.js";
 import { normalizeShellSummary } from "../../../../infra/substrate/output/tools/shell-summary.js";
 
@@ -127,6 +128,11 @@ export const defaultBashOperations: BashOperations = {
 
 
 
+/** The language of the shell that runs commands on `platform`. */
+export function shellDialect(platform: RuntimePlatform): ShellDialect {
+  return platform === "win32" ? "powershell" : "bash";
+}
+
 /** The shell policy's view of one call that runs in `cwd`. The command
  *  inherits this process's environment (`createToolEnvironmentFactory`), so
  *  its variables expand the same way here. A writing agent whose write guard
@@ -135,7 +141,7 @@ export const defaultBashOperations: BashOperations = {
 export function shellPolicyOptions(context: ToolContext, cwd: string, platform: RuntimePlatform, readOnly: boolean, writeGuard: boolean): BashPolicyOptions {
   return {
     ...(context.capabilities ? { capabilities: context.capabilities } : {}),
-    ...(readOnly || writeGuard ? { scope: { projectRoot: context.projectRoot, userDataRoot: context.userDataRoot, cwd, scratchDir: context.scratchDir, env: process.env, dialect: platform === "win32" ? "powershell" : "bash", readOnly } } : {}),
+    ...(readOnly || writeGuard ? { scope: { projectRoot: context.projectRoot, userDataRoot: context.userDataRoot, cwd, scratchDir: context.scratchDir, env: process.env, dialect: shellDialect(platform), readOnly } } : {}),
     ids: { sessionId: context.sessionId, toolUseId: context.toolUseId, modelRequestId: context.modelRequestId },
   };
 }
@@ -335,9 +341,7 @@ export function createBashDefinition(options: BashAdvertisement & {
     const deadlineAllowsYield = timeoutSec === undefined || timeoutSec * 1000 > totalYieldMs;
 
     // A private copy joins the restriction to its own guard and launches through `spawnOwned` itself.
-    const launchShell: typeof spawnOwned = restriction
-      ? (argv, launchOptions) => spawnOwned(restrictedArgv(restriction, argv), launchOptions)
-      : spawnOwned;
+    const launchShell = restrictedLauncher(restriction, spawnOwned);
     const env = await toolEnvironment(context);
     const execution = {
       command,

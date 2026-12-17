@@ -20,6 +20,9 @@ export interface Shortcut {
 
 export const SHORTCUTS: readonly Shortcut[] = [
   { keys: ["Enter"], label: "Send the message" },
+  { keys: ["!", "Space"], label: "Start a shell command in the project" },
+  { keys: ["Enter"], label: "Run the shell command" },
+  { keys: ["Esc"], label: "Return to chat and keep the command text" },
   { keys: ["Shift", "Enter"], label: "Start a new line" },
   { keys: ["Esc"], label: "Skip the question at the prompt" },
   { keys: ["Esc"], label: "Interrupt the running turn while no question waits" },

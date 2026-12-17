@@ -347,6 +347,23 @@ describe("agent input reconciliation", () => {
     expect(context.messages.some((message) => message.kind === "system" && message.content === "Interrupted by user.")).toBe(false)
   })
 
+  test("a person's command committed behind a waiting question neither closes it nor suppresses resume", async () => {
+    await ctx.tree.appendMessage(userMessage("ask"))
+    await ctx.tree.appendMessage(askBatch(["ask-1", "ask_user"]))
+    request("ask-1")
+    const command = "person-shell:4c1b9a5e-0d7f-4e8a-9f3c-2b6d8e1a7c50"
+    await ctx.tree.appendMessage({ kind: "system", content: "pwd", displayOnly: true }, command)
+    fact("agent_input.answered", "ask-1", { answers: CONTINUE_ANSWER }, 2)
+
+    const answered = await reconcile("idle")
+    expect(answered.completedLeaf).toBe(true)
+    expect(answered.entries.map((entry) => entry.id).indexOf(command)).toBe(answered.entries.length - 2)
+    expect(resultIds(answered.entries)).toEqual(["ask-1"])
+
+    await ctx.tree.appendMessage({ kind: "system", content: "ls", displayOnly: true }, `${command}:after`)
+    expect((await reconcile("idle")).completedLeaf).toBe(true)
+  })
+
   test("a gone owner's parallel batch waits for a pending ask then emits ordered answer and interrupted siblings", async () => {
     await ctx.tree.appendMessage(userMessage("ask"))
     await ctx.tree.appendMessage(askBatch(["search-1", "search"], ["ask-1", "ask_user"], ["search-2", "search"]))

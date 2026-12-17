@@ -88,6 +88,7 @@ function actionShortcuts(): HelpShortcut[] {
 
 /** Keys that are neither text-entry actions nor remappable bindings. */
 const FIXED_SHORTCUTS: readonly HelpShortcut[] = [
+  ["! command", "Run in the project directory · esc returns to chat", "Prompt"],
   ["up arrow (column 1)", "Open prompt history", "Prompt"],
   ["up/down arrows · enter · esc", "Navigate prompt lists", "Prompt"],
   ["tab", "Complete slash command", "Prompt"],
