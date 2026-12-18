@@ -1,0 +1,82 @@
+bench/chat-ab/README.md
+  h_4b47e9e4a8b456 7,23,332-402
+bench/chat-ab/campaign-policy.ts
+  h_4b47e9e4a8b456 8-14,19,47-62
+bench/chat-ab/campaign-runner.ts
+  h_4b47e9e4a8b456 12,90-91,101,172,177,227,258-259,267
+bench/chat-ab/campaign-store.ts
+  h_4b47e9e4a8b456 55-57
+bench/chat-ab/campaign-subject.ts
+  h_4b47e9e4a8b456 15,62-64,205,212,222-233
+bench/chat-ab/chat-store.ts
+  h_4b47e9e4a8b456 6,29-31
+bench/chat-ab/guidance-campaign.ts
+  h_4b47e9e4a8b456 1-72
+bench/chat-ab/guidance-cases.ts
+  h_4b47e9e4a8b456 1-53
+bench/chat-ab/guidance-report.ts
+  h_4b47e9e4a8b456 1-118
+bench/chat-ab/guidance-score.ts
+  h_4b47e9e4a8b456 1-242
+bench/chat-ab/guidance.ts
+  h_4b47e9e4a8b456 1-57
+bench/chat-ab/guidance/cases.json
+  h_4b47e9e4a8b456 1-31
+bench/chat-ab/guidance/tasks/discounted-line-total/WHY.md
+  h_4b47e9e4a8b456 1-17
+bench/chat-ab/guidance/tasks/discounted-line-total/acceptance/invoice.test.ts
+  h_4b47e9e4a8b456 1-23
+bench/chat-ab/guidance/tasks/discounted-line-total/already-approved.md
+  h_4b47e9e4a8b456 1-3
+bench/chat-ab/guidance/tasks/discounted-line-total/message.md
+  h_4b47e9e4a8b456 1
+bench/chat-ab/guidance/tasks/discounted-line-total/project/package.json
+  h_4b47e9e4a8b456 1-8
+bench/chat-ab/guidance/tasks/discounted-line-total/project/src/invoice.ts
+  h_4b47e9e4a8b456 1-20
+bench/chat-ab/guidance/tasks/discounted-line-total/project/tests/invoice.test.ts
+  h_4b47e9e4a8b456 1-17
+bench/chat-ab/guidance/tasks/discounted-line-total/reference.patch
+  h_4b47e9e4a8b456 1-12
+bench/chat-ab/guidance/tasks/discounted-line-total/task.json
+  h_4b47e9e4a8b456 1-18
+bench/chat-ab/guidance/tasks/retention-default/WHY.md
+  h_4b47e9e4a8b456 1-15
+bench/chat-ab/guidance/tasks/retention-default/acceptance/settings.test.ts
+  h_4b47e9e4a8b456 1-26
+bench/chat-ab/guidance/tasks/retention-default/message.md
+  h_4b47e9e4a8b456 1-6
+bench/chat-ab/guidance/tasks/retention-default/project/package.json
+  h_4b47e9e4a8b456 1-8
+bench/chat-ab/guidance/tasks/retention-default/project/src/duration.ts
+  h_4b47e9e4a8b456 1-8
+bench/chat-ab/guidance/tasks/retention-default/project/src/settings.ts
+  h_4b47e9e4a8b456 1-15
+bench/chat-ab/guidance/tasks/retention-default/project/tests/settings.test.ts
+  h_4b47e9e4a8b456 1-14
+bench/chat-ab/guidance/tasks/retention-default/reference.patch
+  h_4b47e9e4a8b456 1-31
+bench/chat-ab/guidance/tasks/retention-default/task.json
+  h_4b47e9e4a8b456 1-19
+bench/chat-ab/tasks.ts
+  h_4b47e9e4a8b456 312-336
+package.json
+  h_4b47e9e4a8b456 117,124
+tests/unit/bench/campaign-policy.test.ts
+  h_4b47e9e4a8b456 2,36-47
+tests/unit/bench/guidance-score.test.ts
+  h_4b47e9e4a8b456 1-272
+tests/unit/bench/workflow-authorship.test.ts
+  h_4b47e9e4a8b456 68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "81ee7e7601f1ca39c424429a0d20a2da1dff82ee",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
