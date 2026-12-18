@@ -4,6 +4,7 @@
  * reading, and the result of a command that settled in its tool call.
  */
 
+import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
 import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
 import { formatDuration } from "../../../../../protocol/client/format.js";
 import type { BackgroundOutputRequest } from "../../../../session/control/background-work/background-work-processes.js";
@@ -23,6 +24,8 @@ const LINE_TRUNCATION_MARKER = "...[line truncated]";
 const FOREGROUND_HEAD_CHARS = 128 * 1024;
 const FOREGROUND_TAIL_CHARS = 128 * 1024;
 const DURATION_SUFFIX_THRESHOLD_MS = 2_000;
+/** How many stopped processes a report names before it counts the rest. */
+const STOPPED_PROCESSES_NAMED = 10;
 
 interface SpoolSlice {
   arrayBuffer(): Promise<ArrayBuffer>;
@@ -414,17 +417,48 @@ export function shellObservation(command: string, foreground: ForegroundView, ra
   return rendered.compressed ? { text: rendered.output, fullContent: foreground.text } : { text: rendered.output };
 }
 
+/** How the agent that ran a command can keep a server running, which the
+ *  report of the processes the command's exit stopped names (PI-AGENT-170):
+ *  a background command that may outlive the runtime, a background command,
+ *  or a foreground command that moves to managed work at the runtime cap and,
+ *  outside an unattended chat, on Detach. */
+export type ServerLaunch = "persistent" | "background" | "foreground" | "unattended-foreground";
+
+function serverLaunchAdvice(launch: ServerLaunch): string {
+  const background = launch === "persistent" || launch === "background";
+  if (background) return `Start a server as its own command with background: true${launch === "persistent" ? ", and add persist_after_exit: true if it must keep running after the runtime exits" : ""}.`;
+  return `Run a server as its own command in the foreground; it moves to managed work at the runtime cap${launch === "foreground" ? " or on Detach" : ""}, and the process tool then manages it.`;
+}
+
+/** The line that names the processes a command left running, which the
+ *  runtime stopped when the command exited, and how the agent keeps a server
+ *  running instead (PI-AGENT-170). Without `launch`, it names them only. */
+export function stoppedAtExitNote(stopped: readonly TerminatedProcess[], launch: ServerLaunch | undefined): string {
+  const named = stopped.slice(0, STOPPED_PROCESSES_NAMED).map(({ pid, name }) => name === undefined ? `PID ${pid}` : `${name} (PID ${pid})`);
+  const unnamed = stopped.length - named.length;
+  const listed = new Intl.ListFormat("en", { type: "conjunction" }).format(unnamed > 0 ? [...named, `${unnamed} more`] : named);
+  const one = stopped.length === 1;
+  const advice = launch === undefined ? "" : ` ${serverLaunchAdvice(launch)}`;
+  return `[The command left ${stopped.length} ${one ? "process" : "processes"} running: ${listed}. ${one ? "It was" : "They were"} stopped when the command exited.${advice}]`;
+}
+
 /** The tool result of a command that settled in its tool call, whichever
  *  path ran it: its output, a note when its deadline ended it, a stderr note
- *  when it failed with no output, and its exit code with the duration of a
- *  slow run. A deadline reports exit code 124, as `timeout` does. */
+ *  when it failed with no output, a note naming the processes its exit
+ *  stopped, and its exit code with the duration of a slow run. A deadline
+ *  reports exit code 124, as `timeout` does. */
 export function settledForegroundResult(input: {
   readonly command: string;
   readonly rawOutput: boolean;
-  readonly settled: { readonly exit: { readonly code: number | null }; readonly output: SettledShellOutput; readonly durationMs: number };
+  readonly settled: {
+    readonly exit: { readonly code: number | null; readonly stoppedAtExit?: readonly TerminatedProcess[] };
+    readonly output: SettledShellOutput;
+    readonly durationMs: number;
+  };
   readonly stderrTail: string;
   /** The deadline in seconds, when it ended the command. */
   readonly expiredDeadlineSec: number | undefined;
+  readonly serverLaunch: ServerLaunch | undefined;
 }): ToolResult {
   const { command, rawOutput, settled: { exit, output, durationMs }, expiredDeadlineSec } = input;
   const timedOut = expiredDeadlineSec !== undefined;
@@ -436,6 +470,7 @@ export function settledForegroundResult(input: {
   else if (!timedOut) parts.push("(no output)");
   const stderrNote = silentFailureStderr(exitCode, text, input.stderrTail);
   if (stderrNote) parts.push(stderrNote);
+  if (exit.stoppedAtExit !== undefined) parts.push(stoppedAtExitNote(exit.stoppedAtExit, input.serverLaunch));
   const commandOutput = parts.join("\n");
   const exitLine = durationMs >= DURATION_SUFFIX_THRESHOLD_MS ? `[exit code: ${exitCode} in ${formatDuration(durationMs)}]` : `[exit code: ${exitCode}]`;
   return {

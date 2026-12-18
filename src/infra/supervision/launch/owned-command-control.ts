@@ -3,7 +3,7 @@ import type { FileSink } from "bun"
 import { decodeSupervisorAnswer, encodeSupervisorWord, readOutcomeRecord, type CommandAdoption, type CommandHandover } from "./command-handover.js"
 import { connectLines } from "../../process/channels/line-channel.js"
 import { Log } from "../../diagnostics/log.js"
-import { emptyContainers, type ManagedContainer, type ProcessIdentity, type TerminationCause } from "../../process/container/process-container.js"
+import { emptyContainers, type ManagedContainer, type ProcessIdentity, type TerminatedProcess, type TerminationCause } from "../../process/container/process-container.js"
 import { unsettledEmptyingStreak } from "../../process/process-probe-streak.js"
 import { withDeadline } from "../../timing/with-deadline.js"
 
@@ -34,6 +34,10 @@ export interface OwnedExitStatus {
    *  own death. A signal that ends the whole container at once empties it
    *  before the supervisor's exit is seen, so it reads as `payload`. */
   readonly statusOf: "payload" | "supervisor"
+  /** The processes the supervisor stopped because the payload exited by
+   *  itself while they still ran in its container, by pid and executable
+   *  name (ARCH-TOOLS-070). Present only when it stopped any. */
+  readonly stoppedAtExit?: readonly TerminatedProcess[]
 }
 
 /** The container's streams and exit as this side holds them. */

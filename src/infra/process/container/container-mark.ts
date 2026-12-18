@@ -1,4 +1,4 @@
-import { bunContainerProbe, parseProcStat, procExited, processStart, unixProcessFacts, type ContainerProbe, type ManagedContainer } from "./process-container.js"
+import { bunContainerProbe, namedProcesses, parseProcStat, procExited, processStart, unixProcessFacts, type ContainerProbe, type ManagedContainer } from "./process-container.js"
 
 /** The mark that every process an owned command starts carries, so that
  *  ending the command reaches the processes that left its process group.
@@ -333,7 +333,7 @@ function reachingOutside(group: ManagedContainer | undefined, pgid: number, mark
     signal: (signal, cause) => {
       observe()
       group?.signal(signal, cause)
-      for (const pid of running().proven) probe.signal(pid, signal, pgid, cause)
+      for (const pid of running().proven) probe.signal(pid, signal, pgid, cause, signal === "SIGTERM" ? namedProcesses([pid], probe) : undefined)
     },
     populated: () => {
       if (!observed) observe()

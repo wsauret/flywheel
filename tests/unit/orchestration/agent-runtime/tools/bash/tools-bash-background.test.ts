@@ -148,6 +148,24 @@ describe("bash tool: background process lifecycle", () => {
     }
   });
 
+  it("names the processes a background command's exit stopped in its completion, after its exit line", async () => {
+    const notifications: string[] = [];
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => notifications.push(text) });
+    const localTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-tools-bg-stopped-"));
+    try {
+      const exited = Promise.resolve<OwnedExit>({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered", stoppedAtExit: [{ pid: 5946, name: "python3" }] });
+      await createBashDefinition({ ...bashExecution(registry), tmpDir: localTmpDir, operations: makeMockOps(), persistentProcesses: true }).execute(
+        { command: "./serve.sh", background: true },
+        backgroundContext({ executionCwd: "/mock", toolUseId: "toolu_stopped", spawnOwned: ownedSpawnProbe(() => makeMockOwnedProcess({ exited })).spawnOwned }),
+      );
+      await waitUntil(() => notifications.length === 1);
+
+      expect(notifications[0]).toMatch(/Background command exited with code 0 after \d+ms: \.\/serve\.sh\n\[The command left 1 process running: python3 \(PID 5946\)\. It was stopped when the command exited\. Start a server as its own command with background: true, and add persist_after_exit: true if it must keep running after the runtime exits\.\]\n/);
+    } finally {
+      fs.rmSync(localTmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("terminates a registered background command through its container owner and, after it settled, tells the model that a person stopped it", async () => {
     const exit = deferred<OwnedExit>();
     const notifications: string[] = [];

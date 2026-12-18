@@ -8,7 +8,8 @@ import { formatDuration } from "../../../../../protocol/client/format.js";
 import { formatNotAppliedFiles } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
 import type { BackgroundWorkRegistry, SettledProjectMutation } from "../../../../session/control/background-work/background-work.js";
 import type { BackgroundKillSource, BackgroundWorkResult, CommandExit, ToolCallIdentity } from "../../../../session/control/background-work/background-work-types.js";
-import { boundedExecutionOutputTail, createShellOutputAccumulator, createTailEmitter, readBackgroundProcessOutput, readSpoolGrowth, type SettledShellOutput, shellObservation } from "./bash-output-tail.js";
+import { boundedExecutionOutputTail, createShellOutputAccumulator, createTailEmitter, readBackgroundProcessOutput, readSpoolGrowth, type ServerLaunch, type SettledShellOutput, shellObservation, stoppedAtExitNote } from "./bash-output-tail.js";
+import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
 import type { PrivateCopy, ProjectMutationLanding } from "./shell-runtime-types.js";
 import { createStderrTail, drainStderr, silentFailureStderr } from "./shell-stderr.js";
 import { armUnheldDeadline, NEVER_HELD, type HeldTime } from "./processor-claims.js";
@@ -61,7 +62,14 @@ const WATCH_BACKLOG_READ_BYTES = 256 * 1024;
  *  `previous_runtime`: the command was never handed over, so it ended with
  *  the runtime that launched it. */
 export type ManagedCommandEnd =
-  | { readonly kind: "exited"; readonly code: number | null; readonly signal: NodeJS.Signals | null; readonly recorded?: { readonly deadlineExpired: boolean; readonly endedAtMs: number } }
+  | {
+      readonly kind: "exited";
+      readonly code: number | null;
+      readonly signal: NodeJS.Signals | null;
+      readonly recorded?: { readonly deadlineExpired: boolean; readonly endedAtMs: number };
+      /** The processes the command left running, which its exit stopped. */
+      readonly stoppedAtExit?: readonly TerminatedProcess[];
+    }
   | { readonly kind: "unrecorded" | "previous_runtime" };
 
 /** What this owner reaches of the command: its owned container, which it can
@@ -103,6 +111,9 @@ interface ManagedCommandInput {
   /** Present for a watch: each complete line of the log reaches the agent as
    *  an event while the command runs (PI-AGENT-136). */
   readonly watch?: WatchPlace;
+  /** How the agent can keep a server running, which the completion of a
+   *  command whose exit stopped processes names (PI-AGENT-170). */
+  readonly serverLaunch?: ServerLaunch | undefined;
 }
 
 interface ManagedSettlement {
@@ -406,7 +417,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     return finishTailerPromise;
   };
   const ended: Promise<ManagedCommandEnd> = "owned" in source
-    ? source.owned.exited.then((exit) => ({ kind: "exited", code: exit.code, signal: exit.signal }))
+    ? source.owned.exited.then((exit) => ({ kind: "exited", code: exit.code, signal: exit.signal, ...(exit.stoppedAtExit === undefined ? {} : { stoppedAtExit: exit.stoppedAtExit }) }))
     : source.observed;
   const settlement = (async (): Promise<ManagedSettlement> => {
     const end = await ended;
@@ -441,6 +452,8 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     while (watchTurnHeld()) await holdWatchTurn();
     wakeHoldWait = undefined;
   };
+  /** The line naming what the command's exit stopped, when it stopped anything. */
+  const stoppedNote = (end: ManagedCommandEnd): string | undefined => end.kind === "exited" && end.stoppedAtExit !== undefined ? stoppedAtExitNote(end.stoppedAtExit, input.serverLaunch) : undefined;
   /** The last notice of a watch. The lines no event carried yet are sent as
    *  events first, once the owner's agent can take a turn, in batches of at
    *  most `eventChars` through the rate limit, so the end notice carries only
@@ -473,12 +486,13 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       events,
     });
     const undelivered = caughtUp || watchOverLimit !== undefined ? "" : ` The output after byte ${watch.settledPosition()} of the log reached no event; read it at log_path.`;
+    const stopped = stoppedNote(end);
     log.info("watch ended", { processId, cause: summary.cause, events, dropped: watch.pendingDropped(), position: watch.settledPosition(), undeliveredBytes: caughtUp ? 0 : logBytes - watch.settledPosition(), ms: durationMs, ...(stoppedBy === undefined ? {} : { stoppedBy }) });
     return formatWatchEnded({
       processId,
       description,
       ...(input.summary === undefined ? {} : { commandSummary: input.summary }),
-      summary: `${summary.text}${undelivered}`,
+      summary: `${summary.text}${undelivered}${stopped === undefined ? "" : ` ${stopped}`}`,
       logPath,
       dropped: watch.pendingDropped(),
       unfinished: caughtUp ? watch.unfinished() : "",
@@ -512,6 +526,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       const content = [
         expired && deadlineAtMs !== undefined ? `Background command reached its ${(deadlineAtMs - startedAtMs) / 1000}s hard deadline and was terminated.` : undefined,
         endLine(end, durationMs, description),
+        stoppedNote(end),
         notificationTail ? `Log tail (full log: ${logPath}):\n${notificationTail}` : `(log is empty; full log: ${logPath})`,
         // A launch that failed before the script ran exits with a code. A
         // signal comes from outside the command, so its stderr explains nothing.

@@ -1,4 +1,5 @@
 import * as fs from "node:fs"
+import { posix, win32 } from "node:path"
 
 import { darwinProcess, type DarwinProcessApi } from "../kernel/darwin-process-api.js"
 import type { ProcessDiagnosticPayload } from "../kernel/process-diagnostic-reader.js"
@@ -18,6 +19,18 @@ export interface TerminationCause {
   readonly evidence?: { readonly [field: string]: string | number }
 }
 
+/** The cause of the emptying a command supervisor starts when its payload
+ *  exits by itself while its container still holds processes. */
+export const PAYLOAD_EXIT_CAUSE: TerminationCause = { reason: "payload exited" }
+
+/** One process a termination decision reached: its pid and the file name of
+ *  its executable, never its arguments or its path. `name` is absent when the
+ *  kernel did not answer for it. */
+export interface TerminatedProcess {
+  readonly pid: number
+  readonly name?: string
+}
+
 /** One decision by Flywheel to signal a container: which process decided,
  *  which container it addressed, what the signal reached, and its cause.
  *  `container` names the container the same way on every platform: the pid
@@ -25,13 +38,16 @@ export interface TerminationCause {
  *  launch, the leader of a POSIX process group, or the root of a Windows
  *  tree, and a lone process is its own container. `target` is what the
  *  signal reached: a pid, a negative pid for a whole POSIX group, or a
- *  description of Windows job members. `caller` is a bounded stack of the
- *  call site, which names the decision's code path. */
+ *  description of Windows job members. `members` names each process the
+ *  signal reached, where the sender listed them before it signalled.
+ *  `caller` is a bounded stack of the call site, which names the decision's
+ *  code path. */
 export interface TerminationDecision extends TerminationCause {
   readonly senderPid: number
   readonly container: number
   readonly target: number | string
   readonly signal: string
+  readonly members?: readonly TerminatedProcess[]
   readonly caller?: string
 }
 
@@ -84,13 +100,32 @@ export function onTermination(listener: (decision: TerminationDecision) => void)
  *  another process, or undefined for any other record. That output is an
  *  external boundary, so a malformed record is not a decision, and evidence
  *  keeps only its string and number fields. */
-function readTerminationDecision(payload: ProcessDiagnosticPayload): TerminationDecision | undefined {
+export function readTerminationDecision(payload: ProcessDiagnosticPayload): TerminationDecision | undefined {
   if (payload.service !== "process-termination") return undefined
   const { senderPid, container, target, signal, reason, caller } = payload
   if (typeof senderPid !== "number" || typeof container !== "number" || (typeof target !== "number" && typeof target !== "string")) return undefined
   if (typeof signal !== "string" || typeof reason !== "string") return undefined
   const evidence = readEvidence(payload.evidence)
-  return { senderPid, container, target, signal, reason, ...(evidence === undefined ? {} : { evidence }), ...(typeof caller === "string" ? { caller } : {}) }
+  const members = readMembers(payload.members)
+  return {
+    senderPid, container, target, signal, reason,
+    ...(evidence === undefined ? {} : { evidence }),
+    ...(members === undefined ? {} : { members }),
+    ...(typeof caller === "string" ? { caller } : {}),
+  }
+}
+
+/** The members a record names, keeping each entry with a numeric pid and
+ *  dropping a name that is not a string. */
+function readMembers(value: unknown): readonly TerminatedProcess[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const entries: readonly unknown[] = value
+  const members: TerminatedProcess[] = []
+  for (const entry of entries) {
+    if (typeof entry !== "object" || entry === null || !("pid" in entry) || typeof entry.pid !== "number") continue
+    members.push({ pid: entry.pid, ...("name" in entry && typeof entry.name === "string" ? { name: entry.name } : {}) })
+  }
+  return members.length === 0 ? undefined : members
 }
 
 function readEvidence(value: unknown): TerminationCause["evidence"] {
@@ -217,8 +252,8 @@ export interface ContainerProbe {
   /** Signals a pid exactly as given; a negative pid addresses a group.
    *  `container` is the pid that leads the container the signal is part of
    *  ending, and `cause` is why it is being ended; the signal's termination
-   *  decision names both. */
-  signal(pid: number, signal: ContainerSignal, container: number, cause: TerminationCause): void
+   *  decision names both, and `members` when the caller listed them. */
+  signal(pid: number, signal: ContainerSignal, container: number, cause: TerminationCause, members?: readonly TerminatedProcess[]): void
   /** Whether the kernel still holds process group `pgid`, an unreaped member
    *  included. Only a proven absence is false: a refusal is a group that
    *  exists and belongs to another user. */
@@ -364,8 +399,8 @@ async function killOverrun(task: Bun.Subprocess, reason: string): Promise<void> 
 }
 
 export const bunContainerProbe: ContainerProbe = {
-  signal(pid, signal, container, cause) {
-    recordTermination({ container, target: pid, signal, ...cause })
+  signal(pid, signal, container, cause, members) {
+    recordTermination({ container, target: pid, signal, ...cause, ...(members === undefined ? {} : { members }) })
     signalProcess(pid, signal)
   },
   groupExists(pgid) {
@@ -686,9 +721,11 @@ function procProcessFacts(pid: number, procfs: Procfs): ProcessFacts {
 /** The container this process leads, addressed from inside it.
  *
  *  TERM goes to the whole group with one signal, so it reaches every member
- *  whether or not a listing answered, and it never waits on one. It reaches
- *  this process too, which reads its own TERM as part of the escalation it is
- *  already running rather than as a request to stop.
+ *  whether or not a listing answered. Its termination decision names the
+ *  members a listing found just before it, which is how a command's result
+ *  can name what its exit stopped (ARCH-TOOLS-070). It reaches this process
+ *  too, which reads its own TERM as part of the escalation it is already
+ *  running rather than as a request to stop.
  *
  *  KILL goes to each proven member one at a time, never to the group: a group
  *  KILL would also end the supervisor running the escalation, and a supervisor
@@ -701,7 +738,8 @@ export function ownUnixContainer(probe: ContainerProbe = bunContainerProbe): Man
   return {
     signal: (signal, cause) => {
       if (signal === "SIGTERM") {
-        probe.signal(-process.pid, signal, process.pid, cause)
+        const membership = members()
+        probe.signal(-process.pid, signal, process.pid, cause, membership.kind === "members" ? namedProcesses(membership.pids, probe) : undefined)
         return
       }
       const membership = members()
@@ -746,13 +784,17 @@ export function windowsJobContainer(job: WindowsJob, supervisorPid: number): Man
  *  supervisor. That is also what keeps the container alive while it is being
  *  emptied: a container dies with its last handle, and the launcher may
  *  release its own at any moment. */
-export function ownWindowsJobContainer(job: WindowsJob | undefined, signalMember: (pid: number, signal: ContainerSignal) => void = signalProcess): ManagedContainer {
+export function ownWindowsJobContainer(
+  job: WindowsJob | undefined,
+  signalMember: (pid: number, signal: ContainerSignal) => void = signalProcess,
+  probe: ContainerProbe = bunContainerProbe,
+): ManagedContainer {
   const others = (): readonly number[] | undefined => job?.pids()?.filter((pid) => pid !== process.pid)
   return {
     signal: (signal, cause) => {
       const members = others()
       if (members === undefined || members.length === 0) return
-      recordTermination({ container: process.pid, target: "windows job members", signal, ...cause, evidence: { ...cause.evidence, members: members.length } })
+      recordTermination({ container: process.pid, target: "windows job members", signal, ...cause, members: namedProcesses(members, probe) })
       for (const pid of members) signalMember(pid, signal)
     },
     // A membership this side could not read leaves the container populated: an
@@ -812,6 +854,33 @@ export function windowsContainer(pid: number, probe: ContainerProbe = bunContain
       return [...admitted].some(([member, entry]) => readWindowsEntry(api.query(member), entry) !== "gone")
     },
   }
+}
+
+/** The file name of the executable `pid` runs, as the kernel names it, or
+ *  nothing when the kernel did not answer. Linux answers with the name the
+ *  kernel keeps for the process, which it cuts to 15 bytes. */
+function processName(pid: number, probe: ContainerProbe): string | undefined {
+  if (probe.procfs !== undefined) {
+    const read = probe.procfs.readStat(pid)
+    if (read.kind !== "content") return undefined
+    const open = read.text.indexOf("(")
+    const close = read.text.lastIndexOf(")")
+    return open < 0 || close <= open + 1 ? undefined : read.text.slice(open + 1, close)
+  }
+  if (probe.libproc !== undefined) {
+    const executable = probe.libproc.executable(pid)
+    return executable.kind === "path" ? posix.basename(executable.path) : undefined
+  }
+  const path = probe.windows?.executable(pid)
+  return path === undefined ? undefined : win32.basename(path).replace(/\.exe$/i, "")
+}
+
+/** `pids`, each with the name of its executable where the kernel answers. */
+export function namedProcesses(pids: readonly number[], probe: ContainerProbe = bunContainerProbe): readonly TerminatedProcess[] {
+  return pids.map((pid) => {
+    const name = processName(pid, probe)
+    return name === undefined ? { pid } : { pid, name }
+  })
 }
 
 /** The result of one escalation. `unsettled` is what a bound that expired

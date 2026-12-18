@@ -142,6 +142,29 @@ describe("supervisor diagnostics", () => {
       await Log.closeGlobal()
     }
   })
+
+  test.each(["posix", "windows"] as const)("returns the processes a natural exit stopped, from the %s supervisor's drained decisions, with the exit status", async (platform) => {
+    const decision = (signal: string, reason: string, members: readonly unknown[]) =>
+      JSON.stringify({ type: "log.info", ts: 1, payload: { service: "process-termination", message: "termination requested", senderPid: 700, container: 4242, target: -4242, signal, reason, members } }) + "\n"
+    const diagnostics = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode([
+          decision("SIGTERM", "payload exited", [{ pid: 11, name: "python3" }, { pid: 12 }]),
+          // The KILL of the same emptying names a member again; a stop names
+          // what it ends for another cause, and neither adds a process.
+          decision("SIGKILL", "payload exited", [{ pid: 12 }]),
+          decision("SIGTERM", "stop requested", [{ pid: 13, name: "node" }]),
+        ].join("")))
+        controller.close()
+      },
+    })
+    const fake = recordingHost(GUARDIAN_KERNEL, { exitCode: 0, diagnostics })
+
+    const launch = createOwnedProcessBackend(fake[platform]).launch(["payload"], POLICY)
+    launch.admit()
+
+    expect(await launch.child.exited).toMatchObject({ code: 0, stoppedAtExit: [{ pid: 11, name: "python3" }, { pid: 12 }] })
+  })
 })
 
 describe("unix process-group container", () => {

@@ -19,7 +19,7 @@ import { agentBrowserBinDir } from "../../../../../../src/infra/platform/native-
 import * as treeSitter from "../../../../../../src/infra/parsing/tree-sitter-parser.js";
 import { fileTemporaryDirectory, temporaryDirectories } from "../../../../../helpers/directories.js";
 import type { RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
-import { bashExecution, commandOutputOps, dispatchTool as dispatch, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe } from "./_bash-fixtures.js";
+import { bashExecution, commandOutputOps, dispatchTool as dispatch, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe, type OwnedExit } from "./_bash-fixtures.js";
 import { makeContext } from "../_fixtures.js";
 import { createPrivateCopyPool } from "../../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-pool.js";
 import { createCreatedWorktrees } from "../../../../../../src/orchestration/agent-runtime/tools/bash/git/created-worktrees.js";
@@ -179,6 +179,26 @@ describe("bash tool: mock operations (DI surface)", () => {
     expect(result.details).toMatchObject({ exitCode: 1 });
     expect(result.content).toContain("error: something failed");
     expect(result.content).toContain("[exit code: 1]");
+  });
+
+  it("names the processes a command's exit stopped before its exit line, with the way to keep a server running that this agent has", async () => {
+    const result = async (stoppedAtExit: OwnedExit["stoppedAtExit"], options: { readonly persistentProcesses?: boolean; readonly backgroundRefusal?: string; readonly unattended?: boolean } = {}): Promise<string> => {
+      const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({
+        exited: Promise.resolve({ code: 0, signal: null, statusOf: "payload" as const, ownership: "surrendered" as const, ...(stoppedAtExit === undefined ? {} : { stoppedAtExit }) }),
+      }));
+      const def = createBashDefinition({ ...bashExecution(), operations: makeMockOps(), ...options });
+      const ctx = makeContext({ executionCwd: "/mock", spawnOwned: spawn.spawnOwned, ...(options.unattended ? { capabilityAccess: { ...makeContext().capabilityAccess!, unattended: true } } : {}) });
+      const settled = await def.execute({ command: "./serve.sh" }, ctx);
+      expect(settled.outcome).toBe("ok");
+      return String(settled.content);
+    };
+    const python = [{ pid: 5946, name: "python3" }];
+
+    expect(await result(python, { persistentProcesses: true })).toBe("(no output)\n[The command left 1 process running: python3 (PID 5946). It was stopped when the command exited. Start a server as its own command with background: true, and add persist_after_exit: true if it must keep running after the runtime exits.]\n[exit code: 0]");
+    expect(await result(python)).toBe("(no output)\n[The command left 1 process running: python3 (PID 5946). It was stopped when the command exited. Start a server as its own command with background: true.]\n[exit code: 0]");
+    expect(await result([{ pid: 7, name: "node" }, { pid: 8 }], { backgroundRefusal: "Background Commands is turned off." })).toContain("[The command left 2 processes running: node (PID 7) and PID 8. They were stopped when the command exited. Run a server as its own command in the foreground; it moves to managed work at the runtime cap or on Detach, and the process tool then manages it.]");
+    expect(await result(python, { backgroundRefusal: "Background Commands is turned off.", unattended: true })).toContain("Run a server as its own command in the foreground; it moves to managed work at the runtime cap, and the process tool then manages it.]");
+    expect(await result(undefined)).toBe("(no output)\n[exit code: 0]");
   });
 
   it("validates command parameter type", async () => {

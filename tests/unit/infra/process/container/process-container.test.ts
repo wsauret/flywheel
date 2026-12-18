@@ -19,10 +19,11 @@ import {
   type ManagedContainer,
   type ProcRead,
   type Procfs,
+  type TerminatedProcess,
   type TerminationDecision,
 } from "../../../../../src/infra/process/container/process-container.js"
 import { trustedProbeLaunch } from "../../../../../src/infra/platform/trusted-probe-launch.js"
-import type { DarwinBootSession, DarwinProcessApi, DarwinProcessQuery } from "../../../../../src/infra/process/kernel/darwin-process-api.js"
+import type { DarwinBootSession, DarwinExecutable, DarwinProcessApi, DarwinProcessQuery } from "../../../../../src/infra/process/kernel/darwin-process-api.js"
 import type { WindowsProcessApi, WindowsProcessQuery } from "../../../../../src/infra/process/kernel/windows-process-api.js"
 import { fakePid } from "../../../../helpers/fake-pid.js"
 
@@ -133,13 +134,16 @@ function libprocProbe(options: {
   readonly groupExists?: boolean
   readonly signals?: string[]
   readonly boot?: DarwinBootSession
+  readonly executables?: { readonly [pid: number]: DarwinExecutable }
+  /** The members each signal names, in order. */
+  readonly named?: Array<readonly TerminatedProcess[] | undefined>
 }): ContainerProbe {
   const libproc: DarwinProcessApi = {
     query: (pid) => options.processes?.[pid] ?? { kind: "absent" },
     group: (pgid) => (options.groups !== undefined && pgid in options.groups ? options.groups[pgid] : []),
     pids: () => undefined,
     children: () => undefined,
-    executable: () => ({ kind: "unavailable" }),
+    executable: (pid) => options.executables?.[pid] ?? { kind: "unavailable" },
     processArguments: () => undefined,
     environment: () => undefined,
     bootSession: () => options.boot,
@@ -147,7 +151,10 @@ function libprocProbe(options: {
     runnableThreads: () => undefined,
   }
   return {
-    signal: (pid, signal) => { options.signals?.push(`${signal} ${pid}`) },
+    signal: (pid, signal, _container, _cause, members) => {
+      options.signals?.push(`${signal} ${pid}`)
+      options.named?.push(members)
+    },
     groupExists: () => options.groupExists ?? true,
     libproc,
   }
@@ -256,23 +263,45 @@ describe("container identity", () => {
 })
 
 describe("own container escalation", () => {
-  test("records each Windows container request once while signaling every other job member", () => {
-    const members = [process.pid, MEMBER, OTHER_MEMBER]
+  test("records each Windows container request once, naming every other job member, while signaling each", () => {
+    const jobMembers = [process.pid, MEMBER, OTHER_MEMBER]
     const signaled: string[] = []
+    // The kernel names one member's executable and refuses the other's.
+    const probe = windowsProbe(() => [], { executables: { [MEMBER]: "C:\\Python\\python.EXE" } })
     const container = ownWindowsJobContainer({
-      pids: () => members, admit: () => true, letChildrenLeave: () => true, terminate: () => {}, close: () => {},
+      pids: () => jobMembers, admit: () => true, letChildrenLeave: () => true, terminate: () => {}, close: () => {},
       suspend: () => false, resume: () => false,
-    }, (pid, signal) => { signaled.push(`${signal} ${pid}`) })
+    }, (pid, signal) => { signaled.push(`${signal} ${pid}`) }, probe)
     const cause = { reason: "stop requested", evidence: { guardianPid: 7 } }
     const decisions = terminationsOf(() => {
       container.signal("SIGTERM", cause)
       container.signal("SIGKILL", cause)
     })
     expect(signaled).toEqual([`SIGTERM ${MEMBER}`, `SIGTERM ${OTHER_MEMBER}`, `SIGKILL ${MEMBER}`, `SIGKILL ${OTHER_MEMBER}`])
-    expect(decisions.map(({ signal, reason, evidence }) => ({ signal, reason, evidence }))).toEqual([
-      { signal: "SIGTERM", reason: "stop requested", evidence: { guardianPid: 7, members: 2 } },
-      { signal: "SIGKILL", reason: "stop requested", evidence: { guardianPid: 7, members: 2 } },
+    const named = [{ pid: MEMBER, name: "python" }, { pid: OTHER_MEMBER }]
+    expect(decisions.map(({ signal, reason, evidence, members }) => ({ signal, reason, evidence, members }))).toEqual([
+      { signal: "SIGTERM", reason: "stop requested", evidence: { guardianPid: 7 }, members: named },
+      { signal: "SIGKILL", reason: "stop requested", evidence: { guardianPid: 7 }, members: named },
     ])
+  })
+
+  test("names the members its group TERM reaches by executable file name, never by path or arguments", () => {
+    const signals: string[] = []
+    const named: Array<readonly TerminatedProcess[] | undefined> = []
+    const probe = libprocProbe({
+      groups: { [process.pid]: [process.pid, MEMBER, OTHER_MEMBER] },
+      processes: { [process.pid]: RUNNING(process.pid, process.pid), [MEMBER]: RUNNING(MEMBER, process.pid), [OTHER_MEMBER]: RUNNING(OTHER_MEMBER, process.pid) },
+      executables: { [MEMBER]: { kind: "path", path: "/opt/homebrew/bin/python3" } },
+      signals,
+      named,
+    })
+    const linux: ContainerProbe = { ...procProbe(fakeProcfs({ [MEMBER]: STAT(MEMBER, "node server (x)", "S", process.pid) })), signal: (_pid, _signal, _container, _cause, members) => { named.push(members) } }
+
+    ownUnixContainer(probe).signal("SIGTERM", { reason: "payload exited" })
+    ownUnixContainer(linux).signal("SIGTERM", { reason: "payload exited" })
+
+    expect(signals).toEqual([`SIGTERM -${process.pid}`])
+    expect(named).toEqual([[{ pid: MEMBER, name: "python3" }, { pid: OTHER_MEMBER }], [{ pid: MEMBER, name: "node server (x)" }]])
   })
 
   test("sends only group TERM and keeps ownership when the membership listing fails", () => {
@@ -320,7 +349,7 @@ interface WindowsRow {
  *  records each kill as the pid and the creation time it was asked for. */
 function windowsProbe(
   alive: () => readonly WindowsRow[] | undefined,
-  options: { readonly now?: bigint; readonly terminated?: string[] } = {},
+  options: { readonly now?: bigint; readonly terminated?: string[]; readonly executables?: { readonly [pid: number]: string } } = {},
 ): ContainerProbe {
   const query = (pid: number): WindowsProcessQuery => {
     const rows = alive()
@@ -343,6 +372,7 @@ function windowsProbe(
     environment: () => undefined,
     hold: () => undefined,
     systemDirectory: () => undefined,
+    executable: (pid) => options.executables?.[pid],
   }
   return { signal: () => {}, groupExists: () => true, windows }
 }

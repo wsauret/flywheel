@@ -59,8 +59,11 @@ const STOP_BY_ID = "Stop a process by its process-tool id or exact PID, never by
 export const foregroundCommandLifetime = (unattendedChat: boolean): string => unattendedChat
   ? "A foreground command moves to managed execution when it reaches the runtime cap; wait for it with the process tool."
   : "A foreground command moves to managed execution when you select Detach or it reaches the runtime cap; wait for it with the process tool.";
-const backgroundGuidance = (unattendedChat: boolean): string => `Set background: true for a long command when you can do other work while it runs, or for a server; never use shell-level &, nohup, or disown. A background command keeps the session working until it ends or is stopped, so stop a server that you no longer need. A managed background command ends when its runtime exits. ${foregroundCommandLifetime(unattendedChat)} Wait for a background command the same way. ${STOP_BY_ID}`;
-const foregroundOnly = (unattendedChat: boolean): string => `Never use shell-level &, nohup, or disown. ${foregroundCommandLifetime(unattendedChat)} ${STOP_BY_ID}`;
+/** What the runtime does with the processes a command leaves behind (PI-AGENT-170). It names no way to outlive the
+ *  runtime: only the persist_after_exit field does, where the policy allows it. */
+const leftoverProcesses = (platform: RuntimePlatform): string => `When a command exits, the runtime stops the processes it left running in its ${platform === "win32" ? "job" : "process group"}, and its result names them.`;
+const backgroundGuidance = (unattendedChat: boolean, platform: RuntimePlatform): string => `Set background: true for a long command when you can do other work while it runs, or for a server; never use shell-level &, nohup, or disown. ${leftoverProcesses(platform)} A background command keeps the session working until it ends or is stopped, so stop a server that you no longer need. A managed background command ends when its runtime exits. ${foregroundCommandLifetime(unattendedChat)} Wait for a background command the same way. ${STOP_BY_ID}`;
+const foregroundOnly = (unattendedChat: boolean, platform: RuntimePlatform): string => `Never use shell-level &, nohup, or disown. ${leftoverProcesses(platform)} ${foregroundCommandLifetime(unattendedChat)} ${STOP_BY_ID}`;
 const VENV = "A Python virtualenv activation does not persist: call venv/bin/python directly.";
 const SCRATCH = "Scratch scripts are a normal way to work: put them and their outputs in the scratchpad directory. `bun` is always on PATH.";
 const listed = (programs: readonly ShellSearchProgram[]): string => new Intl.ListFormat("en", { type: "conjunction" }).format(programs);
@@ -141,7 +144,7 @@ export function bashToolSurface({ fileEditTool = "edit", mutatingDeclaration = t
   const declared = mutatingDeclaration ? { mutates: { type: "boolean", description: mutatesDescription(fileEditTool, has) }, ...fields } : fields;
   const searchRules = platform !== "win32" ? [SEARCH] : has("search") ? [WINDOWS_SEARCH] : [];
   return {
-    description: [head(platform, background, unattendedChat), background ? backgroundGuidance(unattendedChat) : foregroundOnly(unattendedChat), VENV, SCRATCH, ...(writeGuard ? [WRITE_ROOTS] : []), ...searchRules].join(" "),
+    description: [head(platform, background, unattendedChat), background ? backgroundGuidance(unattendedChat, platform) : foregroundOnly(unattendedChat, platform), VENV, SCRATCH, ...(writeGuard ? [WRITE_ROOTS] : []), ...searchRules].join(" "),
     promptGuidelines: [background ? `${SHELL_OUTPUT_GUIDANCE} ${WATCH_OUTPUT_EXCEPTION}` : SHELL_OUTPUT_GUIDANCE, ...[fileWorkGuidance(fileEditTool, has)].filter((line) => line !== undefined)],
     inputSchema: {
       type: "object",

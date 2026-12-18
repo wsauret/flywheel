@@ -2,7 +2,7 @@ import type { MutationEvidence } from "../../../../../infra/substrate/file-mutat
 import type { NotAppliedFilesSummary } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
 import type { CommandHandoverHost } from "../../../background-execution/command-handover.js";
 import type { ForegroundBashHoldController } from "../../../../session/control/background-work/foreground-bash-hold.js";
-import type { ForegroundView } from "./bash-output-tail.js";
+import type { ForegroundView, ServerLaunch } from "./bash-output-tail.js";
 import type { PrivateCopyPool } from "../private-copy/bash-private-copy-pool.js";
 import type { CreatedWorktrees } from "../git/created-worktrees.js";
 import type { RuntimePlatform } from "../bash-script.js";
@@ -53,9 +53,11 @@ export type ManagedShellExecutionOptions = ShellCommandHold & {
   /** The background command is a watch: each complete line of its log
    *  reaches the agent as an event while it runs (ARCH-TOOLS-059). */
   watch?: true;
-  /** The agent can launch a command with persist_after_exit, so the reply of
-   *  a background launch names that way to outlive the runtime. */
-  persistable?: boolean;
+  /** How the agent can keep a server running: the reply of a background
+   *  launch names persist_after_exit when it is `persistent`, and the result
+   *  of a command whose exit stopped processes names it (PI-AGENT-170).
+   *  Absent for a person's command, whose end no agent reads. */
+  serverLaunch?: ServerLaunch;
   /** How long settlement waits after the exit for the parent-side stderr to end. */
   postExitDrainGraceMs?: number;
   /** Called once when the launched process exits, in the foreground or in

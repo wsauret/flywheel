@@ -116,6 +116,30 @@ describe("bash process ownership", () => {
     }
   }, 60_000)
 
+  test("a command's exit stops what it left running in its group, and its result names each process; a command that leaves nothing gets no such line", async () => {
+    const scratch = fixture("bash-leftover")
+    const launcher = await createCliLauncher()
+    const generation = launcher.scope.open()
+
+    const pidFile = scratch.file("leftover.pid")
+
+    try {
+      // The payload exits 7 and leaves a child that ignores TERM in its container.
+      const left = await bashDefinition.execute({ command: `${targetCommand(pidFile)} --grandchild --exit` }, toolContext(scratch, generation))
+      const pid = scratch.guard(Number((await scratch.waitForFile(`${pidFile}.grandchild`)).trim()))
+
+      expect(left.outcome).toBe("ok")
+      const name = path.basename(process.execPath).replace(/\.exe$/i, "")
+      expect(left.content).toMatch(new RegExp(`^\\(no output\\)\\n\\[The command left 1 process running: ${name} \\(PID ${pid}\\)\\. It was stopped when the command exited\\. Start a server as its own command with background: true\\.\\]\\n\\[exit code: 7( in \\S+)?\\]$`))
+      expect(processAlive(pid)).toBe(false)
+
+      const plain = await bashDefinition.execute({ command: "echo done" }, toolContext(scratch, generation))
+      expect(plain.content).toBe("done\n[exit code: 0]")
+    } finally {
+      await launcher.dispose()
+    }
+  }, 60_000)
+
   test("a backgrounded command outlives its turn and ends with the generation that launched it", async () => {
     const scratch = fixture("bash-background")
     const launcher = await createCliLauncher()

@@ -75,6 +75,7 @@ function windowsSurface(fake: WindowsFake): WindowsProcessApi {
     environment: () => undefined,
     hold: () => undefined,
     systemDirectory: () => undefined,
+    executable: () => undefined,
   }
 }
 

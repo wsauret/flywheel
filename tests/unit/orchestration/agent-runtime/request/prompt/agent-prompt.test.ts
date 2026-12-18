@@ -156,6 +156,12 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
     // Every shell says how to stop a process; only the persist_after_exit field names the way past the runtime's exit.
     const stopById = "Stop a process by its process-tool id or exact PID, never by a name pattern.";
     for (const surface of [interactive, foreground]) expect(surface.description).toContain(stopById);
+    // Every shell says what its exit does to what a command left running, and none says that anything survives it.
+    for (const background of [true, false]) {
+      expect(bashToolSurface({ background, platform: "linux" }).description).toContain("When a command exits, the runtime stops the processes it left running in its process group, and its result names them.");
+      expect(bashToolSurface({ background, platform: "win32" }).description).toContain("When a command exits, the runtime stops the processes it left running in its job, and its result names them.");
+    }
+    for (const surface of [interactive, foreground]) expect(surface.description).not.toMatch(/surviv|detached/i);
     expect(interactive.description).toContain("A managed background command ends when its runtime exits.");
     expect(JSON.stringify(interactive.inputSchema)).toContain("Let this background command outlive the runtime");
     expect(JSON.stringify(interactive.inputSchema)).toContain("It also binds a background command");

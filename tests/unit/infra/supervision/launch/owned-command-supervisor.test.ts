@@ -6,7 +6,7 @@ import { describe, expect, spyOn, test } from "bun:test"
 
 import { lockCommandSupervisorEntry } from "../../../../../src/infra/supervision/launch/command-supervisor-entry.js"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
-import { ownUnixContainer, type ManagedContainer } from "../../../../../src/infra/process/container/process-container.js"
+import { ownUnixContainer, PAYLOAD_EXIT_CAUSE, type ManagedContainer, type TerminationCause } from "../../../../../src/infra/process/container/process-container.js"
 import { commandSupervisorArgv, parseCommandSupervisorArgv } from "../../../../../src/infra/supervision/launch/owned-command-policy.js"
 import {
   OWNERSHIP_REFUSED_EXIT_CODE,
@@ -31,6 +31,8 @@ interface SupervisorProbe {
   /** Which view each signal went to: the group alone, or everything the
    *  command started. */
   readonly reached: string[]
+  /** The cause each signal was sent for. */
+  readonly causes: TerminationCause[]
   readonly started: string[]
   /** Ends the payload, as its own exit or under a signal it took. */
   exitTarget(code: number | null, signal: NodeJS.Signals | null): void
@@ -78,9 +80,11 @@ function supervisorProbe(options: {
     usage: () => undefined,
   }
   const reached: string[] = []
+  const causes: TerminationCause[] = []
   const container = (view: "container" | "ending"): ManagedContainer => ({
-    signal(signal) {
+    signal(signal, cause) {
       reached.push(view)
+      causes.push(cause)
       signals.push(signal)
       for (let index = signalWaiters.length - 1; index >= 0; index -= 1) {
         const waiter = signalWaiters[index]
@@ -97,6 +101,7 @@ function supervisorProbe(options: {
   return {
     signals,
     reached,
+    causes,
     started,
     exitTarget(code, signal) {
       exitCode = code
@@ -386,6 +391,9 @@ describe("owned command supervisor", () => {
     // A payload that exits on its own takes along only its group: a process
     // it detached, such as a terminal multiplexer's server, keeps running.
     expect(probe.reached).toEqual(["container"])
+    // The launcher reads this cause to tell the command's result which
+    // processes the exit stopped (ARCH-TOOLS-070).
+    expect(probe.causes).toEqual([PAYLOAD_EXIT_CAUSE])
   })
 
   test("escalates to SIGKILL for a descendant that ignores the grace", async () => {

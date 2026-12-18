@@ -24,6 +24,8 @@ import {
 import { windowsContainerName, windowsControlChannelName } from "../../process/container/windows-launch-names.js"
 import {
   bunContainerProbe,
+  PAYLOAD_EXIT_CAUSE,
+  readTerminationDecision,
   unixContainer,
   unixContainerIdentity,
   unixProcessIdentity,
@@ -34,6 +36,7 @@ import {
   type ContainerRef,
   type ManagedContainer,
   type ProcessIdentity,
+  type TerminatedProcess,
   type TerminationCause,
 } from "../../process/container/process-container.js"
 import type { StopHold } from "../../process/container/stop-hold.js"
@@ -41,7 +44,7 @@ import { markedContainer, markedEnvironment, strictDescendantSettlementRequired 
 import { createDarwinProcessApi, openLibprocCalls, type DarwinProcessApi } from "../../process/kernel/darwin-process-api.js"
 import { windowsJobApi, type WindowsJob, type WindowsJobApi, type WindowsJobOpen } from "../../process/container/windows-job-object.js"
 import type { ProcessPriority } from "../../process/container/process-priority.js"
-import { drainSupervisorDiagnostics, type SupervisorDiagnostics } from "../../process/kernel/process-diagnostic-reader.js"
+import { drainSupervisorDiagnostics, type ProcessDiagnosticPayload, type SupervisorDiagnostics } from "../../process/kernel/process-diagnostic-reader.js"
 
 /** Platform launches for owned subprocesses.
  *
@@ -516,6 +519,27 @@ function releasablePipe(source: ReadableStream<Uint8Array> | undefined): Releasa
   }
 }
 
+/** The processes a command supervisor stopped because its payload exited by
+ *  itself while they still ran (ARCH-TOOLS-070), from the decisions on the
+ *  output this process drains. Each is named once, in the order a decision
+ *  first named it, because one emptying can take a TERM and a KILL. */
+interface PayloadExitStops {
+  read(payload: ProcessDiagnosticPayload): void
+  stopped(): readonly TerminatedProcess[]
+}
+
+function payloadExitStops(): PayloadExitStops {
+  const stopped = new Map<number, TerminatedProcess>()
+  return {
+    read(payload) {
+      const decision = readTerminationDecision(payload)
+      if (decision?.reason !== PAYLOAD_EXIT_CAUSE.reason) return
+      for (const member of decision.members ?? []) if (!stopped.has(member.pid)) stopped.set(member.pid, member)
+    },
+    stopped: () => [...stopped.values()],
+  }
+}
+
 /** A launch's supervisor, whose exit is the status the launcher reports. A
  *  launch that may be handed over reads its supervisor's output through pipes
  *  it can let go of. */
@@ -529,9 +553,17 @@ function launchedContainer(
   // A supervisor that died left its payload unattended, and this side's end
   // of it honors the launch's stop hold as the supervisor's own would.
   const container: ManagedContainer = options.stopHold === undefined ? supervised : { ...supervised, stopHold: options.stopHold }
-  const diagnostics = options.onPayloadExit === undefined ? options.diagnostics : {
+  // Read from the drained records, so the exit status names what the
+  // payload's own exit stopped (ARCH-TOOLS-070).
+  const stops = payloadExitStops()
+  const observe = options.diagnostics?.observe
+  const diagnostics: SupervisorDiagnostics = {
     ...options.diagnostics,
-    context: { ...options.diagnostics?.context, onPayloadExit: options.onPayloadExit },
+    ...(options.onPayloadExit === undefined ? {} : { context: { ...options.diagnostics?.context, onPayloadExit: options.onPayloadExit } }),
+    observe(record, supervisorPid) {
+      stops.read(record.payload)
+      observe?.(record, supervisorPid)
+    },
   }
   const diagnosticsDrained = drainSupervisorDiagnostics(channel.diagnostics, child.pid, diagnostics)
   const control = admission(channel, diagnosticsDrained.done)
@@ -548,7 +580,11 @@ function launchedContainer(
         channel.supervisorExited()
         await diagnosticsDrained.done
         channel.close()
-        const status: OwnedExitStatus = { code: child.exitCode, signal: child.signalCode, statusOf: container.populated() ? "supervisor" : "payload" }
+        const stoppedAtExit = stops.stopped()
+        const status: OwnedExitStatus = {
+          code: child.exitCode, signal: child.signalCode, statusOf: container.populated() ? "supervisor" : "payload",
+          ...(stoppedAtExit.length === 0 ? {} : { stoppedAtExit }),
+        }
         await emptied({ pid: child.pid, container }, killGraceMs, "command supervisor exited with work left", Bun.sleep)
         return status
       },

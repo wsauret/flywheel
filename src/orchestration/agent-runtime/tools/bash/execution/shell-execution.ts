@@ -135,6 +135,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     postExitDrainGraceMs: options.postExitDrainGraceMs ?? POST_EXIT_DRAIN_GRACE_MS,
     ...(privateCopy ? { privateCopy } : {}),
     ...(options.watch ? { watch: { position: 0, events: 0 } } : {}),
+    serverLaunch: options.serverLaunch,
     // The landing outlives the turn that launched the command, so only the
     // background-work lifetime cancels it.
     ...(context.backgroundSignal ?? context.disposalSignal ? { landingSignal: context.backgroundSignal ?? context.disposalSignal } : {}),
@@ -185,7 +186,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       const foregroundOutput = settled.output.foreground;
       onForegroundSettled?.({ foreground: foregroundOutput, executionOutputTail: settledLandingOutput(settled.output.executionOutputTail, settled.landing) });
       if (!managed.isTracked()) await releaseSpool(foregroundOutput.kind === "bounded");
-      return withLanding(settledForegroundResult({ command, rawOutput, settled: { ...settled, exit: await owned.exited }, stderrTail: managed.stderrTail(), expiredDeadlineSec: managed.deadlineExpired() ? timeoutSec : undefined }), settled.landing);
+      return withLanding(settledForegroundResult({ command, rawOutput, settled: { ...settled, exit: await owned.exited }, stderrTail: managed.stderrTail(), expiredDeadlineSec: managed.deadlineExpired() ? timeoutSec : undefined, serverLaunch: options.serverLaunch }), settled.landing);
     }
     releaseReason = first;
     await managed.track().finally(() => foregroundHold?.cleanup());
@@ -205,7 +206,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       // The session waits on every tracked command (ARCH-TOOLS-031). A server
       // that dies with the runtime, or a pattern kill that also matches the
       // runtime's own command line, ends work the agent needs.
-      `It keeps this session working until it ends or you stop it, and it ends when the runtime exits. Stop it with process action stop and process_id ${processId} (PID ${owned.pid}), not with a pattern kill.${options.persistable && !releaseReason ? " If it is a server that must keep running after you stop waiting, stop it and wait for its confirmed exit, then launch it again with persist_after_exit=true." : ""}`,
+      `It keeps this session working until it ends or you stop it, and it ends when the runtime exits. Stop it with process action stop and process_id ${processId} (PID ${owned.pid}), not with a pattern kill.${options.serverLaunch === "persistent" && !releaseReason ? " If it is a server that must keep running after you stop waiting, stop it and wait for its confirmed exit, then launch it again with persist_after_exit=true." : ""}`,
     ].join("\n"),
     outcome: "ok",
     details: releaseReason ? { background: true, durationMs: Date.now() - startedAtMs, releaseReason } : { background: true },

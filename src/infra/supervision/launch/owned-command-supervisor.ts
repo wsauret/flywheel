@@ -20,6 +20,7 @@ import {
   onTermination,
   ownUnixContainer,
   ownWindowsJobContainer,
+  PAYLOAD_EXIT_CAUSE,
   recordTermination,
   unixContainerIdentity,
   type ManagedContainer,
@@ -133,8 +134,10 @@ export async function runCommandSupervisor(
   let mode: "owned" | "ending" | "released" = "owned"
   let stopAttempted = false
   let settlementPending = false
-  // Why the container is being emptied, for its termination decisions.
-  let endingCause: TerminationCause = { reason: "payload exited" }
+  // Why the container is being emptied, for its termination decisions. A
+  // natural exit's decisions name the processes it stops, which the launcher
+  // returns with the exit status (ARCH-TOOLS-070).
+  let endingCause: TerminationCause = PAYLOAD_EXIT_CAUSE
   // Default natural exit settles the group alone. Strict natural exit and
   // an owner's stop or end also reach marked detached descendants.
   let ended = false

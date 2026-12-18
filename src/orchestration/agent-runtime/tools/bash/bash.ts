@@ -363,7 +363,9 @@ export function createBashDefinition(options: BashAdvertisement & {
       ...isolated,
       ...(recordWorktrees ? { onExited: recordWorktrees } : {}),
       ...(held ? { foreground: true as const, foregroundBashHold } : { foreground: false as const }),
-      persistable: persistentProcesses,
+      serverLaunch: backgroundCommands
+        ? persistentProcesses ? "persistent" : "background"
+        : context.capabilityAccess?.unattended ? "unattended-foreground" : "foreground",
       postExitDrainGraceMs,
       ...(held && deadlineAllowsYield ? { totalYieldMs } : {}),
       ...(timeoutSec !== undefined ? { timeoutSec } : {}),

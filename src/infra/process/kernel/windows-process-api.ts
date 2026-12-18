@@ -121,6 +121,9 @@ export interface WindowsProcessApi {
   /** The system directory, from the kernel and not from an environment
    *  variable that a caller can set. Nothing when the call failed. */
   systemDirectory(): string | undefined
+  /** The full path of the executable `pid` runs, or nothing when the process
+   *  cannot be opened or the kernel did not answer. */
+  executable(pid: number): string | undefined
 }
 
 /** `PROCESS_QUERY_LIMITED_INFORMATION`: enough to read a creation time, and
@@ -136,6 +139,9 @@ const PROCESS_VM_READ = 0x0010
 const PROCESS_SUSPEND_RESUME = 0x0800
 /** `MAX_PATH`, in UTF-16 units. A system directory is never longer. */
 const MAX_PATH = 260
+/** The longest path the kernel names, in UTF-16 units, for an executable
+ *  that can sit below a long path. */
+const LONG_PATH = 32_768
 const TH32CS_SNAPPROCESS = 0x2
 const ERROR_ACCESS_DENIED = 5
 const ERROR_INVALID_PARAMETER = 87
@@ -204,6 +210,7 @@ function openKernel32() {
     TerminateProcess: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
     GetExitCodeProcess: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     GetSystemDirectoryW: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
+    QueryFullProcessImageNameW: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     GetSystemTimeAsFileTime: { args: [FFIType.ptr], returns: FFIType.void },
     GetLastError: { args: [], returns: FFIType.u32 },
     CreateToolhelp32Snapshot: { args: [FFIType.u32, FFIType.u32], returns: FFIType.ptr },
@@ -419,6 +426,21 @@ export function createWindowsProcessApi(kernel32: Kernel32, ntdll: Ntdll): Windo
       // than the buffer when the buffer was too small.
       const length = symbols.GetSystemDirectoryW(ptr(buffer), MAX_PATH)
       return length === 0 || length >= MAX_PATH ? undefined : new TextDecoder("utf-16le").decode(buffer.subarray(0, length))
+    },
+    executable(pid) {
+      const handle = symbols.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+      if (!handle) return undefined
+      try {
+        const buffer = new Uint16Array(LONG_PATH)
+        // The buffer's size in UTF-16 units goes in, and the length of the
+        // path without its NUL comes out.
+        const size = new Uint32Array([LONG_PATH])
+        if (!symbols.QueryFullProcessImageNameW(handle, 0, ptr(buffer), ptr(size))) return undefined
+        const length = size[0] ?? 0
+        return length === 0 ? undefined : new TextDecoder("utf-16le").decode(buffer.subarray(0, length))
+      } finally {
+        symbols.CloseHandle(handle)
+      }
     },
   }
 }
