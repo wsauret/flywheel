@@ -232,6 +232,35 @@ describe("watch summary", () => {
 
 });
 
+describe("live tail", () => {
+  it("shows the current frame of a running progress line and settles on its last", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agent-live-tail-"));
+    directories.push(directory);
+    const logPath = path.join(directory, "progress.log");
+    fs.writeFileSync(logPath, "start\n 10%\r 50%");
+    const tails: string[] = [];
+    const exit = deferred<OwnedExit>();
+    const command = startManagedCommand({
+      source: { owned: makeMockOwnedProcess({ exited: exit.promise }) },
+      processId: "bash-bg-progress",
+      description: "progress",
+      logPath,
+      startedAtMs: Date.now(),
+      identity: { toolUseId: "toolu_progress" },
+      executionOutputThrottleMs: 5,
+      postExitDrainGraceMs: 0,
+      emitLiveTail: (tail) => { tails.push(tail); },
+    });
+    await waitUntil(() => tails.length > 0);
+    expect(tails).toEqual(["start\n 50%"]);
+    fs.appendFileSync(logPath, "\r100%\n");
+    exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+    const { output } = await command.settlement;
+    expect(tails.at(-1)).toBe("start\n100%\n");
+    expect(output.foreground).toEqual({ kind: "complete", text: "start\n100%\n" });
+  });
+});
+
 describe("watch ending", () => {
   it("stops a source that stays over the rate limit for more than 30 seconds and names too much output and the delivered count in its last row", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agent-watch-noisy-"));

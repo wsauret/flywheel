@@ -4,7 +4,7 @@
  * reading, and the result of a command that settled in its tool call.
  */
 
-import { createStreamingSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
+import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
 import { formatDuration } from "../../../../../protocol/client/format.js";
 import type { BackgroundOutputRequest } from "../../../../session/control/background-work/background-work-processes.js";
 import { renderShellLines, type ShellGap, type ShellLines } from "./bash-compressor.js";
@@ -125,7 +125,7 @@ async function scanSpoolForward(file: RandomAccessSpool, request: BackgroundOutp
     }
   };
 
-  const sanitizer = createStreamingSanitizer(accept);
+  const sanitizer = createTerminalOutputSanitizer(accept);
   const decoder = new TextDecoder();
   let readOffset = 0;
   while (readOffset < size) {
@@ -150,7 +150,7 @@ export interface BoundedSpoolTail {
 
 async function scanSanitizedSpool(file: RandomAccessSpool, accept: (text: string) => void): Promise<void> {
   const decoder = new TextDecoder();
-  const sanitizer = createStreamingSanitizer(accept);
+  const sanitizer = createTerminalOutputSanitizer(accept);
   let offset = 0;
   while (offset < file.size) {
     const end = Math.min(file.size, offset + SPOOL_READ_CHUNK_BYTES);
@@ -263,7 +263,9 @@ interface ShellOutputAccumulator {
   /** Counts and hashes raw output bytes as they reach the retained file. */
   addBytes(bytes: Uint8Array): void;
   reset(): void;
-  displayTail(): string;
+  /** The live tail: the ended lines, then `openLine`, the open line as the
+   *  terminal sanitizer shows it now. */
+  displayTail(openLine: string): string;
   finalize(logPath: string): SettledShellOutput;
 }
 
@@ -362,7 +364,7 @@ export function createShellOutputAccumulator(): ShellOutputAccumulator {
       retainedBytes = 0;
       hasher = new Bun.CryptoHasher("sha256");
     },
-    displayTail: () => tail.text().slice(-EXECUTION_OUTPUT_TAIL_CHARS),
+    displayTail: (openLine) => `${tail.text()}${openLine}`.slice(-EXECUTION_OUTPUT_TAIL_CHARS),
     finalize(logPath) {
       if (settled) return settled;
       const retainedTail = tail.text();

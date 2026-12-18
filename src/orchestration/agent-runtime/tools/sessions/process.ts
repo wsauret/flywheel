@@ -1,4 +1,4 @@
-import { createStreamingSanitizer } from "../../../../infra/substrate/output/control-characters.js";
+import { createTerminalOutputSanitizer } from "../../../../infra/substrate/output/control-characters.js";
 import type { PersistentProcessRecord } from "../../../../infra/supervision/persistent/persistent-process-manager.js";
 import type { ChildRow, ChildSessionControl, ChildStatus } from "../../../session/control/messaging/child-session-control.js";
 import type { ChildStopAnswer } from "../../../module-contract/module-seams.js";
@@ -194,7 +194,7 @@ async function scanPersistentOutput(context: ToolContext, record: PersistentProc
         pendingWasTruncated = true;
       }
     };
-    const sanitizer = createStreamingSanitizer(accept);
+    const sanitizer = createTerminalOutputSanitizer(accept);
     let readOffset = 0;
     while (readOffset < byteCount) {
       const result = await client.read(record.id, stream, readOffset, PERSISTENT_READ_BYTES);
@@ -249,6 +249,8 @@ export function processToolDefinition(unattendedChat: boolean, workflowTargets: 
       PROCESS_WAIT_GUIDANCE,
     ],
     inputSchema: processInputSchema(workflowTargets),
+    // `limit` counts lines of output here, which another tool's `limit` need not (ARCH-TOOLS-069).
+    inputKeySynonyms: new Map([["limit", ["max_lines"]]]),
     validatesOwnInput: true,
     isConcurrencySafe: (input) => !CONTROL_ACTIONS.has(input.action),
     // A crash never leaves an interrupt, a resume, or a stop of a child

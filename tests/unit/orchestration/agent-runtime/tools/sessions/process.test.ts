@@ -365,6 +365,30 @@ describe("process tool", () => {
     expect(Math.max(...requests)).toBe(64 * 1024);
   });
 
+  it("numbers persistent lines by the last frame of each redrawn line", async () => {
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
+    const bytes = new TextEncoder().encode("start\r\n 10%\r 50%\r100%\ndone\r\r\nlast\n");
+    const record: PersistentProcessRecord = {
+      id: "persistent:progress", pid: 46, command: ["server"],
+      spool: { directory: "/spool", stdoutPath: "/spool/stdout", stderrPath: "/spool/stderr" },
+      startedAtMs: Date.now(), status: "running", stdoutBytes: bytes.byteLength, stderrBytes: 0,
+    };
+    const persistentProcesses = {
+      launch: async () => record,
+      list: async () => [record],
+      read: async (_id: string, _stream: "stdout" | "stderr", offset: number, maxBytes: number) => {
+        const data = bytes.slice(offset, offset + maxBytes);
+        return { data, nextOffset: offset + data.byteLength, eof: offset + data.byteLength >= bytes.byteLength };
+      },
+      stop: async () => "terminated" as const,
+      release: async () => {},
+      close: () => {},
+    };
+
+    const result = await createProcessTool(registry).execute({ action: "read_output", process_id: record.id, offset: 1, limit: 2 }, { ...context, persistentProcesses });
+    expect(result.content).toBe("Lines 2-3 of 4:\n100%\ndone\n(1 more lines; continue with offset 3)");
+  });
+
   it("reads persistent stderr backward before stdout and preserves combined order", async () => {
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
     const stdout = new TextEncoder().encode("out-1\nout-2\nout-3");

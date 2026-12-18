@@ -73,10 +73,17 @@ describe("background Bash spool scan", () => {
     expect(Math.max(...spool.reads.map((read) => read.end - read.start))).toBeLessThanOrEqual(CHUNK_BYTES);
   });
 
-  it("normalizes carriage returns before selecting the tail and preserves blank lines before a terminal newline", async () => {
+  it("keeps the last frame of a redrawn line before selecting the tail and preserves blank lines before a terminal newline", async () => {
     const spool = syntheticSpool("older\rfirst\n\nthird\n");
 
-    expect((await readBoundedSpoolTail(spool.open(), 3)).lines).toEqual(["first", "", "third"]);
+    expect(await readBoundedSpoolTail(spool.open(), 3)).toMatchObject({ lines: ["first", "", "third"], totalLines: 3 });
+  });
+
+  it("numbers the lines of a forward read as the settled result shows them", async () => {
+    const spool = syntheticSpool("start\r\n 10%\r 50%\r100%\ndone\r\r\nlast\n");
+
+    expect(await readBackgroundProcessOutput("synthetic.log", { offset: 1, limit: 2 }, spool.open)).toBe("Lines 2-3 of 4:\n100%\ndone\n(1 more lines; continue with offset 3)");
+    expect(await readBackgroundProcessOutput("synthetic.log", { limit: 10, query: "%" }, spool.open)).toBe("1 matching line(s):\n2: 100%");
   });
 
   it("scans a high offset in bounded chunks and reports the total line count", async () => {

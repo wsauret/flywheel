@@ -212,6 +212,8 @@ export function advertisedBashTool(options: BashAdvertisement = {}): AdvertisedT
     name: "bash",
     action: "shell_exec",
     ...bashToolSurface({ ...options.advertised, ...(options.fileEditTool ? { fileEditTool: options.fileEditTool } : {}), mutatingDeclaration: options.mutatingDeclaration ?? true, writeGuard: options.writeGuard ?? true, platform: options.platform ?? process.platform }),
+    // `timeout` counts seconds here, which another tool's `timeout` need not (ARCH-TOOLS-069).
+    inputKeySynonyms: new Map([["timeout", ["timeout_seconds", "timeout_sec"]]]),
     // bash already escalates its own kill timer up to MAX_TIMEOUT_SEC; the
     // dispatcher's generic watchdog would either race that mechanism or
     // fire first on a legitimately long (up to 3600s) foreground command.

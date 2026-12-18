@@ -99,6 +99,8 @@ export const computerInputSchema = {
 interface DesktopCommand {
   argv: string[]
   stdin?: string
+  /** The window that a screenshot captures, which its image names as its source (PI-AGENT-169). */
+  window?: string
 }
 
 /** Validate one model call and return the pinned CLI's arguments, or throw a correction before launch. */
@@ -119,7 +121,7 @@ export function computerAction(input: unknown): DesktopCommand {
     case "surfaces":
       return { argv: [`list-${call.action}`, ...scope] }
     case "screenshot":
-      return { argv: ["screenshot", ...scope, screenshotFile] }
+      return { argv: ["screenshot", ...scope, screenshotFile], window: call.windowId }
     case "snapshot":
       return { argv: ["snapshot", ...scope, "--compact", "--include-bounds", ...(call.interactive ? ["--interactive-only"] : [])] }
     case "find": {

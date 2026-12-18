@@ -6,6 +6,8 @@ import { createBashDefinition } from "../../../../../../src/orchestration/agent-
 import { applyPatchDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/apply-patch.js";
 import { editDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/edit.js";
 import { searchDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/search/search.js";
+import { readDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/read/read.js";
+import { processToolDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/process.js";
 import { bashExecution, makeMockOps } from "../bash/_bash-fixtures.js";
 import { makeContext } from "../_fixtures.js";
 
@@ -124,5 +126,23 @@ describe("prepareToolCall name repair", () => {
     const unknown = prepareToolCall({ id: "r4", name: "search", input: { pattern: "x", respect_gitignore: true } }, realTools, admitEveryTool);
     await preparedToolAdmission(unknown, context);
     expect(unknown.validationResult?.content).toContain("An unexpected parameter `respect_gitignore` was provided");
+  });
+
+  it("reads a synonym that only one tool's units give a meaning as that tool's argument", () => {
+    const process: RuntimeTool = { ...processToolDefinition(false, true), execute: async () => ({ content: "", outcome: "ok" }) };
+    const realTools = new Map<string, RuntimeTool>([["bash", createBashDefinition({ ...bashExecution(), operations: makeMockOps() })], ["read", readDefinition], ["process", process], ["edit", editDefinition]]);
+    const cases = [
+      { name: "bash", input: { command: "sleep 1", timeout_seconds: 5 }, expected: { command: "sleep 1", timeout: 5 } },
+      { name: "bash", input: { command: "sleep 1", timeoutSec: 5 }, expected: { command: "sleep 1", timeout: 5 } },
+      { name: "read", input: { path: "a.ts", max_lines: 5 }, expected: { path: "a.ts", limit: 5 } },
+      { name: "process", input: { action: "read_output", process_id: "p1", maxLines: 5 }, expected: { action: "read_output", process_id: "p1", limit: 5 } },
+    ];
+    for (const [index, { name, input, expected }] of cases.entries()) {
+      const prepared = prepareToolCall({ id: `s${index}`, name, input }, realTools, admitEveryTool);
+      expect(prepared.input).toEqual(expected);
+    }
+    // Another tool's synonym is no synonym here.
+    const edit = prepareToolCall({ id: "s-edit", name: "edit", input: { path: "a.ts", old_string: "x", new_string: "y", timeout_seconds: 5 } }, realTools, admitEveryTool);
+    expect(edit.input).toMatchObject({ timeout_seconds: 5 });
   });
 });

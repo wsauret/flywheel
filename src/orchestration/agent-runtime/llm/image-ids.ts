@@ -3,7 +3,9 @@
  * an image with a text label next to it that names its id, so the model can name the image to a tool, such as one
  * that forwards the image to another agent. The id is a function of the image bytes alone: one image has one id in
  * every request, retry, and prepared copy, so the labels never break a prompt-cache prefix. Nothing stored carries an
- * id; a request derives them, so a recorded request and its reconstruction stay without labels.
+ * id; a request derives them, so a recorded request and its reconstruction stay without labels. When the producing tool
+ * recorded what the image shows, the label also names it (PI-AGENT-169, ARCH-CONTEXT-048), so images that a provider
+ * pools apart from their results stay distinguishable.
  */
 
 /** The image part shape of both user content and tool results. */
@@ -12,6 +14,8 @@ export interface ImagePart {
   readonly mediaType: string;
   /** The bytes, base64. */
   readonly data: string;
+  /** What the image shows, such as a cwd-relative file path, as the producing tool recorded it. */
+  readonly source?: string;
 }
 
 const ID_PATTERN = /^img-[0-9a-f]{12}$/;
@@ -53,11 +57,12 @@ export type ImageLabeler = (image: ImagePart) => string;
 
 /** The label of `image` for a conversion whose request records nothing (`StreamOptions.labelImage`). */
 export function imageLabel(image: ImagePart): string {
-  return labelText(IMAGE_IDS.of(image));
+  return labelText(IMAGE_IDS.of(image), image);
 }
 
-function labelText(id: string): string {
-  return `[image id ${id}]`;
+/** A part without a source keeps the label of every build before sources, so a stored history keeps its cache prefix. */
+function labelText(id: string, { source }: ImagePart): string {
+  return source === undefined ? `[image id ${id}]` : `[image id ${id}: ${source}]`;
 }
 
 /** Loads the images of the calling agent's committed conversation, independent of the provider's context. */
@@ -89,7 +94,7 @@ export function createServedImages(ids: ImageIds = IMAGE_IDS): ServedImages {
       return (image) => {
         const id = ids.of(image);
         current.set(id, image);
-        return labelText(id);
+        return labelText(id, image);
       };
     },
     resolve: (id) => resolve(id),

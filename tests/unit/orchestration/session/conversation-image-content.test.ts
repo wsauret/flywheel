@@ -9,7 +9,7 @@ import { ConversationTreeStorage } from "../../../../src/orchestration/session/c
 import { createConversationTreeProjection } from "../../../../src/orchestration/session/conversation/conversation-projection"
 import { extractTreeFactStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-content-extraction"
 import { parseConversationTreeFact } from "../../../../src/orchestration/session/conversation/conversation-facts"
-import { planStoredAttachment, sessionContentReferencesIn } from "../../../../src/infra/substrate/stored-images"
+import { planStoredAttachment, readStoredImages, sessionContentReferencesIn } from "../../../../src/infra/substrate/stored-images"
 import { createImageIds } from "../../../../src/orchestration/agent-runtime/llm/image-ids"
 import { temporaryDirectories } from "../../../helpers/directories"
 
@@ -103,6 +103,26 @@ describe("conversation images in the session content tree", () => {
     expect(fromInline).toEqual(images)
     expect(fromStored).toEqual(fromInline)
     expect(fromStored.map((part) => createImageIds().of(part))).toEqual(fromInline.map((part) => createImageIds().of(part)))
+  })
+
+  test("an image keeps the source that its tool recorded through storage, and a part stored without one reads back without one", async () => {
+    const { store } = openStore()
+    const read = { ...image(6, 4000), source: "shots/a.png" }
+    const previous = image(7, 4000)
+    const stored = extractTreeFactStorage(entriesFact("c-1", 8, [read, previous]))
+    if (stored.fact.type !== "chat.entries.appended") throw new Error("expected an entries fact")
+    const entry = stored.fact.payload.entries[1]
+    if (entry?.kind !== "message" || entry.message.kind !== "toolResult") throw new Error("expected a tool result entry")
+    const content: readonly { readonly type: string }[] = entry.message.content
+    const [, storedRead, storedPrevious] = content
+    expect(storedRead).toMatchObject({ type: "image_reference", source: "shots/a.png" })
+    expect(Object.keys(storedPrevious!).toSorted()).toEqual(["content", "mediaType", "type"])
+    store.appendBatch([
+      { aggregateId: "conversation:c-1", type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId: "c-1", sessionId: SESSION, createdAt: "2026-12-01T00:00:00.000Z" } },
+      { ...stored.fact, aggregateId: "conversation:c-1", sessionId: SESSION, timestamp: 2, sessionContentNodes: stored.sessionContentNodes },
+    ])
+    expect(await foldedImages(store, "c-1")).toStrictEqual([read, previous])
+    expect((await readStoredImages(asAsyncEventReadSurface(store), SESSION, content)).slice(1)).toStrictEqual([read, previous])
   })
 
   test("a tool_use input that holds a value of the reference shape commits without a tree", () => {

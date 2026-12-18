@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { heapStats } from "bun:jsc";
 
-import { createStreamingSanitizer, sanitizeExternalText, stripAnsiEscapes } from "../../../../../src/infra/substrate/output/control-characters.js";
+import { createStreamingSanitizer, createTerminalOutputSanitizer, sanitizeExternalText, sanitizeTerminalOutput, stripAnsiEscapes } from "../../../../../src/infra/substrate/output/control-characters.js";
 
 const ESC = "\u001b";
 
@@ -44,6 +44,25 @@ describe("stripAnsiEscapes", () => {
   });
 });
 
+describe("sanitizeTerminalOutput", () => {
+  it("keeps the last frame of a redrawn line and ends a line at LF, CRLF, or the CR CR LF of Windows", () => {
+    expect(sanitizeTerminalOutput("a 10%\rb 50%\rc 100%\n")).toBe("c 100%\n");
+    expect(sanitizeTerminalOutput("one\r\ntwo\r\r\n\r\nthree")).toBe("one\ntwo\n\nthree");
+    expect(sanitizeTerminalOutput(`done\r${ESC}[K\nnext 50%\r`)).toBe("done\nnext 50%");
+    expect(sanitizeTerminalOutput(`${ESC}[32mok${ESC}[0m\tx\u0007\n`)).toBe("ok\tx\n");
+  });
+
+  it("holds at most 64 KiB of a line that never ends and emits the rest as it stands", () => {
+    const emitted: string[] = [];
+    const sanitizer = createTerminalOutputSanitizer((text) => { emitted.push(text); });
+    for (let index = 0; index < 48; index++) sanitizer.push("x".repeat(64 * 1024));
+    expect(sanitizer.openLine().length).toBeLessThanOrEqual(64 * 1024);
+    sanitizer.push("\rdone\n");
+    sanitizer.finish();
+    expect(emitted.join("")).toBe(`${"x".repeat(48 * 64 * 1024)}done\n`);
+  });
+});
+
 describe("sanitizeExternalText", () => {
   it("normalizes line endings and drops other C0 controls except tabs", () => {
     expect(sanitizeExternalText("a\r\nb\rc\u0007d\te\nf\u0000g")).toBe("a\nb\ncd\te\nfg");
@@ -72,7 +91,7 @@ describe("sanitizeExternalText", () => {
     expect(kept).toHaveLength(40);
   });
 
-  it("gives the same text for any chunking of input with and without control characters", () => {
+  it("gives the same text for any chunking of input with and without control characters, in both renderings", () => {
     let seed = 7;
     const random = (limit: number): number => {
       seed = (seed * 48_271) % 2_147_483_647;
@@ -98,9 +117,20 @@ describe("sanitizeExternalText", () => {
       }
       const streamed: string[] = [];
       const sanitizer = createStreamingSanitizer((text) => { streamed.push(text); });
-      for (const part of parts) sanitizer.push(part);
+      const rendered: string[] = [];
+      const terminal = createTerminalOutputSanitizer((text) => { rendered.push(text); });
+      let read = "";
+      for (const part of parts) {
+        sanitizer.push(part);
+        terminal.push(part);
+        read += part;
+        // A running command shows the current frame of its open line.
+        expect(rendered.join("") + terminal.openLine()).toBe(sanitizeTerminalOutput(read));
+      }
       sanitizer.finish();
+      terminal.finish();
       expect(streamed.join("")).toBe(sanitizeExternalText(input));
+      expect(rendered.join("")).toBe(sanitizeTerminalOutput(input));
       chunks += parts.length;
     }
   });

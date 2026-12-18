@@ -13,6 +13,10 @@ export const StoredImagePartSchema = Schema.Struct({
   type: Schema.Literal("image_reference"),
   mediaType: Schema.String,
   content: SessionContentReferenceSchema,
+  /** The source that the producing tool recorded on the inline part. Absent
+   *  when it recorded none, and in every part stored before 2026-12-18, which
+   *  reads back as an inline part without a source. */
+  source: Schema.optionalKey(Schema.String),
 })
 export type StoredImagePart = typeof StoredImagePartSchema.Type
 
@@ -30,6 +34,7 @@ interface InlineImagePart {
   readonly type: "image"
   readonly mediaType: string
   readonly data: string
+  readonly source?: string
 }
 
 interface PlannedContent<T> {
@@ -40,9 +45,14 @@ interface PlannedContent<T> {
 /** The stored part of an inline image and the content nodes it needs. The
  *  caller commits the nodes with, or before, the fact or cell that holds the
  *  part. */
-export function planStoredImage(part: InlineImagePart): PlannedContent<StoredImagePart> {
-  const { reference, nodes } = planSessionContent(part.data)
-  return { stored: { type: "image_reference", mediaType: part.mediaType, content: reference }, nodes }
+export function planStoredImage({ mediaType, data, source }: InlineImagePart): PlannedContent<StoredImagePart> {
+  const { reference, nodes } = planSessionContent(data)
+  return { stored: { type: "image_reference", mediaType, content: reference, ...(source === undefined ? {} : { source }) }, nodes }
+}
+
+/** The inline image of a stored part whose bytes are `data`. */
+function inlineImage({ mediaType, source }: StoredImagePart, data: string): InlineImagePart {
+  return { type: "image", mediaType, data, ...(source === undefined ? {} : { source }) }
 }
 
 /** The stored attachment of an inline one and the content nodes it needs. */
@@ -82,7 +92,7 @@ function isKind<P extends { readonly type: string }, Part extends { readonly typ
 /** The inline image of a stored part, with its bytes proven.
  *  @throws {InvariantViolation} When the content tree is missing or does not match. */
 export function hydrateStoredImage(resolver: ContentResolver, sessionId: string, stored: StoredImagePart, at: ToolContentFactIdentity): InlineImagePart {
-  return { type: "image", mediaType: stored.mediaType, data: resolveSessionContentReference(resolver, sessionId, stored.content, at) }
+  return inlineImage(stored, resolveSessionContentReference(resolver, sessionId, stored.content, at))
 }
 
 /** The inline attachment of a stored one, with its bytes proven.
@@ -114,7 +124,7 @@ export async function readStoredImages<P extends { readonly type: string }>(read
   for (const part of parts) {
     if (isOther<P, StoredImagePart>(part, "image_reference")) read.push(part)
     else if (isKind<P, StoredImagePart>(part, "image_reference")) {
-      read.push(readStoredContent(reader, sessionId, part.content).then((data) => ({ type: "image", mediaType: part.mediaType, data })))
+      read.push(readStoredContent(reader, sessionId, part.content).then((data) => inlineImage(part, data)))
     }
   }
   return Promise.all(read)

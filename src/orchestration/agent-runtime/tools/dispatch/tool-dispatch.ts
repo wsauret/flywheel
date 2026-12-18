@@ -272,7 +272,10 @@ export function prepareToolCall(rawCall: ToolCall, tools: ReadonlyMap<string, Ru
   }
   const repairs: ToolInputRepair[] = [];
   // A custom-grammar tool takes raw text, so its arguments stay as written.
-  const coerced = coerceToolCallInput(call.input, tool.inputValidationSchema ?? tool.inputSchema, (repair) => repairs.push(repair), { verbatimText: tool.wire?.kind === "custom" });
+  const coerced = coerceToolCallInput(call.input, tool.inputValidationSchema ?? tool.inputSchema, (repair) => repairs.push(repair), {
+    verbatimText: tool.wire?.kind === "custom",
+    ...(tool.inputKeySynonyms ? { keySynonyms: tool.inputKeySynonyms } : {}),
+  });
   const prepared: PreparedToolCall = { call, tool, input: coerced.input, capabilityAdmission, pendingCoercion: { ...coerced, repairs } };
   if (!tool.prepareAdmission) validatePreparedInput(prepared);
   return prepared;

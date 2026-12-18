@@ -22,7 +22,7 @@ function environment(home: string, capture: boolean) {
 export function createDesktop(runOwnedCommand: OwnedCommandRunner) {
   let refs: { path: string; json: string } | undefined
   return {
-    async execute(action: { argv: string[]; stdin?: string }, context: ToolContext): Promise<ToolResult> {
+    async execute(action: { argv: string[]; stdin?: string; window?: string }, context: ToolContext): Promise<ToolResult> {
       const signal = mergeAbortSignals(context.signal, context.disposalSignal)
       const interrupted: ToolResult = { outcome: "interrupted", content: "Computer use was interrupted. Delivery is unknown. Inspect the app before repeating the action." }
       if (signal?.aborted) return interrupted
@@ -45,7 +45,7 @@ export function createDesktop(runOwnedCommand: OwnedCommandRunner) {
           maxOutputBytes: 4_000_000,
         })
         if (signal?.aborted) return interrupted
-        const output = await desktopOutput(command, result, home, id => {
+        const output = await desktopOutput(command, result, home, action.window, id => {
           // The pinned CLI stores a maximum of 1 MiB per snapshot. It resolves qualified refs by this path alone.
           const path = `snapshots/${id}/refmap.json`
           const map = readFileUnder(home, path, { maxBytes: 1_048_576 })

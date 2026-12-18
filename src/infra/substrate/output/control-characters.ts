@@ -89,7 +89,7 @@ export function stripAnsiEscapes(raw: string): string {
   return clean.join("");
 }
 
-/** Every character the streaming sanitizer does not pass through unchanged:
+/** Every character the streaming sanitizers do not pass through unchanged:
  *  C0 controls except tab and newline (carriage return and escape included),
  *  DEL, and the C1 controls. */
 // oxlint-disable-next-line no-control-regex -- boundary: this pattern exists to find the control characters that external text carries
@@ -143,6 +143,106 @@ export function createStreamingSanitizer(emit: (text: string) => void): Streamin
       flush();
     },
   };
+}
+
+/** The longest open line that the terminal sanitizer holds. A longer one is
+ *  emitted as it stands, so a line without an end cannot grow memory without
+ *  a bound. A frame that a carriage return starts after that point follows
+ *  the emitted text, because emitted text cannot be redrawn. */
+const OPEN_LINE_MAX_CHARS = 64 * 1024;
+
+export interface TerminalOutputSanitizer extends StreamingSanitizer {
+  /** The open line as a terminal shows it now, such as the current frame of
+   *  a running progress bar. `finish` emits the same text. */
+  openLine(): string;
+}
+
+/** Creates the sanitizer of command output that an agent reads
+ *  (ARCH-TOOLS-068). It removes what `createStreamingSanitizer` removes, but
+ *  ends lines as a terminal shows them: a carriage return before a line feed,
+ *  or a run of them as Windows writes, ends one line, and a line that a bare
+ *  carriage return redrew keeps only its last non-empty frame. It emits only
+ *  ended lines and holds the open line, which `openLine` shows. */
+export function createTerminalOutputSanitizer(emit: (text: string) => void): TerminalOutputSanitizer {
+  const output: string[] = [];
+  /** The frame after the last bare carriage return of the open line. */
+  const frame: string[] = [];
+  let frameLength = 0;
+  /** The last non-empty frame before that carriage return. */
+  let previousFrame = "";
+  const shown = (): string => frameLength > 0 ? frame.join("") : previousFrame;
+  const clearLine = (): void => {
+    frame.length = 0;
+    frameLength = 0;
+    previousFrame = "";
+  };
+  const appendFrame = (text: string): void => {
+    if (text.length === 0) return;
+    frame.push(text);
+    frameLength += text.length;
+    if (frameLength <= OPEN_LINE_MAX_CHARS) return;
+    output.push(frame.join(""));
+    clearLine();
+  };
+  const endLine = (): void => {
+    output.push(shown(), "\n");
+    clearLine();
+  };
+  const consumer = createSequenceConsumer((char) => {
+    if (char === "\n") endLine();
+    else if (char === "\r") {
+      if (frameLength === 0) return;
+      const ended = frame.join("");
+      clearLine();
+      previousFrame = ended;
+    } else {
+      const code = char.charCodeAt(0);
+      if (char === "\t" || (code > 31 && (code < 127 || code > 159))) appendFrame(char);
+    }
+  });
+  /** Takes text with no control character: its first line ends the open
+   *  line, and its whole lines after that pass through as one slice. */
+  const acceptPlain = (text: string): void => {
+    const firstEnd = text.indexOf("\n");
+    if (firstEnd === -1) {
+      appendFrame(text);
+      return;
+    }
+    appendFrame(text.slice(0, firstEnd));
+    endLine();
+    const lastEnd = text.lastIndexOf("\n");
+    if (lastEnd > firstEnd) output.push(text.slice(firstEnd + 1, lastEnd + 1));
+    appendFrame(text.slice(lastEnd + 1));
+  };
+  const flush = (): void => {
+    if (output.length === 0) return;
+    emit(output.join(""));
+    output.length = 0;
+  };
+  return {
+    push: (text) => {
+      const first = consumer.inText() ? text.search(SANITIZED_CHARACTER) : 0;
+      acceptPlain(first === -1 ? text : text.slice(0, first));
+      if (first !== -1) consumer.push(text.slice(first));
+      flush();
+    },
+    finish: () => {
+      const open = shown();
+      if (open.length > 0) output.push(open);
+      clearLine();
+      flush();
+    },
+    openLine: shown,
+  };
+}
+
+/** Renders whole command output as `createTerminalOutputSanitizer` does. */
+export function sanitizeTerminalOutput(raw: string): string {
+  const clean: string[] = [];
+  const sanitizer = createTerminalOutputSanitizer((text) => { clean.push(text); });
+  sanitizer.push(raw);
+  sanitizer.finish();
+  return clean.join("");
 }
 
 /** Bidi formatting controls: they reorder the rest of a row's text around them,

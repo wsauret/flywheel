@@ -213,7 +213,7 @@ describe("desktop command boundary", () => {
     return result
   }
 
-  test("fits a private PNG under the finalized image bound and gives native coordinate context", async () => {
+  test("fits a private PNG under the finalized image bound, names the captured window, and gives native coordinate context", async () => {
     const data = await sharp({ create: { width: 1250, height: 770, channels: 3, background: "black", noise: { type: "gaussian", mean: 128, sigma: 70 } } }).png().toBuffer()
     const result = await capture(data)
     if (!Array.isArray(result.content)) throw new Error("missing screenshot parts")
@@ -223,6 +223,7 @@ describe("desktop command boundary", () => {
     expect(image.data.length).toBeLessThanOrEqual(900_000)
     const metadata = await sharp(Buffer.from(image.data, "base64")).metadata()
     expect(image.mediaType).toBe(`image/${metadata.format}`)
+    expect(image.source).toBe(`window ${target[1]}`)
     for (const value of ["1250x770", `${metadata.width}x${metadata.height}`, "scale 2", "window"]) expect(text).toContain(value)
     expect(text).toContain("excluding shadows")
     expect(text).toContain("subtract")

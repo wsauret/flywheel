@@ -10,7 +10,7 @@
 
 import { createHash } from "node:crypto";
 import type { OwnedProcess } from "../../../../../infra/supervision/launch/owned-subprocess.js";
-import { createStreamingSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
+import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 
 const log = Log.create({ service: "shell-runtime" });
@@ -18,7 +18,9 @@ const log = Log.create({ service: "shell-runtime" });
 /** How much parent-side stderr a shell execution retains. */
 const STDERR_TAIL_CHARS = 2_048;
 
-/** Retains the newest `STDERR_TAIL_CHARS` of parent-side stderr. */
+/** Retains the newest `STDERR_TAIL_CHARS` of parent-side stderr as a
+ *  terminal shows it. `push` takes decoded stderr text; `text` includes the
+ *  open line, because a descendant can hold the stream open past the exit. */
 export interface StderrTail {
   push(text: string): void;
   text(): string;
@@ -26,11 +28,12 @@ export interface StderrTail {
 
 export function createStderrTail(): StderrTail {
   let tail = "";
+  const sanitizer = createTerminalOutputSanitizer((text) => {
+    tail = (tail + text).slice(-STDERR_TAIL_CHARS);
+  });
   return {
-    push(text) {
-      tail = (tail + text).slice(-STDERR_TAIL_CHARS);
-    },
-    text: () => tail.trim(),
+    push: (text) => sanitizer.push(text),
+    text: () => `${tail}${sanitizer.openLine()}`.slice(-STDERR_TAIL_CHARS).trim(),
   };
 }
 
@@ -49,24 +52,21 @@ export function silentFailureStderr(exitCode: number, recordedOutput: string, st
   return `[stderr] ${stderrTail}`;
 }
 
-/** Reads a command's stderr stream through the output sanitizer. Settlement
- *  waits for it only for the
- *  post-exit grace: a descendant that inherited the descriptor can keep it
- *  open past the exit, and the tail keeps whatever arrived by the time anyone
- *  reads it. */
+/** Reads a command's stderr stream and passes on its decoded text as it
+ *  arrives. Settlement waits for it only for the post-exit grace: a
+ *  descendant that inherited the descriptor can keep it open past the exit,
+ *  and the tail keeps whatever arrived by the time anyone reads it. */
 export async function drainStderr(owned: Pick<OwnedProcess, "pid" | "stderr"> | undefined, push: (text: string) => void): Promise<void> {
   if (!owned?.stderr) return;
-  const stderr = createStreamingSanitizer(push);
   const decoder = new TextDecoder();
   const reader = owned.stderr.getReader();
   try {
     for (;;) {
       const result = await reader.read();
       if (result.done) break;
-      stderr.push(decoder.decode(result.value, { stream: true }));
+      push(decoder.decode(result.value, { stream: true }));
     }
-    stderr.push(decoder.decode());
-    stderr.finish();
+    push(decoder.decode());
   } catch {
     // A cancelled or errored stream ends the drain with what already arrived.
   } finally {

@@ -110,8 +110,9 @@ describe("read tool", () => {
     expect(missing.content).toContain("pattern");
   });
 
-  it("reads PNG file and returns structured image content parts", async () => {
-    const imgPath = path.join(tmpDir, "test.png");
+  it("reads PNG file and returns structured image content parts whose source is the cwd-relative path", async () => {
+    fs.mkdirSync(path.join(tmpDir, "shots"));
+    const imgPath = path.join(tmpDir, "shots", "test.png");
     const TINY_PNG = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
       "base64",
@@ -123,7 +124,7 @@ describe("read tool", () => {
     expect(result.outcome).toBe("ok");
     if (!Array.isArray(result.content)) throw new Error("read must return image content parts");
     const parts = result.content;
-    expect(parts[0]).toMatchObject({ type: "image", mediaType: "image/png" });
+    expect(parts[0]).toMatchObject({ type: "image", mediaType: "image/png", source: "shots/test.png" });
     const image = parts[0];
     if (image?.type !== "image") throw new Error("read must lead with an image part");
     expect(typeof image.data).toBe("string");
@@ -159,7 +160,7 @@ describe("read tool", () => {
     } finally {
       withoutDecoder.mockRestore();
     }
-    expect(passed).toEqual({ outcome: "ok", content: [{ type: "image", mediaType: "image/png", data: fs.readFileSync(corrupt).toString("base64") }] });
+    expect(passed).toEqual({ outcome: "ok", content: [{ type: "image", mediaType: "image/png", data: fs.readFileSync(corrupt).toString("base64"), source: "corrupt.png" }] });
   });
 
   it("labels an image by its bytes, not its extension, and re-encodes a format providers refuse", async () => {

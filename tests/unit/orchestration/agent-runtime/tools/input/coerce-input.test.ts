@@ -114,6 +114,37 @@ describe("coerceToolInput", () => {
       });
       // The declared key wins; the synonym stays for validation to refuse.
       expect(repairsOf({ path: "a.ts", file_path: "b.ts", old_string: "x", new_string: "y" }).repairs).toEqual([]);
+      expect(repairsOf({ path: "a.ts", filename: "b.ts", old_string: "x", new_string: "y" }).repairs).toEqual([]);
+      // Two synonyms of one key choose neither.
+      expect(repairsOf({ filename: "a.ts", file_path: "b.ts", old_string: "x", new_string: "y" }).repairs).toEqual([]);
+    });
+
+    test("matches a synonym in any case and separator form, and leaves words with another meaning", () => {
+      const schema = { type: "object", properties: { path: { type: "string" }, command: { type: "string" }, content: { type: "string" }, old_string: { type: "string" }, new_string: { type: "string" } } };
+      expect(repairsOf({ filePath: "a", Cmd: "ls", contents: "c", oldStr: "x", "new-str": "y" }, schema)).toEqual({
+        output: { path: "a", command: "ls", content: "c", old_string: "x", new_string: "y" },
+        repairs: [
+          { kind: "renamed_key", path: "path", from: "filePath" },
+          { kind: "renamed_key", path: "command", from: "Cmd" },
+          { kind: "renamed_key", path: "content", from: "contents" },
+          { kind: "renamed_key", path: "old_string", from: "oldStr" },
+          { kind: "renamed_key", path: "new_string", from: "new-str" },
+        ],
+      });
+      for (const key of ["absolute_path", "FileName"]) expect(repairsOf({ [key]: "a" }, schema).output).toEqual({ path: "a" });
+      for (const key of ["file", "text", "old", "new", "script", "lines"]) expect(repairsOf({ [key]: "a" }, schema).repairs).toEqual([]);
+      // A declared key that the input key spells beats a synonym.
+      const named = { type: "object", properties: { path: { type: "string" }, file_name: { type: "string" } } };
+      expect(repairsOf({ filename: "a" }, named).output).toEqual({ file_name: "a" });
+    });
+
+    test("maps a tool's own synonym on its top-level arguments only", () => {
+      const schema = { type: "object", properties: { timeout: { type: "number" }, options: { type: "object", properties: { timeout: { type: "number" } } } } };
+      const keySynonyms = new Map([["timeout", ["timeout_seconds"]]]);
+      const repairs: ToolInputRepair[] = [];
+      expect(coerceToolInput({ timeoutSeconds: 5, options: { timeout_seconds: 1 } }, schema, (repair) => repairs.push(repair), { keySynonyms })).toEqual({ timeout: 5, options: { timeout_seconds: 1 } });
+      expect(repairs).toEqual([{ kind: "renamed_key", path: "timeout", from: "timeoutSeconds" }]);
+      expect(repairsOf({ timeout_seconds: 5 }, schema).repairs).toEqual([]);
     });
 
     test("reads unambiguous enum values across spelling and scalar types", () => {

@@ -19,6 +19,7 @@
 import { readJsonValue } from "../../../../infra/providers/llm/json-parse.js";
 import { definitionText } from "../../llm/tool-definition-text.js";
 import type { ToolInputRepair } from "../../llm/types.js";
+import type { KeySynonyms } from "../types.js";
 import { compiledSchema, discriminatedBranch, schemaProblems, type SchemaNode, type SchemaProperties } from "./validate-input.js";
 
 interface UnknownFields {
@@ -30,15 +31,19 @@ interface UnknownFields {
 // does not declare it, so a tool legitimately taking a `payload` arg is unaffected.
 const WRAPPER_KEYS = new Set(["payload", "json", "content", "input", "args", "arguments", "parameters", "task_content"]);
 
-// Keys that models write for exactly what a declared key means, by the
-// declared key. Many models name the file `file_path`, and some models write
-// `old_text` for an exact-text replacement. A synonym maps only when the
-// schema declares the key, the input lacks it, and the schema does not
-// declare the synonym itself.
-const KEY_SYNONYMS: ReadonlyMap<string, readonly string[]> = new Map([
-  ["path", ["file_path"]],
-  ["old_string", ["old_text"]],
-  ["new_string", ["new_text"]],
+// Keys that models write for exactly what a declared key means in every
+// schema, external ones included, by the declared key (ARCH-TOOLS-069). Many
+// models name the file `file_path`, and some models write `old_text` for an
+// exact-text replacement. A synonym matches in any case and separator form,
+// and it maps only when the schema declares the key, the input lacks it, and
+// no declared key matches the input key by name. Words whose meaning differs
+// between tools, such as `file`, `text`, `line`, or `script`, are no synonyms.
+const KEY_SYNONYMS: KeySynonyms = new Map([
+  ["path", ["file_path", "filename", "absolute_path"]],
+  ["command", ["cmd"]],
+  ["content", ["contents"]],
+  ["old_string", ["old_text", "old_str"]],
+  ["new_string", ["new_text", "new_str"]],
 ]);
 
 // Enum values that models write for exactly what a declared value means: many
@@ -57,15 +62,20 @@ type InputRepairObserver = (repair: ToolInputRepair) => void;
 
 const NO_REPAIR_OBSERVER: InputRepairObserver = () => {};
 
+const NO_KEY_SYNONYMS: KeySynonyms = new Map();
+
 export interface CoercionOptions {
   /** The tool's string arguments are raw file text, such as a custom-grammar patch, so no escape in them decodes. */
   readonly verbatimText?: boolean;
+  /** The tool's own synonyms of its top-level argument keys, which add to the shared ones (`RuntimeTool.inputKeySynonyms`). */
+  readonly keySynonyms?: KeySynonyms;
 }
 
 /** One walk's observer and options. */
 interface Coercion {
   readonly onRepair: InputRepairObserver;
   readonly verbatimText: boolean;
+  readonly keySynonyms: KeySynonyms;
 }
 
 export function coerceToolInput(
@@ -75,7 +85,11 @@ export function coerceToolInput(
   options: CoercionOptions = {},
 ): UnknownFields {
   const schemaNode = compiledSchema(schema);
-  return coerceAgainst(input, schemaNode, schemaProblems(input, schemaNode), { onRepair, verbatimText: options.verbatimText === true });
+  return coerceAgainst(input, schemaNode, schemaProblems(input, schemaNode), coercionOf(onRepair, options));
+}
+
+function coercionOf(onRepair: InputRepairObserver, { verbatimText, keySynonyms }: CoercionOptions): Coercion {
+  return { onRepair, verbatimText: verbatimText === true, keySynonyms: keySynonyms ?? NO_KEY_SYNONYMS };
 }
 
 /** A tool call's input after coercion, with the validation verdict that the dispatcher keeps. */
@@ -102,7 +116,7 @@ export function coerceToolCallInput(
 ): CoercedToolCallInput {
   const schemaNode = compiledSchema(schema);
   const originalProblems = schemaProblems(input, schemaNode);
-  const coerced = coerceAgainst(input, schemaNode, originalProblems, { onRepair, verbatimText: options.verbatimText === true });
+  const coerced = coerceAgainst(input, schemaNode, originalProblems, coercionOf(onRepair, options));
   return { input: coerced, problems: coerced === input ? originalProblems : schemaProblems(coerced, schemaNode), originalProblems };
 }
 
@@ -174,7 +188,8 @@ function coerceObject(
   const { onRepair } = coercion;
   const properties = schema.properties ?? {};
 
-  const declared = schema.additionalProperties === true || typeof schema.additionalProperties === "object" ? new Map<string, string>() : declaredKeys(value, properties);
+  const declared = schema.additionalProperties === true || typeof schema.additionalProperties === "object" ? new Map<string, string>()
+    : declaredKeys(value, properties, path === "" ? coercion.keySynonyms : NO_KEY_SYNONYMS);
   let mutated = false;
   const out: UnknownFields = {};
   for (const [inputKey, item] of Object.entries(value)) {
@@ -202,15 +217,19 @@ function coerceObject(
 }
 
 /** The input keys that name an absent declared key, mapped to that key: the
- *  key in the text form that the model saw, or a synonym with the identical
- *  meaning. A key that the schema declares itself stays as it is, and a
- *  declared key with two candidate spellings in the input maps neither. */
-function declaredKeys(value: UnknownFields, properties: SchemaProperties): Map<string, string> {
+ *  key in the text form that the model saw, or else a synonym with the
+ *  identical meaning, shared or from `toolSynonyms`. A key that the schema
+ *  declares itself stays as it is, and a declared key with two candidate
+ *  spellings in the input maps neither. */
+function declaredKeys(value: UnknownFields, properties: SchemaProperties, toolSynonyms: KeySynonyms): Map<string, string> {
   const declared = new Map<string, string>();
   const candidates = new Map<string, string[]>();
+  const keys = Object.keys(properties);
+  const isSynonym = (inputKey: string, key: string) => [...(KEY_SYNONYMS.get(key) ?? []), ...(toolSynonyms.get(key) ?? [])].some((synonym) => namesMatch(inputKey, synonym));
   for (const inputKey of Object.keys(value)) {
     if (Object.hasOwn(properties, inputKey)) continue;
-    const matches = Object.keys(properties).filter((key) => namesMatch(inputKey, key) || KEY_SYNONYMS.get(key)?.includes(inputKey));
+    const named = keys.filter((key) => namesMatch(inputKey, key));
+    const matches = named.length > 0 ? named : keys.filter((key) => isSynonym(inputKey, key));
     const [only] = matches;
     if (only !== undefined && matches.length === 1 && !Object.hasOwn(value, only)) {
       candidates.set(only, [...(candidates.get(only) ?? []), inputKey]);

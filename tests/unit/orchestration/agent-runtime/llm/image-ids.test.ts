@@ -60,6 +60,23 @@ describe("served image ids", () => {
     expect(served.resolve(IMAGE_ID)).toBeUndefined();
   });
 
+  test("images pooled from parallel results name their sources, and an image without a source keeps the bare label", () => {
+    const left = { ...IMAGE, source: "shots/left.png" };
+    const right = { type: "image" as const, mediaType: "image/png", data: btoa("right"), source: "shots/right.png" };
+    const history: ConversationMessage[] = [
+      { kind: "user", content: "compare them" },
+      { kind: "assistant", content: [{ type: "tool_use", id: "call-1", name: "read", input: {} }, { type: "tool_use", id: "call-2", name: "read", input: {} }, { type: "tool_use", id: "call-3", name: "mcp", input: {} }] },
+      { kind: "toolResult", toolUseId: "call-1", content: [left] },
+      { kind: "toolResult", toolUseId: "call-2", content: [right] },
+      { kind: "toolResult", toolUseId: "call-3", content: [IMAGE] },
+    ];
+    for (const labelImage of [undefined, createServedImages().request()]) {
+      const pooled = toChatCompletionsMessages(history, true, TARGET, undefined, labelImage).at(-1);
+      const labels = Array.isArray(pooled?.content) ? pooled.content.flatMap((part) => part.type === "text" ? [part.text] : []) : [];
+      expect(labels).toEqual(["Attached image(s) from tool result:", `[image id ${IMAGE_ID}: shots/left.png]`, "[image id img-27042f4e6eca: shots/right.png]", `[image id ${IMAGE_ID}]`]);
+    }
+  });
+
   test("an image withheld from a model without image input does not resolve", () => {
     const served = createServedImages();
     serve(served, [{ kind: "user", content: [{ type: "text", text: "look" }, IMAGE] }], false);

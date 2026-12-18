@@ -4,7 +4,7 @@
  * The stream owns no timer and no file: its owner feeds it the log's bytes and
  * ticks it with the time, so a test drives it with a clock of its own.
  */
-import { sanitizeExternalText } from "../../../../../infra/substrate/output/control-characters.js";
+import { sanitizeTerminalOutput } from "../../../../../infra/substrate/output/control-characters.js";
 import { WATCH_TRUNCATED as TRUNCATED } from "../../../../../infra/substrate/events/output-blocks.js";
 
 /** The limits of one watch, as the approved design states them. */
@@ -27,9 +27,11 @@ export const WATCH_LIMITS = {
 export const WATCH_DEFAULT_DEADLINE_SEC = 300;
 
 const NEWLINE = 0x0a;
-/** The bytes of an unfinished line that the stream keeps: enough for the
- *  first `lineChars` characters of any UTF-8 text, so a line with no end
- *  cannot grow without a bound. */
+const CARRIAGE_RETURN = 0x0d;
+const CARRIAGE_RETURN_BYTES = Uint8Array.of(CARRIAGE_RETURN);
+/** The bytes of one frame of an unfinished line that the stream keeps:
+ *  enough for the first `lineChars` characters of any UTF-8 text, so a line
+ *  with no end cannot grow without a bound. */
 const PARTIAL_LINE_BYTES = WATCH_LIMITS.lineChars * 4;
 
 /** One event that passed the rate limit. `position` is the byte offset of the
@@ -92,12 +94,11 @@ function cutLine(line: string): string {
   return line.length > WATCH_LIMITS.lineChars ? `${cutAt(line, WATCH_LIMITS.lineChars)}${TRUNCATED}` : line;
 }
 
-/** A line as the event shows it: the text after its last carriage return, as
- *  a terminal shows a progress line, with control characters removed and its
+/** A line as the event shows it: as every reader of command output renders
+ *  it (ARCH-TOOLS-068), so a progress line shows its last frame, with its
  *  spaces kept, cut at `lineChars`. */
 function cleanLine(bytes: Uint8Array): string {
-  const text = new TextDecoder().decode(bytes).replace(/\r$/, "");
-  return cutLine(sanitizeExternalText(text.slice(text.lastIndexOf("\r") + 1)));
+  return cutLine(sanitizeTerminalOutput(new TextDecoder().decode(bytes)));
 }
 
 interface Batch {
@@ -122,8 +123,14 @@ export function createWatchStream(input: WatchStreamInput) {
   let lineStart = input.position;
   /** Where the last event that passed or was dropped ends. */
   let settledPosition = input.position;
+  /** The frame of the unfinished line after its last carriage return. */
   let partial: Uint8Array[] = [];
   let partialBytes = 0;
+  /** The last frame of the unfinished line that shows text. A carriage
+   *  return redraws the line, so only this frame and the open one can show,
+   *  and the cut at `PARTIAL_LINE_BYTES` applies to each frame, never to the
+   *  frames before them (ARCH-TOOLS-068). */
+  let previousFrame: Uint8Array | undefined;
   let batch: Batch | undefined;
   const limiter = input.limiter;
   let tokens = limiter?.tokens ?? WATCH_LIMITS.burst;
@@ -199,6 +206,33 @@ export function createWatchStream(input: WatchStreamInput) {
     return true;
   };
 
+  const keepFrameBytes = (bytes: Uint8Array): void => {
+    if (partialBytes >= PARTIAL_LINE_BYTES || bytes.length === 0) return;
+    const kept = bytes.subarray(0, PARTIAL_LINE_BYTES - partialBytes);
+    partial.push(kept.slice());
+    partialBytes += kept.length;
+  };
+
+  /** Keeps bytes of the unfinished line, where each carriage return ends a frame. */
+  const keepLineBytes = (bytes: Uint8Array): void => {
+    let start = 0;
+    for (let index = bytes.indexOf(CARRIAGE_RETURN); index >= 0; index = bytes.indexOf(CARRIAGE_RETURN, start)) {
+      keepFrameBytes(bytes.subarray(start, index));
+      if (partialBytes > 0) {
+        const frame = Buffer.concat(partial);
+        // A frame of only escape sequences shows nothing, so the frame before it stays.
+        if (sanitizeTerminalOutput(new TextDecoder().decode(frame)).length > 0) previousFrame = frame;
+        partial = [];
+        partialBytes = 0;
+      }
+      start = index + 1;
+    }
+    keepFrameBytes(bytes.subarray(start));
+  };
+
+  /** The kept bytes of the unfinished line, which render as its last frame that shows text. */
+  const keptLine = (): Uint8Array => Buffer.concat(previousFrame === undefined ? partial : [previousFrame, CARRIAGE_RETURN_BYTES, ...partial]);
+
   return {
     /** Feeds the bytes of the log that follow the bytes fed before. When the
      *  owner refuses an event on the way, the stream stops at the start of
@@ -208,10 +242,15 @@ export function createWatchStream(input: WatchStreamInput) {
       let start = 0;
       for (let index = bytes.indexOf(NEWLINE); index >= 0; index = bytes.indexOf(NEWLINE, start)) {
         const head = bytes.subarray(start, index);
-        const line = partialBytes > 0 ? Buffer.concat([...partial, head.subarray(0, Math.max(0, PARTIAL_LINE_BYTES - partialBytes))]) : head;
+        let line = head;
+        if (partialBytes > 0 || previousFrame !== undefined) {
+          keepLineBytes(head);
+          line = keptLine();
+        }
         const end = readPosition + index + 1;
         partial = [];
         partialBytes = 0;
+        previousFrame = undefined;
         if (!addLine(line, end, now, mode)) {
           readPosition = lineStart;
           return;
@@ -219,12 +258,7 @@ export function createWatchStream(input: WatchStreamInput) {
         lineStart = end;
         start = index + 1;
       }
-      const rest = bytes.subarray(start);
-      if (partialBytes < PARTIAL_LINE_BYTES && rest.length > 0) {
-        const kept = rest.subarray(0, PARTIAL_LINE_BYTES - partialBytes);
-        partial.push(kept.slice());
-        partialBytes += kept.length;
-      }
+      keepLineBytes(bytes.subarray(start));
       readPosition += bytes.length;
     },
     /** Sends the batch whose window has passed. */
@@ -254,6 +288,6 @@ export function createWatchStream(input: WatchStreamInput) {
       ...(lastDropAt === undefined ? {} : { lastDropAtMs: lastDropAt }),
     }),
     /** The unfinished last line, cut, for the notice that ends the watch. */
-    unfinished: (): string => partialBytes > 0 ? cleanLine(Buffer.concat(partial)) : "",
+    unfinished: (): string => partialBytes > 0 || previousFrame !== undefined ? cleanLine(keptLine()) : "",
   };
 }

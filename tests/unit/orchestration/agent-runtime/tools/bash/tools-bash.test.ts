@@ -244,6 +244,13 @@ describe("bash tool: execution output bounds", () => {
     expect(tail).not.toContain("\uFFFD");
   });
 
+  it("shows the last frame of each redrawn line and ends CRLF lines once", async () => {
+    const result = await runOutput("start\r\n 10%\r 50%\r100%\ndone\r\r\nlast\n");
+
+    expect(result.content).toBe("start\n100%\ndone\nlast\n[exit code: 0]");
+    expect(result.executionOutputTail).toBe("start\n100%\ndone\nlast\n");
+  });
+
   it("omits the execution tail entirely for empty output", async () => {
     const result = await runOutput("");
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { drainStderr } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/shell-stderr.js";
+import { createStderrTail, drainStderr } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/shell-stderr.js";
 
 /** What a command's stderr reader passes on as the command's own output. */
 function reader() {
@@ -33,5 +33,13 @@ describe("a command's parent-side stderr", () => {
     await stderr.drained;
 
     expect(stderr.passed.join("")).toBe(`${line}\n`);
+  });
+
+  it("keeps the newest frame of a redrawn stderr line, the open line included", () => {
+    const tail = createStderrTail();
+
+    tail.push("fetch 10%\rfetch 90%\r\nbuild 1/3\rbuild 2/3");
+
+    expect(tail.text()).toBe("fetch 90%\nbuild 2/3");
   });
 });

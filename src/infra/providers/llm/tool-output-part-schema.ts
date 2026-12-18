@@ -12,6 +12,9 @@ export const LlmToolOutputPartSchema = Schema.Union([
     type: Schema.Literal("image"),
     mediaType: Schema.String,
     data: Schema.String.check(Schema.isMaxLength(MAX_IMAGE_BASE64_CHARS)),
+    /** What the image shows, such as a cwd-relative file path, when the producing tool knows it. The image label
+     *  names it (ARCH-CONTEXT-048). Absent for a tool that does not know, and in every result before 2026-12-18. */
+    source: Schema.optionalKey(Schema.String),
   }),
 ]);
 

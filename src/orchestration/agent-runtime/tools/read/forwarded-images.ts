@@ -64,7 +64,7 @@ async function loadPath(path: string, context: Pick<ToolContext, "availableTools
     return { error: `You cannot read files, so you cannot send the image file ${path}. Name the id from the label next to an image that you see instead.` };
   }
   try {
-    const result = await readImage(resolveToolPath(context.executionCwd, path));
+    const result = await readImage(resolveToolPath(context.executionCwd, path), context.executionCwd);
     const image = Array.isArray(result.content) ? result.content.find((part) => part.type === "image") : undefined;
     return result.outcome === "ok" && image ? image : { error: `Cannot send ${path}: ${typeof result.content === "string" ? result.content : "it is not an image"}` };
   } catch (cause) {

@@ -13,7 +13,7 @@ import { errnoCode } from "../../../../infra/platform/files/system-error.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
 import type { LineRange as LedgerLineRange } from "../files/file-read-ledger.js";
-import { executePathBatch, hasKind, missingPathHint, prepareReadOnlyPathInput, resolveToolPath } from "../files/tool-paths.js";
+import { executePathBatch, hasKind, inputPath, missingPathHint, prepareReadOnlyPathInput, resolveToolPath } from "../files/tool-paths.js";
 import { listDefinition } from "../search/list.js";
 import { searchDefinition } from "../search/search.js";
 import { prepareSearchPathInput } from "../search/search-paths.js";
@@ -307,9 +307,9 @@ function openFile(path: string): ReadableFile {
 }
 
 /** Reads the image file at the absolute `filePath` as the read tool returns it: one image part, downscaled to the
- *  read limits, and a size note, or an error result for an unsupported type, a file over 20 MB, or bytes that do not
- *  decode. Throws when the file cannot be opened. */
-export async function readImage(filePath: string): Promise<ToolResult> {
+ *  read limits, whose source is the path relative to `cwd`, and a size note, or an error result for an unsupported
+ *  type, a file over 20 MB, or bytes that do not decode. Throws when the file cannot be opened. */
+export async function readImage(filePath: string, cwd: string): Promise<ToolResult> {
   const ext = extname(filePath).toLowerCase();
   const mediaType = MIME_MAP[ext];
   if (!mediaType) {
@@ -332,6 +332,7 @@ export async function readImage(filePath: string): Promise<ToolResult> {
   const base64 = Buffer.from(buffer).toString("base64");
 
   const resized = await resizeImage(base64);
+  const source = inputPath(cwd, filePath);
 
   if (resized.kind === "decoded") {
     log.debug("image read", { path: filePath, size: file.size, mediaType: resized.mimeType, resized: resized.wasResized });
@@ -342,7 +343,7 @@ export async function readImage(filePath: string): Promise<ToolResult> {
     const note = `(${size}${encoding})`;
     return {
       content: [
-        { type: "image", mediaType: resized.mimeType, data: resized.data },
+        { type: "image", mediaType: resized.mimeType, data: resized.data, source },
         { type: "text", text: note },
       ],
       outcome: "ok",
@@ -358,7 +359,7 @@ export async function readImage(filePath: string): Promise<ToolResult> {
   // Without the decoder nothing is known about the bytes, so they go as the extension names them.
   log.debug("image read (no decoder)", { path: filePath, size: file.size, mediaType });
   return {
-    content: [{ type: "image", mediaType, data: base64 }],
+    content: [{ type: "image", mediaType, data: base64, source }],
     outcome: "ok",
   };
 }
@@ -642,6 +643,8 @@ function createReadDefinition(options?: ReadDefinitionOptions): RuntimeTool {
       { ...READ_INPUT_SCHEMA, properties: { ...READ_INPUT_SCHEMA.properties, path: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] } } },
       { ...searchDefinition.inputSchema, required: ["path", "pattern"] },
     ] },
+    // `limit` counts lines here, which another tool's `limit` need not (ARCH-TOOLS-069).
+    inputKeySynonyms: new Map([["limit", ["max_lines"]]]),
     codeMode: "shared",
     codeModeOutput: textCodeModeOutput,
     isConcurrencySafe: true,
@@ -688,7 +691,7 @@ function createReadDefinition(options?: ReadDefinitionOptions): RuntimeTool {
       const page: PageOptions = { budget, raw, has: context.capabilities };
 
       try {
-        if (isImageExtension(ext)) return await readImage(resolvedPath);
+        if (isImageExtension(ext)) return await readImage(resolvedPath, context.executionCwd);
         if (multiRanges) return await readTextMultiRange(resolvedPath, multiRanges, record, page, context.signal);
         return await readText(resolvedPath, offset, limit, record, page, {
           map: hasMap,

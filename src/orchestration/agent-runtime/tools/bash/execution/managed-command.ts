@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 
 import type { CommandHandover } from "../../../../../infra/supervision/launch/command-handover.js";
-import { createStreamingSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
+import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
 import { isPersonShellId } from "../../../../../infra/substrate/person-shell.js";
 import type { HandoverAnswer, OwnedProcess } from "../../../../../infra/supervision/launch/owned-subprocess.js";
 import { formatDuration } from "../../../../../protocol/client/format.js";
@@ -276,7 +276,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
   let observedBytes = 0;
   let decoder = new TextDecoder();
   const settlementOutput = createShellOutputAccumulator();
-  let sanitizer = createStreamingSanitizer((text) => settlementOutput.push(text));
+  let sanitizer = createTerminalOutputSanitizer((text) => settlementOutput.push(text));
   let tailerStopped = false;
   let tailerFinishing = false;
   const watchPlace = input.watch;
@@ -350,7 +350,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
         observedBytes = 0;
         settlementOutput.reset();
         decoder = new TextDecoder();
-        sanitizer = createStreamingSanitizer((text) => settlementOutput.push(text));
+        sanitizer = createTerminalOutputSanitizer((text) => settlementOutput.push(text));
       }
       let chunkStart = observedBytes;
       observedBytes = await readSpoolGrowth({ size, slice: (start, end) => file.slice(start, end) }, observedBytes, (bytes) => {
@@ -359,7 +359,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
         feedWatch(chunkStart, bytes);
         chunkStart += bytes.length;
       });
-      if (!tailerStopped) emitTail?.(settlementOutput.displayTail());
+      if (!tailerStopped) emitTail?.(settlementOutput.displayTail(sanitizer.openLine()));
     } catch {
       // The process can race creation of its spool.
     }
@@ -400,7 +400,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       await pollLog(true);
       sanitizer.push(decoder.decode());
       sanitizer.finish();
-      if (!released) emitTail?.(settlementOutput.displayTail());
+      if (!released) emitTail?.(settlementOutput.displayTail(sanitizer.openLine()));
       stopTailer();
     })();
     return finishTailerPromise;

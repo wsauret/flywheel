@@ -56,6 +56,18 @@ describe("watch stream", () => {
     expect(events[0]?.text).toBe("red\n100%");
   });
 
+  it("shows the last frame of a progress line that arrives in pieces whose frames add up to more than 2,000 bytes", () => {
+    const { watch, events } = stream();
+    const frames = Array.from({ length: 200 }, (_, index) => `step ${index} of 200`);
+    feed(watch, `${frames.slice(0, 150).join("\r")}\rstep 15`, 0);
+    expect(watch.unfinished()).toBe("step 15");
+    // The last frame only clears the row, and a carriage return before the
+    // line feed ends the line, so the line shows the frame before it.
+    feed(watch, `0 of 200\r${frames.slice(151).join("\r")}\r100%\r\u001b[K\r\n`, 50);
+    watch.tick(250);
+    expect(events).toEqual([{ text: "100%", position: bytes(`${frames.join("\r")}\r100%\r\u001b[K\r\n`).length, dropped: 0 }]);
+  });
+
   it("passes a burst of 10, reports drops at the next 2-second refill and keeps the recovered source running", () => {
     const { watch, events, stops } = stream();
     // One event every 200 ms: the burst covers 200 to 2,000 ms, one token

@@ -143,7 +143,7 @@ function failed(command: string, error: typeof failure.Type): ToolResult {
   return { outcome: "error", content: `${code}: ${message} (${delivery}, retry: ${retry}). ${remedy} ${inspect}` }
 }
 
-async function imageResult(home: string, capture: typeof screenshot.Type): Promise<ToolResult> {
+async function imageResult(home: string, capture: typeof screenshot.Type, window: string | undefined): Promise<ToolResult> {
   // The CLI caps PNGs at 64 MiB. Read its fixed file before cleanup instead of piping a larger base64 envelope.
   const bytes = readFileUnder(home, capture.path, { maxBytes: 64 * 1024 * 1024 })
   const image = bytes?.toString("latin1", 0, 8) === "\x89PNG\r\n\x1a\n" ? await resizeImageWithin(bytes, MAX_FINALIZED_IMAGE_BYTES) : undefined
@@ -151,7 +151,8 @@ async function imageResult(home: string, capture: typeof screenshot.Type): Promi
     return { outcome: "error", content: "Cannot decode or confirm the window image. Inspect controls with a snapshot instead." }
   }
   const text = `Window capture ${capture.width}x${capture.height} pixels, display scale ${capture.scale_factor}. Returned image ${image.width}x${image.height} pixels. For clickPoint, measure the visible window in the returned image, excluding shadows. On each axis, subtract the window's top-left offset in pixels, then multiply by its native size from windows divided by its visible size in pixels. If the edges are unclear, use a ref instead.`
-  return { outcome: "ok", content: [{ type: "image", mediaType: image.mimeType, data: image.data }, { type: "text", text }] }
+  const source = window === undefined ? {} : { source: `window ${window}` }
+  return { outcome: "ok", content: [{ type: "image", mediaType: image.mimeType, data: image.data, ...source }, { type: "text", text }] }
 }
 
 /** One line per control keeps large snapshots searchable through the normal tool-output boundary. */
@@ -165,8 +166,9 @@ function snapshotText({ tree, ...summary }: typeof snapshot.Type): string {
   return lines.join("\n")
 }
 
-/** Decode one CLI reply. Never quote stderr, a failed parse, or an image payload in text. */
-export async function desktopOutput(command: string, result: OwnedCommandResult, home: string, remember: (id: string) => void): Promise<ToolResult> {
+/** Decode one CLI reply. Never quote stderr, a failed parse, or an image payload in text. `window` is the window that
+ *  the command targets, which a screenshot names as the source of its image. */
+export async function desktopOutput(command: string, result: OwnedCommandResult, home: string, window: string | undefined, remember: (id: string) => void): Promise<ToolResult> {
   if (result.timedOut) return unknownOutcome("Computer use timed out.")
   if (result.stdoutTruncated) return unknownOutcome("The desktop response was too large. Narrow the observation.")
   let raw: unknown
@@ -189,7 +191,7 @@ export async function desktopOutput(command: string, result: OwnedCommandResult,
       const data = { ...reply.data, supported_surfaces: reply.data.supported_surfaces.filter(isAppSurface) }
       return { outcome: "ok", content: `${JSON.stringify(data)}\nPermissions alone do not prove desktop access. ${setup[data.platform]}` }
     }
-    case "screenshot": return imageResult(home, reply.data)
+    case "screenshot": return imageResult(home, reply.data, window)
     case "snapshot": return { outcome: "ok", content: snapshotText(reply.data) }
     default: {
       const text = JSON.stringify(reply.data)

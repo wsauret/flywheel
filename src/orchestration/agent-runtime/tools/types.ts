@@ -184,6 +184,9 @@ export const textCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
     : { ...boundedStringCodeModeOutput.encode(result), script: result.outcome === "ok" ? "text" as const : "reject" as const },
 });
 
+/** Synonyms of argument keys, by the declared key. */
+export type KeySynonyms = ReadonlyMap<string, readonly string[]>;
+
 export interface RuntimeTool {
   name: string;
   action: ToolAction;
@@ -203,6 +206,9 @@ export interface RuntimeTool {
   /** Optional schema for dispatch coercion and validation before execution gates.
    *  Use when executable inputs include fields omitted from the provider-facing schema. */
   inputValidationSchema?: RuntimeToolInput;
+  /** Synonyms of the tool's top-level argument keys that mean the declared key only in this tool, such as a time
+   *  unit, by the declared key. Dispatch coercion reads them as it reads the shared synonyms (ARCH-TOOLS-069). */
+  inputKeySynonyms?: KeySynonyms;
   /** Reference material that belongs to the tool's contract when the tree offers the tool in short form, such as the
    *  dispatch tool's persona catalog (ARCH-CONTEXT-039). A full-form tool renders it elsewhere. */
   contractReference?: () => string;
