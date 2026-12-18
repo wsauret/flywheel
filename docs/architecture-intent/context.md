@@ -84,7 +84,7 @@ User-global and project instructions, memory, and loaded skills are point-in-tim
 
 ## ARCH-CONTEXT-018: Agents share one stable prompt prefix
 
-Every workflow agent and subagent gets one generic handoff schema and one stable system-prompt tier, and every agent and side call of a chat tree gets byte-identical tools, descriptions and schemas included. An agent's own material, its brief, instructions, context bundle, output contract, and the advertised tools that its grant refuses, goes in its opening user turn on every route, never in the system prompt. A fork does not copy another agent's grant. Material shared by one workflow or session, such as approved parent intent, renders once in the session tier after the stable prefix.
+Every workflow agent and subagent gets one generic handoff schema and one stable system-prompt tier, and every agent and side call of a chat tree below its root gets byte-identical tools, descriptions and schemas included. An agent's own material, its brief, instructions, context bundle, output contract, and the advertised tools that its grant refuses, goes in its opening user turn on every route, never in the system prompt. A fork does not copy another agent's grant. Material shared by one workflow or session, such as approved parent intent, renders once in the session tier after the stable prefix.
 Because: tools come first in a cached request, so a per-agent tool set or system prompt breaks cache reuse across siblings.
 Not: narrowing an agent's tool set by persona instead of refusing ungranted calls at execution.
 
@@ -163,7 +163,7 @@ One context admission budget bounds what enters the next request between request
 
 ## ARCH-CONTEXT-035: A rule has one home in a request
 
-Flywheel-owned text of one request states each rule once. A rule about one tool input lives on that input. A rule about one tool lives in that tool's description, or in its contract when the tree offers the tool in short form, and a rule that spans tools lives in the system prompt. The system prompt holds no list or summary of the tools that the request carries.
+Flywheel-owned text of one request states each rule once. A rule about one tool input lives on that input. A rule about one tool lives in that tool's description, or in its contract when the tree offers the tool in short form, and a rule that spans tools lives in the system prompt. The system prompt holds no list or summary of the tools that the request carries. A recorded reminder (ARCH-CONTEXT-022) may state a rule again at the turn where it applies.
 Because: A second copy costs tokens on every request and drifts from the first.
 Not: Repeating a rule in each place where a model might look for it.
 
@@ -226,3 +226,8 @@ A spilled context file is a derived view of the attempt's recorded context. The 
 
 Every provider conversion labels each image that it sends through one labeler, from the image bytes and the source that the producing tool recorded with the image. A producer records a source and never writes an id or a label into text. Pooled tool-result images and Code Mode results therefore carry the same label as an image inside its own result.
 Not: A path in each producer's text note.
+
+## ARCH-CONTEXT-049: Root-only tools stay out of the shared tool list
+
+A tool that only the root may call is absent from the tools of every other agent and side call of the tree. Those agents and side calls still get byte-identical tools.
+Because: a tool that no reader of the shared list can call costs tokens on every request and invites refused calls.
