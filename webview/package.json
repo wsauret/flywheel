@@ -8,7 +8,7 @@
     "build": "bun run build.ts"
   },
   "dependencies": {
-    "@solid-primitives/keyed": "^1.5.3",
+    "@solid-primitives/keyed": "^3.0.0",
     "effect": "4.1.2",
     "entities": "9.0.0",
     "highlight.js": "^11.12.0",
