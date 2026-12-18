@@ -1,4 +1,4 @@
-import { ASK_USER_TOOL_DEFINITION, createAskUserTool, type AskUserToolDeps } from "../agent-runtime/tools/sessions/ask-user.js"
+import { createAskUserTool, type AskUserToolDeps } from "../agent-runtime/tools/sessions/ask-user.js"
 import type { ToolDeclaration } from "../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../module-contract/module-catalog.js"
 
@@ -15,7 +15,9 @@ const askUser = {
       capabilities: ["ask-user"],
       create: ({ kernel, modules }) => {
         const controller = kernel.askUser
-        if (!controller) return { unusable: { tool: ASK_USER_TOOL_DEFINITION, reason: "no ask-user controller available" } }
+        // Only a root chat holds a controller (PI-AGENT-024). Every other agent and side call of its tree omits the
+        // tool rather than advertising it refused, so their shared tool list stays free of it (ARCH-CONTEXT-049).
+        if (!controller) return { reason: "no ask-user controller available" }
         return {
           tool: createAskUserTool(controller, {}),
           // The decisions ask_user advertises belong to the tools that carry them,

@@ -64,7 +64,6 @@ describe("tool exposure of a tree-hosted agent", () => {
       [["web", () => webSearch], ["subagents", subagentsRuntime()], ["definition-overrides", overrides]],
     );
     const asking = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() }, [["definition-overrides", overrides]]);
-    const askingWithoutDecisions = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() });
     const hosted = await plan({ capabilities: ALL_CAPABILITIES, treeHosted: true }, [["definition-overrides", { ...overrides, available: () => false }]]);
     const chat = await plan({ capabilities: ALL_CAPABILITIES }, [["definition-overrides", { ...overrides, available: () => false }]]);
 
@@ -73,13 +72,11 @@ describe("tool exposure of a tree-hosted agent", () => {
       recall: "no conversation history available",
       subagent: "no subagent registry available",
       definition_overrides: "no definition override projection available",
-      ask_user: "no ask-user controller available",
       skill: "no skill registry available",
     };
     for (const name of ["web", "recall", "subagent", "definition_overrides"]) expect(advertised(hosted.tools.get(name)), name).toBe(advertised(surfaced.tools.get(name)));
     // Whether the agent can ask the person never changes the override tool's bytes.
     expect(advertised(asking.tools.get("definition_overrides"))).toBe(advertised(surfaced.tools.get("definition_overrides")));
-    expect(advertised(hosted.tools.get("ask_user"))).toBe(advertised(askingWithoutDecisions.tools.get("ask_user")));
     // The catalog guidelines render the skill revision, which the system prompt carries.
     expect(advertised(hosted.tools.get("skill"), false)).toBe(advertised(surfaced.tools.get("skill"), false));
     const context = makeContext();
@@ -92,6 +89,16 @@ describe("tool exposure of a tree-hosted agent", () => {
       expect(chat.tools.has(name), name).toBe(false);
       expect(chat.omitted, name).toContainEqual({ name, reason });
     }
+  });
+
+  // ARCH-CONTEXT-049: no agent below the root can ask the person, so no tree-hosted agent advertises ask_user.
+  it("leaves ask_user, which only a root chat may call, out of a tree-hosted agent's tools", async () => {
+    const root = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() });
+    const hosted = await plan({ capabilities: ALL_CAPABILITIES, treeHosted: true });
+
+    expect(root.usable.has("ask_user")).toBe(true);
+    expect(hosted.tools.has("ask_user")).toBe(false);
+    expect(hosted.omitted).toContainEqual({ name: "ask_user", reason: "no ask-user controller available" });
   });
 
   it("advertises bash to a tree-hosted agent without a shell runtime with a runner's bytes and refuses its calls", async () => {
@@ -121,7 +128,6 @@ describe("tool exposure of a tree-hosted agent", () => {
     const overrides = { ...definitionOverridesService(), prepare: async () => { preparations += 1; throw new Error("must not prepare"); } };
     const hosted = await plan({ capabilities: ALL_CAPABILITIES, treeHosted: true }, [["definition-overrides", overrides]]);
 
-    expect(hosted.tools.has("ask_user")).toBe(true);
     expect(hosted.tools.has("message_session")).toBe(true);
     const refused = await hosted.tools.get("definition_overrides")?.execute({ action: "keep-mine", path: "/project/demo.md" }, makeContext());
     expect(refused?.outcome).toBe("error");

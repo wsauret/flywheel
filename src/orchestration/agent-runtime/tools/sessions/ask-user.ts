@@ -12,7 +12,7 @@ import { questionRows } from "../../../session/agent-input/agent-input-projectio
 import { answeredAskUserResult } from "../../../session/history/ask-user-answer.js";
 import { type ResolveWorkflowLaunchTarget, workflowLaunchDecision, workflowRefusalText } from "../definitions/workflow-launch.js";
 import { workflowSource } from "../../../../infra/substrate/output/tools/workflow-call-source.js";
-import type { AdvertisedTool, RuntimeTool, ToolContext, ToolResult } from "../types.js";
+import type { RuntimeTool, ToolContext, ToolResult } from "../types.js";
 
 interface AskUserInput {
   [key: string]: unknown;
@@ -148,11 +148,6 @@ export interface AskUserToolDeps {
   workflowLaunch?: ResolveWorkflowLaunchTarget;
   definitionOverrideProposal?: (preparationId: string) => { readonly summary?: string } | undefined;
 }
-
-/** The ask_user tool with no typed decision bound to it. An agent that
- *  cannot ask the person advertises this form, so it names no decision
- *  surface of its own. */
-export const ASK_USER_TOOL_DEFINITION: AdvertisedTool = { ...ASK_USER_BASE, inputSchema: askUserInputSchema({}) };
 
 export function createAskUserTool(controller: AskUserController, deps: AskUserToolDeps): RuntimeTool {
   return {

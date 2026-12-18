@@ -631,28 +631,8 @@
         "learningReviewExecutable": false,
         "semanticBundle": null,
         "creation": {
-          "kind": "unusable",
-          "reason": "no ask-user controller available",
-          "tool": {
-            "name": "ask_user",
-            "action": "ask_user",
-            "description": "Ask the user multiple-choice questions. While the user is asking questions or discussing, reply in prose and keep the discussion going. Call `ask_user` only after the discussion settles, for a final confirmation or a decision you cannot make yourself. When you need the answer to continue, call this tool in the same turn as your explanation. Do not end that turn with a prose request for the user to reply. This call blocks: your turn stops until the user answers, and the user can be away for a long time. Only work that already runs in the background continues. So ask only when you cannot continue without the answer, and ask last: first finish all other work that does not depend on the answer, or start it in the background when it runs long. Do not ask about a small or reversible choice: decide it, continue, and report the choice in your final message. The UI adds an \"Other\" option, so do not add one.",
-            "promptGuidelines": [],
-            "promptExamples": null,
-            "codeMode": null,
-            "codeModeOutput": null,
-            "gateAdmission": null,
-            "execution": {
-              "mode": "foreground",
-              "traceKind": "tool"
-            },
-            "deferUntilAssistantCommitted": true,
-            "isConcurrencySafe": true,
-            "hasReservedPaths": false,
-            "uncappedOutput": false,
-            "validatesOwnInput": false,
-            "unboundedDuration": true
-          }
+          "kind": "omitted",
+          "reason": "no ask-user controller available"
         }
       },
       {

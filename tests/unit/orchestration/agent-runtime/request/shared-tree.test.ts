@@ -25,6 +25,7 @@ import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 import { testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js"
 import { makeContext } from "../tools/_fixtures.js"
 import { asModelClient } from "../_model-client.js"
+import { SESSION_TITLE_PURPOSE } from "../../../../../src/orchestration/agent-runtime/session-title-generation.js"
 
 const ALL = composeFirstPartyModules()
 const PAPERCUTS_OFF = composeFirstPartyModules(undefined, ["papercuts"])
@@ -238,6 +239,26 @@ describe("the module capture of a chat tree's shared host", () => {
       } finally {
         for (const agent of agents) await agent.end()
       }
+    }
+  })
+
+  // ARCH-CONTEXT-049: only the root chat asks the person, so the tools that every other agent and side call of the
+  // tree shares leave ask_user out, and no opening turn names it as refused.
+  it("gives every agent and side call of a tree the same tools, without the root-only ask_user", async () => {
+    const purposes: readonly AgentOptions["purpose"][] = [
+      SUBAGENT, WORKFLOW_AGENT, { kind: "chat-side-call" }, SESSION_TITLE_PURPOSE,
+      { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: "audit" } },
+      { kind: "chat-learning-review", review: { reviewRunId: "review" } },
+    ]
+    const agents = await Promise.all(purposes.map((purpose, index) => treeAgent("root-root-only", `agent-${index}`, purpose, () => ALL)))
+    try {
+      expect(agents[0]!.advertised).not.toContain("ask_user")
+      for (const agent of agents) {
+        expect(agent.definitions).toBe(agents[0]!.definitions)
+        expect(agent.appended.map((message) => typeof message.content === "string" ? message.content : "").join("\n")).not.toContain("ask_user")
+      }
+    } finally {
+      for (const agent of agents) await agent.end()
     }
   })
 
