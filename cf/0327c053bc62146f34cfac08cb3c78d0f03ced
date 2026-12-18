@@ -1,0 +1,46 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 357
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 167
+src/infra/platform/browser-login-return.ts
+  h_4b47e9e4a8b456 1-65
+src/orchestration/modules/remote/terminal/profile-send.ts
+  h_4b47e9e4a8b456 4-5,64-65,193,207-208,210,236-238,241-264
+src/protocol/client/auth/provider-account-copy.ts
+  h_4b47e9e4a8b456 64-66
+src/tui/hooks/overlays/modals/auth/auth-modal-login-input.ts
+  h_4b47e9e4a8b456 2,7-14
+src/tui/hooks/overlays/modals/auth/auth-modal-login-question.ts
+  h_4b47e9e4a8b456 4,34,47,57,79-89,98-101,105-110,124,142,152
+src/tui/hooks/overlays/modals/auth/use-auth-modal.ts
+  h_4b47e9e4a8b456 24,373-396
+src/tui/modals/auth/auth-modal-options.ts
+  h_4b47e9e4a8b456 87
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 549-550,555
+tests/helpers/browser-login-return.ts
+  h_4b47e9e4a8b456 1-9
+tests/unit/infra/platform/browser-login-return.test.ts
+  h_4b47e9e4a8b456 1-56
+tests/unit/orchestration/modules/remote/profile-send.test.ts
+  h_4b47e9e4a8b456 16,38,80,177,189-211
+tests/unit/tui/modals/auth/auth-modal-login-question.test.ts
+  h_4b47e9e4a8b456 10,179,185-200
+tests/unit/tui/modals/auth/auth-modal-login-render.test.tsx
+  h_4b47e9e4a8b456 66,79
+tests/unit/tui/modals/auth/auth-modal.test.ts
+  h_4b47e9e4a8b456 6,71,73-74,77-95,101-102,115-116
+webview/src/app/sheets/providers/providers-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 368
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cf0327c053bc62146f34cfac08cb3c78d0f03ced",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
