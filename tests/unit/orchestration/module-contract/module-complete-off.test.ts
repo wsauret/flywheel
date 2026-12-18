@@ -449,6 +449,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
         expect(orchestration).toContain("Workflows is On:");
         expect(orchestration).toContain("ask the person, and pass the answer as `input` to the next workflow.");
         expect(orchestration.includes("give it to one implementer subagent")).toBe(plan.tools.has("subagent"));
+        expect(orchestration.includes("and before the thresholds of the delegation guideline.")).toBe(plan.tools.has("subagent"));
         expect(orchestration).not.toContain("ask_user");
       }
       const reminder = composition.installedContributions.find((contribution) => contribution.domain === "turnReminders" && contribution.id === "workflow-orchestration");

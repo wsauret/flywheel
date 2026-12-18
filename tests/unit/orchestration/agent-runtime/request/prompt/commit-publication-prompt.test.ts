@@ -12,11 +12,11 @@ const promptRealmPath = mkdtempSync(join(tmpdir(), "commit-publication-prompt-")
 const engineeringDoctrine = loadEngineeringDoctrine(testDirectories(promptRealmPath));
 const COMMIT_MARKERS = [
   "A repository-changing unit is complete only when relevant verification passes and the unit is committed and pushed.",
-  "Commit and push before starting another unit or reporting completion.",
-  "use `commit + push` without asking for a publication-mode decision",
+  "Publish each unit before starting another unit or reporting completion.",
+  "publish with `commit + push` without asking for a publication-mode decision",
   "Run the repository's standard gates first.",
   "If unrelated concurrent work makes a global gate fail, prove that the failure is unrelated",
-  "run the narrowest relevant tests and lint or type checks for the unit's changed files, then commit and push.",
+  "run the narrowest relevant tests and lint or type checks for the unit's changed files, then publish the unit.",
   "Unrelated concurrent failures are not blockers.",
 ] as const;
 
