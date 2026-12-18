@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import { runMachineSetup, type MachineSetupDependencies, type SetupClient } from "../../../../../src/orchestration/modules/remote/cli/machine-setup.js"
 import type { SshCommand, SshTerminal } from "../../../../../src/orchestration/modules/remote/terminal/ssh-run.js"
+import { lingerNotice } from "../../../../../src/protocol/client/process-initiation-copy.js"
 import type { MachinePickerSnapshot, RemoteRuntimeSummary } from "../../../../../src/protocol/modules/remote/machine-picker.js"
 import { machinePlacementId } from "../../../../../src/protocol/modules/remote/project-creation.js"
 import type { RemoteSelection } from "../../../../../src/protocol/modules/remote/relay-device.js"
@@ -151,10 +152,12 @@ describe("flywheel remote machines setup", () => {
   test("over SSH: passes SSH's question to the person, pairs by key despite duplicate names, clones, sends the profile, and opens the project", async () => {
     const other = box({ runtimeId: "other-machine", projects: [placement("placement-other", "other")] })
     const client = fakeClient({ paired: [other, box()] })
-    const ssh = fakeSsh({ questions: ["Enter passphrase for key '/home/me/.ssh/id_ed25519': "], output: ["Scan this code with your phone's camera:", "  ▄▄▄ ▄ ▄▄▄", LINK, "The code expires at 10:00."], status: 0 })
+    const linger = "Lingering: turned on for ubuntu. Flywheel will keep running after you log out."
+    const ssh = fakeSsh({ say: [lingerNotice("ubuntu"), linger], questions: ["Enter passphrase for key '/home/me/.ssh/id_ed25519': "], output: ["Scan this code with your phone's camera:", "  ▄▄▄ ▄ ▄▄▄", LINK, "The code expires at 10:00."], status: 0 })
     const run = setup(client, ssh, ["the passphrase", "octocat/Spoon-Knife", "wOrK", ""])
     const status = await runMachineSetup(["ssh", "-i", "/keys/a b.pem", "ubuntu@203.0.113.7"], run.deps)
-    expect({ status, errors: run.errors }).toEqual({ status: 0, errors: [] })
+    expect({ status, errors: run.errors }).toEqual({ status: 0, errors: [linger] })
+    expect(run.printed).not.toContain(lingerNotice("ubuntu"))
     const [only] = ssh.runs
     expect(only?.command.slice(0, 4)).toEqual(["ssh", "-i", "/keys/a b.pem", "ubuntu@203.0.113.7"])
     // The machine gets this computer's release from that release's own installer.

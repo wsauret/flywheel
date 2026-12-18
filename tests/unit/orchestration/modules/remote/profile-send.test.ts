@@ -34,10 +34,11 @@ function provider(providerId: string, displayName: string, accounts: number): Au
 /** A project runtime of the paired machine, with the profiles `profiles` and
  *  the providers of the profile it shows. `bound` names a profile that the
  *  project is bound to, which its defaults view then shows. */
-function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[]; readonly manualProviders?: readonly string[]; readonly deviceCodeConfirmation?: string }) {
+function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[]; readonly manualProviders?: readonly string[]; readonly deviceCodeConfirmation?: string; readonly rejectDefault?: (revision: number) => string | undefined }) {
   const profiles = [...options.profiles]
   let providers = options.providers
   let selected = "default"
+  let eligibilityRevision = 1
   const sent: FrontendMutation[] = []
   const listeners = new Set<(event: FrontendEvent) => void>()
   const view = (): RuntimeAuthView => {
@@ -55,7 +56,7 @@ function fakeRuntime(options: { readonly profiles: readonly { readonly id: strin
     query: runtimeQuery({
       authStatusSnapshot: () => ({ snapshotPosition: 0, auth: view() }),
       "provider_models.query": ({ profileId, target }) => ({
-        profileId, target, eligibilityRevision: 1, providerDisplayName: target.providerId,
+        profileId, target, eligibilityRevision, providerDisplayName: target.providerId,
         autoEnableNewModels: !options.manualProviders?.includes(target.providerId),
         catalog: { kind: "available", provenance: "static", liveOutcome: "valid" },
         rows: (options.models ?? []).map((row) => ({ ...row, optInAvailable: true, configured: true })),
@@ -86,9 +87,14 @@ function fakeRuntime(options: { readonly profiles: readonly { readonly id: strin
         return { ok: true }
       },
       "auth.login.cancel": () => ({ ok: true }),
-      "provider_models.set_auto_enable": ({ queriedProfileId, target, enabled }) => ({
-        profileId: queriedProfileId, eligibilityRevision: 7, target, autoEnableNewModels: enabled,
-      }),
+      "provider_models.set_auto_enable": ({ queriedProfileId, queriedEligibilityRevision, target, enabled }) => {
+        const refusal = options.rejectDefault?.(queriedEligibilityRevision)
+        if (refusal !== undefined) {
+          eligibilityRevision += 1
+          throw new Error(refusal)
+        }
+        return { profileId: queriedProfileId, eligibilityRevision: 7, target, autoEnableNewModels: enabled }
+      },
       "provider_model.set": ({ queriedProfileId, queriedEligibilityRevision, target, modelId, checked }) => ({
         profileId: queriedProfileId, eligibilityRevision: queriedEligibilityRevision + 1, target,
         row: { modelId, checked, optInAvailable: true, configured: true },
@@ -223,6 +229,26 @@ describe("sending a profile to a paired machine", () => {
       { ...scope, type: "provider_model.set", modelId: "off-there", checked: true, queriedEligibilityRevision: 7 },
       { ...scope, type: "provider_model.set", modelId: "on-there", checked: false, queriedEligibilityRevision: 8 },
     ])
+  })
+
+  test.each([
+    { reason: "stale provider-model preference mutation", persistent: false, attempts: 2, copied: true },
+    { reason: "auth profile inputs changed during provider-model preference mutation", persistent: false, attempts: 2, copied: true },
+    { reason: "stale provider-model preference mutation", persistent: true, attempts: 16, copied: false },
+    { reason: "provider-model target is unavailable", persistent: false, attempts: 1, copied: false },
+  ])("retries only stale model settings on a fresh revision: $reason (persistent: $persistent)", async ({ reason, persistent, attempts, copied }) => {
+    const remote = fakeRuntime({
+      profiles: [], providers: [{ ...provider("openai", "OpenAI", 0), kind: "singleton", loginMethod: "api-key" }],
+      manualProviders: ["openai"],
+      rejectDefault: (revision) => persistent || revision === 1 ? reason : undefined,
+    })
+    const providers: ProfileProvider[] = [{ providerId: "openai", displayName: "OpenAI", credential: keys("sk-secret-one") }]
+    const { io, printed } = terminal()
+    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)).toBe(copied)
+    expect(printed).toEqual(["Work is now the default profile on box.", "OpenAI: copied", copied ? "Model settings: copied" : `Model settings: skipped: ${reason}`])
+    const revisions = remote.sent.flatMap((mutation) => mutation.type === "provider_models.set_auto_enable" ? [mutation.queriedEligibilityRevision] : [])
+    expect(revisions).toHaveLength(attempts)
+    expect(revisions.at(-1)).toBe(attempts)
   })
 
   test("copies the default without account choices only for a provider it signed in", async () => {

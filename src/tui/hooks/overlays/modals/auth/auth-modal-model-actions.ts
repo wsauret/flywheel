@@ -1,7 +1,7 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
-import { providerCatalogNeedsRetry, sameProviderModelTarget, type ProviderModelRow, type ProviderModelTarget, type ProviderModelView } from "../../../../../protocol/auth/provider-model-preference-protocol-types.js"
+import { isStaleProviderModelMutation, providerCatalogNeedsRetry, sameProviderModelTarget, type ProviderModelRow, type ProviderModelTarget, type ProviderModelView } from "../../../../../protocol/auth/provider-model-preference-protocol-types.js"
 import { providerModelChoices } from "../../../../../protocol/client/auth/provider-account-copy.js"
 import type { RuntimeAuthStatusScope, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import { observeModelCatalog } from "../model/observe-model-catalog.js"
@@ -249,7 +249,7 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
       const current = deps.view()
       if (current.kind !== "provider-models" || !sameProviderModelTarget(current.target, view.target) || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision) return
       const message = errorMessage(err)
-      if (message.includes("stale provider-model preference mutation") || message.includes("auth profile inputs changed during provider-model preference mutation")) await loadProviderModels(view.target, view.providerTitle, view.originCursor, { modelId: row.modelId, fallbackCursor: view.cursor, query: view.query, notice: STALE_PREFERENCE_NOTICE })
+      if (isStaleProviderModelMutation(message)) await loadProviderModels(view.target, view.providerTitle, view.originCursor, { modelId: row.modelId, fallbackCursor: view.cursor, query: view.query, notice: STALE_PREFERENCE_NOTICE })
       else deps.setView({ ...current, error: message })
     }
   }
@@ -298,7 +298,7 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
       if (request !== deps.currentRequest() || current.kind !== "provider-models") return
       const message = errorMessage(err)
       const settled = { ...current, rechecking: false, savingAutoEnable: action.type === "provider_models.set_auto_enable" ? false : current.savingAutoEnable }
-      if (message.includes("stale provider-model preference mutation") || message.includes("auth profile inputs changed during provider-model preference mutation")) {
+      if (isStaleProviderModelMutation(message)) {
         deps.setView(settled)
         const focused = visibleRows()[current.cursor]
         await loadProviderModels(view.target, view.providerTitle, view.originCursor, { modelId: focused?.modelId ?? "", fallbackCursor: current.cursor, query: current.query, notice: STALE_PREFERENCE_NOTICE })

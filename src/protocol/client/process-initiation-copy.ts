@@ -1,3 +1,6 @@
+/** Setup recognizes the installer's warning before it tries to turn lingering on over SSH. */
+export const LINGER_NOTICE_PREFIX = "Flywheel stops when you log out, because lingering is off for "
+
 /** The notice every surface of Process initiation shows on a Linux machine
  *  where lingering is off for the account (PI-REMOTE-030): the terminal and
  *  web Remote views, the phone, `flywheel remote status`, and `flywheel serve
@@ -7,5 +10,5 @@
  *  names needs the machine's administrator. The notice asks nothing and
  *  blocks nothing. */
 export function lingerNotice(user: string): string {
-  return `Flywheel stops when you log out, because lingering is off for ${user}. To keep Flywheel running after you log out, run \`sudo loginctl enable-linger ${user}\` on this machine.`
+  return `${LINGER_NOTICE_PREFIX}${user}. To keep Flywheel running after you log out, run \`sudo loginctl enable-linger ${user}\` on this machine.`
 }

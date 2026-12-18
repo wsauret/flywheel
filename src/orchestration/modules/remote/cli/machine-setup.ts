@@ -5,6 +5,7 @@ import type { StartupDirectories } from "../../../../infra/platform/files/direct
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { shutdownSignals, type ShutdownSignal } from "../../../../infra/process/shutdown-signals.js"
 import { runForegroundSuccessor } from "../../../../infra/update/distribution/foreground-successor.js"
+import { LINGER_NOTICE_PREFIX, lingerNotice } from "../../../../protocol/client/process-initiation-copy.js"
 import { isUnreadableRepository } from "../../../../protocol/git/repository-reference.js"
 import { bootstrapInstallerUrl, updateRepository } from "../../../../protocol/installation.js"
 import { canCreateProject, machineStatus, projectPlacements, type MachinePicker, type RemoteRuntimeSummary } from "../../../../protocol/modules/remote/machine-picker.js"
@@ -64,6 +65,7 @@ const SSH_EXAMPLE = "ssh ubuntu@203.0.113.7"
 const SSH_KEY_EXAMPLE = "ssh -i ~/.ssh/key.pem ubuntu@203.0.113.7"
 const REPOSITORY_EXAMPLE = "octocat/Spoon-Knife"
 const OPEN_LATER = "To open it later, run `flywheel --remote`."
+const LINGER_RESULT = "Lingering: "
 
 /** Where the installer puts the command on the machine, which a command
  *  over SSH reaches with no PATH setup. */
@@ -327,6 +329,7 @@ function askForSsh(deps: SetupSteps): SshTerminal["ask"] {
 async function pairOverSsh(client: SetupClient, ssh: SshCommand, installer: Installer | undefined, deps: SetupSteps): Promise<string | undefined> {
   deps.print(installer === undefined ? "Connecting to the machine with SSH..." : `Connecting to the machine with SSH. It gets Flywheel ${installer.version} there if it does not have it yet.`)
   const shown = Promise.withResolvers<string>()
+  let installerWarning: string | undefined
   let run: SshRun
   try {
     run = await deps.runSsh({ words: [...ssh.words, machineCommand(installer)], env: ssh.env }, {
@@ -334,7 +337,15 @@ async function pairOverSsh(client: SetupClient, ssh: SshCommand, installer: Inst
         const link = pairingLink(line)
         if (link !== undefined) shown.resolve(link)
       },
-      say: deps.print,
+      say: (line) => {
+        // The installer reports before setup can try passwordless sudo.
+        // Show its warning only if setup has no newer answer.
+        if (line.startsWith(LINGER_NOTICE_PREFIX)) installerWarning = line
+        else if (line.startsWith(LINGER_RESULT)) {
+          installerWarning = undefined
+          deps.error(line)
+        } else deps.print(line)
+      },
       ask: askForSsh(deps),
     })
   } catch (cause) {
@@ -356,6 +367,7 @@ async function pairOverSsh(client: SetupClient, ssh: SshCommand, installer: Inst
     }
   } finally {
     await run.end()
+    if (installerWarning !== undefined) deps.error(installerWarning)
   }
 }
 
@@ -551,6 +563,17 @@ function machineCommand(installer: Installer | undefined): string {
         `  printf '%s\\n' "$installer" | FLYWHEEL_VERSION="$v" FLYWHEEL_REPO=${shellQuoted(installer.repository)} sh >&2`,
         "fi",
       ]
+  // Pairing ends this SSH session before the machine clones the repository.
+  // Neither logind nor sudo can ask for a password here.
+  lines.push(
+    `if command -v loginctl >/dev/null && [ "$(loginctl show-user "$USER" -p Linger 2>/dev/null)" = Linger=no ]; then`,
+    `  if loginctl enable-linger --no-ask-password "$USER" 2>/dev/null || sudo -n loginctl enable-linger "$USER" 2>/dev/null; then`,
+    `    printf '%s\\n' "${LINGER_RESULT}turned on for $USER. Flywheel will keep running after you log out." >&2`,
+    `  else`,
+    `    printf ${shellQuoted(`${LINGER_RESULT}could not turn it on. ${lingerNotice("%s")}\\n`)} "$USER" "$USER" >&2`,
+    `  fi`,
+    `fi`,
+  )
   return `sh -c ${shellQuoted(["set -e", ...lines, `exec "${MACHINE_FLYWHEEL}" remote pair`].join("\n"))}`
 }
 

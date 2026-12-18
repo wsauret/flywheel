@@ -19,6 +19,11 @@ export function sameProviderModelTarget(left: ProviderModelTarget, right: Provid
   return providerModelTargetId(left) === providerModelTargetId(right)
 }
 
+/** Either the published revision or the profile inputs changed. Read the view again before another write. */
+export function isStaleProviderModelMutation(message: string): boolean {
+  return message.includes("stale provider-model preference mutation") || message.includes("auth profile inputs changed during provider-model preference mutation")
+}
+
 /** How a provider's model catalog was obtained, or why it could not be. Wire
  *  data: pickers explain provenance and failures from this, so the type lives
  *  with the protocol and the eligibility engine imports it. */

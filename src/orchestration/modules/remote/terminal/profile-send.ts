@@ -1,9 +1,10 @@
 import { Redacted } from "effect"
 
+import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { loginOutcome, type LoginStep, type LoginTarget } from "../../../../protocol/client/auth-login.js"
 import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginResult } from "../../../../protocol/auth/auth-login-protocol-types.js"
 import { authStatusCursor, type AuthOperationConfirmation, type AuthOperationSettlement, type AuthProviderStatus, type RuntimeAuthView } from "../../../../protocol/auth/auth-status-protocol-types.js"
-import type { ProviderModelTarget } from "../../../../protocol/auth/provider-model-preference-protocol-types.js"
+import { isStaleProviderModelMutation, type ProviderModelTarget, type ProviderModelView } from "../../../../protocol/auth/provider-model-preference-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import { cursorKey } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
 
@@ -339,10 +340,25 @@ function modelTarget(status: AuthProviderStatus): ProviderModelTarget | undefine
     : undefined
 }
 
+// Allow a burst of revisions from a background audit, one per model and
+// one at the end. Each query already waits for the profile refresh.
+const MODEL_SETTINGS_ATTEMPTS = 16
+
+async function sendProviderSettings(runtime: SendRuntime, profileId: string, target: ProviderModelTarget, enabled: boolean, choices: ProviderModelChoices | undefined): Promise<"copied" | "unchanged" | "failed"> {
+  for (let attempt = 1; ; attempt += 1) {
+    const view = await runtime.query({ type: "provider_models.query", profileId, target })
+    try {
+      return await applyProviderSettings(runtime, view, enabled, choices)
+    } catch (cause) {
+      if (attempt >= MODEL_SETTINGS_ATTEMPTS || !isStaleProviderModelMutation(errorMessage(cause))) throw cause
+    }
+  }
+}
+
 /** Sends the provider default even without account choices. Each change
  *  carries the eligibility revision of the change before it. */
-async function sendProviderSettings(runtime: SendRuntime, profileId: string, target: ProviderModelTarget, enabled: boolean, choices: ProviderModelChoices | undefined): Promise<"copied" | "unchanged" | "failed"> {
-  const view = await runtime.query({ type: "provider_models.query", profileId, target })
+async function applyProviderSettings(runtime: SendRuntime, view: ProviderModelView, enabled: boolean, choices: ProviderModelChoices | undefined): Promise<"copied" | "unchanged" | "failed"> {
+  const { profileId, target } = view
   let revision = view.eligibilityRevision
   const changeDefault = view.autoEnableNewModels !== enabled
   if (changeDefault) {
