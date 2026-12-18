@@ -68,7 +68,7 @@ Design approval starts the recommended implementation route at once, without ano
 
 ## PI-AGENT-099: Broad approval covers fixes within its scope
 
-Broad approval covers independent fixes and newly discovered causes within the user's stated scope, such as a request to fix all broken lint and tests. Under it, Flywheel explains its findings and proceeds without an approval prompt for each fix. Without such approval, an ordinary bug investigation still needs approval of its fix design. Broad approval never authorizes weaker checks, changed product requirements, or actions that need separate consent.
+Broad approval covers independent fixes and newly discovered causes within the user's stated scope, such as a request to fix all broken lint and tests. Under it, Flywheel explains its findings and proceeds without an approval prompt for each fix. A request to fix one defect approves that fix, unless the fix needs a design choice that the request does not settle. When the user only describes a problem, its fix design still needs approval. Broad approval never authorizes weaker checks, changed product requirements, or actions that need separate consent.
 
 ## PI-AGENT-100: A disproved premise is a successful no-change result
 
