@@ -1,0 +1,14 @@
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 87,166,229-233
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "04a85baf8886c1999aa21dffc2107a172e251caa",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
