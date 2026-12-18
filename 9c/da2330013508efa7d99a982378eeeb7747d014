@@ -1,0 +1,56 @@
+src/infra/process/container/container-mark.ts
+  h_4b47e9e4a8b456 1,336
+src/infra/process/container/process-container.ts
+  h_4b47e9e4a8b456 2,22-33,41-44,50,103,109-128,255-256,402-403,724-728,741-742,787-791,797,859-885
+src/infra/process/kernel/windows-process-api.ts
+  h_4b47e9e4a8b456 124-126,142-144,213,430-444
+src/infra/supervision/launch/owned-command-control.ts
+  h_4b47e9e4a8b456 6,37-40
+src/infra/supervision/launch/owned-command-supervisor.ts
+  h_4b47e9e4a8b456 23,137-140
+src/infra/supervision/launch/owned-subprocess-backend.ts
+  h_4b47e9e4a8b456 27-28,39,47,522-542,556-560,562-566,583-587
+src/orchestration/agent-runtime/tools/bash/bash-guidance.ts
+  h_4b47e9e4a8b456 62-66,147
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 366-368
+src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.ts
+  h_4b47e9e4a8b456 7,27-28,420-444,447-449,453-457,461,473
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 11-12,65-72,114-116,420,455-456,489,495,529
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 138,189,209
+src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.ts
+  h_4b47e9e4a8b456 5,56-60
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 37
+tests/integration/local/bash-owned-process.test.ts
+  h_4b47e9e4a8b456 119-142
+tests/unit/infra/process/container/container-mark.test.ts
+  h_4b47e9e4a8b456 300
+tests/unit/infra/process/container/process-container.test.ts
+  h_4b47e9e4a8b456 22,26,137-139,146,154-157,266-267,269-270,272,274,281-284,288-306,352,375
+tests/unit/infra/supervision/launch/_owned-subprocess-platform-fixtures.ts
+  h_4b47e9e4a8b456 78
+tests/unit/infra/supervision/launch/owned-command-supervisor.test.ts
+  h_4b47e9e4a8b456 9,34-35,83,85,87,104,394-396
+tests/unit/infra/supervision/launch/owned-subprocess-platform.test.ts
+  h_4b47e9e4a8b456 145-167
+tests/unit/orchestration/agent-runtime/request/prompt/agent-prompt.test.ts
+  h_4b47e9e4a8b456 159-164
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-background.test.ts
+  h_4b47e9e4a8b456 151-168
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 22,184-203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9cda2330013508efa7d99a982378eeeb7747d014",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
