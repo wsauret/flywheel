@@ -7,6 +7,7 @@ import type { RuntimeAuthView, RuntimeAuthLoginQuestion } from "../../../../../s
 import { createRoot, createSignal } from "solid-js"
 import { createModal, LOCAL_SIGN_IN } from "./auth-modal-test-harness.js"
 import { signInPage } from "../../../../../src/tui/terminal-attach.js"
+import { browserLoginPage } from "../../../../helpers/browser-login-return.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { recordedDispatch, runtimeDispatch } from "../../../../helpers/runtime-dispatch.js"
 import { useLoginQuestion } from "../../../../../src/tui/hooks/overlays/questions/use-login-question.js"
@@ -175,10 +176,26 @@ test("a terminal attached through the relay lets no runtime open the page, opens
   f.helper.answer(true)
   await tick()
   expect(f.requests[0]).toEqual({ type: "auth.login", providerId: question.providerId, instanceId: question.instanceId, loginQuestionId: question.questionId })
-  expect(f.view()).toMatchObject({ kind: "browser-auth", url: "https://example.com/login" })
+  expect(f.view()).toMatchObject({ kind: "browser-auth", url: "https://example.com/login", returnMode: "manual" })
   expect(f.opened).toEqual(["https://example.com/login"])
   expect(f.helper.submit("code")).toBe(true)
   expect(f.requests.filter((request) => request.type === "auth.login.complete")).toHaveLength(1)
+})
+
+test("a relay login question accepts the browser return once, even if a paste follows", async () => {
+  const { authorizeUri, address } = await browserLoginPage()
+  const f = fixture(Promise.resolve({ kind: "browser", providerId: question.providerId, operationId: "op", authorizeUri }), signInPage({ kind: "relay" }))
+  try {
+    f.helper.open(question)
+    f.helper.answer(true)
+    await tick()
+    expect(f.opened).toEqual([authorizeUri])
+    expect((await fetch(address)).ok).toBe(true)
+    f.helper.submit("late paste")
+    expect(f.requests.flatMap((request) => request.type === "auth.login.complete" ? [Redacted.value(request.input)] : [])).toEqual([address])
+  } finally {
+    f.helper.cancel()
+  }
 })
 
 test("uses the exact hidden-profile question, accepts one code and correlates settlement", async () => {

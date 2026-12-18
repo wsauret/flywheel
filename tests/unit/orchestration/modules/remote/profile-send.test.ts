@@ -13,6 +13,7 @@ import * as channel from "../../../../../src/protocol/modules/remote/relay-chann
 import { machinePlacementId } from "../../../../../src/protocol/modules/remote/project-creation.js"
 import type { FrontendEvent, FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../../src/protocol/runtime-liveness.js"
+import { browserLoginPage } from "../../../../helpers/browser-login-return.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 
@@ -34,7 +35,7 @@ function provider(providerId: string, displayName: string, accounts: number): Au
 /** A project runtime of the paired machine, with the profiles `profiles` and
  *  the providers of the profile it shows. `bound` names a profile that the
  *  project is bound to, which its defaults view then shows. */
-function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[]; readonly manualProviders?: readonly string[]; readonly deviceCodeConfirmation?: string; readonly rejectDefault?: (revision: number) => string | undefined }) {
+function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[]; readonly manualProviders?: readonly string[]; readonly authorizeUri?: string; readonly deviceCodeConfirmation?: string; readonly rejectDefault?: (revision: number) => string | undefined }) {
   const profiles = [...options.profiles]
   let providers = options.providers
   let selected = "default"
@@ -76,7 +77,7 @@ function fakeRuntime(options: { readonly profiles: readonly { readonly id: strin
         if (apiKey !== undefined) return { kind: "completed", providerId }
         const operationId = `op-${providerId}`
         const message = options.deviceCodeConfirmation
-        if (message === undefined) return { kind: "browser", operationId, providerId, authorizeUri: AUTHORIZE }
+        if (message === undefined) return { kind: "browser", operationId, providerId, authorizeUri: options.authorizeUri ?? AUTHORIZE }
         // The account the person signed in with replaces another one, which the flow asks about first.
         queueMicrotask(() => publish({ ...view(), confirmation: { kind: "confirmation", operationId, providerId, message } }))
         return { kind: "device_code", operationId, providerId, userCode: "ABCD-1234", verificationUri: AUTHORIZE }
@@ -173,7 +174,7 @@ describe("sending a profile to a paired machine", () => {
     expect(printed).toEqual([
       "Work is now the default profile on box.",
       `ChatGPT: sign in at ${AUTHORIZE}`,
-      "Paste the code or address the page shows, or press Enter to skip: ",
+      expect.stringContaining("copy the whole address from the address bar and paste it here"),
       outcome,
       "GitHub Copilot: already there",
       "Exa: already there",
@@ -183,6 +184,29 @@ describe("sending a profile to a paired machine", () => {
     expect(remote.sent[1]).toEqual({ type: "auth.login", providerId: "chatgpt", profileId: "work" })
     const completion = remote.sent[2]
     if (completion?.type === "auth.login.complete") expect(Redacted.value(completion.input)).toBe("the-code")
+  })
+
+  test.each([true, false])("the browser return alone signs in on the machine (interactive: %s)", async (interactive) => {
+    const { authorizeUri, address } = await browserLoginPage()
+    const remote = fakeRuntime({ profiles: [], providers: [provider("chatgpt", "ChatGPT", 0)], authorizeUri })
+    const { io, printed } = terminal([], interactive)
+    const providers: ProfileProvider[] = [{ providerId: "chatgpt", displayName: "ChatGPT", credential: { kind: "sign-in" } }]
+    const prompts: string[] = []
+    const answer = Promise.withResolvers<string>()
+    const result = await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, {
+      ...io,
+      openUrl: async () => fetch(address).then((page) => page.ok, () => { answer.resolve(""); return false }),
+      prompt: (question, options) => {
+        prompts.push(question)
+        options?.signal?.addEventListener("abort", () => answer.reject(new Error("Closed")))
+        return answer.promise
+      },
+    })
+    expect(result).toBe(true)
+    expect(prompts).toEqual(interactive ? [expect.stringContaining("Enter to skip")] : [])
+    expect(remote.sent.flatMap((request) => request.type === "auth.login.complete" ? [Redacted.value(request.input)] : [])).toEqual([address])
+    expect(printed).toContain("ChatGPT: signed in")
+    expect(printed.join(" ")).not.toContain(address)
   })
 
   test("with no person at the terminal, copies the keys and skips a sign-in that needs a pasted answer, naming the command that makes it later", async () => {

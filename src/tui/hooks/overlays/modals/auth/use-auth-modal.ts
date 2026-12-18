@@ -21,7 +21,7 @@ import { createAuthModalLoginQuestion } from "./auth-modal-login-question.js"
 import { createAuthModalLoginSettlement } from "./login/auth-modal-login-settlement.js"
 import { createAuthModalAccountActions, ownsTarget } from "./auth-modal-account-actions.js"
 import { createAuthModalSettingEdits } from "./auth-modal-setting-edits.js"
-import { createAuthModalLoginInput } from "./auth-modal-login-input.js"
+import { createAuthModalLoginInput, prepareBrowserLogin } from "./auth-modal-login-input.js"
 import { useSubscriptionSpendConsentControl } from "./use-subscription-spend-consent-control.js"
 import { createAuthModalProviderSettings } from "./auth-modal-provider-settings.js"
 import { createAuthModalProviderModelControls } from "./auth-modal-provider-model-controls.js"
@@ -370,17 +370,30 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
           openSignInPage(step.verificationUri)
           ended = await loginSettlement.awaitSettlement(step.operationId, attempt.signal)
         } else {
-          setState({ textDraft: "", view: { kind: "browser-auth", providerId, label: login.label, ownerLabel, url: step.authorizeUri } })
-          openSignInPage(step.authorizeUri)
-          const finished = loginSettlement.awaitSettlement(step.operationId, attempt.signal)
-          // The code or address the provider's page shows, for a browser whose callback cannot reach this machine.
-          const pasted = loginInput.awaitAnswer(attempt.signal).then(async (input) => {
-            if (!attemptCurrent(attempt.id) || !loginCurrent(login)) return finished
-            const completion = await deps.appService.dispatch({ type: "auth.login.complete", operationId: step.operationId, input: Redacted.make(input) })
-            if (!completion.ok) throw new Error(completion.error)
-            return finished
-          })
-          ended = await Promise.race([finished, pasted])
+          // This step can end in an account question while the login attempt stays open.
+          const waiting = new AbortController()
+          const signal = AbortSignal.any([attempt.signal, waiting.signal])
+          try {
+            const { address, ...page } = await prepareBrowserLogin(deps.signInPage, step.authorizeUri, signal)
+            if (!attemptCurrent(attempt.id)) return
+            const view = { kind: "browser-auth", providerId, label: login.label, ownerLabel, ...page } as const
+            setState({ textDraft: "", view })
+            openSignInPage(step.authorizeUri)
+            const finished = loginSettlement.awaitSettlement(step.operationId, attempt.signal)
+            const pasted = loginInput.awaitAnswer(signal).then((text) => Redacted.make(text))
+            const answer = address ? Promise.race([address, pasted]) : pasted
+            const submitted = answer.then(async (input) => {
+              if (signal.aborted || !attemptCurrent(attempt.id) || !loginCurrent(login)) return finished
+              waiting.abort()
+              if (address) setState({ textDraft: "", view: { ...view, submitted: true } })
+              const completion = await deps.appService.dispatch({ type: "auth.login.complete", operationId: step.operationId, input })
+              if (!completion.ok) throw new Error(completion.error)
+              return finished
+            })
+            ended = await Promise.race([finished, submitted])
+          } finally {
+            waiting.abort()
+          }
         }
         if (ended.kind !== "confirmation") { settlement = ended; break }
         const answered = await confirmReplace(ended)

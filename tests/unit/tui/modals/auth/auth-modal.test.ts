@@ -3,6 +3,7 @@ import { Redacted } from "effect"
 import { createRoot } from "solid-js"
 import { isConfigured, statusText } from "../../../../../src/tui/modals/auth/auth-modal-options.js"
 import { signInPage } from "../../../../../src/tui/terminal-attach.js"
+import { browserLoginPage } from "../../../../helpers/browser-login-return.js"
 import type { RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import {
   clearMocks,
@@ -67,24 +68,38 @@ describe("useAuthModal", () => {
     })
   })
 
-  it("a terminal attached through the relay asks no runtime to open the sign-in page and opens it here", async () => {
+  it("a terminal attached through the relay opens the sign-in page here and sends its return to the runtime", async () => {
     setAuthStatuses({ providerId: "chatgpt", source: "oauth", expired: true })
+    const { authorizeUri, address } = await browserLoginPage()
+    runtimeLogin.mockResolvedValueOnce({ kind: "browser", operationId: "login", providerId: "chatgpt", authorizeUri })
     await createRoot(async (dispose) => {
       const opened: string[] = []
-      const { modal, modals, sent } = createModal("default", undefined, { signInPage: signInPage({ kind: "relay" }), openBrowser: async (url) => { opened.push(url); return true } })
-      modal.openAuthModal()
-      modal.selectProvider(rowIndexOf(modal, "chatgpt"))
-      modals.input({ name: "r" })
-      await flush()
-      expect(sent("auth.login")).toEqual([{ type: "auth.login", providerId: "chatgpt", profileId: "default" }])
-      expect(modal.authView()).toMatchObject({ kind: "browser-auth", url: "https://auth.openai.com/test" })
-      expect(opened).toEqual(["https://auth.openai.com/test"])
-      dispose()
+      let response: Promise<Response> | undefined
+      try {
+        const { modal, modals, sent } = createModal("default", undefined, { signInPage: signInPage({ kind: "relay" }), openBrowser: async (url) => {
+          opened.push(url)
+          response = fetch(address)
+          return (await response).ok
+        } })
+        modal.openAuthModal()
+        modal.selectProvider(rowIndexOf(modal, "chatgpt"))
+        modals.input({ name: "r" })
+        await flush()
+        expect(sent("auth.login")).toEqual([{ type: "auth.login", providerId: "chatgpt", profileId: "default" }])
+        expect(modal.authView()).toMatchObject({ kind: "browser-auth", url: authorizeUri, returnMode: "automatic" })
+        expect(opened).toEqual([authorizeUri])
+        expect((await response)?.ok).toBe(true)
+        expect(sent("auth.login.complete").map(({ operationId, input }) => [operationId, Redacted.value(input)])).toEqual([["login", address]])
+      } finally {
+        dispose()
+      }
     })
   })
 
   it("reconnects expired ChatGPT with r and sends the pasted code to that login", async () => {
     setAuthStatuses({ providerId: "chatgpt", source: "oauth", expired: true })
+    const { authorizeUri, address } = await browserLoginPage()
+    runtimeLogin.mockResolvedValueOnce({ kind: "browser", operationId: "chatgpt-operation", providerId: "chatgpt", authorizeUri })
     await createRoot(async (dispose) => {
       const { modal, modals, sent } = createModal()
       modal.openAuthModal()
@@ -97,7 +112,8 @@ describe("useAuthModal", () => {
       await flush()
       expect(sent("auth.login")).toEqual([{ type: "auth.login", providerId: "chatgpt", profileId: "default", openBrowser: true }])
       expect(sent("auth.account.disconnect")).toEqual([])
-      expect(modal.authView()).toMatchObject({ kind: "browser-auth", url: "https://auth.openai.com/test" })
+      expect(modal.authView()).toMatchObject({ kind: "browser-auth", url: authorizeUri })
+      await expect(fetch(address)).rejects.toMatchObject({ code: "ECONNREFUSED" })
       modals.paste("  code-from-the-page#state  ")
       modals.input({ name: "return" })
       await flush()

@@ -84,7 +84,7 @@ export type AuthView =
   | { kind: "device-code"; providerId: CredentialProviderId; label: string; ownerLabel?: string; userCode?: string; url: string; question?: RuntimeAuthLoginQuestion }
   /** A browser login, with the field for the code or address that the provider's page shows; `submitted` once the
    *  person gave one, while the login checks it. */
-  | { kind: "browser-auth"; providerId: CredentialProviderId; label: string; ownerLabel?: string; url: string; submitted?: true; question?: RuntimeAuthLoginQuestion }
+  | { kind: "browser-auth"; providerId: CredentialProviderId; label: string; ownerLabel?: string; url: string; returnMode?: "automatic" | "manual"; submitted?: true; question?: RuntimeAuthLoginQuestion }
 
 /** The provider a nested view belongs to, so a provider that leaves the
  *  published list takes its view with it. */

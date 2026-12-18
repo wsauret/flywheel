@@ -63,7 +63,7 @@ describe("AuthModal device-code view", () => {
 describe("AuthModal browser login view", () => {
   it("shows the whole sign-in page link and a field for the code that the page shows", async () => {
     const url = "https://claude.com/cai/oauth/authorize?code=true&client_id=client-id&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=state-value"
-    const login = { kind: "browser-auth", providerId: "claude_agent_sdk", label: "Anthropic Subscription", url } as const
+    const login = { kind: "browser-auth", providerId: "claude_agent_sdk", label: "Anthropic Subscription", url, returnMode: "manual" } as const
     const [view, setView] = createSignal<AuthView>(login)
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
@@ -76,6 +76,7 @@ describe("AuthModal browser login view", () => {
       const frame = result.captureCharFrame()
       expect(frame.replace(/[│\s]/g, "")).toContain(url)
       expect(frame.replace(/[│\s]+/g, " ")).toContain("If the page shows a code, paste it here.")
+      expect(frame.replace(/[│\s]+/g, " ")).toContain("copy the whole address from the address bar and paste it here")
       expect(frame).toContain("Code or address")
       expect(frame).toContain("enter finish login")
       setView({ ...login, submitted: true })

@@ -365,6 +365,7 @@ test("the shared Authentication sheet submits and settles browser completion", a
     assert.deepEqual(mounted.opened(), ["https://provider.example/authorize"])
     // One field takes either the code that the provider's page shows or the local address that it opened.
     assert.equal(mounted.inputLabel(), "Code or address")
+    assert.match(mounted.text(), /copy the whole address from the address bar and paste it here/)
     assert.equal(mounted.finishDisabled(), true)
 
     mounted.typeCompletion("http://localhost/auth/callback?code=secret-code&state=expected")

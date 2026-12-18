@@ -1,6 +1,7 @@
 import type { RuntimeAuthLoginQuestion, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import { Redacted } from "effect"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
+import { prepareBrowserLogin } from "./auth-modal-login-input.js"
 import type { AuthModalDeps } from "./auth-modal-types.js"
 import type { AuthView } from "../../../../modals/auth/auth-modal-options.js"
 
@@ -30,6 +31,7 @@ interface AskingQuestion extends OwnedQuestion {
  *  and whether the person submitted the code that completes it. */
 interface LoginInProgress extends OwnedQuestion {
   readonly phase: "login"
+  readonly waiting: AbortController
   operationId?: string
   submitted?: true
 }
@@ -42,6 +44,7 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
     const owned = current
     current = undefined
     if (owned === undefined) return
+    if (owned.phase === "login") owned.waiting.abort()
     const request = owned.phase === "asking"
       ? { type: "auth.login.decline" as const, providerId: owned.question.providerId, loginQuestionId: owned.question.questionId }
       : { type: "auth.login.cancel" as const, loginQuestionId: owned.question.questionId, ...(owned.operationId === undefined ? {} : { operationId: owned.operationId }) }
@@ -51,6 +54,7 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
   function finish(owned: AskingQuestion | LoginInProgress, message?: string): void {
     if (current !== owned) return
     current = undefined
+    if (owned.phase === "login") owned.waiting.abort()
     if (message !== undefined) deps.showToast({ message, variant: "error" })
     deps.close()
   }
@@ -72,6 +76,17 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
     }
   }
 
+  function complete(owned: LoginInProgress, input: Redacted.Redacted<string>): void {
+    if (owned.operationId === undefined || owned.submitted) return
+    owned.submitted = true
+    owned.waiting.abort()
+    void deps.dispatch({ type: "auth.login.complete", operationId: owned.operationId, input }).then((result) => {
+      if (current === owned && !result.ok) { cancel(); deps.showToast({ message: `Login failed: ${result.error}`, variant: "error" }); deps.close() }
+    }).catch((error: unknown) => {
+      if (current === owned) { cancel(); deps.showToast({ message: `Login failed: ${errorMessage(error)}`, variant: "error" }); deps.close() }
+    })
+  }
+
   async function login(owned: LoginInProgress): Promise<void> {
     try {
       const question = owned.question
@@ -80,10 +95,19 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
       if (result.kind === "ignored") { finish(owned); return }
       if (result.kind === "browser") {
         owned.operationId = result.operationId
-        deps.setView({ kind: "browser-auth", providerId: question.providerId, label: question.providerDisplayName, url: result.authorizeUri, question })
+        const { address, ...page } = await prepareBrowserLogin(deps.signInPage, result.authorizeUri, owned.waiting.signal)
+        if (current !== owned) return
+        const view = { kind: "browser-auth", providerId: question.providerId, label: question.providerDisplayName, question, ...page } as const
+        deps.setView(view)
         deps.openSignInPage(result.authorizeUri)
         deps.prepareInput()
         observe(deps.auth())
+        if (address) {
+          const input = await address
+          if (current !== owned || owned.submitted) return
+          deps.setView({ ...view, submitted: true })
+          complete(owned, input)
+        }
       } else if (result.kind === "device_code") {
         owned.operationId = result.operationId
         deps.setView({ kind: "device-code", providerId: question.providerId, label: question.providerDisplayName, url: result.verificationUri, question, ...(result.userCode === undefined ? {} : { userCode: result.userCode }) })
@@ -97,6 +121,7 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
       }
     } catch (error) {
       if (current !== owned) return
+      owned.waiting.abort()
       current = undefined
       owned.onUndelivered?.()
       deps.showToast({ message: `Login failed: ${errorMessage(error)}`, variant: "error" })
@@ -114,7 +139,7 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
       const owned = current
       if (owned?.phase !== "asking") return
       if (!yes) { cancel(); deps.close(); return }
-      const accepted: LoginInProgress = { ...owned, phase: "login" }
+      const accepted: LoginInProgress = { ...owned, phase: "login", waiting: new AbortController() }
       current = accepted
       deps.setView({ kind: "login-question", question: accepted.question, choice: "login", submitting: true })
       void login(accepted)
@@ -124,13 +149,7 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
     submit(text: string): boolean {
       const owned = current
       if (owned?.phase !== "login") return false
-      if (owned.operationId === undefined || owned.submitted || text.trim() === "") return true
-      owned.submitted = true
-      void deps.dispatch({ type: "auth.login.complete", operationId: owned.operationId, input: Redacted.make(text) }).then((result) => {
-        if (current === owned && !result.ok) { cancel(); deps.showToast({ message: `Login failed: ${result.error}`, variant: "error" }); deps.close() }
-      }).catch((error: unknown) => {
-        if (current === owned) { cancel(); deps.showToast({ message: `Login failed: ${errorMessage(error)}`, variant: "error" }); deps.close() }
-      })
+      if (text.trim() !== "") complete(owned, Redacted.make(text))
       return true
     },
     ownsLogin: (): boolean => current?.phase === "login",

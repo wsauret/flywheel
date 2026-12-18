@@ -164,7 +164,7 @@ From their own computer, a person sets up another machine with one command whose
 
 ## PI-REMOTE-038: A profile send with no person at the terminal sends what it can
 
-When nobody can answer at the terminal, a profile send still copies API keys and model settings. A sign-in that shows a code waits until the person enters the code in a browser. A sign-in that needs a typed or pasted answer, or asks whether to replace an account, is skipped, and its result line names the command that makes it later. Such a skip still counts as success when something else reached the machine. A send that copied, signed in, and found nothing fails, so an agent can tell.
+When nobody can answer at the terminal, a profile send still copies API keys and model settings. It waits for sign-ins the person can finish in the browser alone, with a device code or an automatic return to Flywheel. It skips a sign-in that needs a typed or pasted answer or asks whether to replace an account. Its result line names the command that makes it later. Such a skip still counts as success when something else reached the machine. A send that copied, signed in, and found nothing fails, so an agent can tell.
 
 ## PI-REMOTE-039: Setup signs the machine in to GitHub with its own grant
 

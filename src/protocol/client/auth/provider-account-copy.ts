@@ -61,7 +61,9 @@ function formatEvidenceValue(value: NonNullable<Extract<SubscriptionUsageSpendSo
 export const BROWSER_LOGIN_COPY = {
   lead: (provider: string) => `Log in to ${provider} on its login page.`,
   open: "Open login page",
-  paste: "If the page shows a code, paste it here. If the page opens a local address that cannot connect, paste that full address here.",
+  localPaste: "If the page shows a code, paste it here. If the page opens a local address that cannot connect, paste that full address here.",
+  paste: "If the page shows a code, paste it here. If the browser ends on a page that cannot be reached, copy the whole address from the address bar and paste it here.",
+  waiting: "Waiting for the browser. If you sign in on another computer, paste the whole address from its address bar here.",
   placeholder: "Code or address",
   submitted: "Finishing login…",
 } as const

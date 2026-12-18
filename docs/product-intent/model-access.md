@@ -354,7 +354,7 @@ Each session keeps the auth profile it started with until the person switches th
 
 ## PI-MODEL-034: Sign-in from any client signs in the machine that runs the runtime
 
-Signing in, disconnecting, or renaming an account from any client changes the attached runtime's accounts, never those of the person's device. A terminal on the runtime's machine opens each sign-in page there, so a sign-in that returns to the machine needs no pasted code. A terminal or phone attached through the relay shows the sign-in address to open in the person's own browser. When the sign-in returns to the machine, that client also takes the code or final address the page ends on. For a device-code sign-in, it shows the code that the person enters on the provider's page.
+Signing in, disconnecting, or renaming an account changes the attached runtime's accounts, never those of the person's device. A terminal or phone shows the sign-in link. A terminal opens it on the person's computer, even when the runtime runs elsewhere. If the browser can return to Flywheel, nothing needs pasting. Otherwise the client takes the code the page shows. If the last page cannot load, it explains how to paste the whole address from the browser's address bar. For a device-code sign-in, the client shows the code to enter on the provider's page.
 
 ## PI-MODEL-035: An API key for another provider is refused
 

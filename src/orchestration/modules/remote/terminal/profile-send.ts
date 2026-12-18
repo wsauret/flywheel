@@ -1,6 +1,8 @@
 import { Redacted } from "effect"
 
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { listenForBrowserReturn } from "../../../../infra/platform/browser-login-return.js"
+import { BROWSER_LOGIN_COPY } from "../../../../protocol/client/auth/provider-account-copy.js"
 import { loginOutcome, type LoginStep, type LoginTarget } from "../../../../protocol/client/auth-login.js"
 import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginResult } from "../../../../protocol/auth/auth-login-protocol-types.js"
 import { authStatusCursor, type AuthOperationConfirmation, type AuthOperationSettlement, type AuthProviderStatus, type RuntimeAuthView } from "../../../../protocol/auth/auth-status-protocol-types.js"
@@ -59,8 +61,8 @@ export interface SendDestination {
 /** The terminal that the person sends from. */
 export interface SendTerminal {
   /** Whether a person can answer at this terminal. Without one, a sign-in
-   *  that needs a typed or pasted answer is skipped, and a device-code
-   *  sign-in waits for the browser alone (PI-REMOTE-038). */
+   *  that needs a typed or pasted answer is skipped. Other sign-ins wait
+   *  for the browser alone (PI-REMOTE-038). */
   readonly interactive: boolean
   readonly print: (line: string) => void
   /** Resolves with the trimmed answer. Rejects when the person presses
@@ -188,7 +190,7 @@ async function signIn(runtime: SendRuntime, notices: LoginNotices, terminal: Sen
     if (outcome.kind === "failed") return { kind: "skipped", reason: outcome.message }
     if (outcome.kind === "connected") return { kind: "signed in" }
     const step: LoginStep = outcome.step
-    if (!terminal.interactive && (step.kind === "prompt" || step.kind === "browser")) {
+    if (!terminal.interactive && step.kind === "prompt") {
       await stop()
       return needsPerson(profile)
     }
@@ -202,15 +204,10 @@ async function signIn(runtime: SendRuntime, notices: LoginNotices, terminal: Sen
       continue
     }
     if (step.kind !== "device-code" && step.kind !== "browser") return { kind: "skipped", reason: `the machine asked for a ${step.kind} step that this command does not take` }
-    const page = step.kind === "device-code" ? step.verificationUri : step.authorizeUri
-    terminal.print(step.kind === "device-code" && step.userCode !== undefined
-      ? `${target.displayName}: open ${page} and enter the code ${step.userCode}.`
-      : `${target.displayName}: sign in at ${page}`)
-    void terminal.openUrl(page).catch(() => undefined)
-    const ended = terminal.interactive ? await settledOrLeft(runtime, notices, terminal, step) : await notices.ended(step.operationId)
-    if (ended.kind === "left") {
+    const ended = await settledOrLeft(runtime, notices, terminal, step)
+    if (ended.kind === "needs-person" || ended.kind === "left") {
       await stop()
-      return { kind: "skipped", reason: ended.reason }
+      return ended.kind === "needs-person" ? needsPerson(profile) : { kind: "skipped", reason: ended.reason }
     }
     if (ended.kind === "completed") return { kind: "signed in" }
     if (ended.kind === "failed") return { kind: "skipped", reason: ended.message }
@@ -236,21 +233,35 @@ async function ask(terminal: SendTerminal, prompt: RuntimeAuthLoginPrompt): Prom
   return answer === "" && prompt.allowEmpty !== true ? undefined : answer
 }
 
-/** Waits for a browser or device-code sign-in to settle while the terminal
- *  asks for the code or address that the sign-in page ends on. A pasted
- *  answer completes the flow; an empty one or Ctrl+C leaves it. */
-async function settledOrLeft(runtime: SendRuntime, notices: LoginNotices, terminal: SendTerminal, step: Extract<LoginStep, { kind: "device-code" | "browser" }>): Promise<AuthOperationSettlement | AuthOperationConfirmation | { readonly kind: "left"; readonly reason: string }> {
+/** Listen before showing the page. Only the first of a browser return and
+ *  a pasted answer can complete the operation. Enter or Ctrl+C leaves it. */
+async function settledOrLeft(runtime: SendRuntime, notices: LoginNotices, terminal: SendTerminal, step: Extract<LoginStep, { kind: "device-code" | "browser" }>): Promise<AuthOperationSettlement | AuthOperationConfirmation | { readonly kind: "needs-person" } | { readonly kind: "left"; readonly reason: string }> {
   const asking = new AbortController()
-  const settled = notices.ended(step.operationId)
-  const question = step.kind === "browser"
-    ? terminal.prompt("Paste the code or address the page shows, or press Enter to skip: ", { secret: true, signal: asking.signal })
-    : terminal.prompt("Waiting for the sign-in. Press Enter to skip it: ", { signal: asking.signal })
-  const answered = question.then(async (input): Promise<{ readonly kind: "left"; readonly reason: string } | AuthOperationSettlement | AuthOperationConfirmation> => {
-    if (input === "" || step.kind === "device-code") return { kind: "left", reason: SKIPPED_BY_PERSON }
-    const completion = await runtime.dispatch({ type: "auth.login.complete", operationId: step.operationId, input: Redacted.make(input) })
-    return completion.ok ? await settled : { kind: "left", reason: completion.error }
-  }, () => ({ kind: "left", reason: SKIPPED_BY_PERSON }) as const)
   try {
+    const listener = step.kind === "browser" ? await listenForBrowserReturn(step.authorizeUri, asking.signal) : undefined
+    if (step.kind === "browser" && !listener && !terminal.interactive) return { kind: "needs-person" }
+    const page = step.kind === "device-code" ? step.verificationUri : step.authorizeUri
+    terminal.print(step.kind === "device-code" && step.userCode !== undefined
+      ? `${step.provider.displayName}: open ${page} and enter the code ${step.userCode}.`
+      : `${step.provider.displayName}: sign in at ${page}`)
+    void terminal.openUrl(page).catch(() => undefined)
+    const settled = notices.ended(step.operationId)
+    const answers: Promise<Redacted.Redacted<string> | undefined>[] = []
+    if (listener) answers.push(listener.address)
+    if (terminal.interactive) {
+      const question = step.kind === "browser"
+        ? terminal.prompt(`${listener ? BROWSER_LOGIN_COPY.waiting : BROWSER_LOGIN_COPY.paste} Press Enter to skip: `, { secret: true, signal: asking.signal })
+        : terminal.prompt("Waiting for the sign-in. Press Enter to skip it: ", { signal: asking.signal })
+      answers.push(question.then((text) => step.kind === "browser" && text ? Redacted.make(text) : undefined, () => undefined))
+    }
+    if (answers.length === 0) return await settled
+    const answered = Promise.race(answers).then(async (input) => {
+      if (asking.signal.aborted) return settled
+      if (!input) return { kind: "left", reason: SKIPPED_BY_PERSON } as const
+      asking.abort()
+      const completion = await runtime.dispatch({ type: "auth.login.complete", operationId: step.operationId, input })
+      return completion.ok ? settled : { kind: "left", reason: completion.error } as const
+    })
     return await Promise.race([settled, answered])
   } finally {
     asking.abort()

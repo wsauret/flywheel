@@ -1,7 +1,16 @@
 import type { RuntimeAuthLoginPrompt } from "../../../../../protocol/auth/auth-login-protocol-types.js"
+import { listenForBrowserReturn } from "../../../../../infra/platform/browser-login-return.js"
 import type { AuthProviderAccountStatus } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import type { AuthModalDeps, AuthModalState, ManualLogin } from "./auth-modal-types.js"
 import type { AuthView, ProviderOption } from "../../../../modals/auth/auth-modal-options.js"
+
+/** A local runtime owns its own listener. A relay terminal must be ready for
+ *  the return before it shows the link or opens the browser. */
+export async function prepareBrowserLogin(page: AuthModalDeps["signInPage"], url: string, signal: AbortSignal) {
+  if (!page.opensLocally) return { url }
+  const listener = await listenForBrowserReturn(url, signal)
+  return { url, returnMode: listener ? "automatic" as const : "manual" as const, address: listener?.address }
+}
 
 /** Owns the one outstanding login answer. Leaving its attempt aborts the
  * wait; browser codes are credentials, not settings edits. */

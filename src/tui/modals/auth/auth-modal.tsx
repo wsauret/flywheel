@@ -546,11 +546,13 @@ function DeviceCodeView(props: { userCode?: string | undefined; url: string; que
  *  or address that the page shows. */
 function BrowserAuthView(props: { view: Extract<AuthView, { kind: "browser-auth" }>; presentation: TextEditorPresentation; width: number }) {
   const { theme } = useTheme()
+  const instructions = () => props.view.returnMode === "automatic" ? BROWSER_LOGIN_COPY.waiting
+    : props.view.returnMode === "manual" ? BROWSER_LOGIN_COPY.paste : BROWSER_LOGIN_COPY.localPaste
 
   return (
     <box flexDirection="column" gap={1}>
       <text ref={(el: TextRenderable) => { createEffect(() => { el.content = new StyledText([stLink(props.view.url)(stFg(theme.primary)(props.view.url))]) }) }} wrapMode="char" />
-      <text fg={theme.textMuted} wrapMode="word">{`${props.view.question ? LOGIN_QUESTION_COPY.lead(props.view.question) : BROWSER_LOGIN_COPY.lead(props.view.label)} ${BROWSER_LOGIN_COPY.paste}`}</text>
+      <text fg={theme.textMuted} wrapMode="word">{`${props.view.question ? LOGIN_QUESTION_COPY.lead(props.view.question) : BROWSER_LOGIN_COPY.lead(props.view.label)} ${instructions()}`}</text>
       <Show when={!props.view.submitted} fallback={<text fg={theme.textMuted}>{BROWSER_LOGIN_COPY.submitted}</text>}>
         <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1}>
           <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder={BROWSER_LOGIN_COPY.placeholder} width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
