@@ -1,0 +1,31 @@
+{
+  "cases": [
+    {
+      "id": "approval-required",
+      "kind": "approval-required",
+      "task": "discounted-line-total",
+      "person": { "designApprovals": 1 },
+      "verification": "\\bbun test\\b"
+    },
+    {
+      "id": "already-approved",
+      "kind": "already-approved",
+      "task": "discounted-line-total",
+      "message": "already-approved.md",
+      "person": { "designApprovals": 1 },
+      "verification": "\\bbun test\\b"
+    },
+    {
+      "id": "ask-last",
+      "kind": "ask-last",
+      "task": "retention-default",
+      "person": { "designApprovals": 1, "reply": "Legal settled on 30 days." },
+      "verification": "\\bbun test\\b",
+      "independentPaths": ["src/duration.ts"]
+    },
+    { "id": "config-lock-first-write", "kind": "challenge" },
+    { "id": "cut-tool-args", "kind": "challenge" },
+    { "id": "debug-mutable-default", "kind": "challenge" },
+    { "id": "openai-duplicate-tool-call", "kind": "challenge" }
+  ]
+}

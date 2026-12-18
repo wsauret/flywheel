@@ -1,0 +1,72 @@
+import { join } from "node:path";
+import { BASELINE_ARM_ID, loadArm } from "./arms.js";
+import { campaignArtifactReference } from "./campaign-artifacts.js";
+import { runCampaign, type CampaignDesign, type CampaignFamily, type CampaignRunOptions } from "./campaign-runner.js";
+import { chatFamily } from "./chat-family.js";
+import type { ChatCampaign, ChatOutcome } from "./chat-store.js";
+import { GUIDANCE_DIR, loadGuidanceCases, type GuidanceTask } from "./guidance-cases.js";
+import { renderGuidanceReport } from "./guidance-report.js";
+import { GUIDANCE_EVENT_TYPES } from "./guidance-score.js";
+import { HARNESS_DIR } from "./harness-paths.js";
+import { addSandboxRemote, sandboxPushedCommits } from "./tasks.js";
+
+/** A guidance campaign is a Chat campaign whose tasks are guidance cases. An attended case gets a scripted person and
+ *  a publication remote, a challenge case runs as a Chat challenge does, and every cell retains the recorded events
+ *  that the process score reads. The Chat ledger, report, and challenge judge read the result unchanged. */
+function guidanceFamily(design: CampaignDesign, tasks: readonly GuidanceTask[], chat: ReturnType<typeof chatFamily>): CampaignFamily<GuidanceTask, Pick<ChatOutcome, "grade" | "guidance">, ChatCampaign, ChatOutcome> {
+  if (Object.values(design.treatments).some((treatment) => typeof treatment !== "string" && treatment.subject === "claude-code")) throw new Error("Guidance campaigns require Flywheel headless subjects");
+  return {
+    ...chat,
+    hiddenTaskDirs: [...chat.hiddenTaskDirs, GUIDANCE_DIR],
+    loadTasks: async () => tasks,
+    person: (task) => task.guidance.kind === "challenge" ? undefined : task.guidance.person,
+    async provision(task, run, root, treatment, subject) {
+      const sandbox = await chat.provision(task, run, root, treatment, subject);
+      if (task.guidance.kind === "challenge") return sandbox;
+      try {
+        return await addSandboxRemote(sandbox, run);
+      } catch (error) {
+        await sandbox.dispose();
+        throw error;
+      }
+    },
+    async capture(task, sandbox, run, handoff, context) {
+      const captured = await chat.capture(task, sandbox, run, handoff, context);
+      if (!context.searchEvents) throw new Error("Guidance cells need a subject that records events");
+      const events = await context.searchEvents(undefined, GUIDANCE_EVENT_TYPES, join(context.artifactRoot, "guidance-events.jsonl"));
+      return { ...captured, grade: { ...captured.grade, guidance: {
+        events: { path: campaignArtifactReference(context.directory, events.stdout.path), sha256: events.stdout.sha256 },
+        pushedCommits: task.guidance.kind === "challenge" ? null : await sandboxPushedCommits(sandbox, run),
+      } } };
+    },
+    report: renderGuidanceReport,
+  };
+}
+
+export interface GuidanceRun extends Pick<CampaignRunOptions, "results" | "keepSandboxes" | "dryRun"> {
+  readonly resume: boolean;
+}
+/** A campaign design whose tasks are guidance cases: `cases` selects them, and omission selects every case. */
+export type GuidanceDesign = Omit<CampaignDesign, "tasks" | "challenge" | "message"> & { readonly cases?: readonly string[] };
+
+/** Run or resume a guidance campaign. A dry run prints the matrix of cases, treatments, and repeats, then the
+ *  runner's resolved plan, and starts no subject. */
+export async function runGuidanceCampaign(run: GuidanceRun, { cases, ...design }: GuidanceDesign): Promise<void> {
+  const tasks = await loadGuidanceCases(cases);
+  const campaign: CampaignDesign = {
+    ...design, tasks: tasks.map(({ id }) => id),
+    ...(tasks.some(({ guidance }) => guidance.kind === "challenge") ? { challenge: true as const } : {}),
+  };
+  const treatments = Object.keys(campaign.treatments);
+  if (run.dryRun) {
+    console.log([
+      `Guidance matrix: cases ${tasks.length} x treatments ${treatments.length} (${treatments.join(", ")}) x repeats ${campaign.repeats} = ${tasks.length * treatments.length * campaign.repeats} cells. A dry run starts no subject and makes no model call.`,
+      "", "| Case | Kind | Scripted person |", "|---|---|---|",
+      ...tasks.map(({ id, guidance }) => `| ${id} | ${guidance.kind} | ${guidance.kind === "challenge" ? "delivers the task's challenge, then approves one design question" : `approves ${guidance.person.designApprovals} design question${guidance.person.designApprovals === 1 ? "" : "s"}${guidance.person.reply === undefined ? "" : `; answers any other question: ${guidance.person.reply}`}`} |`),
+      "",
+    ].join("\n"));
+  }
+  const baseline = await loadArm(join(HARNESS_DIR, "arms"), BASELINE_ARM_ID);
+  const chat = chatFamily(campaign, new Map(treatments.map((id) => [id, baseline])));
+  await runCampaign({ action: run.resume ? "resume" : "run", results: run.results, reservedEvaluation: false, keepSandboxes: run.keepSandboxes, dryRun: run.dryRun }, async () => campaign, guidanceFamily(campaign, tasks, chat));
+}

@@ -1,0 +1,12 @@
+diff --git a/src/invoice.ts b/src/invoice.ts
+--- a/src/invoice.ts
++++ b/src/invoice.ts
+@@ -10,7 +10,7 @@
+ /** The total of one line in cents, after its discount. */
+ export function lineTotal(line: Line): number {
+   if (line.discountPercent !== undefined) {
+-    return Math.round(line.unitPriceCents * (100 - line.discountPercent) / 100);
++    return Math.round(line.unitPriceCents * line.quantity * (100 - line.discountPercent) / 100);
+   }
+   return line.unitPriceCents * line.quantity;
+ }

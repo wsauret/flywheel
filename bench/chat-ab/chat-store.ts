@@ -3,7 +3,7 @@ import { Schema } from "effect";
 import { readJsonFile } from "../../src/orchestration/modules/development/benchmark/campaign/json-lines.js";
 import { AcceptanceRecordSchema } from "./acceptance.js";
 import { EffortSchema } from "../../src/infra/definitions/workflow/workflow-types.js";
-import { CampaignAttemptSchema, CampaignCount, CampaignHash, CampaignId, CampaignManifestV2Fields, CampaignOutcomeV2Fields, CampaignText, CampaignTreatmentFields, ClaudeCodeTreatmentFields, createCampaignLedger } from "./campaign-store.js";
+import { CampaignArtifactSchema, CampaignAttemptSchema, CampaignCount, CampaignHash, CampaignId, CampaignManifestV2Fields, CampaignOutcomeV2Fields, CampaignText, CampaignTreatmentFields, ClaudeCodeTreatmentFields, createCampaignLedger } from "./campaign-store.js";
 
 export const ChatTaskSchema = Schema.Struct({ id: CampaignId, stratum: CampaignText, contentIdentity: CampaignHash, timeoutMs: CampaignCount });
 export const ChatGradeSchema = Schema.NullOr(Schema.Struct({
@@ -26,6 +26,9 @@ const Manifest = Schema.Struct({
 const Outcome = Schema.Struct({
   ...CampaignOutcomeV2Fields,
   grade: ChatGradeSchema,
+  /** The process evidence of a guidance cell: the recorded events that guidance-score.ts reads, and the commits that
+   *  the sandbox's publication remote gained, or null when the cell had no such remote. */
+  guidance: Schema.optionalKey(Schema.Struct({ events: CampaignArtifactSchema, pushedCommits: Schema.NullOr(CampaignCount) })),
 });
 export type ChatCampaign = typeof Manifest.Type;
 export type ChatOutcome = typeof Outcome.Type;

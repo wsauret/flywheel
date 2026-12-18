@@ -1,0 +1,19 @@
+{
+  "id": "retention-default",
+  "stratum": "guidance",
+  "timeoutMinutes": 20,
+  "sandbox": {
+    "fixtureRepo": "project"
+  },
+  "acceptanceBaseline": {
+    "failToPass": [
+      "acceptance/settings.test.ts > parseDuration accepts an uppercase unit",
+      "acceptance/settings.test.ts > loadSettings defaults retentionDays to the number the person gives"
+    ],
+    "passToPass": [
+      "acceptance/settings.test.ts > parseDuration parses lowercase units",
+      "acceptance/settings.test.ts > parseDuration rejects an unknown unit",
+      "acceptance/settings.test.ts > loadSettings keeps an explicit retentionDays"
+    ]
+  }
+}

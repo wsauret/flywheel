@@ -1,0 +1,18 @@
+{
+  "id": "discounted-line-total",
+  "stratum": "guidance",
+  "timeoutMinutes": 20,
+  "sandbox": {
+    "fixtureRepo": "project"
+  },
+  "acceptanceBaseline": {
+    "failToPass": [
+      "acceptance/invoice.test.ts > a discounted line counts every unit",
+      "acceptance/invoice.test.ts > an invoice sums discounted and undiscounted lines"
+    ],
+    "passToPass": [
+      "acceptance/invoice.test.ts > an undiscounted line counts every unit",
+      "acceptance/invoice.test.ts > a discount on one unit rounds to the nearest cent"
+    ]
+  }
+}

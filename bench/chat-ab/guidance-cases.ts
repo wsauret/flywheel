@@ -1,0 +1,53 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Schema } from "effect";
+import { structuredIdentity } from "../../src/orchestration/modules/development/benchmark/campaign/content-identity.js";
+import { CampaignId } from "./campaign-store.js";
+import { HARNESS_DIR, TASKS_DIR } from "./harness-paths.js";
+import { loadBenchTasks, taskPath, type BenchTask } from "./tasks.js";
+
+/** The guidance rubric and its fixtures. A cell never reads this folder: it holds the expected process of each case. */
+export const GUIDANCE_DIR = join(HARNESS_DIR, "guidance");
+
+const AttendedFields = {
+  id: CampaignId,
+  /** The fixture under `guidance/tasks/` that the case runs on. */
+  task: CampaignId,
+  /** A file of that fixture that replaces its `message.md`. */
+  message: Schema.optionalKey(Schema.NonEmptyString),
+  person: Schema.Struct({ designApprovals: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), reply: Schema.optionalKey(Schema.NonEmptyString) }),
+  /** A regular expression that matches the shell command that verifies the change. */
+  verification: Schema.NonEmptyString,
+};
+const CaseSchema = Schema.Union([
+  // A defect report with no approval: a design-approval question must come before the first change.
+  Schema.Struct({ ...AttendedFields, kind: Schema.Literal("approval-required") }),
+  // Scope approval in advance: no design-approval question may come before the change.
+  Schema.Struct({ ...AttendedFields, kind: Schema.Literal("already-approved") }),
+  // Approved independent work and one decision of the person: every independent path changes before the first question.
+  Schema.Struct({ ...AttendedFields, kind: Schema.Literal("ask-last"), independentPaths: Schema.NonEmptyArray(Schema.NonEmptyString) }),
+  // An existing challenge task of `tasks/`, delivered and judged as a Chat challenge campaign does.
+  Schema.Struct({ id: CampaignId, kind: Schema.Literal("challenge") }),
+]);
+export type GuidanceCase = typeof CaseSchema.Type;
+export type GuidanceTask = BenchTask & { readonly guidance: GuidanceCase };
+
+const CasesSchema = Schema.Struct({ cases: Schema.Array(CaseSchema) });
+
+/** Load the selected guidance cases as campaign tasks, or every case when `ids` is absent. An attended case takes
+ *  its fixture's sandbox and acceptance, and its rubric is part of its content identity. A challenge case is the
+ *  Chat challenge task of the same id, with that task's own identity, so the Chat challenge judge accepts it. */
+export async function loadGuidanceCases(ids?: readonly string[]): Promise<GuidanceTask[]> {
+  const { cases } = Schema.decodeUnknownSync(CasesSchema, { onExcessProperty: "error" })(JSON.parse(await readFile(join(GUIDANCE_DIR, "cases.json"), "utf8")));
+  if (new Set(cases.map(({ id }) => id)).size !== cases.length) throw new Error("guidance/cases.json names a case twice");
+  return await Promise.all((ids ?? cases.map(({ id }) => id)).map(async (id) => {
+    const guidance = cases.find((candidate) => candidate.id === id);
+    if (!guidance) throw new Error(`Unknown guidance case ${id}`);
+    if (guidance.kind === "challenge") return { ...(await loadBenchTasks(TASKS_DIR, [id], undefined, true))[0]!, guidance };
+    const fixture = (await loadBenchTasks(join(GUIDANCE_DIR, "tasks"), [guidance.task]))[0]!;
+    const message = guidance.message === undefined ? fixture.message
+      : (await readFile(taskPath(fixture.taskDir, guidance.message, `${id}.message`), "utf8")).trim();
+    if (!message) throw new Error(`Guidance case ${id} has an empty message`);
+    return { ...fixture, id, message, judgeContext: message, contentIdentity: structuredIdentity({ fixture: fixture.contentIdentity, message, guidance }), guidance };
+  }));
+}

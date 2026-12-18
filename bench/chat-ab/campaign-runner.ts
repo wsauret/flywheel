@@ -9,6 +9,7 @@ import { readJsonFile, writeArtifactFile } from "../../src/orchestration/modules
 import { benchmarkInfrastructureIdentity, requireStrictBenchmarkSettlement } from "./benchmark-infrastructure.js";
 import { campaignArtifactReference } from "./campaign-artifacts.js";
 import { campaignHeadlessOutcome, type CampaignSettlement } from "./campaign-execution.js";
+import type { ScriptedPerson } from "./campaign-policy.js";
 import type { CampaignCell, CampaignExecutionOutcome, CampaignManifestFields, CampaignManifest, CampaignOutcome, CampaignRoles, createCampaignLedger } from "./campaign-store.js";
 import type { OwnedCommandRunner } from "../../src/infra/owned-command.js";
 import type { Effort } from "../../src/infra/definitions/workflow/workflow-types.js";
@@ -86,6 +87,8 @@ export interface CampaignFamily<Task extends { readonly id: string }, Grade exte
   readonly provision: (task: Task, run: OwnedCommandRunner, workspaceRoot: string, treatment: string, subject: CampaignSubjectKind) => Promise<Sandbox>;
   readonly message: (task: Task, treatment: string, subject: CampaignSubjectKind) => NonNullable<HeadlessBenchmarkInput["message"]>;
   readonly challenge?: (task: Task) => string | undefined;
+  /** The scripted person of each attended task. A family that defines it runs a `scripted-person` campaign. */
+  readonly person?: (task: Task) => ScriptedPerson | undefined;
   readonly emptyCapture: () => Grade;
   /** Recover only finished family artifacts. Unfinished grades remain unavailable. */
   readonly recoverCapture?: (directory: string, artifactRoot: string) => Promise<Grade>;
@@ -95,7 +98,7 @@ export interface CampaignFamily<Task extends { readonly id: string }, Grade exte
     readonly cell: CampaignCell;
     readonly artifactRoot: string;
     readonly directory: string;
-    readonly searchEvents?: (sessionId: string | undefined, type: string, path: string) => ReturnType<NonNullable<PreparedCampaignSubject["searchEvents"]>>;
+    readonly searchEvents?: (sessionId: string | undefined, type: string | readonly string[], path: string) => ReturnType<NonNullable<PreparedCampaignSubject["searchEvents"]>>;
   }) => Promise<{ grade: Grade; diff: string }>;
   readonly report: (directory: string) => Promise<string>;
 }
@@ -166,11 +169,12 @@ export async function runCampaign<Task extends { readonly id: string }, Grade ex
     // nothing has shown them safe together; Claude Code cells share only the CLI's own locked login.
     if (concurrency > 1 && serial) throw new Error(`--concurrency above 1 needs claude-code treatments only; ${serial.id} is a Flywheel subject`);
     const tasks = await family.loadTasks(design.tasks, input);
+    const answers = family.person ? "scripted-person" as const : "approve-root-workflow-launch" as const;
     const environmentIdentity = await family.environmentIdentity?.();
     if (input.action === "plan" || input.dryRun) {
       console.log(JSON.stringify({
         dryRun: true, name: design.name, ...(design.message ? { message: design.message } : {}), ...(design.challenge ? { challenge: true } : {}), model: design.model, effort: design.effort, operatorProfile: design.authProfile,
-        executionProfile: design.authProfile, answers: "approve-root-workflow-launch", cells: selections.length * tasks.length * design.repeats,
+        executionProfile: design.authProfile, answers, repeats: design.repeats, cells: selections.length * tasks.length * design.repeats,
         ...(input.concurrency === undefined ? {} : { concurrency }),
         ...(family.workflowsMode ? { workflowsMode: family.workflowsMode, precondition: "Set Workflows On in account settings; every cell verifies it before task submission without changing it" } : {}),
         treatments: selections.map(({ id, subject, model, effort, authProfile, roles }) => ({ id, model, effort, authProfile: subject.kind === "claude-code" ? "Claude Code login" : authProfile, ...(roles ? { roles } : {}), ...subject.identity,
@@ -220,7 +224,7 @@ export async function runCampaign<Task extends { readonly id: string }, Grade ex
     }
     const manifest = family.manifest({
       version: 2, name: design.name, model: design.model, effort: design.effort,
-      authProfile: design.authProfile, answers: "approve-root-workflow-launch",
+      authProfile: design.authProfile, answers,
       ...(design.message ? { message: design.message } : {}),
       ...(design.challenge ? { challenge: true } : {}),
       infrastructureIdentity: await benchmarkInfrastructureIdentity(),
@@ -251,7 +255,8 @@ export async function runCampaign<Task extends { readonly id: string }, Grade ex
       const executions: HeadlessBenchmarkExecution[] = [];
       const questionArtifacts = new Map<number, HeadlessBenchmarkExecution["artifacts"]>();
       const artifacts: Grade & Pick<CampaignExecutionOutcome, "report" | "diff"> = { ...family.emptyCapture(), report: null, diff: null };
-      const invocation: CampaignInvocationCapture = { executions, questionArtifacts, answered: new Set(), approvals: 0, ...(design.challenge ? { challenge: { delivered: "none", reason: "cell did not reach challenge delivery" } } : {}) };
+      const challenge = family.challenge?.(task);
+      const invocation: CampaignInvocationCapture = { executions, questionArtifacts, answered: new Set(), approvals: 0, ...(design.challenge ? { challenge: { delivered: "none", reason: challenge === undefined ? "task has no challenge" : "cell did not reach challenge delivery" } } : {}) };
       let outcome: ReturnType<typeof campaignHeadlessOutcome>;
       let failed = false;
       let sandbox: Sandbox | undefined;
@@ -259,7 +264,7 @@ export async function runCampaign<Task extends { readonly id: string }, Grade ex
         const preparedSandbox = await family.provision(task, run, workspaceRoot, cell.treatment, treatment.kind);
         sandbox = preparedSandbox;
         const subject = { ...await isolated(treatment, workspaceRoot, preparedSandbox.dir), projectRoot: preparedSandbox.dir, artifactDir: artifactRoot };
-        const result = await treatment.execute(subject, family.message(task, cell.treatment, treatment.kind), invocation, family.challenge?.(task));
+        const result = await treatment.execute(subject, family.message(task, cell.treatment, treatment.kind), invocation, challenge, family.person?.(task));
         await captureCampaignResult(input.results, artifactRoot, result, artifacts,
           () => family.capture(task, preparedSandbox, run, result.handoff, {
             executions, cell, artifactRoot, directory: input.results,

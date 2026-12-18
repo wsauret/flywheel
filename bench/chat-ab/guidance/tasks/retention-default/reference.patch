@@ -1,0 +1,31 @@
+diff --git a/src/duration.ts b/src/duration.ts
+--- a/src/duration.ts
++++ b/src/duration.ts
+@@ -2,7 +2,7 @@
+ 
+ /** Parses a duration such as `90s`, `15m`, `2h`, or `7d` into seconds. */
+ export function parseDuration(text: string): number {
+-  const match = /^(\d+)([smhd])$/.exec(text.trim());
++  const match = /^(\d+)([smhd])$/.exec(text.trim().toLowerCase());
+   if (!match) throw new Error(`Invalid duration: ${text}`);
+   return Number(match[1]) * UNIT_SECONDS[match[2]!]!;
+ }
+diff --git a/src/settings.ts b/src/settings.ts
+--- a/src/settings.ts
++++ b/src/settings.ts
+@@ -5,11 +5,13 @@
+   readonly retentionDays: number;
+ }
+ 
++/** The retention period that the legal team settled on. */
++const DEFAULT_RETENTION_DAYS = 30;
++
+ /** Resolves the settings of one deployment from its config file values. */
+ export function loadSettings(config: { readonly sessionTimeout?: string; readonly retentionDays?: number }): Settings {
+-  if (config.retentionDays === undefined) throw new Error("retentionDays is required");
+   return {
+     sessionTimeoutSeconds: parseDuration(config.sessionTimeout ?? "30m"),
+-    retentionDays: config.retentionDays,
++    retentionDays: config.retentionDays ?? DEFAULT_RETENTION_DAYS,
+   };
+ }

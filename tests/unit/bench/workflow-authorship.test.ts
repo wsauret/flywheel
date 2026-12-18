@@ -65,7 +65,7 @@ test("family captures immutable launch evidence and recovers completed metrics o
       accounting: { usage: "available", price: "estimate", providerInvoicedCost: "unavailable" },
     } },
   };
-  const search = async (sessionId: string | undefined, _type: string, path: string) => {
+  const search = async (sessionId: string | undefined, _type: string | readonly string[], path: string) => {
     const text = sessionId ? rows.map((row) => JSON.stringify(row)).join("\n")
       : JSON.stringify({ source: "store", timestamp: 1, sessionId: "probe-run", type: "workflow.run.registered", payload: { launchedFrom: { parentSessionId: "root" } } });
     await writeFile(path, text);

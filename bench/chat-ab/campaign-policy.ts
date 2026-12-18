@@ -5,11 +5,18 @@ type QuestionPolicy = NonNullable<HeadlessBenchmarkInput["answerQuestion"]>;
 type HeadlessQuestionForm = Parameters<QuestionPolicy>[0];
 type HeadlessFormContent = ReturnType<QuestionPolicy>;
 
+/** The scripted person of an attended cell. They approve at most `designApprovals` design-approval questions and give
+ *  `reply` to every other question. A question that they do not answer stays open and ends the run. */
+export interface ScriptedPerson {
+  readonly designApprovals: number;
+  readonly reply?: string;
+}
+
 /** Record an answered question for deduplication. Only an approving answer increases the approval count. */
 export function recordCampaignAnswer(
   capture: { readonly answered: Set<string>; approvals: number },
   toolUseId: string,
-  kind: "approve" | "revise-design",
+  kind: "approve" | "revise-design" | "reply",
 ) {
   capture.answered.add(toolUseId);
   if (kind === "approve") capture.approvals++;
@@ -35,6 +42,22 @@ export function campaignWorkflowApproval(form: HeadlessQuestionForm, answered: R
   const approve = question?.options.find((option) => option.const === "approve");
   if (name === undefined || approve?.title !== `Start the ${name} workflow`) return undefined;
   return { q1: approve.const };
+}
+
+/** Answer a form in the person's own words: `reply` goes to the free-text entry of each question, which is the
+ *  `Other` entry of a question with options and the text property of a question without them. A form with a question
+ *  that takes no free text stays unanswered, so a scripted reply never selects a typed consent choice. */
+export function campaignPersonReply(form: HeadlessQuestionForm, answered: ReadonlySet<string>, reply: string): HeadlessFormContent {
+  if (answered.has(form.toolCallId)) return undefined;
+  const { properties } = form.requestedSchema;
+  const content: { [key: string]: string } = {};
+  for (const [key, property] of Object.entries(properties)) {
+    if (!/^q\d+$/.test(key)) continue;
+    if (`${key}_other` in properties) content[`${key}_other`] = reply;
+    else if (property.type === "string" && !property.oneOf) content[key] = reply;
+    else return undefined;
+  }
+  return Object.keys(content).length > 0 ? content : undefined;
 }
 
 /** Approve a single design-approval question: one that offers `Approve and

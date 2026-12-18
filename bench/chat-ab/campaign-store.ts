@@ -52,7 +52,9 @@ export type CampaignTreatmentRecord = typeof CampaignTreatmentSchema.Type;
 export const CampaignManifestV2Fields = {
   version: Schema.Literal(2), name: CampaignId,
   model: CampaignText, effort: CampaignText, authProfile: CampaignText,
-  answers: Schema.Literal("approve-root-workflow-launch"), infrastructureIdentity: CampaignHash,
+  // `scripted-person` is an attended campaign: each task's scripted person also approves design questions and
+  // replies to other questions.
+  answers: Schema.Literals(["approve-root-workflow-launch", "scripted-person"]), infrastructureIdentity: CampaignHash,
   environmentIdentity: Schema.optionalKey(CampaignHash),
   message: Schema.optionalKey(CampaignMessageSchema),
   challenge: Schema.optionalKey(Schema.Literal(true)),

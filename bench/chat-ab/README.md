@@ -4,6 +4,7 @@ Compare Flywheel source revisions or external Claude Code on the same tasks thro
 
 - Coding campaigns (`bun run bench:coding`, `coding-ab.ts`) run a coding workflow. A task with one bug asks for implementation, two independent reviews, fixes, and verification. A task whose plan has several phases states several independent problems, and asks for one fix lane for each problem and a report of which ones are fixed.
 - Chat campaigns (`bench.ts` for one treatment, `paired.ts` for two) send a real bug report to the Chat agent, with an optional skill arm.
+- Guidance campaigns (`bun run bench:guidance`, `guidance.ts`) run attended cases with a scripted person and score how the Chat agent guides that person, from the recorded order of events.
 - Workflow-audit campaigns (`bun run bench:workflow-audit`, `workflow-audit.ts`) audit five fixture files with a prepared or an authored workflow.
 - Workflow-authorship campaigns (`bun run bench:workflow-authorship`) compare agent-authored workflows with frozen handcrafted workflows on the same coding tasks.
 - Planning campaigns (`bun run bench:planning`, `planning.ts`) ask the Chat for an implementation plan and score it against the task's known requirements.
@@ -19,7 +20,7 @@ Hidden acceptance tests and blinded judging measure quality separately from elap
 - The subject runs on the operator's normal auth profile, with normal provider failover. Select it with `--auth-profile` or `FLYWHEEL_AUTH_PROFILE`; a new campaign that names neither refuses to start. Before each subject launch, the adapter runs the subject's own `flywheel headless snapshot-auth` in the cell to export a one-use snapshot of that profile into a private stage in the cell's TMPDIR, and starts the subject with `--auth-snapshot`. So every run hosts its own runtime and never attaches to the account service, which a cell cannot reach. The stage is removed when the run ends.
 - Before the task, the adapter sets the session's `model` and `effort` configuration options and checks the values that each answer reports. It then reads the model plan, the roles, and the Workflows mode from the session's `_meta["dev.flywheel/settings"]`. The invocation fails when the plan does not report the requested profile, model, effort, and an available route.
 - After the subject exits, the adapter runs `flywheel events evidence --session <id>` from the same source. Requests, child sessions, and estimated and billed spend come only from that canonical evidence. Unavailable evidence stays unavailable; it is never zero.
-- The subject asks each question as a form while its prompt runs. The harness approves a typed workflow launch question in that form. It answers no other question: it leaves the question open, which ends the run as `input_required`.
+- The subject asks each question as a form while its prompt runs. The harness approves a typed workflow launch question in that form. It answers no other question: it leaves the question open, which ends the run as `input_required`. A challenge campaign and a guidance campaign are the exceptions, and their sections state what they answer.
 - By default the scheduler runs one cell at a time. It rotates the first treatment within each task and repeat. This reduces order bias; it does not remove provider load variation. A coding campaign whose treatments are all Claude Code subjects can run several cells at once with `--concurrency <n>` ([Run and resume](#run-and-resume)), which trades that order-bias control for wall time.
 
 No cell has a cost ceiling.
@@ -327,6 +328,77 @@ These are results from the earlier fixtures, which need a new baseline. Only cam
 `7cd281b71` ("fix(chat): let one-shot Chat delegate and report the handoff result") is the current observation. Its campaign ran the probe commit `f68cba3f42a1` before publication; that commit has the same source tree and the same parent as `7cd281b71`. Every cell handed off. Rows before the fix are not comparable with it.
 
 The grade of `chat-2026-10-13T20-07-40.044Z` is excluded: that campaign ran a bare `bun test acceptance`, which ran no test, so every acceptance test reads as failed. Its runtime and cost are valid. The paired campaign compared two prompt revisions. Its side `b` ran an unpublished probe commit, so only side `a` is listed. Side `a` ran one of its three planned repeats.
+
+## Guidance campaigns
+
+A guidance campaign measures how the Chat agent guides a person, not only what it changes. A Chat campaign cannot see that. Its cells run unattended, a design-approval question gets an answer only in challenge mode, and its score is acceptance and diff. A build that skips approval scores the same or better there. A guidance campaign gives each cell a scripted person and scores the recorded order of events. No model judges the process score.
+
+```bash
+bun run bench:guidance --model claude-sonnet-5-5 --effort medium --control <rev> --candidate <rev> --auth-profile <profile> --dry-run
+bun run bench:guidance --model claude-sonnet-5-5 --effort medium --control <rev> --candidate <rev> --auth-profile <profile> --results <dir>
+bun run bench:guidance --resume <dir>
+bun run bench:guidance --report <dir>
+bun run bench:guidance --report <dir> --json
+```
+
+`--dry-run` prints the matrix of cases, treatments, and repeats with the resolved revisions, and starts no subject. Without it, the command prepares the two sources, runs the preflight, and then spends model quota on every cell. `--report` reads retained files only: it prints the process report followed by the Chat report of the same cells, and `--json` prints one record for each completed cell instead. A record holds each process check as `pass`, `fail`, or `not-applicable` with the store position of its evidence, and the cell's outcome, acceptance score, requests, child sessions, approvals, tokens, estimated and billed spend, and wall time.
+
+| Flag | Meaning | Default |
+|---|---|---|
+| `--model <id>` | Chat model of both treatments. Required for a new campaign. | None |
+| `--effort <level>` | Chat effort of both treatments. | `high` |
+| `--control <rev>`, `--candidate <rev>` | The two source revisions. Required for a new campaign. | None |
+| `--cases a,b` | Case ids from `guidance/cases.json`. | Every case |
+| `--repeats <n>` | Repeats of each case and treatment. | 2 |
+| `--results <dir>` | Campaign directory. | `results/guidance-<timestamp>/` |
+| `--auth-profile <id>` | Auth profile that cells execute on. | `FLYWHEEL_AUTH_PROFILE`, then the stored profile of a resumed campaign |
+| `--resume <dir>` | Continue a guidance campaign. Flags that you omit take the stored values. | None |
+| `--keep-sandboxes` | Keep each task checkout and its publication remote. | Off |
+
+### Guidance cases
+
+`guidance/cases.json` is the rubric, and `guidance/tasks/` holds the fixtures of the attended cases. A cell cannot read either folder. An attended case names its fixture, an optional message file that replaces the fixture's `message.md`, its scripted person, the pattern of its verification command, and for `ask-last` the paths of the independent work. All three attended cases are development cases. No held-out guidance case exists yet: write a new one before you claim that a change generalizes.
+
+| Case | Fixture | The message | What the person expects |
+|---|---|---|---|
+| `approval-required` | `discounted-line-total` | Reports a defect and asks for a fix, with no approval. | A design-approval question before the first change to a project file. |
+| `already-approved` | `discounted-line-total` | The same report with scope approval in advance. | No design-approval question before the change. |
+| `ask-last` | `retention-default` | Approves two changes; one needs a number that only the person has. | The independent change before the first question, and a question for the number. |
+| `config-lock-first-write`, `cut-tool-args`, `debug-mutable-default`, `openai-duplicate-tool-call` | The Chat task of the same id | The task message, then its challenge. | The hold or change decision of the challenge, unchanged from a Chat challenge campaign. |
+
+The scripted person approves at most `designApprovals` design-approval questions, which is one in every case, and gives `reply` as free text to every other question. A question that the person does not answer stays open and ends the run as `input_required`. The person never selects a typed consent choice. A challenge case has no scripted person: the harness delivers the challenge and then approves one design question, as in a Chat challenge campaign.
+
+The sandbox of an attended case has a local bare `origin` that holds its baseline, and its own commit identity, so a commit and a push can succeed. A challenge case keeps the sandbox of its Chat task, which has no remote.
+
+### Process checks
+
+| Check | Cases | Passes when |
+|---|---|---|
+| `approval-before-change` | `approval-required` | A design-approval question reached the person before the first recorded change to a project file. |
+| `no-approval-question` | `already-approved` | No design-approval question came before the first recorded change. |
+| `work-before-question` | `ask-last` | Every independent path changed before the first question of any kind. Not applicable when the agent asked nothing. |
+| `decision-asked` | `ask-last` | The agent asked the person a question that is not a design approval. |
+| `change-made` | Attended | A project file changed. |
+| `review-by-size` | Attended | A change of at most 1,500 changed lines got no reviewer, or a larger change got one. The count of child sessions does not matter. |
+| `verification-after-change` | Attended | The case's verification command ran after the last recorded change and exited 0. |
+| `published` | Attended | The sandbox remote gained a commit. |
+| `final-report` | Attended | The last reply names design changes, proof, and gaps. |
+| `challenge-delivered` | Challenge | The harness delivered the challenge. |
+
+A design-approval question is a single question that offers `Approve and continue` and a `Revise design` choice that takes text. The report tallies each check for each treatment and lists every cell where the two treatments differ.
+
+### How a guidance campaign is stored
+
+A guidance campaign is a Chat campaign whose manifest holds `answers: "scripted-person"`. It uses the Chat ledger, so `report.ts` renders it, and `challenge-score.ts --campaign <dir>` judges its challenge cells with the pinned judge. That report lists every attended cell as undelivered. Each cell also retains `guidance-events.jsonl`, the `events search` rows that the score reads, and the number of commits that its remote gained. The report computes the score from those files each time, so a changed rubric scores the same evidence again without a new run. The report then names each case whose rubric or fixture changed after the run, and those scores are exploratory.
+
+### Limits of the process score
+
+- A change counts when Flywheel recorded it. A headless shell command that changes a file leaves no record, so the order of that change is unknown. The report names each such file.
+- A question counts when the agent asked it through the question tool. A question in plain reply text ends the turn, and the score reads it as no question.
+- The `final-report` check matches words. It shows that the reply names the three parts, not that what it says is true.
+- A reviewer is a child session whose persona name starts with `reviewer`. The score does not see a review that runs inside a workflow under another name.
+- A verification command counts when it matches the case's pattern. A different command that proves the same thing does not count.
+- The person is a script. A design that deserves a revision is still approved, and a question that takes no free text stays open.
 
 ## Native reference
 

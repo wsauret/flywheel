@@ -309,6 +309,31 @@ export async function provisionSandbox(repoRoot: string, task: SandboxTask, run:
   }
 }
 
+const sandboxRemote = (sandbox: Sandbox) => `${sandbox.dir}.git`;
+
+/** Gives a provisioned sandbox a local bare `origin` that holds its baseline, so that a push can land. The remote lies
+ *  beside the project, in the folders that the cell owns, and `dispose` removes it too. The repository gets its own
+ *  commit identity, so a commit succeeds whatever git configuration the cell inherits. */
+export async function addSandboxRemote(sandbox: Sandbox, run: OwnedCommandRunner): Promise<Sandbox> {
+  const remote = sandboxRemote(sandbox);
+  await runChecked(run, sandbox.home, ["git", "init", "-q", "--bare", "-b", "main", remote], sandbox.dir);
+  for (const setting of BASELINE_AUTHOR.filter((value) => value !== "-c")) {
+    const [key, value] = setting.split("=");
+    await runChecked(run, sandbox.home, ["git", "config", key!, value!], sandbox.dir);
+  }
+  await runChecked(run, sandbox.home, ["git", "remote", "add", "origin", remote], sandbox.dir);
+  await runChecked(run, sandbox.home, ["git", "push", "-q", "-u", "origin", "main"], sandbox.dir);
+  return { ...sandbox, dispose: async () => {
+    await sandbox.dispose();
+    await rm(remote, { recursive: true, force: true });
+  } };
+}
+
+/** The commits that the remote of `addSandboxRemote` gained over the sandbox baseline, on any branch. */
+export async function sandboxPushedCommits(sandbox: Sandbox, run: OwnedCommandRunner): Promise<number> {
+  return Number((await runChecked(run, sandbox.home, ["git", "rev-list", "--count", "--all", `^${sandbox.baseline}`], sandboxRemote(sandbox))).trim());
+}
+
 function parseNumstat(output: string): DiffStats {
   let linesAdded = 0;
   let linesRemoved = 0;

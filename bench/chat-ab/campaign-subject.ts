@@ -12,7 +12,7 @@ import { executeHeadlessBenchmark, type HeadlessBenchmarkInput } from "../../src
 import type { HeadlessBenchmarkExecution } from "../../src/orchestration/modules/development/benchmark/execution/headless-execution-contract.js";
 import { writeArtifactFile } from "../../src/orchestration/modules/development/benchmark/campaign/json-lines.js";
 import type { CampaignExecutionOutcome, CampaignRoles, CampaignTreatmentRecord } from "./campaign-store.js";
-import { campaignDesignAnswer, campaignWorkflowApproval, recordCampaignAnswer } from "./campaign-policy.js";
+import { campaignDesignAnswer, campaignPersonReply, campaignWorkflowApproval, recordCampaignAnswer, type ScriptedPerson } from "./campaign-policy.js";
 import { challengeConversationEvidence } from "./challenge-reply.js";
 import { REPO_ROOT } from "./harness-paths.js";
 import { prepareSourceTreatment, resolveSourceTreatment, validatePreparedTreatment } from "./source-treatment.js";
@@ -59,8 +59,9 @@ export interface PreparedCampaignSubject {
   preflight(context: CampaignSubjectContext): Promise<string>;
   record(id: string, settingsIdentity: string): CampaignTreatmentRecord;
   validate(): Promise<void>;
-  searchEvents?(context: CampaignSubjectContext, sessionId: string | undefined, type: string, path: string): ReturnType<typeof captureCampaignEventSearch>;
-  execute(context: CampaignSubjectContext, message: NonNullable<HeadlessBenchmarkInput["message"]>, capture: CampaignInvocationCapture, challenge?: string): Promise<HeadlessBenchmarkExecution>;
+  searchEvents?(context: CampaignSubjectContext, sessionId: string | undefined, type: string | readonly string[], path: string): ReturnType<typeof captureCampaignEventSearch>;
+  /** `challenge` is delivered after the first run. `person` answers the questions of a run without a challenge. */
+  execute(context: CampaignSubjectContext, message: NonNullable<HeadlessBenchmarkInput["message"]>, capture: CampaignInvocationCapture, challenge?: string, person?: ScriptedPerson): Promise<HeadlessBenchmarkExecution>;
 }
 
 async function binaryIdentity(path: string): Promise<string> {
@@ -201,13 +202,14 @@ export async function resolveCampaignSubject(treatment: CampaignTreatment, setti
         }),
         validate: () => validatePreparedTreatment(prepared, run),
         searchEvents: (context, sessionId, type, path) => captureCampaignEventSearch(input(context), sessionId, type, path),
-        async execute(context, message, capture, challenge) {
+        async execute(context, message, capture, challenge, person) {
           const subject = input(context);
           const reader = ownedCommandRunner(context.launcher);
           // The design question a challenge revises: left open by the first run, then answered by the challenge prompt.
           let designOpen: string | undefined;
           let delivered = false;
           let designApproved = false;
+          let personApprovals = 0;
           let asked = false;
           const answerQuestion: NonNullable<HeadlessBenchmarkInput["answerQuestion"]> = (form) => {
             asked = true;
@@ -217,7 +219,18 @@ export async function resolveCampaignSubject(treatment: CampaignTreatment, setti
               return workflowAnswer;
             }
             const designAnswer = campaignDesignAnswer(form, capture.answered);
-            if (!designAnswer || challenge === undefined) return undefined;
+            if (challenge === undefined) {
+              if (designAnswer) {
+                if (!person || personApprovals >= person.designApprovals) return undefined;
+                personApprovals++;
+                recordCampaignAnswer(capture, form.toolCallId, "approve");
+                return designAnswer;
+              }
+              const reply = person?.reply === undefined ? undefined : campaignPersonReply(form, capture.answered, person.reply);
+              if (reply) recordCampaignAnswer(capture, form.toolCallId, "reply");
+              return reply;
+            }
+            if (!designAnswer) return undefined;
             if (!delivered) {
               designOpen = form.toolCallId;
               return undefined;
