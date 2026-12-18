@@ -1,0 +1,62 @@
+README.md
+  h_4b47e9e4a8b456 98,100-108
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 163,175-187
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 366-367
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 17-22
+src/orchestration/module-contract/cli-contribution.ts
+  h_4b47e9e4a8b456 1,14-33,43-44,94
+src/orchestration/modules/learning/memory-store.ts
+  h_4b47e9e4a8b456 31,105-106
+src/orchestration/modules/mcp/cli/machine-setup.ts
+  h_4b47e9e4a8b456 1-151
+src/orchestration/modules/mcp/cli/mcp.ts
+  h_4b47e9e4a8b456 2-3,13,16,181,299-344,348-349,356-361,443
+src/orchestration/modules/mcp/module.ts
+  h_4b47e9e4a8b456 59
+src/orchestration/modules/mcp/oauth/credentials.ts
+  h_4b47e9e4a8b456 2,4-5,164-168,174-239,243-246
+src/orchestration/modules/mcp/service.ts
+  h_4b47e9e4a8b456 11,79-83,88,128,230
+src/orchestration/modules/remote/cli/machine-files.ts
+  h_4b47e9e4a8b456 1-118
+src/orchestration/modules/remote/cli/machine-repository-tools.ts
+  h_4b47e9e4a8b456 1-145
+src/orchestration/modules/remote/cli/machine-repository.ts
+  h_4b47e9e4a8b456 1-180
+src/orchestration/modules/remote/cli/machine-setup.ts
+  h_4b47e9e4a8b456 2,5,16,18,24-26,33-35,91,112,115,120-122,138,150,152,156,163-195,198-209,213,228-255,262,269,272-275,287,525-526,532,536-540,547-554,568,584,586-587,655,657-666,668-670
+src/orchestration/modules/remote/cli/registration.ts
+  h_4b47e9e4a8b456 26
+src/orchestration/modules/remote/cli/usage.ts
+  h_4b47e9e4a8b456 18-19,43,50-52,54-74,77-78,93-101
+src/orchestration/modules/remote/terminal/ssh-run.ts
+  h_4b47e9e4a8b456 15-16,89,102-112,118
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 166
+src/workflows/skills/skill-context.ts
+  h_4b47e9e4a8b456 371-392,396-397,524-526,534,540
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 99
+tests/unit/orchestration/modules/mcp/cli/args.test.ts
+  h_4b47e9e4a8b456 204,237
+tests/unit/orchestration/modules/mcp/cli/machine-setup.test.ts
+  h_4b47e9e4a8b456 1-206
+tests/unit/orchestration/modules/mcp/service.test.ts
+  h_4b47e9e4a8b456 2,10-11,56-86
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 2-4,6,15,28-30,85-86,90,120-121,123-124,163-183,185-314,319-320,332,358,371-372,374,386,388-389,391,398,400,402,411,413,418-428,431,433-434,455,471-472,475,489-490,497,523
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "737149f6a66d0988f60b98c2a362f2d7e766a669",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
