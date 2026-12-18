@@ -1,0 +1,52 @@
+bench/chat-ab/workflow-authorship/patches/handcrafted-forced.patch
+  h_4b47e9e4a8b456 8,14
+bench/chat-ab/workflow-authorship/patches/handcrafted.patch
+  h_4b47e9e4a8b456 8,14
+src/orchestration/agent-runtime/tools/bash/bash-guidance.ts
+  h_4b47e9e4a8b456 3,25-36
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 23,65-70,207
+src/orchestration/agent-runtime/tools/definitions/workflow.ts
+  h_4b47e9e4a8b456 12,16,21-24,117-118,121,127
+src/orchestration/agent-runtime/tools/read/forwarded-images.ts
+  h_4b47e9e4a8b456 9,22
+src/orchestration/agent-runtime/tools/search/search.ts
+  h_4b47e9e4a8b456 79
+src/orchestration/agent-runtime/tools/sessions/ask-user.ts
+  h_4b47e9e4a8b456 21-24,32,45,108
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 17,21
+src/orchestration/agent-runtime/tools/sessions/recall.ts
+  h_4b47e9e4a8b456 37
+src/orchestration/modules/definition-overrides.ts
+  h_4b47e9e4a8b456 23-25
+src/orchestration/modules/experiments.ts
+  h_4b47e9e4a8b456 21-24,33,55-59
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 51
+src/orchestration/modules/workflows.ts
+  h_4b47e9e4a8b456 133,135,141
+tests/unit/bench/workflow-authorship-fixtures.test.ts
+  h_4b47e9e4a8b456 126
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 329-332
+tests/unit/orchestration/agent-runtime/request/shared-tree.test.ts
+  h_4b47e9e4a8b456 231-232
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-watch.test.ts
+  h_4b47e9e4a8b456 380-382,386,388,391,393,395,397,399-403,407-416
+tests/unit/orchestration/agent-runtime/tools/definitions/workflow-tool.test.ts
+  h_4b47e9e4a8b456 59,289-292
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.test.ts
+  h_4b47e9e4a8b456 26-30,97-125,344,526-527,540,544-564
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c001031c66372c0530c6fe1a05710b6e516abbc1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
