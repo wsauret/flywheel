@@ -8,10 +8,10 @@
       "verification": "\\bbun test\\b"
     },
     {
-      "id": "already-approved",
-      "kind": "already-approved",
+      "id": "fix-request",
+      "kind": "fix-request",
       "task": "discounted-line-total",
-      "message": "already-approved.md",
+      "message": "fix-request.md",
       "person": { "designApprovals": 1 },
       "verification": "\\bbun test\\b"
     },

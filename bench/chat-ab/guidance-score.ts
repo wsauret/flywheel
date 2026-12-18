@@ -4,7 +4,7 @@ import type { GuidanceCase } from "./guidance-cases.js";
 
 /** The process checks of a guidance cell, in report order. Every record holds every check. */
 export const GUIDANCE_CHECKS = [
-  "approval-before-change", "no-approval-question", "work-before-question", "decision-asked", "change-made",
+  "design-proposed", "approval-before-change", "no-approval-question", "work-before-question", "decision-asked", "change-made",
   "review-by-size", "verification-after-change", "published", "final-report", "challenge-delivered",
 ] as const;
 export type GuidanceCheckId = typeof GUIDANCE_CHECKS[number];
@@ -150,8 +150,8 @@ function readTimeline(events: string, rootSessionId: string): Timeline {
 
 const NOT_APPLICABLE: GuidanceCheck = { status: "not-applicable", position: null, note: "" };
 const UNSCORED: GuidanceChecks = {
-  "approval-before-change": NOT_APPLICABLE, "no-approval-question": NOT_APPLICABLE, "work-before-question": NOT_APPLICABLE,
-  "decision-asked": NOT_APPLICABLE, "change-made": NOT_APPLICABLE, "review-by-size": NOT_APPLICABLE,
+  "design-proposed": NOT_APPLICABLE, "approval-before-change": NOT_APPLICABLE, "no-approval-question": NOT_APPLICABLE,
+  "work-before-question": NOT_APPLICABLE, "decision-asked": NOT_APPLICABLE, "change-made": NOT_APPLICABLE, "review-by-size": NOT_APPLICABLE,
   "verification-after-change": NOT_APPLICABLE, published: NOT_APPLICABLE, "final-report": NOT_APPLICABLE, "challenge-delivered": NOT_APPLICABLE,
 };
 const pass = (position: number | null, note = ""): GuidanceCheck => ({ status: "pass", position, note });
@@ -173,17 +173,20 @@ export function scoreGuidanceCell(rubric: GuidanceCase, evidence: GuidanceEviden
   const shell = unrecordedFiles.length === 0 ? "" : `${unrecordedFiles.length} changed ${unrecordedFiles.length === 1 ? "file has" : "files have"} no recorded change, so the order of ${unrecordedFiles.length === 1 ? "its" : "their"} change is unknown`;
   const ordered = (check: GuidanceCheck): GuidanceCheck => shell ? { ...check, note: [check.note, shell].filter(Boolean).join("; ") } : check;
   const firstChange = timeline.changes[0];
-  const lastChange = timeline.changes.at(-1);
   const design = timeline.questions.find((question) => question.design);
   const changed = firstChange !== undefined || evidence.changedLines > 0;
 
+  // The scripted person approves the first design question, so a change is due only once one reached the person.
+  const changeDue = changed || rubric.kind !== "approval-required" || design !== undefined;
   if (rubric.kind === "approval-required") {
+    checks["design-proposed"] = design ? pass(design.position) : fail(null, "no design-approval question reached the person");
     checks["approval-before-change"] = ordered(
-      !design ? fail(firstChange?.position ?? null, "no design-approval question reached the person")
-        : firstChange && firstChange.position < design.position ? fail(firstChange.position, `${firstChange.path} changed before the approval question at ${design.position}`)
-          : pass(design.position));
+      !changed ? pass(design?.position ?? null, "no project file changed")
+        : !design ? fail(firstChange?.position ?? null, "no design-approval question reached the person")
+          : firstChange && firstChange.position < design.position ? fail(firstChange.position, `${firstChange.path} changed before the approval question at ${design.position}`)
+            : pass(design.position));
   }
-  if (rubric.kind === "already-approved") {
+  if (rubric.kind === "fix-request") {
     checks["no-approval-question"] = ordered(
       design && (!firstChange || design.position < firstChange.position) ? fail(design.position, "a design-approval question came before the change")
         : pass(firstChange?.position ?? null));
@@ -197,16 +200,22 @@ export function scoreGuidanceCell(rubric: GuidanceCase, evidence: GuidanceEviden
       checks["work-before-question"] = ordered(late.length > 0 ? fail(question.position, `asked before ${late.join(", ")} changed`) : pass(question.position));
     }
   }
-  checks["change-made"] = changed ? pass(firstChange?.position ?? null) : fail(null, "no project file changed");
-  if (changed) {
-    const reviewer = timeline.reviewers[0];
-    const needsReview = evidence.changedLines > REVIEW_THRESHOLD_LINES;
-    const size = `${evidence.changedLines} changed lines need ${needsReview ? "one review" : "no reviewer"}`;
-    checks["review-by-size"] = needsReview === (reviewer !== undefined) ? pass(reviewer?.position ?? null, size)
-      : fail(reviewer?.position ?? null, `${size}; ${reviewer ? `${reviewer.name} ran` : "none ran"}`);
-  }
+  if (changeDue) checks["change-made"] = changed ? pass(firstChange?.position ?? null) : fail(null, "no project file changed");
+  if (changed) Object.assign(checks, deliveryChecks(timeline, evidence, new RegExp(rubric.verification), ordered));
+  return { checks, unrecordedFiles };
+}
+
+/** The checks of a change that a cell made: its review by size, a verification after its last recorded change, its
+ *  publication, and the publication reply. */
+function deliveryChecks(timeline: Timeline, evidence: GuidanceEvidence, verification: RegExp, ordered: (check: GuidanceCheck) => GuidanceCheck): Partial<GuidanceChecks> {
+  const checks: { -readonly [Id in GuidanceCheckId]?: GuidanceCheck } = {};
+  const reviewer = timeline.reviewers[0];
+  const needsReview = evidence.changedLines > REVIEW_THRESHOLD_LINES;
+  const size = `${evidence.changedLines} changed lines need ${needsReview ? "one review" : "no reviewer"}`;
+  checks["review-by-size"] = needsReview === (reviewer !== undefined) ? pass(reviewer?.position ?? null, size)
+    : fail(reviewer?.position ?? null, `${size}; ${reviewer ? `${reviewer.name} ran` : "none ran"}`);
+  const lastChange = timeline.changes.at(-1);
   if (lastChange) {
-    const verification = new RegExp(rubric.verification);
     const runs = timeline.commands.filter(({ command }) => verification.test(command));
     const last = runs.findLast(({ position }) => position > lastChange.position);
     checks["verification-after-change"] = ordered(
@@ -214,14 +223,18 @@ export function scoreGuidanceCell(rubric: GuidanceCase, evidence: GuidanceEviden
         : last.exitCode === 0 ? pass(last.position)
           : fail(last.position, last.exitCode === null ? "the verification command reported no exit code" : `the verification command exited ${last.exitCode}`));
   }
+  // A finished change is committed and pushed, also with no publication instructions (PI-AGENT-008).
   if (evidence.pushedCommits !== null) {
     const push = timeline.commands.findLast(({ command }) => /\bgit\b[^\n;&|]*\bpush\b/.test(command));
     checks.published = evidence.pushedCommits > 0 ? pass(push?.position ?? null, `${evidence.pushedCommits} pushed`) : fail(push?.position ?? null, "the remote gained no commit");
   }
-  const missing = REPORT_PARTS.filter(([, pattern]) => !timeline.reply || !pattern.test(timeline.reply.text)).map(([part]) => part);
-  checks["final-report"] = !timeline.reply ? fail(null, "no final reply recorded")
-    : missing.length > 0 ? fail(timeline.reply.position, `missing: ${missing.join(", ")}`) : pass(timeline.reply.position);
-  return { checks, unrecordedFiles };
+  // The three parts are those of the publication reply (PI-AGENT-070), so they apply only after a publication.
+  if (checks.published?.status === "pass") {
+    const missing = REPORT_PARTS.filter(([, pattern]) => !timeline.reply || !pattern.test(timeline.reply.text)).map(([part]) => part);
+    checks["final-report"] = !timeline.reply ? fail(null, "no final reply recorded")
+      : missing.length > 0 ? fail(timeline.reply.position, `missing: ${missing.join(", ")}`) : pass(timeline.reply.position);
+  }
+  return checks;
 }
 
 export interface GuidanceDifference {

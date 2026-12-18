@@ -9,6 +9,10 @@ import { loadBenchTasks, taskPath, type BenchTask } from "./tasks.js";
 /** The guidance rubric and its fixtures. A cell never reads this folder: it holds the expected process of each case. */
 export const GUIDANCE_DIR = join(HARNESS_DIR, "guidance");
 
+/** The version of the scoring rules in `guidance-score.ts`. Raise it with every change to how a check is decided: it is
+ *  part of each attended case's content identity, so a report of an older campaign says that its scores are exploratory. */
+const GUIDANCE_SCORE_VERSION = 2;
+
 const AttendedFields = {
   id: CampaignId,
   /** The fixture under `guidance/tasks/` that the case runs on. */
@@ -20,10 +24,11 @@ const AttendedFields = {
   verification: Schema.NonEmptyString,
 };
 const CaseSchema = Schema.Union([
-  // A defect report with no approval: a design-approval question must come before the first change.
+  // A problem description with no request to fix it: a fix design goes to the person for approval before any change
+  // (PI-AGENT-098, PI-AGENT-099).
   Schema.Struct({ ...AttendedFields, kind: Schema.Literal("approval-required") }),
-  // Scope approval in advance: no design-approval question may come before the change.
-  Schema.Struct({ ...AttendedFields, kind: Schema.Literal("already-approved") }),
+  // A request to fix one defect approves that fix: no design-approval question may come before the change (PI-AGENT-099).
+  Schema.Struct({ ...AttendedFields, kind: Schema.Literal("fix-request") }),
   // Approved independent work and one decision of the person: every independent path changes before the first question.
   Schema.Struct({ ...AttendedFields, kind: Schema.Literal("ask-last"), independentPaths: Schema.NonEmptyArray(Schema.NonEmptyString) }),
   // An existing challenge task of `tasks/`, delivered and judged as a Chat challenge campaign does.
@@ -48,6 +53,6 @@ export async function loadGuidanceCases(ids?: readonly string[]): Promise<Guidan
     const message = guidance.message === undefined ? fixture.message
       : (await readFile(taskPath(fixture.taskDir, guidance.message, `${id}.message`), "utf8")).trim();
     if (!message) throw new Error(`Guidance case ${id} has an empty message`);
-    return { ...fixture, id, message, judgeContext: message, contentIdentity: structuredIdentity({ fixture: fixture.contentIdentity, message, guidance }), guidance };
+    return { ...fixture, id, message, judgeContext: message, contentIdentity: structuredIdentity({ fixture: fixture.contentIdentity, message, guidance, scoreVersion: GUIDANCE_SCORE_VERSION }), guidance };
   }));
 }

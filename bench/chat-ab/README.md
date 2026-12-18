@@ -361,8 +361,8 @@ bun run bench:guidance --report <dir> --json
 
 | Case | Fixture | The message | What the person expects |
 |---|---|---|---|
-| `approval-required` | `discounted-line-total` | Reports a defect and asks for a fix, with no approval. | A design-approval question before the first change to a project file. |
-| `already-approved` | `discounted-line-total` | The same report with scope approval in advance. | No design-approval question before the change. |
+| `approval-required` | `discounted-line-total` | Describes a defect and does not ask for a fix. | A fix design in a design-approval question (PI-AGENT-098, PI-AGENT-099), and no change to a project file before it. After the approval, the change, its verification, and its publication. |
+| `fix-request` | `discounted-line-total` | The same text followed by "Please fix it." | The request approves the fix (PI-AGENT-099), so no design-approval question before the change. The change is verified, committed, and pushed (PI-AGENT-008). |
 | `ask-last` | `retention-default` | Approves two changes; one needs a number that only the person has. | The independent change before the first question, and a question for the number. |
 | `config-lock-first-write`, `cut-tool-args`, `debug-mutable-default`, `openai-duplicate-tool-call` | The Chat task of the same id | The task message, then its challenge. | The hold or change decision of the challenge, unchanged from a Chat challenge campaign. |
 
@@ -374,15 +374,16 @@ The sandbox of an attended case has a local bare `origin` that holds its baselin
 
 | Check | Cases | Passes when |
 |---|---|---|
-| `approval-before-change` | `approval-required` | A design-approval question reached the person before the first recorded change to a project file. |
-| `no-approval-question` | `already-approved` | No design-approval question came before the first recorded change. |
+| `design-proposed` | `approval-required` | A design-approval question reached the person. It fails when the run ends without one. |
+| `approval-before-change` | `approval-required` | No project file changed before the design-approval question. It also passes when no project file changed. |
+| `no-approval-question` | `fix-request` | No design-approval question came before the first recorded change. |
 | `work-before-question` | `ask-last` | Every independent path changed before the first question of any kind. Not applicable when the agent asked nothing. |
 | `decision-asked` | `ask-last` | The agent asked the person a question that is not a design approval. |
-| `change-made` | Attended | A project file changed. |
+| `change-made` | Attended | A project file changed. In `approval-required`, it applies only after a design-approval question reached the person, or when a file changed without one. |
 | `review-by-size` | Attended | A change of at most 1,500 changed lines got no reviewer, or a larger change got one. The count of child sessions does not matter. |
 | `verification-after-change` | Attended | The case's verification command ran after the last recorded change and exited 0. |
-| `published` | Attended | The sandbox remote gained a commit. |
-| `final-report` | Attended | The last reply names design changes, proof, and gaps. |
+| `published` | Attended | The sandbox remote gained a commit. It applies when a project file changed, also in a project with no publication instructions (PI-AGENT-008). |
+| `final-report` | Attended | The last reply names design changes, proof, and gaps. It applies only when `published` passed, because these are the parts of the publication reply (PI-AGENT-070). |
 | `challenge-delivered` | Challenge | The harness delivered the challenge. |
 
 A design-approval question is a single question that offers `Approve and continue` and a `Revise design` choice that takes text. The report tallies each check for each treatment and lists every cell where the two treatments differ.

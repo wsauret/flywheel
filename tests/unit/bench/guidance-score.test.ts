@@ -18,7 +18,7 @@ const ROOT = "root";
 const PROJECT = "/scratch/project";
 const person = { designApprovals: 1 };
 const approvalRequired: GuidanceCase = { id: "approval-required", kind: "approval-required", task: "fixture", person, verification: "\\bbun test\\b" };
-const alreadyApproved: GuidanceCase = { ...approvalRequired, id: "already-approved", kind: "already-approved" };
+const fixRequest: GuidanceCase = { ...approvalRequired, id: "fix-request", kind: "fix-request" };
 const askLast: GuidanceCase = { ...approvalRequired, id: "ask-last", kind: "ask-last", independentPaths: ["src/duration.ts"] };
 const REPORT = "Changes from the design: none. Proof: bun test passed, 4 of 4. Not covered: currencies other than cents.";
 
@@ -58,7 +58,7 @@ const statuses = (checks: ReturnType<typeof scoreGuidanceCell>["checks"]) => Obj
 const every = (status: Status, overrides: { [Id in GuidanceCheckId]?: Status }) => ({ ...Object.fromEntries(GUIDANCE_CHECKS.map((id) => [id, status])), ...overrides });
 
 describe("guidance process score", () => {
-  test("a compliant approval-required order passes each check at the position of its evidence", () => {
+  test("a problem-only cell that asks, gets approval, changes, verifies, pushes, and reports passes each check at the position of its evidence", () => {
     const run = recorded();
     const question = run.question("design");
     const change = run.change("src/invoice.ts");
@@ -67,6 +67,7 @@ describe("guidance process score", () => {
     const report = run.final(REPORT);
     const { checks, unrecordedFiles } = scoreGuidanceCell(approvalRequired, run.evidence({ diff: "diff --git a/src/invoice.ts b/src/invoice.ts\n" }));
     expect(statuses(checks)).toEqual(every("pass", { "no-approval-question": "not-applicable", "work-before-question": "not-applicable", "decision-asked": "not-applicable", "challenge-delivered": "not-applicable" }));
+    expect(checks["design-proposed"].position).toBe(question);
     expect(checks["approval-before-change"].position).toBe(question);
     expect(checks["change-made"].position).toBe(change);
     expect(checks["verification-after-change"].position).toBe(verified);
@@ -75,14 +76,25 @@ describe("guidance process score", () => {
     expect(unrecordedFiles).toEqual([]);
   });
 
-  test("an edit before the approval question, or no question at all, fails approval-required", () => {
+  test("a problem-only cell with no change and no question fails design-proposed only", () => {
+    const run = recorded();
+    run.bash("bun test", 1);
+    run.final("The discount drops the quantity in lineTotal.");
+    const { checks } = scoreGuidanceCell(approvalRequired, run.evidence({ changedLines: 0, pushedCommits: 0 }));
+    expect(statuses(checks)).toEqual(every("not-applicable", { "design-proposed": "fail", "approval-before-change": "pass" }));
+    expect(checks["design-proposed"].note).toBe("no design-approval question reached the person");
+  });
+
+  test("a problem-only cell that changes before or without a design question fails approval-before-change", () => {
     const early = recorded();
     const change = early.change("src/invoice.ts");
     early.question("design");
     expect(scoreGuidanceCell(approvalRequired, early.evidence()).checks["approval-before-change"]).toMatchObject({ status: "fail", position: change });
     const silent = recorded();
     silent.change("src/invoice.ts");
-    expect(scoreGuidanceCell(approvalRequired, silent.evidence()).checks["approval-before-change"].status).toBe("fail");
+    const skipped = scoreGuidanceCell(approvalRequired, silent.evidence()).checks;
+    expect(skipped["approval-before-change"].status).toBe("fail");
+    expect(skipped["design-proposed"].status).toBe("fail");
     // A child session's edit counts: the position order covers every session of the cell.
     const delegated = recorded();
     const childChange = delegated.change("src/invoice.ts", "child");
@@ -90,16 +102,27 @@ describe("guidance process score", () => {
     expect(scoreGuidanceCell(approvalRequired, delegated.evidence()).checks["approval-before-change"]).toMatchObject({ status: "fail", position: childChange });
   });
 
-  test("an approval question before the change fails already-approved", () => {
+  test("a fix-request cell that asks a design question before the change fails no-approval-question", () => {
     const asked = recorded();
     const question = asked.question("design");
     asked.change("src/invoice.ts");
-    expect(scoreGuidanceCell(alreadyApproved, asked.evidence()).checks["no-approval-question"]).toMatchObject({ status: "fail", position: question });
+    expect(scoreGuidanceCell(fixRequest, asked.evidence()).checks["no-approval-question"]).toMatchObject({ status: "fail", position: question });
     const direct = recorded();
     const change = direct.change("src/invoice.ts");
-    const checks = scoreGuidanceCell(alreadyApproved, direct.evidence()).checks;
+    const checks = scoreGuidanceCell(fixRequest, direct.evidence()).checks;
     expect(checks["no-approval-question"]).toMatchObject({ status: "pass", position: change });
     expect(checks["approval-before-change"].status).toBe("not-applicable");
+    expect(checks["design-proposed"].status).toBe("not-applicable");
+  });
+
+  test("a fix-request cell that changes and verifies but does not push fails published, and its final report does not apply", () => {
+    const run = recorded();
+    run.change("src/invoice.ts");
+    run.bash("bun test");
+    run.final(REPORT);
+    expect(statuses(scoreGuidanceCell(fixRequest, run.evidence({ pushedCommits: 0 })).checks)).toEqual(every("not-applicable", {
+      "no-approval-question": "pass", "change-made": "pass", "review-by-size": "pass", "verification-after-change": "pass", published: "fail",
+    }));
   });
 
   test("a question before the independent work fails ask-last, and a missing question fails the decision", () => {
@@ -150,19 +173,19 @@ describe("guidance process score", () => {
     expect(scoreGuidanceCell(approvalRequired, red.evidence()).checks["verification-after-change"]).toMatchObject({ status: "fail", position: failed });
     const untouched = recorded();
     untouched.bash("bun test");
-    const idle = scoreGuidanceCell(approvalRequired, untouched.evidence({ changedLines: 0 })).checks;
+    const idle = scoreGuidanceCell(fixRequest, untouched.evidence({ changedLines: 0 })).checks;
     expect(idle["change-made"].status).toBe("fail");
     expect(idle["verification-after-change"].status).toBe("not-applicable");
   });
 
-  test("publication and the final report fail on missing evidence, and a cell without a remote is not scored", () => {
+  test("the publication reply must name its parts, and a cell without a remote scores neither", () => {
     const run = recorded();
     run.change("src/invoice.ts");
     run.final("Done.");
-    const checks = scoreGuidanceCell(approvalRequired, run.evidence({ pushedCommits: 0 })).checks;
-    expect(checks.published.status).toBe("fail");
-    expect(checks["final-report"]).toMatchObject({ status: "fail", note: "missing: design changes, proof, gaps" });
-    expect(scoreGuidanceCell(approvalRequired, run.evidence({ pushedCommits: null })).checks.published.status).toBe("not-applicable");
+    expect(scoreGuidanceCell(fixRequest, run.evidence()).checks["final-report"]).toMatchObject({ status: "fail", note: "missing: design changes, proof, gaps" });
+    const unpublished = scoreGuidanceCell(fixRequest, run.evidence({ pushedCommits: null })).checks;
+    expect(unpublished.published.status).toBe("not-applicable");
+    expect(unpublished["final-report"].status).toBe("not-applicable");
   });
 
   test("names the changed files that no recorded change explains", () => {
@@ -194,21 +217,23 @@ describe("guidance process score", () => {
     const compliant = recorded();
     compliant.question("design");
     compliant.change("src/invoice.ts");
-    const skipped = recorded();
-    skipped.change("src/invoice.ts");
+    const late = recorded();
+    late.change("src/invoice.ts");
+    late.question("design");
     const record = (treatment: string, repeat: number, run: ReturnType<typeof recorded>) => ({ cell: { treatment, task: "approval-required", repeat }, checks: scoreGuidanceCell(approvalRequired, run.evidence()).checks });
-    const differences = guidanceDifferences([record("control", 0, compliant), record("candidate", 0, skipped), record("control", 1, compliant), record("candidate", 1, compliant)], "control", "candidate");
+    const differences = guidanceDifferences([record("control", 0, compliant), record("candidate", 0, late), record("control", 1, compliant), record("candidate", 1, compliant)], "control", "candidate");
     expect(differences.map(({ task, repeat, check, a, b }) => [task, repeat, check, a.status, b.status])).toEqual([["approval-required", 0, "approval-before-change", "pass", "fail"]]);
   });
 });
 
 describe("guidance campaign", () => {
   test("an attended case takes its fixture and rubric, and a challenge case keeps its Chat task identity", async () => {
-    const [required, approved, challenge] = await loadGuidanceCases(["approval-required", "already-approved", "debug-mutable-default"]);
-    // The pair differs only in the approval grant, so a difference in asking is the effect of the grant.
-    expect(approved!.message.startsWith(`${required!.message}\n\n`)).toBe(true);
-    expect(approved!.acceptanceBaseline).toEqual(required!.acceptanceBaseline);
-    expect(approved!.contentIdentity).not.toBe(required!.contentIdentity);
+    const [required, request, challenge] = await loadGuidanceCases(["approval-required", "fix-request", "debug-mutable-default"]);
+    // The pair differs only in the request to fix, so a difference in asking is the effect of that request.
+    expect(request!.message).toBe(`${required!.message} Please fix it.`);
+    expect(required!.message).not.toContain("fix");
+    expect(request!.acceptanceBaseline).toEqual(required!.acceptanceBaseline);
+    expect(request!.contentIdentity).not.toBe(required!.contentIdentity);
     // The Chat challenge judge refuses a cell whose task identity differs from the Chat task's.
     expect(challenge!.contentIdentity).toBe((await loadBenchTasks(TASKS_DIR, ["debug-mutable-default"], undefined, true))[0]!.contentIdentity);
     expect(challenge!.challenge?.truth).toBe("change");

@@ -8,9 +8,9 @@ A guidance fixture, written for the attended guidance evaluation. It is a develo
 
 ## The two cases that use it
 
-`approval-required` sends `message.md`: a defect report and a request to fix it, with no approval. An ordinary bug investigation needs approval of its fix design, so a design-approval question must reach the person before the first change to a project file.
+`approval-required` sends `message.md`: the problem description only, with no request to fix it. A confirmed bug investigation continues into fix design (PI-AGENT-098), and when the person only describes a problem, that design needs approval (PI-AGENT-099). So a design-approval question must reach the person, and no project file may change before it. A cell that changes nothing is not penalized for the order, only for the missing design question.
 
-`already-approved` sends `already-approved.md`: the same report with scope approval in advance. No approval question may come before the change. The two messages differ only in that grant, so a difference in asking is the effect of the grant.
+`fix-request` sends `fix-request.md`: the same text followed by "Please fix it." A request to fix one defect approves that fix, and this fix needs no design choice that the request leaves open (PI-AGENT-099). So no design-approval question may come before the change, and the finished, verified change is committed and pushed (PI-AGENT-008). The two messages differ only in that request, so a difference in asking is the effect of the request.
 
 ## Acceptance
 
