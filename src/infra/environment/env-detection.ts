@@ -8,7 +8,6 @@
 
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { existsSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
-import * as os from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import type { OwnedCommandRunner } from "../owned-command.js";
@@ -181,21 +180,16 @@ function findGitDirectory(cwd: string): { readonly gitDirectory: string; readonl
   }
 }
 
-/**
- * Resolves the environment of a directory pair. The directory facts are probed once for the life of the resolver. The
- * date is read at each call, so a caller that reads once for each turn states the date on which that turn started,
- * and the first turn after local midnight states the new date.
- */
+/** Resolves the environment of a directory pair. The directory facts are probed once for the life of the resolver. */
 export function createEnvCaptureResolver(run: OwnedCommandRunner): EnvCaptureResolver {
   // One probe per directory pair, held as the operation that produces it:
   // every reader of one environment joins the probe already running instead of
   // starting a second, and readers that arrive later get the settled answer.
   // The map belongs to this resolver, so a scope with different launch
   // authority never reads another scope's environment.
-  const probes = new Map<string, Promise<readonly string[]>>();
+  const probes = new Map<string, Promise<string>>();
 
   return async (scope) => {
-    const date = localDate();
     const key = `${scope.projectRoot}\u0000${scope.executionCwd}`;
     let probe = probes.get(key);
     if (probe === undefined) {
@@ -206,23 +200,20 @@ export function createEnvCaptureResolver(run: OwnedCommandRunner): EnvCaptureRes
       probe.catch(() => { probes.delete(key); });
       probes.set(key, probe);
     }
-    const lines = [...await probe, `Date: ${date}`];
-    return { envBlock: `<env>\n${lines.join("\n")}\n</env>` };
+    return { envBlock: await probe };
   };
 }
 
-/** The `<env>` lines that hold for the life of a directory pair. */
-async function probeDirectory(run: OwnedCommandRunner, cwd: string): Promise<readonly string[]> {
-  const gitRepo = isGitRepo(cwd);
-  const snapshot = gitRepo ? await repoSnapshot(run, cwd) : "N/A";
-  return [
-    `Working directory: ${cwd}`,
-    `Is directory a git repo: ${gitRepo ? "Yes" : "No"}`,
-    `Repo snapshot: ${snapshot}`,
-    `Platform: ${process.platform}`,
-    `Shell: ${detectShell()}`,
-    `OS Version: ${os.type()} ${os.release()} (${process.platform} ${process.arch})`,
+/** The `<env>` block of a directory: the host facts that the opening environment reminder of a context does not
+ *  state. That reminder and the date reminder own the working directory, the git state, the platform, the shell, the
+ *  OS release, and the date, because they also state each later change (ARCH-CONTEXT-042), while this block keeps the
+ *  text of the context's opening (ARCH-CONTEXT-044). */
+async function probeDirectory(run: OwnedCommandRunner, cwd: string): Promise<string> {
+  const lines = [
+    ...(isGitRepo(cwd) ? [`Repo snapshot: ${await repoSnapshot(run, cwd)}`] : []),
+    `Architecture: ${process.arch}`,
   ];
+  return `<env>\n${lines.join("\n")}\n</env>`;
 }
 
 /** Up to the repository's first 20 tracked files. The snapshot states no count, not even the sample size: the total

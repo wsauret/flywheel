@@ -68,7 +68,7 @@ export interface EngineHost {
   /** The host environment the allowlist reads from. */
   readonly hostEnvironment: { readonly [name: string]: string | undefined };
   /** The time zone of Flywheel's own dates, as an IANA name (`localDateZone`). The engine states the local date in its
-   *  date reminder, and Flywheel states it in its shared reminders and its `<env>` block, so both read the one zone.
+   *  date reminder, and Flywheel states it in its shared reminders, so both read the one zone.
    *  On Windows there is none: Flywheel's dates follow the system zone, as the engine's own do there. */
   readonly timeZone: string | undefined;
   /** This user's private directory for the engines' temporary files and inbox sockets, `fw-claude-<uid>` in the

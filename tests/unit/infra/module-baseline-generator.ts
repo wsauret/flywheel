@@ -138,7 +138,8 @@ async function renderCapabilityModuleBaseline(): Promise<string> {
       chatHost: { communication: true },
       agentsMd: "stable agents",
       envBlock: "stable environment",
-      moduleFragments: [{ id: "learning-memory", text: learningMemoryPrompt("stable memory") }],
+      // A snapshot that holds a block opens with the block separator; the fragment states its reading rules only then.
+      moduleFragments: [{ id: "learning-memory", text: learningMemoryPrompt(`${"═".repeat(46)}\nstable memory`) }],
     })),
     accessProviders: {
       ids: providerIds,

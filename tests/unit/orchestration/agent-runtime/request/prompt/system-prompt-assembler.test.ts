@@ -167,16 +167,17 @@ describe("buildSystemPrompt -- chat", () => {
 });
 
 describe("buildSystemPrompt -- memory snapshot", () => {
-  async function learningPrompt(writable: boolean): Promise<ModulePromptFragment> {
+  async function learningPrompt(writable: boolean, memorySnapshot = snapshot): Promise<ModulePromptFragment> {
     const contribution = composeFirstPartyModules().contributions.find((entry) => entry.domain === "promptFragments" && entry.id === "learning-memory");
     if (!contribution || contribution.domain !== "promptFragments") throw new Error("Learning prompt contribution is missing");
     const memoryTool: RuntimeTool = { name: "memory", action: "ui_meta", description: "memory", inputSchema: { type: "object", properties: {} }, isConcurrencySafe: true, execute: async () => ({ content: "", outcome: "ok" }) };
     const tools = new Map(writable ? [["memory", memoryTool]] : []);
-    const rendered = await contribution.value.render({ kernel: testKernelToolDeps(), modules: NO_MODULE_RUNTIMES, tools, memorySnapshot: snapshot, capabilities: promptCapabilities([...tools.values()]) });
+    const rendered = await contribution.value.render({ kernel: testKernelToolDeps(), modules: NO_MODULE_RUNTIMES, tools, memorySnapshot, capabilities: promptCapabilities([...tools.values()]) });
     if (rendered === undefined) throw new Error("Learning prompt rendered nothing for a snapshot");
     return { id: contribution.id, text: rendered };
   }
-  const snapshot = "PROJECT MEMORY (user preferences and working context for this project) [reach: project | sha256:abc123 | 10% - 20/200 chars]\nUses bun everywhere.";
+  const separator = "═".repeat(46);
+  const snapshot = `${separator}\nPROJECT MEMORY (user preferences and working context for this project) [reach: project | sha256:abc123 | 10% - 20/200 chars]\n${separator}\nUses bun everywhere.`;
 
   it("renders the host's read-only snapshot with its policy and identity", async () => {
     const fragment = await learningPrompt(false);
@@ -199,6 +200,11 @@ describe("buildSystemPrompt -- memory snapshot", () => {
     expect(text).toContain("memory tool writes are durable at once and appear in a later snapshot");
     expect(text).not.toContain("This snapshot is read-only.");
     expect(text).not.toContain("Shared repository guidance belongs in AGENTS.md");
+  });
+
+  it("states an empty memory alone, without the rules for reading its blocks", async () => {
+    const empty = "Durable memory held no entry when this context started (limits: project reach 2,500 chars, global reach 1,500 chars).";
+    for (const writable of [true, false]) expect((await learningPrompt(writable, empty)).text).toBe(`# Durable Memory\n\n${empty}`);
   });
 });
 

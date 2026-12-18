@@ -1,6 +1,4 @@
-import { describe, expect, it, setSystemTime } from "bun:test"
-import { createEnvCaptureResolver, localDate } from "../../../../../src/infra/environment/env-detection.js"
-import { fakeOwnedCommandRunner } from "../../../../helpers/owned-command-fake.js"
+import { describe, expect, it } from "bun:test"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 import { FUNCTION_TOOL_PRESENTATION, type ProviderStreamEvent, type StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
@@ -252,30 +250,20 @@ describe("direct headless system prompt override", () => {
   })
 })
 
-describe("environment date", () => {
-  it("keeps the date that a turn's assembly read for every request of the turn, and a compaction or the next turn states the new date", async () => {
-    const resolveEnvSnapshot = createEnvCaptureResolver(fakeOwnedCommandRunner().run)
+describe("environment block", () => {
+  it("keeps the block that a turn's assembly read for every request of the turn, and reads it again for the fresh context of a compaction", async () => {
+    let reads = 0
+    const resolveEnvSnapshot = async () => ({ envBlock: `<env>read ${++reads}</env>` })
     const turnPrompt = async (assembled: AgentLoopOptions, messages: readonly ConversationMessage[] = []) => {
       const surface = await assembled.tools.resolve()
       if (typeof assembled.systemPrompt !== "function") throw new Error("expected request-local system prompt")
       return renderSystemPrompt(await assembled.systemPrompt(providerRuntime(surface).plannedAttempt, providerRuntime(surface).interactionProfile, messages))
     }
-    // A day apart, so the two instants name different local dates in every zone.
-    const today = new Date("2026-10-09T12:00:00Z")
-    const tomorrow = new Date("2026-10-10T12:00:00Z")
-    try {
-      setSystemTime(today)
-      const turn = await assembledRuntime("headless", { resolveEnvSnapshot })
-      expect(await turnPrompt(turn)).toContain(`Date: ${localDate(today)}`)
-      setSystemTime(tomorrow)
-      expect(await turnPrompt(turn)).toContain(`Date: ${localDate(today)}`)
-      expect(await turnPrompt(await assembledRuntime("headless", { resolveEnvSnapshot }))).toContain(`Date: ${localDate(tomorrow)}`)
-      // The fresh context of a compaction states the date on which it opens.
-      turn.onContextReset?.()
-      expect(await turnPrompt(turn, [{ kind: "user", content: "A fresh context window has started." }])).toContain(`Date: ${localDate(tomorrow)}`)
-    } finally {
-      setSystemTime()
-    }
+    const turn = await assembledRuntime("headless", { resolveEnvSnapshot })
+    expect(await turnPrompt(turn)).toContain("<env>read 1</env>")
+    expect(await turnPrompt(turn)).toContain("<env>read 1</env>")
+    turn.onContextReset?.()
+    expect(await turnPrompt(turn, [{ kind: "user", content: "A fresh context window has started." }])).toContain("<env>read 2</env>")
   })
 })
 

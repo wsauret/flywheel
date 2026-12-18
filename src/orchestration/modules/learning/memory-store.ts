@@ -716,20 +716,30 @@ export function memoryUsageText(config: MemoryStoreConfig, reach: LearningScope,
  *  threat scan (the raw entry stays on disk for the user to inspect and
  *  remove; silently dropping it would hide the attack), and render each store
  *  as a block labeled with its reach, content identity, and usage, project
- *  first. Empty stores render their capacity. Read-only: a store that does not
+ *  first. Empty stores render their capacity. When both stores are readable
+ *  and hold no entry, the snapshot is one sentence that states both
+ *  capacities, with no blocks, because the memory tool reads a reach's usage
+ *  and limit from the snapshot before it writes. Read-only: a store that does not
  *  decode renders as one line that says so, because a silently empty block
  *  would hide the loss of memory from the agent and the user alike. Scanning
  *  is deterministic over disk bytes, so the snapshot is stable for the whole
  *  session. */
 export function renderMemorySnapshot(config: MemoryStoreConfig): string {
-  return [renderSnapshotBlock(config, "project"), renderSnapshotBlock(config, "global")].join("\n\n");
+  const stores = (["project", "global"] as const).map((reach) => ({ reach, read: readStoreByPath(config.locations[reach]) }));
+  if (stores.every(({ read }) => read.ok && read.entries.length === 0)) {
+    const limit = (reach: LearningScope): string => `${reach} reach ${limitFor(config, reach).toLocaleString("en-US")} chars`;
+    return `Durable memory held no entry when this context started (limits: ${limit("project")}, ${limit("global")}).`;
+  }
+  return stores.map(({ reach, read }) => renderSnapshotBlock(config, reach, read)).join("\n\n");
 }
 
 const SNAPSHOT_SEPARATOR = "═".repeat(46);
 
-function renderSnapshotBlock(config: MemoryStoreConfig, reach: LearningScope): string {
+/** Whether a snapshot (`renderMemorySnapshot`) holds store blocks, whose labels and markers its reader must know. */
+export const memorySnapshotHasBlocks = (snapshot: string): boolean => snapshot.startsWith(SNAPSHOT_SEPARATOR);
+
+function renderSnapshotBlock(config: MemoryStoreConfig, reach: LearningScope, read: ReturnType<typeof readStoreByPath>): string {
   const location = config.locations[reach];
-  const read = readStoreByPath(location);
   if (!read.ok) {
     const header = `${MEMORY_BLOCK_HEADERS[reach]} [reach: ${reach} | unreadable]`;
     return `${SNAPSHOT_SEPARATOR}\n${header}\n${SNAPSHOT_SEPARATOR}\n[UNREADABLE: ${read.reason}. This memory is unavailable until the user repairs the file; tell them when it matters.]`;

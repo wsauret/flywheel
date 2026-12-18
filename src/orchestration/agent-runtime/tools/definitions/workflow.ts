@@ -110,12 +110,13 @@ const WORKFLOW_BASE: Pick<RuntimeTool, "name" | "action" | "execution" | "isConc
 /** The workflow tool of one request. Its advertised schema and guidance are the
  *  mode's own: the provider never sees a `confirmation_id` field whose
  *  requirement changes behind one static signature. Its description renders
- *  from `capabilities`, the tree check, so every agent of a tree reads one text. */
+ *  from `capabilities`, the tree check, so every agent of a tree reads one text.
+ *  Both launch guidelines are about asking the person, so only a reader that
+ *  can ask gets one: an unattended tree does not read that no confirmation is needed. */
 export function createWorkflowTool(deps: LaunchableWorkflowToolDeps & { readonly capabilities: CapabilityCheck }): RuntimeTool {
   const core = createWorkflowToolCore(deps);
   const promptGuidelines = [...core.promptGuidelines, FORWARD_IMAGES_GUIDELINE];
-  if (deps.mode === "on") promptGuidelines.push(ON_GUIDANCE);
-  else if (deps.askUserAvailable) promptGuidelines.push(ASK_GUIDANCE);
+  if (deps.askUserAvailable) promptGuidelines.push(deps.mode === "on" ? ON_GUIDANCE : ASK_GUIDANCE);
   return {
     ...WORKFLOW_BASE,
     description: fileDescription(deps.capabilities),

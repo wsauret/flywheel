@@ -77,10 +77,7 @@ export const applyPatchDefinition: RuntimeTool = {
   name: "apply_patch",
   action: "file_edit",
   description: "The `apply_patch` tool can be used to edit files. This is a FREEFORM tool, so do not wrap the patch in JSON. The result carries the diff hunks that landed; do not re-read a file after a successful patch.",
-  promptGuidelines: [
-    "Apply a patch through this tool; never run `applypatch` or `apply-patch` in the shell.",
-    "Do not re-read files after a successful apply_patch; the call fails loudly when it did not apply.",
-  ],
+  promptGuidelines: ["Apply a patch through this tool; never run `applypatch` or `apply-patch` in the shell."],
   promptExamples: APPLY_PATCH_PROMPT_EXAMPLES,
   inputSchema: APPLY_PATCH_SCHEMA,
   // The description above is the upstream FREEFORM text, true only on the custom wire. A route that sends the

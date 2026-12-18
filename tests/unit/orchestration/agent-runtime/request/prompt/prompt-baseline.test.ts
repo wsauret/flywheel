@@ -14,10 +14,11 @@ interface Inputs {
   readonly skills: readonly (readonly [id: string, trigger: string])[]
   readonly agents: string
   readonly memory?: string
-  readonly date: string
+  /** What the held `<env>` block states: the tracked files of the directory that the context opened in. */
+  readonly files: string
 }
 
-const OPENING: Inputs = { skills: [["review", "Review a diff"], ["plan", "Plan work"]], agents: "AGENTS V1", memory: "MEMORY V1", date: "2026-11-20" }
+const OPENING: Inputs = { skills: [["review", "Review a diff"], ["plan", "Plan work"]], agents: "AGENTS V1", memory: "MEMORY V1", files: "a.ts" }
 
 function partsOf(inputs: Inputs): SystemPromptPart[] {
   const skills = inputs.skills.map(([id, trigger]) => `- ${id}: ${trigger}`)
@@ -26,7 +27,7 @@ function partsOf(inputs: Inputs): SystemPromptPart[] {
     ...skills.length > 0 ? [{ label: "skill catalog", text: `Installed skills:\n${skills.join("\n")}`, tier: "stable" as const, change: "catalog" as const }] : [],
     { label: "AGENTS.md instructions", text: inputs.agents, tier: "stable", change: "replace" },
     ...inputs.memory === undefined ? [] : [{ label: "learning-memory", text: inputs.memory, tier: "session" as const, change: "replace" as const }],
-    { label: "env", text: `<env>\nDate: ${inputs.date}\n</env>`, tier: "session", change: "hold" },
+    { label: "env", text: `<env>\nRepo snapshot: ${inputs.files}\n</env>`, tier: "session", change: "hold" },
   ]
 }
 
@@ -126,18 +127,18 @@ describe("a conversation's fixed system prompt", () => {
     expect(settled.entries).toEqual([])
   })
 
-  it("keeps the date on which the context opened, also across a render for another model on a later day", async () => {
+  it("keeps the environment block of the context's opening, also across a render for another model after the directory changed", async () => {
     const chat = conversation()
-    chat.history.push(person("before midnight"))
+    chat.history.push(person("before the move"))
     const opening = await chat.request(OPENING)
-    chat.history.push(reply("done"), person("after midnight"))
-    const later = await chat.request({ ...OPENING, date: "2026-11-21" })
-    const switched = await chat.request({ ...OPENING, date: "2026-11-21" }, "code+other-model+tools")
+    chat.history.push(reply("done"), person("after the move"))
+    const later = await chat.request({ ...OPENING, files: "b.ts" })
+    const switched = await chat.request({ ...OPENING, files: "b.ts" }, "code+other-model+tools")
 
-    expect(opening.prompt).toContain("Date: 2026-11-20")
+    expect(opening.prompt).toContain("Repo snapshot: a.ts")
     expect(later).toEqual({ prompt: opening.prompt, entries: [] })
-    expect(switched.prompt).toContain("Date: 2026-11-20")
-    expect(switched.prompt).not.toContain("Date: 2026-11-21")
+    expect(switched.prompt).toContain("Repo snapshot: a.ts")
+    expect(switched.prompt).not.toContain("Repo snapshot: b.ts")
     expect(switched.entries).toEqual([])
   })
 
@@ -155,7 +156,7 @@ describe("a conversation's fixed system prompt", () => {
     expect(switched.entries).toEqual([restored("AGENTS.md instructions")])
   })
 
-  it("renders a fresh context after each compaction with every change and the date it opens on, also when two openings are equal", async () => {
+  it("renders a fresh context after each compaction with every change and the environment it opens in, also when two openings are equal", async () => {
     const chat = conversation()
     chat.history.push(person("first"))
     await chat.request(OPENING)
@@ -163,10 +164,10 @@ describe("a conversation's fixed system prompt", () => {
     expect((await chat.request(changed)).entries).toHaveLength(2)
 
     chat.compact("A fresh context window has started.")
-    const fresh = await chat.request({ ...changed, date: "2026-11-21" })
+    const fresh = await chat.request({ ...changed, files: "b.ts" })
     expect(fresh.prompt).toContain("AGENTS V2")
     expect(fresh.prompt).toContain("MEMORY V2")
-    expect(fresh.prompt).toContain("Date: 2026-11-21")
+    expect(fresh.prompt).toContain("Repo snapshot: b.ts")
     expect(fresh.entries).toEqual([])
 
     chat.compact("A fresh context window has started.")

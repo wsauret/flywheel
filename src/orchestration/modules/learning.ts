@@ -2,7 +2,7 @@ import { createChatLearningReview, learningChatHost } from "./learning/review/ch
 import { ImprovementFactSchemas } from "../../workflows/learning/improvements/improvement-facts.js";
 import { MemoryFactSchemas } from "../../workflows/learning/memory/memory-facts.js";
 import { SkillFactSchemas } from "../../workflows/skills/skill-facts.js";
-import { createMemoryStoreConfig, renderMemorySnapshot } from "./learning/memory-store.js";
+import { createMemoryStoreConfig, memorySnapshotHasBlocks, renderMemorySnapshot } from "./learning/memory-store.js";
 import { createManagedPackageWrites } from "./learning/managed-package-writes.js";
 import { memoryConfigSection, skillsConfigSection } from "./learning/config.js";
 import { migrateMemoryWrittenFacts } from "./learning/migrations/memory-written.js";
@@ -98,8 +98,10 @@ const skillManage = {
 } as const satisfies ToolDeclaration<"learning" | "skills">;
 
 /** The durable memory block one request carries. Writable only while the
- *  request advertises the memory tool. */
+ *  request advertises the memory tool. A snapshot without blocks states only
+ *  that memory is empty, so the rules for reading blocks do not render. */
 function renderMemoryPromptFragment(snapshot: string, writable: boolean): string {
+  if (!memorySnapshotHasBlocks(snapshot)) return `# Durable Memory\n\n${snapshot}`
   const access = writable
     ? "A snapshot of memory at the time it was taken; memory tool writes are durable at once and appear in a later snapshot."
     : "A snapshot of memory at the time it was taken. This snapshot is read-only."

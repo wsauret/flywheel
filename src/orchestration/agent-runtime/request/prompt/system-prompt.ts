@@ -196,8 +196,8 @@ export interface ModulePromptFragment {
  *  context, model, code, or tool surface renders the prompt again; every other change is an appended entry:
  *  - `replace`: the entry states the new text in full, or the removal of the part.
  *  - `catalog`: the entry states the added, removed, and changed `- id: text` lines.
- *  - `hold`: no entry. The part keeps the text of the context's opening, and the environment and date reminders state
- *    its changes. */
+ *  - `hold`: no entry. The part keeps the text of the context's opening; the environment and date reminders own
+ *    every host fact that can change. */
 export type SystemPromptPartChange = "replace" | "catalog" | "hold";
 
 /** Labeled prompt part, in assembly order. The tier decides which prompt-cache

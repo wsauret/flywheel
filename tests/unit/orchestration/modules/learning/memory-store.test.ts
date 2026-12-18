@@ -13,6 +13,7 @@ import {
   type MemoryEntry,
   memoryStorePath,
   readMemoryStore,
+  memorySnapshotHasBlocks,
   renderMemorySnapshot,
   type MemoryStoreConfig,
 } from "../../../../../src/orchestration/modules/learning/memory-store.js";
@@ -528,6 +529,18 @@ describe("renderMemorySnapshot", () => {
     expect(snapshot.global).toContain("0% - 0/120 chars");
     expect(snapshot.global).toContain("GLOBAL MEMORY");
     expect(snapshot.global).toContain("reach: global");
+  });
+
+  it("states both limits in one sentence, with no blocks, when neither store holds an entry", async () => {
+    const empty = "Durable memory held no entry when this context started (limits: project reach 200 chars, global reach 120 chars).";
+    expect(renderMemorySnapshot(config)).toBe(empty);
+    expect(memorySnapshotHasBlocks(empty)).toBe(false);
+
+    // A store that held an entry and lost it is empty again, whatever bytes its file keeps.
+    await applyMemoryOperation(config, "project", { action: "add", content: "Env fact." });
+    expect(memorySnapshotHasBlocks(renderMemorySnapshot(config))).toBe(true);
+    await applyMemoryOperation(config, "project", { action: "remove", oldText: "Env fact." });
+    expect(renderMemorySnapshot(config)).toBe(empty);
   });
 
   it("labels protected global entries without charging the label against usage", () => {

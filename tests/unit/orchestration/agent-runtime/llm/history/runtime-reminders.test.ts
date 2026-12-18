@@ -53,6 +53,11 @@ test("reminders are ordinary history and a model change reaches the next request
   // The label names who wrote each reminder, so a route never reads a person's text with the same bytes as one.
   expect(initial.map((message) => message.kind === "user" ? message.framing : undefined)).toEqual(["reminder", "claude", "reminder"]);
   expect(history).toEqual([{ kind: "user", origin: "human", content: "Keep my words." }]);
+  // A compaction replaces the history with one system-origin entry. No other text of a request states the working
+  // directory, the platform, or the date, so the first request of that fresh context states them in full again.
+  const reopened = haiku([{ kind: "user", origin: "system", content: "A fresh context window has started without summarizing the prior conversation." }], "/scratch");
+  expect(parsed(reopened[0])).toMatchObject({ kind: "environment", workingDirectory: "/scratch", isGitRepo: false });
+  expect(parsed(reopened[2])).toEqual({ kind: "date", date: localDate(), changed: false });
   history.push(...structuredClone(initial));
   expect(haiku(history, "/scratch")).toEqual([]);
   history.push({ kind: "assistant", content: [{ type: "tool_use", id: "call", name: "read", input: {} }] }, { kind: "toolResult", toolUseId: "call", content: [{ type: "text", text: "Read." }] });

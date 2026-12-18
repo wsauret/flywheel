@@ -5,7 +5,6 @@ import { fullAuthority } from "../../../../../helpers/launch-authority.js";
 import {
   createWorkflowToolCore,
   decorateWorkflowToolCall,
-  type LaunchableWorkflowToolDeps,
   type StartModelWorkflow,
 } from "../../../../../../src/orchestration/agent-runtime/tools/definitions/workflow-tool.js";
 import { createWorkflowTool } from "../../../../../../src/orchestration/agent-runtime/tools/definitions/workflow.js";
@@ -43,7 +42,9 @@ const AUTHORITY = fullAuthority(["reviewer"]);
 
 const EVERY_CAPABILITY: CapabilityCheck = () => true;
 
-function makeDeps(overrides?: Partial<LaunchableWorkflowToolDeps & { readonly capabilities: CapabilityCheck }>): LaunchableWorkflowToolDeps & { readonly capabilities: CapabilityCheck } {
+type WorkflowToolTestDeps = Parameters<typeof createWorkflowTool>[0];
+
+function makeDeps(overrides?: Partial<WorkflowToolTestDeps>): WorkflowToolTestDeps {
   return {
     startWorkflow: async () =>
       ({ workflowId: "run-123", parentSessionId: "parent", done: Promise.resolve({ status: "completed" as const, content: "done" }), terminate: async () => {}, interruption: NOT_INTERRUPTED, stepModels: AGENT_MODELS }),
@@ -284,7 +285,14 @@ describe("createWorkflowTool", () => {
     expect(toolDescription).toContain("as subagents instead.");
     // Without the subagent tool the description sends no agent to it.
     expect(createWorkflowTool(makeDeps({ capabilities: (term) => term !== "subagent" })).description).not.toContain("subagent");
+  });
 
+  it("tells only a reader that can ask the person that a launch needs no confirmation", () => {
+    const canAsk = createWorkflowTool(makeDeps());
+    const cannotAsk = createWorkflowTool(makeDeps({ askUserAvailable: false }));
+
+    expect(canAsk.promptGuidelines?.some((guideline) => guideline.startsWith("Workflows is On for this session."))).toBe(true);
+    expect(cannotAsk.promptGuidelines).toEqual(canAsk.promptGuidelines?.filter((guideline) => !guideline.startsWith("Workflows is On for this session.")));
   });
 
   it("ASK requires confirmation_id in its advertised schema and forwards the supplied id", async () => {

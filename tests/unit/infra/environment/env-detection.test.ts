@@ -49,27 +49,19 @@ describe("environment detection", () => {
     expect(isGitRepo(plainDirectory())).toBe(false);
   });
 
-  test("probes the directory and tracked files once but refreshes the local date on each read", async () => {
+  test("states only the facts that the environment reminders do not, and probes the tracked files once", async () => {
     const executionCwd = repoDirectory();
     const runner = fakeOwnedCommandRunner(gitAnswers(["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"]));
     const resolve = createEnvCaptureResolver(runner.run);
 
     const scope = { projectRoot: executionCwd, executionCwd };
-    const today = new Date("2026-10-10T12:00:00Z");
-    const tomorrow = new Date("2026-10-11T12:00:00Z");
     try {
-      setSystemTime(today);
+      setSystemTime(new Date("2026-10-10T12:00:00Z"));
       const first = await resolve(scope);
-      expect(first.envBlock).toContain(`Working directory: ${executionCwd}`);
-      expect(first.envBlock).toContain("Is directory a git repo: Yes");
-      expect(first.envBlock).toContain("Repo snapshot: Tracked file sample: a.ts, b.ts, c.ts, d.ts, e.ts, f.ts");
+      expect(first.envBlock).toBe(`<env>\nRepo snapshot: Tracked file sample: a.ts, b.ts, c.ts, d.ts, e.ts, f.ts\nArchitecture: ${process.arch}\n</env>`);
+      // The block is held for the life of a context, so a later read on another day states the same bytes.
+      setSystemTime(new Date("2026-10-11T12:00:00Z"));
       expect(await resolve(scope)).toEqual(first);
-      setSystemTime(tomorrow);
-      const second = await resolve(scope);
-
-      expect(localDate(today)).not.toBe(localDate(tomorrow));
-      expect(first.envBlock).toContain(`Date: ${localDate(today)}`);
-      expect(second.envBlock).toContain(`Date: ${localDate(tomorrow)}`);
       expect(runner.calls.map((call) => call.options?.cwd)).toEqual([executionCwd]);
     } finally {
       setSystemTime();
@@ -110,8 +102,7 @@ describe("environment detection", () => {
 
     const snapshot = await resolve({ projectRoot: executionCwd, executionCwd });
 
-    expect(snapshot.envBlock).toContain("Is directory a git repo: No");
-    expect(snapshot.envBlock).toContain("Repo snapshot: N/A");
+    expect(snapshot.envBlock).toBe(`<env>\nArchitecture: ${process.arch}\n</env>`);
     expect(runner.calls).toEqual([]);
   });
 
