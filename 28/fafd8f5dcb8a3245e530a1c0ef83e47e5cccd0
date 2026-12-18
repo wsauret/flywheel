@@ -1,0 +1,20 @@
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 253-255
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 37-38,110-111,133,318-321,601
+src/orchestration/agent-runtime/loop/nudges/publish-notice.ts
+  h_4b47e9e4a8b456 1-137
+src/orchestration/agent-runtime/runner/runtime-assembly.ts
+  h_4b47e9e4a8b456 146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "28fafd8f5dcb8a3245e530a1c0ef83e47e5cccd0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
