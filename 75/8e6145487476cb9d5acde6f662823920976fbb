@@ -1,0 +1,18 @@
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 224-228
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 307-319
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 243,671-682
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "758e6145487476cb9d5acde6f662823920976fbb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
