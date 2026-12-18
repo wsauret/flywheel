@@ -1,0 +1,26 @@
+bench/chat-ab/workflow-authorship/patches/authored-forced.patch
+  h_4b47e9e4a8b456 6
+bench/chat-ab/workflow-authorship/patches/handcrafted-forced.patch
+  h_4b47e9e4a8b456 32
+bench/chat-ab/workflow-authorship/patches/handcrafted.patch
+  h_4b47e9e4a8b456 32
+src/infra/definitions/agent-assets/engineering-doctrine.md
+  h_4b47e9e4a8b456 11-12
+src/orchestration/modules/workflows/orchestration.ts
+  h_4b47e9e4a8b456 15
+tests/unit/orchestration/agent-runtime/request/prompt/commit-publication-prompt.test.ts
+  h_4b47e9e4a8b456 15-16,19
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 452
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2d9cfa124d0a1bc083e95807bcf0ade56a906671",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
