@@ -228,8 +228,8 @@ describe("the module capture of a chat tree's shared host", () => {
     }
     const unattended = { available: () => true, admit: async () => { throw new Error("unused in this test") }, unattended: true as const }
     for (const [root, capabilityAccess, expected] of [
-      ["root-attended-forms", undefined, ["computer", "memory", "skill_manage", "web"]],
-      ["root-unattended-forms", unattended, ["computer", "list", "memory", "message_session", "search", "skill_manage", "subagent", "web"]],
+      ["root-attended-forms", undefined, ["computer", "definition_overrides", "memory", "skill_manage", "web"]],
+      ["root-unattended-forms", unattended, ["computer", "definition_overrides", "list", "memory", "message_session", "search", "skill_manage", "subagent", "web"]],
     ] as const) {
       const agents = await Promise.all(([SUBAGENT, WORKFLOW_AGENT, { kind: "chat-side-call" }] as const).map((purpose, index) =>
         treeAgent(root, `agent-${index}`, purpose, () => ALL, capabilityAccess ? { capabilityAccess } : {})))

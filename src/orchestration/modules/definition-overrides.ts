@@ -20,6 +20,9 @@ const definitionOverrides = {
   semanticBundle: null,
   personaBaseline: false,
   registryOrder: 7,
+  // Every agent below the root carries this tool and almost none calls it. Each call names an `action`, so a call
+  // with no arguments is never a real call and can read the contract (ARCH-TOOLS-058).
+  shortForm: { trees: "always", summary: "Inspect definition overrides and prepare a keep-mine, adopt-default, or rebase result for the person to approve." },
   registrations: {
     definition_overrides: {
       capabilities: [],

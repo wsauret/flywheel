@@ -9,14 +9,18 @@ import { FORWARD_IMAGES_GUIDELINE, forwardedImagesSchema } from "../read/forward
 
 const LAUNCH_DESCRIPTION = "Launch a workflow as a background child of this chat. It keeps running when this chat is interrupted, and its completion or Cancel delivers one hidden runtime notification. When a launch of an edited file replaces a workflow that you started, cancel the replaced workflow with process action stop, because nothing resumes it.";
 
-const fileDescription = (has: CapabilityCheck): string => `${LAUNCH_DESCRIPTION} It launches a workflow file that you wrote.
+const fileDescription = (has: CapabilityCheck, unattendedChat: boolean): string => `${LAUNCH_DESCRIPTION} It launches a workflow file that you wrote.
 
 Write a workflow file for substantive work that needs its own phases, agent mix, verification, or synthesis. A workflow file runs at least two agents, and a later agent reads the output of an earlier one${has("subagent") ? "; dispatch one agent, or agents that can all run at the same time, as subagents instead" : ""}. Read a result yourself when you must judge it against the design. A result that you would read only to brief the next agent belongs inside the workflow, passed with \`reads\`. When several units each need the same chain, such as build, review, and fix, and you revise, commit, or unblock each unit on its own, write the file once with an \`input\` contract and launch it by path for each unit with that unit as \`input\`. When you read the results of all units together, run one workflow over the list instead.
 
-Launch a workflow file that you write in one call: workflow({ source: { kind: "content", content }, summary, description, input }). Flywheel saves the content as scratch/workflows/<id>.workflow.yaml in this session's directory, replacing a file of that name, and launches the saved file. Name a saved file with { kind: "path", path } to launch it again or after you edit it. A path can name any workflow file, also one in the project, so do not read a file only to pass its content. The launch decodes, admits, and verifies the file before any agent starts; a refused launch starts nothing, keeps the saved file, and lists each problem. Before you write a workflow file, load the \`workflow-authoring\` skill. The workflow card shows names: keep each phase and agent name to at most 10 characters, such as \`verify\`, and give a phase over a list of objects a \`label\` that names a short field of each item, such as \`path\`, or its agents show only as numbers.`;
+Launch a workflow file that you write in one call: workflow({ source: { kind: "content", content }, summary, description, input }). Flywheel saves the content as scratch/workflows/<id>.workflow.yaml in this session's directory, replacing a file of that name, and launches the saved file. Name a saved file with { kind: "path", path } to launch it again or after you edit it. A path can name any workflow file, also one in the project, so do not read a file only to pass its content. The launch decodes, admits, and verifies the file before any agent starts; a refused launch starts nothing, keeps the saved file, and lists each problem. Before you write a workflow file, load the \`workflow-authoring\` skill.${unattendedChat ? "" : CARD_NAMES}`;
 
 const ASK_GUIDANCE = "Workflows needs the user's typed approval for every launch you start. Call `ask_user` with `decision: { workflow_launch: { source } }`, naming the same `source` as the `workflow` call, plus a `context` paragraph for the user. The runtime composes that question and its choices from the workflow file, so do not write approval options of your own. When you would ask the user whether to launch, make that ask the decision ask; do not ask a plain question first and a decision question second. An approved answer returns a confirmation id; pass it as `confirmation_id` when you call `workflow`. The approval covers that one source and is consumed by one launch. An approval of a workflow file covers the file as it was when you asked; after an edit, ask again.";
 const ON_GUIDANCE = "Workflows is On for this session. Call `workflow` directly without asking for workflow-launch confirmation.";
+
+/** What the workflow card needs of a file's names. A person reads the card, so the description of an unattended
+ *  tree, which no person reads, leaves it out (PI-AGENT-121). */
+const CARD_NAMES = " The workflow card shows names: keep each phase and agent name to at most 10 characters, such as `verify`, and give a phase over a list of objects a `label` that names a short field of each item, such as `path`, or its agents show only as numbers.";
 
 const CONFIRMATION_ID_DESCRIPTION = "The confirmation id that the approved workflow_launch decision of this source returned.";
 
@@ -110,16 +114,17 @@ const WORKFLOW_BASE: Pick<RuntimeTool, "name" | "action" | "execution" | "isConc
 /** The workflow tool of one request. Its advertised schema and guidance are the
  *  mode's own: the provider never sees a `confirmation_id` field whose
  *  requirement changes behind one static signature. Its description renders
- *  from `capabilities`, the tree check, so every agent of a tree reads one text.
+ *  from `capabilities`, the tree check, and from `unattendedChat`, the tree's
+ *  attendance, so every agent of a tree reads one text.
  *  Both launch guidelines are about asking the person, so only a reader that
  *  can ask gets one: an unattended tree does not read that no confirmation is needed. */
-export function createWorkflowTool(deps: LaunchableWorkflowToolDeps & { readonly capabilities: CapabilityCheck }): RuntimeTool {
+export function createWorkflowTool(deps: LaunchableWorkflowToolDeps & { readonly capabilities: CapabilityCheck; readonly unattendedChat: boolean }): RuntimeTool {
   const core = createWorkflowToolCore(deps);
   const promptGuidelines = [...core.promptGuidelines, FORWARD_IMAGES_GUIDELINE];
   if (deps.askUserAvailable) promptGuidelines.push(deps.mode === "on" ? ON_GUIDANCE : ASK_GUIDANCE);
   return {
     ...WORKFLOW_BASE,
-    description: fileDescription(deps.capabilities),
+    description: fileDescription(deps.capabilities, deps.unattendedChat),
     inputSchema: workflowInputSchema(deps.mode === "ask" ? "required" : "omitted"),
     inputValidationSchema: workflowInputSchema("accepted"),
     promptGuidelines,

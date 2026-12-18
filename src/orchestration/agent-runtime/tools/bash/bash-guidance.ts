@@ -1,5 +1,6 @@
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import type { RuntimePlatform } from "./bash-script.js";
+import { WATCH_DEFAULT_DEADLINE_SEC } from "./execution/watch-stream.js";
 import { SEARCH_CPU_LIMIT_SECONDS, SHELL_SEARCH_PROGRAMS, SHELL_SEARCH_RULES, type ShellSearchProgram } from "../search/search-rules.js";
 import type { RuntimeTool } from "../types.js";
 
@@ -21,20 +22,18 @@ const timeoutGuidance = (background: boolean): string => `Optional hard deadline
  *  accepts a call without it (ARCH-TOOLS-063). */
 const SUMMARY_GUIDANCE = "Say first what this command is for, in a short phrase of at most 8 words that starts with a verb, such as \"Check CI status for PR 5576\" or \"Run the unit tests for the parser\". The person sees this phrase in place of the command. Required.";
 
-/** The rules of a watch (PI-AGENT-136), on the one field that starts one.
- *  The numbers are the limits of `WATCH_LIMITS` and the default deadline. The
- *  person sees a watch by its summary (PI-AGENT-159), so the text says what a
- *  watch's summary names and shows one whole call. */
-const WATCH_GUIDANCE = "Run this command in the background as a watch: while it runs, every line it writes reaches you as a watch_event notification and wakes you as a completion does. "
-  + "The person sees the watch and each of its events by its summary, so say in the summary what the watch follows, for example { summary: \"Watch CI checks for PR 5576\", command: \"gh pr checks 5576 --watch\", watch: true }. "
-  + "Every output line is an event, from stdout and stderr alike, so the command itself decides what you hear: filter its output in the command, and redirect a stream you do not need, such as chatty stderr, to a file. "
-  + "Choose a watch when you need to hear about each occurrence, for example every test file that fails during a long run or every job a queue receives. When one notice is enough, for example the end of a migration, run the command in the background without watch and let it exit when the condition holds. "
-  + "Each stage of a pipe must pass each line on as soon as it has it: use the stage's line-buffered mode, such as sed -u, stdbuf -oL, or python3 -u; a stage that buffers holds its lines back, and you hear nothing. "
-  + "Match the failure states as well as success, for example a crash, a timeout, or a non-zero status as well as the line that reports a pass, because a watch that matches only success reports nothing when the work fails, and you cannot tell that from work in progress. "
-  + "In a loop that polls something, print only the items that are new since the last pass, such as by remembering the last id you printed; a line printed again is a new event. "
-  + "Lines written within 200 ms arrive as one event. A line is cut at 500 characters and an event at 3,000. After a burst of 10 events, one event passes every 2 seconds, and the next delivered event counts the dropped ones; a command that writes too fast for more than 30 seconds is stopped. "
-  + "timeout is the watch's deadline: 300 seconds when you omit it, at most 3600. A watch_ended notification says how the watch ended and how many events it delivered; start it again to continue. "
-  + "While you wait for events, call process with action wait and a soft_timeout of the time left until the deadline. Never poll the log or sleep.";
+/** What a watch is and the rules for writing its command (PI-AGENT-136), on the one field that starts one. The
+ *  person sees a watch by its summary (PI-AGENT-159). Few shell calls start a watch and every request carries this
+ *  text, so it holds only what an agent must know before the call; the result that starts a watch states what
+ *  matters once it runs (`WATCH_RUNNING_RULES`). */
+const WATCH_GUIDANCE = "Run this command in the background as a watch: each line it writes reaches you as an event while it runs and wakes you. "
+  + "Use it to hear of each occurrence, such as each failing test file; for one notice, use background without watch. "
+  + "Say in the summary what the watch follows. "
+  + "Each line of stdout and stderr is an event: filter in the command, and redirect an unneeded stream to a file. "
+  + "Make each pipe stage line-buffered (sed -u, stdbuf -oL, python3 -u), or you hear nothing. "
+  + "Match failure states as well as success, or a failure looks like work in progress. "
+  + "In a polling loop, print only the new items. "
+  + `timeout is the deadline: default ${WATCH_DEFAULT_DEADLINE_SEC} seconds, at most 3600.`;
 
 /** The fields of a bash schema after `mutates`, in order. Timeout and
  *  persistence rules live on their fields. */

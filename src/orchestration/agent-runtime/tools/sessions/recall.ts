@@ -34,7 +34,7 @@ const RECALL_INPUT_SCHEMA = {
     scope: { type: "string", enum: ["lineage", "all", "project"], description: "lineage (default): the active branch. all: every branch. project: the project's root chats (root chats only)." },
     conversation: { type: "string", description: "Session id of another root chat of this project, to search or read its active branch." },
     since: { type: "string", description: "YYYY-MM-DD, or a date-time with a zone: search or list only from then." },
-    until: { type: "string", description: "YYYY-MM-DD (through that day), or a date-time with a zone: search or list only until then." },
+    until: { type: "string", description: "As `since`, but only until then; a date includes that day." },
     roles: { type: "array", items: { type: "string", enum: RECALL_ROLES }, description: "Search only these roles. Default: every role, or user and assistant in project scope." },
     match: { type: "string", enum: ["all", "any"], description: "all: every word must match. any: one word is enough." },
   },

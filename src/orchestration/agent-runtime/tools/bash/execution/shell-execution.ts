@@ -20,6 +20,7 @@ import { landingEvidence, settledLandingOutput, startManagedCommand } from "./ma
 import { toolCallIdentity, type ToolResult } from "../../types.js";
 import type { ManagedShellExecutionOptions, OwnedSpawn, ProjectMutationLanding } from "./shell-runtime-types.js";
 import type { ProcessorClaims } from "./processor-claims.js";
+import { WATCH_LIMITS } from "./watch-stream.js";
 
 const log = Log.create({ service: "shell-runtime" });
 const watchLog = Log.create({ service: "watch" });
@@ -60,6 +61,12 @@ interface ExecutionOwnership {
   readonly registry: BackgroundWorkRegistry;
   readonly heldTime: ProcessorClaims["heldTime"];
 }
+
+/** What an agent must know once its watch runs (PI-AGENT-136): how events batch, cut, and drop, and how to wait for
+ *  them. The result that starts a watch states it; the `watch` field holds the rules for writing the command. */
+const WATCH_RUNNING_RULES = `Lines written within ${WATCH_LIMITS.batchMs} ms arrive as one event. A line is cut at ${WATCH_LIMITS.lineChars} characters and an event at ${WATCH_LIMITS.eventChars.toLocaleString("en-US")}. `
+  + `After a burst of ${WATCH_LIMITS.burst} events, one event passes every ${WATCH_LIMITS.refillMs / 1000} seconds, and the next delivered event counts the dropped ones; a command that writes too fast for more than ${WATCH_LIMITS.stopAfterMs / 1000} seconds is stopped. `
+  + "While you wait for events, call process with action wait and a soft_timeout of the time left until the deadline. Never poll the log or sleep.";
 
 /** Why a held command left its tool call while it still runs, as the model reads it. */
 const TRANSFER_REASONS = {
@@ -197,7 +204,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       releaseReason
         ? `Command is still running and transferred to managed process ${processId} ${TRANSFER_REASONS[releaseReason]}.`
         : options.watch
-          ? `Running in background as watch ${processId}${options.summary === undefined ? "" : `, shown to the person as "${options.summary}"`}. Each line it writes arrives as a watch_event notification while it runs, and a watch_ended notification says how it ended.`
+          ? `Running in background as watch ${processId}${options.summary === undefined ? "" : `, shown to the person as "${options.summary}"`}. Each line it writes arrives as a watch_event notification while it runs, and a watch_ended notification says how it ended and how many events it delivered; start it again to continue.\n${WATCH_RUNNING_RULES}`
           : `Running in background as managed process ${processId}.`,
       // The cap passed because the command waits its turn, not because it is
       // slow, so the agent learns how long the wait can be (PI-AGENT-052).

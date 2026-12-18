@@ -377,32 +377,42 @@ describe("watch handover", () => {
 });
 
 describe("watch guidance", () => {
-  it("states each rule of a watch in the guidance an agent reads, and exempts a watch's filter from the output rule", () => {
+  // An agent reads the rules for writing a watch command before the call, on the field that every request carries,
+  // and the rules of a running watch only in the result that starts one (ARCH-CONTEXT-035).
+  it("states the rules for writing a watch on its field and the rules of a running watch in the result that starts one", async () => {
     const surface = bashToolSurface();
     const watchGuidance = asRecord(asRecord(surface.inputSchema.properties)?.watch)?.description;
     const guidance = [surface.description, ...(surface.promptGuidelines ?? []), typeof watchGuidance === "string" ? watchGuidance : ""].join("\n");
-    for (const rule of [
+    const beforeTheCall = [
       // Every output line is an event, and the agent filters a noisy stream itself.
-      /Every output line is an event, from stdout and stderr alike/,
-      /redirect a stream you do not need/,
+      /Each line of stdout and stderr is an event: filter in the command, and redirect an unneeded stream to a file/,
       /A watch is the exception: its redirects and filtering pipes choose its events/,
       // One notice means an ordinary background run; many mean a watch.
-      /Choose a watch when you need to hear about each occurrence/,
+      /Use it to hear of each occurrence, .* for one notice, use background without watch/,
       // The person sees a watch by its summary, which says what the watch follows (PI-AGENT-159).
-      /The person sees the watch and each of its events by its summary, so say in the summary what the watch follows, for example \{ summary: "Watch CI checks for PR 5576", command: "gh pr checks 5576 --watch", watch: true \}/,
-      /When one notice is enough, .* run the command in the background without watch/,
+      /Say in the summary what the watch follows/,
       // Flush each pipe stage per line.
-      /Each stage of a pipe must pass each line on as soon as it has it/,
+      /Make each pipe stage line-buffered \(sed -u, stdbuf -oL, python3 -u\), or you hear nothing/,
       // Match failure states, not only success.
-      /Match the failure states as well as success/,
+      /Match failure states as well as success/,
       // Emit only new items in a poll loop.
-      /print only the items that are new since the last pass/,
-      // Wait until the deadline with the process tool; never poll or sleep.
-      /call process with action wait and a soft_timeout of the time left until the deadline\. Never poll the log or sleep\./,
+      /In a polling loop, print only the new items/,
+      /timeout is the deadline: default 300 seconds, at most 3600/,
+    ];
+    const onceItRuns = [
+      /a watch_ended notification says how it ended and how many events it delivered; start it again to continue/,
       // The limits are behavior.
       /within 200 ms arrive as one event\. A line is cut at 500 characters and an event at 3,000\. After a burst of 10 events, one event passes every 2 seconds/,
       /more than 30 seconds is stopped/,
-      /300 seconds when you omit it, at most 3600/,
-    ]) expect(guidance).toMatch(rule);
+      // Wait until the deadline with the process tool; never poll or sleep.
+      /call process with action wait and a soft_timeout of the time left until the deadline\. Never poll the log or sleep\./,
+    ];
+    for (const rule of beforeTheCall) expect(guidance).toMatch(rule);
+    for (const rule of onceItRuns) expect(guidance).not.toMatch(rule);
+
+    const watch = await launchWatch();
+    for (const rule of onceItRuns) expect(watch.result.content).toMatch(rule);
+    watch.exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+    await waitUntil(() => watch.delivered.some(({ key }) => key === `watch:${watch.processId}:end`));
   });
 });

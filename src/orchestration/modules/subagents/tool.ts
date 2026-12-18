@@ -48,7 +48,7 @@ function subagentInputSchema(has: CapabilityCheck) {
       },
       images: forwardedImagesSchema("the child"),
       ...has("persona:ship") ? { publication: publicationInput } : {},
-      max_llm_calls: turnBudgetInputSchema("The child's budget of LLM calls: an integer, or 'none' for no limit. Omit for its persona's default."),
+      max_llm_calls: turnBudgetInputSchema("The child's LLM-call budget, or 'none' for no limit. Default: its persona's."),
     },
     required: ["persona", "rationale", "prompt"],
   }

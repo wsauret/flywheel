@@ -23,7 +23,11 @@ import { learningModule } from "../../../../../../src/orchestration/modules/lear
 import { workflowsModule } from "../../../../../../src/orchestration/modules/workflows.js";
 import type { WorkflowsMode } from "../../../../../../src/protocol/runtime/module-protocol-types.js";
 import type { ModuleId } from "../../../../../../src/protocol/runtime/module-ids.js";
-import { createRecordingFileMutationStore, makeContext } from "../_fixtures.js";
+import { createRecordingFileMutationStore, makeContext, testExperimentOperation } from "../_fixtures.js";
+import { createInitExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/init-experiment.js";
+import { createLogExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/log-experiment.js";
+import { createRunExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/run-experiment.js";
+import { runExperimentSchema } from "../../../../../../src/orchestration/agent-runtime/tools/experiment-schemas.js";
 import { ALL_CAPABILITIES, askUserController, plan, skillRevision, subagentsRuntime, userDataRoot } from "./_planner-fixtures.js";
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 import { SHIPPED_MODULES } from "../../../../../../scripts/shipped-modules.js";
@@ -88,6 +92,35 @@ function learningRuntime(root = userDataRoot): LearningRuntime {
 
 function skillManageDeps(root = userDataRoot): SkillManageToolDeps {
   return { userDataRoot: root, origin: { kind: "agent", sessionId: "session-1" }, registry: () => skillRevision([]) };
+}
+
+/** The loop tools of a chat's experiments runtime with their real definitions. No planner test runs one. */
+function experimentsRuntime() {
+  const unused = async (): Promise<never> => { throw new Error("unused in this test"); };
+  const operation = testExperimentOperation();
+  return {
+    tools: {
+      initExperiment: createInitExperimentTool({ snapshot: unused, readCharter: unused, validateWorktree: unused, filesAreTracked: unused, measureBaseline: unused, record: unused, operation }),
+      runExperiment: createRunExperimentTool({ replay: unused, operation, run: unused, platform: process.platform, scratchDir: "/scratch/unused", prepareScratch: unused, record: unused }),
+      logExperiment: createLogExperimentTool({ replay: unused, operation, captureTree: unused, settle: unused }),
+    },
+    finalizeGrant: () => ({ skillIds: [], run: unused }),
+    guard: async () => undefined,
+  };
+}
+
+/** A definition override surface that the planner only has to see as available. */
+function definitionOverridesRuntime() {
+  return {
+    available: () => true,
+    list: async () => ({ overrides: [], diagnostics: [] }),
+    diff: async () => ({ version: 1 as const, files: [], omissions: [] }),
+    prepare: async () => { throw new Error("unused"); },
+    apply: async () => {},
+    refresh: async () => {},
+    proposal: () => undefined,
+    finalizeSkillPublication: async () => {},
+  };
 }
 
 /** The `decision` properties the planned ask_user advertises, or undefined when
@@ -307,18 +340,8 @@ describe("planToolExposure", () => {
   });
 
   it("derives Ask User decisions from the final allowlisted owner surfaces", async () => {
-    const definitionOverrides = {
-      available: () => true,
-      list: async () => ({ overrides: [], diagnostics: [] }),
-      diff: async () => ({ version: 1 as const, files: [], omissions: [] }),
-      prepare: async () => { throw new Error("unused"); },
-      apply: async () => {},
-      refresh: async () => {},
-      proposal: () => undefined,
-      finalizeSkillPublication: async () => {},
-    };
     const owners = [
-      { name: "definition_overrides", runtime: ["definition-overrides", definitionOverrides] },
+      { name: "definition_overrides", runtime: ["definition-overrides", definitionOverridesRuntime()] },
       { name: "workflow", runtime: ["workflows", workflowsRuntime("ask")] },
     ] as const;
 
@@ -500,6 +523,8 @@ describe("every registered tool schema", () => {
       ["subagents", subagentsRuntime()],
       ["development", developmentRuntime()],
       ["mcp", mcpRuntimeOver(mcpPortsOver([]))],
+      ["experiments", experimentsRuntime()],
+      ["definition-overrides", definitionOverridesRuntime()],
     ]);
     // The skill tool advertises loading, resource reading and child scripts only.
     const schema = asRecord(planned.tools.get("skill")?.inputSchema);
@@ -512,8 +537,29 @@ describe("every registered tool schema", () => {
     const prompt = await surface.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
 
     const names = prompt.definitions.map((definition) => definition.name);
-    expect(names).toEqual(expect.arrayContaining([...STATIC_TOOL_NAMES, "ios_simulator", "subagent", "workflow", "skill", "memory", "process", "code", "message_session", "list_sessions"]));
+    expect(names).toEqual(expect.arrayContaining([...STATIC_TOOL_NAMES, "ios_simulator", "subagent", "workflow", "skill", "memory", "process", "code", "message_session", "list_sessions", "definition_overrides", "init_experiment", "run_experiment", "log_experiment"]));
     for (const definition of prompt.definitions) expect(definition.input_schema).toMatchObject({ type: "object" });
+  });
+
+  // ARCH-CONTEXT-038, ARCH-TOOLS-058: every tree offers these rarely called tools in short form. A model that calls
+  // one without reading its contract guesses its inputs, so each one line names the inputs that the tool requires.
+  // run_experiment keeps its full form: its call with no arguments is a real measurement, and a short-form tool
+  // answers such a call with its contract.
+  it("names the required inputs in the one line of the short-form override and experiment tools, and runs an empty run_experiment call", async () => {
+    const { tools } = await plan({ capabilities: ALL_CAPABILITIES }, [["experiments", experimentsRuntime()], ["definition-overrides", definitionOverridesRuntime()]]);
+    const requiredInputs = {
+      definition_overrides: "action",
+      init_experiment: "name, metric_name, measure_command, work_dir",
+      log_experiment: "commit, metric, status, description",
+    };
+    const emptyCall = (name: string) => prepareToolCall({ id: name, name, input: {} }, tools, admitEveryTool).validationResult;
+    for (const [name, inputs] of Object.entries(requiredInputs)) {
+      expect(tools.get(name)?.description, name).toEndWith(` Required inputs: ${inputs}. Call with {} to read its full contract first.`);
+      expect(tools.get(name)?.inputSchema, name).toEqual({ type: "object", properties: {}, additionalProperties: true });
+      expect(emptyCall(name), name).toMatchObject({ outcome: "ok", details: { contractRead: true } });
+    }
+    expect(tools.get("run_experiment")?.inputSchema).toBe(runExperimentSchema);
+    expect(emptyCall("run_experiment")).toBeUndefined();
   });
 
   // The message tools are the only channel from a child to its parent, so no

@@ -18,6 +18,10 @@ interface AskUserInput {
   [key: string]: unknown;
 }
 
+/** The image of an option or of one of `questions` (PI-INTERACTION-195). The top-level `image` field alone states
+ *  how to name an image, so the schema states it once (ARCH-CONTEXT-035). */
+const nestedImageField = (subject: string) => ({ type: "string", description: `One image for ${subject}, named like the top-level \`image\`.` }) as const;
+
 const OPTION_SCHEMA = {
   type: "object",
   properties: {
@@ -25,21 +29,20 @@ const OPTION_SCHEMA = {
     description: { type: "string", description: "One sentence." },
     recommended: { type: "boolean", description: "Your suggested default. Put it first." },
     requires_text: { type: "boolean", description: "The user must add text when choosing this option." },
-    image: shownImageSchema("this option"),
+    image: nestedImageField("this option"),
   },
   required: ["label"],
   additionalProperties: false,
 } as const;
 
 const HEADER_FIELD = { type: "string", description: "Short tab label, at most 12 characters." } as const;
-const QUESTION_IMAGE_FIELD = shownImageSchema("this question");
 
 const QUESTION_SCHEMA = {
   type: "object",
   properties: {
     question: { type: "string", description: "Phrase it to stand on its own." },
     header: HEADER_FIELD,
-    image: QUESTION_IMAGE_FIELD,
+    image: nestedImageField("this question"),
     options: { type: "array", minItems: 1, items: OPTION_SCHEMA },
     multi_select: { type: "boolean" },
   },
@@ -102,7 +105,7 @@ function askUserInputSchema(deps: AskUserToolDeps): AskUserInput {
     properties: {
       question: { type: "string", description: "One question, phrased to stand on its own. For 2-5 questions, use `questions` instead." },
       header: HEADER_FIELD,
-      image: QUESTION_IMAGE_FIELD,
+      image: shownImageSchema("this question"),
       options: { type: "array", minItems: 1, items: OPTION_SCHEMA },
       multi_select: { type: "boolean" },
       context: { type: "string", description: "Everything the user needs to answer, addressed to the user. It renders as your reply above the question and is the only text sure to reach the user: other prose in your turn can land in thinking, which the user never sees. When the question decides a proposal, plan, or design, put the complete proposal here. Never point to material that the user has not received, such as 'the design above' or 'as before'." },

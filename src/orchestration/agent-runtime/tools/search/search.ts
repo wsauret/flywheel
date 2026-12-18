@@ -76,7 +76,7 @@ const SEARCH_INPUT_SCHEMA = {
     },
     tail: {
       type: "boolean",
-      description: "Return the last `limit` matching lines in file order, such as the end of a log. Content mode only.",
+      description: "Return the last `limit` matching lines. Content mode only.",
     },
     skip: {
       type: "number",

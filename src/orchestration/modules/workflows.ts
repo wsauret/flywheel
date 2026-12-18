@@ -130,14 +130,15 @@ const workflow = {
         const deps = runtime.deps()
         if (deps.mode === "off") return { reason: moduleDisabledReason(["workflows"]) }
         const mode = deps.mode
+        const unattendedChat = kernel.unattendedTree === true
         return {
-          tool: createWorkflowTool({ ...deps, mode, askUserAvailable: false, authority: NO_AUTHORITY, capabilities: kernel.treeCapabilities }),
+          tool: createWorkflowTool({ ...deps, mode, askUserAvailable: false, authority: NO_AUTHORITY, capabilities: kernel.treeCapabilities, unattendedChat }),
           // A launch in Ask mode carries its approval through ask_user, so the
           // tool settles only once the planned set says whether that channel exists.
           refine: (planned) => {
             const askUserAvailable = planned.has("ask_user")
             if (mode === "ask" && !askUserAvailable) return { reason: "workflow Ask mode requires the Ask User capability, which only a root chat has; a child session messages its parent to ask for a launch" }
-            return { tool: createWorkflowTool({ ...deps, mode, askUserAvailable, authority: runtime.authority(planned, kernel.definitionAvailability.live), capabilities: kernel.treeCapabilities }) }
+            return { tool: createWorkflowTool({ ...deps, mode, askUserAvailable, authority: runtime.authority(planned, kernel.definitionAvailability.live), capabilities: kernel.treeCapabilities, unattendedChat }) }
           },
         }
       },

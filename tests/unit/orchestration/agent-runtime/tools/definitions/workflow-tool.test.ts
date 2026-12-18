@@ -56,6 +56,7 @@ function makeDeps(overrides?: Partial<WorkflowToolTestDeps>): WorkflowToolTestDe
     sessionDir: "/session",
     executionCwd: "/project",
     capabilities: EVERY_CAPABILITY,
+    unattendedChat: false,
     ...overrides,
   };
 }
@@ -285,6 +286,10 @@ describe("createWorkflowTool", () => {
     expect(toolDescription).toContain("as subagents instead.");
     // Without the subagent tool the description sends no agent to it.
     expect(createWorkflowTool(makeDeps({ capabilities: (term) => term !== "subagent" })).description).not.toContain("subagent");
+    // A person reads the workflow card, so only a tree that a person reads gets its naming rules (PI-AGENT-121).
+    const cardNames = " The workflow card shows names: keep each phase and agent name to at most 10 characters, such as `verify`, and give a phase over a list of objects a `label` that names a short field of each item, such as `path`, or its agents show only as numbers.";
+    expect(toolDescription).toEndWith(cardNames);
+    expect(createWorkflowTool(makeDeps({ unattendedChat: true })).description).toBe(toolDescription.slice(0, -cardNames.length));
   });
 
   it("tells only a reader that can ask the person that a launch needs no confirmation", () => {

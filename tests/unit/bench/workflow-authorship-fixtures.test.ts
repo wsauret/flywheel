@@ -123,7 +123,7 @@ describe("frozen workflow authorship benchmark arms", () => {
           const unused = async (): Promise<never> => { throw new Error("the description check launches no workflow") }
           const deps: Parameters<typeof createWorkflowTool>[0] = {
             startWorkflow: unused, resolveLaunchTarget: unused, onRenderEvent: () => {}, mode: "on", askUserAvailable: true,
-            authority: { toolActions: new Set(), personas: new Set(), unavailable: new Map() }, sessionDir: "/session", executionCwd: "/project", capabilities: () => true,
+            authority: { toolActions: new Set(), personas: new Set(), unavailable: new Map() }, sessionDir: "/session", executionCwd: "/project", capabilities: () => true, unattendedChat: false,
           }
           const { description } = createWorkflowTool(deps)
           expect(description).toContain("Choose a predefined workflow")

@@ -18,7 +18,10 @@ import { createExperimentsProtocol, experimentsBackgroundReaders } from "./exper
 import { createExperimentsRuntime, experimentsRuntime, type ExperimentsRuntime } from "./experiments/runtime.js"
 import { runExperimentShellCommand } from "./experiments/tools/run-experiment.js"
 
-function declaration(name: string, action: "shell_exec" | "ui_meta", tool: keyof ExperimentsRuntime["tools"], registryOrder: number, shellCommand?: ToolRegistration["shellCommand"]): ToolDeclaration {
+/** One experiment tool. `form.shortForm` is the one line of a tool that every tree offers in short form
+ *  (ARCH-CONTEXT-038): only an experiment loop calls these tools, and every root chat request carries them. */
+function declaration(name: string, action: "shell_exec" | "ui_meta", tool: keyof ExperimentsRuntime["tools"], registryOrder: number, form: { readonly shortForm?: string; readonly shellCommand?: ToolRegistration["shellCommand"] } = {}): ToolDeclaration {
+  const { shortForm, shellCommand } = form
   return {
     category: "ambient",
     action,
@@ -27,6 +30,7 @@ function declaration(name: string, action: "shell_exec" | "ui_meta", tool: keyof
     semanticBundle: null,
     personaBaseline: false,
     registryOrder,
+    ...(shortForm === undefined ? {} : { shortForm: { trees: "always", summary: shortForm } }),
     registrations: {
       [name]: {
         capabilities: [],
@@ -48,9 +52,11 @@ export const experimentsModule = {
   facts: { prefixes: ["experiment."], sessionSchemas: () => ExperimentFactSchemas },
   contributions: [
     { domain: "skillChildGrants", id: "experiments-finalize", value: { order: 0, create: ({ modules, revision }) => modules.get(experimentsRuntime)?.finalizeGrant(revision) } },
-    { domain: "tools", id: "init_experiment", value: { kind: "tool", name: "init_experiment", declaration: declaration("init_experiment", "shell_exec", "initExperiment", 92) } },
-    { domain: "tools", id: "run_experiment", value: { kind: "tool", name: "run_experiment", declaration: declaration("run_experiment", "shell_exec", "runExperiment", 93, runExperimentShellCommand) } },
-    { domain: "tools", id: "log_experiment", value: { kind: "tool", name: "log_experiment", declaration: declaration("log_experiment", "ui_meta", "logExperiment", 94) } },
+    { domain: "tools", id: "init_experiment", value: { kind: "tool", name: "init_experiment", declaration: declaration("init_experiment", "shell_exec", "initExperiment", 92, { shortForm: "Initialize the active experiment from its approved charter and measure its baseline and noise floor." }) } },
+    // run_experiment stays in full form: its call with no arguments is a real measurement, and a short-form tool
+    // answers such a call with its contract and runs nothing (ARCH-TOOLS-058).
+    { domain: "tools", id: "run_experiment", value: { kind: "tool", name: "run_experiment", declaration: declaration("run_experiment", "shell_exec", "runExperiment", 93, { shellCommand: runExperimentShellCommand }) } },
+    { domain: "tools", id: "log_experiment", value: { kind: "tool", name: "log_experiment", declaration: declaration("log_experiment", "ui_meta", "logExperiment", 94, { shortForm: "Settle and record the pending experiment result." }) } },
     { domain: "promptFragments", id: "experiments-active", value: {
       order: 1,
       render: async ({ modules }) => {
