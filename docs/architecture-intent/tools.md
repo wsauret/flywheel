@@ -304,3 +304,16 @@ The command analyzer records each Git worktree that a session's commands create.
 
 When a session ends its turn or hands off, the runtime names once each top-level entry of the session's scratch folder that the turn wrote and that holds more than 100 MB. It measures only those entries and stops counting at the threshold. It never names an entry that the runtime itself manages. The agent then deletes each named entry or states why it stays.
 Because: The scratch prompt alone did not stop sessions from leaving gigabytes behind, while the worktree reminder made agents act.
+
+## ARCH-TOOLS-068: One terminal rendering serves every reader of command output
+
+Every reader of a command's output applies one terminal rendering to the raw bytes: the settled result, the live tail, a background output read, a watch, and a stderr note. Line counts and offsets therefore agree across readers. Redrawn text is rendering, like a removed escape sequence, not dropped output. The retained output file keeps the raw bytes. File text keeps treating a bare carriage return as a line ending.
+
+## ARCH-TOOLS-069: A synonym is declared where its meaning is known
+
+A synonym whose meaning is the same in every schema that declares its target key belongs to the shared dispatch coercion, which also applies it to external tool schemas. A synonym whose meaning depends on one tool's units or semantics, such as a time unit, belongs to that tool's registration. No synonym renames a key that the schema declares.
+Because: An external schema can give a shared key another unit.
+
+## ARCH-TOOLS-070: A supervisor names the processes it ends at natural exit
+
+A supervisor's natural-exit termination decision names each process that it ends by process ID and executable name, never by arguments. The launcher returns these names with the exit status, so the tool that ran the command reports them.

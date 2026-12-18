@@ -221,3 +221,8 @@ Not: Raw SQL over the fact store, which makes internal storage a model contract.
 ## ARCH-CONTEXT-047: A spilled context file is a derived view
 
 A spilled context file is a derived view of the attempt's recorded context. The worker writes it from recorded facts only, in its agent session's scratch, before the brief commits. It is keyed by section and by the attempt that opened the conversation, and the recorded brief names its path, size, and hash. Every later run, reopen, and reset writes it again only when the rebuilt bytes match that hash; a mismatch keeps the existing file and records a diagnostic. It is never a source of truth, and a missing file is rewritten, not repaired.
+
+## ARCH-CONTEXT-048: One labeler names every image sent
+
+Every provider conversion labels each image that it sends through one labeler, from the image bytes and the source that the producing tool recorded with the image. A producer records a source and never writes an id or a label into text. Pooled tool-result images and Code Mode results therefore carry the same label as an image inside its own result.
+Not: A path in each producer's text note.

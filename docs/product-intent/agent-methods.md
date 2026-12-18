@@ -240,7 +240,7 @@ Git commands that change the repository run without the mutating declaration, an
 
 ## PI-AGENT-067: Long-lived processes run outside mutating commands
 
-A process that a mutating command starts can end when the command ends. On Windows, and on Linux hosts that run the command in its own process namespace, it always ends. A long-lived process, such as a server or a watcher, belongs in a separate command that is not declared as mutating, and such a command keeps the processes it starts.
+A process that a mutating command starts can end when the command ends. On Windows, and on Linux hosts that run the command in its own process namespace, it always ends. A long-lived process, such as a server or a watcher, runs as its own background command that is not declared as mutating.
 
 ## PI-AGENT-068: Agent shell writes stay inside the project unless the person turns the guard off
 
@@ -668,3 +668,15 @@ The memory history lists every recorded memory write of the project, newest firs
 ## PI-AGENT-156: Unattended maintenance keeps the meaning of memory
 
 Unattended, Flywheel only rewrites an entry or merges entries inside one store. It applies such a change only when an independent check finds that the new text keeps every fact, preference, and condition of the entries it replaces. It never deletes an entry, moves one out of its store, or changes a protected entry or an entry that changed since the review. It leaves every other change alone and keeps no queue of changes for the person to approve.
+
+## PI-AGENT-168: Command output reads as the terminal showed it
+
+An agent reads a command's output as a terminal shows it. A line that the command redrew in place, such as a progress bar, reads as its last state. Every client shows the same text, and a running command shows the current state of its last line.
+
+## PI-AGENT-169: An image names what it shows
+
+Every image in a tool result reaches the model next to a label with its id. When the tool knows the file or window that the image shows, the label also names it. An image keeps the same label in every request.
+
+## PI-AGENT-170: A command that leaves processes running says so
+
+When an agent's shell command exits and Flywheel stops processes that the command left running, the command's result names each one by program name and process ID. When persistent processes are on, the result tells the agent how to keep a server running after Flywheel exits. Otherwise the result does not mention persistent processes.
