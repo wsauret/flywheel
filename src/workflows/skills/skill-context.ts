@@ -368,17 +368,33 @@ export function readSkillPackageFiles(
   authority: SkillAuthority,
   entriesOf?: SkillDirectoryEntries,
 ): ReadonlyMap<string, string> | undefined {
+  const bytes = readSkillPackageBytes(binding, authority, entriesOf);
+  if (bytes === undefined) return undefined;
+  const files = new Map<string, string>();
+  for (const [path, { content }] of bytes) {
+    const text = decodeUtf8(path, content);
+    if (Buffer.byteLength(text, "utf8") !== content.byteLength) {
+      throw new Error(`${path} is not text that encodes back to its bytes on disk, so the package cannot be rewritten whole`);
+    }
+    files.set(path, text);
+  }
+  return files;
+}
+
+type PackageFile = Pick<ContainedOwnedFile, "content" | "executable">;
+
+/** Read a whole bound package, including binary and executable resources, for transfer.
+ *  Absent packages return undefined. A changed generation is refused. */
+export function readSkillPackageBytes(
+  binding: SkillPackageBinding,
+  authority: SkillAuthority,
+  entriesOf?: SkillDirectoryEntries,
+): ReadonlyMap<string, PackageFile> | undefined {
   const skillFileCap = skillFileByteCap(authority);
   return withAdmittedPackage(binding, { entriesOf, skillFileCap }, (root, admitted) => {
     if (readResolvedStepFile(root, skillFileCap) !== admitted.skillFile) throw generationChanged(SKILL_FILE);
-    const files = new Map<string, string>([[SKILL_FILE, admitted.skillFile]]);
-    visitDeclaredFiles(root, admitted, (path, bytes) => {
-      const text = decodeUtf8(path, bytes);
-      if (Buffer.byteLength(text, "utf8") !== bytes.byteLength) {
-        throw new Error(`${path} is not text that encodes back to its bytes on disk, so the package cannot be rewritten whole`);
-      }
-      files.set(path, text);
-    });
+    const files = new Map<string, PackageFile>([[SKILL_FILE, { content: Buffer.from(admitted.skillFile), executable: false }]]);
+    visitDeclaredFiles(root, admitted, (path, file) => files.set(path, file));
     return files;
   });
 }
@@ -505,9 +521,9 @@ export function holdsSkillFile(binding: SkillPackageBinding): boolean {
 function identifyPackage(root: ContainedDirectory, admitted: AdmittedPackage, skillFileCap: number | undefined): string {
   if (readResolvedStepFile(root, skillFileCap) !== admitted.skillFile) throw generationChanged(SKILL_FILE);
   const digest = openPackageDigest(admitted.skillFile);
-  visitDeclaredFiles(root, admitted, (path, bytes) => {
-    foldFileHeader(digest, path, bytes.byteLength);
-    foldFileContent(digest, bytes);
+  visitDeclaredFiles(root, admitted, (path, { content }) => {
+    foldFileHeader(digest, path, content.byteLength);
+    foldFileContent(digest, content);
   });
   return digest.digest("hex");
 }
@@ -515,13 +531,13 @@ function identifyPackage(root: ContainedDirectory, admitted: AdmittedPackage, sk
 function visitDeclaredFiles(
   root: ContainedDirectory,
   admitted: AdmittedPackage,
-  read: (path: string, bytes: Buffer) => void,
+  read: (path: string, file: PackageFile) => void,
 ): void {
   for (const { path } of admitted.resources) {
     const owned = readContainedOwnedFile(root, path, SKILL_LIMITS.packageBytes);
     const expected = admitted.generations.get(path);
     if (owned === undefined || expected === undefined || !owned.content.equals(expected)) throw generationChanged(path);
-    read(path, owned.content);
+    read(path, owned);
     const after = readContainedFile(root, path, SKILL_LIMITS.packageBytes);
     if (after === undefined || !after.equals(expected)) throw generationChanged(path);
   }

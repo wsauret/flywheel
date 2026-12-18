@@ -12,6 +12,8 @@ import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 export interface SshCommand {
   readonly words: readonly string[]
   readonly env: { readonly [name: string]: string }
+  /** Private input to the remote command. SSH questions use the separate askpass pipes. */
+  readonly stdin?: Redacted.Redacted<Uint8Array>
 }
 
 /** What one run of the person's SSH command reaches on this computer's terminal. */
@@ -84,7 +86,7 @@ export async function runSsh(scope: LauncherScope, command: SshCommand, terminal
     stopped?.throwIfAborted()
     // Only SSH sets the kind of a question, so an inherited value never shows a secret.
     const { SSH_ASKPASS_PROMPT: _inherited, ...env } = { ...process.env, ...command.env }
-    child = await scope.spawnOwned(command.words, { stdin: "ignore", env: { ...env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: "force" } })
+    child = await scope.spawnOwned(command.words, { ...(command.stdin === undefined ? { stdin: "ignore" } : {}), env: { ...env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: "force" } })
   } catch (cause) {
     release()
     throw cause
@@ -97,13 +99,23 @@ export async function runSsh(scope: LauncherScope, command: SshCommand, terminal
     await child.terminate()
   })
   // Read while SSH runs: the remote command shows the pairing link and then waits.
-  const streams = Promise.all([readLines(child.stdout, terminal.output), readLines(child.stderr, terminal.say)])
+  const streams = Promise.all([readLines(child.stdout, terminal.output), readLines(child.stderr, terminal.say), (async () => {
+    if (command.stdin === undefined || child.stdin === undefined) return
+    try {
+      child.stdin.write(Redacted.value(command.stdin))
+      await child.stdin.end()
+    } catch (cause) {
+      // A failed SSH command can close its pipe before a large transfer drains.
+      // Prefer its status, but never count an incomplete write as success.
+      if (errnoCode(cause) !== "EPIPE" || (await child.exited).code === 0) throw cause
+    }
+  })()])
   void streams.catch(() => {})
   const exited = (async () => {
     try {
       const exit = await child.exited
-      await streams
       if (refusal !== undefined) throw refusal.cause
+      await streams
       return exit.code
     } finally {
       // An open question ends with the run, and nothing here waits for its answer.

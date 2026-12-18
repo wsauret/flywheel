@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Schema } from "effect"
+import { Redacted, Schema } from "effect"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { LauncherScope } from "../../../../../src/infra/process-supervisor.js"
@@ -7,6 +7,8 @@ import type { ModuleProcessServices } from "../../../../../src/orchestration/app
 import { installedConfigSchema, type FlywheelConfig } from "../../../../../src/orchestration/config/schema/schema.js"
 import { createRuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../../../../src/orchestration/config/runtime-config-owner.js"
 import { createMcpService } from "../../../../../src/orchestration/modules/mcp/service.js"
+import { accountAuthDir } from "../../../../../src/infra/platform/files/paths.js"
+import { createMcpCredentialStore } from "../../../../../src/orchestration/modules/mcp/oauth/credentials.js"
 import { testDirectories, temporaryDirectories } from "../../../../helpers/directories.js"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 import { moduleProcessServices } from "../../../../helpers/module-kernel.js"
@@ -51,6 +53,37 @@ function servicesFor(config: ModuleProcessServices["config"], projectRoot: strin
 }
 
 describe("the MCP service", () => {
+  test("an independent credential save connects only the waiting server whose key changed", async () => {
+    const userDataRoot = temporary("mcp-account-")
+    const url = "https://notes.example/mcp"
+    const config = configOver(decode({ mcp: { servers: { notes: { url }, other: { url } } } }))
+    const attempts: string[] = []
+    const service = createMcpService({ ...servicesFor(config.owner, userDataRoot), directories: { ...directories, userDataRoot } }, {
+      connect: async ({ server, authProvider }) => {
+        attempts.push(server)
+        if (!authProvider) throw new McpNeedsAuthError(server)
+        return fakeConnection()
+      },
+    })
+    try {
+      service.start?.()
+      await service.settleStartup()
+      expect(service.status().map((row) => row.status)).toEqual(["needs_auth", "needs_auth"])
+      const ready = Promise.withResolvers<void>()
+      service.subscribe(() => {
+        if (service.status().some((row) => row.name === "notes" && row.status === "ready")) ready.resolve()
+      })
+      await createMcpCredentialStore(accountAuthDir(userDataRoot)).save("notes", url, {
+        tokens: { accessToken: Redacted.make("synthetic"), tokenType: "Bearer" },
+      })
+      await ready.promise
+      expect(attempts.filter((name) => name === "other")).toHaveLength(1)
+      expect(attempts.filter((name) => name === "notes")).toHaveLength(2)
+    } finally {
+      await service.dispose()
+    }
+  })
+
   test("selects private definitions by canonical project root, not execution directory", async () => {
     const config = configOver(decode({ mcp: {
       servers: { global: { command: "global", enabled: false } },

@@ -1,6 +1,8 @@
 import { constants } from "node:os"
+import { join, relative } from "node:path"
 
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { ownedCommandRunner, type OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { shutdownSignals, type ShutdownSignal } from "../../../../infra/process/shutdown-signals.js"
@@ -11,21 +13,26 @@ import { bootstrapInstallerUrl, updateRepository } from "../../../../protocol/in
 import { canCreateProject, machineStatus, projectPlacements, type MachinePicker, type RemoteRuntimeSummary } from "../../../../protocol/modules/remote/machine-picker.js"
 import { isMachinePlacement } from "../../../../protocol/modules/remote/project-creation.js"
 import type { RemoteSelection } from "../../../../protocol/modules/remote/relay-device.js"
-import { pairingRuntimeId, parsePairingCodeUrl } from "../../../../protocol/modules/remote/relay-protocol.js"
+import { pairingRuntimeId, parsePairingCodeUrl, type Placement } from "../../../../protocol/modules/remote/relay-protocol.js"
 import { runtimeCommand } from "../../../app-service/runtime-executable.js"
-import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
+import type { CliCommandContext, MachineSetupHost } from "../../../module-contract/cli-contribution.js"
 import { releaseFit, REMOTE_HANDOFF_ENV, type ReleaseSide } from "../../../module-contract/terminal-remote.js"
 import { runSsh, shellQuoted, type SshCommand, type SshRun, type SshRunner, type SshTerminal } from "../terminal/ssh-run.js"
 import { openTerminalRelayClient } from "../terminal/terminal-device-store.js"
 import { createProjectFrom, pairedMachineAwake, presenceSettled } from "../terminal/terminal-remote.js"
 import { clonesFromGitHub, signInToGitHub } from "./machine-github-sign-in.js"
+import { flywheelFiles, receiveSetupFiles, sendSetupFiles } from "./machine-files.js"
+import { environmentFiles, inspectMachineProject, localClone, machineHome, machineProject, requestedRepositoryName, type MachineProject } from "./machine-repository.js"
+import { installRepositoryTools, repositoryToolsCommand } from "./machine-repository-tools.js"
 import { authProfiles, namedProfile, profileSendDependencies, sendNamedProfile, type NamedProfile } from "./profile-send.js"
 import { MACHINE_SETUP_USAGE } from "./usage.js"
 
 /** The relay client as setup uses it: the machine picker, which it ends. */
 export type SetupClient = MachinePicker & { close(): void }
 
-export interface MachineSetupDependencies<Client extends SetupClient> {
+export interface MachineSetupDependencies<Client extends SetupClient> extends Pick<CliCommandContext, "directories" | "machineSetups"> {
+  /** Runs Git in this computer's own clone. */
+  readonly runCommand: OwnedCommandRunner
   /** Shows one line. The machine and SSH write much of what setup shows, so
    *  the terminal strips control characters from it. */
   readonly print: (line: string) => void
@@ -81,6 +88,7 @@ interface SetupRequest {
   readonly ssh?: SshCommand
   readonly repository?: string
   readonly profile?: string
+  readonly copyEnv: boolean
   readonly open: boolean
 }
 
@@ -101,16 +109,17 @@ interface SetUpProject {
   readonly machine: string
   readonly name: string
   readonly selection: RemoteSelection
+  readonly target?: MachineProject
 }
 
-/** `flywheel remote machines setup [--repository <r>] [--profile <p>]
+/** `flywheel remote machines setup [--repository <r>] [--copy-env] [--profile <p>]
  *  [--no-open] [ssh ...]`, on the person's own computer (PI-REMOTE-037). It
  *  pairs this computer with another machine, over the person's own SSH
  *  command when they use one, and there installs or updates Flywheel to this
  *  computer's release; without SSH, from the link the machine shows. It then
- *  has the machine clone a repository, signing the machine in to GitHub over
- *  SSH when it cannot read a GitHub repository (PI-REMOTE-039), offers to
- *  send an auth profile, and opens the project. Each question has an
+ *  keeps or clones a repository, signing the machine in to GitHub over
+ *  SSH when it cannot read a GitHub repository (PI-REMOTE-039), prepares the
+ *  repository, offers to send a profile and settings, and opens the project. Each question has an
  *  example, Enter keeps what a step already has, and a flag answers its
  *  question without asking. With no terminal, setup asks nothing and never
  *  opens the project (PI-REMOTE-040). `--help` or `-h` before the SSH
@@ -126,7 +135,7 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
     return 0
   }
   if (request === undefined) {
-    deps.error(`Setup takes --repository <owner/repo or git address>, --profile <profile name or id>, and --no-open, and then the SSH command you use to connect to the machine, for example ${SSH_EXAMPLE}.\n\n${MACHINE_SETUP_USAGE}`)
+    deps.error(`Setup takes --repository <owner/repo or git address>, --copy-env, --profile <profile name or id>, and --no-open, and then the SSH command you use to connect to the machine, for example ${SSH_EXAMPLE}.\n\n${MACHINE_SETUP_USAGE}`)
     return 2
   }
   let named: NamedProfile | undefined
@@ -138,31 +147,70 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
       return 1
     }
   }
-  const client = await deps.openClient()
+  let client = await deps.openClient()
   let clientOpen = true
-  let project: SetUpProject
+  let project: SetUpProject | undefined
   let sendStatus = 0
   try {
     const paired = await pairMachine(client, request, deps)
-    await pairedMachineAwake(client, paired.runtimeId)
-    const runtime = client.snapshot().runtimes.find((candidate) => candidate.runtimeId === paired.runtimeId)
-    if (runtime === undefined || machineStatus(runtime).kind !== "awake") {
-      deps.error(`${runtime?.label ?? "The machine"} does not answer now. Make sure Flywheel runs on it, then run \`flywheel remote machines setup\` again.`)
-      return 1
-    }
+    const runtime = await awakeMachine(client, paired.runtimeId)
     const refusal = releaseRefusal(runtime, deps.release)
     if (refusal !== undefined) {
       deps.error(refusal)
       return 1
     }
     project = await chooseProject(client, runtime, paired.ssh, request.repository, deps)
-    const profile = named ?? await chooseProfile(project.machine, deps)
-    if (profile !== undefined) {
+    const host = paired.ssh && setupHost(paired.ssh, deps)
+    const target = host && project && (project.target ?? await machineProject(host, project.selection.placementId))
+    let localProject: string | undefined
+    if (project && !host) {
+      deps.print(`To install the tools and run the repository's commands, run this in the project folder on ${project.machine}:`)
+      deps.print(repositoryToolsCommand("."))
+      if (request.copyEnv) deps.error("Copying .env files needs SSH. Run setup again with your SSH command.")
+    } else if (project && host && target?.repositoryRoot) {
+      const install = await confirmSetup(deps, `Install the tools for ${project.name} on ${project.machine} and run its commands with mise and direnv?`, true)
+      const clone = await localClone(deps.directories, target, deps.runCommand)
+      if (clone) localProject = join(clone, relative(target.repositoryRoot, target.root))
+      if (clone && (deps.interactive || request.copyEnv)) {
+        const files = await environmentFiles(deps.directories, clone, target, deps.runCommand)
+        if (files.size > 0) {
+          for (const path of files.keys()) deps.print(`  ${path}`)
+          if (request.copyEnv || await confirmSetup(deps, `Copy these .env files and the files they name to ${project.machine}? Existing files stay.`, false)) {
+            await sendSetupFiles(host, [...files.values()].map((read) => read()))
+          }
+        }
+      } else if (request.copyEnv) deps.error("No matching local clone. Run setup from your clone of the same repository to copy .env files.")
+      // A repository can need the approved files on its first evaluation.
+      if (install && await installRepositoryTools(host, target.repositoryRoot)) {
+        // Presence on the old connection can still refer to the old service.
+        client.close()
+        clientOpen = false
+        client = await deps.openClient()
+        clientOpen = true
+        await awakeMachine(client, paired.runtimeId)
+        client.select(project.selection)
+      }
+    }
+    const profile = named ?? (project && await chooseProfile(project.machine, deps))
+    if (profile && project) {
       clientOpen = false
       sendStatus = await deps.sendProfile(client, project.selection, profile.id)
+    } else if (profile) {
+      deps.error(`To send a profile to ${runtime.label}, set up a project first. Run setup again with --repository <owner/repo or git address>.`)
+      sendStatus = 1
+    }
+    if (host) {
+      const servers = deps.machineSetups?.length ? "tool server settings and static keys, " : ""
+      const question = `Send ${servers}skills and memory${localProject ? " (including this project's)" : ""} to ${runtime.label}? Existing items stay.`
+      if (deps.interactive ? await confirmSetup(deps, question, true) : profile !== undefined) {
+        const local = localProject ? { ...deps.directories, projectRoot: localProject } : deps.directories
+        await sendSetupFiles(host, flywheelFiles(local, target?.home ?? await machineHome(host), localProject ? target?.root : undefined, deps.error))
+        for (const send of deps.machineSetups ?? []) await send(local, host)
+      }
     }
     if (clientOpen) client.close()
     clientOpen = false
+    if (!project) return sendStatus
     if (!request.open || !deps.interactive || !await openNow(project, deps)) {
       deps.print(OPEN_LATER)
       return sendStatus === 0 ? 0 : 1
@@ -177,21 +225,54 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
   return await deps.open(`${project.selection.runtimeId}.${project.selection.placementId}`)
 }
 
+async function awakeMachine(client: SetupClient, runtimeId: string): Promise<RemoteRuntimeSummary> {
+  await pairedMachineAwake(client, runtimeId)
+  const runtime = client.snapshot().runtimes.find((candidate) => candidate.runtimeId === runtimeId)
+  if (!runtime || machineStatus(runtime).kind !== "awake") throw new Error(`${runtime?.label ?? "The machine"} does not answer now. Make sure Flywheel runs on it, then run \`flywheel remote machines setup\` again.`)
+  return runtime
+}
+
+function setupHost(ssh: SshCommand, deps: SetupSteps): MachineSetupHost {
+  return {
+    openUrl: deps.openUrl, print: deps.print, error: deps.error, shellQuoted,
+    ...(deps.interactive ? { prompt: deps.prompt } : {}),
+    // A forced pseudo-terminal would echo the private input and translate bytes.
+    start: (command, terminal, stdin) => deps.runSsh({
+      words: [...ssh.words, "-T", command], env: ssh.env, ...(stdin === undefined ? {} : { stdin }),
+    }, { ...terminal, ask: askForSsh(deps) }),
+  }
+}
+
+async function confirmSetup(deps: SetupSteps, question: string, defaultYes: boolean): Promise<boolean> {
+  if (!deps.interactive) return defaultYes
+  for (;;) {
+    const answer = (await deps.prompt(`${question} ${defaultYes ? "Press Enter for yes, or type no" : "Type yes, or press Enter for no"}: `)).toLowerCase()
+    if (answer === "") return defaultYes
+    if (answer === "y" || answer === "yes") return true
+    if (answer === "n" || answer === "no") return false
+  }
+}
+
 /** Reads the flags, and every word from `ssh` on as the SSH command, whose
  *  `-h` is SSH's. Answers "help" for a help flag before it, and undefined
  *  for a usage error. */
 function parseSetupArguments(args: readonly string[]): SetupRequest | "help" | undefined {
   let repository: string | undefined
   let profile: string | undefined
+  let copyEnv = false
   let open = true
   for (let index = 0; index < args.length; index += 1) {
     const word = args[index]
     if (word === "ssh") {
       const words = args.slice(index)
       if (words.length < 2) return undefined
-      return { ssh: { words, env: {} }, open, ...(repository === undefined ? {} : { repository }), ...(profile === undefined ? {} : { profile }) }
+      return { ssh: { words, env: {} }, open, copyEnv, ...(repository === undefined ? {} : { repository }), ...(profile === undefined ? {} : { profile }) }
     }
     if (word === "--help" || word === "-h") return "help"
+    if (word === "--copy-env" && !copyEnv) {
+      copyEnv = true
+      continue
+    }
     if (word === "--no-open" && open) {
       open = false
       continue
@@ -203,7 +284,7 @@ function parseSetupArguments(args: readonly string[]): SetupRequest | "help" | u
     else return undefined
     index += 1
   }
-  return { open, ...(repository === undefined ? {} : { repository }), ...(profile === undefined ? {} : { profile }) }
+  return { open, copyEnv, ...(repository === undefined ? {} : { repository }), ...(profile === undefined ? {} : { profile }) }
 }
 
 async function openNow(project: SetUpProject, deps: SetupSteps): Promise<boolean> {
@@ -441,28 +522,36 @@ function releaseRefusal(runtime: RemoteRuntimeSummary, release: ReleaseSide): st
   return `${runtime.label} runs Flywheel ${service.version}, a later release than this computer's ${release.version ?? "source run"}. Run \`flywheel update\` on this computer, then run \`flywheel remote machines setup\` again.`
 }
 
-/** Has the machine clone `repository`, else the repository the person names,
- *  into a project, asking again with the machine's reason when it could not.
+/** Over SSH, keep a project for the named repository if the machine has one.
+ *  Otherwise clone it, asking again with the machine's reason when it could not.
  *  Enter keeps the project the machine opened last for this computer, else
  *  its first open project, else its first one. When the machine could not
  *  read a GitHub repository and `ssh` reached it, setup offers to sign the
  *  machine in to GitHub and then clones again. With no terminal, a clone
  *  that failed stops setup. */
-async function chooseProject(client: SetupClient, runtime: RemoteRuntimeSummary, ssh: SshCommand | undefined, repository: string | undefined, deps: SetupSteps): Promise<SetUpProject> {
+async function chooseProject(client: SetupClient, runtime: RemoteRuntimeSummary, ssh: SshCommand | undefined, repository: string | undefined, deps: SetupSteps): Promise<SetUpProject | undefined> {
   const projects = projectPlacements(runtime)
   const selected = client.snapshot().selected
   const kept = projects.find(({ id }) => selected?.runtimeId === runtime.runtimeId && selected.placementId === id) ?? projects.find(({ state }) => state === "live") ?? projects[0]
+  const keep = (placement: Placement) => {
+    const selection = { runtimeId: runtime.runtimeId, placementId: placement.id }
+    client.select(selection)
+    return { machine: runtime.label, name: placement.projectLabel, selection }
+  }
   // Once the machine is signed in to GitHub, another sign-in gives it no access.
   let signedIn = false
   let next = repository
   for (;;) {
     const named = next ?? await askRepository(runtime.label, kept?.projectLabel, deps)
     next = undefined
-    if (named === "") {
-      if (kept === undefined) continue
-      const selection = { runtimeId: runtime.runtimeId, placementId: kept.id }
-      client.select(selection)
-      return { machine: runtime.label, name: kept.projectLabel, selection }
+    if (named === "") return kept && keep(kept)
+    const wanted = ssh && requestedRepositoryName(named)
+    if (ssh && wanted) {
+      const host = setupHost(ssh, deps)
+      for (const placement of projects) {
+        const target = await machineProject(host, placement.id)
+        if (target.repository === wanted) return { ...keep(placement), target }
+      }
     }
     try {
       const selection = await createProjectFrom(client, runtime.runtimeId, named, deps.print)
@@ -476,7 +565,7 @@ async function chooseProject(client: SetupClient, runtime: RemoteRuntimeSummary,
         continue
       }
       deps.print(reason)
-      if (!await offerGitHubSignIn(runtime.label, named, deps)) continue
+      if (!await confirmSetup(deps, `Sign ${runtime.label} in to GitHub so that it can read ${named}?`, true)) continue
       const signIn = await signInToGitHub(ssh, runtime.label, { ...deps, askSsh: askForSsh(deps) })
       if (signIn.kind === "failed") {
         if (!deps.interactive) throw new Error(signIn.reason, { cause })
@@ -492,26 +581,11 @@ async function chooseProject(client: SetupClient, runtime: RemoteRuntimeSummary,
   }
 }
 
-/** The repository the person names, or "" to keep the project `kept`. With
- *  no terminal, Enter's answer, and none when there is no project to keep. */
+/** Enter keeps the existing project or skips project work on an empty machine. */
 async function askRepository(machine: string, kept: string | undefined, deps: SetupSteps): Promise<string> {
-  if (!deps.interactive) {
-    if (kept === undefined) throw new Error(`${machine} has no project yet, so setup needs --repository <owner/repo or git address> to clone one there.`)
-    return ""
-  }
-  const keep = kept === undefined ? "" : `, or press Enter to keep ${kept}`
+  if (!deps.interactive) return ""
+  const keep = kept === undefined ? ", or press Enter to skip" : `, or press Enter to keep ${kept}`
   return await deps.prompt(`Which repository should ${machine} clone? Type owner/repo or a git address, for example ${REPOSITORY_EXAMPLE}${keep}: `)
-}
-
-/** Whether the person wants the machine signed in to GitHub. With no
- *  terminal, Enter's answer: yes. */
-async function offerGitHubSignIn(machine: string, repository: string, deps: SetupSteps): Promise<boolean> {
-  if (!deps.interactive) return true
-  for (;;) {
-    const answer = (await deps.prompt(`Sign ${machine} in to GitHub so that it can read ${repository}? Press Enter to sign in, or type no: `)).toLowerCase()
-    if (answer === "" || answer === "y" || answer === "yes") return true
-    if (answer === "n" || answer === "no") return false
-  }
 }
 
 /** Asks which of this computer's auth profiles to send, by name or id, and
@@ -578,9 +652,22 @@ function machineCommand(installer: Installer | undefined): string {
 }
 
 /** The verb on this process's terminal, browser, launcher, and exit status. */
-export async function runMachineSetupCommand(args: readonly string[], context: Pick<CliCommandContext, "directories" | "launcher" | "prompt" | "cancelledPromptStatus">): Promise<void> {
+export async function runMachineSetupCommand(args: readonly string[], context: Pick<CliCommandContext, "directories" | "launcher" | "prompt" | "cancelledPromptStatus" | "machineSetups">): Promise<void> {
   const profileSend = profileSendDependencies(context)
+  const runCommand = ownedCommandRunner(context.launcher.scope)
+  // Private SSH endpoints of the same release. Neither is a relay request.
+  if (args[0] === "--inspect-project" && args[1] && args.length === 2) {
+    profileSend.print(JSON.stringify(await inspectMachineProject(args[1], context.directories, runCommand)))
+    return
+  }
+  if (args[0] === "--receive-files" && args.length === 1) {
+    await receiveSetupFiles(await Bun.stdin.bytes(), profileSend.print)
+    return
+  }
   const status = await runMachineSetup(args, {
+    directories: context.directories,
+    runCommand,
+    machineSetups: context.machineSetups ?? [],
     print: profileSend.print,
     error: profileSend.error,
     interactive: profileSend.interactive,

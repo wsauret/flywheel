@@ -14,6 +14,12 @@ import { ensureDirectoryUnder, type ContainedFileLocation } from "./write-file-u
 export const globalConfigFile = (userDataRoot: string): string => path.join(userDataRoot, "flywheel.toml");
 export const configurationReferenceFile = (userDataRoot: string): string => path.join(userDataRoot, "configuration.md");
 export const accountAuthDir = (userDataRoot: string): string => path.join(userDataRoot, "auth");
+/** POSIX paths relative to the project root and account home respectively,
+ *  as the contained file boundary takes them on every platform. */
+export const memoryFiles = {
+  project: `${FLYWHEEL_DIR_NAME}/memory/MEMORY.json`,
+  global: `${FLYWHEEL_DIR_NAME}/memory/USER.json`,
+} as const;
 /** The terminal's device store under the account's auth directory: its
  *  device key, the machines it paired with, and the project it opened last
  *  (PI-REMOTE-016). */

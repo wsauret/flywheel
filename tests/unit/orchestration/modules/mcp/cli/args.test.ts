@@ -201,7 +201,7 @@ describe("MCP CLI arguments", () => {
     expect(process.exitCode).toBe(1)
   })
 
-  test("standalone login persists before explaining that a running TUI is not refreshed", async () => {
+  test("standalone login persists the grant before confirming authentication", async () => {
     const dir = temporaryDirectory("flywheel-mcp-login-")
     const config = join(dir, "flywheel.toml")
     await writeFile(config, '[mcp.servers.work]\nurl = "https://mcp.example"\nenabled = false\n')
@@ -234,8 +234,7 @@ describe("MCP CLI arguments", () => {
       "closed",
       "disposed",
     ])
-    expect(lines.at(-1)).toContain("authenticated")
-    expect(lines.at(-1)).toContain("A separately running Flywheel TUI does not live-refresh")
+    expect(lines.at(-1)).toBe("work authenticated.")
     expect(process.exitCode).toBe(0)
   })
 

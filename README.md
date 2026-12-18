@@ -95,9 +95,17 @@ Let your agents work on a cloud server or a desktop at home, and drive them from
 2. On your own computer, run `flywheel remote machines setup`.
 3. Paste the SSH command that you use to connect, such as `ssh ubuntu@203.0.113.7`.
 
-Setup installs Flywheel on the machine and pairs it with your computer. The machine clones a repository, and setup offers to sign the machine in to GitHub when the repository is private. Setup offers to send one of your profiles, such as Work, and then opens the project. Without SSH, setup asks for the link that `flywheel remote pair` shows on the machine. Later, `flywheel --remote` opens the project again.
+Setup installs Flywheel on the machine and pairs it with your computer. Name a repository or press Enter to keep an existing project. If there is no project, Enter skips project work. Over SSH, setup reuses a project for the repository you name instead of cloning it again. If a new clone needs GitHub access, setup offers to sign the machine in.
 
-An agent or a script gives every answer on one line. With no terminal, setup asks nothing.
+Over SSH, setup asks before it installs the tools the repository lists for mise and runs each `.envrc` with direnv. Press Enter to do both.
+
+Run setup from your own clone of the same repository to copy ignored `.env` and `.env.*` files. Setup rewrites absolute and `~/` paths in the copies to point into the machine's clone or home, even for directories and files not yet created. It also copies files those paths name. Inside the clone, it copies only files Git ignores and skips generated directories such as `.venv` and `node_modules`. Setup lists the files and waits for your permission. Press Enter to skip this copy.
+
+With a project, setup offers to send a profile, such as Work. Even without a project, setup can copy your MCP server settings and static keys, skills and memory over SSH. A matching clone adds project skills and memory. Setup keeps existing files, skills and server settings. Each required sign-in runs on the machine and opens in your browser.
+
+Without SSH, setup asks for the link that `flywheel remote pair` shows on the machine and shows the command to prepare the repository. Later, `flywheel --remote` opens the project again.
+
+An agent or a script gives every answer on one line. With no terminal, setup runs the repository's commands without asking. Add `--copy-env` to send private repository files. Only `--profile` sends your profile, MCP server settings, skills and memory.
 
 ```bash
 flywheel remote machines setup --repository owner/repo --profile Work --no-open ssh -i ~/keys/new.pem ubuntu@203.0.113.7

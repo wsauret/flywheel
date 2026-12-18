@@ -28,7 +28,7 @@
 
 import { Schema } from "effect";
 import { basename, dirname, join, resolve } from "node:path";
-import { FLYWHEEL_DIR_NAME } from "../../../infra/platform/files/directory-authorities.js";
+import { memoryFiles } from "../../../infra/platform/files/paths.js";
 import { contentEvidence } from "../../../infra/substrate/runtime-facts/content-evidence.js";
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import type { LearningScope } from "../../../infra/definitions/learning/learning-scope.js";
@@ -102,11 +102,8 @@ function containedPath(...components: readonly string[]): string {
 export function createMemoryStoreConfig(projectRoot: string, accountHome: string): MemoryStoreConfig {
   return {
     locations: {
-      // A contained location names its path in POSIX components, which is what
-      // the containment boundary splits on. A native join would hand Windows a
-      // single backslash-joined name, and containment refuses that.
-      project: { baseDir: projectRoot, relativePath: containedPath(FLYWHEEL_DIR_NAME, "memory", "MEMORY.json") },
-      global: { baseDir: accountHome, relativePath: containedPath(FLYWHEEL_DIR_NAME, "memory", "USER.json") },
+      project: { baseDir: projectRoot, relativePath: memoryFiles.project },
+      global: { baseDir: accountHome, relativePath: memoryFiles.global },
     },
   };
 }

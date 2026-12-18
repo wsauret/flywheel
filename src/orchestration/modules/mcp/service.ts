@@ -8,6 +8,7 @@ import type { ModuleServiceInstance, PortableModuleServices } from "../../app-se
 import { configSection } from "../../config/schema/config-section.js"
 import type { ConfigMutationResult, RuntimeConfigSnapshot } from "../../config/runtime-config-owner.js"
 import { createMcpAuthenticationService, type McpAuthenticationService } from "./oauth/authentication.js"
+import { liveMcpCredentials } from "./oauth/credentials.js"
 import { accountEngineSession, processClaudeEngine } from "./claude-engine/claude-engine.js"
 import { resolveMcpClient } from "./clients.js"
 import { isMcpConnector, mcpConfigSection, resolveMcpConfig, withMcpConnectors, type McpConfig, type McpConnectorServer } from "./config.js"
@@ -75,10 +76,16 @@ export function createMcpService(services: PortableModuleServices, options: Pick
   const claudeLogins = async () => await services.modules.get(claudeLoginEngines)?.logins() ?? []
   const connectors = options.connectors ?? createMcpConnectors(claudeLogins)
   const registry = (source: McpConfig) => withMcpConnectors(resolveMcpConfig(source, projectRoot), source, projectRoot, source.claude_ai_connectors ? connectorList : {})
+  const credentials = liveMcpCredentials(authDir, (name) => {
+    void manager.credentialUpdated(name).catch(() => {
+      // The manager publishes a failed connection, including another refusal.
+    })
+  })
   const manager = createMcpManager({
     servers: services.enabled() ? registry(applied).servers : {},
     executionCwd: services.directories.executionCwd,
     authDir,
+    credentialStore: credentials.store,
     log: (message, fields) => log.info(message, fields),
     spawnOwned: services.launcher.spawnOwned,
     ...options,
@@ -118,6 +125,7 @@ export function createMcpService(services: PortableModuleServices, options: Pick
   }
   const publish = (): void => {
     status = observe()
+    credentials.follow(status.flatMap((row) => row.status === "needs_auth" && !row.source ? [row.name] : []))
     advanceToolsGeneration()
     for (const listener of listeners) listener()
   }
@@ -219,6 +227,7 @@ export function createMcpService(services: PortableModuleServices, options: Pick
       readGeneration += 1
       await applications.settled()
       stopManager()
+      credentials.follow([])
       listeners.clear()
       await manager.dispose()
       await Promise.all([claudeEngine.dispose(), connectors.stop()])

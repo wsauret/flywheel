@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline"
-import { Redacted } from "effect"
+import { isDeepStrictEqual } from "node:util"
+import { Redacted, Schema } from "effect"
 import { MCP_REGISTRATION_HINT, mcpClientReason, mcpRemovalConfirmation, type McpConnectionStatusRow } from "../../../../protocol/modules/mcp.js"
 import type { AccountDirectories, StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { openExternalUrl, type ExternalUrlOpener } from "../../../../infra/substrate/output/notify/open-external-url.js"
@@ -9,10 +10,10 @@ import { canonicalPathWithMissingTail } from "../../../../infra/platform/files/c
 import { createRuntimeConfigOwner, type RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
 import { configSection } from "../../../config/schema/config-section.js"
 import type { ClaudeLoginHost } from "../../../../infra/providers/claude-engine.js"
-import { mcpConfigSection, resolveMcpConfig, resolveMcpTemplate, isMcpConnector, isMcpEnabledOverride, withMcpConnectors, type McpServerConfig, type McpConfig, type McpConfiguredServers, type McpProjectServer, type McpRegistryServer, type McpScope, type McpServerRegistry, type McpServerSource } from "../config.js"
+import { mcpConfigSection, McpServerConfigSchema, resolveMcpConfig, resolveMcpTemplate, isMcpConnector, isMcpEnabledOverride, withMcpConnectors, type McpServerConfig, type McpConfig, type McpConfiguredServers, type McpProjectServer, type McpRegistryServer, type McpScope, type McpServerRegistry, type McpServerSource } from "../config.js"
 import { createMcpConnectors } from "../claude-engine/connectors.js"
 import { addMcpServers, removeMcpServer, mcpExpectedToken, mcpMutationMessage, setMcpClient, setMcpEnabled } from "../config-mutation.js"
-import { createMcpCredentialStore, type McpCredential, type McpCredentialStore } from "../oauth/credentials.js"
+import { addMissingMcpHeaders, createMcpCredentialStore, credentialKey, type McpCredential, type McpCredentialStore } from "../oauth/credentials.js"
 import { createMcpManager } from "../manager/manager.js"
 import { accountEngineSession, processClaudeEngine } from "../claude-engine/claude-engine.js"
 import { resolveMcpClient } from "../clients.js"
@@ -177,7 +178,7 @@ export async function runMcp(
         }
         await authorization.complete()
         await manager.credentialUpdated(action.name)
-        console.log(`${action.name} authenticated. A separately running Flywheel TUI does not live-refresh; use /mcp there to reauthenticate or restart it.`)
+        console.log(`${action.name} authenticated.`)
       } finally {
         await authorization.close()
       }
@@ -295,16 +296,68 @@ interface ImportGroups {
   readonly ignoredProjects: number
 }
 
+// The vendor import format loses enabled, client and scope. Machine setup
+// sends the native definition and only the static headers from the store.
+const MachineServerSchema = Schema.Struct({
+  name: Schema.NonEmptyString,
+  server: McpServerConfigSchema,
+  stored: Schema.optionalKey(Schema.Struct({ key: Schema.String, headers: Schema.Record(Schema.String, Schema.String) })),
+})
+export type MachineServer = typeof MachineServerSchema.Type
+
+/** Never sign in to another server with the same name. A repeated setup
+ *  can finish a sign-in it missed, but keeps the machine's settings. */
+async function importMachineServer(owner: RuntimeConfigOwner, config: McpConfig, entry: MachineServer, projectRoot: string, options: RunMcpOptions, credentials: string): Promise<void> {
+  const { name, server, stored } = entry
+  if (Object.keys(splitSecretHeaders(name, server.headers ?? {}).secret).length) throw new Error("The MCP key has no address binding.")
+  const existing = ownServer(config.servers, name)
+  if (existing !== undefined && !isDeepStrictEqual(existing, server)) {
+    console.log("flywheel-mcp kept")
+    return
+  }
+  // A URL template can expand to a different destination on this machine.
+  const url = stored && server.url && Redacted.value(resolveMcpTemplate(server.url, process.env))
+  if (stored && (!url || credentialKey(name, url) !== stored.key)) throw new Error("The MCP key belongs to a different address.")
+  if (existing === undefined) {
+    const result = await addMcpServers(owner, [{ projectRoot, scope: "global", servers: { [name]: server } }])
+    if (!result.ok) throw new Error(mcpMutationMessage(result))
+  }
+  let result = existing === undefined ? "copied" : "matched"
+  if (stored && url && await addMissingMcpHeaders(credentials, name, url, stored.headers)) result = "copied"
+  if (server.enabled && server.url !== undefined) {
+    const engine = options.launcher && processClaudeEngine(accountEngineSession(credentials, options.launcher))
+    const manager = (options.createManager ?? createMcpManager)({
+      servers: { [name]: server }, authDir: credentials, executionCwd: projectRoot, ...(engine ? { claudeEngine: engine } : {}),
+    })
+    try {
+      await manager.acquire(name).catch(() => {})
+      const state = manager.status()[0]?.status
+      if (state === "needs_auth") result = "login"
+      else if (state !== "ready") result = "failed"
+    } finally {
+      await manager.dispose()
+      await engine?.dispose()
+    }
+  }
+  console.log(`flywheel-mcp ${result}`)
+}
+
 /** `mcp import`: adds the new names of every group in one publication, skips the names that exist in their scope,
  *  and states where each server went. */
 async function importServers(owner: RuntimeConfigOwner, config: McpConfig, path: string, local: boolean, currentRoot: string, options: RunMcpOptions, credentials: string): Promise<void> {
-  const file = Bun.file(path)
-  if (!(await file.exists())) throw new Error(`MCP import file not found: ${path}`)
+  const file = path === "/dev/stdin" ? Bun.stdin : Bun.file(path)
+  if (path !== "/dev/stdin" && !(await file.exists())) throw new Error(`MCP import file not found: ${path}`)
   let source: unknown
   try {
     source = await file.json()
   } catch {
     throw new Error("Invalid MCP import file: malformed JSON")
+  }
+  if (!local && isRecord(source) && source.flywheelServer !== undefined && source.mcpServers === undefined && source.projects === undefined) {
+    const entry = Schema.decodeUnknownOption(MachineServerSchema, { onExcessProperty: "error" })(source.flywheelServer)
+    if (entry._tag === "None") throw new Error("Invalid Flywheel server settings.")
+    await importMachineServer(owner, config, entry.value, currentRoot, options, credentials)
+    return
   }
   const { groups, ignoredProjects } = importGroups(source, local, currentRoot)
   const added = groups.map((group) => {
@@ -387,7 +440,7 @@ async function removeConfiguredServer(owner: RuntimeConfigOwner, config: McpConf
 
 // Literal secret header values never reach flywheel.toml: they go to the 0600 credential store
 // keyed by server name + URL, and the manager merges them back in at connect time.
-function splitSecretHeaders(
+export function splitSecretHeaders(
   name: string,
   headers: Readonly<StringDictionary>,
 ) {

@@ -56,6 +56,7 @@ export const mcpModule = {
     { domain: "cli", id: "mcp", value: {
       usage: MCP_USAGE,
       leadingOptions: ["--local"],
+      machineSetup: async (directories, host) => (await import("./cli/machine-setup.js")).sendMcpServers(directories, host),
       verbs: {
         add: { syntax: "add <name> [--local] ...", description: "Add an MCP server: --url <url> for remote servers, or -- <executable> [args...] for local stdio servers.", run: runMcpVerb("add") },
         login: { syntax: "login <name> [--local]", description: "Authenticate a global or project-effective remote MCP server via OAuth.", run: runMcpVerb("login") },

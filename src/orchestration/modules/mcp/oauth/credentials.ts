@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { Redacted, Schema } from "effect";
+import { Log } from "../../../../infra/diagnostics/log.js";
+import { watchConfigFile } from "../../../config/config-file.js";
 import {
   lockedJsonStorePath,
   MalformedLockedJsonError,
@@ -158,20 +161,89 @@ function toDiskCredential(value: McpCredential): DiskCredential {
   };
 }
 
-export function createMcpCredentialStore(dir: string): McpCredentialStore {
-  const location = accountSecretFile(dir, "mcp-credentials.json");
-  const options: LockedJsonStoreOptions<DiskCredentialStore> = {
+const CREDENTIALS_FILE = "mcp-credentials.json";
+
+function storeOptions(dir: string): LockedJsonStoreOptions<DiskCredentialStore> {
+  const location = accountSecretFile(dir, CREDENTIALS_FILE);
+  return {
     location,
     empty: () => ({}),
     decode: (value) => ({ ...Schema.decodeUnknownSync(DiskCredentialStoreSchema, { onExcessProperty: "error" })(value) }),
     encode: (value) => value,
   };
+}
+
+/** Complete a partial setup without replacing a header or a concurrent OAuth grant.
+ *  Header names compare without case. Returns true if the machine needed a key. */
+export async function addMissingMcpHeaders(dir: string, name: string, url: string, headers: { readonly [header: string]: string }): Promise<boolean> {
+  const key = credentialKey(name, url);
+  let changed = false;
+  await mutateLockedJsonStore(storeOptions(dir), (store) => {
+    const existing = store[key];
+    const present = new Set(Object.keys(existing?.headers ?? {}).map((header) => header.toLowerCase()));
+    const missing = Object.entries(headers).filter(([header]) => !present.has(header.toLowerCase()));
+    if (!missing.length) return;
+    store[key] = { ...existing, headers: { ...existing?.headers, ...Object.fromEntries(missing) } };
+    changed = true;
+  });
+  return changed;
+}
+
+export function createMcpCredentialStore(dir: string): McpCredentialStore {
+  return credentialStore(storeOptions(dir));
+}
+
+/** Watch only while a live project waits for a sign-in. Compare the key that
+ *  each connection actually read, not the whole account file: an unrelated
+ *  login must not retry it. Check once on admission too, since a grant can
+ *  arrive between that read and the server's refusal. */
+export function liveMcpCredentials(dir: string, changed: (name: string) => void) {
+  const options = storeOptions(dir);
+  const used = new Map<string, { key: string; revision: string }>();
+  const revision = (entry: DiskCredential | undefined) => createHash("sha256").update(JSON.stringify([entry?.headers, entry?.tokens])).digest("hex");
+  let waiting = new Set<string>();
+  let watch: ReturnType<typeof watchConfigFile> | undefined;
+  const check = () => {
+    let state;
+    try {
+      state = readLockedJsonStore(options);
+      if (state.tag === "malformed") throw malformed(lockedJsonStorePath(options.location));
+    } catch {
+      Log.create({ service: "mcp" }).warn("MCP credential change could not be read", { errorCode: "credential_read_failed" });
+      return;
+    }
+    if (state.tag === "absent") return;
+    for (const name of waiting) {
+      const previous = used.get(name);
+      if (!previous) continue;
+      const current = state.value[previous.key];
+      if ((current?.tokens || current?.headers) && previous.revision !== revision(current)) changed(name);
+    }
+  };
+  return {
+    store: credentialStore(options, (name, key, entry) => used.set(name, { key, revision: revision(entry) })),
+    follow(names: readonly string[]) {
+      const added = names.some((name) => !waiting.has(name));
+      waiting = new Set(names);
+      if (!names.length) {
+        watch?.dispose();
+        watch = undefined;
+      } else if (added) {
+        watch ??= watchConfigFile({ configPath: join(dir, CREDENTIALS_FILE) }, check);
+        check();
+      }
+    },
+  };
+}
+
+function credentialStore(options: LockedJsonStoreOptions<DiskCredentialStore>, observed?: (name: string, key: string, entry: DiskCredential | undefined) => void): McpCredentialStore {
   return {
     get(server, url) {
       const state = readLockedJsonStore(options);
-      if (state.tag === "malformed") throw malformed(lockedJsonStorePath(location));
-      if (state.tag === "absent") return undefined;
-      const credential = state.value[credentialKey(server, url)];
+      if (state.tag === "malformed") throw malformed(lockedJsonStorePath(options.location));
+      const key = credentialKey(server, url);
+      const credential = state.tag === "valid" ? state.value[key] : undefined;
+      observed?.(server, key, credential);
       return credential === undefined ? undefined : fromDiskCredential(credential);
     },
     async save(server, url, credential) {

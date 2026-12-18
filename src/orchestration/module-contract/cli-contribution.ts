@@ -1,3 +1,4 @@
+import type { Redacted } from "effect"
 import type { StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { LauncherContext } from "../../infra/process-supervisor.js"
 import type { PersistentProcessManager } from "../../infra/supervision/persistent/persistent-process-manager.js"
@@ -10,6 +11,26 @@ export interface CommandProcessResources {
   readonly allowPersistentProcesses: boolean
 }
 
+/** The paired machine and this computer's browser, after the person agreed to send their settings.
+ *  Only stdin can carry secrets. The caller ends every command, also when the browser cannot return.
+ *  A refused SSH question rejects `exited` and stops setup. */
+export interface MachineSetupHost {
+  readonly start: (
+    command: string,
+    terminal: { readonly output: (line: string) => void; readonly say: (line: string) => void },
+    stdin?: Redacted.Redacted<Uint8Array>,
+  ) => Promise<{ readonly exited: Promise<number | null>; end(): Promise<void> }>
+  readonly shellQuoted: (word: string) => string
+  /** Present only with a terminal. Cancel a pending question on browser return. */
+  readonly prompt?: CliCommandContext["prompt"]
+  readonly openUrl: (url: string) => Promise<boolean>
+  readonly print: (line: string) => void
+  readonly error: (line: string) => void
+}
+
+/** Sends the module's own settings and reports each result on this computer. */
+export type MachineSetupContribution = (directories: StartupDirectories, host: MachineSetupHost) => Promise<void>
+
 /** What one `flywheel <noun> <verb>` runs against: the directory authorities
  *  the composition root selected (ARCH-DIRECTORIES-003), the launcher generation it owns,
  *  its process resources, and the lane's account service. */
@@ -19,6 +40,8 @@ export interface CliCommandContext {
   readonly resources: CommandProcessResources
   /** The modules that the project's selection turns on for this invocation. */
   readonly enabledModuleIds: readonly string[]
+  /** Settings senders of the enabled CLI nouns. */
+  readonly machineSetups?: readonly MachineSetupContribution[]
   /** Sends `request` to the noun's module service in the lane's one account
    *  service, which holds the module's account state live, and calls
    *  `onAnswer` with each answer until the service ends the request. It
@@ -68,6 +91,7 @@ export interface CliVerb extends CliVerbSummary {
 /** One `flywheel <noun>` a module contributes; the contribution id is the
  *  noun. Composition rejects two modules that claim one noun. */
 export interface CliNounContribution {
+  readonly machineSetup?: MachineSetupContribution
   /** The noun's usage: help prints it to stdout, also the help of a verb that does not answer help itself, and a
    *  missing or unknown verb prints it to stderr. */
   readonly usage: string

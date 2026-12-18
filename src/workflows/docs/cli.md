@@ -163,7 +163,7 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 | `flywheel remote projects [forget <root>]` | List projects a paired device can open, or forget one. |
 | `flywheel remote status` | Show relay, paired device, and process initiation status. |
 | `flywheel remote machines [add <link>\|forget <machine>]` | List, pair with, or forget the machines this terminal opens projects on. |
-| `flywheel remote machines setup [options] [ssh <ssh arguments>]` | Set up another machine from this computer: install Flywheel there over SSH, pair, clone a repository (--repository `<repo>`), and send an auth profile (--profile `<profile>`). --no-open leaves the project closed. |
+| `flywheel remote machines setup [options] [ssh <ssh arguments>]` | Set up another machine: install Flywheel over SSH, pair, prepare a repository (--repository `<repo>`), copy private files (--copy-env), and send a profile and settings (--profile `<profile>`). --no-open leaves the project closed. |
 | `flywheel remote profile send <profile> [--to <machine>] [--project <n\|name>]` | Send an auth profile to a paired machine and make it the default profile there. |
 
 ### `flywheel workflow`

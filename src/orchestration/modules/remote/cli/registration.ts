@@ -23,7 +23,7 @@ export const remoteNoun = {
       forms: [{
         // The root help keeps every row within 80 columns, so the flags are in the description.
         syntax: "machines setup [options] [ssh <ssh arguments>]",
-        description: "Set up another machine from this computer: install Flywheel there over SSH, pair, clone a repository (--repository <repo>), and send an auth profile (--profile <profile>). --no-open leaves the project closed.",
+        description: "Set up another machine: install Flywheel over SSH, pair, prepare a repository (--repository <repo>), copy private files (--copy-env), and send a profile and settings (--profile <profile>). --no-open leaves the project closed.",
       }],
       runsWhileOff: true,
       // Setup has its own help, and a help flag after its `ssh` word is SSH's.
