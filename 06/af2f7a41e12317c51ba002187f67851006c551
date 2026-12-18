@@ -1,0 +1,74 @@
+src/infra/providers/llm/tool-output-part-schema.ts
+  h_4b47e9e4a8b456 15-17
+src/infra/substrate/output/control-characters.ts
+  h_4b47e9e4a8b456 92,148-247
+src/infra/substrate/stored-images.ts
+  h_4b47e9e4a8b456 16-19,37,48-55,95,127
+src/orchestration/agent-runtime/llm/image-ids.ts
+  h_4b47e9e4a8b456 6-8,17-18,60,63-65,97
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 215-216
+src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.ts
+  h_4b47e9e4a8b456 7,128,153,266-268,367
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 4,279,353,362,403
+src/orchestration/agent-runtime/tools/bash/execution/shell-stderr.ts
+  h_4b47e9e4a8b456 13,21-23,31-33,35-36,55-58,67,69
+src/orchestration/agent-runtime/tools/bash/execution/watch-stream.ts
+  h_4b47e9e4a8b456 7,30-34,97-98,101,126,129-133,209-235,245-249,253,261,291
+src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.ts
+  h_4b47e9e4a8b456 275-278
+src/orchestration/agent-runtime/tools/input/coerce-input.ts
+  h_4b47e9e4a8b456 22,34-46,65-66,70-71,78,88-92,119,191-192,220-224,227-228,231-232
+src/orchestration/agent-runtime/tools/read/forwarded-images.ts
+  h_4b47e9e4a8b456 67
+src/orchestration/agent-runtime/tools/read/read.ts
+  h_4b47e9e4a8b456 16,310-312,335,346,362,646-647,694
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 1,197,252-253
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 187-189,209-211
+src/orchestration/modules/computer-use/actions.ts
+  h_4b47e9e4a8b456 102-103,124
+src/orchestration/modules/computer-use/desktop.ts
+  h_4b47e9e4a8b456 25,48
+src/orchestration/modules/computer-use/output.ts
+  h_4b47e9e4a8b456 146,154-155,169-171,194
+tests/unit/infra/substrate/output/control-characters.test.ts
+  h_4b47e9e4a8b456 4,47-65,94,120-129,131,133
+tests/unit/orchestration/agent-runtime/llm/image-ids.test.ts
+  h_4b47e9e4a8b456 63-79
+tests/unit/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.test.ts
+  h_4b47e9e4a8b456 76,79-86
+tests/unit/orchestration/agent-runtime/tools/bash/execution/shell-stderr.test.ts
+  h_4b47e9e4a8b456 3,37-44
+tests/unit/orchestration/agent-runtime/tools/bash/execution/watch-stream.test.ts
+  h_4b47e9e4a8b456 59-70
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-watch.test.ts
+  h_4b47e9e4a8b456 235-263
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 247-253
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-name-repair.test.ts
+  h_4b47e9e4a8b456 9-10,130-147
+tests/unit/orchestration/agent-runtime/tools/input/coerce-input.test.ts
+  h_4b47e9e4a8b456 117-147
+tests/unit/orchestration/agent-runtime/tools/read/tools-read.test.ts
+  h_4b47e9e4a8b456 113-115,127,163
+tests/unit/orchestration/agent-runtime/tools/sessions/process.test.ts
+  h_4b47e9e4a8b456 368-391
+tests/unit/orchestration/modules/computer-use/desktop.test.ts
+  h_4b47e9e4a8b456 216,226
+tests/unit/orchestration/session/conversation-image-content.test.ts
+  h_4b47e9e4a8b456 12,108-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "06af2f7a41e12317c51ba002187f67851006c551",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
