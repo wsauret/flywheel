@@ -37,7 +37,7 @@ async function main(argv: readonly string[]): Promise<void> {
   const treatments: { [id: string]: CampaignTreatment } = {};
   for (const side of SIDES) {
     const prior = stored?.treatments.find(({ id }) => id === side);
-    const revision = flags.value(`--${side}`) ?? (prior?.subject === "claude-code" ? undefined : prior?.revision);
+    const revision = flags.value(`--${side}`) ?? (prior === undefined || prior.subject === undefined || prior.subject === "flywheel" ? prior?.revision : undefined);
     if (!revision) throw new Error(`A new guidance campaign requires --${side} <revision>`);
     treatments[side] = prior ? { revision, model: prior.model, effort: prior.effort, authProfile: prior.authProfile } : { revision };
   }

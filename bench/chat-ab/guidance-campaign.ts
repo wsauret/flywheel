@@ -14,7 +14,7 @@ import { addSandboxRemote, sandboxPushedCommits } from "./tasks.js";
  *  a publication remote, a challenge case runs as a Chat challenge does, and every cell retains the recorded events
  *  that the process score reads. The Chat ledger, report, and challenge judge read the result unchanged. */
 function guidanceFamily(design: CampaignDesign, tasks: readonly GuidanceTask[], chat: ReturnType<typeof chatFamily>): CampaignFamily<GuidanceTask, Pick<ChatOutcome, "grade" | "guidance">, ChatCampaign, ChatOutcome> {
-  if (Object.values(design.treatments).some((treatment) => typeof treatment !== "string" && treatment.subject === "claude-code")) throw new Error("Guidance campaigns require Flywheel headless subjects");
+  if (Object.values(design.treatments).some((treatment) => typeof treatment !== "string" && treatment.subject !== undefined && treatment.subject !== "flywheel")) throw new Error("Guidance campaigns require Flywheel headless subjects");
   return {
     ...chat,
     hiddenTaskDirs: [...chat.hiddenTaskDirs, GUIDANCE_DIR],
