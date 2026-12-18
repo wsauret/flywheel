@@ -1,0 +1,28 @@
+bench/chat-ab/README.md
+  h_4b47e9e4a8b456 364-365,377-379,382,385-386
+bench/chat-ab/guidance-cases.ts
+  h_4b47e9e4a8b456 12-15,27-28,30-31,56
+bench/chat-ab/guidance-score.ts
+  h_4b47e9e4a8b456 7,153-154,179-180,182,184-187,189,203-217,226,231-237
+bench/chat-ab/guidance/cases.json
+  h_4b47e9e4a8b456 11-12,14
+bench/chat-ab/guidance/tasks/discounted-line-total/WHY.md
+  h_4b47e9e4a8b456 11,13
+bench/chat-ab/guidance/tasks/discounted-line-total/fix-request.md
+  h_4b47e9e4a8b456 1
+bench/chat-ab/guidance/tasks/discounted-line-total/message.md
+  h_4b47e9e4a8b456 1
+tests/unit/bench/guidance-score.test.ts
+  h_4b47e9e4a8b456 21,61,70,79-88,95-97,105,109,112,115-125,176,181,185-188,220-222,224,231-236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e341d5f55d9533658e424c35fc6161693cb95e46",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
