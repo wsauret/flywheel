@@ -1,0 +1,46 @@
+src/infra/environment/env-detection.ts
+  h_4b47e9e4a8b456 183,190,203,207-214,216
+src/infra/providers/claude-engine.ts
+  h_4b47e9e4a8b456 71
+src/orchestration/agent-runtime/request/prompt/system-prompt.ts
+  h_4b47e9e4a8b456 199-200
+src/orchestration/agent-runtime/tools/bash/bash-guidance.ts
+  h_4b47e9e4a8b456 68
+src/orchestration/agent-runtime/tools/definitions/workflow.ts
+  h_4b47e9e4a8b456 113-115,119
+src/orchestration/agent-runtime/tools/edit/apply-patch.ts
+  h_4b47e9e4a8b456 80
+src/orchestration/modules/learning.ts
+  h_4b47e9e4a8b456 5,101-102,104
+src/orchestration/modules/learning/memory-store.ts
+  h_4b47e9e4a8b456 719-722,728-733,738-741
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 37,114,1661
+tests/unit/infra/environment/env-detection.test.ts
+  h_4b47e9e4a8b456 52,59,61-63,105
+tests/unit/infra/module-baseline-generator.ts
+  h_4b47e9e4a8b456 141-142
+tests/unit/orchestration/agent-runtime/llm/history/runtime-reminders.test.ts
+  h_4b47e9e4a8b456 56-60
+tests/unit/orchestration/agent-runtime/request/prompt/prompt-baseline.test.ts
+  h_4b47e9e4a8b456 17-18,21,30,130,132,134-136,138,140-141,159,167,170
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 170,175,179-180,204-208
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-development-tools.test.ts
+  h_4b47e9e4a8b456 1,253-256,262-266
+tests/unit/orchestration/agent-runtime/tools/definitions/workflow-tool.test.ts
+  h_4b47e9e4a8b456 45-47,288-292,294-295
+tests/unit/orchestration/modules/learning/memory-store.test.ts
+  h_4b47e9e4a8b456 16,534-545
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bcc39d6f9a82119a32a6ca08399053d1e5f57fab",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
