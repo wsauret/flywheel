@@ -25,6 +25,7 @@ import {
   DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID,
   DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID,
   DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID,
+  DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
   DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID,
   DefinitionIdentityMigrationSchema,
   type DefinitionIdentityMigrationId,
@@ -472,6 +473,7 @@ describe("workflow definition identity migration", () => {
     DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID,
     DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID,
     DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID,
+    DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
   ] as const satisfies readonly DefinitionIdentityMigrationId[]
   const covered: [Exclude<DefinitionIdentityMigrationId, typeof chain[number]>] extends [never] ? true : false = true
 

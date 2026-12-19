@@ -369,6 +369,42 @@ describe("planToolExposure", () => {
     expect([result.outcome, String(result.content).includes("Contract of the subagent tool.")]).toEqual(["error", false]);
   });
 
+  // ARCH-CONTEXT-038: the tree's attendance and the agent's place fix the form. The root of an attended tree keeps
+  // both tools in full form; every agent below it, which the tree's host serves, and every agent of an unattended
+  // tree gets the one line that names the required inputs.
+  it("offers subagent and message_session in full form only to the root of an attended tree", async () => {
+    const SHORT_SCHEMA = { type: "object", properties: {}, additionalProperties: true };
+    const lines = {
+      subagent: "Launch a subagent for a focused subtask in an isolated context. Required inputs: persona, rationale, prompt. Call with {} to read its full contract first.",
+      message_session: "Send one message to another session, such as your parent or a child that you started. Required inputs: target, to. Call with {} to read its full contract first.",
+    };
+    const child = { kind: "subagent", renderAs: "subagent", parentToolUseId: "tool-1" } as const;
+    const forms = async (kernel: Partial<KernelToolDeps>) => {
+      const { tools } = await plan({ capabilities: ALL_CAPABILITIES, sessions: sessionMessaging, ...kernel }, [["subagents", subagentsRuntime()]]);
+      return Object.entries(lines).map(([name, line]) => {
+        const tool = tools.get(name);
+        if (!tool) throw new Error(`expected the planned tool ${name}`);
+        return { name, line, short: tool.shortForm === true, description: tool.description, schema: tool.inputSchema };
+      });
+    };
+
+    for (const tool of await forms({ purpose: { kind: "interactive-chat" } })) {
+      expect(tool.short, tool.name).toBe(false);
+      expect(tool.schema, tool.name).not.toEqual(SHORT_SCHEMA);
+    }
+    for (const kernel of [
+      { purpose: child, treeHosted: true },
+      { purpose: { kind: "unattended-chat" }, unattendedTree: true },
+      { purpose: child, treeHosted: true, unattendedTree: true },
+    ] as const) {
+      for (const tool of await forms(kernel)) {
+        expect(tool.short, `${kernel.purpose.kind} ${tool.name}`).toBe(true);
+        expect(tool.description).toBe(tool.line);
+        expect(tool.schema).toEqual(SHORT_SCHEMA);
+      }
+    }
+  });
+
   it("omits skill when every installed skill is model-disabled", async () => {
     const planned = await plan({ capabilities: ALL_CAPABILITIES, skills: skillRevision([testSkill("private", { modelInvocable: false })]) });
     expect(planned.tools.has("skill")).toBe(false);

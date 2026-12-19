@@ -219,7 +219,7 @@ const subagent = {
   semanticBundle: null,
   personaBaseline: false,
   registryOrder: 17,
-  shortForm: { trees: "unattended", summary: "Launch a subagent for a focused subtask in an isolated context." },
+  shortForm: { trees: "except-attended-root", summary: "Launch a subagent for a focused subtask in an isolated context." },
   registrations: {
     subagent: {
       capabilities: ["subagents"],
@@ -300,7 +300,8 @@ export const subagentsModule = {
     { domain: "tools", id: "subagent", value: { kind: "tool", name: "subagent", declaration: subagent } },
     // The subagent catalog varies with the dispatcher's grant, so it renders in the
     // session tier and the dispatch tool's bytes stay shared (ARCH-CONTEXT-018). A
-    // short-form dispatch tool carries it in its contract instead (ARCH-CONTEXT-039).
+    // short-form dispatch tool, which every agent below the root of an attended tree
+    // gets, carries it in its contract instead (ARCH-CONTEXT-039).
     { domain: "promptFragments", id: "subagent-roster", value: {
       order: 0,
       render: ({ kernel, tools, capabilities }) => {

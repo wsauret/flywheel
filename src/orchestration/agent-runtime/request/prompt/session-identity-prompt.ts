@@ -20,7 +20,8 @@ export function renderSessionIdentity(identity: SessionIdentity): string {
     return [
       `${head} Your parent is session ${identity.parent.sessionId} ("${identity.parent.name}").`,
       [
-        "- When the design and the evidence cannot settle a choice, such as a conflict with the approved design or with an explicit prohibition of the person, message your parent with wait true. Resolve expected drift yourself. Plans, progress, check failures, and results go in your handoff, never in a message.",
+        // The call's input values: a child gets message_session in short form, whose one line names the inputs only.
+        `- When the design and the evidence cannot settle a choice, such as a conflict with the approved design or with an explicit prohibition of the person, message your parent with wait true: call message_session with target "session", to "${identity.parent.sessionId}", and your text. Resolve expected drift yourself. Plans, progress, check failures, and results go in your handoff, never in a message.`,
         "- When your parent ends its turn without a reply, the notice gives its last words. If they say that it will reply, wait again: message_session to your parent with wait true and no text.",
         "- Where any instruction tells you to ask the user or the person, message your parent instead.",
       ].join("\n"),

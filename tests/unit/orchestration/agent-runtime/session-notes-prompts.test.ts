@@ -26,8 +26,8 @@ const ModelSchema = Schema.Struct({
 
 const REPLACEMENTS = {
   guidance_message: [
-    ["use `notes` to maintain a concise checkpoint of the goal, decisions, progress, learnings and next steps.", "keep your working context across compaction with the checkpoint tools. {checkpoint_origin_guidance} The design intent with the user's decisions is limited to 16,384 UTF-8 bytes of the text you read, and the working state to 16,384; each save reports the size of both. When a write is refused, curate the part it names. {design_intent_guidance} Write working state, such as the current state, the next step, references, and working notes, only in the save round that the runtime asks for before a compaction, not while you work. {skill_checkpoint_guidance}"],
-    ["Include the window ID and item ID for every relevant user request you are currently solving as well as important actions/tool calls.", "{request_reference_guidance}"],
+    ["use `notes` to maintain a concise checkpoint of the goal, decisions, progress, learnings and next steps.", "keep your working context across compaction with the checkpoint tools. {checkpoint_origin_guidance} The design intent with the user's decisions is limited to 16,384 UTF-8 bytes of the text you read, and the working state to 16,384; each save reports the size of both. When a write is refused, curate the part it names. {design_intent_guidance} Write working state, such as the current state, the next step, references, and working notes, only in the save round that the runtime asks for before a compaction, not while you work."],
+    [" Include the window ID and item ID for every relevant user request you are currently solving as well as important actions/tool calls.", ""],
     [" You can use `history` tool to look up details with the references later.", ""],
     [" Note that every non-assistant item, such as user, developer, tool response, has an item id `[id: ...]` that is immediately after its item content.", ""],
     ["Relative note paths belong to the current thread; absolute paths may read other threads' notes, but writes are limited to the current thread.", "Use only the scoped checkpoint tools, not Markdown files or ordinary project file tools."],
@@ -62,7 +62,6 @@ const PLACEHOLDER_TEXT = new Map([
   ["skill_checkpoint_guidance", 'The working state includes a short "Relevant skills" section .+? Do not copy skill bodies into the checkpoint\\.'],
   ["checkpoint_origin_guidance", ""],
   ["design_intent_guidance", 'Keep a clearly labeled "Design intent" section .+? do not reconstruct it from memory\\.'],
-  ["request_reference_guidance", "References hold the durable recall entry IDs .+? important actions and tool calls\\."],
   ["request_reference_clause", ", and the durable recall entry ID of every relevant user request still being solved"],
   ["recall_guidance", "Use the `recall` tool to recover details by durable entry ID\\."],
   ["recall_recovery_source", ", and durable conversation recall"],
@@ -82,17 +81,22 @@ function templatePattern(template: string): RegExp {
 }
 
 describe("session notes prompt adaptations", () => {
-  it("preserves skill references and design decisions even without recall", () => {
+  // Working state is written only in the save round, so its notice alone states what that state holds; the standing
+  // guidance keeps the design intent, which a root writes at approval points too.
+  it("states the working state's skill and action records only in the save round, and the design intent in both, even without recall", () => {
     const input = { has: promptCapabilities([{ name: "skill" }]), role: "root" as const };
     const guidance = renderSessionNotesGuidance(input);
+    const save = renderSessionNotesAutoCompactFallback(input);
     expect(guidance).not.toContain("recall");
-    expect(guidance).toContain("Include important actions and tool calls.");
-    for (const rendered of [guidance, renderSessionNotesAutoCompactFallback(input)]) {
-      expect(rendered).toContain('a short "Relevant skills" section');
-      expect(rendered).toContain("exact IDs of loaded skills that still apply");
-      expect(rendered).toContain("one short reason each remains relevant");
-      expect(rendered).toContain("Remove skills for completed phases");
-      expect(rendered).toContain("Do not copy skill bodies into the checkpoint");
+    expect(guidance).not.toContain('"Relevant skills"');
+    expect(guidance).not.toContain("important actions");
+    expect(save).toContain("as well as important actions/tool calls for future reference");
+    expect(save).toContain('a short "Relevant skills" section');
+    expect(save).toContain("exact IDs of loaded skills that still apply");
+    expect(save).toContain("one short reason each remains relevant");
+    expect(save).toContain("Remove skills for completed phases");
+    expect(save).toContain("Do not copy skill bodies into the checkpoint");
+    for (const rendered of [guidance, save]) {
       expect(rendered).toContain('Keep a clearly labeled "Design intent" section and keep it first');
       expect(rendered).toContain("each rejected alternative with its reason");
       expect(rendered).toContain("When the task changes, remove intent and decisions that no longer apply");
@@ -126,8 +130,8 @@ describe("session notes prompt adaptations", () => {
       expect(guidance).toContain("After a reset, recover details from the checkpoint, and durable conversation recall.");
       expect(guidance).not.toMatch(/incremental|keep your conversation's checkpoint current/i);
       expect(guidance).toContain("The design intent with the user's decisions is limited to 16,384 UTF-8 bytes of the text you read, and the working state to 16,384");
-      expect(guidance).toContain('a short "Relevant skills" section');
-      expect(guidance).toContain("References hold the durable recall entry IDs");
+      expect(guidance).not.toContain('"Relevant skills"');
+      expect(guidance).not.toContain("durable recall entry ID");
       expect(guidance).not.toMatch(/ {2}| \n/);
     }
     expect(root).toContain('Keep a clearly labeled "Design intent" section and keep it first');
@@ -137,7 +141,8 @@ describe("session notes prompt adaptations", () => {
 
     const childSave = renderSessionNotesAutoCompactFallback({ has, role: "child" });
     expect(childSave).not.toContain("Design intent");
-    expect(childSave).toContain("save the current state, the next step, and the other sections that changed");
+    expect(childSave).toContain("save the current state, the next step, and the other sections that changed, and the durable recall entry ID of every relevant user request still being solved, as well as important actions/tool calls for future reference.");
+    expect(childSave).toContain('a short "Relevant skills" section');
   });
 
   it.skipIf(!existsSync(CODEX_MODELS))("matches the Codex token-budget strings with only the approved substitutions", () => {
@@ -168,7 +173,7 @@ describe("session notes prompt adaptations", () => {
       expect(rendered).toContain("recall");
       expect(rendered).not.toMatch(/`notes`|history tool|get_context_remaining|new_context/);
     }
-    expect(guidance).toContain("References hold the durable recall entry IDs of every relevant user request");
+    expect(fallback).toContain("the durable recall entry ID of every relevant user request still being solved");
     expect(guidance).not.toContain("Recent session notes");
   });
 

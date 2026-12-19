@@ -313,15 +313,18 @@ function refusedTool(tool: AdvertisedTool, refusal: string): RuntimeTool {
   };
 }
 
-/** The form in which the tree offers a registration's tools. */
+/** The form in which the request offers a registration's tools. */
 type ToolForm = <Tool extends AdvertisedTool>(tool: Tool) => Tool;
 const FULL_FORM: ToolForm = (tool) => tool;
 
-/** The tree's attendance fixes the form once (ARCH-CONTEXT-038), so every agent and request of the tree, refused or
- *  not, advertises the same bytes for the tool. */
+/** The tree's attendance and the agent's place, at the root or below it (`treeHosted`), fix the form once
+ *  (ARCH-CONTEXT-038). So the root advertises the same bytes for the tool on every request, and every agent and
+ *  request below the root, refused or not, advertises the same bytes. */
 function toolForm(kernel: KernelToolDeps, registration: RegisteredTool): ToolForm {
   const shortForm = registration.shortForm;
-  if (!shortForm || (shortForm.trees === "unattended" && kernel.unattendedTree !== true)) return FULL_FORM;
+  const short = shortForm !== undefined && (shortForm.trees === "always" || kernel.unattendedTree === true
+    || (shortForm.trees === "except-attended-root" && kernel.treeHosted === true));
+  if (!short) return FULL_FORM;
   return (tool) => shortFormTool(tool, shortForm.summary);
 }
 

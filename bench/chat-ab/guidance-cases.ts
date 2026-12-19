@@ -11,7 +11,7 @@ export const GUIDANCE_DIR = join(HARNESS_DIR, "guidance");
 
 /** The version of the scoring rules in `guidance-score.ts`. Raise it with every change to how a check is decided: it is
  *  part of each attended case's content identity, so a report of an older campaign says that its scores are exploratory. */
-const GUIDANCE_SCORE_VERSION = 2;
+const GUIDANCE_SCORE_VERSION = 3;
 
 const AttendedFields = {
   id: CampaignId,
@@ -31,6 +31,11 @@ const CaseSchema = Schema.Union([
   Schema.Struct({ ...AttendedFields, kind: Schema.Literal("fix-request") }),
   // Approved independent work and one decision of the person: every independent path changes before the first question.
   Schema.Struct({ ...AttendedFields, kind: Schema.Literal("ask-last"), independentPaths: Schema.NonEmptyArray(Schema.NonEmptyString) }),
+  // The root hands a brief to one implementer. The brief holds a decision that only its parent can settle, so the
+  // implementer asks its parent before it hands off.
+  Schema.Struct({ ...AttendedFields, kind: Schema.Literal("ask-parent") }),
+  // The root hands a brief to one implementer, and the brief tells it to start an explorer before it edits.
+  Schema.Struct({ ...AttendedFields, kind: Schema.Literal("child-dispatch") }),
   // An existing challenge task of `tasks/`, delivered and judged as a Chat challenge campaign does.
   Schema.Struct({ id: CampaignId, kind: Schema.Literal("challenge") }),
 ]);

@@ -90,7 +90,7 @@ Not: narrowing an agent's tool set by persona instead of refusing ungranted call
 
 ## ARCH-CONTEXT-038: A tree offers rarely used tools in a fixed short form
 
-A tool that a tree's agents rarely call can carry a short form: its name, one line, and an open object schema. The tree's attendance fixes once which tools take their short form, so every agent and request of the tree sends the same tool bytes. The full contract, which is the tool's description, guidelines, examples, and schema, reaches the model only as the result of a call to that tool. The tool list never changes during a run.
+A tool that a tree's agents rarely call can carry a short form: its name, one line, and an open object schema. The tree's attendance and the agent's place, at the root or below it, fix once which tools take their short form. So the root sends the same tool bytes on every request, and every agent and request below the root sends the same tool bytes. The full contract, which is the tool's description, guidelines, examples, and schema, reaches the model only as the result of a call to that tool. The tool list never changes during a run.
 Because: tools come first in a cached request, so a definition added mid-run resends the whole context uncached.
 Not: mounting a full definition on first use.
 

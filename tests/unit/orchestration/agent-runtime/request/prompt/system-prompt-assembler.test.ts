@@ -471,7 +471,8 @@ describe("buildSystemPrompt -- session identity", () => {
     const part = childIdentity;
     expect(part?.tier).toBe("session");
     expect(part?.text).toContain('You are session child-1, a subagent. Your parent is session root-1 ("Fix the parser").');
-    expect(part?.text).toContain("message your parent with wait true");
+    // The call's exact inputs: a child gets message_session in short form, whose one line gives no input values.
+    expect(part?.text).toContain('message your parent with wait true: call message_session with target "session", to "root-1", and your text.');
     expect(part?.text).toContain("Where any instruction tells you to ask the user or the person, message your parent instead.");
     expect(part?.text).not.toContain("another root chat");
   });

@@ -19,6 +19,7 @@ import {
   DEFINITION_IDENTITY_RETIRED_STEP_SCOPE_MIGRATION_ID,
   DEFINITION_IDENTITY_SCENARIO_BUDGET_MIGRATION_ID,
   DEFINITION_IDENTITY_TOOL_STEERING_MIGRATION_ID,
+  DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
   DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID,
   definitionIdentityMismatches,
   dispatchingAgents,
@@ -43,6 +44,7 @@ import {
   withoutRetiredPromptSwitches,
   withoutRetiredScenarioBudget,
   withoutRetiredToolSteering,
+  withUatReviewTrigger,
   withUatScratchpadRule,
 } from "../../control-facts/persona-identity-proofs.js"
 import { leanPromptDroppedSkills, skillsBeforeLeanPrompt, withoutLeanPromptDependencies } from "../../control-facts/skill-identity-proofs.js"
@@ -173,6 +175,7 @@ function provenIdentityAdoptions(recorded: DefinitionIdentity, input: IdentityPr
     [DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID, (identity) => withCapabilityMarkers(identity, personas)],
     [DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID, (identity) => withoutExplorerModelClaim(identity, personas)],
     [DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID, (identity) => withoutLeanPromptDependencies(withLeanPersonaText(identity, personas), dropped)],
+    [DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID, (identity) => withUatReviewTrigger(identity, personas)],
   ]
   const adoptions: IdentityAdoption[] = []
   let identity = recorded

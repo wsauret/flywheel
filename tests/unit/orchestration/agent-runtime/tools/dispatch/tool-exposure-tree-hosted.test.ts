@@ -59,8 +59,9 @@ describe("tool exposure of a tree-hosted agent", () => {
     });
     const webSearch = { available: () => true, run: async () => { throw new Error("unused in this test"); } };
     const overrides = definitionOverridesService();
+    // Both agents are below the root, whose tools take the same form (ARCH-CONTEXT-038).
     const surfaced = await plan(
-      { capabilities: ALL_CAPABILITIES, recall: async () => { throw new Error("unused in this test"); }, skills: skillRevision([testSkill("demo")]) },
+      { capabilities: ALL_CAPABILITIES, treeHosted: true, recall: async () => { throw new Error("unused in this test"); }, skills: skillRevision([testSkill("demo")]) },
       [["web", () => webSearch], ["subagents", subagentsRuntime()], ["definition-overrides", overrides]],
     );
     const asking = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() }, [["definition-overrides", overrides]]);

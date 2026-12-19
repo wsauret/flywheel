@@ -845,9 +845,12 @@ export interface ToolPolicy {
   readonly personaBaseline: boolean
   readonly personaOrder?: number
   readonly registryOrder: number
-  /** The trees that offer the tool in short form (ARCH-CONTEXT-038): every tree, or only an unattended tree, whose
-   *  agents rarely call it. `summary` is the one line that the short form carries. Absent: always in full form. */
-  readonly shortForm?: { readonly trees: "always" | "unattended"; readonly summary: string }
+  /** Where a tree offers the tool in short form (ARCH-CONTEXT-038), which the tree's attendance and the agent's place
+   *  fix: `always`, in every tree; `unattended`, to every agent of an unattended tree; `except-attended-root`, to
+   *  every agent of an unattended tree and to every agent and side call below the root of an attended tree, which the
+   *  tree's one agent host serves (`KernelToolDeps.treeHosted`), so only the root of an attended tree keeps the full
+   *  form. `summary` is the one line that the short form carries. Absent: always in full form. */
+  readonly shortForm?: { readonly trees: "always" | "unattended" | "except-attended-root"; readonly summary: string }
 }
 
 /** One executable form of a tool. Its id is the registration id that

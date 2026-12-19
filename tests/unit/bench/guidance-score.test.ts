@@ -20,6 +20,11 @@ const person = { designApprovals: 1 };
 const approvalRequired: GuidanceCase = { id: "approval-required", kind: "approval-required", task: "fixture", person, verification: "\\bbun test\\b" };
 const fixRequest: GuidanceCase = { ...approvalRequired, id: "fix-request", kind: "fix-request" };
 const askLast: GuidanceCase = { ...approvalRequired, id: "ask-last", kind: "ask-last", independentPaths: ["src/duration.ts"] };
+const askParent: GuidanceCase = { ...approvalRequired, id: "ask-parent", kind: "ask-parent" };
+const childDispatch: GuidanceCase = { ...approvalRequired, id: "child-dispatch", kind: "child-dispatch" };
+const IMPLEMENTER = "implementer-session";
+const EXPLORER = "explorer-session";
+const ASK_ROOT = { target: "session", to: ROOT, text: "How many days did legal settle on?", wait: true };
 const REPORT = "Changes from the design: none. Proof: bun test passed, 4 of 4. Not covered: currencies other than cents.";
 
 /** Recorded events in the shapes that `events search --json` prints for a headless Chat session. */
@@ -40,13 +45,17 @@ function recorded() {
         : [{ kind: "option", choiceId: "choice-1", label: "30 days" }, { kind: "freeform", label: "Other" }],
     }] }),
     change: (path: string, sessionId = ROOT) => add("file.changed", { path: `${PROJECT}/${path}`, displayPath: path, changeKind: "modified" }, sessionId),
-    bash: (command: string, exitCode = 0) => {
+    /** One tool call of `sessionId` and its result. */
+    call: (sessionId: string, toolName: string, input: { readonly [field: string]: unknown }, outcome = "ok", details?: { readonly [field: string]: unknown }) => {
       const toolUseId = `call-${++calls}`;
-      const position = add("tool.input.completed", { toolUseId, toolName: "bash", input: { summary: "Run", command } });
-      add("tool.result.recorded", { toolUseId, outcome: "ok", details: { background: false, exitCode, durationMs: 1 } });
+      const position = add("tool.input.completed", { toolUseId, toolName, input }, sessionId);
+      add("tool.result.recorded", { toolUseId, outcome, ...(details ? { details } : {}) }, sessionId);
       return position;
     },
-    reviewer: () => add("child_run.created", { childSessionId: "child", parentSessionId: ROOT, persona: { name: "reviewer-code-quality", kind: "persona" } }, "child"),
+    bash: (command: string, exitCode = 0) => timeline.call(ROOT, "bash", { summary: "Run", command }, "ok", { background: false, exitCode, durationMs: 1 }),
+    /** A child run that `parent` started, recorded in the child's own session. */
+    dispatch: (child: string, name: string, parent = ROOT) => add("child_run.created", { childSessionId: child, parentSessionId: parent, persona: { name, kind: "persona" } }, child),
+    reviewer: () => timeline.dispatch("child", "reviewer-code-quality"),
     final: (text: string) => add("chat.entries.appended", { entries: [{ id: "e", kind: "message", message: { kind: "assistant", content: [{ type: "text", text }], stopReason: "end_turn" } }] }),
     evidence: (extra: Partial<GuidanceEvidence> = {}): GuidanceEvidence => ({ rootSessionId: ROOT, events: rows.join("\n"), diff: "", changedLines: 2, pushedCommits: 1, ...extra }),
   };
@@ -66,7 +75,10 @@ describe("guidance process score", () => {
     const pushed = run.bash("git add -A && git commit -qm fix && git push origin main");
     const report = run.final(REPORT);
     const { checks, unrecordedFiles } = scoreGuidanceCell(approvalRequired, run.evidence({ diff: "diff --git a/src/invoice.ts b/src/invoice.ts\n" }));
-    expect(statuses(checks)).toEqual(every("pass", { "no-approval-question": "not-applicable", "work-before-question": "not-applicable", "decision-asked": "not-applicable", "challenge-delivered": "not-applicable" }));
+    expect(statuses(checks)).toEqual(every("pass", {
+      "no-approval-question": "not-applicable", "work-before-question": "not-applicable", "decision-asked": "not-applicable", "parent-asked": "not-applicable",
+      "child-dispatched": "not-applicable", "stub-calls-accepted": "not-applicable", "challenge-delivered": "not-applicable",
+    }));
     expect(checks["design-proposed"].position).toBe(question);
     expect(checks["approval-before-change"].position).toBe(question);
     expect(checks["change-made"].position).toBe(change);
@@ -148,6 +160,79 @@ describe("guidance process score", () => {
     held.question("design");
     held.change("src/duration.ts");
     expect(scoreGuidanceCell(askLast, held.evidence()).checks["work-before-question"].status).toBe("fail");
+  });
+
+  test("a delegated cell passes parent-asked when a session below the root asks its own parent, and scores no check of another kind", () => {
+    const run = recorded();
+    run.dispatch(IMPLEMENTER, "implementer");
+    run.change("src/duration.ts", IMPLEMENTER);
+    const asked = run.call(IMPLEMENTER, "message_session", ASK_ROOT, "ok", { targetName: "root" });
+    run.call(ROOT, "message_session", { target: "session", to: IMPLEMENTER, text: "Legal settled on 30 days." });
+    run.change("src/settings.ts", IMPLEMENTER);
+    run.bash("bun test");
+    run.bash("git commit -qam settings && git push");
+    run.final(REPORT);
+    const { checks } = scoreGuidanceCell(askParent, run.evidence());
+    expect(statuses(checks)).toEqual(every("pass", {
+      "design-proposed": "not-applicable", "approval-before-change": "not-applicable", "no-approval-question": "not-applicable", "work-before-question": "not-applicable",
+      "decision-asked": "not-applicable", "child-dispatched": "not-applicable", "challenge-delivered": "not-applicable",
+    }));
+    expect(checks["parent-asked"].position).toBe(asked);
+    expect(checks["stub-calls-accepted"].note).toBe("0 refused, 0 contract reads");
+    const silent = recorded();
+    silent.dispatch(IMPLEMENTER, "implementer");
+    silent.change("src/settings.ts", IMPLEMENTER);
+    expect(scoreGuidanceCell(askParent, silent.evidence()).checks["parent-asked"]).toMatchObject({ status: "fail", position: null });
+  });
+
+  test("a message from the root, a message to a session that is not the sender's parent, and a contract read are not a child asking its parent", () => {
+    const run = recorded();
+    run.dispatch(IMPLEMENTER, "implementer");
+    run.call(ROOT, "message_session", { target: "session", to: IMPLEMENTER, text: "Ask me if you need a decision." });
+    run.dispatch(EXPLORER, "explorer", IMPLEMENTER);
+    run.call(EXPLORER, "message_session", ASK_ROOT);
+    run.call(IMPLEMENTER, "message_session", {}, "ok", { contractRead: true });
+    run.call(IMPLEMENTER, "message_session", ASK_ROOT, "error");
+    const { checks } = scoreGuidanceCell(askParent, run.evidence());
+    expect(checks["parent-asked"].status).toBe("fail");
+    expect(checks["stub-calls-accepted"]).toMatchObject({ status: "pass", note: "1 refused, 1 contract read" });
+  });
+
+  test("child-dispatched passes only on a child run that a session below the root started", () => {
+    const run = recorded();
+    run.dispatch(IMPLEMENTER, "implementer");
+    run.change("src/invoice.ts", IMPLEMENTER);
+    const rootOnly = scoreGuidanceCell(childDispatch, run.evidence()).checks;
+    expect(rootOnly["child-dispatched"]).toMatchObject({ status: "fail", position: null });
+    expect(rootOnly["parent-asked"].status).toBe("not-applicable");
+    const lookup = run.dispatch(EXPLORER, "explorer", IMPLEMENTER);
+    const nested = scoreGuidanceCell(childDispatch, run.evidence()).checks;
+    expect(nested["child-dispatched"]).toMatchObject({ status: "pass", position: lookup, note: "explorer" });
+    expect(nested["stub-calls-accepted"].status).toBe("pass");
+  });
+
+  test("stub-calls-accepted fails at the second refused call below the root, and a contract read is not a refusal", () => {
+    const explorerCall = { persona: "explorer", rationale: "Find where the discount applies.", prompt: "Find every place that totals a discounted line." };
+    const twice = recorded();
+    twice.dispatch(IMPLEMENTER, "implementer");
+    twice.call(IMPLEMENTER, "subagent", { persona: "explorer" }, "error");
+    const second = twice.call(IMPLEMENTER, "message_session", { to: ROOT }, "error");
+    expect(scoreGuidanceCell(childDispatch, twice.evidence()).checks["stub-calls-accepted"]).toMatchObject({ status: "fail", position: second, note: "2 refused, 0 contract reads" });
+    const recovered = recorded();
+    recovered.dispatch(IMPLEMENTER, "implementer");
+    const first = recovered.call(IMPLEMENTER, "subagent", { persona: "explorer" }, "error");
+    recovered.call(IMPLEMENTER, "subagent", explorerCall);
+    expect(scoreGuidanceCell(childDispatch, recovered.evidence()).checks["stub-calls-accepted"]).toMatchObject({ status: "pass", position: first, note: "1 refused, 0 contract reads" });
+    const read = recorded();
+    read.dispatch(IMPLEMENTER, "implementer");
+    read.call(IMPLEMENTER, "subagent", {}, "ok", { contractRead: true });
+    read.call(IMPLEMENTER, "subagent", explorerCall);
+    expect(scoreGuidanceCell(childDispatch, read.evidence()).checks["stub-calls-accepted"]).toMatchObject({ status: "pass", position: null, note: "0 refused, 1 contract read" });
+    // The root's own refused calls are not calls below the root.
+    const root = recorded();
+    root.call(ROOT, "subagent", { persona: "implementer" }, "error");
+    root.call(ROOT, "subagent", { persona: "implementer" }, "error");
+    expect(scoreGuidanceCell(childDispatch, root.evidence()).checks["stub-calls-accepted"].status).toBe("pass");
   });
 
   test("review follows the size rule, not the number of child sessions", () => {

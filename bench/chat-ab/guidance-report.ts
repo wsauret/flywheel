@@ -108,6 +108,7 @@ export async function renderGuidanceReport(directory: string): Promise<string> {
     "- A question counts when the agent asked it through the question tool. A question in plain reply text ends the turn and is scored as no question.",
     "- The final-report check matches words. It shows that the reply names design changes, proof, and gaps, not that what it says is true.",
     "- A reviewer is a child session whose persona name starts with `reviewer`. A review that runs inside a workflow under another name is not seen.",
+    "- `parent-asked` counts a `message_session` call below the root that names the parent of its session and was not refused. `stub-calls-accepted` counts every error result of a `subagent` or `message_session` call below the root, also a message that was not delivered; its note counts the calls that only read a contract, which are no refusal.",
     "- A challenge case scores only delivery here. `challenge-score.ts --campaign <dir>` judges the decision with a model, and it lists every attended cell as undelivered.",
   );
   for (const record of records) {

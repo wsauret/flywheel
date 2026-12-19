@@ -20,6 +20,7 @@ import {
   DEFINITION_IDENTITY_PERSONA_PROMPT_SWITCHES_MIGRATION_ID,
   DEFINITION_IDENTITY_PHASE_GRAMMAR_MIGRATION_ID,
   DEFINITION_IDENTITY_LEXICON_PERSONAS_MIGRATION_ID,
+  DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
   DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID,
   personaIdentitySha256,
   WorkflowDefinitionDriftError,
@@ -29,7 +30,7 @@ import {
 import { continueWorkflowReplay, type WorkflowReplayDeps } from "../../../../../src/workflows/vm/host/replay.js"
 import type { WorkflowEvent } from "../../../../../src/workflows/control-facts/events.js"
 import { foldWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
-import { atCapabilityMarkers, atCapabilityTextBase, beforeExplorerModelClaim, beforeLeanPersonaText, beforeLexiconCut, beforeToolSteeringCut, beforeUatScratchpadRule } from "../../../orchestration/workspace-state/migrations/_persona-budget.js"
+import { atCapabilityMarkers, atCapabilityTextBase, beforeExplorerModelClaim, beforeLeanPersonaText, beforeLexiconCut, beforeToolSteeringCut, beforeUatReviewTrigger, beforeUatScratchpadRule } from "../../../orchestration/workspace-state/migrations/_persona-budget.js"
 import { recoverWorkflowControl } from "../../../../../src/workflows/vm/recovery/recovery.js"
 import { buildWorkflowControlInitializedFact, buildDefinitionIdentityMigratedFact } from "../../../../../src/workflows/control-facts/family.js"
 import { parseWorkflowSessionFact, type WorkflowSessionFact } from "../../../../../src/workflows/vm/facts/session-facts.js"
@@ -530,6 +531,32 @@ describe("workflow fact replay", () => {
     const rejected: GuardedEventStoreAppend[] = []
     const edited = new Map(personas).set(name, { ...agent, description: `${agent.description} Edited.` })
     await expect(replayFromFacts(facts, { type: "RESUME", readers: {} }, deps(rejected, leanSkills, edited, workflowWithAgent))).rejects.toBeInstanceOf(WorkflowDefinitionDriftError)
+    expect(rejected.map(({ type }) => type)).toEqual(["definition.drift_rejected"])
+  })
+
+  it("adopts the reviewer-uat hash recorded with its earlier trigger sentence once, and keeps any other change as drift", async () => {
+    const uat = repoDefinitions().captureRevision().personas.get("reviewer-uat")
+    if (!uat) throw new Error("Expected the bundled reviewer-uat")
+    const workflowWithUat = loadedWorkflow({ ...workflow, phases: [{ ...workPhase, subagents: ["reviewer-uat"] }] })
+    const personas = new Map<string, AgentDefinition>([["reviewer-uat", uat]])
+    const uatSkills = testSkillRevision([testSkill("work", { name: "Work" }), testSkill("uat")])
+    const compiled = compileWorkflowControl(workflowWithUat, resolveWorkflowAgents(workflowWithUat), { skills: uatSkills, personas })
+    const recordedSha256 = personaIdentitySha256(beforeUatReviewTrigger(uat))
+    expect(recordedSha256).not.toBe(personaIdentitySha256(uat))
+    const facts = pausedFacts(compiled, { ...compiled.definitionIdentity, personas: compiled.definitionIdentity.personas.map((entry) => entry.personaName === "reviewer-uat" ? { ...entry, sha256: recordedSha256 } : entry) })
+
+    const appends: GuardedEventStoreAppend[] = []
+    const result = await replayFromFacts(facts, { type: "RESUME", readers: {} }, deps(appends, uatSkills, personas, workflowWithUat))
+    expect(appends).toMatchObject([{ type: "workflow.definition_identity.migrated", payload: { migrationId: DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID } }])
+    expect(result.state.context.committed.definitionIdentity).toEqual(compiled.definitionIdentity)
+    const adoptions = appends.map(({ expectedSeq: _expectedSeq, ...persisted }, index) => ({ ...persisted, id: `adoption-${index}`, position: facts.length + index + 1, seq: facts.length + index }))
+    const resumedAgain: GuardedEventStoreAppend[] = []
+    await replayFromFacts([...facts, ...adoptions], { type: "RESUME", readers: {} }, deps(resumedAgain, uatSkills, personas, workflowWithUat))
+    expect(resumedAgain).toEqual([])
+
+    const rejected: GuardedEventStoreAppend[] = []
+    const edited = new Map(personas).set("reviewer-uat", { ...uat, description: `${uat.description} Edited.` })
+    await expect(replayFromFacts(facts, { type: "RESUME", readers: {} }, deps(rejected, uatSkills, edited, workflowWithUat))).rejects.toBeInstanceOf(WorkflowDefinitionDriftError)
     expect(rejected.map(({ type }) => type)).toEqual(["definition.drift_rejected"])
   })
 

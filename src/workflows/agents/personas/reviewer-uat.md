@@ -1,6 +1,6 @@
 ---
 name: reviewer-uat
-description: "User acceptance testing: exercises the live system against the acceptance criteria without reading source, to catch criteria never exercised, cross-cutting regressions, and error paths that fail in practice. Use it when the change touches an exercisable surface (CLI, UI, HTTP, file output), not for internal refactors."
+description: "User acceptance testing: exercises the live system against the acceptance criteria without reading source, to catch criteria never exercised, cross-cutting regressions, and error paths that fail in practice. Use it when an acceptance requirement needs direct observation or a user-facing behavior stays unproven, not for a changed surface alone."
 role: reviewer-uat
 requiredSkills:
   - uat

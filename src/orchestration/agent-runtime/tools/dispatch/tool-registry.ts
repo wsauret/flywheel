@@ -86,7 +86,7 @@ const KERNEL_TOOLS = {
   // module setting removes the only way a child reaches its parent.
   message_session: {
     ...kernelPolicy("ambient", "ui_meta", "reconstruct", false, 21),
-    shortForm: { trees: "unattended", summary: "Send one message to another session, such as your parent or a child that you started." },
+    shortForm: { trees: "except-attended-root", summary: "Send one message to another session, such as your parent or a child that you started." },
     registrations: {
       message_session: { capabilities: [], create: messageSession },
     },

@@ -6,7 +6,7 @@ import { loadEngineeringDoctrine } from "../../../../../../src/infra/definitions
 import { buildSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { renderSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { testDirectories } from "../../../../../helpers/directories.js";
-import { promptOptions } from "../../../../../helpers/prompt-capabilities.js";
+import { promptCapabilities, promptOptions } from "../../../../../helpers/prompt-capabilities.js";
 
 const promptRealmPath = mkdtempSync(join(tmpdir(), "commit-publication-prompt-"));
 const engineeringDoctrine = loadEngineeringDoctrine(testDirectories(promptRealmPath));
@@ -18,6 +18,10 @@ const COMMIT_MARKERS = [
   "If unrelated concurrent work makes a global gate fail, prove that the failure is unrelated",
   "run the narrowest relevant tests and lint or type checks for the unit's changed files, then publish the unit.",
   "Unrelated concurrent failures are not blockers.",
+] as const;
+const COMMIT_MESSAGE_RULES = [
+  "One commit per unit: the unit's supporting refactors and tests ride in its commit",
+  "Every commit message follows the repository's commit convention.",
 ] as const;
 
 afterAll(() => rmSync(promptRealmPath, { recursive: true, force: true }));
@@ -38,5 +42,24 @@ describe("commit publication prompt contract", () => {
     expect(prompt).toContain("One commit per unit");
     for (const marker of COMMIT_MARKERS) expect(prompt).not.toContain(marker);
     expect(prompt).not.toContain("{{");
+  });
+
+  // The Ship skill's commit contract states the commit-message rules where a commit is written, so a tree whose Ship
+  // agent can publish leaves them out of the doctrine that every agent of the tree shares.
+  it("states the commit-message rules only in a tree where no Ship agent with a shell publishes", () => {
+    const render = (shell: boolean, ship: boolean) => {
+      const tools = shell ? [{ name: "bash", action: "ui_meta" as const, description: "bash" }] : [];
+      const has = promptCapabilities(tools);
+      return renderSystemPrompt(buildSystemPrompt(promptOptions({
+        corePrompt: "core", engineeringDoctrine, promptKind: "subagent", tools,
+        capabilities: (term) => term === "persona:ship" ? ship : has(term),
+      })));
+    };
+    for (const rule of COMMIT_MESSAGE_RULES) {
+      expect(render(true, false)).toContain(rule);
+      expect(render(false, true)).toContain(rule);
+      expect(render(true, true)).not.toContain(rule);
+    }
+    for (const marker of COMMIT_MARKERS) expect(render(true, true)).toContain(marker);
   });
 });

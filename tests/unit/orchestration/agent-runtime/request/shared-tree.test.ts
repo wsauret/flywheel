@@ -31,6 +31,12 @@ const ALL = composeFirstPartyModules()
 const PAPERCUTS_OFF = composeFirstPartyModules(undefined, ["papercuts"])
 const SUBAGENT: AgentOptions["purpose"] = { kind: "subagent", renderAs: "subagent", parentToolUseId: "call" }
 const WORKFLOW_AGENT: AgentOptions["purpose"] = { kind: "workflow-agent", briefScope: { briefId: "implement" }, workflowAttemptId: "attempt" }
+/** Every agent and side call below the root of a chat tree, which the tree's one agent host serves. */
+const BELOW_ROOT: readonly AgentOptions["purpose"][] = [
+  SUBAGENT, WORKFLOW_AGENT, { kind: "chat-side-call" }, SESSION_TITLE_PURPOSE,
+  { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: "audit" } },
+  { kind: "chat-learning-review", review: { reviewRunId: "review" } },
+]
 
 const modelClient = (model: string) => asModelClient({
   accessProvider: "anthropic_api" as const,
@@ -217,9 +223,10 @@ describe("the module capture of a chat tree's shared host", () => {
     await next.end()
   })
 
-  // ARCH-CONTEXT-038: the tree's attendance fixes once which tools take their short form, so every agent of the tree
-  // sends the same tool bytes.
-  it("gives every agent of a tree the short forms that the tree's attendance fixes", async () => {
+  // ARCH-CONTEXT-038: the tree's attendance and the agent's place fix once which tools take their short form, so every
+  // agent and side call below the root sends the same tool bytes. Below the root of an attended tree, subagent and
+  // message_session are short too.
+  it("gives every agent and side call below the root the short forms that the tree's attendance fixes", async () => {
     const shortForms = (definitions: string) => {
       const tools: { name: string; description: string; input_schema: unknown }[] = JSON.parse(definitions)
       return tools.filter((tool) => tool.description.endsWith("Call with {} to read its full contract first."))
@@ -228,10 +235,10 @@ describe("the module capture of a chat tree's shared host", () => {
     }
     const unattended = { available: () => true, admit: async () => { throw new Error("unused in this test") }, unattended: true as const }
     for (const [root, capabilityAccess, expected] of [
-      ["root-attended-forms", undefined, ["computer", "definition_overrides", "memory", "skill_manage", "web"]],
+      ["root-attended-forms", undefined, ["computer", "definition_overrides", "memory", "message_session", "skill_manage", "subagent", "web"]],
       ["root-unattended-forms", unattended, ["computer", "definition_overrides", "list", "memory", "message_session", "search", "skill_manage", "subagent", "web"]],
     ] as const) {
-      const agents = await Promise.all(([SUBAGENT, WORKFLOW_AGENT, { kind: "chat-side-call" }] as const).map((purpose, index) =>
+      const agents = await Promise.all(BELOW_ROOT.map((purpose, index) =>
         treeAgent(root, `agent-${index}`, purpose, () => ALL, capabilityAccess ? { capabilityAccess } : {})))
       try {
         expect(shortForms(agents[0]!.definitions)).toEqual([...expected])
@@ -245,12 +252,7 @@ describe("the module capture of a chat tree's shared host", () => {
   // ARCH-CONTEXT-049: only the root chat asks the person, so the tools that every other agent and side call of the
   // tree shares leave ask_user out, and no opening turn names it as refused.
   it("gives every agent and side call of a tree the same tools, without the root-only ask_user", async () => {
-    const purposes: readonly AgentOptions["purpose"][] = [
-      SUBAGENT, WORKFLOW_AGENT, { kind: "chat-side-call" }, SESSION_TITLE_PURPOSE,
-      { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: "audit" } },
-      { kind: "chat-learning-review", review: { reviewRunId: "review" } },
-    ]
-    const agents = await Promise.all(purposes.map((purpose, index) => treeAgent("root-root-only", `agent-${index}`, purpose, () => ALL)))
+    const agents = await Promise.all(BELOW_ROOT.map((purpose, index) => treeAgent("root-root-only", `agent-${index}`, purpose, () => ALL)))
     try {
       expect(agents[0]!.advertised).not.toContain("ask_user")
       for (const agent of agents) {

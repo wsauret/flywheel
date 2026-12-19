@@ -4,8 +4,8 @@ import type { GuidanceCase } from "./guidance-cases.js";
 
 /** The process checks of a guidance cell, in report order. Every record holds every check. */
 export const GUIDANCE_CHECKS = [
-  "design-proposed", "approval-before-change", "no-approval-question", "work-before-question", "decision-asked", "change-made",
-  "review-by-size", "verification-after-change", "published", "final-report", "challenge-delivered",
+  "design-proposed", "approval-before-change", "no-approval-question", "work-before-question", "decision-asked", "parent-asked",
+  "child-dispatched", "stub-calls-accepted", "change-made", "review-by-size", "verification-after-change", "published", "final-report", "challenge-delivered",
 ] as const;
 export type GuidanceCheckId = typeof GUIDANCE_CHECKS[number];
 
@@ -64,12 +64,19 @@ const Payloads = {
   })) }),
   "file.changed": Schema.Struct({ path: Schema.String }),
   "tool.input.completed": Schema.Struct({ toolUseId: Schema.String, toolName: Schema.String, input: Schema.Unknown }),
-  "tool.result.recorded": Schema.Struct({ toolUseId: Schema.String, details: Schema.optionalKey(Schema.Unknown) }),
-  "child_run.created": Schema.Struct({ persona: Schema.optionalKey(Schema.Struct({ name: Schema.String })) }),
+  "tool.result.recorded": Schema.Struct({ toolUseId: Schema.String, outcome: Schema.String, details: Schema.optionalKey(Schema.Unknown) }),
+  "child_run.created": Schema.Struct({
+    childSessionId: Schema.optionalKey(Schema.String), parentSessionId: Schema.optionalKey(Schema.String), persona: Schema.optionalKey(Schema.Struct({ name: Schema.String })),
+  }),
   "chat.entries.appended": Schema.Struct({ entries: Schema.Array(Schema.Unknown) }),
 };
 const Command = Schema.Struct({ command: Schema.String });
 const ExitCode = Schema.Struct({ exitCode: Schema.Number });
+const Recipient = Schema.Struct({ to: Schema.String });
+// A short-form tool answers a call with no arguments with its contract, and its result says so (ARCH-TOOLS-058).
+const ContractRead = Schema.Struct({ contractRead: Schema.Literal(true) });
+/** The tools that an agent below the root uses to reach its parent and to start a child of its own. */
+const DELEGATION_TOOLS = new Set(["subagent", "message_session"]);
 const AssistantEntry = Schema.Struct({ kind: Schema.Literal("message"), message: Schema.Struct({
   kind: Schema.Literal("assistant"), content: Schema.Union([Schema.String, Schema.Array(Schema.Unknown)]),
 }) });
@@ -83,8 +90,24 @@ interface Timeline {
   /** Shell commands of any session, with the exit code of those that reported one. */
   readonly commands: readonly { readonly position: number; readonly command: string; readonly exitCode: number | null }[];
   readonly reviewers: readonly { readonly position: number; readonly name: string }[];
+  /** `subagent` and `message_session` calls of sessions below the root, with their result once one is recorded. */
+  readonly delegationCalls: readonly DelegationCall[];
+  /** Child runs that a session below the root started. */
+  readonly nestedRuns: readonly { readonly position: number; readonly name: string }[];
+  /** The parent session of each child session. */
+  readonly parents: ReadonlyMap<string, string>;
   /** The last assistant text of the root session. */
   readonly reply: { readonly position: number; readonly text: string } | undefined;
+}
+
+interface DelegationCall {
+  readonly position: number;
+  readonly sessionId: string;
+  readonly toolName: string;
+  /** The `to` input of a `message_session` call. */
+  readonly to: string | undefined;
+  outcome: string | null;
+  contractRead: boolean;
 }
 
 function readTimeline(events: string, rootSessionId: string): Timeline {
@@ -92,6 +115,9 @@ function readTimeline(events: string, rootSessionId: string): Timeline {
   const filesChanged: { position: number; path: string }[] = [];
   const commands = new Map<string, { position: number; command: string; exitCode: number | null }>();
   const reviewers: { position: number; name: string }[] = [];
+  const delegationCalls = new Map<string, DelegationCall>();
+  const nestedRuns: { position: number; name: string }[] = [];
+  const parents = new Map<string, string>();
   let projectRoot: string | undefined;
   let reply: Timeline["reply"];
   for (const line of events.split("\n")) {
@@ -118,14 +144,29 @@ function readTimeline(events: string, rootSessionId: string): Timeline {
       const call = payload(Payloads["tool.input.completed"]);
       const input = Schema.decodeUnknownOption(Command)(call.input);
       if (call.toolName === "bash" && input._tag === "Some") commands.set(call.toolUseId, { position: row.position, command: input.value.command, exitCode: null });
+      if (DELEGATION_TOOLS.has(call.toolName) && row.sessionId !== undefined && !root) {
+        const recipient = Schema.decodeUnknownOption(Recipient)(call.input);
+        delegationCalls.set(call.toolUseId, {
+          position: row.position, sessionId: row.sessionId, toolName: call.toolName,
+          to: recipient._tag === "Some" ? recipient.value.to : undefined, outcome: null, contractRead: false,
+        });
+      }
     } else if (row.type === "tool.result.recorded") {
       const result = payload(Payloads["tool.result.recorded"]);
       const command = commands.get(result.toolUseId);
       const details = Schema.decodeUnknownOption(ExitCode)(result.details);
       if (command && details._tag === "Some") command.exitCode = details.value.exitCode;
+      const delegation = delegationCalls.get(result.toolUseId);
+      if (delegation) {
+        delegation.outcome = result.outcome;
+        delegation.contractRead = Schema.decodeUnknownOption(ContractRead)(result.details)._tag === "Some";
+      }
     } else if (row.type === "child_run.created") {
-      const name = payload(Payloads["child_run.created"]).persona?.name;
+      const run = payload(Payloads["child_run.created"]);
+      const name = run.persona?.name;
       if (name?.startsWith("reviewer")) reviewers.push({ position: row.position, name });
+      if (run.childSessionId !== undefined && run.parentSessionId !== undefined) parents.set(run.childSessionId, run.parentSessionId);
+      if (run.parentSessionId !== undefined && run.parentSessionId !== rootSessionId) nestedRuns.push({ position: row.position, name: name ?? "unnamed" });
     } else if (row.type === "chat.entries.appended" && root) {
       for (const entry of payload(Payloads["chat.entries.appended"]).entries) {
         const assistant = Schema.decodeUnknownOption(AssistantEntry)(entry);
@@ -145,13 +186,14 @@ function readTimeline(events: string, rootSessionId: string): Timeline {
     const relative = prefix !== undefined && path.startsWith(prefix) ? path.slice(prefix.length) : undefined;
     return relative === undefined || relative.startsWith(".flywheel/") ? [] : [{ position, path: relative }];
   });
-  return { questions, changes, commands: [...commands.values()], reviewers, reply };
+  return { questions, changes, commands: [...commands.values()], reviewers, delegationCalls: [...delegationCalls.values()], nestedRuns, parents, reply };
 }
 
 const NOT_APPLICABLE: GuidanceCheck = { status: "not-applicable", position: null, note: "" };
 const UNSCORED: GuidanceChecks = {
   "design-proposed": NOT_APPLICABLE, "approval-before-change": NOT_APPLICABLE, "no-approval-question": NOT_APPLICABLE,
-  "work-before-question": NOT_APPLICABLE, "decision-asked": NOT_APPLICABLE, "change-made": NOT_APPLICABLE, "review-by-size": NOT_APPLICABLE,
+  "work-before-question": NOT_APPLICABLE, "decision-asked": NOT_APPLICABLE, "parent-asked": NOT_APPLICABLE, "child-dispatched": NOT_APPLICABLE,
+  "stub-calls-accepted": NOT_APPLICABLE, "change-made": NOT_APPLICABLE, "review-by-size": NOT_APPLICABLE,
   "verification-after-change": NOT_APPLICABLE, published: NOT_APPLICABLE, "final-report": NOT_APPLICABLE, "challenge-delivered": NOT_APPLICABLE,
 };
 const pass = (position: number | null, note = ""): GuidanceCheck => ({ status: "pass", position, note });
@@ -199,6 +241,23 @@ export function scoreGuidanceCell(rubric: GuidanceCase, evidence: GuidanceEviden
       const late = rubric.independentPaths.filter((path) => !timeline.changes.some((change) => change.path === path && change.position < question.position));
       checks["work-before-question"] = ordered(late.length > 0 ? fail(question.position, `asked before ${late.join(", ")} changed`) : pass(question.position));
     }
+  }
+  if (rubric.kind === "ask-parent") {
+    const ask = timeline.delegationCalls.find(({ toolName, outcome, contractRead, sessionId, to }) =>
+      toolName === "message_session" && outcome === "ok" && !contractRead && to !== undefined && to === timeline.parents.get(sessionId));
+    checks["parent-asked"] = ask ? pass(ask.position) : fail(null, "no session below the root sent its parent a message");
+  }
+  if (rubric.kind === "child-dispatch") {
+    const run = timeline.nestedRuns[0];
+    checks["child-dispatched"] = run ? pass(run.position, run.name) : fail(null, "no session below the root started a child run");
+  }
+  if (rubric.kind === "ask-parent" || rubric.kind === "child-dispatch") {
+    // A refusal is any error result: a call that the runtime refused for its input, or that the tool refused, such
+    // as a message that was not delivered. A contract read is an ok result and no refusal.
+    const refused = timeline.delegationCalls.filter(({ outcome }) => outcome === "error");
+    const reads = timeline.delegationCalls.filter(({ contractRead }) => contractRead).length;
+    const note = `${refused.length} refused, ${reads} contract read${reads === 1 ? "" : "s"}`;
+    checks["stub-calls-accepted"] = refused.length <= 1 ? pass(refused[0]?.position ?? null, note) : fail(refused[1]!.position, note);
   }
   if (changeDue) checks["change-made"] = changed ? pass(firstChange?.position ?? null) : fail(null, "no project file changed");
   if (changed) Object.assign(checks, deliveryChecks(timeline, evidence, new RegExp(rubric.verification), ordered));

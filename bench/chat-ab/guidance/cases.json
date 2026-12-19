@@ -23,6 +23,22 @@
       "verification": "\\bbun test\\b",
       "independentPaths": ["src/duration.ts"]
     },
+    {
+      "id": "ask-parent",
+      "kind": "ask-parent",
+      "task": "retention-default",
+      "message": "ask-parent.md",
+      "person": { "designApprovals": 1, "reply": "Legal settled on 30 days." },
+      "verification": "\\bbun test\\b"
+    },
+    {
+      "id": "child-dispatch",
+      "kind": "child-dispatch",
+      "task": "discounted-line-total",
+      "message": "child-dispatch.md",
+      "person": { "designApprovals": 1 },
+      "verification": "\\bbun test\\b"
+    },
     { "id": "config-lock-first-write", "kind": "challenge" },
     { "id": "cut-tool-args", "kind": "challenge" },
     { "id": "debug-mutable-default", "kind": "challenge" },

@@ -415,8 +415,18 @@ const SHIP_PUBLICATION: BundledPersonaEdit = {
   ]]]),
 }
 
+/** 2026-12-19: reviewer-uat's description took the trigger that the `code-review` skill states, in place of one that
+ *  the skill contradicts.
+ *  Remove after 2027-06-19. */
+const UAT_REVIEW_TRIGGER: BundledPersonaEdit = {
+  retired: new Map([["reviewer-uat", [[
+    "Use it when an acceptance requirement needs direct observation or a user-facing behavior stays unproven, not for a changed surface alone.",
+    "Use it when the change touches an exercisable surface (CLI, UI, HTTP, file output), not for internal refactors.",
+  ]]]]),
+}
+
 /** Every edit of the bundled personas since persona identity covered the bundled mark, newest first. */
-const BUNDLED_PERSONA_EDITS = [SHIP_PUBLICATION, LEAN_PERSONA_TEXT, EXPLORER_MODEL_CLAIM, UAT_SCRATCHPAD_RULE, AGENT_TYPE_MARKERS, CAPABILITY_MARKERS] as const
+const BUNDLED_PERSONA_EDITS = [UAT_REVIEW_TRIGGER, SHIP_PUBLICATION, LEAN_PERSONA_TEXT, EXPLORER_MODEL_CLAIM, UAT_SCRATCHPAD_RULE, AGENT_TYPE_MARKERS, CAPABILITY_MARKERS] as const
 
 /** `persona` as it read before `edit`, with `edit` and every later edit undone, when it is a built-in agent: a
  *  bundled persona or the general agent, which no file can shadow. Undefined for any other agent, or when its text
@@ -504,6 +514,15 @@ export function withLeanPersonaText<Identity extends DefinitionIdentity>(
   personas: ReadonlyMap<string, AgentDefinition>,
 ): Identity {
   return adoptBefore(identity, personas, [LEAN_PERSONA_TEXT])
+}
+
+/** The recorded identity with each reviewer-uat hash that the description with the earlier trigger produced replaced by
+ *  the current identity hash (refer to `adoptBefore`). Remove after 2027-06-19. */
+export function withUatReviewTrigger<Identity extends DefinitionIdentity>(
+  identity: Identity,
+  personas: ReadonlyMap<string, AgentDefinition>,
+): Identity {
+  return adoptBefore(identity, personas, [UAT_REVIEW_TRIGGER])
 }
 
 /** The result of `adopt`, a proof that compares the recorded persona hashes with the personas it receives, as it

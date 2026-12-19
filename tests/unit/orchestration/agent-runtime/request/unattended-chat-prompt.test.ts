@@ -17,6 +17,7 @@ import { createProjectDefinitionRegistry, type ProjectDefinitionRegistryRevision
 import { publishSkillRevision, type SkillDefinition } from "../../../../../src/workflows/skills/skill-schema.js";
 import { unusedSessionMessaging } from "../../../../helpers/child-session-control.js";
 import { makeContext } from "../tools/_fixtures.js";
+import { renderToolContract } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/short-form.js";
 
 // The system prompt of an unattended chat (PI-AGENT-121) beside the interactive chat's, both built the way a live
 // request builds them (`requestSystemPromptOptions`): the unattended chat keeps the core prompt and the checkpoint, and
@@ -117,7 +118,8 @@ describe("system prompt of an unattended chat", () => {
   test("leaves out the person-facing blocks, tools, the bundled doctrine, and publication rules, where the interactive chat keeps them", async () => {
     const PERSON_BLOCKS = ["chat body", "engineering doctrine"];
     const PERSON_TOOLS = ["ask_user"];
-    const PUBLICATION = ["commit + push", "Run the repository's standard gates first", "One commit per unit"];
+    // The commit-message rules sit with the Ship agent, which the installed tree holds, so they are not listed here.
+    const PUBLICATION = ["commit + push", "Run the repository's standard gates first"];
     const KEPT = ["core system prompt", "session checkpoint"];
     const chat = await request({ kind: "interactive-chat" });
     const unattended = await request({ kind: "unattended-chat" });
@@ -233,8 +235,9 @@ describe("system prompt of an unattended chat", () => {
       const messageSession = planned.tools.get("message_session");
       return {
         tools: JSON.stringify([...planned.tools.values()].map((tool) => [tool.name, tool.description, tool.promptGuidelines, tool.inputSchema])),
-        // The tools whose words depend on whether a person reads the tree, which every agent of the tree shares.
-        treeWorded: JSON.stringify(["bash", "subagent", "message_session", "process"].map((name) => planned.tools.get(name)).map((tool) => [tool?.description, tool?.promptGuidelines, tool?.inputSchema])),
+        // The words of the tools that depend on whether a person reads the tree, which every agent of the tree shares:
+        // a short-form tool's contract renders them as a full-form tool states them (ARCH-CONTEXT-038).
+        treeWorded: ["bash", "subagent", "message_session", "process"].map((name) => planned.tools.get(name)).map((tool) => tool && (tool.contract?.() ?? renderToolContract(tool))),
         // An unattended tree offers these tools in short form, whose words are their contracts (ARCH-CONTEXT-038).
         subagent: planned.tools.get("subagent")?.contract?.() ?? planned.tools.get("subagent")?.description ?? "",
         messaging: messageSession?.contract?.() ?? `${messageSession?.description ?? ""}\n${messageSession?.promptGuidelines?.join("\n") ?? ""}`,
@@ -259,12 +262,16 @@ describe("system prompt of an unattended chat", () => {
     expect(unattended.prompt).not.toContain("# Subagents");
     expect(unattended.subagent).toContain("# Subagents");
 
-    // A child of a tree reads the tree's words, not its own purpose's (ARCH-CONTEXT-018).
+    // A child of a tree reads the tree's words, not its own purpose's (ARCH-CONTEXT-018). Below the root, the dispatch
+    // tool is short in every tree, so the catalog leaves the session tier for its contract (ARCH-CONTEXT-039).
     for (const [treeRoot, rootSurface] of [[INTERACTIVE, chat], [UNATTENDED, unattended]] as const) {
       const [first, second] = await Promise.all([surface(SUBAGENT, treeRoot), surface(SUBAGENT, treeRoot)]);
       expect(first.prompt).not.toContain(SELF_DEBUG);
       expect(second.tools).toBe(first.tools);
-      expect(first.treeWorded).toBe(rootSurface.treeWorded);
+      expect(first.treeWorded).toEqual(rootSurface.treeWorded);
+      expect(first.prompt).not.toContain("# Subagents");
+      expect(first.subagent).toStartWith("Contract of the subagent tool.");
+      expect(first.subagent).toContain("# Subagents");
     }
   });
 

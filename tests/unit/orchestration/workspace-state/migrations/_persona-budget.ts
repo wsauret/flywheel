@@ -146,11 +146,21 @@ const LEAN_TEXT_BEFORE: ReadonlyMap<string, readonly (readonly [current: string,
 const GENERAL_DESCRIPTION_BEFORE_LEAN = "A clone of the dispatching agent that uses your model and system instructions with registry-approved tools derived from your current surface. It also receives its child handoff and declared nested-role tools. Use it when a subtask needs your full intelligence and judgment but you want only its conclusion in your context. Set fork: true to also copy your conversation."
 
 /** A built-in agent as the builds before the lean-prompt edit of 2026-11-14 shipped it (refer to
- *  {@link LEAN_TEXT_BEFORE}); the general agent read {@link GENERAL_DESCRIPTION_BEFORE_LEAN}. Throws when a rewritten
- *  clause is missing, so a later edit of these personas updates this fixture. */
+ *  {@link LEAN_TEXT_BEFORE}); the general agent read {@link GENERAL_DESCRIPTION_BEFORE_LEAN}. Starts from
+ *  {@link beforeUatReviewTrigger}, because that edit came later. Throws when a rewritten clause is missing, so a later
+ *  edit of these personas updates this fixture. */
 export function beforeLeanPersonaText<Definition extends AgentDefinition>(definition: Definition): Definition {
   if (definition.kind === "general") return { ...definition, description: GENERAL_DESCRIPTION_BEFORE_LEAN }
-  return restoreClauses(definition, LEAN_TEXT_BEFORE.get(definition.name) ?? [])
+  return restoreClauses(beforeUatReviewTrigger(definition), LEAN_TEXT_BEFORE.get(definition.name) ?? [])
+}
+
+/** A bundled persona as the builds before 2026-12-19 shipped it: reviewer-uat's description named a trigger that the `code-review` skill contradicts.
+ *  Throws when the current sentence is missing, so a later edit of it updates this fixture. */
+export function beforeUatReviewTrigger<Definition extends AgentDefinition>(persona: Definition): Definition {
+  return persona.name === "reviewer-uat" ? restoreClauses(persona, [[
+    "Use it when an acceptance requirement needs direct observation or a user-facing behavior stays unproven, not for a changed surface alone.",
+    "Use it when the change touches an exercisable surface (CLI, UI, HTTP, file output), not for internal refactors.",
+  ]]) : persona
 }
 
 /** A bundled persona as the builds before 2026-11-11 shipped it: explorer claimed that it runs on a cheaper model.
