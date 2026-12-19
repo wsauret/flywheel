@@ -1,0 +1,78 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 155,649,651
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 235,245
+src/orchestration/agent-runtime/tools/sessions/recall.ts
+  h_4b47e9e4a8b456 1,34,45-49
+src/orchestration/app-service/headless/run-headless-task.ts
+  h_4b47e9e4a8b456 266-271
+src/orchestration/chat/children/child-execution-resources.ts
+  h_4b47e9e4a8b456 94
+src/orchestration/chat/tree-writer.ts
+  h_4b47e9e4a8b456 38
+src/orchestration/modules/recall.ts
+  h_4b47e9e4a8b456 1,16-18
+src/orchestration/session/conversation-records/conversation-recall.ts
+  h_4b47e9e4a8b456 28-29
+src/orchestration/session/conversation-records/project-recall.ts
+  h_4b47e9e4a8b456 46
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 452
+src/orchestration/workflow-host/execution/factory.ts
+  h_4b47e9e4a8b456 136
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 424-425
+tests/unit/orchestration/agent-runtime/request/shared-tree.test.ts
+  h_4b47e9e4a8b456 252-254,258,261-263
+tests/unit/orchestration/agent-runtime/subagent/_durable-harness.ts
+  h_4b47e9e4a8b456 2,9
+tests/unit/orchestration/agent-runtime/subagent/durable-conversation.test.ts
+  h_4b47e9e4a8b456 86,161
+tests/unit/orchestration/agent-runtime/subagent/durable-fork.test.ts
+  h_4b47e9e4a8b456 13
+tests/unit/orchestration/agent-runtime/subagent/execute-general.test.ts
+  h_4b47e9e4a8b456 89,200
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-tree-hosted.test.ts
+  h_4b47e9e4a8b456 64,77,94-97,100-104
+tests/unit/orchestration/agent-runtime/tools/sessions/recall/recall-tool.test.ts
+  h_4b47e9e4a8b456 108,110
+tests/unit/orchestration/agent-runtime/workflow-agent-prompt-prefix.test.ts
+  h_4b47e9e4a8b456 54
+tests/unit/orchestration/modules/subagents/_subagent-child-fixtures.ts
+  h_4b47e9e4a8b456 160
+tests/unit/orchestration/modules/subagents/subagent-continuation.test.ts
+  h_4b47e9e4a8b456 504,541,568
+tests/unit/orchestration/modules/subagents/subagent-session-send.test.ts
+  h_4b47e9e4a8b456 232
+tests/unit/orchestration/session/effect-session-resources.test.ts
+  h_4b47e9e4a8b456 294,332,361,384
+tests/unit/orchestration/workflow-host/attempt/historical-worker-task.test.ts
+  h_4b47e9e4a8b456 29
+tests/unit/orchestration/workflow-host/execution/recovery-input.test.ts
+  h_4b47e9e4a8b456 38
+tests/unit/orchestration/workflow-host/follow-up-runner-promotion.test.ts
+  h_4b47e9e4a8b456 17
+tests/unit/orchestration/workflow-host/worker-conversation-tree.test.ts
+  h_4b47e9e4a8b456 17
+tests/unit/orchestration/workflow-host/workflow-agent-interruption.test.ts
+  h_4b47e9e4a8b456 16,158
+tests/unit/orchestration/workflow-host/workflow-controller.test.ts
+  h_4b47e9e4a8b456 222
+tests/unit/orchestration/workflow-host/workflow-interruption.test.ts
+  h_4b47e9e4a8b456 32
+tests/unit/orchestration/workflow-host/workflow-runner.test.ts
+  h_4b47e9e4a8b456 23,143
+tests/unit/workflows/vm/launch-atomicity.test.ts
+  h_4b47e9e4a8b456 13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "661c4a8bd69034e925d7a50ca66351b0f7406b4a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
