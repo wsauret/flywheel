@@ -23,7 +23,6 @@ import {
   FULL_AVAILABILITY,
   launchingController,
   makeWorkflowDeps,
-  noConversationRecall,
   trackEventStore,
   trackProjectRoot,
 } from "./_workflow-controller-fixtures.js"
@@ -81,7 +80,6 @@ export async function pathSetup(mode: "on" | "ask" = "on", suppliedDeps?: Workfl
     composeModules,
     availability: FULL_AVAILABILITY,
     workflowMode: () => mode,
-    recall: noConversationRecall,
   })
   const launch = (path: string, confirmationId?: string, input?: { readonly [key: string]: unknown }) => controller.startWorkflow({
     source: { kind: "path", path },

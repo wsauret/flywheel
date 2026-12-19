@@ -229,7 +229,7 @@ describe("the registered Resume route", () => {
       const service = createSubagentContinuationService({
         directories: { projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, userDataRoot: base.userDataRoot, accountHome: base.accountHome },
         sessionManager: harness.manager, sessionStore: harness.sessionStore, eventStore: harness.reader, projectionReader: harness.reader, enabled: () => true,
-        executionEnvironment: () => ({ authAdmission: admission, recall: async () => ({ hits: [] }), attachProjection: childSessionProjectionAttachment(harness.sessionStore), deliverNotification: async () => false,
+        executionEnvironment: () => ({ authAdmission: admission, attachProjection: childSessionProjectionAttachment(harness.sessionStore), deliverNotification: async () => false,
           openChatRunner: async () => { attached += 1; return parentHost.runner },
         }),
       })

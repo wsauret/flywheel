@@ -35,6 +35,7 @@ interface ConversationTreeWriterDeps {
   store: AsyncEventStateReadSurface
   projectionReader: AsyncEventStateReadSurface
   writer: AsyncEventWriter
+  /** Only a root chat's conversation recalls its history (PI-AGENT-145). */
   recall?: RecallPort
   /** Called once the commit of a result that moves the chat is durable (`movedExecutionCwd`), with the directory
    *  of the move before it, if any. */

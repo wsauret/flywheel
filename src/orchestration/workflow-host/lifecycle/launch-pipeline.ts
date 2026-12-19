@@ -10,7 +10,6 @@ import { workflowRunReader, workflowRunWriter, type FirstPartyModuleComposition 
 import { executionCwdFromSession, requireSessionExecutionCwd } from "../../session/metadata/session-execution-directory.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
-import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
 import type { CapabilityGrant, ModulePolicy } from "../../config/policy/module-policy.js"
 import type { SessionManager } from "../../session/manager.js"
 import type { SessionAuthAdmission } from "../../auth/session-auth-profile.js"
@@ -119,7 +118,6 @@ export interface WorkflowLaunchPipelineDeps extends Pick<ProjectDirectories, "pr
   eventReader: AsyncEventStateReadSurface
   projectionReader: AsyncEventStateReadSurface
   eventWriter: AsyncEventWriter
-  recall: (conversationId: string, input: RecallInput) => Promise<RecallResult>
 }
 
 interface WorkflowLaunchPipeline {
@@ -250,7 +248,6 @@ export function createWorkflowLaunchPipeline(
           capture: async () => (await deps.authAdmission.admitWorkflow(sessionId)).workflowDeps,
           current: () => deps.authAdmission.currentWorkflow(sessionId).workflowDeps,
         }),
-        recall: deps.recall,
         onSessionName: (labels) => {
           void settings.update(sessionId, (current) => ({ ...current, ...labels, name: labels.label }), "generated")
             .catch((error: unknown) => recordBackgroundFailure(log, "record generated workflow name", { workflowId: sessionId }, error))

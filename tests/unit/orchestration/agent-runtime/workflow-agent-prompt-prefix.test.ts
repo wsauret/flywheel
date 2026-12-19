@@ -51,7 +51,7 @@ async function siblingRequest(sessionDir: string, attemptId: string, conversatio
     onEvent: () => {},
     moduleSelection: testCapabilityModules,
     awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
-    runtimeSurfaces: { handoff: { onContent: () => {}, ...(handoff ? { schema: handoff } : {}) }, recall: async () => ({ hits: [] }) },
+    runtimeSurfaces: { handoff: { onContent: () => {}, ...(handoff ? { schema: handoff } : {}) } },
     conversation: { kind: "durable-tree", reserveMessageId: async () => crypto.randomUUID(), sessionId, conversationId, priorMessages: [], append: () => {}, captureCommittedForkMessages: async () => [], resolveLeafId: async () => null, committedTree: async () => ({ leafId: null, entriesById: {} }) },
     lifecycle: { kind: "one-shot" },
   }

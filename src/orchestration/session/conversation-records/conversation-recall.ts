@@ -25,8 +25,8 @@ interface RecallDeps {
   index: ConversationSearchIndex
   /** The caller's own conversation. */
   conversationId: string
-  /** The project's sessions, as transcript search reads them. A caller whose conversation belongs to a root chat may
-   *  read the other root chats; any other caller reads only its own conversation (PI-AGENT-145). */
+  /** The project's sessions, as transcript search reads them. Only a root chat recalls recorded history
+   *  (PI-AGENT-145), so the caller may read every other root chat of the project. */
   sessions: () => Promise<readonly TranscriptSearchSession[]>
 }
 

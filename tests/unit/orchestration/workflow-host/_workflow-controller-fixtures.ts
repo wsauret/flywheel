@@ -56,7 +56,6 @@ import { planEveryCapability } from "../../../helpers/attempt-brief.js"
 const { accountHome, userDataRoot } = testDirectories(process.cwd())
 const DEFINITIONS = fixtureDefinitions()
 
-export const noConversationRecall: WorkflowControllerDeps["recall"] = async () => ({ hits: [] })
 
 export function createMockSessionStore(): SessionStore & {
   _entries: Map<string, SessionEntry>
@@ -369,7 +368,6 @@ export function createDeps(overrides?: ControllerFixtureOverrides): FixtureContr
     eventReader: asAsyncEventReadSurface(store),
     projectionReader: eventReader,
     eventWriter: asAsyncEventWriter(store),
-    recall: noConversationRecall,
     ...controllerOverrides,
     launchPort: createFixtureLaunchPort({ manager, reader: eventReader, writer: eventWriter }),
   }

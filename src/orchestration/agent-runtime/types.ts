@@ -163,7 +163,6 @@ export interface ChildConversation {
   getLeafId(): Promise<string | null>;
   getState(): Promise<ConversationTreeProjectionState>;
   recordCompaction(input: Parameters<NonNullable<AgentLoopPersistence["recordCompaction"]>>[0]): Promise<{ messages: ReadonlyArray<ConversationMessage> } | null>;
-  recall: RecallPort;
   dispose(): Promise<void>;
 }
 

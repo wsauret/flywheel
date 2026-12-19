@@ -1,4 +1,4 @@
-import { createRecallTool, RECALL_TOOL_DEFINITION } from "../agent-runtime/tools/sessions/recall.js"
+import { createRecallTool } from "../agent-runtime/tools/sessions/recall.js"
 import type { ToolDeclaration } from "../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../module-contract/module-catalog.js"
 
@@ -13,7 +13,9 @@ const recall = {
   registrations: {
     recall: {
       capabilities: [],
-      create: ({ kernel }) => kernel.recall ? { tool: createRecallTool(kernel.recall) } : { unusable: { tool: RECALL_TOOL_DEFINITION, reason: "no conversation history available" } },
+      // Only a root chat holds a recall port (PI-AGENT-145). Every other agent and side call of its tree omits the
+      // tool rather than advertising it refused, so their shared tool list stays free of it (ARCH-CONTEXT-049).
+      create: ({ kernel }) => kernel.recall ? { tool: createRecallTool(kernel.recall) } : { reason: "no conversation history available" },
     },
   },
 } as const satisfies ToolDeclaration

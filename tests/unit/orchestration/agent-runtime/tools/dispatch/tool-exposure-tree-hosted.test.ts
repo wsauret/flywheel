@@ -61,7 +61,7 @@ describe("tool exposure of a tree-hosted agent", () => {
     const overrides = definitionOverridesService();
     // Both agents are below the root, whose tools take the same form (ARCH-CONTEXT-038).
     const surfaced = await plan(
-      { capabilities: ALL_CAPABILITIES, treeHosted: true, recall: async () => { throw new Error("unused in this test"); }, skills: skillRevision([testSkill("demo")]) },
+      { capabilities: ALL_CAPABILITIES, treeHosted: true, skills: skillRevision([testSkill("demo")]) },
       [["web", () => webSearch], ["subagents", subagentsRuntime()], ["definition-overrides", overrides]],
     );
     const asking = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() }, [["definition-overrides", overrides]]);
@@ -70,12 +70,11 @@ describe("tool exposure of a tree-hosted agent", () => {
 
     const reasons = {
       web: "no web search provider available (connect ChatGPT or Exa in /auth)",
-      recall: "no conversation history available",
       subagent: "no subagent registry available",
       definition_overrides: "no definition override projection available",
       skill: "no skill registry available",
     };
-    for (const name of ["web", "recall", "subagent", "definition_overrides"]) expect(advertised(hosted.tools.get(name)), name).toBe(advertised(surfaced.tools.get(name)));
+    for (const name of ["web", "subagent", "definition_overrides"]) expect(advertised(hosted.tools.get(name)), name).toBe(advertised(surfaced.tools.get(name)));
     // Whether the agent can ask the person never changes the override tool's bytes.
     expect(advertised(asking.tools.get("definition_overrides"))).toBe(advertised(surfaced.tools.get("definition_overrides")));
     // The catalog guidelines render the skill revision, which the system prompt carries.
@@ -92,14 +91,17 @@ describe("tool exposure of a tree-hosted agent", () => {
     }
   });
 
-  // ARCH-CONTEXT-049: no agent below the root can ask the person, so no tree-hosted agent advertises ask_user.
-  it("leaves ask_user, which only a root chat may call, out of a tree-hosted agent's tools", async () => {
-    const root = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() });
+  // ARCH-CONTEXT-049: no agent below the root can ask the person or recall recorded history (PI-AGENT-145), so no
+  // tree-hosted agent advertises ask_user or recall.
+  it("leaves ask_user and recall, which only a root chat may call, out of a tree-hosted agent's tools", async () => {
+    const root = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController(), recall: async () => { throw new Error("unused in this test"); } });
     const hosted = await plan({ capabilities: ALL_CAPABILITIES, treeHosted: true });
 
-    expect(root.usable.has("ask_user")).toBe(true);
-    expect(hosted.tools.has("ask_user")).toBe(false);
-    expect(hosted.omitted).toContainEqual({ name: "ask_user", reason: "no ask-user controller available" });
+    for (const [name, reason] of [["ask_user", "no ask-user controller available"], ["recall", "no conversation history available"]] as const) {
+      expect(root.usable.has(name), name).toBe(true);
+      expect(hosted.tools.has(name), name).toBe(false);
+      expect(hosted.omitted, name).toContainEqual({ name, reason });
+    }
   });
 
   it("advertises bash to a tree-hosted agent without a shell runtime with a runner's bytes and refuses its calls", async () => {

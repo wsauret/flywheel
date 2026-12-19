@@ -533,7 +533,6 @@ describe("subagent Stop", () => {
       projectionReader,
       writer: child.writer,
       projectRoot: child.projectRoot,
-      recall: async () => ({ hits: [] }),
     })
 
     await expect(authority.publishResume({

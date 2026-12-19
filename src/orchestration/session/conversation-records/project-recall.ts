@@ -35,21 +35,18 @@ import type { TranscriptSearchSession } from "./transcript-search.js"
 const PROJECT_DEFAULT_ROLES: readonly RecallRole[] = ["user", "assistant"]
 /** SQLite caps one compound select at 500 terms, and a newest read of many aggregates takes one term for each. */
 const NEWEST_READ_CHATS = 500
-const ROOT_CHAT_ONLY = "Only a root chat can search, list, or read the other chats of the project. Search this conversation instead: leave out scope project, action list, and conversation."
 
 interface ProjectRecallDeps {
   readonly store: AsyncEventStateReadSurface
   readonly index: ConversationSearchIndex
-  readonly conversationId: string
   readonly sessions: () => Promise<readonly TranscriptSearchSession[]>
 }
 
 /** Recall across the root chats of the project: a list of them, a search of all or one of them, or a read of one's
- *  active branch. A caller that is not a root chat is refused before anything is read. */
+ *  active branch. */
 export async function projectRecall(deps: ProjectRecallDeps, input: RecallInput, operation: RecallOperation, upperPosition: number): Promise<RecallResult> {
   // The catalog holds no deleted session, and every root chat, and only a root chat, has kind chat.
   const chats = (await deps.sessions()).filter((session) => session.kind === "chat")
-  if (!chats.some((chat) => chat.conversationId === deps.conversationId)) return { hits: [], refusal: ROOT_CHAT_ONLY }
   if (operation.kind === "list") return listChats(deps, chats, input, upperPosition)
   const target = input.conversation === undefined ? undefined : chats.find((chat) => chat.id === input.conversation)
   if (input.conversation !== undefined && target === undefined) {

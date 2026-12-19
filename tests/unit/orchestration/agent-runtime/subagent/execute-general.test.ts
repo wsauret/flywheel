@@ -86,7 +86,7 @@ describe("subagent tool — general agent dispatch", () => {
     expect(opts.runtimeSurfaces?.background).not.toBeUndefined();
     expect(opts.runtimeSurfaces?.background?.tasks).not.toBe(parentBackground);
     expect(opts.runtimeSurfaces?.askUser).toBeUndefined();
-    expect(opts.runtimeSurfaces?.recall).not.toBeUndefined();
+    expect(opts.runtimeSurfaces?.recall).toBeUndefined();
     expect(opts.conversation.kind).toBe("durable-tree");
     if (opts.conversation.kind !== "durable-tree") throw new Error("Expected durable subagent conversation");
     expect(opts.conversation.priorMessages).toEqual([{ kind: "user", content: "carry the subtask" }, { kind: "user", content: childTask(opts), origin: "system" }]);
@@ -197,7 +197,7 @@ describe("subagent tool — general agent dispatch", () => {
     expect(opts.runtimeSurfaces?.webSearch).toBe(webSearch);
     expect(opts.runtimeSurfaces?.moduleServices).toBe(moduleServices);
     expect(opts.runtimeSurfaces?.askUser).toBeUndefined();
-    expect(opts.runtimeSurfaces?.recall).not.toBeUndefined();
+    expect(opts.runtimeSurfaces?.recall).toBeUndefined();
 
     rmSync(sessionDir, { recursive: true, force: true });
   });

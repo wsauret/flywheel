@@ -501,7 +501,7 @@ describe("explicit child Resume", () => {
             return harness.reader.readPage(...args)
           },
         },
-        writer: harness.writer, projectRoot: harness.projectRoot, recall: async () => ({ hits: [] }),
+        writer: harness.writer, projectRoot: harness.projectRoot,
         attachProjection: async () => {
           if (status === "attach_failure") throw new Error("attachment failed")
           return { onEvent() {}, queueUserMessage() {}, setStreaming() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, async dispose() { disposed += 1 } }
@@ -538,7 +538,7 @@ describe("explicit child Resume", () => {
       let fresh: Awaited<ReturnType<typeof harness.authority.publishNewAttempt>> | undefined
       const superseded = createSubagentSessionAuthority({
         manager: harness.manager, reader: harness.reader, projectionReader: harness.reader,
-        writer: harness.writer, projectRoot: harness.projectRoot, recall: async () => ({ hits: [] }),
+        writer: harness.writer, projectRoot: harness.projectRoot,
         attachProjection: async () => {
           await harness.writer.append(prepareSessionFactAppend(childSessionId, { type: "subagent.paused", version: 1, actor: "flywheel", payload: { childRunId: "opening-stale", pausedBy: "person" } }))
           await harness.manager.updateLifecycleState(childSessionId, "inactive")
@@ -565,7 +565,7 @@ describe("explicit child Resume", () => {
     const release = Promise.withResolvers<void>()
     const openingAuthority = createSubagentSessionAuthority({
       manager: harness.manager, reader: harness.reader, projectionReader: harness.reader,
-      writer: harness.writer, projectRoot: harness.projectRoot, recall: async () => ({ hits: [] }),
+      writer: harness.writer, projectRoot: harness.projectRoot,
       attachProjection: async () => {
         entered.resolve()
         await release.promise

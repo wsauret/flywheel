@@ -258,7 +258,6 @@ test("a settled child releases the conversation tree its writer held in the exec
       projectionReader: kernel.projectionReader,
       writer: kernel.eventWriter,
       projectRoot: f.paths.projectRoot,
-      recall: async () => ({ hits: [] }),
     })
     const childSessionId = authority.allocateId()
     const childConversationId = authority.allocateId()

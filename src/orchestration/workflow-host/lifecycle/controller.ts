@@ -433,7 +433,6 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
         projectRoot,
         manager,
         workflowDeps: wfDeps,
-        recall: deps.recall,
         onPrepared: async (queue) => {
           // A subagent run recovers into the conversation stamped on it; only
           // an unstamped historical run, from a serial build, falls back to

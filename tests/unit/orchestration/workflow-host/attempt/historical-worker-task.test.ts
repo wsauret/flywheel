@@ -26,7 +26,7 @@ import { recoverWorkflowContext } from "../../../../../src/workflows/context-bun
 import { validateWorkflowBootstrap } from "../../../../../src/workflows/vm/recovery/bootstrap-validation"
 import { parseWorkflowSessionFact } from "../../../../../src/workflows/vm/facts/session-facts"
 import type { AttemptRow } from "../../../../../src/workflows/view/types"
-import { makeWorkflowDeps, noConversationRecall } from "../_workflow-controller-fixtures"
+import { makeWorkflowDeps } from "../_workflow-controller-fixtures"
 import { definition } from "../../../workflows/vm/host-test-support"
 
 const sessionId = "historical-worker-task"
@@ -152,7 +152,6 @@ function worker(createAgent: AgentFactory, eventWriter = writer) {
     eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), eventWriter,
     skills: publishSkillRevision(1, new Map()), availability: () => fixedAvailability(), planCapabilities: planEveryCapability,
     resolvedAgents: new Map([["work", definition]]),
-    recall: noConversationRecall,
   }).worker
 }
 

@@ -18,7 +18,6 @@ import { createWorkerCallback } from "../../../../src/orchestration/workflow-hos
 import type { AttemptRow } from "../../../../src/workflows/view/types"
 import { testAuth } from "../chat/_chat-session-agent-runtime-fixtures"
 import { fixedAvailability, noSkills } from "../../../helpers/project-definitions"
-import { noConversationRecall } from "../workflow-host/_workflow-controller-fixtures"
 import { definition } from "../../workflows/vm/host-test-support"
 
 let projectRoot: string
@@ -88,7 +87,6 @@ describe("child conversation factory", () => {
       availability: () => fixedAvailability(),
       planCapabilities: planEveryCapability,
       resolvedAgents: new Map([["work", definition]]),
-      recall: noConversationRecall,
     }).worker
 
     await worker(step, attemptBrief("prompt"), undefined, "worker-conversation")

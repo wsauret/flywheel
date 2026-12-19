@@ -421,28 +421,8 @@
         "learningReviewExecutable": false,
         "semanticBundle": null,
         "creation": {
-          "kind": "unusable",
-          "reason": "no conversation history available",
-          "tool": {
-            "name": "recall",
-            "action": "search",
-            "description": "Search and read conversation history, including turns that compaction removed. Use it before you redo work. Search with 2 to 4 key words. Results show each entry's id and #coordinate; expand reads entries by either one, and from with count reads on from one. In a root chat, scope project searches the project's earlier chats, action list lists them, and conversation reads one of them.",
-            "promptGuidelines": [],
-            "promptExamples": null,
-            "codeMode": null,
-            "codeModeOutput": null,
-            "gateAdmission": null,
-            "execution": {
-              "mode": "foreground",
-              "traceKind": "tool"
-            },
-            "deferUntilAssistantCommitted": false,
-            "isConcurrencySafe": true,
-            "hasReservedPaths": false,
-            "uncappedOutput": false,
-            "validatesOwnInput": false,
-            "unboundedDuration": false
-          }
+          "kind": "omitted",
+          "reason": "no conversation history available"
         }
       },
       {

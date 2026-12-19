@@ -445,19 +445,6 @@ describe("recall across the project's root chats", () => {
     expect(new Set([...first.hits, ...second.hits].map((hit) => hit.entryId)).size).toBe(7)
   })
 
-  test("a subagent or workflow agent is refused the other chats and still reads its own conversation", async () => {
-    seedProject()
-    for (const conversationId of ["conv-child", "conv-agent", "conv-unlisted"]) {
-      const recall = recallFor(conversationId)
-      for (const input of [{ scope: "project", query: "kafka" }, { scope: "lineage", action: "list" }, { scope: "lineage", conversation: "s-other", from: 0 }] as const) {
-        const result = await recall(input)
-        expect(result.refusal).toContain("Only a root chat")
-        expect(result.hits).toEqual([])
-      }
-    }
-    expect((await recallFor("conv-child")({ scope: "lineage", query: "kafka" })).hits.map((hit) => hit.entryId)).toEqual(["c1"])
-  })
-
   test("list answers root chats newest first with their times and final message, never their checkpoint, and pages", async () => {
     seedProject()
     store.append({

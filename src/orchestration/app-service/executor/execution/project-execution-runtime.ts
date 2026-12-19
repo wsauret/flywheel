@@ -337,7 +337,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     profileAccounting: () => authRuntime, configView: () => configProjection.view(), moduleSelection, notify: (episode) => notify(episode), interactive: options.interactive === true,
     executionEnvironment: () => ({
       authAdmission: authRuntime.sessionAuthAdmission,
-      recall: backgroundLane.recall,
       attachProjection: childSessionProjectionAttachment(sessionStore),
       deliverNotification: attachedRunnerDelivery(sessionStore),
       openChatRunner,
@@ -507,7 +506,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
         eventReader,
         projectionReader,
         eventWriter,
-        recall: backgroundLane.recall,
         authAdmission: authRuntime.sessionAuthAdmission,
         reconcileChildSessionCompletions: (parentSessionId) => runtimeSupervisor.reconcileChildSessionCompletions(parentSessionId),
       })

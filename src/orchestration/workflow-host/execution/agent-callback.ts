@@ -8,7 +8,6 @@ import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infr
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js"
 import type { ControlInterruption, PlannedCutInterrupt, TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
-import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
 import { resolveSessionDir, sessionScratchRelativeDir } from "../../../infra/platform/files/paths.js"
 import type { AttemptRow } from "../../../workflows/view/types.js"
 import type { SkillRegistryRevision } from "../../../workflows/skills/skill-schema.js"
@@ -127,7 +126,6 @@ export interface WorkerCallbackDeps {
   /** The project's session messaging authority, which the agent's tools and
    *  every child it launches use. */
   sessionMessaging?: SessionMessaging
-  recall: (conversationId: string, input: RecallInput) => Promise<RecallResult>
   commandEvidenceSource?: CommandEvidenceSource
   /** Capability boundary every runner this worker builds passes: the admitted
    *  workflow's own grant, so a capability disabled mid-run cannot refuse a
@@ -248,7 +246,6 @@ export function createWorkerCallback(
       kind: "workflow-agent", workflowId, sessionId, conversationId, description: attempt.name,
       executionCwd: opts.executionCwd, projectRoot, eventStore,
       projectionReader: opts.projectionReader, writer: opts.eventWriter,
-      recall: (input) => opts.recall(conversationId, input),
     }).catch(async (error: unknown) => { await opts.updateLifecycleState(sessionId, "inactive"); throw error })
     const resolveRoles = createSessionRoleResolver({
       reader: opts.projectionReader, projectRoot, sessionId, userDataRoot: opts.userDataRoot,
@@ -452,7 +449,7 @@ export function createWorkerCallback(
         sessionDir: resolveSessionDir(sessionId, projectRoot),
         createChildConversation: (childRunId) => createConversationTreeWriterController({
           conversationId: childRunId, sessionId, projectRoot, store: eventStore,
-          projectionReader: opts.projectionReader, writer: opts.eventWriter, recall: (input) => opts.recall(childRunId, input),
+          projectionReader: opts.projectionReader, writer: opts.eventWriter,
         }),
         memorySnapshot,
         moduleSelection: () => opts.moduleSelection,
@@ -477,7 +474,6 @@ export function createWorkerCallback(
         },
         waitForEventCapacity: resources.waitForEventCapacity,
         runtimeSurfaces: {
-          recall: (recallInput) => treeWriter.recall(recallInput),
           handoff: {
             onContent: (content) => { capturedHandoff = content },
             onRejected: refused.record,

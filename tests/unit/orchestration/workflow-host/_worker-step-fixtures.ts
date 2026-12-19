@@ -71,7 +71,6 @@ export function handoverWorker(dir: string, createAgent: AgentFactory, commandHa
     eventStore: commandHandover.reader,
     projectionReader: commandHandover.projectionReader,
     eventWriter: commandHandover.writer,
-    recall: async () => ({ hits: [] }),
     commandHandover,
     resolvedAgents,
     ...overrides,

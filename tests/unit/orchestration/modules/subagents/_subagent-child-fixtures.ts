@@ -157,7 +157,7 @@ export function continuationService(harness: SubagentChildHarness, createAgent: 
     directories: { projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, userDataRoot: base.userDataRoot, accountHome: base.accountHome },
     sessionManager: harness.manager, sessionStore: harness.sessionStore, eventStore: harness.reader,
     projectionReader: harness.reader, enabled: () => true,
-    executionEnvironment: () => ({ authAdmission: admission, recall: async () => ({ hits: [] }), attachProjection: childSessionProjectionAttachment(harness.sessionStore), deliverNotification: async () => false,
+    executionEnvironment: () => ({ authAdmission: admission, attachProjection: childSessionProjectionAttachment(harness.sessionStore), deliverNotification: async () => false,
       openChatRunner: openChatRunner ?? (async (sessionId) => {
         const parent = await harness.manager.read(sessionId)
         if (parent?.kind !== "chat") return undefined
@@ -225,7 +225,6 @@ function createHarness(projectRoot: string, createRunner: (options: AgentOptions
     projectionReader: reader,
     writer,
     projectRoot,
-    recall: async () => ({ hits: [] }),
     attachProjection: async (input) => {
       const projection = await childSessionProjectionAttachment(sessionStore)(input)
       return {

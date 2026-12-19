@@ -17,7 +17,6 @@ import type { KernelToolDeps } from "../agent-runtime/tools/kernel-tool-deps.js"
 import type { ExternalSkillChildGrant } from "../agent-runtime/tools/definitions/skill.js"
 import type { SessionFactWriter } from "../session/persistence/session-fact-writer.js"
 import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat-input.js"
-import type { RecallInput, RecallResult } from "../../protocol/transcript/conversation-recall.js"
 import type { ReplayedSession, RoleSettings } from "../session/metadata/schemas.js"
 import type { SessionManager } from "../session/manager.js"
 import type { LiveChildControl } from "../session/control/live-session-control.js"
@@ -643,7 +642,6 @@ export interface ModuleChildSessionHistory {
   }): EventStoreAppend
   createAuthority(input: SessionStorePorts & {
     readonly manager: Pick<SessionManager, "allocateId" | "publishSubagent" | "read" | "publishActivation">
-    readonly recall: (conversationId: string, contract: RecallInput) => Promise<RecallResult>
     readonly attachProjection?: AttachChildSessionProjection
   }): ChildSessionAuthority
 }

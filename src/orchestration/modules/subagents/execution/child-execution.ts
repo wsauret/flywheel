@@ -391,8 +391,6 @@ export function createChildExecution(options: {
         handoff: { onContent: runEnd.handOff, onRejected: refusedHandoff.record, schema: scope ? publicationHandoff(scope) : SUBAGENT_HANDOFF_SCHEMA },
         background: childBackground.owner,
       }),
-      // Recall is controller-bound state, never an inheritable authority.
-      recall: childConversation.recall,
     },
     // Shared cap: grandchildren reserve from the same registry as this child.
     childSlots: deps.childSlots,

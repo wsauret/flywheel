@@ -35,7 +35,7 @@ import { flattenWorkflowView } from "../../../../../src/workflows/vm/view/view-f
 import { buildWorkflowControlInitializedFact } from "../../../../../src/workflows/control-facts/family"
 import { workflowAggregateId } from "../../../../../src/workflows/run/run-facts"
 import { fourLaneControl, wideBindings } from "../../../workflows/vm/_tree-fixtures"
-import { makeWorkflowDeps, noConversationRecall } from "../_workflow-controller-fixtures"
+import { makeWorkflowDeps } from "../_workflow-controller-fixtures"
 import { definition } from "../../../workflows/vm/host-test-support"
 import { planStoredAttachment } from "../../../../../src/infra/substrate/stored-images.js"
 
@@ -118,7 +118,6 @@ function worker(createAgent: AgentFactory, eventWriter = writer) {
     eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), eventWriter,
     skills: publishSkillRevision(1, new Map()), availability: () => fixedAvailability(), planCapabilities: planEveryCapability,
     resolvedAgents: new Map([["work", definition]]),
-    recall: noConversationRecall,
     }).worker(...args)
   }
 }

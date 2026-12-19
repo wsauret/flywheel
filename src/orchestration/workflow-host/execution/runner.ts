@@ -159,7 +159,6 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       projectionReader: opts.projectionReader,
       eventWriter,
       manager: opts.manager,
-      recall: opts.recall,
       attachChildProjection: opts.attachChildProjection,
       initializeInfra: () => {
         if (resources) return resources

@@ -261,15 +261,14 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
         })
         const recallIndex = acquireConversationSearchIndex(resolveConversationSearchDbFile(projectRoot), eventState, installedConversationDeletionFacts())
         const sessionCatalog = createSessionMetadataProjection(eventState)
-        const localRecall = (id: string) => createConversationRecall({
-          store: eventState,
-          index: recallIndex,
-          conversationId: id,
-          sessions: async () => searchableSessions(sessionsFromProjection(await sessionCatalog.replay())),
-        })
         const treeWriter = createConversationTreeWriterController({
           conversationId, sessionId: activeSessionId, projectRoot, store: eventState, projectionReader: eventState, writer: eventWriter,
-          recall: localRecall(conversationId),
+          recall: createConversationRecall({
+            store: eventState,
+            index: recallIndex,
+            conversationId,
+            sessions: async () => searchableSessions(sessionsFromProjection(await sessionCatalog.replay())),
+          }),
         })
         const bus = new EventBus()
         options.connectEventBus?.(bus)
@@ -387,7 +386,6 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
                   store: eventState,
                   projectionReader: eventState,
                   writer: eventWriter,
-                  recall: localRecall(childRunId),
                 }),
                 ...runnerBusBridge,
                 lifecycle: {

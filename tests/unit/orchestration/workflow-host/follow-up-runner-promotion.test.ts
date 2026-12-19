@@ -14,7 +14,7 @@ import { workflowRunOwner } from "../../../../src/orchestration/module-contract/
 import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts"
 import type { AgentOptions } from "../../../../src/orchestration/agent-runtime/types"
 import { initialFacts, testHost, fixtureSkills, workflow } from "../../workflows/vm/host-test-support"
-import { makeWorkflowDeps, noConversationRecall } from "./_workflow-controller-fixtures"
+import { makeWorkflowDeps } from "./_workflow-controller-fixtures"
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).toReversed()) await cleanup() })
@@ -85,7 +85,6 @@ test("a completed workflow runner returns to its parent and refuses new conversa
         return base.createAgent(options)
       },
     },
-    recall: noConversationRecall,
   })
   cleanups.push(async () => {
     await runner.dispose()

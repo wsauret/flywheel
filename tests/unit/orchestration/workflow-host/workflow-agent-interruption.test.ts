@@ -13,7 +13,7 @@ import type { WorkflowWake } from "../../../../src/orchestration/workflow-host/r
 import { EARLIER_AGENT_SESSION_REFUSAL, resolveWorkflowDeliveryAddress } from "../../../../src/orchestration/session/control/messaging/workflow-addressing"
 import { holdAddressedWorkflowMessage, WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages"
 import { fixtureSkills, workflow } from "../../workflows/vm/host-test-support"
-import { cleanupProjectRoots, createCapabilities, createDeps, makeWorkflowDeps, noConversationRecall } from "./_workflow-controller-fixtures"
+import { cleanupProjectRoots, createCapabilities, createDeps, makeWorkflowDeps } from "./_workflow-controller-fixtures"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
 import { PERSON_INTERRUPT_REFUSAL } from "../../../../src/orchestration/session/control/child-continuation"
@@ -155,7 +155,7 @@ async function fixture(queuedSuccessor = false, opening?: "before" | "assembling
         }), undefined, base.captureProviderConnection)
       },
     },
-    recall: noConversationRecall, onCoreCompleted: async () => ({ durable: true }),
+    onCoreCompleted: async () => ({ durable: true }),
     onInterruptionChanged: () => {
       aggregate.push(runner.interruption())
       if (runner.interruption() === "person") allInterrupted.resolve()

@@ -14,7 +14,7 @@ import type { ConversationMessage } from "../../../../src/infra/providers/llm/co
 import type { Agent, AgentFactory, AgentOptions, AgentRunResult } from "../../../../src/orchestration/agent-runtime/types"
 import { createWorkerCallback } from "../../../../src/orchestration/workflow-host/execution/agent-callback"
 import { publishWorkerAttempt } from "./_workflow-host-fixtures"
-import { makeWorkflowDeps, noConversationRecall } from "./_workflow-controller-fixtures"
+import { makeWorkflowDeps } from "./_workflow-controller-fixtures"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer"
 import { CONTINUATION_MESSAGES, interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
@@ -123,7 +123,6 @@ function makeWorker(createAgent: AgentFactory, workerSessionId = sessionId, even
     agentInputs: inputs ?? workflowAgentInputs(asAsyncEventReadSurface(store), workerSessionId).agentInputs,
     updateLifecycleState: (id, state) => manager.updateLifecycleState(id, state),
     sessionEventWriter: createSessionFactWriter({ sessionId: workflowId, writer: asAsyncEventWriter(store) }),
-    recall: noConversationRecall,
     eventStore: asAsyncEventReadSurface(store),
     projectionReader: asAsyncEventReadSurface(store),
     eventWriter,

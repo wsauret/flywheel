@@ -16,7 +16,6 @@ import type { SessionManager } from "../../../session/manager.js"
 import type { SessionStore } from "../../../session-store/types.js"
 import type { SessionAuthAdmission } from "../../../auth/session-auth-profile.js"
 import type { WorkflowDeps } from "../../../agent-runtime/runner/workflow-deps.js"
-import type { RecallInput, RecallResult } from "../../../../protocol/transcript/conversation-recall.js"
 import type { AttachChildSessionProjection, ParentNotificationDelivery } from "../../../module-contract/module-seams.js"
 import type { ChatRunner } from "../../../chat/runner-types.js"
 
@@ -24,7 +23,6 @@ import type { ChatRunner } from "../../../chat/runner-types.js"
 interface ModuleExecutionEnvironment {
   readonly openChatRunner: (sessionId: string) => Promise<ChatRunner | undefined>
   readonly authAdmission: SessionAuthAdmission<WorkflowDeps>
-  readonly recall: (conversationId: string, input: RecallInput) => Promise<RecallResult>
   readonly attachProjection: AttachChildSessionProjection
   readonly deliverNotification: ParentNotificationDelivery
 }

@@ -262,7 +262,6 @@ describe("child execution resources", () => {
           return writer.appendBatchGuarded(events)
         },
       },
-      recall: async () => ({ hits: [] }),
       attachProjection: async () => ({
         onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
         async dispose() { closed = true },
@@ -292,7 +291,7 @@ describe("child execution resources", () => {
       sessionId: "child", conversationId: "child-conversation", description: "child", executionCwd: "/scratch",
       projectRoot: storeDirectories.at(-1)!,
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
-      writer: asAsyncEventWriter(store), recall: async () => ({ hits: [] }),
+      writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
         onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
         async dispose() {
@@ -330,7 +329,7 @@ describe("child execution resources", () => {
       sessionId: "child", conversationId: "child-conversation", description: "child", executionCwd: "/scratch",
       projectRoot: storeDirectories.at(-1)!,
       eventStore: asAsyncEventReadSurface(store), projectionReader: counter.reader,
-      writer: asAsyncEventWriter(store), recall: async () => ({ hits: [] }),
+      writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
         onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
         updateMetrics(metrics) { contextPercents.push(metrics.contextPercent) },
@@ -359,7 +358,7 @@ describe("child execution resources", () => {
       sessionId: "child", conversationId: "child-conversation", description: "child", executionCwd: "/scratch",
       projectRoot: storeDirectories.at(-1)!,
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
-      writer: asAsyncEventWriter(store), recall: async () => ({ hits: [] }),
+      writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
         onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
         async dispose() {},
@@ -382,7 +381,7 @@ describe("child execution resources", () => {
       sessionId: "child", conversationId: "child-conversation", description: "child", executionCwd: "/scratch",
       projectRoot: storeDirectories.at(-1)!,
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
-      writer: asAsyncEventWriter(store), recall: async () => ({ hits: [] }),
+      writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
         onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
         updateMetrics() { throw new Error("initial metrics failed") },

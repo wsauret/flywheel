@@ -152,7 +152,7 @@ Every execution that can compact has the checkpoint tools and instructions to ma
 
 ## PI-AGENT-090: Compaction saves work and reopens from the checkpoint
 
-Before a planned automatic or manual compaction, including one started from idle, the agent gets a bounded opportunity to save its work, and only the checkpoint tools run. Compaction then starts a fresh context that opens with the current checkpoint instead of a generated summary and points to the recorded history that the agent, including a session-backed subagent, can retrieve. When the context overflows before the agent can save, the opening says that the checkpoint may miss the latest work. The transcript shows the compaction report instead of this opening.
+Before a planned automatic or manual compaction, including one started from idle, the agent gets a bounded opportunity to save its work, and only the checkpoint tools run. Compaction then starts a fresh context that opens with the current checkpoint instead of a generated summary. The opening of a root chat also points to the recorded history that the root chat can retrieve. When the context overflows before the agent can save, the opening says that the checkpoint may miss the latest work. The transcript shows the compaction report instead of this opening.
 
 ## PI-AGENT-151: Agents save working state when compaction comes
 
@@ -646,9 +646,9 @@ A skill that only adds one lens to a review, or that only a reviewer agent runs,
 
 When an agent delegates work that concerns an image it can see, such as one the person attached, it passes the image itself to the subagent, workflow, or session, never only a description of it. The agent adds its own words about the image beside it.
 
-## PI-AGENT-145: A root chat agent can recall the earlier chats of its project
+## PI-AGENT-145: Only a root chat agent recalls recorded history
 
-A root chat agent can search, list, and read the earlier chats of its project, filtered by words, dates, and role. A subagent or workflow agent searches only its own conversation. A search across chats never shows another chat's checkpoint or its reset openings.
+A root chat agent can search and read its own recorded history, and can search, list, and read the earlier chats of its project, filtered by words, dates, and role. A subagent or workflow agent has no access to recorded history and asks its parent for what it needs from it. A search across chats never shows another chat's checkpoint or its reset openings.
 
 ## PI-AGENT-152: A large context section reaches a workflow agent as a file
 

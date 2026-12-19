@@ -105,9 +105,9 @@ describe("createRecallTool", () => {
   });
 
   it("renders a refusal as an error", async () => {
-    const r = await createRecallTool(async () => ({ hits: [], refusal: "Only a root chat can search, list, or read the other chats of the project." })).execute({ scope: "project", query: "kafka" }, ctx);
+    const r = await createRecallTool(async () => ({ hits: [], refusal: "s-gone is not a root chat of this project. Use action list to find one." })).execute({ scope: "project", conversation: "s-gone", query: "kafka" }, ctx);
     expect(r.outcome).toBe("error");
-    expect(r.content).toContain("Only a root chat");
+    expect(r.content).toContain("s-gone is not a root chat");
   });
 
   it("renders project hits with their chat, date, and coordinate, and a next page without a total", async () => {

@@ -219,7 +219,7 @@ describe("WorkflowController", () => {
       const deps = createDeps({ workflowHosts, manager })
       await seedWorkflowRequest(deps, "wf-live", "Live workflow")
       const workflowDeps = makeWorkflowDeps()
-      await workflowHosts.start({ sessionId: "wf-live", workflow: workflowIn(fixtureDefinitions().captureRevision(), FIXTURE_WORKFLOW_ID), startMode: "launch", description: "live", projectRoot: deps.projectRoot, executionCwd: deps.projectRoot, manager, workflowDeps: { ...workflowDeps, definitionRevision: workflowDeps.definitions.captureRevision() }, recall: deps.recall })
+      await workflowHosts.start({ sessionId: "wf-live", workflow: workflowIn(fixtureDefinitions().captureRevision(), FIXTURE_WORKFLOW_ID), startMode: "launch", description: "live", projectRoot: deps.projectRoot, executionCwd: deps.projectRoot, manager, workflowDeps: { ...workflowDeps, definitionRevision: workflowDeps.definitions.captureRevision() } })
       let deliveries = 0
       const unregister = registerLiveWorkflowControl(deps.projectionReader, {
         kind: "workflow", handBackMember: async (continueMember) => continueMember(), memberHost: async () => undefined, notify: async () => false,

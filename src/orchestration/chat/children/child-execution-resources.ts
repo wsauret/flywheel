@@ -4,7 +4,6 @@ import { FLYWHEEL_EVENT_TYPES } from "../../../infra/substrate/events/events.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { resolveSessionDir } from "../../../infra/platform/files/paths.js"
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
-import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
 import { createConversationTreeWriterController, type ConversationTreeWriterController } from "../tree-writer.js"
 import type { AttachChildSessionProjection, ChildSessionKind } from "../../module-contract/module-seams.js"
 import { createSessionBudgetStore } from "../../session/runtime-facts/budget-store.js"
@@ -42,7 +41,6 @@ type ChildExecutionInput = ChildSessionKind & {
   readonly eventStore: AsyncEventStateReadSurface
   readonly projectionReader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
-  readonly recall: (contract: RecallInput) => Promise<RecallResult>
 }
 
 /** The resources of a child conversation before its live view attaches. A turn that the tree commits now is in the
@@ -93,7 +91,7 @@ export async function openChildExecutionResources(input: ChildExecutionInput): P
   const acquisition = Effect.acquireRelease(Effect.sync(() => {
     const conversation = createConversationTreeWriterController({
       conversationId: input.conversationId, sessionId: input.sessionId, projectRoot: input.projectRoot,
-      store: input.eventStore, projectionReader: input.projectionReader, writer: input.writer, recall: input.recall,
+      store: input.eventStore, projectionReader: input.projectionReader, writer: input.writer,
       ...(input.kind === "workflow-agent" ? { workflowId: input.workflowId, ownsQueuedUserInput: () => true } : {}),
     })
     // The store feeds the card, which takes the metrics that each change

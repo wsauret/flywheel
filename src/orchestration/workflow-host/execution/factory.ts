@@ -7,7 +7,6 @@ import type { SessionManager } from "../../session/manager.js"
 import { createSessionMessaging } from "../../session/control/messaging/session-messaging.js"
 import { installedChildSessionHistory } from "../../session/control/module-session-operations.js"
 import { workflowStopRefusal } from "../../session/control/chat-session-run-evidence.js"
-import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
 import { DEFAULT_BUDGET, toBudgetLimits, workflowBudgetRefusal } from "../../../workflows/run/budget.js"
 import type { BudgetLimitKind } from "../../../workflows/control-facts/committed-control.js"
 import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
@@ -61,7 +60,6 @@ interface CreateWorkflowHostInput {
   eventWriter: AsyncEventWriter
   manager: SessionManager
   attachChildProjection?: AttachChildSessionProjection
-  recall: (conversationId: string, input: RecallInput) => Promise<RecallResult>
   initializeInfra: () => SessionResources
   agentInputs: WorkflowAgentInputs
   applyNestedStoredFact: (event: StoredFact) => void | Promise<void>
@@ -133,10 +131,9 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     store: input.eventStore,
     projectionReader: input.projectionReader,
     writer: input.eventWriter,
-    recall: (contract) => input.recall(childRunId, contract),
   })
   const subagentSessions = installedChildSessionHistory().createAuthority({
-    manager: input.manager, reader: input.eventStore, projectionReader: input.projectionReader, writer: input.eventWriter, projectRoot, recall: input.recall,
+    manager: input.manager, reader: input.eventStore, projectionReader: input.projectionReader, writer: input.eventWriter, projectRoot,
     attachProjection: input.attachChildProjection,
   })
   const sessionMessaging = deps.childSessions ? createSessionMessaging({ manager: input.manager, projectionReader: input.projectionReader, eventWriter: input.eventWriter }, deps.childSessions) : undefined
@@ -212,7 +209,6 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
       createChildConversation,
       subagentSessions,
       ...(sessionMessaging ? { sessionMessaging } : {}),
-      recall: input.recall,
       ...(deps.capabilityAccess ? { capabilityAccess: deps.capabilityAccess } : {}),
       moduleSelection,
       ...(deps.commandHandover ? { commandHandover: deps.commandHandover } : {}),

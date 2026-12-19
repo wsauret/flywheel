@@ -10,7 +10,7 @@ import { prepareWorkflowLaunch, WorkflowInputRejectedError } from "../../../../s
 import { INPUT_GROUP, inputBranch, inputMapWorkflow, itemList, items } from "./_map-fixtures.js"
 import { createWorkflowContextStore } from "../../../../src/workflows/context-bundle/context-store.js"
 import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js"
-import { cleanupProjectRoots, composeModules, createCapabilities, createFixtureLaunchPort, createMockSessionStore, fixtureSource, FULL_AVAILABILITY, launchingController, makeWorkflowDeps, noConversationRecall, until } from "../../orchestration/workflow-host/_workflow-controller-fixtures.js"
+import { cleanupProjectRoots, composeModules, createCapabilities, createFixtureLaunchPort, createMockSessionStore, fixtureSource, FULL_AVAILABILITY, launchingController, makeWorkflowDeps, until } from "../../orchestration/workflow-host/_workflow-controller-fixtures.js"
 import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { modelWorkflowLaunchOrigin } from "../../../../src/orchestration/workflow-host/lifecycle/launch-origin.js"
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
@@ -163,7 +163,6 @@ describe("workflow VM launch atomicity", () => {
       composeModules,
       availability: FULL_AVAILABILITY,
       workflowMode: () => "on",
-      recall: noConversationRecall,
     })
 
     const parentSessionId = await manager.createChat({ name: "Parent" })

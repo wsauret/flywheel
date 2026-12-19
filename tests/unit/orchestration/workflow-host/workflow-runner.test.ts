@@ -20,7 +20,7 @@ import { CONFIG_DEFAULTS } from "../../../../src/orchestration/config/schema/sch
 import { captureRuntimeConfigRequest } from "../../../../src/orchestration/config/request-config.js"
 import { readWorkflowControl } from "../../../../src/workflows/vm/recovery/recovery-fold.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
-import { cleanupProjectRoots, createCapabilities, createDeps, makeWorkflowDeps, noConversationRecall, until } from "./_workflow-controller-fixtures.js"
+import { cleanupProjectRoots, createCapabilities, createDeps, makeWorkflowDeps, until } from "./_workflow-controller-fixtures.js"
 import { capabilityAccessFor } from "../../../../src/orchestration/agent-runtime/tools/types.js"
 import type { ProviderStreamEvent } from "../../../../src/orchestration/agent-runtime/llm/types.js"
 import { newTestRunner } from "../../../helpers/agent-runner"
@@ -140,7 +140,7 @@ async function workflowRun(firstReport: "pending" | "fails" | "delayed", resumeS
   await workflowHosts.start({
     sessionId: "child", description: "No targets", workflow, startMode: resumeStartFailure ? "operator_resume" : "launch",
     projectRoot: ctx.baseDir, executionCwd: ctx.baseDir, manager: ctx.manager,
-    workflowDeps: { ...base, definitionRevision }, recall: noConversationRecall,
+    workflowDeps: { ...base, definitionRevision },
     onSessionName: (labels) => { names.push(labels) },
     onCoreCompleted: async (id, result) => {
       try { return await lifecycle.notifyOriginCoreCompleted(id, result) }

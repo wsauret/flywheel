@@ -249,15 +249,18 @@ describe("the module capture of a chat tree's shared host", () => {
     }
   })
 
-  // ARCH-CONTEXT-049: only the root chat asks the person, so the tools that every other agent and side call of the
-  // tree shares leave ask_user out, and no opening turn names it as refused.
-  it("gives every agent and side call of a tree the same tools, without the root-only ask_user", async () => {
+  // ARCH-CONTEXT-049: only the root chat asks the person and recalls recorded history (PI-AGENT-145), so the tools that
+  // every other agent and side call of the tree shares leave ask_user and recall out, and no opening turn names them.
+  it("gives every agent and side call of a tree the same tools, without the root-only ask_user and recall", async () => {
     const agents = await Promise.all(BELOW_ROOT.map((purpose, index) => treeAgent("root-root-only", `agent-${index}`, purpose, () => ALL)))
     try {
       expect(agents[0]!.advertised).not.toContain("ask_user")
+      expect(agents[0]!.advertised).not.toContain("recall")
       for (const agent of agents) {
         expect(agent.definitions).toBe(agents[0]!.definitions)
-        expect(agent.appended.map((message) => typeof message.content === "string" ? message.content : "").join("\n")).not.toContain("ask_user")
+        const opening = agent.appended.map((message) => typeof message.content === "string" ? message.content : "").join("\n")
+        expect(opening).not.toContain("ask_user")
+        expect(opening).not.toMatch(/\brecall\b/)
       }
     } finally {
       for (const agent of agents) await agent.end()

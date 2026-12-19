@@ -1,5 +1,4 @@
 import { readCapturedFacts } from "../../../../infra/substrate/store/event-store-types.js"
-import type { RecallInput, RecallResult } from "../../../../protocol/transcript/conversation-recall.js"
 import type { SessionManager } from "../../../session/manager.js"
 import { prepareSessionFactAppend } from "../../../session/persistence/session-fact-writer.js"
 import { acquireChildExecutionResources } from "../../../chat/children/child-execution-resources.js"
@@ -21,7 +20,6 @@ import type { AttachChildSessionProjection, ChildSessionAuthority, SessionStoreP
 const log = Log.create({ service: "subagent-session-authority" })
 export function createSubagentSessionAuthority(input: SessionStorePorts & {
   readonly manager: Pick<SessionManager, "allocateId" | "publishSubagent" | "read" | "publishActivation" | "updateLifecycleState">
-  readonly recall: (conversationId: string, contract: RecallInput) => Promise<RecallResult>
   readonly attachProjection?: AttachChildSessionProjection
 }): ChildSessionAuthority {
   const pendingReconciliations = new Set<Promise<void>>()
@@ -39,7 +37,6 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
       eventStore: input.reader,
       projectionReader: input.projectionReader,
       writer: input.writer,
-      recall: (contract) => input.recall(publication.childConversationId, contract),
       attachProjection: input.attachProjection,
     })
     return {

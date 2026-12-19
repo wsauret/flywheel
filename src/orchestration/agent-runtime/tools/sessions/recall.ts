@@ -1,4 +1,4 @@
-import type { AdvertisedTool, RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
+import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
 import {
   parseRecallTime,
   RECALL_EXPAND_MAX,
@@ -31,7 +31,7 @@ const RECALL_INPUT_SCHEMA = {
     offset: { type: "number", description: "UTF-16 offset for expanded reads. Default: 0." },
     limit: { type: "number", description: `UTF-16 units per expanded entry, for expand and from. Default ${RECALL_READ_DEFAULT_LIMIT}, max ${RECALL_READ_MAX_LIMIT}.` },
     page: { type: "number", description: "Result page, from 1." },
-    scope: { type: "string", enum: ["lineage", "all", "project"], description: "lineage (default): the active branch. all: every branch. project: the project's root chats (root chats only)." },
+    scope: { type: "string", enum: ["lineage", "all", "project"], description: "lineage (default): the active branch. all: every branch. project: the project's root chats." },
     conversation: { type: "string", description: "Session id of another root chat of this project, to search or read its active branch." },
     since: { type: "string", description: "YYYY-MM-DD, or a date-time with a zone: search or list only from then." },
     until: { type: "string", description: "As `since`, but only until then; a date includes that day." },
@@ -40,18 +40,13 @@ const RECALL_INPUT_SCHEMA = {
   },
 } as const;
 
-/** The recall tool as the model sees it, whichever conversation it reads. */
-export const RECALL_TOOL_DEFINITION: AdvertisedTool = {
-  name: "recall",
-  action: "search",
-  isConcurrencySafe: true,
-  description: "Search and read conversation history, including turns that compaction removed. Use it before you redo work. Search with 2 to 4 key words. Results show each entry's id and #coordinate; expand reads entries by either one, and from with count reads on from one. In a root chat, scope project searches the project's earlier chats, action list lists them, and conversation reads one of them.",
-  inputSchema: RECALL_INPUT_SCHEMA,
-};
-
 export function createRecallTool(recall: RecallPort): RuntimeTool {
   return {
-    ...RECALL_TOOL_DEFINITION,
+    name: "recall",
+    action: "search",
+    isConcurrencySafe: true,
+    description: "Search and read conversation history, including turns that compaction removed. Use it before you redo work. Search with 2 to 4 key words. Results show each entry's id and #coordinate; expand reads entries by either one, and from with count reads on from one. Scope project searches the project's earlier chats, action list lists them, and conversation reads one of them.",
+    inputSchema: RECALL_INPUT_SCHEMA,
     async execute(input: RuntimeToolInput, _context: ToolContext): Promise<ToolResult> {
       return executeRecallTool(recall, input);
     },

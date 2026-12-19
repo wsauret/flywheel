@@ -198,7 +198,6 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
       store: resources.eventStore,
       projectionReader: resources.projectionReader,
       writer: resources.eventWriter,
-      recall: (input) => deps.recall(childRunId, input),
     })
     const sessionMessaging = createSessionMessaging({ manager: deps.manager, projectionReader: resources.projectionReader, eventWriter: resources.eventWriter }, deps.childSessions)
     const subagentSessions = installedChildSessionHistory().createAuthority({
@@ -207,7 +206,6 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
       projectionReader: resources.projectionReader,
       writer: resources.eventWriter,
       projectRoot,
-      recall: deps.recall,
       attachProjection: deps.attachChildProjection,
     })
     deps.runtime.runSync(Scope.addFinalizer(resourceScope, Effect.promise(() => subagentSessions.settleReconciliation())))

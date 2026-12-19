@@ -30,7 +30,6 @@ import { skillLoadedFact } from "../../../workflows/skills/skill-facts.js";
 import { selectedToolNames } from "../tools/dispatch/tool-dispatch.js";
 import { callerToolGrant, planToolExposure, type ToolGrant } from "../tools/dispatch/tool-exposure-planner.js";
 import { deriveChildRuntimeSurfaces, learningReviewToolNames, toolRegistryFromComposition } from "../tools/dispatch/tool-registry.js";
-import type { RecallPort } from "../../../protocol/transcript/conversation-recall.js";
 import type { ServingModel } from "../tools/kernel-tool-deps.js";
 import { defaultCacheRetention, requestKernel, sharesTreeHost, type KernelRequestFacts, type KernelRunFacts } from "./request-kernel.js";
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
@@ -233,10 +232,8 @@ async function runtimeIdentityOf(options: RunnableAgentOptions, sessionId: strin
   return sessionId && options.runtimeSurfaces.sessions ? await options.runtimeSurfaces.sessions.identity(sessionId) : undefined;
 }
 
-// The surfaces that a child gets once it is published: its own handoff, background owner, and recall. A capability
-// plan reads only that they are there, and calls none of them.
+// The handoff that a child gets once it is published. A capability plan reads only that it is there, and never calls it.
 const PLANNED_CHILD_HANDOFF: NonNullable<RuntimeToolSurfaces["handoff"]> = { onContent: () => { throw new Error("A capability plan runs no tool.") } };
-const PLANNED_CHILD_RECALL: RecallPort = () => Promise.reject(new Error("A capability plan runs no tool."));
 
 /** The options that the first request of a child that `options` start plans from: this run's options with the
  *  child's purpose and grant, and the runtime surfaces that a child gets (`deriveChildRuntimeSurfaces`). */
@@ -245,10 +242,7 @@ function childRunOptions(options: RunnableAgentOptions, child: ChildCapabilityRu
   const surfaces = options.runtimeSurfaces;
   return {
     ...run, ...child,
-    runtimeSurfaces: {
-      ...deriveChildRuntimeSurfaces(surfaces, { handoff: PLANNED_CHILD_HANDOFF, ...(surfaces.background ? { background: surfaces.background } : {}) }),
-      recall: PLANNED_CHILD_RECALL,
-    },
+    runtimeSurfaces: deriveChildRuntimeSurfaces(surfaces, { handoff: PLANNED_CHILD_HANDOFF, ...(surfaces.background ? { background: surfaces.background } : {}) }),
   };
 }
 

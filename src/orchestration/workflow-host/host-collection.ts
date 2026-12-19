@@ -1,7 +1,6 @@
 import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
 import type { WorkflowDefinition } from "../../workflows/schema/workflow-schema.js"
 import type { WorkflowView } from "../../workflows/view/types.js"
-import type { RecallInput, RecallResult } from "../../protocol/transcript/conversation-recall.js"
 import type { SessionManager } from "../session/manager.js"
 import type { AdmittedWorkflowDeps } from "../agent-runtime/runner/workflow-deps.js"
 import type { EventStoreRuntime } from "../../infra/substrate/store/event-store-effect.js"
@@ -27,7 +26,6 @@ interface WorkflowStartOptions {
   executionCwd: string
   manager: SessionManager
   workflowDeps: AdmittedWorkflowDeps
-  recall: (conversationId: string, input: RecallInput) => Promise<RecallResult>
   onSessionName?: (labels: { label: string; shortLabel: string }) => void
   onPrepared?: (queue: WorkflowView) => void | Promise<void>
   onDefinitionAccepted?: () => void | Promise<void>
