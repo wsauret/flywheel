@@ -1,0 +1,76 @@
+bench/chat-ab/guidance-cases.ts
+  h_4b47e9e4a8b456 14,34-38
+bench/chat-ab/guidance-report.ts
+  h_4b47e9e4a8b456 111
+bench/chat-ab/guidance-score.ts
+  h_4b47e9e4a8b456 7-8,67-70,75-79,93-98,103-112,118-120,147-153,159-163,165-166,168-169,189,195-196,245-261
+bench/chat-ab/guidance/cases.json
+  h_4b47e9e4a8b456 26-41
+bench/chat-ab/guidance/tasks/discounted-line-total/WHY.md
+  h_4b47e9e4a8b456 9,15-16
+bench/chat-ab/guidance/tasks/discounted-line-total/child-dispatch.md
+  h_4b47e9e4a8b456 1-9
+bench/chat-ab/guidance/tasks/retention-default/WHY.md
+  h_4b47e9e4a8b456 9,13-18
+bench/chat-ab/guidance/tasks/retention-default/ask-parent.md
+  h_4b47e9e4a8b456 1-14
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 93
+src/agent-skills/references/commit-contract.md
+  h_4b47e9e4a8b456 5,7
+src/infra/definitions/agent-assets/engineering-doctrine.md
+  h_4b47e9e4a8b456 12,14,17
+src/infra/definitions/agent-assets/session-notes.ts
+  h_4b47e9e4a8b456 25-27
+src/orchestration/agent-runtime/request/prompt/session-identity-prompt.ts
+  h_4b47e9e4a8b456 23-24
+src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
+  h_4b47e9e4a8b456 316,320-322,325-327
+src/orchestration/agent-runtime/tools/dispatch/tool-registry.ts
+  h_4b47e9e4a8b456 89
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 848-853
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 222,303-304
+src/workflows/agents/personas/reviewer-uat.md
+  h_4b47e9e4a8b456 3
+src/workflows/control-facts/definition-identity.ts
+  h_4b47e9e4a8b456 343-349,384
+src/workflows/control-facts/persona-identity-proofs.ts
+  h_4b47e9e4a8b456 418-427,429,519-527
+src/workflows/vm/host/replay.ts
+  h_4b47e9e4a8b456 22,47,178
+tests/unit/bench/guidance-score.test.ts
+  h_4b47e9e4a8b456 23-27,48-49,51-52,55-58,78-81,165-237
+tests/unit/orchestration/agent-runtime/request/prompt/commit-publication-prompt.test.ts
+  h_4b47e9e4a8b456 9,22-25,46-64
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 474-475
+tests/unit/orchestration/agent-runtime/request/shared-tree.test.ts
+  h_4b47e9e4a8b456 34-39,226-229,238,241,255
+tests/unit/orchestration/agent-runtime/request/unattended-chat-prompt.test.ts
+  h_4b47e9e4a8b456 20,121-122,238-240,265-266,271-274
+tests/unit/orchestration/agent-runtime/session-notes-prompts.test.ts
+  h_4b47e9e4a8b456 29-30,84-86,89,91-99,133-134,144-145,176
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.test.ts
+  h_4b47e9e4a8b456 372-407
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-tree-hosted.test.ts
+  h_4b47e9e4a8b456 62,64
+tests/unit/orchestration/workspace-state/migrations/_persona-budget.ts
+  h_4b47e9e4a8b456 149-151,154-163
+tests/unit/workflows/vm/facts/definition-identity.test.ts
+  h_4b47e9e4a8b456 28,476
+tests/unit/workflows/vm/host/replay.test.ts
+  h_4b47e9e4a8b456 23,33,534-559
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d5f0a586468ce25ae6b2c4ab811ba1bf89cc5487",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
