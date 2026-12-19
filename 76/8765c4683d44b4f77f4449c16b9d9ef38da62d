@@ -1,0 +1,16 @@
+src/orchestration/app-service/supervisor/runtime-work-settlement.ts
+  h_4b47e9e4a8b456 197-198,208-209,212,214
+tests/unit/orchestration/headless-chat.test.ts
+  h_4b47e9e4a8b456 156-179,451-490
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "768765c4683d44b4f77f4449c16b9d9ef38da62d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
