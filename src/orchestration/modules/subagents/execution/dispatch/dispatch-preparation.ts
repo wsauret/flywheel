@@ -216,9 +216,9 @@ export async function prepareSubagentDispatch(
     ? childRole ?? {}
     : await resolveDispatchModel(agent, deps)
   if (!continuation && agentType === "ship" && agent.kind === "persona" && agent.role === "ship") {
-    const brief = await publicationBrief(input.publication, prompt, { ...context, executionCwd })
-    if (!brief) return { ok: false, error: { outcome: "error", content: "Ship requires publication: one entry per repository with repository and nonempty repository-relative files. For a PR also set pull_request and branch." } }
-    prompt = brief
+    const publication = await publicationBrief(input.publication, prompt, { ...context, executionCwd })
+    if ("refusal" in publication) return { ok: false, error: { outcome: "error", content: publication.refusal } }
+    prompt = publication.brief
   }
   return {
     ok: true,

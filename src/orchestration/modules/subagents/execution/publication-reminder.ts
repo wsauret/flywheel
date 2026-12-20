@@ -20,7 +20,10 @@ function cancelled(message: ConversationMessage | MessageEntry["message"]): bool
 }
 
 /** A compacted prompt is not the ledger. Read the latest run of each publication call, then consult the
- *  parent branch for recovery instructions that have already been given, including before a context reset. */
+ *  parent branch for recovery instructions that have already been given, including before a context reset.
+ *  A failure is pending per destination and file, so a later verified run of a file clears it under any selection.
+ *  The reminder steers the agent only (PI-AGENT-009): a failure gets one reminder until a retry makes progress,
+ *  and the agent reports a blocker to the person itself. */
 export const publicationReminder: NonNullable<ModuleAgentTasks["completionReminder"]> = async (reader, sessionId, messages, conversationId) => {
   const runs = await readSubagentParentRuns(reader, sessionId)
   const pending = new Map<string, Pending>()
@@ -29,22 +32,25 @@ export const publicationReminder: NonNullable<ModuleAgentTasks["completionRemind
     if (run?.agentType !== "ship" || !run.prompt || (conversationId && run.parentConversationId !== conversationId)) continue
     for (const item of publicationScope(run.prompt) ?? []) {
       const target = item.destination
-      const selection = [item.files.toSorted(), item.pull_request === true, item.remote, item.branch]
-      const request = JSON.stringify([run.executionCwd, item.repository, ...selection])
-      const key = target ? JSON.stringify([target.repositoryId, target.urlHash, ...selection]) : request
-      // Only an unbound request can be superseded by a newly configured destination.
-      const previous = pending.get(key) ?? pending.get(request)
-      pending.delete(request)
       const receipt = run.status === "completed" ? run.publications?.find((entry) => entry.repository === item.repository) : undefined
-      if (run.status === "stopped" || (receipt?.verified && receipt.commit && receipt.tip)) {
-        pending.delete(key)
-        continue
-      }
+      const settled = run.status === "stopped" || (receipt?.verified && receipt.commit && receipt.tip)
       const reason = receipt?.detail && receipt.recovery ? `${receipt.detail}. ${receipt.recovery}` : `Publication attempt ${run.childSessionId} has no verified handoff (${run.status}). Check the destination before retrying an interrupted push.`
-      pending.set(key, {
-        runId: run.childRunId, createdAt: run.createdAt ?? 0, reason: `${item.repository}: ${reason}`,
-        progress: receipt?.commit, repeated: previous !== undefined && previous.progress === receipt?.commit,
-      })
+      for (const file of item.files) {
+        const selection = [file, item.pull_request === true, item.remote, item.branch]
+        const request = JSON.stringify([run.executionCwd, item.repository, ...selection])
+        const key = target ? JSON.stringify([target.repositoryId, target.urlHash, ...selection]) : request
+        // Only an unbound request can be superseded by a newly configured destination.
+        const previous = pending.get(key) ?? pending.get(request)
+        pending.delete(request)
+        if (settled) {
+          pending.delete(key)
+          continue
+        }
+        pending.set(key, {
+          runId: run.childRunId, createdAt: run.createdAt ?? 0, reason: `${item.repository}: ${reason}`,
+          progress: receipt?.commit, repeated: previous !== undefined && previous.progress === receipt?.commit,
+        })
+      }
     }
   }
   if (!pending.size) return undefined
@@ -71,12 +77,9 @@ export const publicationReminder: NonNullable<ModuleAgentTasks["completionRemind
     if (message.kind === "assistant" && typeof message.content !== "string" && message.content.some((block) => block.type === "tool_use" && runs.call(block.id) !== undefined)) break
     observe(message, Infinity)
   }
-  if (!pending.size) return undefined
-  const outstanding = [...pending.values()]
-  const problems = outstanding.map(({ reason }) => reason).join("\n")
-  if (outstanding.some((entry) => entry.repeated || reminded.has(entry.runId))) {
-    return { kind: "decision", text: `Publication is still unverified. Decide whether to retry or cancel.\n${problems}` }
-  }
-  const ids = [...new Set(outstanding.map(({ runId }) => runId))].join(",")
-  return { kind: "retry", text: `[publication recovery: ${ids}] Publication is unverified. Do not finish. Resolve the problem and delegate publication again before reporting completion. Include concurrent edits in whole selected files. Do not repeat a failed action without progress. If no permitted recovery remains, ask for the exact decision needed.\n${problems}` }
+  const fresh = [...pending.values()].filter((entry) => !entry.repeated && !reminded.has(entry.runId))
+  if (!fresh.length) return undefined
+  const ids = [...new Set(fresh.map(({ runId }) => runId))].join(",")
+  const problems = [...new Set(fresh.map(({ reason }) => reason))].join("\n")
+  return `[publication recovery: ${ids}] Publication is unverified. Do not finish. Resolve the problem and delegate publication again before reporting completion. Include concurrent edits in whole selected files. Do not repeat a failed action without progress. If no permitted recovery remains, ask for the exact decision needed.\n${problems}`
 }

@@ -196,7 +196,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // completes, parks, or nudges per the closure mode. While the turn is the
   // person's, it parks for them first: the drains below start a turn for any
   // input, and only the waiter's rule tells which input the person gave.
-  const resolveTurnEnd = async (waitSignal: AbortSignal | undefined, decision?: string): Promise<"continue" | AgentLoopTerminal> => {
+  const resolveTurnEnd = async (waitSignal: AbortSignal | undefined): Promise<"continue" | AgentLoopTerminal> => {
     const interruption = () => signal?.aborted ? { kind: "aborted" } as const : waitSignal?.aborted ? parkForPerson("record") : null;
     let interrupted = interruption(); if (interrupted) return await interrupted;
     if (state.personWait) return parkForPerson();
@@ -221,7 +221,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const persistable = await Promise.resolve(toolContext.admitPersistentProcess?.()).catch(() => false) === true;
       const notice = persistable ? runEndProcessNotice(options.background?.tasks.processRecords() ?? [], options.providerSessionKey) : undefined;
       if (notice) { await pushUser(notice); return "continue"; }
-      if (options.completeOnIdle?.seal?.(decision ?? finalReplyText(preparation.messages)) === false) return park(false, waitSignal);
+      if (options.completeOnIdle?.seal?.(finalReplyText(preparation.messages)) === false) return park(false, waitSignal);
       return { kind: "completed" };
     }
     const reminder = missingHandoffReminder(closureMode, options.inputSource?.prepareWaitForInput !== undefined, hasLiveBackgroundWork(options.background?.tasks), surface.current().tools);
@@ -309,10 +309,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // A turn that waits on its own work has not ended.
     const cleanup = turnSignal.aborted || state.wait ? undefined : await cleanupReminders.atTurnEnd();
     if (cleanup) { await pushUser(cleanup); return "continue"; }
-    const reminder = turnSignal.aborted || state.wait || state.personWait ? undefined : await remindUnfinishedTasks(options, preparation);
-    if (reminder?.kind === "retry") return "continue";
+    if (!turnSignal.aborted && !state.wait && !state.personWait && await remindUnfinishedTasks(options, preparation)) return "continue";
     if (!state.wait || closureMode !== "handoff") await endCompletedTurn(contentRefused);
-    return resolveTurnEnd(turnSignal, reminder?.text);
+    return resolveTurnEnd(turnSignal);
   };
   // What follows the compaction a plan asked for, whether its checkpoint
   // request saved the notes or overflowed the context, which resets it all

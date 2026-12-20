@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import { mkdir } from "node:fs/promises"
+import { join } from "node:path"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { childIds, createRoot, heldRunner, runs, subagentChildHarnesses, waitForSettled } from "./_subagent-child-fixtures.js"
@@ -21,6 +23,18 @@ const createHarness = subagentChildHarnesses()
 const input = {
   persona: "ship", prompt: "Publish the verified change.", rationale: TEST_RATIONALE,
   publication: [{ repository: ".", files: ["selected.ts"] }],
+}
+
+/** Git for a repository at `root` whose branch main pushes to origin, where `merge` is the selected and remote revision. */
+function gitDouble(root: string, merge: string, remotes = "origin", ignored = ""): ToolContext["spawnOwned"] {
+  return async (args) => {
+    const output = new Map([
+      ["rev-parse", root], ["branch", "main"], ["for-each-ref", `${merge}\0origin\0`],
+      ["remote", args.includes("get-url") ? "local-remote" : remotes],
+      ["log", merge], ["ls-tree", "100644 blob integrated\tselected.ts\0"], ["ls-remote", `${merge}\trefs/heads/main`],
+    ])
+    return makeMockOwnedProcess({ stdout: streamOf(args[2] === "check-ignore" ? ignored : output.get(args[3] ?? "") ?? "") })
+  }
 }
 
 test("Ship alone requires the publication scope and reports an unverified handoff independently of child completion", async () => {
@@ -68,18 +82,17 @@ test("Ship alone requires the publication scope and reports an unverified handof
     })
     expect(capturedMessages).toHaveLength(2)
     expect(JSON.stringify(capturedMessages[1])).toContain("Publish whole selected files.")
-    expect(notices).toHaveLength(1)
-    expect(notices[0]).toContain("Concurrent changes")
-    expect(notices[0]).toBe(sealed)
+    // A retry without progress gets no second reminder, and the runtime tells the person nothing itself.
+    expect(notices).toEqual([])
+    expect(sealed).toBe("Done.")
     const recovery = await subagentTasks.completionReminder?.(harness.reader, root.sessionId, [], root.conversationId)
-    if (recovery?.kind !== "retry") throw new Error("Expected a recovery instruction")
+    if (!recovery) throw new Error("Expected a recovery instruction")
     const conversation = createConversationTreeWriterController({
       ...root, projectRoot: harness.projectRoot, store: harness.reader, projectionReader: harness.reader, writer: harness.writer,
     })
     try {
-      await conversation.commitSystemTurn(recovery.text)
-      const restarted = await subagentTasks.completionReminder?.(asAsyncEventReadSurface(harness.store), root.sessionId, [], root.conversationId)
-      expect(restarted?.kind).toBe("decision")
+      await conversation.commitSystemTurn(recovery)
+      expect(await subagentTasks.completionReminder?.(asAsyncEventReadSurface(harness.store), root.sessionId, [], root.conversationId)).toBeUndefined()
     } finally { await conversation.dispose() }
     messages.push({ kind: "user", origin: "human", content: "Cancel publication." })
     expect(await subagentTasks.completionReminder?.(harness.reader, root.sessionId, messages)).toBeUndefined()
@@ -98,14 +111,7 @@ test("configuring the missing remote clears the original failure even when unrea
     const merge = "a".repeat(40)
     const claim = { repository: ".", remote: "origin", branch: "main", commit: merge }
     for (const attempt of [0, 1]) {
-      const spawnOwned: ToolContext["spawnOwned"] = async (args) => {
-        const output = new Map([
-          ["rev-parse", harness.projectRoot], ["branch", "main"], ["for-each-ref", `${merge}\0origin\0`],
-          ["remote", args.includes("get-url") ? "local-remote" : attempt ? "origin" : ""],
-          ["log", merge], ["ls-tree", "100644 blob integrated\tselected.ts\0"], ["ls-remote", `${merge}\trefs/heads/main`],
-        ])
-        return makeMockOwnedProcess({ stdout: streamOf(output.get(args[3] ?? "") ?? "") })
-      }
+      const spawnOwned = gitDouble(harness.projectRoot, merge, attempt ? "origin" : "")
       const context = { ...makeContext({ conversationId: root.conversationId, executionCwd: harness.projectRoot, toolUseId: `publish-${attempt}` }), spawnOwned }
       expect((await tool.execute(input, context)).outcome).toBe("ok")
       const handoff = held.options[attempt]?.runtimeSurfaces?.handoff
@@ -124,10 +130,61 @@ test("configuring the missing remote clears the original failure even when unrea
       if (attempt) {
         expect(runs(harness.store, child)[0]?.result).toContain("<returned_messages")
         expect(reminder).toBeUndefined()
-      } else expect(reminder?.kind).toBe("retry")
+      } else expect(reminder).toStartWith("[publication recovery:")
     }
   } finally {
     for (const result of held.results) result.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })
+    await harness.close()
+  }
+})
+
+test("a verified publication of a failed file on the same destination clears the failure under another file list", async () => {
+  const held = heldRunner()
+  const harness = createHarness(held.createAgent)
+  try {
+    const root = await createRoot(harness.manager)
+    const tool = harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() })
+    const merge = "a".repeat(40)
+    const spawnOwned = gitDouble(harness.projectRoot, merge)
+    const attempts = [
+      { files: ["selected.ts"], claim: { repository: ".", problem: "git", detail: "Concurrent changes", recovery: "Publish whole selected files." } },
+      { files: ["selected.ts", "other.ts"], claim: { repository: ".", remote: "origin", branch: "main", commit: merge } },
+    ]
+    for (const [attempt, { files, claim }] of attempts.entries()) {
+      const context = { ...makeContext({ conversationId: root.conversationId, executionCwd: harness.projectRoot, toolUseId: `publish-${attempt}` }), spawnOwned }
+      expect((await tool.execute({ ...input, publication: [{ repository: ".", files }] }, context)).outcome).toBe("ok")
+      const handoff = held.options[attempt]?.runtimeSurfaces?.handoff
+      if (!handoff?.schema?.accept) throw new Error("Expected Ship")
+      const outcome = await handoff.schema.accept({ summary: "Published", files_modified: files, publications: [claim] }, context)
+      if (!outcome.ok) throw new Error(outcome.issues.join("\n"))
+      handoff.onContent(outcome.payload)
+      held.results[attempt]?.resolve({ servedRequests: 1, durationMs: 1, terminal: { kind: "completed" } })
+      await waitForSettled(harness, root.sessionId)
+      const reminder = await subagentTasks.completionReminder?.(harness.reader, root.sessionId, [], root.conversationId)
+      if (attempt) expect(reminder).toBeUndefined()
+      else expect(reminder).toContain("Concurrent changes")
+    }
+  } finally {
+    for (const result of held.results) result.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })
+    await harness.close()
+  }
+})
+
+test("a Ship dispatch of files that a nested or ignoring repository owns is refused with the corrected selection", async () => {
+  const held = heldRunner()
+  const harness = createHarness(held.createAgent)
+  try {
+    const root = await createRoot(harness.manager)
+    const tool = harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() })
+    await mkdir(join(harness.projectRoot, "private", ".git"), { recursive: true })
+    const spawnOwned = gitDouble(harness.projectRoot, "a".repeat(40), "origin", "secret.env\0")
+    const context = { ...makeContext({ conversationId: root.conversationId, executionCwd: harness.projectRoot, toolUseId: "publish" }), spawnOwned }
+    const files = ["private/scripts/sync-inspiration.ts", "./private/docs/plan.md", "secret.env", "selected.ts"]
+    const result = await tool.execute({ ...input, publication: [{ repository: ".", files }] }, context)
+    expect(result.outcome).toBe("error")
+    expect(result.content).toBe("Publication refused before it started. These files belong to the nested repository `private`: send repository \"private\" with files `scripts/sync-inspiration.ts`, `docs/plan.md`. Repository \".\" ignores `secret.env`, so Git cannot publish them.")
+    expect(held.options).toEqual([])
+  } finally {
     await harness.close()
   }
 })
@@ -154,7 +211,7 @@ test("an interrupted push needs fresh evidence of the selected commit, including
     })
   }
   const brief = await publicationBrief(input.publication, input.prompt, { executionCwd, spawnOwned })
-  const scope = publicationScope(brief ?? "")
+  const scope = "brief" in brief ? publicationScope(brief.brief) : undefined
   if (!scope) throw new Error("Missing the recorded scope")
   const tool = createHandoffTool({ schema: publicationHandoff(scope) })
   const results: unknown[] = []

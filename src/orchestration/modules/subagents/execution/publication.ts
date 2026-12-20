@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { lstat, mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
 import type { ToolContext } from "../../../agent-runtime/tools/types.js"
 import type { HandoffToolSchema } from "../../../agent-runtime/tools/sessions/handoff-tool-schema.js"
@@ -55,28 +55,68 @@ class CheckFailed extends Error {}
 async function repositoryGit(repository: string, context: Context) {
   if (!context.spawnOwned) throw new CheckFailed("Git execution is unavailable")
   const run = ownedCommandRunner({ spawnOwned: context.spawnOwned })
-  let cwd = await realpath(context.executionCwd)
+  const execution = await realpath(context.executionCwd)
+  let cwd = execution
   if (repository !== ".") {
     const nested = await realpath(resolve(cwd, repository))
     if (!relativePath(relative(cwd, nested))) throw new CheckFailed("Repository is outside the execution directory")
     cwd = nested
   }
-  const command = (index?: string) => async (...args: string[]) => {
-    const result = await run(["git", "--no-replace-objects", "--literal-pathspecs", ...args], {
-      cwd, signal: context.signal, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...(index ? { GIT_INDEX_FILE: index } : {}) },
-    })
-    if (result.timedOut || result.exitCode !== 0 || result.stdoutTruncated) {
-      throw new CheckFailed(`Git ${args[0]} ${result.timedOut ? "timed out" : `failed (exit ${result.exitCode})`}`)
+  const exec = (args: string[], options: { index?: string; stdin?: string } = {}) => run(["git", "--no-replace-objects", ...args], {
+    cwd, signal: context.signal, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...(options.index ? { GIT_INDEX_FILE: options.index } : {}) },
+    ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
+  })
+  const checked = (name: string | undefined, result: Awaited<ReturnType<typeof exec>>, allowed = [0]) => {
+    if (result.timedOut || !allowed.includes(result.exitCode ?? -1) || result.stdoutTruncated) {
+      throw new CheckFailed(`Git ${name} ${result.timedOut ? "timed out" : `failed (exit ${result.exitCode})`}`)
     }
     return result.stdout.replace(/\r?\n$/, "")
+  }
+  const command = (index?: string) => async (...args: string[]) => checked(args[0], await exec(["--literal-pathspecs", ...args], { index }))
+  // check-ignore refuses every pathspec magic, so it reads the literal paths from standard input. Exit 1 means none.
+  const ignored = async (files: readonly string[]) => {
+    const result = await exec(["check-ignore", "--stdin", "-z"], { stdin: files.map((file) => `${file}\0`).join("") })
+    return checked("check-ignore", result, [0, 1]).split("\0").filter(Boolean)
   }
   const git = command()
   const root = await realpath(await git("rev-parse", "--show-toplevel"))
   if (repository !== "." && root !== cwd) throw new CheckFailed("Expected a nested repository root")
   cwd = root
-  return { git, command }
+  return { git, command, ignored, root, execution }
 }
-type Git = Awaited<ReturnType<typeof repositoryGit>>["git"]
+type Repository = Awaited<ReturnType<typeof repositoryGit>>
+type Git = Repository["git"]
+
+/** The outermost directory above `path` that holds its own repository. The named repository does not track into it. */
+async function nestedRepository(root: string, path: string) {
+  const parts = path.split("/").slice(0, -1)
+  const directories = parts.map((_, depth) => parts.slice(0, depth + 1).join("/"))
+  const found = await Promise.all(directories.map((directory) => lstat(join(root, directory, ".git")).then(() => true, () => false)))
+  return directories[found.indexOf(true)]
+}
+
+const quoted = (files: readonly string[]) => files.map((file) => `\`${file}\``).join(", ")
+
+/** Git cannot publish a file that the named repository ignores or that a nested repository owns. Name the correction. */
+async function misroutedSelection(repo: Repository, scope: typeof selection.Type) {
+  const nested = new Map<string, string[]>()
+  const own: string[] = []
+  const owners = await Promise.all(scope.files.map(async (file) => {
+    const path = posix.normalize(file)
+    return { file, path, owner: await nestedRepository(repo.root, path) }
+  }))
+  for (const { file, path, owner } of owners) {
+    if (owner === undefined) own.push(file)
+    else nested.set(owner, [...(nested.get(owner) ?? []), path.slice(owner.length + 1)])
+  }
+  const reasons = [...nested].map(([owner, files]) => {
+    const name = relative(repo.execution, join(repo.root, owner)).split(sep).join("/")
+    return `These files belong to the nested repository \`${name}\`: send repository "${name}" with files ${quoted(files)}.`
+  })
+  const ignored = own.length ? await repo.ignored(own) : []
+  if (ignored.length) reasons.push(`Repository "${scope.repository}" ignores ${quoted(ignored)}, so Git cannot publish them.`)
+  return reasons.length ? reasons.join(" ") : undefined
+}
 
 async function selectedContents(git: Git, tree: string, files: readonly string[]) {
   const entries = await git("ls-tree", "-rz", tree, "--", ...files)
@@ -84,7 +124,7 @@ async function selectedContents(git: Git, tree: string, files: readonly string[]
 }
 
 // Git applies the same filters and file modes as whole-file staging. Never touch the caller's index.
-async function snapshotSelection(repo: Awaited<ReturnType<typeof repositoryGit>>, base: string, files: readonly string[]) {
+async function snapshotSelection(repo: Repository, base: string, files: readonly string[]) {
   const status = await repo.git("status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "-z", "--", ...files)
   if (!status) {
     const revision = await repo.git("log", "-1", "--format=%H", base, "--", ...files)
@@ -109,10 +149,12 @@ async function configuredDestination(git: Git, remote: string) {
   return { url, repositoryId, urlHash: new Bun.CryptoHasher("sha256").update(url).digest("hex") }
 }
 
-async function bindTarget(selectionInput: typeof selection.Type, context: Context): Promise<Target> {
+async function bindTarget(selectionInput: typeof selection.Type, context: Context): Promise<Target | { refusal: string }> {
   let scope = selectionInput
   try {
     const repo = await repositoryGit(scope.repository, context)
+    const refusal = await misroutedSelection(repo, scope)
+    if (refusal) return { refusal }
     const { git } = repo
     const current = await git("branch", "--show-current")
     // The method can leave a detached merge checkout for a parent recheck.
@@ -137,14 +179,19 @@ async function bindTarget(selectionInput: typeof selection.Type, context: Contex
   }
 }
 
-/** Bind the caller's selection before Ship can mutate Git. The run's recorded brief keeps the binding on Resume. */
-export async function publicationBrief(value: unknown, prompt: string, context: Context): Promise<string | undefined> {
+const invalid = { refusal: "Delegated publication requires publication: one entry per repository with repository and nonempty repository-relative files. For a PR also set pull_request and branch." }
+
+/** Bind the caller's selection before Ship can mutate Git. The run's recorded brief keeps the binding on Resume.
+ *  Returns the Ship brief, or the refusal of a malformed selection or of files that the named repository cannot publish. */
+export async function publicationBrief(value: unknown, prompt: string, context: Context): Promise<{ brief: string } | { refusal: string }> {
   const items = Option.getOrUndefined(Schema.decodeUnknownOption(selections, { onExcessProperty: "error" })(value))
-  if (!items || new Set(items.map((item) => item.repository)).size !== items.length) return undefined
+  if (!items || new Set(items.map((item) => item.repository)).size !== items.length) return invalid
   if (items.some((item) => !relativePath(item.repository) || (item.pull_request && !item.branch)
-    || item.files.some((path) => !relativePath(path) || path === "."))) return undefined
+    || item.files.some((path) => !relativePath(path) || path === "."))) return invalid
   const bound = await Promise.all(items.map((item) => bindTarget({ ...item, files: item.files.map((file) => file.split(sep).join("/")) }, context)))
-  return `${prefix}${JSON.stringify(bound)}\n${prompt}`
+  const refusals = bound.flatMap((item) => "refusal" in item ? [item.refusal] : [])
+  if (refusals.length) return { refusal: `Publication refused before it started. ${refusals.join(" ")}` }
+  return { brief: `${prefix}${JSON.stringify(bound)}\n${prompt}` }
 }
 
 /** Read only the runtime's first line. A legacy free-form brief has no verifiable scope. */

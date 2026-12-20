@@ -34,16 +34,14 @@ export function hasLiveBackgroundWork(tasks: BackgroundWorkRegistry | undefined)
   return (tasks?.awaitedTaskCount() ?? 0) > 0;
 }
 
-/** After managed work settles, a task can still owe an outcome. Keep its reminder in this turn, or
- *  record the remaining decision for the person when the same recovery has made no progress. */
-export async function remindUnfinishedTasks(options: AgentLoopOptions, turn: Awaited<ReturnType<typeof openRequestPreparation>>) {
+/** After managed work settles, a task can still owe an outcome. Keep its reminder in this turn and report true. */
+export async function remindUnfinishedTasks(options: AgentLoopOptions, turn: Awaited<ReturnType<typeof openRequestPreparation>>): Promise<boolean> {
   const { sessionId, sessionEventReader, handoff, background } = options;
-  if (handoff || !sessionId || !sessionEventReader || hasLiveBackgroundWork(background?.tasks)) return undefined;
+  if (handoff || !sessionId || !sessionEventReader || hasLiveBackgroundWork(background?.tasks)) return false;
   const tasks = agentTasksFromComposition(options.tools.current().moduleSnapshot);
   const reminder = await tasks?.completionReminder?.(sessionEventReader, sessionId, turn.messages, options.conversationId);
-  if (reminder?.kind === "decision") await turn.pushMessage({ kind: "system", content: reminder.text });
-  if (reminder?.kind === "retry") await turn.pushUser(reminder.text);
-  return reminder;
+  if (reminder) await turn.pushUser(reminder);
+  return reminder !== undefined;
 }
 
 /** A closed input source is an abort only when teardown requested it. */
