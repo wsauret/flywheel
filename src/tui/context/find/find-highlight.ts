@@ -85,7 +85,7 @@ interface FindHighlightDeps {
 
 export function createFindHighlight(deps: FindHighlightDeps): FindHighlight {
   const texts = new Map<TextBufferRenderable, MountedText>()
-  const [current, setCurrent] = createSignal<{ readonly el: TextBufferRenderable; readonly index: number } | undefined>()
+  const [current, setCurrent] = createSignal<{ readonly el: TextBufferRenderable; readonly index: number; readonly target: FindTarget } | undefined>()
   // The target whose exact occurrence no mounted text showed yet.
   let unresolved: FindTarget | undefined
   let relocating = false
@@ -99,7 +99,13 @@ export function createFindHighlight(deps: FindHighlightDeps): FindHighlight {
   }
 
   function locate(target: FindTarget): FindSpot | undefined {
-    unresolved = target
+    const hit = select(target)
+    unresolved = hit ? undefined : target
+    if (!hit) return undefined
+    return { el: hit.el, line: visualLine(hit.el, hit.text, hit.start) }
+  }
+
+  function select(target: FindTarget) {
     const matcher = deps.matcher()
     if (matcher === undefined) { setCurrent(undefined); return undefined }
     const members = [...texts.values()].filter((mounted) => untrack(mounted.blockId) === target.blockId && !mounted.el.isDestroyed && Number.isFinite(mounted.el.y))
@@ -110,9 +116,8 @@ export function createFindHighlight(deps: FindHighlightDeps): FindHighlight {
       const index = target.occurrence - seen
       const range = ranges[index]
       if (range !== undefined) {
-        unresolved = undefined
-        setCurrent({ el: mounted.el, index })
-        return { el: mounted.el, line: visualLine(mounted.el, mounted.text, range.start) }
+        setCurrent({ el: mounted.el, index, target })
+        return { el: mounted.el, text: mounted.text, start: range.start }
       }
       seen += ranges.length
     }
@@ -157,7 +162,13 @@ export function createFindHighlight(deps: FindHighlightDeps): FindHighlight {
       texts.set(el, { el, blockId, text: "" })
       onCleanup(() => {
         texts.delete(el)
-        if (untrack(current)?.el === el) setCurrent(undefined)
+        const selected = untrack(current)
+        if (selected?.el !== el) return
+        // Grouping reads can replace the selected text in this update. Repaint
+        // the same occurrence without moving the reader or reviving a closed Find.
+        queueMicrotask(() => {
+          if (current() === selected) select(selected.target)
+        })
       })
     },
     locate,

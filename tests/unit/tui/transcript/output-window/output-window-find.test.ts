@@ -23,7 +23,8 @@ async function renderFind(blocks: readonly FrontendOutputBlock[], height: number
     import("../../../../../src/tui/context/theme.js"),
     import("../../../../../src/tui/context/tick-pool-context.js"),
   ])
-  const { view, expandedToggles } = makeView(snapshot({ blocks, window: windowOf({ endBlockIndex: blocks.length - 1 }) }))
+  const page = (items: readonly FrontendOutputBlock[]) => snapshot({ blocks: items, window: windowOf({ endBlockIndex: items.length - 1 }) })
+  const { view, expandedToggles, set } = makeView(page(blocks))
   const [landing, setLanding] = createSignal<FindLanding>()
   let theme!: ReturnType<typeof useTheme>["theme"]
   const result = await testRender(() => createComponent(ThemeProvider, {
@@ -48,7 +49,12 @@ async function renderFind(blocks: readonly FrontendOutputBlock[], height: number
   }), { width: 60, height })
   await result.flush()
   let id = 0
-  return { result, theme, expandedToggles, land: (blockId: string, occurrence: number) => setLanding({ id: ++id, blockId, occurrence }), close: () => setLanding(undefined) }
+  return {
+    result, theme, expandedToggles,
+    publish: (items: readonly FrontendOutputBlock[]) => set(page(items)),
+    land: (blockId: string, occurrence: number) => setLanding({ id: ++id, blockId, occurrence }),
+    close: () => setLanding(undefined),
+  }
 }
 
 describe("OutputWindow find landing", () => {
@@ -95,6 +101,28 @@ describe("OutputWindow find landing", () => {
       expect(line?.spans.filter(span => span.bg.equals(theme.warning)).map(span => span.text)).toEqual(["needle"])
       const before = line?.spans.slice(0, line.spans.findIndex(span => span.bg.equals(theme.warning))).map(span => span.text).join("")
       expect(before?.trim()).toBe("r2")
+    } finally { result.renderer.destroy() }
+  })
+
+  it("keeps the selected occurrence highlighted as a read joins and leaves a group", async () => {
+    const first = { kind: "tool", id: "one", name: "read", action: "file_read", presentation: { name: "Read", detail: "first.ts" },
+      status: "completed", timestamp: 1, content: "earlier needle\nselected needle" } as const
+    const next = { ...first, id: "two", presentation: { name: "Read", detail: "second.ts" }, status: "streaming", content: undefined } as const
+    const { result, theme, land, publish } = await renderFind([first], 14, true)
+    const highlighted = () => result.captureSpans().lines.filter(line => line.spans.some(span => span.bg.equals(theme.warning)))
+      .map(line => line.spans.map(span => span.text).join("").trim())
+    try {
+      land("tool:one", 1)
+      await result.flush()
+      expect(highlighted()).toEqual(["selected needle"])
+      publish([first, next])
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Read first.ts, second.ts ▾")
+      expect(highlighted()).toEqual(["selected needle"])
+      publish([first])
+      await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("second.ts")
+      expect(highlighted()).toEqual(["selected needle"])
     } finally { result.renderer.destroy() }
   })
 

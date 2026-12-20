@@ -91,7 +91,8 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
         <box selectable={false} {...headerToggle.handlers} backgroundColor={headerToggle.background()}>
           <text ref={bindStyledTextContent(headerContent)} overflow="hidden" wrapMode="none" />
         </box>
-        <Key each={visibleTools()} by={rowIdentity}>
+        {/* A single call and its read group share an identity, but must not share a Show lifetime. */}
+        <Key each={visibleTools()} by={row => `${row.kind}:${rowIdentity(row)}`}>
           {(child, index) => {
             const isLast = () => index() === visibleTools().length - 1
             const single = () => {

@@ -3,7 +3,7 @@ import { spinnerPattern } from "../../../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
 import { renderToolEntry, renderToolRun as mountToolRun, captureToolRun as renderToolRun } from "./_tool-entry-render.js"
 import { Schema } from "effect"
-import { TextAttributes, type CapturedFrame } from "@opentui/core"
+import { TextAttributes, TextRenderable, type BaseRenderable, type CapturedFrame } from "@opentui/core"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { FrontendOutputBlockSchema } from "../../../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
@@ -74,6 +74,22 @@ function spanContaining(frame: CapturedFrame, text: string) {
   return frame.lines.flatMap((line) => line.spans).find((span) => span.text.includes(text))
 }
 
+type MountedToolRun = Awaited<ReturnType<typeof mountToolRun>>
+
+async function paint(result: MountedToolRun) {
+  await result.renderOnce()
+  return result.captureCharFrame()
+}
+
+async function clickRow(result: MountedToolRun, y: number) {
+  await result.mockMouse.click(8, y)
+  return paint(result)
+}
+
+function textNodes(node: BaseRenderable): TextRenderable[] {
+  return node instanceof TextRenderable ? [node] : node.getChildren().flatMap(textNodes)
+}
+
 describe("ToolRunBlock", () => {
   it("keeps a live Watch open across a group boundary, respects collapse and updates one disclosed row", async () => {
     const call = row("bash", { command: "tail log", summary: "Follow log", watch: true }, "completed", { id: "call" })
@@ -96,27 +112,23 @@ describe("ToolRunBlock", () => {
       await result.renderOnce()
       await result.mockMouse.click(8, 0)
       setClosed(true)
-      await result.renderOnce()
-      expect(result.captureCharFrame()).not.toContain("Watch")
-      await result.mockMouse.click(8, 0)
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Watch Follow log · 1 line ▸")
-      expect(result.captureCharFrame()).toContain("stop")
+      expect(await paint(result)).not.toContain("Watch")
+      const reopened = await clickRow(result, 0)
+      expect(reopened).toContain("Watch Follow log · 1 line ▸")
+      expect(reopened).toContain("stop")
       expect(spanContaining(result.captureSpans(), "┗")?.fg.equals(theme.success)).toBe(true)
       const header = result.renderer.root.findDescendantById("watch-row:call")
       expect(header?.y).toBe(1)
       await result.mockMouse.click(8, 1)
       await result.mockMouse.moveTo(79, 31)
       setCount(2)
-      await result.renderOnce()
-      const frame = result.captureCharFrame()
+      const frame = await paint(result)
       expect(frame).toContain("Watch Follow log · 2 lines ▾")
       expect(frame).toMatch(/tail log\s+first\s+second/)
       expect(header?.height).toBe(1)
       setCount(3)
       setEnded(true)
-      await result.renderOnce()
-      const done = result.captureCharFrame()
+      const done = await paint(result)
       expect(result.renderer.root.findDescendantById("watch-row:call")).toBe(header)
       expect(done).toContain("Watch Follow log · 3 lines · 2 dropped · Stopped")
       expect(done).not.toContain("stop")
@@ -135,16 +147,13 @@ describe("ToolRunBlock", () => {
     ] as const) {
       const result = await mount()
       try {
-        await result.renderOnce()
-        expect(result.captureCharFrame()).toContain(`${marker} Watch tail log · 1 line ▸`)
+        expect(await paint(result)).toContain(`${marker} Watch tail log · 1 line ▸`)
         const status = spanContaining(result.captureSpans(), marker)!
         expect(status.fg.equals(theme.success)).toBe(true)
         expect(status.attributes & (TextAttributes.BLINK | TextAttributes.BOLD)).toBe(marker === "●" ? TextAttributes.BLINK : TextAttributes.BOLD)
         const header = result.renderer.root.findDescendantById("watch-row:call")
         if (!header) throw new Error("Missing watch header")
-        await result.mockMouse.click(8, header.y)
-        await result.renderOnce()
-        expect(result.captureCharFrame()).toContain("new output")
+        expect(await clickRow(result, header.y)).toContain("new output")
       } finally { result.renderer.destroy() }
     }
   })
@@ -338,8 +347,7 @@ describe("ToolRunBlock", () => {
       }
       labelReads = 0
       setProcessorHeld(new Set(["watch"]))
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Waiting for CPU")
+      expect(await paint(result)).toContain("Waiting for CPU")
       expect(labelReads).toBe(0)
       const stop = result.captureCharFrame().split("\n")[1]!.indexOf("stop")
       expect(stop).toBeGreaterThan(0)
@@ -374,17 +382,13 @@ describe("ToolRunBlock", () => {
     const failed = exec("false", { exitCode: 1, content: "failure output", declaresMutation: true })
     const result = await mountToolRun(toolRun([failed], "completed"), { tailCanGrow: false })
     try {
-      await result.renderOnce()
-      expect(result.captureCharFrame().trim()).toBe("• Ran a command (1 failed) ▸")
+      expect((await paint(result)).trim()).toBe("• Ran a command (1 failed) ▸")
       expect(spanContaining(result.captureSpans(), "(1 failed)")?.fg.equals(theme.textMuted)).toBe(true)
-      await result.mockMouse.click(8, 0)
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("└ Bash false (exit 1) ▸")
-      expect(result.captureCharFrame()).not.toContain("failure output")
+      const reopened = await clickRow(result, 0)
+      expect(reopened).toContain("└ Bash false (exit 1) ▸")
+      expect(reopened).not.toContain("failure output")
       expect(spanContaining(result.captureSpans(), "exit 1")?.fg.equals(theme.textMuted)).toBe(true)
-      await result.mockMouse.click(8, 1)
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("failure output")
+      expect(await clickRow(result, 1)).toContain("failure output")
     } finally { result.renderer.destroy() }
   })
 
@@ -458,10 +462,44 @@ describe("ToolRunBlock", () => {
     expect(frame.trimEnd().split("\n").map(line => line.trim())).toEqual([
       "• Used 3 tools (1 failed) ▾",
       "└ Load Skill implementation, typescript-bun, missing-skill ▾",
-      "implementation",
-      "typescript-bun",
-      "missing-skill Skill not found",
+      "implementation", "typescript-bun", "missing-skill Skill not found",
     ])
+  })
+
+  it("groups a pending recall and keeps its result open when the next preview is abandoned", async () => {
+    const skills = [loadSkill("implementation"), loadSkill("typescript-bun")]
+    const first = row("recall", { from: 10 }, "streaming")
+    const [recalls, publish] = createSignal([first])
+    const [managed, setManaged] = createSignal(new Set<string>())
+    const result = await mountToolRun(() => toolRunOf([...skills, ...recalls()]), { managed })
+    const node = (label: string) => textNodes(result.renderer.root).find(text => text.plainText.includes(label))
+    try {
+      expect(await paint(result)).toContain("┗ Recall from 10")
+      const heading = node("Used 3 tools")
+      const pending = row("recall", { from: 10 }, "pending")
+      // Status and transcript updates arrive independently with unchanged process membership.
+      setManaged(new Set<string>())
+      publish([pending])
+      expect(await paint(result)).toContain("┗ Recall from 10")
+      setManaged(new Set<string>())
+      const preview = row("recall", {}, "streaming")
+      publish([pending, preview])
+      expect(await paint(result)).toContain("┗ Recall from 10, recent history ▸")
+      const group = node("Recall from 10, recent history")
+      expect(group).toBeInstanceOf(TextRenderable)
+      await result.mockMouse.click(8, 2)
+      await result.mockMouse.moveTo(79, 31)
+      const settled = row("recall", { from: 10 }, "completed", { content: "Earlier history" })
+      publish([settled, row("recall", { from: 20 }, "streaming", { id: preview.id })])
+      expect(await paint(result)).toMatch(/┗ Recall from 10, from 20 ▾\s+from 10\s+Earlier history\s+from 20/)
+      expect(node("Recall from 10, from 20")).toBe(group)
+      // An interrupted argument preview has no durable call and is removed.
+      publish([settled])
+      expect(await paint(result)).toMatch(/└ Recall from 10 ▾\s+Earlier history/)
+      expect(heading).toBeInstanceOf(TextRenderable)
+      expect(node("Used 3 tools")).toBe(heading)
+      expect(await clickRow(result, 2)).not.toContain("Earlier history")
+    } finally { result.renderer.destroy() }
   })
 
   it("keeps a reopened run visible as its activity settles without timing its heading", async () => {
@@ -472,19 +510,14 @@ describe("ToolRunBlock", () => {
     const [run, setRun] = createSignal(toolRunOf([first]))
     const [managed, setManaged] = createSignal(new Set<string>())
     const result = await mountToolRun(run, { managed })
-    const frame = async () => {
-      await result.renderOnce()
-      return result.captureCharFrame().trim()
-    }
+    const frame = async () => (await paint(result)).trim()
     try {
       expect(await frame()).toContain("└ Bash echo first")
       setRun(toolRunOf([first, pending]))
       const active = (await frame()).split("\n")[2]!
       expect(active).toContain("┗ Bash bun run test:perf")
-      await result.mockMouse.click(8, 0)
-      expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran 2 commands ▸$`))
-      await result.mockMouse.click(8, 0)
-      expect(await frame()).toContain("┗ Bash bun run test:perf")
+      expect((await clickRow(result, 0)).trim()).toMatch(new RegExp(`^${spinnerPattern.source} Ran 2 commands ▸$`))
+      expect(await clickRow(result, 0)).toContain("┗ Bash bun run test:perf")
       setRun(toolRunOf([first, pending, reply]))
       expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran 2 commands ▾`))
       setManaged(new Set([second.id]))
@@ -495,17 +528,14 @@ describe("ToolRunBlock", () => {
       const settled = (await frame()).split("\n")[2]!
       expect(settled).toContain("└ Bash bun run test:perf")
       expect(settled.indexOf("Bash")).toBe(active.indexOf("Bash"))
-      await result.mockMouse.click(8, 0)
-      expect(await frame()).toBe("• Ran 2 commands ▸")
-      await result.mockMouse.click(8, 0)
-      expect(await frame()).toContain("└ Bash bun run test:perf")
+      expect((await clickRow(result, 0)).trim()).toBe("• Ran 2 commands ▸")
+      expect(await clickRow(result, 0)).toContain("└ Bash bun run test:perf")
       setRun(toolRunOf([first, { ...second }, reply]))
       expect(await frame()).toContain("└ Bash bun run test:perf")
       const next = exec("echo next", { id: "next", status: "pending" })
       setRun(toolRunOf([next]))
       expect(await frame()).toContain("Bash echo next")
-      await result.mockMouse.click(8, 0)
-      expect(await frame()).not.toContain("Bash echo next")
+      expect(await clickRow(result, 0)).not.toContain("Bash echo next")
       setRun(toolRunOf([next, reply]))
       expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran a command ▸$`))
     } finally { result.renderer.destroy() }
