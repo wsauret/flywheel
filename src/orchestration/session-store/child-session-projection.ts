@@ -43,10 +43,13 @@ export function childSessionProjectionAttachment(store: Pick<SessionStore, "open
     const output = createOutputSession({ sessionId: input.sessionId, executionCwd: input.executionCwd, prior: { blocks: priorBlocks, sequenceStart: start, watchCommands }, updateEntry })
     const adapter = new SessionEventAdapter({ outputSession: output, updateEntry })
     let open = true
-    const emit = createEmit({ emit: (event) => { if (open) adapter.handle(event) } })
+    const emit = createEmit({ emit: (event) => { if (open) adapter.onEvent(event) } })
     const bridge = createRunnerBusBridge({ emit, sessionId: input.sessionId })
     updateEntry({ runnerState: "streaming", streamingStartedAt: Date.now() })
     return {
+      applyProjectionEvent(event) {
+        if (open) adapter.applyProjectionEvent(event)
+      },
       onEvent(event) {
         // Parent correlation routes the parent's compact card, not the child's own transcript.
         emit(event.type, { sessionId: input.sessionId, data: { ...event.data, parent_tool_use_id: undefined } })

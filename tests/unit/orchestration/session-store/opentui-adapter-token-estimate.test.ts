@@ -3,7 +3,8 @@ import { EventBus, createEmit } from "../../../../src/infra/substrate/events/eve
 import { createRuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
 import type { RuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-types.js"
 import type { ChatEntryPatch } from "../../../../src/orchestration/session-store/types.js"
-import { SessionEventAdapter } from "../../../../src/orchestration/session-store/event-adapter.js"
+import { connectSessionOutput, SessionEventAdapter } from "../../../../src/orchestration/session-store/event-adapter.js"
+import { discardingSessionFactWriter } from "../../../helpers/event-writer-doubles.js"
 import { createOutputSession } from "../../../../src/orchestration/session-store/output-session.js"
 
 type Emit = ReturnType<typeof createEmit>
@@ -29,7 +30,7 @@ it("counts across tool results and follow-up messages until the next logical tur
   const push = (patch: ChatEntryPatch) => { patches.push(patch) }
   const outputSession = createOutputSession({ executionCwd: "/workspace", updateEntry: push })
   const adapter = new SessionEventAdapter({ updateEntry: push, outputSession })
-  adapter.connect(bus)
+  const disconnect = connectSessionOutput({ bus, writer: discardingSessionFactWriter() }, adapter, "test-session-output")
   const clock = spyOn(performance, "now").mockImplementation(() => now)
   try {
     nextFrame()
@@ -95,7 +96,7 @@ it("counts across tool results and follow-up messages until the next logical tur
     expect(publishedChars(patches)).toBe(0)
   } finally {
     clock.mockRestore()
-    adapter.disconnect()
+    disconnect()
     outputSession.dispose()
   }
 })

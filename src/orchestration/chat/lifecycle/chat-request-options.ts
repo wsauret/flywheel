@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
 import { resolveSessionDir } from "../../../infra/platform/files/paths.js"
-import type { StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import type { AgentHostContextOptions } from "../../agent-runtime/runner/turn-host/types.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
 import type { AgentConversation, AgentOptions, RoleHold, RunnerToolSurfaces } from "../../agent-runtime/types.js"
@@ -12,7 +11,6 @@ import type { ChatSessionDeps } from "../types.js"
 interface ChatRequestOptionsInput {
   readonly deps: ChatSessionDeps
   readonly surfaces: Required<Pick<RunnerToolSurfaces, "background" | "foregroundBashHold" | "askUser">>
-  readonly applyNestedStoredFact: (event: StoredFact) => void | Promise<void>
   readonly awaitDurableFacts: () => Promise<void>
   /** The chat's provider session identity, which its sends and its pre-start share. */
   readonly providerSessionKey: () => string
@@ -24,7 +22,7 @@ interface ChatRequestOptionsInput {
  * started is the one that the send asks for.
  */
 export function createChatRequestOptions(input: ChatRequestOptionsInput) {
-  const { deps, surfaces, applyNestedStoredFact } = input
+  const { deps, surfaces } = input
   const { sessionId, projectRoot, userDataRoot, accountHome } = deps
   // The chat role's pair that the chat resolved first, which every later send and pre-start keeps (ARCH-RUNTIME-082).
   const roleHold: RoleHold = {}
@@ -71,7 +69,6 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
         ...(deps.sessionMessaging ? { sessions: deps.sessionMessaging } : {}),
       },
       sessionEventWriter: deps.infra.sessionEventWriter,
-      applyNestedStoredFact,
       sessionEventStore: deps.infra.eventStore,
       sessionEventReader: deps.infra.projectionReader,
       ...(deps.subagentSessions ? { subagentSessions: deps.subagentSessions } : {}),

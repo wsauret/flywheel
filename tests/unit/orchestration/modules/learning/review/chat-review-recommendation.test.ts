@@ -99,7 +99,6 @@ function makeLifecycle(seedContext?: string, treeWriter = makeMemoryTreeWriter()
     state,
     askUser: askUserStub(),
     setConnectionState() {},
-    applyNestedStoredFact: () => {},
     awaitDurableFacts: async () => {},
   })
   return { lifecycle, runners, eventBus, chatStarted: chatStarted.promise, reviewStarted: reviewStarted.promise }

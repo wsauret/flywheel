@@ -13,7 +13,8 @@ import { createHandoffTool } from "../../../../../src/orchestration/agent-runtim
 import { messageInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
 import { createEmit, EventBus } from "../../../../../src/infra/substrate/events/event-bus.js";
 import { createRunnerBusBridge } from "../../../../../src/orchestration/agent-runtime/runner/bus-bridge.js";
-import { SessionEventAdapter } from "../../../../../src/orchestration/session-store/event-adapter.js";
+import { connectSessionOutput, SessionEventAdapter } from "../../../../../src/orchestration/session-store/event-adapter.js";
+import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js";
 import { createOutputSession } from "../../../../../src/orchestration/session-store/output-session.js";
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
@@ -178,7 +179,7 @@ describe("agent loop wait settlement", () => {
       },
       outputSession,
     });
-    adapter.connect(eventBus);
+    const disconnect = connectSessionOutput({ bus: eventBus, writer: discardingSessionFactWriter() }, adapter, "test-session-output");
 
     const client = makeFakeLLMClient([
       {
@@ -231,7 +232,7 @@ describe("agent loop wait settlement", () => {
       onEvent: () => {},
     });
 
-    adapter.disconnect();
+    disconnect();
     outputSession.dispose();
     expect(result.kind).toBe("input_closed");
     expect(waitingStates).toEqual([true, false, true]);

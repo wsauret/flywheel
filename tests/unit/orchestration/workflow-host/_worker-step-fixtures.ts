@@ -63,7 +63,7 @@ export function handoverWorker(dir: string, createAgent: AgentFactory, commandHa
     sessionEventWriter: createSessionFactWriter({ sessionId: workflowId, writer: commandHandover.writer }),
     attachChildProjection: async input => ({
       onEvent: event => emit(event.type, { sessionId: input.sessionId, data: event.data }),
-      lifecycle: {}, queueUserMessage() {}, updateMetrics() {}, updateBackgroundCommands: commands => onBackgroundCommandsChanged?.(commands), updateForegroundBash() {}, updateOperations() {}, dispose: async () => {},
+      applyProjectionEvent() {}, lifecycle: {}, queueUserMessage() {}, updateMetrics() {}, updateBackgroundCommands: commands => onBackgroundCommandsChanged?.(commands), updateForegroundBash() {}, updateOperations() {}, dispose: async () => {},
     }),
     skills: repoDefinitions().skills(),
     availability: () => fixedAvailability({ personas }),

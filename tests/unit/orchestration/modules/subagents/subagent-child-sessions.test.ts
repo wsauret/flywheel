@@ -28,6 +28,9 @@ import { createWorkflowRunReader } from "../../../../../src/orchestration/module
 import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js"
 import { readConversationBackgroundNotifications } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { quietOutputCollaborators } from "../../../../helpers/output-projection-deps.js"
+import { createNestedToolFactPublisher } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js"
+import { readDefinition } from "../../../../../src/orchestration/agent-runtime/tools/read/read.js"
+import { nestedContext } from "../../agent-runtime/tools/dispatch/_nested-tool-dispatch-fixtures.js"
 
 const createHarness = subagentChildHarnesses()
 
@@ -260,6 +263,24 @@ test("direct child publishes later output to its retained session subscription",
     }))
     emitToolInputComplete(options.onEvent, { id: "child-read", name: "read", modelRequestId: "child-request", input: { path: "child.txt" }, execution: { mode: "foreground", trace_kind: "tool" } }, { parentToolUseId: "test-tool-use" })
     emitToolResult(options.onEvent, "child-read", [{ type: "text", text: "child tool result" }], "ok", { parentToolUseId: "test-tool-use" })
+    // A script's calls reach the child's own view once each, after they commit, and never its parent's.
+    emitToolInputComplete(options.onEvent, { id: "child-code", name: "code", modelRequestId: "child-request", input: { input: 'return tools.read({path:"nested.txt"})' }, execution: { mode: "foreground", trace_kind: "tool" } }, { parentToolUseId: "test-tool-use" })
+    const scripted = createNestedToolFactPublisher({ ...nestedContext(), sessionId: child, sessionEventWriter: options.sessionEventWriter })
+    const nestedCall = { id: "child-code#1", name: "read", input: { path: "nested.txt" } }
+    const nestedMeta = { parentToolUseId: "child-code", modelRequestId: "child-request" }
+    const nestedRows = () => harness.sessionStore.get(child)?.outputBlocks().filter((block) => block.kind === "tool" && block.id === nestedCall.id) ?? []
+    await scripted.input(nestedCall, readDefinition, nestedMeta)
+    await sessionStoreReaches(harness, () => nestedRows().length > 0)
+    expect(nestedRows()).toEqual([expect.objectContaining({ name: "read", presentation: { name: "Read", detail: "nested.txt" } })])
+    expect(nestedRows()[0]).not.toHaveProperty("content")
+    // Over the inline limit, so the stored result holds a content reference.
+    const nestedResult = `${"nested payload ".repeat(400)}nested tail`
+    await scripted.result(nestedCall, { content: nestedResult, outcome: "ok" }, nestedMeta)
+    emitToolResult(options.onEvent, "child-code", [{ type: "text", text: "1" }], "ok", { parentToolUseId: "test-tool-use" })
+    await sessionStoreReaches(harness, () => nestedRows().some((row) => row.kind === "tool" && row.content !== undefined))
+    expect(nestedRows()).toEqual([expect.objectContaining({ status: "completed", content: nestedResult })])
+    expect(harness.store.read({ aggregateId: `session:${child}`, types: ["tool.result.recorded"] }).find((fact) => fact.payload.toolUseId === nestedCall.id)?.version).toBe(4)
+    expect(JSON.stringify(harness.sessionStore.get(root.sessionId)?.outputBlocks())).not.toContain(nestedCall.id)
     emitContextUpdate(options.onEvent, { promptTokens: 250, contextWindow: 1000 }, "test-tool-use")
     await options.sessionEventWriter!.record({
       type: "model.usage.measured", version: 5, actor: "provider",
@@ -272,13 +293,13 @@ test("direct child publishes later output to its retained session subscription",
         currency: "USD", budgetStreamId: child,
       },
     })
-    const publishedLaterOutput = () => patches.slice(before).some((patch) =>
+    const publishedLaterOutput = (text: string) => patches.slice(before).some((patch) =>
       "sessionId" in patch.cursor && patch.cursor.sessionId === child && patch.payload.kind === "output.delta"
-      && JSON.stringify(patch.payload).includes("later child output"),
+      && JSON.stringify(patch.payload).includes(text),
     )
     const outputPublished = new Promise<void>((resolve) => {
       onPublish = () => {
-        if (publishedLaterOutput() && JSON.stringify(patches.slice(before)).includes("child-read")) resolve()
+        if (["later child output", "child-read", nestedCall.id].every(publishedLaterOutput)) resolve()
       }
       onPublish()
     })
@@ -287,8 +308,6 @@ test("direct child publishes later output to its retained session subscription",
       && harness.sessionStore.get(child)?.contextPercent === 25
     )
     await outputPublished
-    expect(publishedLaterOutput()).toBe(true)
-    expect(JSON.stringify(patches.slice(before))).toContain("child-read")
     expect(harness.sessionStore.get(child)).toMatchObject({ tokens: 650, cost: 0.5, billedCost: 0.5, contextPercent: 25, contextPromptTokens: 250 })
     expect(harness.sessionStore.get(root.sessionId)).toMatchObject({ tokens: 41, contextPercent: 7, runnerState: "absent" })
     options.lifecycle.onTurnParked?.({ turnCount: 1, activeBackgroundCount: 0, handoffWritten: false, parkedOnBackgroundWork: false, waitRequested: false, userResumeRequired: true, park: "interrupted" })
@@ -310,8 +329,8 @@ test("direct child publishes later output to its retained session subscription",
     const facts = harness.store.read({ aggregateId: `session:${child}` })
     expect(facts.filter((fact) => fact.type === "model.usage.measured")).toHaveLength(1)
     expect(facts.filter((fact) => fact.type === "model.context.measured")).toHaveLength(1)
-    expect(facts.filter((fact) => fact.type === "tool.input.completed")).toHaveLength(1)
-    expect(facts.filter((fact) => fact.type === "tool.result.recorded")).toHaveLength(1)
+    expect(facts.filter((fact) => fact.type === "tool.input.completed")).toHaveLength(3)
+    expect(facts.filter((fact) => fact.type === "tool.result.recorded")).toHaveLength(3)
     expect(JSON.stringify(harness.store.read({ aggregateId: `conversation:${options.conversation.conversationId}` }))).toContain("retained child answer")
   } finally {
     done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })

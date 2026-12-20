@@ -1,6 +1,6 @@
 import { Cause, Effect, Exit, Fiber, Scope } from "effect";
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js";
-import { requireToolInputCommit, toolInputRefusal } from "../../../session/persistence/session-fact-writer.js";
+import { recordNestedToolFact, toolInputRefusal } from "../../../session/persistence/session-fact-writer.js";
 import { toolExpression } from "./tool-expression.js";
 import { awaitWithAbortSignal, mergeAbortSignals } from "../../../../infra/timing/abort.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
@@ -415,12 +415,7 @@ export function createNestedToolFactPublisher(context: ToolContext, scheduling: 
     const facts = await runInTaskSlices(`nested-facts:${type}`, work, scheduling);
     await after;
     for (const { fact, contentRows } of facts) {
-      const stored = await writer.record(fact, contentRows);
-      if (type === "tool.input.completed" && fact.type === "tool.input.completed" && context.sessionId) {
-        requireToolInputCommit(context.sessionId, fact, stored);
-      }
-      if (stored === null) throw new Error(`Nested tool fact '${fact.type}' was not persisted.`);
-      await context.applyNestedStoredFact?.(stored);
+      await recordNestedToolFact(writer, context.sessionId, fact, contentRows);
     }
   };
   const recordEvent = (event: NestedRuntimeEvent): Promise<void> => recordFacts(event.type, durableFactsWork(event));

@@ -1,9 +1,9 @@
 import type { NestedToolFactPublisher } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import type { DispatchedToolContext, RuntimeTool } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
-import type { SessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
-import type { EventPayload, StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
+import { createSessionFactWriter, type SessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
+import { storedFact, type EventStoreAppend } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
-import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js";
+import { discardingSessionFactWriter, refusingEventWriter } from "../../../../../helpers/event-writer-doubles.js";
 
 const FIXTURE_SECRET = ["Bearer", "fixturevalue123"].join(" ");
 
@@ -40,25 +40,14 @@ export function eventPublisher(events: string[]): NestedToolFactPublisher {
   };
 }
 
-type RecordedFact = Parameters<SessionFactWriter["record"]>[0];
-
-function storedFact(fact: RecordedFact, position: number): StoredFact {
-  return { aggregateId: "session:session", type: fact.type, version: fact.version, timestamp: Date.now(), actor: fact.actor,
-    sessionId: "session", payload: fact.payload, position, id: `event-${position}`, seq: position };
-}
-
-/** A fact writer that keeps each fact it records in `facts` and stores it at the next position, from 1. */
-export function factRecordingWriter(facts: Array<{ readonly type: string; readonly payload: EventPayload }>): SessionFactWriter {
-  return discardingSessionFactWriter({
-    recordBatch: async () => { throw new Error("unused request audit"); },
-    record: async (fact) => {
-      facts.push(fact);
-      return storedFact(fact, facts.length);
+/** A real session writer over a store that records appends in commit order. */
+export function committingFactWriter(appends: EventStoreAppend[]): SessionFactWriter {
+  return createSessionFactWriter({ sessionId: "session", writer: refusingEventWriter({
+    append: async (event) => {
+      appends.push(event);
+      return storedFact(event, { position: appends.length, id: `event-${appends.length}`, seq: appends.length - 1 });
     },
-    recordGuarded: async () => null,
-    transaction: async (fn) => { fn(); },
-    dispose: () => {},
-  });
+  }) });
 }
 
 /** One nested result whose text parts hold a credential and about 160 KB of ordinary text. */
@@ -79,7 +68,8 @@ export function resultRecordingWriter(records: string[], refusedToolUseId?: stri
       const stored = JSON.stringify([fact.payload, contentRows]);
       const redacted = stored.includes("[redacted secret]") && !stored.includes(FIXTURE_SECRET);
       records.push(`${toolUseId}:${redacted ? "redacted" : "raw"}`);
-      return storedFact(fact, records.length);
+      return storedFact({ ...fact, aggregateId: "session:session", sessionId: "session", timestamp: Date.now() },
+        { position: records.length, id: `event-${records.length}`, seq: records.length - 1 });
     },
     recordGuarded: async () => null,
     transaction: async (fn) => { fn(); },

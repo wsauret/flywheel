@@ -263,7 +263,7 @@ describe("child execution resources", () => {
         },
       },
       attachProjection: async () => ({
-        onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
+        onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
         async dispose() { closed = true },
       }),
     })
@@ -293,7 +293,7 @@ describe("child execution resources", () => {
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
       writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
-        onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
+        onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
         async dispose() {
           closeCount += 1
           closing.resolve()
@@ -331,7 +331,7 @@ describe("child execution resources", () => {
       eventStore: asAsyncEventReadSurface(store), projectionReader: counter.reader,
       writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
-        onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
+        onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
         updateMetrics(metrics) { contextPercents.push(metrics.contextPercent) },
         async dispose() {},
       }),
@@ -360,7 +360,7 @@ describe("child execution resources", () => {
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
       writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
-        onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
+        onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
         async dispose() {},
       }),
     })
@@ -383,7 +383,7 @@ describe("child execution resources", () => {
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
       writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
-        onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
+        onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {},
         updateMetrics() { throw new Error("initial metrics failed") },
         async dispose() { closed = true },
       }),

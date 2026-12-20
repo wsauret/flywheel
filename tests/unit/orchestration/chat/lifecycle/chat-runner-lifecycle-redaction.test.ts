@@ -66,7 +66,6 @@ describe("chat runner lifecycle secret redaction (provenance policy)", () => {
       deps,
       eventBus: new EventBus(),
       session: outputSessionStub("session-redaction"),
-      applyNestedStoredFact: () => {},
       state,
       askUser: askUserStub(),
       setConnectionState() {},

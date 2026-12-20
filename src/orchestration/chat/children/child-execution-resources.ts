@@ -1,6 +1,5 @@
 import { Effect, Exit, Scope } from "effect"
 import { createEmit, EventBus, type EmitFn } from "../../../infra/substrate/events/event-bus.js"
-import { FLYWHEEL_EVENT_TYPES } from "../../../infra/substrate/events/events.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { resolveSessionDir } from "../../../infra/platform/files/paths.js"
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
@@ -12,6 +11,7 @@ import { holdChildReconciliationIndex } from "../../session/control/children/chi
 import { releaseConversationTreeProjection } from "../../session/conversation/conversation-projection.js"
 import { subscribeSessionRuntimeFacts } from "../../session/persistence/create-session-infra.js"
 import { createSessionFactWriter, type SessionFactWriter } from "../../session/persistence/session-fact-writer.js"
+import { connectSessionOutput } from "../../session-store/event-adapter.js"
 
 export interface ChildExecutionResources {
   readonly sessionId: string
@@ -81,6 +81,7 @@ export async function openChildExecutionResources(input: ChildExecutionInput): P
   const scope = Effect.runSync(Scope.make())
   const errors: unknown[] = []
   let projection: Awaited<ReturnType<AttachChildSessionProjection>> | undefined
+  let disconnectOutput: (() => void) | undefined
   let settlement: Promise<void> | undefined
   const settle = (): Promise<void> => {
     settlement ??= Effect.runPromise(Scope.close(scope, Exit.void)).then(() => {
@@ -126,6 +127,7 @@ export async function openChildExecutionResources(input: ChildExecutionInput): P
       },
       () => resources.eventWriter.dispose(),
       () => resources.budgetStore.dispose(),
+      () => disconnectOutput?.(),
       () => projection?.dispose(),
       () => releaseConversationTreeProjection(input.eventStore, input.conversationId),
       () => resources.releaseReconciliationIndex(),
@@ -156,15 +158,15 @@ export async function openChildExecutionResources(input: ChildExecutionInput): P
       settle,
       async attach(attachProjection) {
         const kind: ChildSessionKind = input.kind === "workflow-agent" ? { kind: input.kind, workflowId: input.workflowId } : {}
-        projection = await attachProjection?.({
+        const view = await attachProjection?.({
           ...kind,
           sessionId: input.sessionId, conversationId: input.conversationId, description: input.description,
           executionCwd: input.executionCwd, eventStore: input.eventStore, projectionReader: input.projectionReader,
         })
-        projection?.updateMetrics(await resources.budgetStore.metrics())
-        resources.bus.subscribeToTypes(FLYWHEEL_EVENT_TYPES, (event) => {
-          projection?.onEvent(event)
-        }, { delivery: "direct", deliveryClass: "critical", label: "child-session-output" })
+        projection = view
+        if (view === undefined) return
+        view.updateMetrics(await resources.budgetStore.metrics())
+        disconnectOutput = connectSessionOutput({ bus: resources.bus, writer: resources.eventWriter }, view, "child-session-output")
       },
     }
   } catch (error) {

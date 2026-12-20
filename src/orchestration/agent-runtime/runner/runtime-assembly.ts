@@ -178,7 +178,6 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
     ...loopUsageSettlement({ options, conversation, settlement: usageSettlement, budgetStreamId, parentToolUseId: durableToolParentUseId }),
     ...(requestAttribution ? { requestAttribution } : {}),
     sessionEventWriter: options.sessionEventWriter,
-    applyNestedStoredFact: options.applyNestedStoredFact,
     ...(options.capabilityAccess ? { capabilityAccess: options.capabilityAccess } : {}),
     currentTurn: input.currentTurn,
     onConnectionState: options.lifecycle.onConnectionState,

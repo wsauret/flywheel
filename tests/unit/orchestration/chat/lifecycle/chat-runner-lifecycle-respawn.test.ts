@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 
 import { EventBus } from "../../../../../src/infra/substrate/events/event-bus"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types"
+import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types"
 import { tryOpenConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { temporaryDirectories } from "../../../../helpers/directories"
 import { createChatRunnerLifecycle } from "../../../../../src/orchestration/chat/lifecycle/runner-lifecycle"
@@ -387,20 +387,6 @@ describe("chat runner lifecycle stranded-input respawn", () => {
         ["chat", { roleId: "chat", model: roleRef.model, effort: "high", providerOptions: roleRef.providerOptions }],
       ]),
     })
-    const nestedEvent: StoredFact = {
-      aggregateId: "session-respawn",
-      type: "tool.execution.completed",
-      version: 1,
-      timestamp: 1,
-      actor: "test",
-      sessionId: "session-respawn",
-      payload: {},
-      position: 1,
-      id: "event-1",
-      seq: 0,
-    }
-    const projectedNestedEvents: StoredFact[] = []
-    deps.infra.toolExecutionStore.applyStoredFact = async (event) => { projectedNestedEvents.push(event) }
     const state = new ChatSessionState(undefined, () => {})
     const eventBus = new EventBus()
     const busEvents: Array<{ type: string; sessionId?: string }> = []
@@ -409,7 +395,6 @@ describe("chat runner lifecycle stranded-input respawn", () => {
       deps,
       eventBus,
       session: outputSessionStub("session-respawn"),
-      applyNestedStoredFact: (event) => { deps.infra.toolExecutionStore.applyStoredFact(event) },
       state,
       askUser: askUserStub(),
       setConnectionState() {},
@@ -419,8 +404,6 @@ describe("chat runner lifecycle stranded-input respawn", () => {
     lifecycle.enqueueInput("first message")
     await flushMicrotasks()
     expect(resolvers.length).toBe(1)
-    runnerOptions[0]?.applyNestedStoredFact?.(nestedEvent)
-    expect(projectedNestedEvents).toEqual([nestedEvent])
     const owner = runnerOptions[0]?.runtimeSurfaces?.background
     if (!owner) throw new Error("expected chat background owner")
 

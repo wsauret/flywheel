@@ -180,7 +180,6 @@ function createSubagentsRuntime(services: ModuleRuntimeServices): SubagentsRunti
       ...(services.conversation.awaitDurableFacts ? { awaitDurableFacts: services.conversation.awaitDurableFacts } : {}),
       ...(services.auditObserver ? { auditObserver: services.auditObserver } : {}),
       ...(services.usageObserver ? { usageObserver: services.usageObserver } : {}),
-      applyNestedStoredFact: services.applyNestedStoredFact,
       ...(services.sessionEventStore ? { sessionEventStore: services.sessionEventStore } : {}),
       ...(services.projectionReader ? { sessionEventReader: services.projectionReader } : {}),
       captureRuntimeConfig: services.captureRuntimeConfig,

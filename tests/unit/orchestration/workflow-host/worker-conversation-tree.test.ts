@@ -30,6 +30,8 @@ import type { AttachChildSessionProjection } from "../../../../src/orchestration
 import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks"
 import { CONTEXT_FILE_THRESHOLD_BYTES, contextSections, type ContextFilesLocation } from "../../../../src/workflows/context-bundle/context-files"
 import type { ComposeAttemptBrief } from "../../../../src/workflows/vm/host/attempt-runner"
+import { createNestedToolFactPublisher } from "../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch"
+import { nestedContext, nestedTool } from "../agent-runtime/tools/dispatch/_nested-tool-dispatch-fixtures"
 let baseDir: string
 let store: LocalSqliteEventStore
 const sessionId = "s_worker_tree"
@@ -328,6 +330,39 @@ describe("worker conversation tree", () => {
     const branch2 = await afterSecond!.getBranch()
     await afterSecond!.dispose()
     expect(branch2).toHaveLength(4)
+  })
+
+  it("shows the calls of the agent's scripts in its own view once each, after they commit", async () => {
+    const conversationId = "conv-worker-script"
+    let blocks: readonly AnyBlock[] = []
+    const attach = childSessionProjectionAttachment({
+      openSessionRuntime: (options) => options.sessionId,
+      updateChatEntry: (_id, patch) => { if (patch.outputBlocks) blocks = patch.outputBlocks },
+      remove: async () => {},
+    })
+    const call = { id: "agent-code#1", name: "probe", input: {} }
+    const meta = { parentToolUseId: "agent-code", modelRequestId: "agent-request" }
+    const factory: AgentFactory = (options) => {
+      const agent = makeCapturingFactory([], "answer")(options)
+      const scripted = createNestedToolFactPublisher({ ...nestedContext(), sessionId: conversationOf(options).sessionId, sessionEventWriter: options.sessionEventWriter })
+      const published = Promise.withResolvers<void>()
+      return {
+        ...agent,
+        send(...args) {
+          agent.send(...args)
+          void (async () => {
+            await scripted.input(call, nestedTool("probe", async () => ({ content: "", outcome: "ok" })), meta)
+            await scripted.result(call, { content: `${"script payload ".repeat(400)}script tail`, outcome: "ok" }, meta)
+          })().then(published.resolve, published.reject)
+        },
+        done: published.promise.then(() => agent.done),
+      }
+    }
+    await makeWorker(factory, sessionId, asAsyncEventWriter(store), undefined, attach)(makeStep(), attemptBrief("do the work", "step task"), undefined, conversationId)
+
+    expect(blocks.filter((block) => block.kind === "tool" && block.id === call.id)).toEqual([
+      expect.objectContaining({ name: "probe", status: "completed", content: expect.stringContaining("script tail") }),
+    ])
   })
 
   it("opens with text then images and keeps both in the reset brief across resume", async () => {

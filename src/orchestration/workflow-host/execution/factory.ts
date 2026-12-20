@@ -2,7 +2,7 @@ import { createEmit, type EventBus, type EmitFn } from "../../../infra/substrate
 import { personaRoleIds } from "../../../workflows/definitions/definition-registry.js"
 import type { ControlInterruption, PlannedCutInterrupt, TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
-import type { AsyncEventStateReadSurface, AsyncEventWriter, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import type { SessionManager } from "../../session/manager.js"
 import { createSessionMessaging } from "../../session/control/messaging/session-messaging.js"
 import { installedChildSessionHistory } from "../../session/control/module-session-operations.js"
@@ -62,7 +62,6 @@ interface CreateWorkflowHostInput {
   attachChildProjection?: AttachChildSessionProjection
   initializeInfra: () => SessionResources
   agentInputs: WorkflowAgentInputs
-  applyNestedStoredFact: (event: StoredFact) => void | Promise<void>
   /** Runs after durable definition replay accepts the pinned revision and before any model role is resolved. */
   onDefinitionAccepted?: () => void | Promise<void>
   onPostPreflight?: () => void | Promise<void>
@@ -198,7 +197,6 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
       attachChildProjection: input.attachChildProjection,
       createObserverChain: createAgentObserverChain,
       sessionEventWriter: infra.sessionEventWriter,
-      applyNestedStoredFact: input.applyNestedStoredFact,
       commandEvidenceSource,
       resolvedAgents,
       skills,

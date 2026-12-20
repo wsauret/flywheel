@@ -5,7 +5,12 @@ import { ChatSessionState } from "../../../../src/orchestration/chat/types.js"
 import { capabilityAccessHolding } from "../agent-runtime/tools/_fixtures"
 import type { Agent, AgentFactory, AgentOptions, AgentRunResult } from "../../../../src/orchestration/agent-runtime/types.js"
 import type { ResolvedRoles } from "../../../../src/orchestration/config/roles.js"
-import { createTestChatSessionDeps } from "./_chat-session-agent-runtime-fixtures"
+import { captureBlocks, createTestChatSessionDeps } from "./_chat-session-agent-runtime-fixtures"
+import { createNestedToolFactPublisher } from "../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js"
+import { readDefinition } from "../../../../src/orchestration/agent-runtime/tools/read/read.js"
+import { committingFactWriter, nestedContext } from "../agent-runtime/tools/dispatch/_nested-tool-dispatch-fixtures.js"
+import { countStateRequests } from "../../../helpers/state-requests.js"
+import type { StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 
 describe("ChatTurnMailbox.enqueueNextTurn", () => {
   it("batches text and attachments without merging messages that have dispatch IDs", () => {
@@ -261,4 +266,45 @@ describe("chat title environment refresh", () => {
     ])
     await session.dispose()
   })
+})
+
+it("shows each chat script call and tracks its execution without rereading committed content", async () => {
+  const executions: StoredFact[] = []
+  const started = Promise.withResolvers<AgentOptions>()
+  const done = Promise.withResolvers<AgentRunResult>()
+  const view = captureBlocks()
+  const deps = createTestChatSessionDeps({
+    sessionId: "session", updateEntry: view.updateEntry,
+    createAgent: (options) => ({ send() { started.resolve(options) }, abort() {}, done: done.promise }),
+  })
+  const reads = countStateRequests(deps.infra.eventStore)
+  const session = createChatSession({ onError: () => {}, onEnded: () => {} }, {
+    ...deps,
+    infra: {
+      ...deps.infra, eventStore: reads.reader, sessionEventWriter: committingFactWriter([]),
+      toolExecutionStore: { ...deps.infra.toolExecutionStore, applyStoredFact: async (fact) => { executions.push(fact) } },
+    },
+  })
+  try {
+    expect(session.requestWithContext("run the script", "backlog")).toBe(true)
+    const options = await started.promise
+    const scripted = createNestedToolFactPublisher({ ...nestedContext(), sessionEventWriter: options.sessionEventWriter })
+    const meta = { parentToolUseId: "chat-code", modelRequestId: "chat-request" }
+    const results = ["short", "line\n".repeat(1_000), "last\n".repeat(2_000)]
+    reads.take()
+    for (const [index, content] of results.entries()) {
+      const call = { id: `chat-code#${index + 1}`, name: "read", input: { path: `sample-${index}.txt` } }
+      await scripted.input(call, readDefinition, meta)
+      await scripted.result(call, { content, outcome: "ok" }, meta)
+      expect(reads.take().filter((request) => request.method === "contentFor")).toHaveLength(0)
+    }
+    done.resolve({ servedRequests: 1, durationMs: 1, terminal: { kind: "completed" } })
+    await session.awaitTurnSettlement()
+    expect(view.blocks().flatMap((block) => block.kind === "tool" ? [block.content] : [])).toEqual(results)
+    expect(executions.filter((fact) => fact.type === "tool.input.completed")).toHaveLength(results.length)
+    expect(executions.filter((fact) => fact.type === "tool.result.recorded").map((fact) => fact.payload.content)).toEqual(results)
+  } finally {
+    done.resolve({ servedRequests: 0, durationMs: 0, terminal: { kind: "aborted" } })
+    await session.dispose()
+  }
 })

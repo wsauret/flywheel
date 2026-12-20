@@ -17,6 +17,7 @@ import type { ConversationRolePickFact } from "./conversation-role-pick-facts.js
 import type { ConversationPromptFixedFact } from "./conversation-prompt-baseline-facts.js"
 import { durableOwnerAggregate, durableOwnerId, type DurableOwner } from "../../../infra/substrate/facts/durable-owner.js"
 import type { DurableToolInput } from "../../../infra/substrate/runtime-facts/durable-tool-input.js"
+import { inlineCommittedToolContentFact } from "../../../infra/substrate/store/tool-content-hydration.js"
 
 export type SessionFact = SessionRuntimeFact | ToolContentReferenceFact | FileMutationFact | AgentInputFact | ChatTurnStopFact | ChatReadRecordedFact | ProviderRequestAuditFact | ModuleSessionFact | ConversationCheckpointFact | ConversationRolePickFact | ConversationPromptFixedFact
 const log = Log.create({ service: "session-fact-writer" })
@@ -87,6 +88,31 @@ export function requireToolInputCommit(sessionId: string, fact: ToolInputFact, s
     || stored.payload.modelRequestId !== modelRequestId || stored.payload.toolUseId !== toolUseId
     || stored.payload.parentToolUseId !== parentToolUseId || stored.payload.toolName !== toolName
     || stored.payload.inputSha256 !== inputSha256) throw toolInputRefusal()
+}
+
+type NestedToolView = (fact: StoredFact) => void | Promise<void>
+const nestedToolViews = new WeakMap<SessionFactWriter, NestedToolView>()
+
+/** Binds the live transcript to this execution's writer, just like the input
+ *  receipts below. A release cannot disconnect a later attachment. */
+export function subscribeNestedToolFacts(writer: SessionFactWriter, view: NestedToolView): () => void {
+  nestedToolViews.set(writer, view)
+  return () => { if (nestedToolViews.get(writer) === view) nestedToolViews.delete(writer) }
+}
+
+/** A script's call bypasses the bus. Commit it once, verify the input receipt
+ *  before it can appear, and wait for the owning session to consume it.
+ *  A failed write or delivery rejects the publication. */
+export async function recordNestedToolFact(
+  writer: SessionFactWriter,
+  sessionId: string | undefined,
+  fact: SessionRuntimeFact | ToolContentReferenceFact,
+  contentRows?: readonly ToolContentRow[],
+): Promise<void> {
+  const stored = await writer.record(fact, contentRows)
+  if (fact.type === "tool.input.completed" && sessionId) requireToolInputCommit(sessionId, fact, stored)
+  if (stored === null) throw new Error(`Nested tool fact '${fact.type}' was not persisted.`)
+  await nestedToolViews.get(writer)?.(contentRows ? inlineCommittedToolContentFact(stored, contentRows) : stored)
 }
 
 /** One registered call: the input its handler runs with, once the dispatcher

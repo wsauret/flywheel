@@ -4,7 +4,7 @@ import { createEmit, type EventBus } from "../../../infra/substrate/events/event
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { ConnectionState } from "../../../infra/substrate/events/output-blocks.js"
 import type { ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
-import { PersistenceWriteRefused, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-store-types.js"
 import { wakeInput, type AgentLoopWakeInput, type TurnEndedContext } from "../../../infra/substrate/events/agent-loop-events.js"
 import { randomUUID } from "node:crypto"
 
@@ -68,7 +68,6 @@ interface ChatRunnerLifecycleInput {
   deps: ChatSessionDeps
   eventBus: EventBus
   session: OutputSession
-  applyNestedStoredFact: (event: StoredFact) => void | Promise<void>
   state: ChatSessionState
   askUser: AskUserController & { hasPendingQuestions(): boolean }
   setConnectionState: (state: ConnectionState) => void
@@ -76,7 +75,7 @@ interface ChatRunnerLifecycleInput {
 }
 
 export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInput): ChatPorts {
-  const { deps, session, state, askUser, setConnectionState, applyNestedStoredFact, awaitDurableFacts } = lifecycleInput
+  const { deps, session, state, askUser, setConnectionState, awaitDurableFacts } = lifecycleInput
   const emit = createEmit(lifecycleInput.eventBus)
   const turns = createChatTurnSlot()
   const generation = createAgentGeneration({ createRunner: deps.createAgent, closeTurnWithoutContext: turns.closeLiveTurn })
@@ -126,7 +125,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
   }, lifecycleInput.eventBus)
   background.addSettle(async () => { await moduleObserver.dispose() })
 
-  const moduleHosts = createChatModuleHosts(deps.moduleSelection, { deps, state, emit, background, foregroundBashHold, mailbox, applyNestedStoredFact, hasActiveTurn })
+  const moduleHosts = createChatModuleHosts(deps.moduleSelection, { deps, state, emit, background, foregroundBashHold, mailbox, hasActiveTurn })
   background.addSettle(() => moduleHosts.dispose())
 
   // A chat with no provider session identity yet takes one now, which its pre-start and its first run share: the
@@ -136,7 +135,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
   const chatProviderSessionKey = (): string => state.providerConversationId ?? (mintedProviderSessionKey ??= `agent-${randomUUID()}`)
 
   const requestOptions = createChatRequestOptions({
-    deps, surfaces: { background, foregroundBashHold, askUser }, applyNestedStoredFact, awaitDurableFacts, providerSessionKey: chatProviderSessionKey,
+    deps, surfaces: { background, foregroundBashHold, askUser }, awaitDurableFacts, providerSessionKey: chatProviderSessionKey,
   })
   // The session's engines live while a client shows it, which the session's owner reports (`ChatRunner.setShown`).
   const engines = createSessionEngines({

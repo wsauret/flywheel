@@ -26,6 +26,7 @@ import type { HeldBackgroundNotification } from "../session/conversation/queued-
 import type { ModuleId } from "../../protocol/runtime/module-ids.js"
 import type { RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js"
 import type { FlywheelEvent } from "../../infra/substrate/events/events.js"
+import type { OutputProjectionEvent } from "../../infra/substrate/output/output-projection-events.js"
 import type { RecordedRuntimeInvocation } from "../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import type { MetricsWriter } from "../session/persistence/create-session-infra.js"
 import type { ActiveBackgroundCommandDescriptor, BackgroundWorkTracking } from "../session/control/background-work/background-work.js"
@@ -517,6 +518,8 @@ interface PublishedChildSessionExecution extends ChildExecutionResources {
 /** A borrowed live view. The child execution owns its disposal after durable settlement. */
 interface ChildSessionProjection {
   onEvent(event: RuntimeEvent | FlywheelEvent): void
+  /** Projects already committed output without publishing it to the event bus. */
+  applyProjectionEvent(event: OutputProjectionEvent): void
   /** Projects a durably accepted message until its canonical user echo
    *  sends the queued batch. The row shows the raw arguments of an inline
    *  invocation, the identities its sending client shows it under, and the

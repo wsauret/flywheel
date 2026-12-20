@@ -32,7 +32,7 @@ test("an attached side host outlives turns, streams through the shared fold, and
   const lifecycle = createChatRunnerLifecycle({
     deps, state, eventBus: bus, session: outputSessionStub("parent"), askUser: askUserStub(),
     setConnectionState() {},
-    applyNestedStoredFact() {}, awaitDurableFacts: async () => {},
+    awaitDurableFacts: async () => {},
   })
   const host = lifecycle.chatModuleHosts.get(sideQuestionHost)!
   expect(host).toBeDefined()
@@ -86,7 +86,7 @@ test("disabled selection admits no side host", async () => {
   const lifecycle = createChatRunnerLifecycle({
     deps, state: new ChatSessionState(undefined, () => {}), eventBus: new EventBus(),
     session: outputSessionStub("disabled"), askUser: askUserStub(), setConnectionState() {},
-    applyNestedStoredFact() {}, awaitDurableFacts: async () => {},
+    awaitDurableFacts: async () => {},
   })
   expect(lifecycle.chatModuleHosts.get(sideQuestionHost)).toBeUndefined()
   await lifecycle.terminateBackgroundWorks()

@@ -389,7 +389,7 @@ describe("a step's loop notices", () => {
     }
     const worker = handoverWorker(dir, createAgent, authority, undefined, undefined, undefined, undefined, undefined, WORKFLOW, {
       attachChildProjection: async () => ({
-        onEvent() {}, lifecycle: {}, queueUserMessage() {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {},
+        onEvent() {}, applyProjectionEvent() {}, lifecycle: {}, queueUserMessage() {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {},
         updateOperations: (count) => { operations.push(count) }, dispose: async () => {},
       }),
     })

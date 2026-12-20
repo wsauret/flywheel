@@ -1,4 +1,3 @@
-import type { StoredFact } from "../../infra/substrate/store/event-store-types.js"
 import type { createEmit } from "../../infra/substrate/events/event-bus.js"
 import { composeModuleRuntimes, type ModuleRuntimes, type ModuleRuntimeHandle } from "../../infra/definitions/modules/module-runtime.js"
 import type { BackgroundExecutionOwner } from "../agent-runtime/background-execution/background-execution-owner.js"
@@ -20,7 +19,6 @@ export interface ChatModuleHostInput {
   readonly background: BackgroundExecutionOwner
   readonly foregroundBashHold: ForegroundBashHoldController
   readonly mailbox: Pick<ChatTurnMailbox, "parked" | "enqueueSilentSystem" | "enqueueHeldSilentSystem">
-  readonly applyNestedStoredFact: (event: StoredFact) => void | Promise<void>
   readonly hasActiveTurn: () => boolean
 }
 

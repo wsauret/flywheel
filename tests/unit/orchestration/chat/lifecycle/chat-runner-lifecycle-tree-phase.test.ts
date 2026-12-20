@@ -91,7 +91,6 @@ function makeLifecycle(setup: {
     deps,
     eventBus: new EventBus(),
     session: outputSessionStub("session-tree-phase"),
-    applyNestedStoredFact: () => {},
     state,
     askUser: askUserStub(),
     setConnectionState() {},

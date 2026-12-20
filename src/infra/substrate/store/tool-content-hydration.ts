@@ -5,10 +5,12 @@ import { InvariantViolation } from "../../guards/invariant.js"
 import { TOOL_CONTENT_REFERENCE_FACT_DEFINITIONS } from "../runtime-facts/runtime-fact-types.js"
 import {
   chatEntryToolContentReferences,
+  readToolContentReference,
   resolveToolContentReference,
   TOOL_TEXT_SITES,
   type ContentResolver,
   type ToolContentReference,
+  type ToolContentRow,
   type ToolTextSite,
 } from "../runtime-facts/tool-content.js"
 import type { ToolOutcome } from "../runtime-facts/tool-outcome.js"
@@ -52,6 +54,22 @@ export function storedToolContentReferences(fact: StoredFact): ToolContentRefere
  *  InvariantViolation. */
 export function hydrateToolContentFact(fact: StoredFact, toolContent: ContentResolver): StoredFact {
   return lowerToolContentFact(fact, (reference) => resolveReference(fact, toolContent, reference))
+}
+
+/** Lowers a fact that its writer has just committed together with `rows` to
+ *  its inline shape, as `hydrateToolContentFact` does. Each referenced text
+ *  comes from the row that carried it into the same commit, so nothing is read
+ *  back from the store or hashed again. */
+export function inlineCommittedToolContentFact(fact: StoredFact, rows: readonly ToolContentRow[]): StoredFact {
+  const committed: ContentResolver = {
+    resolve: (_sessionId, sha256) => rows.find((row) => row.sha256 === sha256)?.content ?? null,
+    resolveSessionContent: () => null,
+  }
+  return lowerToolContentFact(fact, (reference) => readToolContentReference(committed, fact.sessionId, reference, {
+    eventType: fact.type,
+    eventPosition: fact.position,
+    aggregateId: fact.aggregateId,
+  }))
 }
 
 /** Lowers one stored fact as `hydrateToolContentFact` does, with an empty

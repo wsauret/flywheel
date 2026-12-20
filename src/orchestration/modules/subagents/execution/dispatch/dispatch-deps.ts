@@ -1,5 +1,5 @@
 import type { AgentDefinition } from "../../../../../infra/definitions/agent-definition.js"
-import type { AsyncEventStateReadSurface, StoredFact } from "../../../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface } from "../../../../../infra/substrate/store/event-store-types.js"
 import type { ModelFamily } from "../../../../../infra/providers/llm/models/model-family.js"
 import type { ModelInfo, ModelsClient } from "../../../../../infra/providers/llm/models/models.js"
 import type { ProviderRequestOptions } from "../../../../../infra/providers/llm/access/provider-options.js"
@@ -56,7 +56,6 @@ export interface SubagentDispatchDeps {
   waitForEventCapacity?: AgentOptions["waitForEventCapacity"]
   auditObserver?: RunnableAgentOptions["auditObserver"]
   usageObserver?: RunnableAgentOptions["usageObserver"]
-  applyNestedStoredFact?: (event: StoredFact) => void | Promise<void>
   sessionEventStore?: AsyncEventStateReadSurface
   proactiveCompactionThreshold?: () => number
   captureRuntimeConfig: RunnableAgentOptions["captureRuntimeConfig"]

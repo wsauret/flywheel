@@ -1,7 +1,7 @@
 import type { LearningReviewRun } from "./request/module-services/review-types.js";
 import type { AgentDefinition } from "../../infra/definitions/agent-definition.js";
 import type { AuthContext } from "../../infra/providers/auth/auth-context.js";
-import type { AsyncEventStateReadSurface, StoredFact } from "../../infra/substrate/store/event-store-types.js";
+import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js";
 import type { AccessProviderId, ModelUnavailableMissing } from "../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../infra/providers/llm/models/model-family.js";
 import type { ProviderErrorCopy, ProviderRecovery, RequestFault } from "../../infra/providers/llm/errors/provider-error-copy.js";
@@ -393,8 +393,6 @@ interface AgentBaseOptions {
   auditObserver?: (fact: ProviderRequestAuditFact) => void;
   /** In-memory observer of each canonical usage entry after settlement commits it. */
   usageObserver?: (entry: UsageEntry) => void;
-  /** Applies directly persisted nested tool facts to the owning session projection. */
-  applyNestedStoredFact?: (event: StoredFact) => void | Promise<void>;
   /** Capability boundary of this run (ARCH-RUNTIME-068): what its tool calls may do and
    *  the grant of the operation that admitted it. The host that owns a
    *  capability policy wires it; a realm that owns none wires nothing. */

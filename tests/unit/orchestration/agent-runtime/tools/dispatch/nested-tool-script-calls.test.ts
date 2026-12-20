@@ -11,6 +11,7 @@ import { resolveModelInteractionProfile } from "../../../../../../src/orchestrat
 import { createRequestToolSurface } from "../../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js";
 import { advertisedBashTool } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
+import { subscribeNestedToolFacts } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
 import { callerToolGrant } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import type { ExecutionWhitelist } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-policy.js";
@@ -20,7 +21,7 @@ import * as sessionArtifacts from "../../../../../../src/orchestration/session/p
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { codeModeRuntimeOver, codeModeServices } from "../../../../../helpers/code-mode-worker.js";
 import { plannedRequest, RequestToolMap, testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture } from "../../../../../helpers/request-tool-surface.js";
-import { eventPublisher, factRecordingWriter, nestedContext, nestedTool } from "./_nested-tool-dispatch-fixtures.js";
+import { committingFactWriter, eventPublisher, nestedContext, nestedTool } from "./_nested-tool-dispatch-fixtures.js";
 import { plan } from "./_planner-fixtures.js";
 
 describe("script calls of direct tools", () => {
@@ -76,10 +77,9 @@ describe("script calls of direct tools", () => {
   it("reports the same retained output to the script, transcript and durable result", async () => {
     const root = directory("script-bash-");
     const applied: StoredFact[] = [];
-    const durableContext = {
-      ...nestedContext(), projectRoot: root, executionCwd: root, sessionEventWriter: factRecordingWriter([]),
-      applyNestedStoredFact: (fact: StoredFact) => { applied.push(fact); },
-    };
+    const writer = committingFactWriter([]);
+    subscribeNestedToolFacts(writer, (fact) => { applied.push(fact); });
+    const durableContext = { ...nestedContext(), projectRoot: root, executionCwd: root, sessionEventWriter: writer };
     const full = Array.from({ length: 50 }, (_, index) => `test ${index} passed`).join("\n");
     const compressed = bashReturning({ content: "50 tests passed\n[exit code: 0]", fullContent: full, outcome: "ok", details: { background: false, exitCode: 0, durationMs: 10 }, commandOutput: { output: "50 tests passed" } });
     const batch = createNestedToolDispatchBatch({

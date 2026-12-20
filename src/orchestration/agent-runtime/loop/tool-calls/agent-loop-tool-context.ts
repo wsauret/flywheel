@@ -80,7 +80,6 @@ export function createAgentLoopToolContext(input: AgentLoopToolContextInput): Ag
     sessionEventWriter: options.sessionEventWriter,
     sessionEventStore: options.sessionEventStore,
     projectionReader: options.sessionEventReader,
-    applyNestedStoredFact: options.applyNestedStoredFact,
     capabilityAccess: options.capabilityAccess,
   }
 

@@ -96,6 +96,7 @@ async function fixtureWorkflowRun(root: string, streamWithTools: (options: Strea
       if (session?.kind !== "workflow-agent" || session.workflowMembership.kind !== "attempt") throw new Error("Expected agent member")
       const runId = session.workflowMembership.attemptId
       return {
+        applyProjectionEvent() {},
         onEvent: event => {
           if (event.type === "agent.system_message.recorded") shown.push(event.data.message)
           if (event.type === "agent.message.injected") {

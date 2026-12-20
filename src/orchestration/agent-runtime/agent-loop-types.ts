@@ -4,7 +4,7 @@ import type { NotificationEpisodeInput } from "../../infra/substrate/events/noti
 import type { SessionNoticeOperation } from "../../infra/substrate/events/session-notice.js";
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js";
 import type { ReasoningEffort } from "../../infra/providers/llm/models/models.js";
-import type { AsyncEventStateReadSurface, StoredFact } from "../../infra/substrate/store/event-store-types.js";
+import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js";
 import type { SessionFactWriter } from "../session/persistence/session-fact-writer.js";
 import type { CommittedTree } from "../session/conversation/conversation-projection.js";
 import type { HandoffRejection, HandoffToolSchema } from "./tools/sessions/handoff-tool-schema.js";
@@ -317,7 +317,6 @@ export interface AgentLoopOptions {
    *  funnel through its single writer lane instead of opening a connection. */
   sessionEventStore?: AsyncEventStateReadSurface;
   sessionEventReader?: AsyncEventStateReadSurface;
-  applyNestedStoredFact?: (event: StoredFact) => void | Promise<void>;
   /** Capability boundary handed to every tool call of this loop (ARCH-RUNTIME-066, ARCH-RUNTIME-068).
    *  Absent in a realm that owns no capability policy. */
   capabilityAccess?: CapabilityAccess;

@@ -1,8 +1,11 @@
 import type { EventBus, Unsubscribe } from "../../infra/substrate/events/event-bus.js"
 import { FLYWHEEL_EVENT_TYPES, type FlywheelEvent, toRuntimeEvent } from "../../infra/substrate/events/events.js"
-import { formatCompactionReport } from "../session/conversation/transcript/entry-rows.js"
-import { RUNTIME_EVENT_TYPES, type RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js"
+import { nestedFactProjectionEvents } from "../../infra/substrate/output/nested-fact-projection.js"
 import type { OutputProjectionEvent } from "../../infra/substrate/output/output-projection-events.js"
+import { RUNTIME_EVENT_TYPES, type RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js"
+import { formatCompactionReport } from "../session/conversation/transcript/entry-rows.js"
+import { subscribeNestedToolFacts, type SessionFactWriter } from "../session/persistence/session-fact-writer.js"
+import type { SessionToolExecutionStore } from "../session/runtime-facts/tool-execution-types.js"
 import type { OutputSession } from "./output-session.js"
 import type { ChatEntryPatch } from "./types.js"
 
@@ -12,20 +15,41 @@ function passThrough(event: FlywheelEvent): event is Extract<FlywheelEvent, { ty
   return passThroughTypes.has(event.type)
 }
 
+interface SessionOutputSources {
+  readonly bus: EventBus
+  readonly writer: SessionFactWriter
+  /** A chat tracks its active tools separately from its display. */
+  readonly toolExecutionStore?: Pick<SessionToolExecutionStore, "applyStoredFact">
+}
+
+interface SessionOutputSink {
+  onEvent(event: FlywheelEvent): void
+  applyProjectionEvent(event: OutputProjectionEvent): void
+}
+
+/** Connects one live transcript. A script commits its calls directly to the
+ *  writer. Putting them back on the bus would record them twice. The returned
+ *  function detaches both sources. */
+export function connectSessionOutput(sources: SessionOutputSources, sink: SessionOutputSink, label: string): Unsubscribe {
+  const unsubscribeEvents = sources.bus.subscribeToTypes(FLYWHEEL_EVENT_TYPES, (event) => sink.onEvent(event), {
+    delivery: "direct", deliveryClass: "critical", label,
+  })
+  const releaseNestedToolFacts = subscribeNestedToolFacts(sources.writer, async (fact) => {
+    if (sources.toolExecutionStore) await sources.toolExecutionStore.applyStoredFact(fact)
+    for (const event of nestedFactProjectionEvents(fact)) sink.applyProjectionEvent(event)
+  })
+  return () => {
+    unsubscribeEvents()
+    releaseNestedToolFacts()
+  }
+}
+
 /** Projects one ordinary conversation. Its execution lease owns all persistence. */
-export class SessionEventAdapter {
-  private unsubscribe: Unsubscribe | undefined
+export class SessionEventAdapter implements SessionOutputSink {
   constructor(private readonly options: {
     readonly outputSession: OutputSession
     readonly updateEntry: (patch: ChatEntryPatch) => void
   }) {}
-
-  connect(bus: EventBus): void {
-    this.disconnect()
-    this.unsubscribe = bus.subscribeToTypes(FLYWHEEL_EVENT_TYPES, (event) => this.handle(event), {
-      delivery: "direct", deliveryClass: "critical", label: "session-event-adapter",
-    })
-  }
 
   applyProjectionEvent(event: OutputProjectionEvent): void {
     this.options.outputSession.applyProjectionEvent(event)
@@ -33,13 +57,8 @@ export class SessionEventAdapter {
 
   flush(): void { this.options.outputSession.flush() }
 
-  disconnect(): void {
-    this.unsubscribe?.()
-    this.unsubscribe = undefined
-  }
-
   /** Projects one event. A sole producer calls it directly, in emit order. */
-  handle(event: FlywheelEvent): void {
+  onEvent(event: FlywheelEvent): void {
     const { outputSession: output, updateEntry } = this.options
     if (passThrough(event)) {
       output.dispatchRuntimeEvent(toRuntimeEvent(event), event.timestamp)

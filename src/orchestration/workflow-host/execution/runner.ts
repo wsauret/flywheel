@@ -3,7 +3,6 @@ import { Effect, Exit, Scope } from "effect"
 import { createEmit, EventBus, type EmitFn } from "../../../infra/substrate/events/event-bus.js"
 import { EventReaderService, EventStoreWriterService } from "../../../infra/substrate/store/event-store-effect.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { hydrateToolContentFact } from "../../../infra/substrate/store/tool-content-hydration.js"
 import { DEFAULT_BUDGET, toBudgetLimits } from "../../../workflows/run/budget.js"
 import { interruptedTurnEnd, isRuntimeInterruption, type ControlInterruption, type PlannedCutInterrupt, type TurnInterruption, type WorkflowInterruption } from "../../session/conversation/turn-end-record.js"
 import { readWorkflowAgentTurnEnds } from "../../session/control/chat-session-run-evidence.js"
@@ -127,14 +126,6 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     }, { delivery: "direct", deliveryClass: "critical", label: "workflow-committed-attempt-projection" })
   }
 
-  const applyNestedStoredFact = async (stored: Parameters<SessionResources["toolExecutionStore"]["applyStoredFact"]>[0]): Promise<void> => {
-    // Hydrate before the fact crosses the infra boundary: nested-fact
-    // projection reads payload text directly and must never see a
-    // tool-content reference.
-    const hydrated = hydrateToolContentFact(stored, await eventStore.contentFor([stored]))
-    await resources?.toolExecutionStore.applyStoredFact(hydrated)
-  }
-
   async function initializeHost(): Promise<ReturnType<typeof createWorkflowHost>> {
     const failures = await reconcilePendingFileMutations({ sessionId, store: opts.projectionReader, writer: eventWriter })
     for (const failure of failures) {
@@ -174,7 +165,6 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
         return resources
       },
       agentInputs,
-      applyNestedStoredFact,
       onDefinitionAccepted: opts.onDefinitionAccepted,
       onPostPreflight: async () => {
         if (!resources) throw new Error("Workflow runtime infrastructure did not initialize")

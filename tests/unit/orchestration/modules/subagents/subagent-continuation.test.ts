@@ -504,7 +504,7 @@ describe("explicit child Resume", () => {
         writer: harness.writer, projectRoot: harness.projectRoot,
         attachProjection: async () => {
           if (status === "attach_failure") throw new Error("attachment failed")
-          return { onEvent() {}, queueUserMessage() {}, setStreaming() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, async dispose() { disposed += 1 } }
+          return { onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, setStreaming() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, async dispose() { disposed += 1 } }
         },
       })
       await expect(authority.publishResume(publication)).rejects.toThrow(status === "attach_failure" ? "attachment failed" : "metrics failed")
@@ -569,7 +569,7 @@ describe("explicit child Resume", () => {
       attachProjection: async () => {
         entered.resolve()
         await release.promise
-        return { onEvent() {}, queueUserMessage() {}, setStreaming() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, async dispose() {} }
+        return { onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, setStreaming() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, async dispose() {} }
       },
     })
     const opening = openingAuthority.publishResume(publication)

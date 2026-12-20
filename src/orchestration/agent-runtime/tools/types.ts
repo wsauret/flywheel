@@ -498,8 +498,6 @@ export interface ToolContext {
   sessionEventStore?: AsyncEventStateReadSurface;
   /** Exact asynchronous state reads for interactive tool observations. */
   projectionReader?: AsyncEventStateReadSurface;
-  /** Applies a fact only after its durable event commits. Restart applies the same stored event. */
-  applyNestedStoredFact?: (event: import("../../../infra/substrate/store/event-store-types.js").StoredFact) => void | Promise<void>;
   /** Capability boundary for this call (see CapabilityAccess). Present wherever
    *  a host owns a capability policy; a realm that owns none wires none, and a
    *  tool that needs no optional capability never consults it. */

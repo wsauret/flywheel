@@ -56,7 +56,6 @@ export function makeLifecycle(selection?: Pick<ChatSessionDeps, "moduleSelection
     askUser: askUserStub(),
     setConnectionState() {},
     awaitDurableFacts,
-    applyNestedStoredFact: async () => {},
   })
   return { lifecycle, resolvers, sends, state, background: () => background, deps, runnerOptions, awaitDurableFacts, eventBus, failures, session, callbacks, ended, runnerStarted: runnerStarted.promise }
 }

@@ -5,15 +5,14 @@ import { Effect } from "effect";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
 import { toolCallIdentity, type RuntimeTool, type ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
-import type { SessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
-import { PersistenceWriteRefused, type EventPayload, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
+import { subscribeNestedToolFacts, type SessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
+import { PersistenceWriteRefused, type EventStoreAppend, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import { RequestToolMap, requestAdmission } from "../../../../../helpers/request-tool-surface.js";
 import { SLOW_UNIT_BUDGET_MS } from "../../../../../../src/infra/diagnostics/event-loop-lag.js";
 import { Log } from "../../../../../../src/infra/diagnostics/log.js";
 import { SECRET_REPLACEMENT } from "../../../../../../src/infra/redact-secrets.js";
 import { createHandoffTracker } from "../../../../../../src/orchestration/agent-runtime/loop/closure/agent-loop-handoff.js";
-import { eventPublisher, factRecordingWriter, largeSecretResult, nestedContext, nestedTool, resultRecordingWriter } from "./_nested-tool-dispatch-fixtures.js";
-import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js";
+import { committingFactWriter, eventPublisher, largeSecretResult, nestedContext, nestedTool, resultRecordingWriter } from "./_nested-tool-dispatch-fixtures.js";
 
 describe("nested tool dispatch batch", () => {
   it.each(["before dispatch", "while queued", "with malformed input"] as const)("refuses a nested call after handoff starts %s", async (when) => {
@@ -334,36 +333,24 @@ describe("nested tool dispatch batch", () => {
   });
 
   it("commits ordinary parent-linked admitted input before the host effect and then one result", async () => {
-    const facts: Array<{ readonly type: string; readonly payload: EventPayload }> = [];
-    const stored = (fact: { readonly type: string; readonly version: number; readonly actor: string; readonly payload: EventPayload }): StoredFact => ({
-      aggregateId: "session:session", type: fact.type, version: fact.version, timestamp: Date.now(), actor: fact.actor,
-      sessionId: "session", payload: fact.payload, position: facts.length, id: `event-${facts.length}`, seq: facts.length,
-    });
-    const writer: SessionFactWriter = discardingSessionFactWriter({
-      record: async (fact) => { facts.push(fact); return stored(fact); },
-      recordBatch: async () => { throw new Error("unused request audit"); },
-      recordGuarded: async (fact) => { facts.push(fact); return { kind: "stored", events: [stored(fact)] }; },
-      transaction: async (fn) => { fn(); },
-      dispose: () => {},
-    });
+    const facts: EventStoreAppend[] = [];
+    const writer = committingFactWriter(facts);
     const inputProjection = Promise.withResolvers<void>();
     const inputStarted = Promise.withResolvers<void>();
     const resultProjection = Promise.withResolvers<void>();
     const resultStarted = Promise.withResolvers<void>();
     let executed = false;
     let completed = false;
-    const durableContext = {
-      ...nestedContext(), sessionEventWriter: writer,
-      applyNestedStoredFact: async (fact: StoredFact) => {
-        if (fact.type === "tool.input.completed") {
-          inputStarted.resolve();
-          await inputProjection.promise;
-        } else {
-          resultStarted.resolve();
-          await resultProjection.promise;
-        }
-      },
-    };
+    subscribeNestedToolFacts(writer, async (fact) => {
+      if (fact.type === "tool.input.completed") {
+        inputStarted.resolve();
+        await inputProjection.promise;
+      } else {
+        resultStarted.resolve();
+        await resultProjection.promise;
+      }
+    });
+    const durableContext = { ...nestedContext(), sessionEventWriter: writer };
     let executedInput: unknown;
     const probe = nestedTool("probe", async (input): Promise<ToolResult> => {
       executed = true;
@@ -400,21 +387,9 @@ describe("nested tool dispatch batch", () => {
     const failure = new Error("nested projection failed");
     const projection = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();
-    const writer: SessionFactWriter = discardingSessionFactWriter({
-      record: async (fact) => ({
-        aggregateId: "session:session", type: fact.type, version: fact.version,
-        timestamp: Date.now(), actor: fact.actor, sessionId: "session",
-        payload: fact.payload, position: 1, id: "event-1", seq: 1,
-      }),
-      recordBatch: async () => null,
-      recordGuarded: async () => null,
-      transaction: async (fn) => { fn(); },
-      dispose: () => {},
-    });
-    const durable = createNestedToolFactPublisher({
-      ...nestedContext(), sessionEventWriter: writer,
-      applyNestedStoredFact: async () => { started.resolve(); await projection.promise; },
-    });
+    const writer = committingFactWriter([]);
+    subscribeNestedToolFacts(writer, async () => { started.resolve(); await projection.promise; });
+    const durable = createNestedToolFactPublisher({ ...nestedContext(), sessionEventWriter: writer });
     const result = Promise.resolve(durable.input(
       { id: "outer#1", name: "probe", input: {} },
       nestedTool("probe", async () => ({ content: "done", outcome: "ok" })),
@@ -515,11 +490,11 @@ describe("nested tool dispatch batch", () => {
   });
 
   it("redacts durable leaves and coalesces a synchronous progress burst", async () => {
-    const facts: Array<{ readonly type: string; readonly payload: EventPayload }> = [];
+    const facts: EventStoreAppend[] = [];
     const projected: StoredFact[] = [];
-    const writer = factRecordingWriter(facts);
-    const records = spyOn(writer, "record");
-    const durableContext = { ...nestedContext(), sessionEventWriter: writer, applyNestedStoredFact: (event: StoredFact) => { projected.push(event); } };
+    const writer = committingFactWriter(facts);
+    subscribeNestedToolFacts(writer, (event) => { projected.push(event); });
+    const durableContext = { ...nestedContext(), sessionEventWriter: writer };
     const secret = ["Bearer", "fixturevalue123"].join(" ");
     const noisy = nestedTool("noisy", async (_input, ctx): Promise<ToolResult> => {
       for (let index = 0; index < 1_000; index += 1) ctx.onExecutionOutput?.(`line-${index}\n${secret}`);
@@ -541,10 +516,10 @@ describe("nested tool dispatch batch", () => {
     expect(facts.map((fact) => fact.type)).toEqual([
       "tool.validation.failed", "tool.input.completed", "tool.execution_output.recorded", "tool.result.recorded",
     ]);
-    const output = records.mock.calls[2]?.[1]?.[0]?.content;
+    const output = facts[2]?.contentRows?.[0]?.content;
     expect(output).toStartWith(`line-0\n${SECRET_REPLACEMENT}`);
     expect(output).toEndWith(`line-999\n${SECRET_REPLACEMENT}`);
-    expect(JSON.stringify(records.mock.calls)).not.toContain(secret);
+    expect(JSON.stringify(facts)).not.toContain(secret);
     expect(projected.map((event) => event.id)).toEqual(facts.map((_fact, index) => `event-${index + 1}`));
   });
 });

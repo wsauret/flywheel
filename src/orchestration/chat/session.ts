@@ -5,8 +5,6 @@ import { Log } from "../../infra/diagnostics/log.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { AnyBlock, ConnectionState, WatchCommandSeed } from "../../infra/substrate/events/output-blocks.js"
 import type { RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js"
-import { nestedFactProjectionEvents } from "../../infra/substrate/output/nested-fact-projection.js"
-import { hydrateToolContentFact } from "../../infra/substrate/store/tool-content-hydration.js"
 import { createChatControls } from "./controls.js"
 import type { ChatRunner } from "./runner-types.js"
 import type { ControlInterruption, PlannedCutInterrupt, RuntimeInterruption } from "../session/conversation/turn-end-record.js"
@@ -15,7 +13,7 @@ import { createChatRunnerLifecycle } from "./lifecycle/runner-lifecycle.js"
 import { TITLE_GENERATION_ROLE_ID } from "../config/roles.js"
 import { wireSessionSubscribers } from "../session/persistence/create-session-infra.js"
 import { createOutputSession } from "../session-store/output-session.js"
-import { SessionEventAdapter } from "../session-store/event-adapter.js"
+import { connectSessionOutput, SessionEventAdapter } from "../session-store/event-adapter.js"
 import { type SessionTitleGeneration, generateSessionTitle } from "../agent-runtime/session-title-generation.js"
 import { createAskUserController } from "../agent-runtime/tools/sessions/ask-user-controller.js"
 import { voidUnclaimedDecisions } from "../session/agent-input/agent-input-decision.js"
@@ -61,21 +59,11 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
   const eventUnsubs: Unsubscribe[] = [...wiredSubscribers.unsubscribes]
 
   const session = createOutputSession({ updateEntry, sessionId, projectRoot, executionCwd: () => deps.executionCwd })
-  const applyNestedStoredFact = async (stored: Parameters<typeof infra.toolExecutionStore.applyStoredFact>[0]): Promise<void> => {
-    // Hydrate before the fact crosses the infra boundary: nested-fact
-    // projection reads payload text directly and must never see a
-    // tool-content reference.
-    const hydrated = hydrateToolContentFact(stored, await infra.eventStore.contentFor([stored]))
-    await infra.toolExecutionStore.applyStoredFact(hydrated)
-    for (const event of nestedFactProjectionEvents(hydrated)) session.applyProjectionEvent(event)
-  }
 
-
-  const adapter = new SessionEventAdapter({
-    updateEntry,
-    outputSession: session,
-  })
-  adapter.connect(eventBus)
+  const adapter = new SessionEventAdapter({ updateEntry, outputSession: session })
+  eventUnsubs.push(connectSessionOutput({
+    bus: eventBus, writer: infra.sessionEventWriter, toolExecutionStore: infra.toolExecutionStore,
+  }, adapter, "session-event-adapter"))
 
   const askUser = createAskUserController({ host: session, emit, sessionId })
 
@@ -83,7 +71,6 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
     eventBus.subscribeToType("model.turn.completed", (e) => {
       handleChatContextOverflow({ type: e.type, data: e.data }, state)
     }, { deliveryClass: "ui", label: "chat-context-overflow" }),
-    () => adapter.disconnect(),
   )
 
   const setConnectionState = (next: ConnectionState) => {
@@ -91,7 +78,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
   }
 
   const lifecycle = createChatRunnerLifecycle({
-    deps, eventBus, session, state, askUser, setConnectionState, applyNestedStoredFact,
+    deps, eventBus, session, state, askUser, setConnectionState,
     awaitDurableFacts: wiredSubscribers.awaitDurableFacts,
   })
 

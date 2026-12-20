@@ -9,7 +9,7 @@ import type { LearningReviewRun } from "./review-types.js";
 
 import { liveExecutionCwd } from "../../types.js";
 import type { AgentDefinition } from "../../../../infra/definitions/agent-definition.js";
-import type { AsyncEventStateReadSurface, StoredFact } from "../../../../infra/substrate/store/event-store-types.js";
+import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import type { ModelFamily } from "../../../../infra/providers/llm/models/model-family.js";
 import type { ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
 import type { UsageEntry } from "../../../../infra/providers/llm/usage/usage-entry.js";
@@ -105,7 +105,6 @@ export interface ModuleRuntimeServices {
   readonly sessionEventWriter?: SessionFactWriter;
   readonly sessionEventStore?: AsyncEventStateReadSurface;
   readonly projectionReader?: AsyncEventStateReadSurface;
-  readonly applyNestedStoredFact?: (event: StoredFact) => void | Promise<void>;
   /** The learning review this runner serves, when it is one. */
   readonly review?: LearningReviewRun;
   /** Skill ids loaded over every wake of this retained runner. */
@@ -211,7 +210,6 @@ export function createModuleRuntimeServices(input: ModuleRuntimeServicesInput): 
     ...(options.sessionEventWriter ? { sessionEventWriter: options.sessionEventWriter } : {}),
     ...(options.sessionEventStore ? { sessionEventStore: options.sessionEventStore } : {}),
     ...(options.sessionEventReader ? { projectionReader: options.sessionEventReader } : {}),
-    ...(options.applyNestedStoredFact ? { applyNestedStoredFact: options.applyNestedStoredFact } : {}),
     ...(review ? { review } : {}),
     loadedSkillIds,
     moduleSelection,

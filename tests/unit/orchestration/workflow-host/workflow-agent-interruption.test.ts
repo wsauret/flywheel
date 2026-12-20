@@ -95,7 +95,7 @@ async function fixture(queuedSuccessor = false, opening?: "before" | "assembling
         await deliverSessionInput({ manager, projectionReader: store, eventWriter: store }, sessionId, { text: "Continue this member during initialization." })
       }
       await onAttach?.(sessionId)
-      return { onEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }
+      return { onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }
     },
     workflowDeps: {
       ...base,

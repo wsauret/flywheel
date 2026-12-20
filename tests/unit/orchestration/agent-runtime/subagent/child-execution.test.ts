@@ -62,6 +62,7 @@ describe("child execution liveness and interruption", () => {
         const published = await originalPublish(...args);
         return { ...published, projection: {
           onEvent: () => {},
+          applyProjectionEvent: () => {},
           queueUserMessage: () => {},
           updateMetrics: () => {},
           updateBackgroundCommands: () => {},

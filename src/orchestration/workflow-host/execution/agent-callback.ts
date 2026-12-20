@@ -38,7 +38,7 @@ import { createBackgroundWorkRegistry, type BackgroundWorkTracking } from "../..
 import { createForegroundBashHoldController } from "../../session/control/background-work/foreground-bash-hold.js"
 import type { FirstPartyModuleComposition } from "../../module-contract/module-catalog.js"
 import type { RetryState } from "../../agent-runtime/llm/retry-budget.js"
-import type { Agent, AgentFactory, AgentOptions, CreateChildConversation, RoleHold } from "../../agent-runtime/types.js"
+import type { Agent, AgentFactory, CreateChildConversation, RoleHold } from "../../agent-runtime/types.js"
 import type { CaptureProviderConnection, LLMClientFactory } from "../../agent-runtime/request/model-runtime-capture.js"
 import { createRefusedHandoff, handoffToolSchemaFromOutput } from "../../agent-runtime/tools/sessions/handoff-tool-schema.js"
 import { createRunnerBusBridge } from "../../agent-runtime/runner/bus-bridge.js"
@@ -106,8 +106,6 @@ export interface WorkerCallbackDeps {
    *  agent, over the context percent that the agent's own session measured. */
   createObserverChain?: (getContextPercent: () => Promise<number>) => AgentObserverChain
   sessionEventWriter: SessionFactWriter
-  /** Workflow session barrier shared by every production worker and nested child. */
-  applyNestedStoredFact?: AgentOptions["applyNestedStoredFact"]
   /** Admitted agents keyed by definition id. Each owns its output contract,
    *  the personas its worker may dispatch, and the persona it runs as. */
   resolvedAgents: ReadonlyMap<string, ResolvedAgent>

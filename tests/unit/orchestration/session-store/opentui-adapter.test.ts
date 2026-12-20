@@ -3,7 +3,8 @@ import { EventBus, createEmit } from "../../../../src/infra/substrate/events/eve
 import { createRuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
 import type { RuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-types.js"
 import type { ChatEntryPatch } from "../../../../src/orchestration/session-store/types.js"
-import { SessionEventAdapter } from "../../../../src/orchestration/session-store/event-adapter.js"
+import { connectSessionOutput, SessionEventAdapter } from "../../../../src/orchestration/session-store/event-adapter.js"
+import { discardingSessionFactWriter } from "../../../helpers/event-writer-doubles.js"
 import { createOutputSession } from "../../../../src/orchestration/session-store/output-session.js"
 
 type Emit = ReturnType<typeof createEmit>
@@ -14,18 +15,24 @@ function emitRuntime(emit: Emit, sessionId: string, event: RuntimeEvent): void {
 
 describe("SessionEventAdapter", () => {
   let adapter: SessionEventAdapter | null = null
+  let disconnect: (() => void) | undefined
 
   afterEach(() => {
-    adapter?.disconnect()
+    disconnect?.()
+    disconnect = undefined
     adapter = null
   })
+
+  const connect = (bus: EventBus, connected: SessionEventAdapter) => {
+    disconnect = connectSessionOutput({ bus, writer: discardingSessionFactWriter() }, connected, "test-session-output")
+  }
 
   it("pauses the clock for ask_user, resumes at the event timestamp and keeps it running while parked on work", () => {
     const bus = new EventBus()
     const emit = createEmit(bus)
     const patches: ChatEntryPatch[] = []
     adapter = chatAdapter(patches)
-    adapter.connect(bus)
+    connect(bus, adapter)
     emit("agent.user_input.awaiting", { sessionId: "s1", data: {} })
 
     expect(patches).toEqual([{ runnerState: "awaiting_user", streamingStartedAt: null, waitingOnBackgroundWork: false }])
@@ -44,7 +51,7 @@ describe("SessionEventAdapter", () => {
     const patches: ChatEntryPatch[] = []
 
     adapter = chatAdapter(patches)
-    adapter.connect(bus)
+    connect(bus, adapter)
 
     emit("agent.turn.interrupted", { sessionId: "s1", data: {} })
     // The interrupt alone reports nothing: the turn-end record is not yet durable.
@@ -61,7 +68,7 @@ describe("SessionEventAdapter", () => {
     const patches: ChatEntryPatch[] = []
 
     adapter = chatAdapter(patches)
-    adapter.connect(bus)
+    connect(bus, adapter)
 
     emit("agent.logical_turn.started", { sessionId: "s1", data: { origin: "user", reason: "new_input" } })
     emit("agent.logical_turn.ended", { sessionId: "s1", data: { status: "completed" } })
@@ -80,10 +87,10 @@ describe("SessionEventAdapter", () => {
     const bus = new EventBus()
     const emit = createEmit(bus)
     adapter = chatAdapter(first)
-    adapter.connect(bus)
+    connect(bus, adapter)
     const sibling = chatAdapter(second)
     const siblingBus = new EventBus()
-    sibling.connect(siblingBus)
+    const disconnectSibling = connectSessionOutput({ bus: siblingBus, writer: discardingSessionFactWriter() }, sibling, "test-sibling-output")
     try {
       emit("agent.logical_turn.started", { sessionId: "member-a", data: { origin: "system", reason: "new_input" } })
       emitRuntime(emit, "member-a", createRuntimeEvent("model.assistant_message.recorded", {
@@ -100,7 +107,7 @@ describe("SessionEventAdapter", () => {
       expect(second.flatMap((patch) => patch.outputBlocks ?? [])).toEqual([])
       expect(second.some((patch) => patch.runnerState !== undefined)).toBe(false)
     } finally {
-      sibling.disconnect()
+      disconnectSibling()
     }
   })
 
@@ -109,7 +116,7 @@ describe("SessionEventAdapter", () => {
     const emit = createEmit(bus)
     const patches: ChatEntryPatch[] = []
     adapter = chatAdapter(patches)
-    adapter.connect(bus)
+    connect(bus, adapter)
     const clock = spyOn(performance, "now").mockReturnValue(1000)
     try {
       // Both events must bypass the active store debounce window.
@@ -130,7 +137,7 @@ describe("SessionEventAdapter", () => {
     const emit = createEmit(bus)
     const patches: ChatEntryPatch[] = []
     adapter = chatAdapter(patches)
-    adapter.connect(bus)
+    connect(bus, adapter)
 
     emit("agent.compaction.started", { sessionId: "s1", data: { type: "agent.compaction.started", parent_tool_use_id: "toolu_sub" } })
     emit("agent.compaction.completed", { sessionId: "s1", data: { type: "agent.compaction.completed", status: "completed", parent_tool_use_id: "toolu_sub" } })
@@ -148,7 +155,7 @@ describe("SessionEventAdapter", () => {
     const patches: ChatEntryPatch[] = []
 
     adapter = chatAdapter(patches)
-    adapter.connect(bus)
+    connect(bus, adapter)
 
     const { buildMutationDiffEvidence } = await import("../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js")
     const mutationEvidence = await buildMutationDiffEvidence({
