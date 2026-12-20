@@ -2,7 +2,7 @@ import { TextBufferRenderable, type MouseEvent, type Renderable, type ScrollBoxR
 import { type Accessor, createComputed, createMemo, createRoot, createSignal, on, type Signal, untrack } from "solid-js"
 import { patchScrollBoxLayoutHooks } from "../../components/modal/scroll/scrollbox-layout-hooks.js"
 import { createHeightIndex, type ExtentCorrection, type HeightIndex, type HeightIndexConfig } from "./create-height-index.js"
-import type { TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
+import { RESIDENT_BLOCK_BUDGET, type TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
 import { DEFAULT_ESTIMATE } from "../transcript-store/output-height-estimates.js"
 import type { LaunchScroll } from "../../../infra/update/distribution/launch-state.js"
 import { FOLLOWING, type TranscriptFollow } from "./transcript-follow.js"
@@ -18,6 +18,9 @@ export type EdgeDirection = "older" | "newer"
 /** Near-edge overscan in rows. Paging starts inside this band so the command
  *  layer can load an unhydrated edge before the user reaches the gap. */
 const NEAR_EDGE_ROWS = 8
+/** Keep an upward paging margin and shed distant pages in batches. */
+const EVICT_PROTECTED_BLOCKS = 600
+const EVICT_MIN_BLOCKS = 200
 
 /** The hydrated window's place inside the absolute, fully-estimated transcript.
  *  Spacer sizes are pure functions of this plus the HeightIndex extents. */
@@ -59,31 +62,6 @@ function spacerRows(geometry: WindowGeometry, index: HeightIndex): SpacerRows {
   const afterWindow = index.blockIndexToRowOffset(geometry.endBlockIndex + 1)
   return { top, bottom: Math.max(0, index.blockIndexToRowOffset(total) - afterWindow) }
 }
-
-// The sum is queried several times per scrolled frame (spacers, projected totals,
-// near-edge) and is provably 0 once the indices are recorded as measured-zero,
-// yet each raw computation costs O(k log n) Fenwick queries. The projection hands
-// out one stable indices array per change, so a WeakMap entry per array keyed by
-// extentVersion makes the per-frame cost one Map hit.
-const zeroHeightRowsCache = new WeakMap<readonly number[], { version: number; rows: number }>()
-
-function zeroHeightRows(index: HeightIndex, zeroHeightBlockIndices: readonly number[]): number {
-  if (zeroHeightBlockIndices.length === 0) return 0
-  const version = index.extentVersion()
-  const cached = zeroHeightRowsCache.get(zeroHeightBlockIndices)
-  if (cached && cached.version === version) return cached.rows
-  let rows = 0
-  for (const blockIndex of zeroHeightBlockIndices) {
-    rows += Math.max(0, index.blockIndexToRowOffset(blockIndex + 1) - index.blockIndexToRowOffset(blockIndex))
-  }
-  zeroHeightRowsCache.set(zeroHeightBlockIndices, { version, rows })
-  return rows
-}
-
-export function projectedTotalRows(index: HeightIndex, zeroHeightBlockIndices: readonly number[] = []): number {
-  return Math.max(0, index.totalRows() - zeroHeightRows(index, zeroHeightBlockIndices))
-}
-
 
 function snapshotEstimates(snapshot: TranscriptSnapshot): NonNullable<HeightIndexConfig["initialEstimates"]> {
   return snapshot.heightEstimates.map(({ blockIndex, rows }) => [blockIndex, rows] as const)
@@ -549,7 +527,14 @@ type PageAction = "page-up" | "page-down" | "half-page-up" | "half-page-down"
 /** The viewport the mounted range covers. A prepend can reseed estimates
  *  before the next scroll frame. Shift the cover with the same content so
  *  native mouse targets survive until that frame resolves the text anchor. */
-export function createViewport(state: TranscriptScrollState, snapshot: Accessor<TranscriptSnapshot | undefined>, heightIndex: Accessor<HeightIndex>, seekingHead: () => boolean, jumpTarget?: () => number | undefined) {
+export function createViewport(
+  state: TranscriptScrollState,
+  snapshot: Accessor<TranscriptSnapshot | undefined>,
+  heightIndex: Accessor<HeightIndex>,
+  seekingHead: () => boolean,
+  jumpTarget?: () => number | undefined,
+  leadingRows?: Accessor<number>,
+) {
   const [painted, publish] = createSignal({ scrollTop: state.offset, viewportRows: 0, dragging: false, first: 0, firstTop: 0 })
   const viewport = createMemo(() => {
     const v = painted()
@@ -569,7 +554,32 @@ export function createViewport(state: TranscriptScrollState, snapshot: Accessor<
       ? v
       : { scrollTop: e.scrollTop, viewportRows: e.viewport.height, dragging, first, firstTop: untrack(heightIndex).blockIndexToRowOffset(first) })
   }
-  return { viewport, sync }
+  /** Absolute blocks on screen and one screen on either side. A folded row
+   * can hold more than the block budget, so both store trims and explicit
+   * cuts must respect the measured span (ARCH-PROTOCOL-060). */
+  function readerSpan() {
+    const { scrollTop, viewportRows } = viewport()
+    const top = scrollTop - (leadingRows?.() ?? 0)
+    const index = heightIndex()
+    index.extentVersion()
+    const blockAt = (row: number) => index.rowOffsetToBlockIndex(Math.max(0, row))
+    return {
+      first: blockAt(top),
+      last: blockAt(top + viewportRows),
+      bufferFirst: blockAt(top - viewportRows),
+      bufferLast: blockAt(top + viewportRows * 2),
+    }
+  }
+  function evictionCut(): number | undefined {
+    const bounds = snapshot()?.window
+    if (!bounds) return
+    const { startBlockIndex: start, endBlockIndex: end } = bounds
+    if (start === null || end === null || end - start + 1 <= RESIDENT_BLOCK_BUDGET) return
+    const { first, bufferFirst } = readerSpan()
+    const cut = Math.min(first - EVICT_PROTECTED_BLOCKS, bufferFirst, end)
+    return cut - start >= EVICT_MIN_BLOCKS ? cut : undefined
+  }
+  return { viewport, sync, readerSpan, evictionCut }
 }
 
 function pageRows(action: PageAction, height: number): number {
@@ -728,7 +738,6 @@ export function frameEdgeSignals(
   el: ScrollGeometryElement,
   snapshot: TranscriptSnapshot,
   index: HeightIndex,
-  zeroHeightBlockIndices: readonly number[],
   direction = 0,
   leadingRows = 0,
   queuedRows = 0,
@@ -736,7 +745,7 @@ export function frameEdgeSignals(
   const geometry = windowGeometry(snapshot)
   const spacers = spacerRows(geometry, index)
   const viewportRows = el.viewport.height
-  const bottom = projectedTotalRows(index, zeroHeightBlockIndices) - spacers.bottom
+  const bottom = index.totalRows() - spacers.bottom
   const windowRows = Math.max(0, bottom - spacers.top)
   const top = el.scrollTop - leadingRows
   // At 30 page steps per second, 100 ms spends three screens before

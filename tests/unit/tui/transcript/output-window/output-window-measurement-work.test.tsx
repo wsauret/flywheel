@@ -1,10 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 
 import { ScrollBoxRenderable, TextBufferRenderable, TextRenderable, type Renderable } from "@opentui/core"
-import { createTestRenderer } from "@opentui/core/testing"
+import { createTestRenderer, ManualClock } from "@opentui/core/testing"
 import { expect, it, spyOn } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
-import { makeView, renderWindow, snapshot, textBlock, transcriptOf, windowOf } from "./_output-window-transcript.js"
+import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { makeView, renderScheduledFrame, renderWindow, snapshot, textBlock, transcriptOf, windowOf } from "./_output-window-transcript.js"
 import { createMountedRowRegistry } from "../../../../../src/tui/transcript/output-window/output-window-scroll.js"
 import { mountController, snapshotFor } from "../../../../fixtures/output-scroll-harness.js"
 
@@ -90,6 +91,56 @@ it("measures only changed or newly mounted rows across publications and scrollin
   expect(many.reports).toBeLessThanOrEqual(few.reports)
   expect(many.reports).toBeLessThan(1)
   expect(few.crossings + many.crossings).toBeGreaterThan(0)
+})
+
+it("keeps the followed tail rows mounted while older pages with folded and hidden blocks arrive", async () => {
+  // Each older page folds a search into the read before it and hides a
+  // thinking block, so its hidden estimates far exceed the overscan.
+  const block = (i: number): FrontendOutputBlock => {
+    if (i >= 1200) return textBlock(`b${i}`, `row ${i}\nsecond line\nthird line`)
+    if (i % 4 === 1) return { kind: "tool", id: `read${i}`, name: "read", action: "file_read", presentation: { name: "Read", detail: `read ${i}` }, status: "completed", timestamp: 1 }
+    if (i % 4 === 2) return { kind: "tool", id: `search${i}`, name: "search", action: "search", presentation: { name: "Search", detail: `search ${i}` }, status: "completed", timestamp: 1 }
+    if (i % 4 === 3) return { kind: "thinking", id: `thinking${i}`, content: "hidden", status: "completed", timestamp: 1 }
+    return textBlock(`b${i}`, `older ${i}`)
+  }
+  // More blocks than the resident budget, so the session virtualizes from the first frame.
+  const totalBlocks = 1300
+  const windowFrom = (start: number) => snapshot({
+    blocks: Array.from({ length: totalBlocks - start }, (_, i) => block(start + i)),
+    totalBlocks,
+    seedEpoch: 1200 - start,
+    window: windowOf({ startBlockIndex: start, endBlockIndex: totalBlocks - 1, hasBefore: true }),
+  })
+  const { view, set } = makeView(windowFrom(1200))
+  const clock = new ManualClock()
+  const { scrollbox, result } = await renderWindow(view, 20, 60, "chat", false, clock)
+  const textOf = (row: Renderable): string => (row instanceof TextBufferRenderable ? row.plainText : "") + row.getChildren().map(textOf).join("")
+  // Only the scrollbar changes when the page adds rows above the viewport.
+  const content = () => result.captureCharFrame().split("\n").map(line => line.slice(0, 57))
+  try {
+    const painted = content()
+    const visible = scrollbox.getChildren().filter(row =>
+      row.getChildren().length > 0 && row.screenY < scrollbox.viewport.height && row.screenY + row.height > 0)
+    expect(visible.length).toBeGreaterThan(3)
+    expect(painted.join("\n")).toContain("row 1299")
+    const checkMounts = () => {
+      const children = new Set(scrollbox.getChildren())
+      expect(visible.filter(row => !children.has(row)).length).toBe(0)
+      // The overscan edge may pick up more tail rows, but not the distant page.
+      expect([...children].filter(row => row.getChildren().length > 0 && !textOf(row).startsWith("row ")).length).toBe(0)
+    }
+    for (const start of [1000, 800, 600]) {
+      set(windowFrom(start))
+      checkMounts()
+      do {
+        await renderScheduledFrame(result, clock)
+        expect(content()).toEqual(painted)
+        checkMounts()
+      } while (result.renderer.getSchedulerState().hasScheduledRender)
+    }
+  } finally {
+    result.renderer.destroy()
+  }
 })
 
 it("keeps registry lookup and accessor work constant on block-crossing one-row wheel frames", async () => {

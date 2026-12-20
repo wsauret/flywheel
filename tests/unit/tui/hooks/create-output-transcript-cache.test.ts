@@ -447,6 +447,31 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
     })
   })
 
+  it("releases a hidden following reader's buffer from residency but keeps a hidden reader's place in history", async () => {
+    await run(async () => {
+      const blocks = Array.from({ length: 64 }, (_, i) => textBlock(`b${i}`, `row ${i}`))
+      const fake = fakeRuntimeClient({ s1: blocks })
+      const cache = createOutputTranscriptCache({ appService: fake.client })
+      const shown = cache.retain("s1")
+      await cache.open("s1")
+      const view = cache.bindSession(() => "s1")
+      view.protectReader({ following: true, blockIds: [], nearby: ["text:b0", "text:b63"] })
+      shown.release()
+      const appended = Array.from({ length: 1100 }, (_, i) => textBlock(`new${i}`, `new ${i}`))
+      blocks.push(...appended)
+      fake.liveDelta("s1", { visibleMessageCount: blocks.length, blocks: appended.map((block, i) => ({ kind: "insert", index: 64 + i, blockId: blockIdentity(block), block })) })
+      const back = cache.retain("s1")
+      expect(cache.visibleRange("s1")?.blocks).toHaveLength(1000)
+      expect(cache.visibleRange("s1")?.window.hasAfter).toBe(false)
+
+      view.protectReader({ following: false, blockIds: ["text:new500"] })
+      back.release()
+      fake.invalidate("s1", "rebase")
+      await flushRecovery()
+      expect(fake.outputWindowRequests().at(-1)?.request.range.anchor).toMatchObject({ kind: "residentSpan", blockIds: ["text:new500"] })
+    })
+  })
+
   it("surfaces recovery failure in the transcript status after the bounded retry budget", async () => {
     await run(async () => {
       const fake = fakeRuntimeClient()

@@ -8,13 +8,14 @@ import { createStore, reconcile } from "solid-js/store"
 import { createComponent } from "solid-js/web"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { createOutputTranscriptCache } from "../../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
-import type { OutputTranscriptView } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
+import type { LoadPageResult, OutputTranscriptView } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
 import type { OutputWindowCommand } from "../../../../../src/tui/transcript/output-window/output-window.js"
 import type { TranscriptFollow } from "../../../../../src/tui/transcript/output-window/transcript-follow.js"
 import type { TranscriptLayoutSlot } from "../../../../../src/tui/transcript/output-window/output-window-scroll.js"
 import { wheelProfileFor } from "../../../../../src/tui/transcript/output-window/output-window-wheel.js"
 import { DEFAULT_ESTIMATE } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
-import { fakeRuntimeClient, flushRecovery, liveView, rangeOk } from "../../hooks/_output-transcript-cache-fixtures.js"
+import { fakeRuntimeClient, flushRecovery, liveView, rangeOk, toolEntry } from "../../hooks/_output-transcript-cache-fixtures.js"
+import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import { scrollFrameHook } from "../../../../helpers/scroll-frame-hook.js"
 import { makeView, snapshot, textBlock, windowOf } from "./_output-window-transcript.js"
 
@@ -22,9 +23,12 @@ function questionBlock(toolUseId: string): FrontendOutputBlock {
   return { kind: "question", toolUseId, questions: [{ question: "Continue?", choices: [], multiSelect: false }], timestamp: 1 }
 }
 
+/** Consecutive completed reads, which the terminal folds into one row. */
+const reads = (count: number, start = 0) => Array.from({ length: count }, (_, i) => toolEntry(`read${start + i}`))
+
 async function renderWindow(
   view: OutputTranscriptView,
-  onNearEdge: (direction: "older" | "newer") => void,
+  onNearEdge: (direction: "older" | "newer") => Promise<LoadPageResult> | void,
   command?: () => OutputWindowCommand | undefined,
   layoutSlot: TranscriptLayoutSlot = {},
 ): Promise<{ scrollbox: ScrollBoxRenderable; result: Awaited<ReturnType<typeof testRender>> }> {
@@ -79,7 +83,7 @@ describe("OutputWindow near-edge paging", () => {
     await output.open("chat")
     const [command, setCommand] = createSignal<OutputWindowCommand>()
     const edges: string[] = []
-    const { result, scrollbox } = await renderWindow(output.bindSession(() => "chat"), direction => edges.push(direction), command)
+    const { result, scrollbox } = await renderWindow(output.bindSession(() => "chat"), direction => { edges.push(direction) }, command)
     try {
       setCommand({ id: 1, type: "top" })
       await flushRecovery()
@@ -103,6 +107,127 @@ describe("OutputWindow near-edge paging", () => {
       expect(result.captureCharFrame()).toContain(`answer ${target.blockIndex}`)
       expect(fake.outputWindowCalls()).toBe(3)
       expect(edges).toEqual([])
+    } finally {
+      result.renderer.destroy()
+      dispose()
+    }
+  })
+
+  it("keeps the live end and its rows when a late older page lands after End", async () => {
+    const chat: FrontendOutputBlock[] = reads(1100)
+    const fake = fakeRuntimeClient({ chat })
+    const { dispose, output } = createRoot(cleanup => ({ dispose: cleanup, output: createOutputTranscriptCache({ appService: fake.client }) }))
+    output.retain("chat")
+    await output.open("chat")
+    // Fill the 64-block tail to the resident bound with live output.
+    const appended = [...reads(896, chat.length), ...Array.from({ length: 40 }, (_, i) => textBlock(`tail${i}`, `tail ${i}`))]
+    const start = chat.length
+    chat.push(...appended)
+    fake.liveDelta("chat", { visibleMessageCount: chat.length, blocks: appended.map((block, i) => ({ kind: "insert", index: start + i, blockId: blockIdentity(block), block })) })
+    const [command, setCommand] = createSignal<OutputWindowCommand>()
+    const { result } = await renderWindow(output.bindSession(() => "chat"), direction => output.loadPage("chat", direction), command)
+    let id = 0
+    try {
+      expect(output.visibleRange("chat")?.blocks).toHaveLength(1000)
+      for (let i = 0; i < 40 && !fake.rangeCalls().length; i++) {
+        setCommand({ id: ++id, type: "page-up" })
+        await result.flush()
+      }
+      expect(fake.rangeCalls()).toHaveLength(1)
+      setCommand({ id: ++id, type: "bottom" })
+      await result.flush()
+      const atEnd = result.captureCharFrame()
+      expect(atEnd).toContain("tail 39")
+
+      fake.serveRange(0)
+      await flushRecovery()
+      await result.flush()
+      expect(output.visibleRange("chat")?.window.hasAfter).toBe(false)
+      expect(result.captureCharFrame()).toBe(atEnd)
+      expect(fake.rangeCalls()).toHaveLength(1)
+
+      const live = textBlock("tail40", "tail 40")
+      chat.push(live)
+      fake.liveDelta("chat", { visibleMessageCount: chat.length, blocks: [{ kind: "insert", index: chat.length - 1, blockId: blockIdentity(live), block: live }] })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      await result.flush()
+      expect(result.captureCharFrame()).toContain("tail 40")
+    } finally {
+      result.renderer.destroy()
+      dispose()
+    }
+  })
+
+  it("pages a fold past the block budget without dropping the rows below it or repeating a read", async () => {
+    const chat = [...reads(1600), ...Array.from({ length: 6 }, (_, i) => textBlock(`card${i}`, `card ${i}`))]
+    const fake = fakeRuntimeClient({ chat })
+    const { dispose, output } = createRoot(cleanup => ({ dispose: cleanup, output: createOutputTranscriptCache({ appService: fake.client }) }))
+    output.retain("chat")
+    await output.open("chat")
+    const [command, setCommand] = createSignal<OutputWindowCommand>()
+    const shown = output.bindSession(() => "chat")
+    let cuts = 0
+    const { result } = await renderWindow({ ...shown, evictBefore: (blockIndex) => { cuts += 1; shown.evictBefore(blockIndex) } }, direction => output.loadPage("chat", direction), command)
+    try {
+      setCommand({ id: 1, type: "page-up" })
+      await result.flush()
+      for (let call = 0; call < 40 && call < fake.rangeCalls().length; call++) {
+        fake.serveRange(call)
+        await flushRecovery()
+        await result.flush()
+      }
+      // Each page joins the fold above the cards: the reads walk to the head
+      // once each, and the cards under the fold stay resident and on screen.
+      const anchors = fake.rangeCalls().map(call => JSON.stringify(call.request.anchor))
+      expect(new Set(anchors).size).toBe(anchors.length)
+      expect(output.visibleRange("chat")?.window).toMatchObject({ startBlockIndex: 0, endBlockIndex: chat.length - 1, hasAfter: false })
+      expect(result.captureCharFrame()).toContain("Used 1600 tools")
+      expect(result.captureCharFrame()).toContain("card 1")
+      // The fold above the reader is its measured buffer: no frame asks to cut it.
+      expect(cuts).toBe(0)
+    } finally {
+      result.renderer.destroy()
+      dispose()
+    }
+  })
+
+  it("rejoins the live end through forward pages without a span reread after the reader turns back down", async () => {
+    const chat = [...reads(1200), ...Array.from({ length: 60 }, (_, i) => textBlock(`line${i}`, `line ${i}`))]
+    const fake = fakeRuntimeClient({ chat })
+    const { dispose, output } = createRoot(cleanup => ({ dispose: cleanup, output: createOutputTranscriptCache({ appService: fake.client }) }))
+    output.retain("chat")
+    await output.open("chat")
+    const [command, setCommand] = createSignal<OutputWindowCommand>()
+    const { result } = await renderWindow(output.bindSession(() => "chat"), direction => output.loadPage("chat", direction), command)
+    let id = 0
+    let served = 0
+    const requests = () => fake.rangeCalls().length + fake.outputWindowCalls()
+    const settle = async () => {
+      for (let step = 0, before = -1; step < 12 && before !== requests(); step++) {
+        before = requests()
+        while (served < fake.rangeCalls().length) fake.serveRange(served++)
+        await flushRecovery()
+        await result.flush()
+      }
+    }
+    try {
+      setCommand({ id: ++id, type: "top" })
+      await settle()
+      const anchors = () => fake.outputWindowRequests().map(read => read.request.range.anchor.kind)
+      expect(anchors()).not.toContain("residentSpan")
+      const live = textBlock("live", "live output")
+      chat.push(live)
+      fake.liveDelta("chat", { visibleMessageCount: chat.length, blocks: [{ kind: "insert", index: chat.length - 1, blockId: blockIdentity(live), block: live }] })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      for (let i = 0; i < 30 && output.visibleRange("chat")!.window.hasAfter; i++) {
+        setCommand({ id: ++id, type: "page-down" })
+        await settle()
+      }
+      expect(output.visibleRange("chat")?.window).toMatchObject({ endBlockIndex: chat.length - 1, hasAfter: false })
+      expect(anchors()).not.toContain("residentSpan")
+      setCommand({ id: ++id, type: "bottom" })
+      await settle()
+      expect(result.captureCharFrame()).toContain("live output")
     } finally {
       result.renderer.destroy()
       dispose()

@@ -1,5 +1,5 @@
 import type { MouseEvent, ScrollBoxRenderable } from "@opentui/core"
-import { type Accessor, batch, createEffect, createMemo, onCleanup, untrack } from "solid-js"
+import { type Accessor, batch, createMemo, onCleanup, untrack } from "solid-js"
 import type { HeightIndex } from "./create-height-index.js"
 import type { LoadPageResult, TranscriptSnapshot, TranscriptViewportPaging } from "../transcript-store/output-transcript-cache-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
@@ -23,7 +23,6 @@ import {
   upstreamCorrectionRows,
   windowGeometry,
 } from "./output-window-scroll.js"
-import { RESIDENT_BLOCK_BUDGET } from "../transcript-store/output-transcript-cache-types.js"
 import { type WheelProfile, wheelProfileFor } from "./output-window-wheel.js"
 import { createSelectionAutoScroll, type TranscriptSelectionAutoScroll } from "./transcript-selection-auto-scroll.js"
 import { followBaseline, nextTranscriptFollow, type TranscriptFollowEvent } from "./transcript-follow.js"
@@ -33,11 +32,6 @@ import { followBaseline, nextTranscriptFollow, type TranscriptFollowEvent } from
 // scrollTop is never interpreted as intent. Explicit input paths update intent;
 // each frame either pins the tail, compensates the anchor for upstream extent
 // changes, or reasserts the authoritative offset over layout nudges.
-
-/** Upward viewport margin retained so paging does not expose an eviction gap. */
-const EVICT_PROTECTED_BLOCKS = 600
-/** Minimum eviction batch; prevents per-frame churn near the residency cap. */
-const EVICT_MIN_BLOCKS = 200
 
 /** The offset that puts the middle of a block of `height` rows at `top` in the
  *  middle of the viewport. A block taller than the viewport shows from its top. */
@@ -83,6 +77,7 @@ export interface OutputScrollController {
   readonly heightIndex: Accessor<HeightIndex>
   readonly heightIndexRecord: Accessor<import("./output-window-scroll.js").TranscriptHeightIndexRecord>
   readonly viewport: Accessor<{ readonly scrollTop: number; readonly viewportRows: number; readonly dragging: boolean }>
+  readonly readerSpan: ReturnType<typeof createViewport>["readerSpan"]
   readonly attach: (el: ScrollBoxRenderable) => void
   readonly page: (action: "page-up" | "page-down" | "half-page-up" | "half-page-down") => void
   readonly toTop: () => void
@@ -105,7 +100,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
 
   // Only a NEW generation re-keys the height index; growth resizes in place and
   // a visibility toggle demotes measurements to estimates (they re-measure).
-  const heightIndexRecord = createSnapshotHeightIndex({
+  const snapshotHeightIndex = createSnapshotHeightIndex({
     snapshot,
     showThinking: deps.showThinking,
     slot: deps.slot,
@@ -115,6 +110,39 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       deps.mountedRows?.reportHeights(index)
       index.flushMeasurements()
     },
+  })
+  // Every reader takes the index through this memo, so the mounted range,
+  // the spacers, and the frame decision all see the page's estimates and its
+  // hidden rows together. A later pass would let the first range of a page
+  // count hidden rows, unmount the rows on screen, and mount them again.
+  // A streaming flush supplies only changed blocks, and the projection
+  // supplies the hidden rows.
+  let priorZeroHeightBlocks = new Set<number>()
+  let lastZeroHeightBlockIndices: readonly number[] | undefined
+  const heightIndexRecord = createMemo(() => {
+    const record = snapshotHeightIndex()
+    const snap = snapshot()
+    const zeroHeightBlockIndices = projection().zeroHeightBlockIndices
+    if (!snap) return record
+    // Tracked on purpose: the incremental delta path moves estimatedRows in
+    // place per flush, making this memo the drain point for point updates.
+    void snap.window.estimatedRows
+    untrack(() => {
+      const index = record.index
+      // The projector keeps the indices array's identity while its items are
+      // unchanged, so a streaming flush that moved only estimates skips the
+      // set rebuild and the reveal diff.
+      if (zeroHeightBlockIndices !== lastZeroHeightBlockIndices) {
+        lastZeroHeightBlockIndices = zeroHeightBlockIndices
+        const currentZeroHeightBlocks = new Set(zeroHeightBlockIndices)
+        seedRevealedBlockEstimates(index, priorZeroHeightBlocks, currentZeroHeightBlocks)
+        priorZeroHeightBlocks = currentZeroHeightBlocks
+      }
+      const updates = deps.transcript.takeEstimateUpdates()
+      if (updates.length > 0) index.seedEstimatedBatch(updates)
+      recordZeroHeightBlocks(index, zeroHeightBlockIndices)
+    })
+    return record
   })
   const heightIndex = () => heightIndexRecord().index
 
@@ -187,7 +215,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   // right neighborhood on the first render pass, before the first frame syncs.
   let dragging = false
   let jump: { blockIndex: number; controller: AbortController } | undefined
-  const { viewport, sync } = createViewport(state, snapshot, heightIndex, steps.seekingHead, () => jump?.blockIndex)
+  const leadingRows = () => deps.leadingRows?.() ?? 0
+  const { viewport, sync, readerSpan, evictionCut } = createViewport(state, snapshot, heightIndex, steps.seekingHead, () => jump?.blockIndex, leadingRows)
   const telemetry = createOutputWindowScrollTelemetry({
     snapshot: () => untrack(snapshot),
     anchor: () => state.anchor,
@@ -202,7 +231,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   const fights = createScrollFightMonitor(deps.slot.sessionId, {
     state,
     heightIndexRecord: () => untrack(heightIndexRecord),
-    leadingRows: () => leadingRows(),
+    leadingRows,
     unindexedRows: () => deps.unindexedRows?.() ?? 0,
     mountedRows: deps.mountedRows,
     textResolved: () => readingOnLayout,
@@ -211,7 +240,6 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   onCleanup(() => fights.close())
 
   const syncViewport = (e: ScrollBoxRenderable) => sync(e, dragging)
-  const leadingRows = () => deps.leadingRows?.() ?? 0
 
   /** The only scrollTo call site: render `target` clamped to the currently
    *  laid-out extent. The authoritative `offset` (the INTENT) is managed by the
@@ -343,36 +371,6 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     state.offset = Math.max(0, row - state.textDepth)
     return true
   }
-
-  // Page estimates arrive with the index. A streaming flush supplies only
-  // changed blocks, and the projection supplies the hidden rows.
-  let priorZeroHeightBlocks = new Set<number>()
-  let lastZeroHeightBlockIndices: readonly number[] | undefined
-  createEffect(() => {
-    const snap = snapshot()
-    const index = heightIndex()
-    const zeroHeightBlockIndices = projection().zeroHeightBlockIndices
-    if (!snap) return
-    // Tracked on purpose: the incremental delta path moves estimatedRows in
-    // place per flush, making this effect the drain point for point updates.
-    void snap.window.estimatedRows
-    untrack(() => {
-      // The projector keeps the indices array's identity while its items are
-      // unchanged, so a streaming flush that moved only estimates skips the
-      // set rebuild and the reveal diff.
-      if (zeroHeightBlockIndices !== lastZeroHeightBlockIndices) {
-        lastZeroHeightBlockIndices = zeroHeightBlockIndices
-        const currentZeroHeightBlocks = new Set(zeroHeightBlockIndices)
-        seedRevealedBlockEstimates(index, priorZeroHeightBlocks, currentZeroHeightBlocks)
-        priorZeroHeightBlocks = currentZeroHeightBlocks
-      }
-      // The delta path's point updates, seeded instead of re-reading a
-      // whole-window estimate array per flush.
-      const updates = deps.transcript.takeEstimateUpdates()
-      if (updates.length > 0) index.seedEstimatedBatch(updates)
-      recordZeroHeightBlocks(index, zeroHeightBlockIndices)
-    })
-  })
 
   // The painted thumb is always the true ratio. Correction hops (estimates
   // above the viewport becoming measurements) legitimately move it mid-scroll;
@@ -568,7 +566,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   }
 
   function pageViewport(e: ScrollBoxRenderable, snap: TranscriptSnapshot, index: HeightIndex, direction: number, leading: number): void {
-    const { edge, deficit } = frameEdgeSignals(e, snap, index, untrack(projection).zeroHeightBlockIndices, direction, leading, steps.leadRows(e.viewport.height))
+    const { edge, deficit } = frameEdgeSignals(e, snap, index, direction, leading, steps.leadRows(e.viewport.height))
     // Underfill repair depends on residency: an empty window cold-opens with
     // one anchor hydrate, but once blocks are resident the missing rows sit
     // ABOVE the window (underfill implies hasBefore) and an afterBlock anchor
@@ -577,20 +575,6 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     if (deficit > 0 && snap.blocks.length === 0) { void deps.transcript.jumpToLatest(); return }
     if (deficit > 0) requestEdge("older")
     else if (edge) requestEdge(edge)
-
-    // Far-page eviction: residency past the resident-block budget sheds pages
-    // far above the viewport. Only over-budget sessions can get here (a
-    // fitting session's residency is bounded by its total), so eviction never
-    // undercuts the eager mount. The cut is derived from the applied position,
-    // so the reader's neighborhood (plus a generous upward-paging margin) is
-    // always protected.
-    const start = snap.window.startBlockIndex
-    const end = snap.window.endBlockIndex
-    if (start !== null && end !== null && end - start + 1 > RESIDENT_BLOCK_BUDGET) {
-      const viewportTopBlock = index.rowOffsetToBlockIndex(Math.max(0, e.scrollTop - leading))
-      const cut = Math.min(viewportTopBlock - EVICT_PROTECTED_BLOCKS, end)
-      if (cut - start >= EVICT_MIN_BLOCKS) deps.transcript.evictBefore(cut)
-    }
   }
 
   function requestEdge(direction: EdgeDirection): void {
@@ -600,11 +584,21 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   }
 
   /** After the rows of this frame's layout reported their sizes, and before
-   *  paint: apply those measurements and keep the decided reading position
-   *  on the same content. It never consumes input; that is onFrame's. */
+   *  paint: apply those measurements, keep the decided reading position on
+   *  the same content, and shed far pages. It never consumes input; that is
+   *  onFrame's. */
   function onRowsMeasured(): void {
     const e = el
     if (!e || decidedFrameId !== e.ctx.frameId || landOnLayout(e)) return
+    holdMeasuredReadingPosition(e)
+    // The frame that reaches the head must measure the intro before deciding
+    // which rows to drop. An early cut can discard the page that just arrived.
+    if (jump || restoringNow()) return
+    const cut = evictionCut()
+    if (cut !== undefined) deps.transcript.evictBefore(cut)
+  }
+
+  function holdMeasuredReadingPosition(e: ScrollBoxRenderable): void {
     const index = untrack(heightIndex)
     index.flushMeasurements()
     const corrections = index.takeCorrections()
@@ -882,6 +876,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     heightIndex,
     heightIndexRecord,
     viewport,
+    readerSpan,
     attach,
     page,
     toTop,

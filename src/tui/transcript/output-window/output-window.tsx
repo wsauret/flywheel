@@ -193,15 +193,19 @@ export function OutputWindow(props: OutputWindowProps) {
   })
   createEffect(() => {
     const snap = snapshot()
-    const viewport = scroll.viewport()
     const following = scroll.returnToLatestBaseline() === undefined
     if (!snap) return
-    const index = scroll.heightIndex()
-    const first = index.rowOffsetToBlockIndex(Math.max(0, viewport.scrollTop - introRows()))
-    const last = index.rowOffsetToBlockIndex(Math.max(0, viewport.scrollTop + viewport.viewportRows - introRows()))
-    const after = projection().timelineBlockIndices.find((blockIndex) => blockIndex > last) ?? (snap.window.endBlockIndex ?? last) + 1
+    const { first, last, bufferFirst, bufferLast } = scroll.readerSpan()
     const start = snap.window.startBlockIndex ?? 0
-    transcript.protectReader({ following, blockIds: snap.blocks.slice(Math.max(0, first - start), Math.max(0, after - start)).map(blockIdentity) })
+    const nearby = [bufferFirst, bufferLast].flatMap((blockIndex) => {
+      const block = snap.blocks[Math.min(snap.blocks.length - 1, Math.max(0, blockIndex - start))]
+      return block === undefined ? [] : [blockIdentity(block)]
+    })
+    // Only a detached reader recovers by identity. At the live end even one
+    // visible tool group can contain thousands of blocks.
+    if (following) return transcript.protectReader({ following, nearby, blockIds: [] })
+    const after = projection().timelineBlockIndices.find((blockIndex) => blockIndex > last) ?? (snap.window.endBlockIndex ?? last) + 1
+    transcript.protectReader({ following, nearby, blockIds: snap.blocks.slice(Math.max(0, first - start), Math.max(0, after - start)).map(blockIdentity) })
   })
   const latestLabel = () => `${returnToLatestLabel(unseen())} ↓`
   const latestWidth = () => latestLabel().length + 2

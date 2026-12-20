@@ -72,8 +72,10 @@ interface Resident {
   lastFlushReason?: "immediate" | "timer" | "overdue"
 }
 
-function recoveryFailed(store: TranscriptStore): boolean {
-  return store.status === "recovery-failed"
+// Only a visible surface measures a following reader's buffer. A reader
+// in history keeps its position for recovery even while the tab is hidden.
+function currentReader(reader: Resident["reader"], retained: boolean) {
+  return reader?.following && !retained ? undefined : reader
 }
 
 // Monotone identity for repaved block spaces; see TranscriptSnapshot.generation.
@@ -116,7 +118,6 @@ export function createOutputTranscriptCache(deps: {
 }): OutputTranscriptCache {
   const now = deps.now ?? (() => Date.now())
   const includeThinkingContent = deps.includeThinkingContent ?? (() => true)
-  const maxSessions = deps.maxSessions ?? MAX_SESSIONS
   const activeSessions = deps.activeSessions ?? (() => new Set<string>())
   const [cache, setCache] = createStore<TranscriptSnapshots>({})
   // Live streaming tool-input text, beside the block list. It is the only live
@@ -132,7 +133,7 @@ export function createOutputTranscriptCache(deps: {
   // nested viewers remain resident together. Active sessions are open tabs
   // the user can return to at any time, so the idle limit never applies to
   // them: only capacity removes one, after every inactive one.
-  const residents = createResidency<Resident>({ capacity: maxSessions, idleMs: IDLE_TTL_MS, pinned: activeSessions, now, lanes: deps.appService, dormancy: false, onEvict: (resident, id) => release(id, resident) })
+  const residents = createResidency<Resident>({ capacity: deps.maxSessions ?? MAX_SESSIONS, idleMs: IDLE_TTL_MS, pinned: activeSessions, now, lanes: deps.appService, dormancy: false, onEvict: (resident, id) => release(id, resident) })
   // Residents with live deltas applied to their store but not yet presented:
   // nothing reads a session's presentation until a surface retains it, so a
   // hidden streaming session costs its store appends and nothing per frame.
@@ -524,7 +525,7 @@ export function createOutputTranscriptCache(deps: {
       onWatchLines: receive,
       connection: { query, watchOutput: deps.appService.watchOutput, subscribe: lanes.subscribe, onLane: lanes.onLane },
       sessionId: id,
-      reader: () => residents.get(id)?.reader,
+      reader: () => currentReader(residents.get(id)?.reader, residents.retained(id)),
       knownEmpty,
       pageBlocks: PAGE_BLOCKS,
       pageBytes: PAGE_MAX_BYTES,
@@ -696,7 +697,7 @@ export function createOutputTranscriptCache(deps: {
     await store.open()
     // A first read that exhausted its retries is the caller's to report as
     // well as the pane's: the shell toasts the cause.
-    if (recoveryFailed(store)) throw new Error(store.unavailable?.diagnostic ?? "Could not read this session's transcript.")
+    if (store.status === "recovery-failed") throw new Error(store.unavailable?.diagnostic ?? "Could not read this session's transcript.")
   }
 
   const ensure = (id: string): void => { ensureResident(id) }

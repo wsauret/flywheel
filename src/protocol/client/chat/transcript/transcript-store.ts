@@ -261,8 +261,9 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
   const queryRange = async (anchor: OutputRangeAnchor, readingAhead: boolean, signal: AbortSignal) => {
     const request = rangeRequest(anchor)
     // A forward page can rejoin the live end while the reader is still
-    // several screens away. A second read around the reader would drop it.
-    if (readingAhead && anchor.kind === "afterBlock") {
+    // several screens away, or while a measured buffer keeps the window
+    // beyond its block budget. A second read around the reader would drop it.
+    if (anchor.kind === "afterBlock" && (readingAhead || options.reader?.()?.nearby !== undefined)) {
       const { range, snapshotPosition } = await options.connection.query({ type: "outputWindow", sessionId: options.sessionId, request: { range: request } }, { signal })
       return { ...range, tailPosition: snapshotPosition }
     }

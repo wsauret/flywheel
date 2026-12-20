@@ -14,7 +14,7 @@ import type { OutputTranscriptView, TranscriptSnapshot } from "../transcript-sto
 import { BlockRenderer } from "../output-blocks/block-renderer.js"
 import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
 import type { TranscriptWindowProjection } from "./output-window-projection.js"
-import { type MountedRowRegistry, projectedTotalRows, recordZeroHeightBlocks, type TranscriptHeightIndexRecord } from "./output-window-scroll.js"
+import type { MountedRowRegistry, TranscriptHeightIndexRecord } from "./output-window-scroll.js"
 import { RESIDENT_BLOCK_BUDGET } from "../transcript-store/output-transcript-cache-types.js"
 import { Log } from "@infra/diagnostics/log"
 import { useRowWidth } from "../../context/transcript/row-width.js"
@@ -187,7 +187,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       // mounted until their report lands, instead of unmounting and shrinking the
       // extent the offset came from.
       const published = props.viewport()
-      const indexBottom = Math.max(0, projectedTotalRows(index, projection.zeroHeightBlockIndices) + props.unindexedRows() - published.viewportRows)
+      const indexBottom = Math.max(0, index.totalRows() + props.unindexedRows() - published.viewportRows)
       const viewport = published.scrollTop > indexBottom ? { ...published, scrollTop: indexBottom } : published
       const hydratedToHead = snap !== undefined && !snap.window.hasBefore
       // Keyed on the session's TOTAL size, like background hydration: gating
@@ -256,26 +256,14 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     })
   })
   const spacers = createMemo<{ readonly top: number; readonly bottom: number }>(() => {
-    const projection = props.projection()
     const index = props.heightIndexRecord().index
     index.extentVersion()
     const mountedRows = rows()
     const first = mountedRows[0]?.absoluteIndex
     const last = mountedRows.at(-1)?.absoluteIndex
     if (first === undefined || last === undefined) return { top: 0, bottom: 0 }
-    const totalRows = projectedTotalRows(index, projection.zeroHeightBlockIndices)
-    return { top: index.blockIndexToRowOffset(first), bottom: Math.max(0, totalRows - index.blockIndexToRowOffset(last + 1)) }
+    return { top: index.blockIndexToRowOffset(first), bottom: Math.max(0, index.totalRows() - index.blockIndexToRowOffset(last + 1)) }
   }, { top: 0, bottom: 0 }, { equals: (a, b) => a.top === b.top && a.bottom === b.bottom })
-
-  // The projector returns the same indices array while its items are
-  // unchanged, so this memo lets a streaming flush pass without re-recording.
-  const zeroHeightBlockIndices = createMemo(() => props.projection().zeroHeightBlockIndices)
-  createEffect(() => {
-    const indices = zeroHeightBlockIndices()
-    if (indices.length === 0) return
-    const index = props.heightIndexRecord().index
-    queueMicrotask(() => recordZeroHeightBlocks(index, indices))
-  })
 
   // The top spacer is always mounted and spans the full row width, so it is
   // the one reporter for the shared row-width channel: blocks seed their wrap

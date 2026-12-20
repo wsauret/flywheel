@@ -211,6 +211,14 @@ export function fakeRuntimeClient(initial: InitialOutputBlocks = {}) {
     groupChildrenCalls: () => groupChildrenCalls,
     settleTotal: (i: number, v: number) => totalCalls[i]!.settle(v),
     settleRange: (i: number, v: HydratedOutputRange) => rangeCalls[i]!.settle(v),
+    /** Release a pending page using the same session and anchor rules as the initial window. */
+    serveRange: (i: number) => {
+      const call = rangeCalls[i]
+      const blocks = call && details.get(call.sessionId)
+      if (!call || !blocks) throw new Error(`Missing transcript for range call ${i}`)
+      const position = sequencer.snapshotPosition({ kind: "cursor", cursor: outputCursor(call.sessionId) })
+      call.settle(outputWindowSnapshot(position, blocks, { range: call.request }).range)
+    },
     settleGroupChildren: (i: number, v: HydratedOutputGroupChildrenBatch) => groupChildrenCalls[i]!.settle(v),
     setOutputWindow: (sessionId: string, blocks: FrontendOutputBlock[]) => { details.set(sessionId, blocks) },
     outputWindowCalls: () => outputWindowCalls,
