@@ -628,7 +628,7 @@ The desktop app pages through the system's notifications for every open project,
 
 ## PI-INTERACTION-053: A finished turn keeps its progress messages visible
 
-Every client keeps progress messages visible after the final answer by default. The terminal never folds turns. On the web client, a turn that finished without an error can fold to one line between the person's message and the answer. The line gives the start time, duration and what was run, edited and delegated. Finished workflow cards remain visible before the answer, and the changed files remain available after it. Opening the line or finding a search hit inside it restores the other rows as they were.
+Every client keeps progress messages visible after the final answer by default. The terminal never folds turns. On the web client, a turn that finished without an error can fold to one line between the person's message and the answer. The line gives the start time, duration and counts of commands, tools and subagents. Finished workflow cards remain visible before the answer. Opening the line or finding a search hit inside it restores the other rows as they were.
 
 ## PI-INTERACTION-099: Long durations count hours
 
@@ -642,9 +642,9 @@ While a group can grow, every client shows all of its calls. Between calls, the 
 
 The activity line at the end of the transcript shows how long its current activity has lasted, such as Thinking… 12s. It counts again from zero when the activity changes. Reconnecting, reloading, or opening the session on another client does not restart it. It never shows how long the turn has run.
 
-## PI-INTERACTION-055: A finished turn lists the files it changed
+## PI-INTERACTION-055: A finished turn shows no file summary
 
-On the web client, under the answer of a finished turn, the project files that the turn's own calls changed are listed with the lines added and removed. Opening a file shows the changes the turn made to it, in the order it made them. Files changed inside a subagent belong to that subagent's session and its own turns, not to the parent's turn.
+No client adds a file list or a count of changed files to a finished turn. A person can still open individual tool rows to inspect the changes.
 
 ## PI-INTERACTION-056: A wide web pane docks the workspace beside the transcript
 

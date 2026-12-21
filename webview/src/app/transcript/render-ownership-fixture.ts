@@ -3,7 +3,7 @@ import { createComponent, createRoot, createSignal, For, Show } from "solid-js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { HydratedOutputBlockBody } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { createBlockDisclosure, type BlockDisclosure } from "./blocks/block-disclosure.js"
-import { Block, TurnFoldBlock } from "./blocks/blocks.js"
+import { Block } from "./blocks/blocks.js"
 import { ClientExtensionsProvider } from "../client-extensions.js"
 import type { WebModuleClient } from "../../web-module-client.js"
 import { Markdown } from "./blocks/text/markdown-view.js"
@@ -20,10 +20,7 @@ import { blockEndTimes } from "../../client/session/residents/tool-runs.js"
 import { presentedBlock } from "../../client/session/residents/presented-block-fixture.js"
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import { createUnreadWatches, type UnreadWatch } from "../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
-import { createTurnMutationMetadata, TurnChanges } from "./blocks/turn-changes.js"
-import { turnCalls } from "../../client/session/residents/turn-folds.js"
 import type { MutationEvidenceReader } from "../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
-import type { TurnFold } from "../../client/session/residents/tool-runs.js"
 import { ClientContext, type ClientContextValue } from "../client-context.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
@@ -251,36 +248,6 @@ function acquireMeasurements() {
       else Reflect.deleteProperty(globalThis, name)
     }
   }
-}
-
-/** Publishes the same broad inputs the transcript gives a row-local turn card. */
-export function mountTurnChanges(initial: TurnFold, onHydrate?: (id: string) => void, evidenceReader?: MutationEvidenceReader) {
-  return createRoot(dispose => {
-    const [fold, setFold] = createSignal(initial)
-    const [bodies, setBodies] = createSignal<{ readonly [id: string]: HydratedOutputBlockBody }>({})
-    const hydrationRequests: string[] = []
-    const disclosure = createBlockDisclosure()
-    const root = createElement("root")
-    const metadata = createTurnMutationMetadata(() => turnCalls(fold()), () => evidenceReader, bodies)
-    if (evidenceReader) insert(root, createComponent(TurnFoldBlock, { get fold() { return fold() }, get metadata() { return metadata() }, onToggle() {} }))
-    insert(root, createComponent(TurnChanges, {
-      get fold() { return fold() },
-      get bodies() { return bodies() },
-      get metadata() { return metadata() },
-      evidenceReader,
-      sessionId: "render-ownership", disclosure, projectRoot: "/project", executionCwd: "/project",
-      onHydrate(id) { hydrationRequests.push(id); onHydrate?.(id) },
-    }))
-    return {
-      dispose, setFold, setBodies, hydrationRequests, disclosure,
-      text: () => textContent(root), html: () => nodes(root).map(node => node.properties.innerHTML ?? "").join(""),
-      click(label: string) {
-        const handler = nodes(root).find(node => node.tag === "button" && textContent(node) === label)?.properties.onClick
-        if (typeof handler !== "function") throw new Error(`Missing turn control: ${label}`)
-        handler()
-      },
-    }
-  })
 }
 
 /** Exercises timing publication with the same row-local clock inputs as the transcript. */

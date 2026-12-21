@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/protocol/runtime/app-service-types.js"
+import { mutationEvidenceFixture } from "../../../../tests/fixtures/mutation-evidence-fixture.js"
 import { mountToolGroup } from "./render-ownership-loader-fixture.js"
 
 const tool = (id: string): FrontendToolEntry => ({
@@ -41,6 +42,34 @@ describe("a window that opened inside a turn", () => {
       mounted.markBlock("tool:third")
       assert.equal(mounted.groupOpen(), true, "choosing the same hit again opens it")
     } finally { mounted.dispose() }
+  })
+
+  test("a settled turn with a completed file change keeps its answer and tool row and adds no file summary", async () => {
+    const fixture = await mutationEvidenceFixture({ version: 1, files: [{ path: "src/edited.ts", change: "modified", unifiedDiff: "@@ -1 +1 @@\n-old\n+new" }], omissions: [] })
+    const edit: FrontendToolEntry = {
+      kind: "tool", id: "edit", name: "edit", action: "file_edit", fileChangeKind: "patch", status: "completed", timestamp: 3000,
+      presentation: { name: "Edit", detail: "src/edited.ts" }, mutationEvidence: fixture.evidence,
+    }
+    // The file index is already acquired, as after an earlier visit, so a summary has its files at once.
+    await fixture.reader.open("tool:edit", fixture.evidence.manifest).loadFiles()
+    const mounted = mountToolGroup([person, edit, answer], undefined, false, false, fixture.reader)
+    try {
+      const answerRow = mounted.rows().find(row => row.id === "text:answer")?.node
+      const editRow = mounted.rows().find(row => row.id === "tool:edit")?.node
+      assert.ok(answerRow && editRow)
+      mounted.publish(rest)
+      assert.equal(mounted.foldOpen(), true)
+      assert.ok(mounted.elements().includes(answerRow))
+      assert.ok(mounted.elements().includes(editRow))
+      assert.match(mounted.text(), /Done/)
+      assert.equal(mounted.elements().some(node => node.properties.class === "turn-changes"), false)
+      assert.doesNotMatch(mounted.text(), /Changed \d+ files?|edited \d+ files?|file count incomplete/)
+      mounted.toggleFold()
+      assert.equal(mounted.foldOpen(), false)
+      assert.ok(mounted.elements().includes(answerRow))
+      assert.match(mounted.text(), /Done/)
+      assert.doesNotMatch(mounted.text(), /Changed \d+ files?|edited \d+ files?|file count incomplete/)
+    } finally { mounted.dispose(); fixture.reader.dispose() }
   })
 
   test("jumps to a watched command in a folded group and acknowledges only visible, painted line counts", async () => {

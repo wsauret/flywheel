@@ -41,9 +41,7 @@
 @media (pointer: coarse) {
   @container pane (width < 40rem) {
     .transcript-content { gap: 0; }
-    .transcript-content > :is(.row:has(> :not(:empty)), .turn-changes:not(:empty), .activity-status:not(.hidden)) { margin-block: 1lh 0; }
-    /* The file summary stays mounted to observe the turn, even without edits. */
-    .transcript-content > .turn-changes:empty { margin-block: 0; border: 0; }
+    .transcript-content > :is(.row:has(> :not(:empty)), .activity-status:not(.hidden)) { margin-block: 1lh 0; }
   }
 }
 /* The composer floats over this scroller's bottom edge. This final flex item

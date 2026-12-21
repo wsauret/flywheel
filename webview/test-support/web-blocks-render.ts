@@ -20,7 +20,6 @@ import { ToolGroupBlock } from "../src/app/transcript/blocks/tools/tool-group.js
 import { LocalUserMessage } from "../src/app/transcript/blocks/message/message.js"
 import type { LocalChatSubmission } from "../../src/protocol/client/chat/chat-submissions.js"
 import { TranscriptClock } from "../src/app/transcript/reading/row-time.js"
-import { TurnChanges } from "../src/app/transcript/blocks/turn-changes.js"
 import type { MutationEvidenceReader } from "../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import { WorkflowActivity } from "../src/modules/workflows/activity.js"
 import { WorkflowsProvider, type WorkflowsClient } from "../src/modules/workflows/context.js"
@@ -174,14 +173,6 @@ export function renderTurnFold(blocks: readonly FrontendOutputBlock[]): string {
   const fold = foldWebTurns(presentWebTranscript(foldTranscript(blocks, true)), true).rows.find(row => row.kind === "turnFold")
   if (fold?.kind !== "turnFold") throw new Error("expected a settled turn fold")
   return renderToString(() => createComponent(TurnFoldBlock, { fold, onToggle() {} }))
-}
-
-export function renderTurnChanges(blocks: readonly FrontendOutputBlock[], openPath?: string): string {
-  const fold = foldWebTurns(presentWebTranscript(foldTranscript(blocks, true)), true).rows.find(row => row.kind === "turnFold")
-  if (fold?.kind !== "turnFold") throw new Error("expected a settled turn fold")
-  const disclosure = createBlockDisclosure()
-  if (openPath) disclosure.setOpen("session-1", `${fold.id}:changes:${openPath}`, true)
-  return renderToString(() => createComponent(TurnChanges, { fold, sessionId: "session-1", disclosure, bodies: {}, onHydrate() {}, projectRoot: "/project", executionCwd: "/project" }))
 }
 
 /** Renders a message this client sent that the runtime has not shown back yet. */

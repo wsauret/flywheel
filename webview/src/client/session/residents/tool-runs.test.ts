@@ -170,16 +170,10 @@ describe("tool group summary", () => {
     const shellMutation = { ...bash("b2", 2, "pending"), declaresMutation: true as const }
     assert.equal(toolGroupSummaryParts([bash("b1", 1), shellMutation]).heading, "Ran a command, used 1 tool")
     const fixture = await mutationEvidenceFixture({ version: 1, files: [{ path: "a.ts", change: "modified", unifiedDiff: "" }], omissions: [{ path: "b.ts", reason: "sensitive" }] })
-    const handle = fixture.reader.open("summary", fixture.evidence.manifest)
     try {
-      await handle.loadFiles()
-      const mutationEvidence = fixture.evidence
-      const landed = { ...bash("b2", 2), declaresMutation: true as const, mutationEvidence }
+      const landed = { ...bash("b2", 2), declaresMutation: true as const, mutationEvidence: fixture.evidence }
       assert.equal(toolGroupSummaryParts([landed]).heading, "Used 1 tool")
       assert.equal(present([landed]).rows[0]?.kind, "tool")
-      const metadata = new Map([["b2", handle.files], ["again", handle.files], ["r", handle.files]])
-      assert.equal(toolWorkCounts([{ ...shellMutation, mutationEvidence }, { ...shellMutation, id: "again", mutationEvidence }], metadata).editedFiles, 2)
-      assert.equal(toolWorkCounts([{ ...read("r", 2, "notes"), mutationEvidence }], metadata).editedFiles, 0)
     } finally { fixture.reader.dispose() }
     assert.equal(toolGroupSummaryParts([read("r1", 1, "/p/a.ts"), read("r2", 2, "/p/b.ts"), search("s1", 3)]).heading, "Used 3 tools")
   })

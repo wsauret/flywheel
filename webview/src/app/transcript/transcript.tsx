@@ -7,8 +7,7 @@ import { DEFAULT_WRITE_SYNTAX_THEME_ID } from "../../../../src/protocol/settings
 import { unseenMessageCount } from "../../../../src/protocol/client/chat/transcript/return-to-latest.js"
 import { restoredScrollTop, type ReadingState } from "../../client/input/reading-state.js"
 import { blockEndTimes, createWebTranscript, rowAtIndex, rowHolding, rowIdentity, rowIndex, runningTimeIds, type PresentedWebBlock } from "../../client/session/residents/tool-runs.js"
-import { createTurnFolds, turnCalls } from "../../client/session/residents/turn-folds.js"
-import { createTurnMutationMetadata, TurnChanges } from "./blocks/turn-changes.js"
+import { createTurnFolds } from "../../client/session/residents/turn-folds.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import { Block, type BlockProps, createToolPresentation, TurnFoldBlock } from "./blocks/blocks.js"
 import { LocalUserMessage } from "./blocks/message/message.js"
@@ -85,7 +84,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const hasBefore = createMemo(() => shown().hasBefore)
   const [showThinking, setShowThinking] = createSignal(false)
   const [sessionId, setSessionId] = createSignal("")
-  const [location, setLocation] = createSignal({ projectRoot: "", executionCwd: "" }, { equals: (a, b) => a.projectRoot === b.projectRoot && a.executionCwd === b.executionCwd })
   const [atRest, setAtRest] = createSignal(false)
   const [tailCanGrow, setTailCanGrow] = createSignal(false)
   const [clockRunning, setClockRunning] = createSignal(false)
@@ -109,7 +107,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     }) ?? unfoldedView()
   })
   const rows = () => view().rows
-  const answerTurns = createMemo(() => new Map(rows().flatMap(row => row.kind === "turnFold" ? [[row.answerId, row] as const] : [])))
   // The rows read their inputs from these signals, not from the frame. The
   // frame is one signal rebuilt on every publish, and a turn publishes many
   // times a second, so every row that read it re-ran on every token of a block
@@ -119,11 +116,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   // a frame's worth of bookkeeping. A signal written with an equal value
   // notifies nobody, so a publish reaches only the rows whose input changed.
   const [bodies, setBodies] = createSignal<ClientViewState["bodies"]>({})
-  const turnMetadata = createTurnMutationMetadata(
-    () => [...answerTurns().values()].flatMap(turnCalls),
-    () => client.actions.mutationEvidence,
-    bodies,
-  )
   const [groups, setGroups] = createSignal<ClientViewState["groups"]>({})
   const [streamingToolText, setStreamingToolText] = createSignal<ClientViewState["streamingToolText"]>({})
   const [visibleMessageCount, setVisibleMessageCount] = createSignal(0)
@@ -131,7 +123,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     setShown(window)
     setShowThinking(frame.settings?.showThinking === true)
     setSessionId(frame.sessionId ?? "")
-    setLocation({ projectRoot: frame.projectRoot ?? "", executionCwd: frame.executionCwd ?? "" })
     setBodies(frame.bodies)
     setGroups(frame.groups)
     setStreamingToolText(frame.streamingToolText)
@@ -645,18 +636,15 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
               }
               const identity = () => rowIdentity(row())
               return (
-                <>
-                  <div class="row" data-block={identity()} classList={{ found: landing.markedRow() === identity() }}>
-                    {landing.excerpt(identity)}
-                    <Show when={turn()}>{(fold) => (
-                      <TurnFoldBlock fold={fold()} metadata={turnMetadata()} onToggle={() => disclosure.setOpen(sessionId(), fold().id, !fold().open)} />
-                    )}</Show>
-                    <Show when={run()} fallback={<Show when={block()}>{(settled) => blockRow(settled)}</Show>}>
-                      {(settled) => <ToolGroupBlock group={settled()} tailCanGrow={tailCanGrow()} sessionId={sessionId()} disclosure={disclosure} processStatus={processStatus()} row={blockRow} presentation={toolPresentation} />}
-                    </Show>
-                  </div>
-                  <Show when={answerTurns().get(identity())}>{fold => <TurnChanges fold={fold()} sessionId={sessionId()} disclosure={disclosure} bodies={bodies()} onHydrate={client.actions.hydrateBody} projectRoot={location().projectRoot} executionCwd={location().executionCwd} evidenceReader={client.actions.mutationEvidence} metadata={turnMetadata()} />}</Show>
-                </>
+                <div class="row" data-block={identity()} classList={{ found: landing.markedRow() === identity() }}>
+                  {landing.excerpt(identity)}
+                  <Show when={turn()}>{(fold) => (
+                    <TurnFoldBlock fold={fold()} onToggle={() => disclosure.setOpen(sessionId(), fold().id, !fold().open)} />
+                  )}</Show>
+                  <Show when={run()} fallback={<Show when={block()}>{(settled) => blockRow(settled)}</Show>}>
+                    {(settled) => <ToolGroupBlock group={settled()} tailCanGrow={tailCanGrow()} sessionId={sessionId()} disclosure={disclosure} processStatus={processStatus()} row={blockRow} presentation={toolPresentation} />}
+                  </Show>
+                </div>
               )
             }}
           </Key>

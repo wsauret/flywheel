@@ -16,7 +16,7 @@ import { disclosedCommand, isShellMutationEntry, mutationEvidenceNotices, rowPre
 import type { WriteSyntaxThemeId } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 
 import type { HydratedOutputBlockBody } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
-import type { MutationEvidenceReader, MutationFilesView } from "../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
+import type { MutationEvidenceReader } from "../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import type { BlockDisclosure } from "./block-disclosure.js"
 import { FileDiff } from "./text/file-diff.js"
 import { questionRecordRows } from "../../../client/questions/question-answer.js"
@@ -229,7 +229,7 @@ function OrdinaryBlock(props: BlockProps) {
 }
 
 /** Reveals the work between the person's message and a settled final answer. */
-export function TurnFoldBlock(props: { readonly fold: TurnFold; readonly metadata?: ReadonlyMap<string, MutationFilesView>; readonly onToggle: () => void }) {
+export function TurnFoldBlock(props: { readonly fold: TurnFold; readonly onToggle: () => void }) {
   const work = createMemo(() => ({
     rows: props.fold.rows.filter(row => row.kind === "tool" || row.kind === "toolGroup" || row.kind === "agentGroup" || row.kind === "question"),
     duration: props.fold.duration,
@@ -237,7 +237,7 @@ export function TurnFoldBlock(props: { readonly fold: TurnFold; readonly metadat
     equals: (previous, next) => previous.duration === next.duration && previous.rows.length === next.rows.length
       && previous.rows.every((row, index) => row === next.rows[index]),
   })
-  const summary = createMemo(() => turnFoldSummary(work(), props.metadata))
+  const summary = createMemo(() => turnFoldSummary(work()))
   return (
     <button class="disclosure turn-fold" aria-expanded={props.fold.open} onClick={props.onToggle}>
       <span class="chevron">{props.fold.open ? "▾" : "▸"}</span>

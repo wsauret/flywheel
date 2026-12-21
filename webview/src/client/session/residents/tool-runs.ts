@@ -75,7 +75,6 @@ export interface TurnFold {
   readonly open: boolean
   readonly timestamp: number
   readonly duration: number
-  readonly answerId: string
 }
 
 export type TranscriptViewRow = FrontendOutputBlock | ToolGroup | TurnFold

@@ -4,8 +4,7 @@ import { canonicalize } from "../../../../infra/providers/canonical-name.js"
 import { fileName, readHeading, SKILL_ROW_NAMES, withoutSelector } from "../../../../infra/substrate/output/tools/tool-row-header.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
-import { isShellMutationEntry, presentsAsFileChange } from "./file-change-body.js"
-import type { MutationFilesView } from "./mutation-evidence.js"
+import { isShellMutationEntry } from "./file-change-body.js"
 import type { StretchMember } from "./transcript-model.js"
 import { isReviewNoticeEntry, isSkillChangeEntry, isStretchNoticeEntry } from "../../../transcript/notice-rows.js"
 import { skillChangePresentation } from "../../../transcript/review-notice.js"
@@ -147,19 +146,14 @@ function count(n: number, one: string, many: string): string {
   return n === 1 ? one : `${n} ${many}`
 }
 
-/** Counts displayed calls and unique project file mutations, not child work. */
-export function toolWorkCounts(rows: readonly FrontendToolEntry[], metadata: ReadonlyMap<string, MutationFilesView> = new Map()) {
+/** Counts displayed calls, not child work. */
+export function toolWorkCounts(rows: readonly FrontendToolEntry[]) {
   const children = rows.filter((row) => !isStretchNoticeEntry(row) || isSkillChangeEntry(row))
   const commands = children.filter((child) => child.action === "shell_exec" && !shellEdit(child)).length
   const tools = children.length - commands
   const failed = children.filter((child) => child.status === "error" || (child.exitCode !== undefined && child.exitCode !== 0)).length
   const interrupted = children.filter((child) => child.status === "interrupted").length
-  const fileCalls = children.filter(presentsAsFileChange)
-  const complete = fileCalls.every(child => (child.mutationEvidence === undefined && !metadata.has(child.id))
-    || (metadata.get(child.id)?.status === "ready" && metadata.get(child.id)?.nextOffset === null))
-  const editedFiles = new Set(fileCalls.flatMap(child =>
-    metadata.get(child.id)?.files.flatMap(entry => entry.kind === "applied" || entry.kind === "display" ? [entry.file.path] : entry.kind === "omitted" ? [entry.path] : []) ?? [])).size
-  return { commands, tools, failed, interrupted, editedFiles, complete }
+  return { commands, tools, failed, interrupted }
 }
 
 /** The counting heading of a run, such as "Ran 2 commands, used 3 tools",
