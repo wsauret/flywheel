@@ -12,7 +12,7 @@ import anyio
 from paired_evals import EvalsError, Throttled
 
 BUN = ["bun", "--conditions=browser", "run"]
-PROVIDERS = ("chatgpt", "claude_agent_sdk", "openai_api", "anthropic_api")
+PROVIDERS = ("chatgpt", "claude_agent_sdk", "openai_api", "anthropic_api", "opencode_go")
 
 
 def image(repo: Path, label: str, revisions: set[str], *options: str) -> str:
@@ -45,6 +45,8 @@ def snapshot(data: bytes, provider: str) -> bytes:
                 case "claude_agent_sdk", [{"access": str() as token}] if token:
                     return data
                 case "chatgpt", [{"credential": {"type": "oauth", "access": str() as token}}] if token:
+                    return data
+                case "opencode_go", [{"credential": {"type": "api_key", "key": str() as key}}] if key:
                     return data
                 case (("openai_api" | "anthropic_api"), {"type": "api_key", "key": str() as key}) if key:
                     return data

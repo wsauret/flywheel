@@ -1,7 +1,7 @@
 """Run one native guidance cell per Docker container or Fargate task.
 
 A live plan pins both source revisions. Each trial measures one arm, case and one-based repeat. Only local
-execution builds the image and exports access credentials. Cloud workers use a preconfigured ECS secret.
+execution builds the image. Cloud workers use a per-attempt snapshot or the task definition's secret.
 
     evals run bench/evals/suites/guidance.py --baseline REF --candidate REF --set model=ID [--set effort=LEVEL]
         [--set auth_profile=ID] [--set provider=ID] --repeats N --run-dir RUN_DIR --execute
@@ -33,6 +33,7 @@ from tempfile import TemporaryDirectory
 import anyio
 
 from paired_evals import JSON, Arm, Case, EvalsError, Grader, Metric, Observation, Suite, Treatment, Trial
+from paired_evals.cloud_auth import HANDOFF_SECONDS, worker_snapshot
 
 REPO = Path(__file__).resolve().parents[3]
 NATIVE = REPO / "bench" / "chat-ab"
@@ -269,6 +270,14 @@ def _auth(*args: str) -> bytes:
     return _WORKER["auth"](REPO, *args)
 
 
+def _export_snapshot(profile: str, provider: str, handoff_s: int = 0) -> bytes:
+    return _snapshot(_auth(profile, provider, str(3600 + handoff_s)), provider)
+
+
+def _cloud_auth(trial: Trial) -> bytes:
+    return _export_snapshot(*_account(trial.treatment), HANDOFF_SECONDS)
+
+
 async def _docker(request: Path, output: Path, snapshot: bytes, image: str) -> int:
     return await _WORKER["docker"](
         "guidance", request, output, snapshot, image, "bun", [*BUN[1:], DRIVER, "run", "request.json", "evidence"]
@@ -350,9 +359,7 @@ class _Guidance:
             name: _auth("--resolve-profile", name).decode().strip() for name in dict.fromkeys(p for p, _ in selected)
         }
         accounts = dict.fromkeys((self.profiles[name], provider) for name, provider in selected)
-        self.snapshots = {
-            (profile, provider): _snapshot(_auth(profile, provider, "3600"), provider) for profile, provider in accounts
-        }
+        self.snapshots = {(profile, provider): _export_snapshot(profile, provider) for profile, provider in accounts}
 
     async def run(self, trial: Trial) -> Observation:
         """Measure one cell. Infrastructure failures leave a gap, not a product score."""
@@ -386,7 +393,7 @@ class _Guidance:
             if self.image is None:
                 if os.environ.get("GUIDANCE_WORKER") != "1":
                     raise EvalsError("guidance execution requires a prepared image")
-                snapshot = _snapshot(os.environ.get("FLYWHEEL_AUTH_SNAPSHOT", "").encode(), identity["provider"])
+                snapshot = _snapshot(worker_snapshot(), identity["provider"])
             else:
                 profile, provider = _account(trial.treatment)
                 snapshot = self.snapshots[self.profiles[profile], provider]
@@ -510,4 +517,5 @@ suite = Suite(
     resolve_worker=_resolve_worker,
     validate_plan=_validate_plan,
     setup=_guidance.setup,
+    cloud_auth=_cloud_auth,
 )

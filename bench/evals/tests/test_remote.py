@@ -3,11 +3,12 @@
 import json
 from dataclasses import replace
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 from inspect_ai.log import read_eval_log
 from test_cli import Project
-from test_fargate import CONFIG, FakeAws
+from test_fargate import AUTH_MARKER, AUTH_PREFIX, AUTH_SECRET, CONFIG, FakeAws
 
 from paired_evals import Case, EvalsError, Grader, Metric, Observation, Suite, Treatment, Trial, immutable_reference
 from paired_evals.cli import main
@@ -63,14 +64,33 @@ def test_worker_checks_the_baked_suite_before_running(tmp_path: Path) -> None:
     assert calls == [trial, pinned]
 
 
-def test_resume_launches_only_the_failed_worker(tmp_path: Path, aws: FakeAws, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("with_auth", [False, True])
+def test_resume_launches_only_the_failed_worker(
+    tmp_path: Path, aws: FakeAws, monkeypatch: pytest.MonkeyPatch, with_auth: bool
+) -> None:
     """Drive Inspect, ECS commands and worker execution with the SDK intercepted before network I/O."""
     project = Project(tmp_path)
     project.configure(fail=["a:candidate:1"], refusals={"a:baseline:1": [{"retry_after_s": 0}]}, cloud=True)
     monkeypatch.setenv("PAIRED_EVALS_SUITE", str(project.suite))
+    monkeypatch.setenv("FLYWHEEL_AUTH_SNAPSHOT", "legacy-snapshot")
     cloud = tmp_path / "cloud.json"
-    cloud.write_text(CONFIG.to_json())
+    cloud.write_text(replace(CONFIG, auth_parameter_prefix=AUTH_PREFIX if with_auth else None).to_json())
     directory = str(project.run_dir)
+    exports = tmp_path / "exports.log"
+    with project.suite.open("a") as fixture:
+        fixture.write(
+            "\nfrom dataclasses import replace\n"
+            "from paired_evals.cloud_auth import worker_snapshot\n"
+            "def export(trial):\n"
+            f"    with open({str(exports)!r}, 'a') as log:\n"
+            "        log.write(trial.arm + '\\n')\n"
+            f"    return {AUTH_SECRET!r}\n"
+            "original = suite.run\n"
+            "async def with_snapshot(trial):\n"
+            f"    assert worker_snapshot() == {AUTH_SECRET if with_auth else b'legacy-snapshot'!r}\n"
+            "    return await original(trial)\n"
+            "suite = replace(suite, cloud_auth=export, run=with_snapshot)\n"
+        )
 
     def worker(command: list[str]) -> int:
         try:
@@ -83,6 +103,8 @@ def test_resume_launches_only_the_failed_worker(tmp_path: Path, aws: FakeAws, mo
         "run", str(project.suite), "--baseline", "a", "--candidate", "b", "--cases", "a",
         "--baseline-set", "m=2", "--candidate-set", "m=3", "--run-dir", directory, "--cloud", str(cloud), "--execute",
     ]  # fmt: skip
+    assert main(args[:-1]) == 0
+    assert not exports.exists() and not aws.parameter_calls
     assert main(args) == 2
     assert len(aws.operations("RunTask")) == 3
     assert (project.run_dir / "setup.log").read_text() == "a a,b 1 True\n"
@@ -105,6 +127,16 @@ def test_resume_launches_only_the_failed_worker(tmp_path: Path, aws: FakeAws, mo
     assert main(["resume", directory, "--execute"]) == 0
     assert (project.run_dir / "setup.log").read_text() == "a a,b 1 True\n" * 2
     assert (project.run_dir / "pending.log").read_text().splitlines() == ["baseline,candidate", "candidate"]
+    if with_auth:
+        assert sorted(exports.read_text().splitlines()) == ["baseline", "baseline", "candidate", "candidate"]
+        names = [params["Name"] for operation, params in aws.parameter_calls if operation == "PutParameter"]
+        assert len(set(names)) == 4
+        assert not aws.parameters
+        for path in project.logs():
+            with ZipFile(path) as log:
+                assert all(AUTH_MARKER not in log.read(name) for name in log.namelist())
+    else:
+        assert not exports.exists() and not aws.parameter_calls
 
 
 def test_cloud_plan_is_offline_and_honors_suite_isolation(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

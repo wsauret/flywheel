@@ -1,4 +1,4 @@
-"""Run each trial in its own disposable ECS Fargate task, with a private S3 prefix as the only data channel.
+"""Run each trial in its own disposable ECS Fargate task, with a private S3 prefix for trial data.
 
 The controller, `Fargate.run`, launches one task per trial attempt from a preconfigured task definition that is pinned
 to a revision. The container command is only `["worker", bucket, request_key]`, so ECS never carries the request, a
@@ -8,6 +8,7 @@ command calls `work` with the trusted `execute` function of the image. This modu
 Each trial has numbered attempts. S3 layout under `s3://{bucket}/{prefix}/{run_id}/{trial_id}/{attempt}/`:
 
 - `request.json`: the request. The controller writes it once before the launch and refuses a different request.
+- `auth-ready`: for an SSM handoff only, the controller prepared the parameter before submitting RunTask.
 - `launch.json`: the controller's authoritative launch state: the task ARN, the launch time, and, once ECS confirmed
   the stop, the exit code. The controller writes it after RunTask returns and again after the stop.
 - `claim.json`: the worker creates it with a conditional write after it read the request and before it executes, so
@@ -40,7 +41,8 @@ Limits:
   is gone, and its exit code stays unknown, so its result is never scored.
 - When a launch fails before its ARN is recorded, or ECS does not confirm a stop within 10 minutes, a task can run
   that the controller does not track. The controller then launches nothing more. A later run reconciles the launch
-  through its client token, provided that ECS still honors the token.
+  through its client token, provided that ECS still honors the token. Recovery never reissues a revoked snapshot.
+  If the recovered task starts without one, it fails without measuring, and a resume starts a fresh attempt.
 """
 
 import asyncio
@@ -49,6 +51,7 @@ import functools
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import shutil
@@ -66,7 +69,7 @@ from botocore.client import BaseClient
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from paired_evals import Throttled
+from paired_evals import EvalsError, Throttled, cloud_auth
 
 LOGGER = logging.getLogger(__name__)
 
@@ -139,6 +142,7 @@ class CloudConfig:
         poll_seconds: The interval between task status checks.
         max_task_seconds: The longest time that a task may run before the controller stops it as an infrastructure
             failure. The default suits long agent jobs.
+        auth_parameter_prefix: Optional absolute SSM path for short-lived, attempt-specific auth snapshots.
     """
 
     region: str
@@ -153,6 +157,7 @@ class CloudConfig:
     max_tasks: int = 100
     poll_seconds: float = 10.0
     max_task_seconds: float = 24 * 60 * 60
+    auth_parameter_prefix: str | None = None
 
     def __post_init__(self) -> None:
         """Refuse settings that could launch an unpinned task or write outside the prefix.
@@ -173,6 +178,8 @@ class CloudConfig:
             raise ValueError("assign_public_ip must be true or false")
         if not isinstance(self.prefix, str) or any(part in ("", ".", "..") for part in self.prefix.split("/")):
             raise ValueError("prefix must be key segments without empty, '.', or '..' parts")
+        if self.auth_parameter_prefix is not None and not cloud_auth.valid_prefix(self.auth_parameter_prefix):
+            raise ValueError("auth_parameter_prefix must be an absolute SSM parameter path")
         if isinstance(self.max_tasks, bool) or not isinstance(self.max_tasks, int) or self.max_tasks < 1:
             raise ValueError("max_tasks must be a positive integer")
         for name in ("poll_seconds", "max_task_seconds"):
@@ -186,7 +193,10 @@ class CloudConfig:
         Returns:
             A JSON object with sorted keys.
         """
-        return json.dumps(asdict(self), sort_keys=True)
+        data = asdict(self)
+        if self.auth_parameter_prefix is None:
+            del data["auth_parameter_prefix"]
+        return json.dumps(data, sort_keys=True)
 
     @classmethod
     def from_json(cls, text: str) -> Self:
@@ -229,6 +239,10 @@ class _Trial:
     @property
     def claim(self) -> str:
         return f"{self.root}claim.json"
+
+    @property
+    def auth_ready(self) -> str:
+        return f"{self.root}auth-ready"
 
     @property
     def result(self) -> str:
@@ -311,7 +325,15 @@ class Fargate:
         # Why this controller launches nothing more: a task may run that it does not track.
         self._halted: str | None = None
 
-    async def run(self, run_id: str, trial_id: str, request: dict[str, object], directory: Path) -> dict[str, object]:
+    async def run(
+        self,
+        run_id: str,
+        trial_id: str,
+        request: dict[str, object],
+        directory: Path,
+        *,
+        auth: Callable[[], bytes] | None = None,
+    ) -> dict[str, object]:
         """Execute one trial in its own task, or recover it from an earlier controller of the same run.
 
         Cancellation stops the task and waits until ECS confirms the stop, so a resumed run never overlaps it.
@@ -321,6 +343,7 @@ class Fargate:
             trial_id: The hashed identifier of the trial within the run.
             request: The JSON request for the worker. It must hold no secret or label.
             directory: The local folder that receives the artifact files of the trial.
+            auth: Export the planned snapshot only on a new attempt when the config enables SSM auth.
 
         Returns:
             The result that the worker's `execute` returned.
@@ -335,9 +358,11 @@ class Fargate:
             if not isinstance(value, str) or not _ID.fullmatch(value):
                 raise ValueError(f"{name} must match {_ID.pattern}")
         root = f"{self._config.prefix}/{run_id}/{trial_id}/"
+        if self._config.auth_parameter_prefix is not None:
+            request = request | {cloud_auth.AUTH_REQUEST: True}
         body = _encode(request)
         async with self._admission:
-            attempt, record = await self._start(root, body)
+            attempt, record = await self._start(root, body, auth)
             if not record.stopped:
                 record = await self._wait(attempt, record)
             failure = record.failure()
@@ -345,9 +370,9 @@ class Fargate:
                 raise failure
             return await anyio.to_thread.run_sync(self._fetch, attempt, directory)
 
-    async def _start(self, root: str, body: bytes) -> tuple[_Trial, _Launch]:
+    async def _start(self, root: str, body: bytes, auth: Callable[[], bytes] | None) -> tuple[_Trial, _Launch]:
         # The launch runs as its own task, so neither an asyncio nor an AnyIO cancellation loses the task it starts.
-        launch = asyncio.ensure_future(anyio.to_thread.run_sync(self._attempt, root, body))
+        launch = asyncio.ensure_future(anyio.to_thread.run_sync(self._attempt, root, body, auth))
         try:
             return await asyncio.shield(launch)
         except asyncio.CancelledError:
@@ -357,7 +382,7 @@ class Fargate:
                     await self._stop(attempt, record, "paired-evals cancelled this trial")
             raise
 
-    def _attempt(self, root: str, body: bytes) -> tuple[_Trial, _Launch]:
+    def _attempt(self, root: str, body: bytes, auth: Callable[[], bytes] | None) -> tuple[_Trial, _Launch]:
         number = 1
         with _aws_errors():
             while True:
@@ -372,14 +397,20 @@ class Fargate:
                 if not matches:
                     raise ValueError(f"{attempt.request} holds a different request; start a new run")
                 if record is None or not record.stopped or _exists(self._s3, attempt.bucket, attempt.result):
-                    return attempt, record or self._launch(attempt)
+                    return attempt, record or self._launch(attempt, auth)
                 LOGGER.debug("Attempt %s stopped without a result", attempt.root)
                 number += 1
 
-    def _launch(self, attempt: _Trial) -> _Launch:
+    def _launch(self, attempt: _Trial, auth: Callable[[], bytes] | None) -> _Launch:
         if self._halted is not None:
             raise CloudTrialError("aws", self._halted)
         config = self._config
+        # botocore reads AWS_DEFAULT_REGION, not AWS_REGION, so name the bucket region here.
+        environment = [{"name": "AWS_DEFAULT_REGION", "value": config.region}]
+        if parameter := self._parameter(attempt):
+            self._stage_auth(attempt, parameter, auth)
+            environment.append({"name": cloud_auth.AUTH_ENV, "value": parameter})
+        tasks = []
         try:
             with _aws_errors():
                 response = self._ecs.run_task(
@@ -400,8 +431,7 @@ class Fargate:
                             {
                                 "name": config.container,
                                 "command": ["worker", attempt.bucket, attempt.request],
-                                # botocore reads AWS_DEFAULT_REGION, not AWS_REGION, so name the bucket region here.
-                                "environment": [{"name": "AWS_DEFAULT_REGION", "value": config.region}],
+                                "environment": environment,
                             }
                         ]
                     },
@@ -413,6 +443,9 @@ class Fargate:
             self._halted = f"admission halted: the launch of {attempt.root} failed before its task was recorded"
             LOGGER.warning("Halted admission: launch of %s failed: %s", attempt.root, error.detail)
             raise
+        finally:
+            if not tasks:
+                self._discard_auth(attempt)
         if record.arn is None:
             failures = response.get("failures") or []
             reasons = "; ".join(f"{f.get('reason', 'unknown')} {f.get('detail', '')}".strip() for f in failures)
@@ -420,15 +453,47 @@ class Fargate:
         LOGGER.debug("Launched task %s for %s", record.arn, attempt.root)
         return record
 
+    def _parameter(self, attempt: _Trial) -> str | None:
+        prefix = self._config.auth_parameter_prefix
+        return f"{prefix}/{attempt.token}" if prefix is not None else None
+
+    def _stage_auth(self, attempt: _Trial, parameter: str, auth: Callable[[], bytes] | None) -> None:
+        # The durable marker covers the interval between RunTask and launch.json. Recovery reuses the
+        # exact RunTask inputs without exporting again, even if the first worker consumed the snapshot.
+        if _exists(self._s3, attempt.bucket, attempt.auth_ready):
+            return
+        if auth is None:
+            raise CloudTrialError("launch", "this cloud config requires a suite auth exporter")
+        try:
+            with _aws_errors():
+                cloud_auth.stage(parameter, self._config.region, auth)
+                self._s3.put_object(Bucket=attempt.bucket, Key=attempt.auth_ready, Body=b"")
+        except (EvalsError, CloudTrialError) as error:
+            self._discard_auth(attempt)
+            raise CloudTrialError("launch", str(error)) from None
+
+    def _discard_auth(self, attempt: _Trial) -> None:
+        if parameter := self._parameter(attempt):
+            try:
+                cloud_auth.discard(parameter, self._config.region)
+            except EvalsError:
+                LOGGER.warning(
+                    "Could not delete the cloud auth parameter for %s; expiration remains active", attempt.root
+                )
+
     def _save(self, attempt: _Trial, record: _Launch) -> None:
         with _aws_errors():
             self._s3.put_object(Bucket=attempt.bucket, Key=attempt.launch, Body=_encode(asdict(record)))
+
+    def _save_stop(self, attempt: _Trial, record: _Launch) -> None:
+        self._discard_auth(attempt)
+        self._save(attempt, record)
 
     async def _wait(self, attempt: _Trial, record: _Launch) -> _Launch:
         try:
             with anyio.move_on_after(record.launched + self._config.max_task_seconds - time.time()):
                 stopped = self._stopped(record, await self._watch(record))
-                await anyio.to_thread.run_sync(self._save, attempt, stopped)
+                await anyio.to_thread.run_sync(self._save_stop, attempt, stopped)
                 return stopped
         except anyio.get_cancelled_exc_class():
             with anyio.CancelScope(shield=True):
@@ -453,6 +518,7 @@ class Fargate:
             await anyio.to_thread.run_sync(stop)
         except (BotoCoreError, ClientError) as error:
             LOGGER.warning("StopTask failed for task %s: %s", record.arn, type(error).__name__)
+        await anyio.to_thread.run_sync(self._discard_auth, attempt)
         with anyio.move_on_after(_STOP_WAIT_SECONDS):
             stopped = self._stopped(record, await self._watch(record))
             try:
@@ -597,10 +663,17 @@ def work(bucket: str, key: str, execute: Execute) -> None:
         request = json.loads(document) if document is not None else None
         if not isinstance(request, dict):
             raise ValueError("request.json must hold a JSON object")
+        managed = request.pop(cloud_auth.AUTH_REQUEST, False)
+        parameter = os.environ.get(cloud_auth.AUTH_ENV)
+        prefix, _, token = (parameter or "").rpartition("/")
+        if managed is not (parameter is not None):
+            raise ValueError("cloud auth handoff does not match this attempt")
+        if parameter is not None and (token != trial.token or not cloud_auth.valid_prefix(prefix)):
+            raise ValueError("cloud auth handoff does not match this attempt")
         # An SDK retry of a claim that S3 already stored also fails the condition, so the claim holds a fresh nonce.
         if not _put_once(s3, bucket, trial.claim, secrets.token_hex(16).encode()):
             raise CloudTrialError("claimed", "another worker already claimed this attempt")
-        with tempfile.TemporaryDirectory() as temporary:
+        with cloud_auth.claimed_snapshot(parameter), tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             try:
                 result = execute(request, root)

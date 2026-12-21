@@ -53,6 +53,14 @@ Use `--cloud CONFIG.json` for a suite that can run in a Linux image. The image s
 
 Replace the examples with your resources. Use a private S3 prefix with restricted access and a retention policy. The [transport contract](evals/src/paired_evals/fargate.py) lists permissions and recovery rules. Planning uses no AWS credentials. Executing can incur compute, storage, and model charges. Keep the controller running. It requests a stop if a task exceeds `max_task_seconds`, which defaults to 24 hours. That leaves a measurement gap, not a product score.
 
+#### Automatic model access
+
+For the coding and guidance suites, add `"auth_parameter_prefix": "/evals/trials"` to the cloud configuration. Use a dedicated path in AWS Systems Manager Parameter Store in the cluster region. Restrict the controller to `ssm:PutParameter` and `ssm:DeleteParameter` on that path. Give the worker task role `ssm:GetParameter` and `ssm:DeleteParameter` on the same path. The task execution role needs no model access. Remove the old `FLYWHEEL_AUTH_SNAPSHOT` mapping from the task definition.
+
+Select a provider and profile in the plan. On each new launch, including on resume, the controller exports one account from that profile. It puts the snapshot in an encrypted advanced parameter with an expiration policy. Only the parameter name goes to ECS. The worker reads and deletes the parameter before it starts the subject. Expiration covers an interrupted handoff. Deleting a parameter does not revoke the provider key. Use only trusted workers and an AWS account authorized to handle it.
+
+Plans, saved results and comparison reports contain no credentials. Existing configurations without the prefix still use the snapshot supplied by the task definition.
+
 ### Coding diagnostic panel
 
 The `flywheel-coding` suite uses three pinned DeepSWE 1.1 tasks: Dasel HTML document format, SCC bounded-memory spilling, and Textual Kitty key phases. Each trial starts the selected Flywheel revision on a fresh task checkout. It grades only `git diff --binary BASE HEAD` on a second fresh checkout with the original verifier. Staged or uncommitted work does not count.
@@ -80,7 +88,7 @@ uv run --locked --project bench/evals python bench/evals/coding_image.py \
 
 Add `--print-tag` to validate the files and compute the tag without Docker. Use the [preconfigured Fargate path](#portable-suites-on-fargate) for a live panel. Pin the Linux amd64 worker image digest in the task definition. The controller must run as root with writable checkout, temporary, and evidence paths. The original subject and verifier each specify 2 CPUs, 8,192 MB of memory, and 20,480 MB of storage. Measure storage headroom for the combined image, writable staging, and retained evidence before launching the panel.
 
-Supply the same access-only snapshot to each Fargate task through `FLYWHEEL_AUTH_SNAPSHOT`, following the [snapshot setup](chat-ab/README.md#run-on-fargate). For ChatGPT, the snapshot must cover the 5,400-second agent deadline plus the time until the last subject starts, including queue, provisioning, staging, and retry delays. The 3,600-second guidance example does not cover that window. Add `--execute` only to start the live run.
+Configure [automatic model access](#automatic-model-access) once. For example, to use a subscription key, set `--set provider=opencode_go` and select a model and effort that account serves. Add `--execute` only to start the live run.
 
 For local Docker, omit `--cloud` and set `CODING_TASK_DIR` to the task input root. Each admitted subject gets a fresh access-only snapshot. Local execution verifies in a second container with `--network none`. Fargate verifies in the same worker after the subject settles. Its verifier runs as a separate user and blocks non-Unix socket creation, including TCP loopback. None of the three original verifiers requires TCP loopback. Hidden tests are not available to the subject. Only the original binary reward, aggregate counts, supported integrity flags, and process status leave the verifier. The submitted code and the original verifier share a verifier user during grading, so the reports do not establish adversarial tamper resistance.
 

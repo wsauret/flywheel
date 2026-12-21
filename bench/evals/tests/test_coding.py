@@ -23,10 +23,11 @@ CASES = {"scc-bounded-memory-spilling", "dasel-html-document-format", "textual-k
 pytest_plugins = ("test_fargate",)
 
 
-def test_plan_pins_three_coding_cases_without_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("provider", ["chatgpt", "opencode_go"])
+def test_plan_pins_three_coding_cases_without_credentials(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
     """A dry plan only resolves source and package inputs, not credentials or an image."""
     monkeypatch.delenv("FLYWHEEL_AUTH_SNAPSHOT", raising=False)
-    settings = {"model": "gpt-6-luna", "effort": "medium", "auth_profile": "test"}
+    settings = {"model": "synthetic-model", "effort": "medium", "auth_profile": "test", "provider": provider}
     plan = build_plan(SUITE, {"baseline": ("HEAD", settings), "candidate": ("HEAD", settings)}, None, 3)
 
     assert {case["id"] for case in plan["cases"]} == CASES
@@ -35,6 +36,7 @@ def test_plan_pins_three_coding_cases_without_credentials(monkeypatch: pytest.Mo
     identity = plan["treatments"]["baseline"]["identity"]
     assert isinstance(identity, dict)
     assert isinstance(identity["revision"], str) and len(identity["revision"]) == 40
+    assert identity["provider"] == provider
     assert plan["repeats"] == 3
 
 
@@ -48,6 +50,29 @@ def test_plan_refuses_different_models_before_dispatch() -> None:
     assert suite.validate_plan is not None
     with pytest.raises(EvalsError, match="same model"):
         suite.validate_plan({"baseline": baseline, "candidate": candidate}, True)
+
+
+@pytest.mark.parametrize(("name", "subject_seconds"), [("coding", 5400), ("guidance", 3600)])
+def test_cloud_export_covers_handoff_and_subject(
+    name: str, subject_seconds: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker that claims its parameter at the end of the handoff still has a full subject window."""
+    suite = load_suite(SUITE.with_name(f"{name}.py").resolve())
+    settings = {"model": "m", "auth_profile": "selected", "provider": "chatgpt"}
+    treatment = Treatment("HEAD", settings, suite.resolve("HEAD", settings))
+    trial = Trial(suite.cases[0], "baseline", treatment, 1, tmp_path)
+    snapshot = b'{"profile":"benchmark","credentials":{"chatgpt":[{"credential":{"type":"oauth","access":"test"}}]}}'
+    calls = []
+
+    def export(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        calls.append(args[-3:])
+        return subprocess.CompletedProcess(args, 0, stdout=snapshot)
+
+    monkeypatch.setattr(subprocess, "run", export)
+    assert suite.cloud_auth and suite.cloud_auth(trial) == snapshot
+    [(profile, provider, minimum)] = calls
+    assert (profile, provider) == ("selected", "chatgpt")
+    assert int(minimum) >= subject_seconds + 15 * 60
 
 
 def test_coding_resume_refuses_changed_controller_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

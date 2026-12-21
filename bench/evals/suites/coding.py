@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 import anyio
 
 from paired_evals import JSON, Arm, Case, EvalsError, Grader, Metric, Observation, Suite, Treatment, Trial
+from paired_evals.cloud_auth import HANDOFF_SECONDS, worker_snapshot
 from paired_evals.planning import digest
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -295,6 +296,17 @@ async def _verify(request: dict, output: Path, *, network_filter: bool) -> None:
     await _NATIVE["verify"](request, output, case["verifier_s"], sorted(pins), network_filter=network_filter)
 
 
+def _export_snapshot(trial: Trial, profile: str, handoff_s: int = 0) -> bytes:
+    provider = _object(trial.treatment.identity)["provider"]
+    # The subject clock starts after container startup and checkout staging.
+    minimum = str(_object(trial.case.input)["agent_s"] + 300 + handoff_s)
+    return _WORKER["snapshot"](_WORKER["auth"](_REPO, profile, provider, minimum), provider)
+
+
+def _cloud_auth(trial: Trial) -> bytes:
+    return _export_snapshot(trial, _object(trial.treatment.identity)["auth_profile"], HANDOFF_SECONDS)
+
+
 class _Coding:
     def __init__(self) -> None:
         self.image: str | None = None
@@ -326,7 +338,6 @@ class _Coding:
         """Run one measured cell, distinguishing product timeouts and measurement gaps."""
         request = _request(trial)
         provider = _object(trial.treatment.identity)["provider"]
-        case = _object(trial.case.input)
         output = trial.artifacts.resolve()
         with TemporaryDirectory() as staging:
             path = Path(staging) / "request.json"
@@ -334,15 +345,12 @@ class _Coding:
             path.chmod(0o600)
             image = self.image
             if image is not None and self.profile is not None:
-                # The subject clock starts after Docker startup and checkout staging.
-                minimum = str(case["agent_s"] + 300)
-                access = await anyio.to_thread.run_sync(_WORKER["auth"], _REPO, self.profile, provider, minimum)
-                snapshot = _WORKER["snapshot"](access, provider)
+                snapshot = await anyio.to_thread.run_sync(_export_snapshot, trial, self.profile)
                 code = await self._local("subject", path, output, snapshot, image)
             else:
                 if os.environ.get("CODING_WORKER") != "1":
                     raise EvalsError("coding execution requires a prepared image")
-                snapshot = _WORKER["snapshot"](os.environ.get("FLYWHEEL_AUTH_SNAPSHOT", "").encode(), provider)
+                snapshot = _WORKER["snapshot"](worker_snapshot(), provider)
                 code = await _subject(path, request, output, snapshot)
             _check_subject(code, output)
             native = _native_trial(output, request)
@@ -396,6 +404,7 @@ suite = Suite(
     resolve_worker=_resolve_worker,
     validate_plan=_validate_plan,
     setup=_coding.setup,
+    cloud_auth=_cloud_auth,
     balance_pair_order=True,
     separate_measured_cost=True,
     interpretation=(

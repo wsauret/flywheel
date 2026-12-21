@@ -14,6 +14,10 @@ const account = (id: string, seconds: number) => ({
   id, identity: `${id}@example.com`, lineageId: crypto.randomUUID(),
   credential: { type: "oauth" as const, access: `${id}-access`, refresh: "host-only", expires: Date.now() + seconds * 1000 },
 });
+const goAccount = {
+  id: "go", identity: "go@example.com", lineageId: crypto.randomUUID(),
+  credential: { type: "api_key" as const, key: "synthetic-go-key" },
+};
 
 async function host(credentials: PersistedAuthStore) {
   const home = temporary("guidance-auth-");
@@ -37,7 +41,7 @@ test("exports just the selected access credential under benchmark, without host 
   const openai = apiKey("openai");
   const anthropic = apiKey("anthropic");
   const chatgpt = account("one", 7200);
-  const source = await host({ openai_api: openai, anthropic_api: anthropic, chatgpt: [chatgpt] });
+  const source = await host({ openai_api: openai, anthropic_api: anthropic, chatgpt: [chatgpt], opencode_go: [goAccount] });
   for (const [provider, credential] of [["openai_api", openai], ["anthropic_api", anthropic]] as const) {
     const snapshot = await guidanceAuth(args(provider), source);
     expect(Redacted.value(validateGuidanceSnapshot(Redacted.value(snapshot), provider))).toBe(`resolved-${credential.key}`);
@@ -50,6 +54,12 @@ test("exports just the selected access credential under benchmark, without host 
   expect(JSON.parse(Redacted.value(snapshot))).toEqual({
     profile: "benchmark", modelAccess: [],
     credentials: { chatgpt: [{ ...chatgpt, credential: { type: "oauth", access: "one-access", expires: chatgpt.credential.expires } }] },
+  });
+  const goSnapshot = Redacted.value(await guidanceAuth(args("opencode_go"), source));
+  expect(Redacted.value(validateGuidanceSnapshot(goSnapshot, "opencode_go"))).toBe("resolved-synthetic-go-key");
+  expect(JSON.parse(goSnapshot)).toEqual({
+    profile: "benchmark", modelAccess: [],
+    credentials: { opencode_go: [{ ...goAccount, credential: { type: "api_key", key: "resolved-synthetic-go-key" } }] },
   });
 });
 
@@ -115,6 +125,7 @@ test("requires exactly one ChatGPT account with enough remaining lifetime", asyn
 test("refuses missing and unsupported routes, empty profiles and invalid lifetimes", async () => {
   const source = await host({ deepseek: apiKey("other"), chatgpt: [account("one", 7200)] });
   await expect(guidanceAuth(args("openai_api"), source)).rejects.toThrow();
+  await expect(guidanceAuth(args("opencode_go"), source)).rejects.toThrow("the selected profile holds no opencode_go credential");
   for (const invalid of [args("deepseek"), ["", "chatgpt", "3600"], ["source", "chatgpt", "0"], ["source", "chatgpt", "1.5"], [...args("chatgpt"), "extra"]]) {
     await expect(guidanceAuth(invalid, source)).rejects.toThrow("Usage");
   }
@@ -123,7 +134,19 @@ test("refuses missing and unsupported routes, empty profiles and invalid lifetim
 const selectedAccount = account("selected", 7200);
 const accessOnlyAccount = { ...selectedAccount, credential: { type: "oauth", access: selectedAccount.credential.access, expires: selectedAccount.credential.expires } };
 const benchmark = { profile: "benchmark", credentials: { chatgpt: [accessOnlyAccount] } };
+const twoGoAccounts = [
+  goAccount,
+  {
+    id: "other-go", identity: "other-go@example.com", lineageId: crypto.randomUUID(),
+    credential: { type: "api_key" as const, key: "another-synthetic-key" },
+  },
+];
 const snapshotRefusal = /^Expected one access-only benchmark auth snapshot for the selected provider\.$/;
+
+test("refuses to export either of two subscription API key accounts", async () => {
+  const source = await host({ opencode_go: twoGoAccounts });
+  await expect(guidanceAuth(args("opencode_go"), source)).rejects.toThrow("this profile has 2 opencode_go accounts");
+});
 
 test.each([
   ["refresh token", { ...benchmark, credentials: { chatgpt: [selectedAccount] } }, "chatgpt"],
@@ -133,6 +156,10 @@ test.each([
   ["an additional provider", { ...benchmark, credentials: { ...benchmark.credentials, openai_api: apiKey("private-value") } }, "chatgpt"],
   ["no subscription account", { ...benchmark, credentials: { chatgpt: [] } }, "chatgpt"],
   ["multiple subscription accounts", { ...benchmark, credentials: { chatgpt: [accessOnlyAccount, { ...accessOnlyAccount, id: "extra", identity: "extra@example.com" }] } }, "chatgpt"],
+  ["no subscription API key account", { ...benchmark, credentials: { opencode_go: [] } }, "opencode_go"],
+  ["multiple subscription API key accounts", { ...benchmark, credentials: { opencode_go: twoGoAccounts } }, "opencode_go"],
+  ["an additional provider beside subscription API key", { ...benchmark, credentials: { opencode_go: [goAccount], openai_api: apiKey("private-value") } }, "opencode_go"],
+  ["an OAuth subscription API key account", { ...benchmark, credentials: { opencode_go: [accessOnlyAccount] } }, "opencode_go"],
   ["multiple Claude logins", { profile: "benchmark", credentials: {}, externalLogins: { claude_agent_sdk: [{ access: "token-a" }, { access: "token-b" }] } }, "claude_agent_sdk"],
 ])("refuses a worker snapshot with %s and does not disclose its contents", (_label, snapshot, provider) => {
   expect(() => validateGuidanceSnapshot(JSON.stringify(snapshot), provider)).toThrow(snapshotRefusal);

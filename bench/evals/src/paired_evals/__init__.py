@@ -232,6 +232,8 @@ class Suite:
         balance_pair_order: Alternate the first arm across cases and repeats in the trial schedule.
         interpretation: Optional context for interpreting the saved comparison.
         separate_measured_cost: Report known observation amounts separately from all-attempt totals.
+        cloud_auth: Export an access-only snapshot for a new cloud attempt, using the planned trial identity.
+            Called only with SSM auth enabled. The suite validates the selection before returning the bytes.
     """
 
     name: str
@@ -250,6 +252,7 @@ class Suite:
     balance_pair_order: bool = False
     interpretation: str | None = None
     separate_measured_cost: bool = False
+    cloud_auth: Callable[[Trial], bytes] | None = None
 
     def __post_init__(self) -> None:
         """Refuse repeated case ids and a concurrency cap below one.

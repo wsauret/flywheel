@@ -638,9 +638,12 @@ def test_auth_refusal_explains_token_selection_without_forwarding_stderr(
     assert "synthetic-secret" not in error
 
 
-def test_worker_requires_matching_pin_and_secret(suite: Suite, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("provider", ["anthropic_api", "opencode_go"])
+def test_worker_requires_matching_pin_and_secret(
+    suite: Suite, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
     """Use the worker selectors and a real native regrade, replacing only the in-image run."""
-    settings = {"auth_profile": "P", "provider": "anthropic_api", "model": "claude-sonnet-5-5"}
+    settings = {"auth_profile": "P", "provider": provider, "model": "synthetic-model"}
     treatment = Treatment("HEAD", settings, suite.resolve("HEAD", settings))
     case = next(case for case in suite.cases if case.id == "approval-required")
     trial = Trial(case, "candidate", treatment, 2, tmp_path / "out")
@@ -657,27 +660,47 @@ def test_worker_requires_matching_pin_and_secret(suite: Suite, tmp_path: Path, m
         execute_request(suite, selector, trial.artifacts)
     manifest.write_text(json.dumps([HEAD]))
     (tmp_path / "treatments" / HEAD).mkdir(parents=True)
-    snapshot = {
-        "profile": "benchmark",
-        "credentials": {"anthropic_api": {"key": "synthetic-secret", "type": "api_key"}},
+    api_key = {"key": "synthetic-secret", "type": "api_key"}
+    account = {
+        "id": "first",
+        "identity": "first@example.com",
+        "lineageId": "fc616368-73b1-43b7-924d-b97a39d0cb75",
+        "credential": api_key,
     }
+    credentials = {provider: [account] if provider == "opencode_go" else api_key}
+    snapshot = {"profile": "benchmark", "credentials": credentials}
 
     async def worker(args: list[str], **kwargs) -> subprocess.CompletedProcess:
         assert args[0] == "bun" and args[-3] == "run"
         assert json.loads(kwargs["input"]) == snapshot
         assert "synthetic-secret" not in str(args) + str(kwargs["env"]) and "not-for-subject" not in str(kwargs["env"])
         request = json.loads(Path(args[-2]).read_bytes())
-        assert request["arm"] == "candidate" and request["provider"] == "anthropic_api" and request["repeat"] == 2
+        assert request["arm"] == "candidate" and request["provider"] == provider and request["repeat"] == 2
         portable(Path(args[-1]), request)
         return subprocess.CompletedProcess(args, 0)
 
     monkeypatch.setattr(anyio, "run_process", worker)
-    for other in [
+    invalid_snapshots = [
         snapshot | {"profile": "wrong"},
-        snapshot | {"credentials": {"openai_api": {"key": "synthetic-secret"}}},
+        snapshot | {"credentials": {"openai_api": api_key}},
+        snapshot | {"credentials": credentials | {"openai_api": api_key}},
         snapshot | {"externalLogins": {"claude_agent_sdk": [{"access": "synthetic-secret"}]}},
-        snapshot | {"credentials": {"anthropic_api": {"type": "api_key"}}},
-    ]:
+        snapshot | {"credentials": {provider: {"type": "api_key"}}},
+    ]
+    if provider == "opencode_go":
+        second = account | {
+            "id": "second",
+            "identity": "second@example.com",
+            "lineageId": "dd9e74b9-86aa-4167-8f78-7a84f1e27132",
+            "credential": api_key | {"key": "another-synthetic-key"},
+        }
+        invalid_snapshots += [
+            snapshot | {"credentials": {provider: []}},
+            snapshot | {"credentials": {provider: [account, second]}},
+            snapshot | {"credentials": {provider: api_key}},
+            snapshot | {"credentials": {provider: [account | {"credential": {"type": "api_key"}}]}},
+        ]
+    for other in invalid_snapshots:
         monkeypatch.setenv("FLYWHEEL_AUTH_SNAPSHOT", json.dumps(other))
         with pytest.raises(EvalsError, match="snapshot"):
             execute_request(suite, selector, trial.artifacts)

@@ -9,10 +9,13 @@ import asyncio
 import hashlib
 import io
 import json
+import logging
+import os
 import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -39,6 +42,9 @@ CONFIG = CloudConfig(
     poll_seconds=0.01,
 )
 SECRET = "payload-marker-7f3a"
+AUTH_MARKER = b"synthetic-auth-1d93c"
+AUTH_SECRET = b'{"credential":"' + AUTH_MARKER + b'"}'
+AUTH_PREFIX = "/bench/attempt-auth"
 ATTEMPT = "paired/runs/run-1/a1b2/1/"
 Execute = Callable[[dict[str, object], Path], dict[str, object]]
 
@@ -78,6 +84,9 @@ class FakeAws:
         self.objects: dict[str, bytes] = {}
         self.tasks: dict[str, dict] = {}
         self.calls: list[tuple[str, dict[str, object], bytes]] = []
+        self.parameters: dict[str, str] = {}
+        self.parameter_calls: list[tuple[str, dict]] = []
+        self.parameter_error: str | None = None
         self.stops: list[str] = []
         self.launch_failures: list[dict[str, str]] = []
         self.run_task_error = False
@@ -144,6 +153,38 @@ class FakeAws:
             return _respond(request, 400, b'{"__type": "ClientException", "message": "m"}', **headers)
         return _respond(request, 200, json.dumps(result).encode(), **headers)
 
+    def ssm(self, request: AWSPreparedRequest, **_: object) -> AWSResponse:
+        """Answer Parameter Store requests through botocore, without contacting AWS."""
+        assert urlsplit(request.url).hostname == "ssm.us-west-2.amazonaws.com"
+        operation = request.headers["X-Amz-Target"].decode().rsplit(".", 1)[1]
+        params = json.loads(_payload(request))
+        name = params["Name"]
+        headers = {"Content-Type": "application/x-amz-json-1.1"}
+        with self._lock:
+            self.parameter_calls.append((operation, params))
+            result = {}
+            error = None
+            if self.parameter_error == operation:
+                error = "AccessDeniedException"
+            elif operation == "PutParameter":
+                if name in self.parameters and not params.get("Overwrite"):
+                    error = "ParameterAlreadyExists"
+                else:
+                    self.parameters[name] = params["Value"]
+                    result = {"Version": 1, "Tier": "Advanced"}
+            elif name not in self.parameters:
+                error = "ParameterNotFound"
+            elif operation == "GetParameter":
+                assert params["WithDecryption"] is True
+                result = {"Parameter": {"Name": name, "Type": "SecureString", "Value": self.parameters[name]}}
+            else:
+                assert operation == "DeleteParameter"
+                del self.parameters[name]
+        if error is not None:
+            body = json.dumps({"__type": error, "message": AUTH_SECRET.decode()}).encode()
+            return _respond(request, 400, body, **headers)
+        return _respond(request, 200, json.dumps(result).encode(), **headers)
+
     def _RunTask(self, params: dict) -> dict | None:  # noqa: N802 - named after the ECS operation
         self.hold_launch.wait(5)
         if self.run_task_error:
@@ -159,15 +200,17 @@ class FakeAws:
             task = {"taskArn": arn, "lastStatus": "RUNNING", "desiredStatus": "RUNNING"}
             self.tasks[arn] = task | {"clientToken": params["clientToken"], "containers": [{"name": CONFIG.container}]}
             self.peak = max(self.peak, sum(t["lastStatus"] != "STOPPED" for t in self.tasks.values()))
-        command = params["overrides"]["containerOverrides"][0]["command"]
-        thread = threading.Thread(target=self._run, args=(arn, command), daemon=True)
+        override = params["overrides"]["containerOverrides"][0]
+        thread = threading.Thread(target=self._run, args=(arn, override), daemon=True)
         self.threads.append(thread)
         thread.start()
         return {"tasks": [task], "failures": []}
 
-    def _run(self, arn: str, command: list[str]) -> None:
-        with self._container_lock:
-            exit_code = self.container(command)
+    def _run(self, arn: str, override: dict) -> None:
+        with self._container_lock, pytest.MonkeyPatch.context() as environment:
+            for item in override["environment"]:
+                environment.setenv(item["name"], item["value"])
+            exit_code = self.container(override["command"])
         with self._lock:
             task = self.tasks[arn]
             task.update(lastStatus="STOPPED", desiredStatus="STOPPED")
@@ -206,6 +249,7 @@ def aws(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeAws:
         "AWS_ENDPOINT_URL",
         "AWS_ENDPOINT_URL_S3",
         "AWS_ENDPOINT_URL_ECS",
+        "AWS_ENDPOINT_URL_SSM",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "missing-config"))
@@ -217,6 +261,7 @@ def aws(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeAws:
     assert session is not None
     session.events.register("before-send.s3", fake.s3)
     session.events.register("before-send.ecs", fake.ecs)
+    session.events.register("before-send.ssm", fake.ssm)
     return fake
 
 
@@ -314,6 +359,108 @@ def test_rerun_attaches_to_task_that_is_still_active(aws: FakeAws, tmp_path: Pat
 
     assert asyncio.run(scenario()) == [{"answer": "c1"}, {"answer": "c1"}]
     assert len(aws.tasks) == 1
+
+
+def test_auth_is_consumed_once_without_leaking_on_lost_launch_record(
+    aws: FakeAws, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recover an already claimed worker even when its launch record is missing."""
+    caplog.set_level(logging.DEBUG, "botocore")
+    monkeypatch.setenv("FLYWHEEL_AUTH_SNAPSHOT", "legacy-snapshot")
+    config = replace(CONFIG, auth_parameter_prefix=AUTH_PREFIX)
+    exported = []
+    executing = threading.Event()
+    release = threading.Event()
+    record = f"{ATTEMPT}launch.json"
+
+    def export() -> bytes:
+        exported.append("snapshot")
+        return AUTH_SECRET
+
+    def execute(request: dict[str, object], _directory: Path) -> dict[str, object]:
+        from paired_evals.cloud_auth import worker_snapshot
+
+        assert not aws.parameters and f"{ATTEMPT}claim.json" in aws.objects
+        assert worker_snapshot() == AUTH_SECRET
+        assert AUTH_SECRET.decode() not in os.environ.values()
+        executing.set()
+        release.wait(5)
+        return {"answer": request["case"]}
+
+    aws.execute = execute
+
+    async def scenario() -> None:
+        async def run(directory: str) -> dict[str, object]:
+            return await Fargate(config).run("run-1", "a1b2", {"case": "c1"}, tmp_path / directory, auth=export)
+
+        first = asyncio.create_task(run("first"))
+        await _until(lambda: record in aws.objects and executing.is_set())
+        del aws.objects[record]
+        resumed = asyncio.create_task(run("resume"))
+        await _until(lambda: len(aws.operations("RunTask")) == 2)
+        release.set()
+        assert await first == await resumed == {"answer": "c1"}
+        assert await run("recover") == {"answer": "c1"}
+
+    started_at = time.time()
+    asyncio.run(scenario())
+    assert exported == ["snapshot"] and len(aws.tasks) == 1
+    assert aws.operations("RunTask")[0] == aws.operations("RunTask")[1]
+    [(operation, put), (get, read), *_] = aws.parameter_calls
+    assert (operation, get) == ("PutParameter", "GetParameter")
+    assert put["Name"] == read["Name"] == f"{AUTH_PREFIX}/{aws.operations('RunTask')[0]['clientToken']}"
+    assert (put["Type"], put["Tier"], put["Overwrite"]) == ("SecureString", "Advanced", False)
+    [policy] = json.loads(put["Policies"])
+    assert policy["Type"] == "Expiration"
+    expires = datetime.fromisoformat(policy["Attributes"]["Timestamp"]).astimezone(UTC).timestamp()
+    assert 895 <= expires - started_at <= 905
+    assert AUTH_MARKER not in b"".join(aws.objects.values())
+    assert AUTH_MARKER not in b"".join(raw for _, _, raw in aws.calls)
+    assert AUTH_MARKER.decode() not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "operation", ["export", "PutParameter", "RunTask", "GetParameter", "DeleteParameter", "expiry"]
+)
+def test_auth_failure_never_runs_a_subject_or_leaks_the_snapshot(
+    aws: FakeAws, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """Unusable handoffs fail closed even if the worker image still carries a legacy snapshot."""
+    caplog.set_level(logging.DEBUG, "botocore")
+    monkeypatch.setenv("FLYWHEEL_AUTH_SNAPSHOT", "legacy-snapshot")
+    if operation == "RunTask":
+        aws.run_task_error = True
+    elif operation == "expiry":
+
+        def expired(command: list[str]) -> int:
+            name, value = next(iter(aws.parameters.items()))
+            _, snapshot = value.split("\n", 1)
+            aws.parameters[name] = f"2000-01-01T00:00:00Z\n{snapshot}"
+            return aws.run_worker(command)
+
+        aws.container = expired
+    else:
+        aws.parameter_error = operation
+    calls = []
+    aws.execute = lambda *_: calls.append("ran") or {}
+
+    def export() -> bytes:
+        if operation == "export":
+            raise RuntimeError(AUTH_MARKER.decode())
+        return AUTH_SECRET
+
+    with pytest.raises(CloudTrialError) as caught:
+        asyncio.run(
+            Fargate(replace(CONFIG, auth_parameter_prefix=AUTH_PREFIX)).run(
+                "run-1", "a1b2", {"case": "c1"}, tmp_path, auth=export
+            )
+        )
+    assert not calls
+    assert AUTH_MARKER.decode() not in str(caught.value) + caplog.text
+    if operation in ("export", "PutParameter"):
+        assert not aws.operations("RunTask")
+    if operation != "DeleteParameter":
+        assert not aws.parameters
 
 
 def _raises(request: dict[str, object], directory: Path) -> dict[str, object]:
@@ -509,11 +656,15 @@ def test_cancellation_stops_owned_task_and_resume_repeats_only_unpublished_work(
         "running": executing.is_set,
         "published": lambda: f"{ATTEMPT}result.json" in aws.objects,
     }[phase]
+    config = replace(CONFIG, auth_parameter_prefix=AUTH_PREFIX) if phase == "launching" else CONFIG
+
+    async def run(fargate: Fargate, directory: Path) -> dict[str, object]:
+        return await fargate.run("run-1", "a1b2", {"case": "c1"}, directory, auth=lambda: AUTH_SECRET)
 
     async def cancel() -> None:
-        fargate = Fargate(CONFIG)
+        fargate = Fargate(config)
         if style == "asyncio":
-            trial = asyncio.create_task(fargate.run("run-1", "a1b2", {"case": "c1"}, tmp_path / "first"))
+            trial = asyncio.create_task(run(fargate, tmp_path / "first"))
             await _until(started)
             trial.cancel()
             aws.hold_launch.set()
@@ -521,7 +672,7 @@ def test_cancellation_stops_owned_task_and_resume_repeats_only_unpublished_work(
                 await trial
             return
         async with anyio.create_task_group() as group:
-            group.start_soon(fargate.run, "run-1", "a1b2", {"case": "c1"}, tmp_path / "first")
+            group.start_soon(run, fargate, tmp_path / "first")
             await _until(started)
             group.cancel_scope.cancel()
             aws.hold_launch.set()
@@ -532,9 +683,12 @@ def test_cancellation_stops_owned_task_and_resume_repeats_only_unpublished_work(
 
     assert aws.stops == list(aws.tasks)
     assert len(aws.stops) == 1
+    if phase == "launching":
+        assert [op for op, _ in aws.parameter_calls] == ["PutParameter", "DeleteParameter"]
+        assert not aws.parameters
     aws.container, aws.execute = aws.run_worker, lambda request, directory: {"answer": request["case"]}
     if relaunches:
-        result = asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "c1"}, tmp_path / "again"))
+        result = asyncio.run(run(Fargate(config), tmp_path / "again"))
         assert result == {"answer": "c1"}
     else:
         with pytest.raises(CloudTrialError) as caught:
@@ -560,27 +714,48 @@ def test_stuck_task_is_stopped_after_max_task_seconds(aws: FakeAws, tmp_path: Pa
     assert aws.stops == list(aws.tasks)
 
 
-def test_launch_with_unknown_outcome_halts_admission_and_resume_reuses_its_token(aws: FakeAws, tmp_path: Path) -> None:
+@pytest.mark.parametrize("with_auth", [False, True])
+def test_launch_with_unknown_outcome_halts_admission_and_resume_reuses_its_token(
+    aws: FakeAws, tmp_path: Path, with_auth: bool
+) -> None:
     """After a RunTask error the controller launches nothing more; a resume names the same client token."""
     aws.run_task_error = True
-    fargate = Fargate(CONFIG)
+    config = replace(CONFIG, auth_parameter_prefix=AUTH_PREFIX) if with_auth else CONFIG
+    fargate = Fargate(config)
+    exports = []
+
+    def export() -> bytes:
+        exports.append(1)
+        return AUTH_SECRET
+
+    async def run(controller: Fargate, trial_id: str) -> dict[str, object]:
+        return await controller.run("run-1", trial_id, {"case": trial_id}, tmp_path / trial_id, auth=export)
 
     async def scenario() -> tuple[CloudTrialError, CloudTrialError]:
         errors = []
         for trial_id in ("t1", "t2"):
             with pytest.raises(CloudTrialError) as caught:
-                await fargate.run("run-1", trial_id, {"case": trial_id}, tmp_path / trial_id)
+                await run(fargate, trial_id)
             errors.append(caught.value)
         return errors[0], errors[1]
 
     failed, halted = asyncio.run(scenario())
     aws.run_task_error = False
-    resumed = asyncio.run(Fargate(CONFIG).run("run-1", "t1", {"case": "t1"}, tmp_path / "t1"))
+    if with_auth:
+        assert not aws.parameters and len(exports) == 1
+        with pytest.raises(CloudTrialError) as recovered:
+            asyncio.run(run(Fargate(config), "t1"))
+        assert recovered.value.kind == "task" and len(exports) == 1
+    resumed = asyncio.run(run(Fargate(config), "t1"))
 
     assert (failed.kind, halted.kind, resumed) == ("aws", "aws", {"answer": "t1"})
     assert "admission halted" in halted.detail
-    first, second = aws.operations("RunTask")
+    first, second, *retries = aws.operations("RunTask")
     assert first["clientToken"] == second["clientToken"]
+    if with_auth:
+        assert len(exports) == 2 and len(retries) == 1 and retries[0]["clientToken"] != first["clientToken"]
+    else:
+        assert not exports and not retries
 
 
 @pytest.mark.parametrize("glitches", [[], ["MISSING", "error", "UNKNOWN", "MISSING", "error"]])
@@ -651,6 +826,13 @@ def test_worker_checks_the_request_before_claiming(aws: FakeAws) -> None:
         {"prefix": "/paired"},
         {"max_tasks": 0},
         {"max_task_seconds": 0},
+        {"auth_parameter_prefix": "bench"},
+        {"auth_parameter_prefix": "/bench/"},
+        {"auth_parameter_prefix": "/bench//attempt"},
+        {"auth_parameter_prefix": "/bench/../attempt"},
+        {"auth_parameter_prefix": "/aws/attempt"},
+        {"auth_parameter_prefix": "/bench/one two"},
+        {"auth_parameter_prefix": "/a" * 15},
     ],
 )
 def test_config_rejects_unsafe_settings_and_round_trips_json(change: dict[str, object]) -> None:

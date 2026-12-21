@@ -3,6 +3,7 @@
 import asyncio
 import os
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -41,7 +42,10 @@ class RemoteRunner:
         """Download the trial observation and artifact files for local grading."""
         request = trial_request(self.suite, trial)
         key = digest(trial_key(trial.case.id, trial.arm, trial.repeat))
-        result = await self.controller.run(self.run_id, key, request, trial.artifacts)
+        export = self.suite.cloud_auth
+        result = await self.controller.run(
+            self.run_id, key, request, trial.artifacts, auth=partial(export, trial) if export else None
+        )
         # The transport decoded a JSON object. Observation validates the numeric fields, including explicit nulls.
         return Observation(
             data=cast(JSON, result["data"]),
