@@ -120,7 +120,7 @@ describe("replayed images past the model's image limit", () => {
         messages, tools: [], systemPrompt: stableSystemPrompt("system"),
         reasoningEffort: undefined, signal: undefined, cacheRetention: undefined,
         providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined, requestAudit: undefined,
-        staleMasking: undefined, turn: 1, imageLimitCut, messageCount: messages.length,
+        turn: 1, imageLimitCut, messageCount: messages.length,
         estimatedContextTokens: 0, onEvent: () => {},
       });
       // A retry sends the same history again; a later request keeps the cut steady.
@@ -156,7 +156,7 @@ describe("replayed images past the model's image limit", () => {
       messages, tools: [], systemPrompt: stableSystemPrompt("system"),
       reasoningEffort: undefined, signal: undefined, cacheRetention: undefined,
       providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined, requestAudit: undefined,
-      staleMasking: undefined, turn: 1, messageCount: messages.length,
+      turn: 1, messageCount: messages.length,
       estimatedContextTokens: 0, onEvent: () => {}, servedImages,
       ...(readConversationImages ? { readConversationImages } : {}),
     });

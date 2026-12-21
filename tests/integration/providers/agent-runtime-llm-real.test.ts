@@ -37,7 +37,6 @@ async function streamGreeting(client: ModelClient) {
     cacheRetention: "none",
     providerSessionKey: `live-${crypto.randomUUID()}`, promptCacheKey: `live-${crypto.randomUUID()}`,
     providerOptions: undefined,
-    staleMasking: undefined,
     requestAudit: undefined,
     turn: 0,
     messageCount: 1,

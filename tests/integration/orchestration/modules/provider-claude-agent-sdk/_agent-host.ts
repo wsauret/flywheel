@@ -60,7 +60,7 @@ export const lookupThenAnswer = (request: RecordedRequest): FakeReply => {
   return hasResult ? { blocks: [{ thinking: "I have the value." }, { text: "The value is ready." }] } : { blocks: [{ thinking: "I need the value." }, { tool: "lookup", input: { key: "k" } }] };
 };
 
-/** The request's view of history as the production preparation makes it after the loop's mask
+/** The request's view of history as the production preparation makes it
  *  (`createActiveRequestContext`): content repairs, then the projection of each tool call whose contract the request
  *  does not declare into neutral context. Each tool here has one contract, named by its tool name, so a call stays
  *  native exactly when the request declares its tool. */
@@ -90,8 +90,6 @@ export function agentLoop(client: StagedSdkClient, projectRoot: string, brief: s
     effort: firstEffort(),
     /** The role's provider options of each request, such as its thinking display. */
     providerOptions: noProviderOptions(),
-    /** The loop's outbound preparation of its history, such as the stale tool-result mask. */
-    outbound: (messages: readonly ConversationMessage[]): ConversationMessage[] => [...messages],
     /** Runs after the route's entries read the request and before the client receives it, where the request waits on
      *  its records. */
     beforeStream: noPause(),
@@ -101,7 +99,7 @@ export function agentLoop(client: StagedSdkClient, projectRoot: string, brief: s
       history.push(...attempt.messagesToAppend?.(history, projectRoot, SHELL_CAPABILITIES) ?? []);
       connected ??= await client.connect();
       const prepared = (): StreamOptions => ({
-        messages: projected(loop.outbound(history), tools),
+        messages: projected(history, tools),
         tools, systemPrompt, reasoningEffort: effort, ...(signal === undefined ? {} : { signal }),
         ...(providerOptions === undefined ? {} : { providerOptions }),
       });

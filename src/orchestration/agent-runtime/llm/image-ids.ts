@@ -68,7 +68,7 @@ function labelText(id: string, { source }: ImagePart): string {
 /** Loads the images of the calling agent's committed conversation, independent of the provider's context. */
 export type ReadConversationImages = () => Promise<Iterable<ImagePart>>;
 
-/** Tools can name an image even after masking, an image limit or a context reset removed it (PI-INTERACTION-193). */
+/** Tools can name an image even after an image limit or a context reset removed it (PI-INTERACTION-193). */
 export interface ServedImages {
   /** Starts a fresh lookup. The conversion labels only the images sent to the model. */
   request(readConversationImages?: ReadConversationImages): ImageLabeler;

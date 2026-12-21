@@ -10,7 +10,7 @@ import {
   type ProviderRequestIdentity,
 } from "../../session/runtime-facts/provider-request-audit-types.js"
 import { buildSessionContext, walkBranchFromLeaf } from "../../session/conversation/tree/conversation-tree-context.js"
-import { maskToolResultsById } from "../compaction/stale-tool-result-masker.js"
+import { replayHistoricalToolMasks } from "../compaction/historical-tool-masks.js"
 import { readConversationSnapshot } from "../../session/conversation/conversation-projection.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
@@ -75,9 +75,6 @@ interface ReconstructDeps {
  * entry and assemble it through the same `buildSessionContext` path the runtime
  * used, then combine with the referenced system prompt and tool surface and
  * verify against the stored `promptSha256`.
- *
- * Lives in the SESSION layer (not agent-runtime) so agent-runtime imports
- * nothing from `session/conversation`.
  */
 export async function reconstructProviderRequestPrompt(
   deps: ReconstructDeps,
@@ -131,39 +128,32 @@ export async function reconstructProviderRequestPrompt(
     // reported, never thrown: the audit states what the store holds.
     return { kind: "reconstructed", systemPrompt, messages: [], tools, computedSha256: "", verified: false, unverifiedReason: errorMessage(error) }
   }
-  // Replay the recorded stale-result mask (deterministic placeholders keyed by
-  // toolUseId) so the reassembled prompt matches the masked bytes that were
-  // actually sent and hashed.
-  const staleMasking = prompt.staleMasking
-  const maskedMessages = staleMasking
-    ? maskToolResultsById(assembled, staleMasking.maskedToolUseIds, staleMasking.maskedToolUseInputIds ?? [])
-    : assembled
-  // The recorded branch holds every content-substitution decision the request applied;
-  // replay them between masking and lowering, the order of the live rebuild.
-  // The provider-history edits follow, as the serving attempt applied them. A
-  // request whose lowering changed nothing, or recorded before 2026-10-27, has none.
-  const canonicalMessages = applyHistoryLowering(lowerToolHistoryById(
-    applyContentSubstitutions(maskedMessages),
-    prompt.toolHistoryProjection?.loweredToolUseIds ?? [],
-  ), prompt.historyLowering?.edits ?? [])
   const toolNames = new Map(tools.flatMap((tool) => "executableId" in tool ? [[tool.executableId, tool.name] as const] : []))
-  const presentedMessages = presentToolHistory(canonicalMessages, {
-    ...FUNCTION_TOOL_PRESENTATION,
-    wireName: (name) => toolNames.get(name) ?? name,
-  })
-  const messages: unknown[] = prompt.requestContext === undefined
-    ? presentedMessages
-    : [...presentedMessages, { kind: "user", content: prompt.requestContext }]
-
-  const computedSha256 = hashAgentPrompt({ systemPrompt, messages, tools })
-  return {
-    kind: "reconstructed",
-    systemPrompt,
-    messages,
-    tools,
-    computedSha256,
-    verified: computedSha256 === prompt.promptSha256,
+  const verify = (history: ConversationMessage[]): ReconstructedProviderRequestPrompt => {
+    const canonicalMessages = applyHistoryLowering(lowerToolHistoryById(
+      applyContentSubstitutions(history),
+      prompt.toolHistoryProjection?.loweredToolUseIds ?? [],
+    ), prompt.historyLowering?.edits ?? [])
+    const presentedMessages = presentToolHistory(canonicalMessages, {
+      ...FUNCTION_TOOL_PRESENTATION,
+      wireName: (name) => toolNames.get(name) ?? name,
+    })
+    const messages: unknown[] = prompt.requestContext === undefined
+      ? presentedMessages
+      : [...presentedMessages, { kind: "user", content: prompt.requestContext }]
+    const computedSha256 = hashAgentPrompt({ systemPrompt, messages, tools })
+    return { kind: "reconstructed", systemPrompt, messages, tools, computedSha256, verified: computedSha256 === prompt.promptSha256 }
   }
+  const mask = prompt.staleMasking
+  if (!mask) return verify(assembled)
+  const result = verify(replayHistoricalToolMasks(assembled, mask))
+  // The writer gained batch edits without a fact version change. An earlier refused call could
+  // carry both shapes, but only its top-level fields changed. The saved hash decides.
+  if (!result.verified && mask.maskedToolUseInputIds?.length) {
+    const single = verify(replayHistoricalToolMasks(assembled, mask, "single"))
+    if (single.verified) return single
+  }
+  return result
 }
 
 // Fold the recorded conversation tree through the request's own fact and up

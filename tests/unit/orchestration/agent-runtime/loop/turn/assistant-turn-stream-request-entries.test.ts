@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
+import { lowerToolHistoryById } from "../../../../../../src/orchestration/agent-runtime/llm/history/tool-history-projection"
 import { streamAssistantTurn } from "../../../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-stream"
 import type { AssistantAttemptInput } from "../../../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.js"
 import type { StreamOptions } from "../../../../../../src/orchestration/agent-runtime/llm/types"
@@ -9,7 +10,7 @@ import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-ru
 import { asModelClient, fakeAttempt } from "../../_model-client"
 
 describe("streamAssistantTurn route request entries", () => {
-  /** A request owner's history, its outbound preparation (a mask of every tool result), and a route whose request
+  /** A request owner's history, its outbound preparation (a change of tool contract), and a route whose request
    *  entries add one system entry when `adds` holds. */
   function routeEntriesRun(adds: boolean) {
     const order: string[] = []
@@ -20,7 +21,6 @@ describe("streamAssistantTurn route request entries", () => {
       { kind: "assistant", content: [{ type: "tool_use", id: "t1", name: "read", input: {} }] },
       { kind: "toolResult", toolUseId: "t1", content: [{ type: "text", text: "full result" }] },
     ]
-    const outbound = (message: ConversationMessage): ConversationMessage => message.kind === "toolResult" ? { ...message, content: [{ type: "text", text: "[masked]" }] } : message
     const client = asModelClient({
       ...fakeAttempt("anthropic_api", "test-model"),
       requestEntries(request) {
@@ -38,13 +38,13 @@ describe("streamAssistantTurn route request entries", () => {
       client, executionCwd: "/scratch", signal: undefined, providerOptions: undefined,
       prepare: () => {
         order.push("prepare")
-        const messages = history.map(outbound)
+        const messages = lowerToolHistoryById(history, ["t1"])
         return {
           input: {
             interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
             messages, tools: [{ name: "read", description: "read", input_schema: {} }], systemPrompt: stableSystemPrompt("system"), reasoningEffort: undefined,
             signal: undefined, cacheRetention: undefined, providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined,
-            requestAudit: undefined, staleMasking: undefined,
+            requestAudit: undefined,
             turn: 1, messageCount: messages.length, estimatedContextTokens: 20, onEvent: () => {},
           } satisfies AssistantAttemptInput,
           execute: (_candidate, fold) => fold({}, async (attempt) => {
@@ -67,7 +67,7 @@ describe("streamAssistantTurn route request entries", () => {
     const { order, read, captured, history, run } = routeEntriesRun(true)
     await run()
     expect(order).toEqual(["prepare", "entries", "appended", "prepare", "stream"])
-    expect(read[0]?.messages.at(-1)).toEqual({ kind: "toolResult", toolUseId: "t1", content: [{ type: "text", text: "[masked]" }] })
+    expect(read[0]?.messages.at(-1)).toMatchObject({ kind: "user", origin: "system", content: [expect.anything(), { type: "text", text: "full result" }] })
     expect(read[0]?.tools.map((tool) => tool.name)).toEqual(["read"])
     expect(history.at(-1)).toEqual({ kind: "user", origin: "system", content: "engine text" })
     expect(captured[0]?.messages.at(-1)).toEqual({ kind: "user", origin: "system", content: "engine text" })

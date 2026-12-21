@@ -185,8 +185,7 @@ function executorStalls(project: MeasuredProject, startedAt: number, endedAt: nu
     .filter((lagMs): lagMs is number => typeof lagMs === "number")
 }
 
-/** The texts a routed review replays verbatim. A tool result is not one of
- *  them: the replay masks a stale tool result to a one-line stub. */
+/** The user and assistant texts a routed review replays verbatim. */
 function replayedTexts(message: ConversationMessage): string[] {
   if (message.kind !== "user" && message.kind !== "assistant") return []
   if (typeof message.content === "string") return [message.content]

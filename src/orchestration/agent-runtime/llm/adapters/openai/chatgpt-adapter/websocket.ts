@@ -61,7 +61,7 @@ function comparableInput(item: ResponseItem) {
 	return item;
 }
 
-/** IDs preserve identity across stale masking, not content. Stop at the first
+/** Matching IDs do not guarantee identical content. Stop at the first
  * changed slot rather than serializing the complete growing prefix. */
 function isPrefixOf(prefix: readonly ResponseItem[], items: readonly ResponseItem[]): boolean {
 	if (prefix.length > items.length) return false;

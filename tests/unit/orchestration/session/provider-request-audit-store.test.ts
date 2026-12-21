@@ -305,7 +305,6 @@ describe("provider request audit recorder", () => {
         anthropic: { thinking_display: "summarized", speed: "fast", user_id: "private-user-123", extra_body: { api_key: "sk-private-anthropic", patient_name: "Alice Example" } },
         google: { temperature: 0.4, thinking_budgets: { low: 128 }, extra_body: { bearer: "private-google-token", address: "1 Private Lane" } },
       },
-      staleMasking: undefined,
     })
 
     const events = store.read({ aggregateId: `session:${sessionId}` })

@@ -395,7 +395,6 @@ describe("model interaction profile provider boundary", () => {
       providerSessionKey: "conversation-1", promptCacheKey: "conversation-1",
       providerOptions: undefined,
       requestAudit,
-      staleMasking: undefined,
       turn: 1,
       messageCount: 1,
       estimatedContextTokens: 1,

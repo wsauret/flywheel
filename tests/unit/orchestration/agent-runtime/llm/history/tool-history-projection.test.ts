@@ -63,7 +63,8 @@ describe("tool history projection", () => {
       ],
     }, result("old", "updated a.ts"), result("current", "file text")];
 
-    const projected = project(messages, new Map([["edit", "edit"], ["read", "read"]]));
+    const retained = { messages, loweredMessages: new WeakMap<ConversationMessage, ConversationMessage>(), historicalRegistrationId: () => undefined };
+    const projected = projectToolHistory({ ...retained, activeRegistrationIds: new Map([["edit", "edit"], ["read", "read"]]) });
     const serialized = JSON.stringify(projected.messages);
 
     expect(projected.projection).toEqual({ loweredToolUseIds: ["old"] });
@@ -72,6 +73,10 @@ describe("tool history projection", () => {
     expect(serialized).toContain("updated a.ts");
     expect(projected.messages).toContainEqual(result("current", "file text"));
     expect(serialized).toContain("read-call");
+    const switched = projectToolHistory({ ...retained, activeRegistrationIds: new Map([["apply_patch", "apply_patch"]]) });
+    expect(switched.projection?.loweredToolUseIds).toEqual(["current"]);
+    expect(switched.messages[0]).toMatchObject({ content: [{ type: "text" }, { type: "tool_use", id: "old" }, { type: "text" }] });
+    expect(switched.messages[1]).toEqual(result("old", "updated a.ts"));
     expect(messages[0]).toMatchObject({ content: expect.arrayContaining([expect.objectContaining({ name: "apply_patch" })]) });
   });
 

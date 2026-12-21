@@ -57,7 +57,7 @@ test("child request spend reaches the parent on a tool-use response before attem
         messages: [], interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
         reasoningEffort: undefined, signal: undefined, cacheRetention: undefined,
         providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined, requestAudit: undefined,
-        staleMasking: undefined, turn: 1, messageCount: 0,
+        turn: 1, messageCount: 0,
         estimatedContextTokens: 1, onEvent() {},
         usageSettlement: {
           profileId: "profile", budgetStreamId: sessionId, parentToolUseId: "child-a",

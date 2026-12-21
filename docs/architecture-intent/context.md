@@ -52,9 +52,10 @@ Not: Failing over to another provider on a content refusal.
 
 Each canonical tool call keeps the registration that produced it. Outbound history lowers calls whose registrations the pinned request does not hold into neutral operation context with their recorded results. The durable conversation stays exact, and request evidence records what was lowered.
 
-## ARCH-CONTEXT-011: Stale tool masking is a reversible request-time tier
+## ARCH-CONTEXT-011: Tool history stays intact as context grows
 
-Stale tool-result masking changes only the outgoing provider request, never the durable conversation, and records enough audit metadata to explain the assembled request. Masking decisions persist across process restarts and are not recomputed in a way that breaks the cached request prefix. Compaction restarts masking from the fresh context. Reference material that defines project or architectural policy, the instructions of a loaded skill, the contract of a short-form tool, and the person's answers to the agent's questions are never masked.
+No provider request shortens earlier tool calls or results because of their age or the size of the conversation. This applies on resume and after a model switch. Only reconstruction of a historical request applies the masks recorded for that request.
+Because: Rewriting earlier tool work can invalidate later reasoning and cached input.
 
 ## ARCH-CONTEXT-012: Compaction is a recorded reset
 

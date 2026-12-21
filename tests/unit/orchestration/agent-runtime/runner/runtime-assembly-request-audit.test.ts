@@ -202,7 +202,7 @@ describe("runtime request audit conversation identity", () => {
       messages: [{ kind: "user", content: "hello" }],
       tools: [], omittedTools: [], messageCount: 1, estimatedContextTokens: 1, attemptStaticTokens: 1,
       interactionProfileId: "default", reasoningEffort: undefined, cacheRetention: undefined, cacheKey: undefined,
-      providerOptions: undefined, staleMasking: undefined,
+      providerOptions: undefined,
     })
     expect(handle).toBeDefined()
     expect(registrations).toEqual([expect.objectContaining({ requestId: handle?.requestId, model: "served-model", conversationId: "conversation-1" })])

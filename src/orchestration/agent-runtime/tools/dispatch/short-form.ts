@@ -13,21 +13,11 @@ const SHORT_FORM_SCHEMA = { type: "object", properties: {}, additionalProperties
 
 const CONTRACT_HINT = "Call with {} to read its full contract first.";
 
-function contractHeading(name: string): string {
-  return `Contract of the ${name} tool.`;
-}
-
-/** Whether `text` is the result of a call that read `name`'s contract. Such a result is standing context: the model
- *  cannot recover it by repeating a call with arguments (ARCH-CONTEXT-011). */
-export function isToolContractResult(name: string, text: string): boolean {
-  return text.startsWith(contractHeading(name));
-}
-
 /** Render the full definition for a contract read or a tool-specific input correction. */
 export function renderToolContract(tool: AdvertisedTool): string {
   const guidelines = [...tool.promptGuidelines ?? [], ...tool.livePromptGuidelines?.() ?? []];
   return [
-    `${contractHeading(tool.name)} It holds for the rest of this context: call ${tool.name} again with arguments that match it.`,
+    `Contract of the ${tool.name} tool. It holds for the rest of this context: call ${tool.name} again with arguments that match it.`,
     tool.description,
     ...guidelines.length > 0 ? [`Guidelines:\n${guidelines.map((guideline) => `- ${guideline}`).join("\n")}`] : [],
     ...tool.promptExamples ? [`Examples:\n${tool.promptExamples}`] : [],

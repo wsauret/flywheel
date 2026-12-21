@@ -421,7 +421,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             const captured = summaryAttempt === 1
               ? { requestClient, providerRequest, interactionProfile, requestRoute, toolExecutionGate }
               : await preparation.prepareVariant(capturedSurface, signal);
-            if (summaryAttempt > 1) requestContext.prepareCycle(capturedSurface, preparation.planned);
+            if (summaryAttempt > 1) requestContext.select(capturedSurface, preparation.planned);
             return {
               client: captured.requestClient, request: captured.providerRequest, interactionProfile: captured.interactionProfile,
               providerOptions: captured.requestRoute.providerOptions,
@@ -436,7 +436,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
                 const outgoing = requestContext.variant(prepared);
                 return {
                   messages: outgoing.messages, prepared,
-                  staleMasking: outgoing.mask.staleMasking, toolHistoryProjection: outgoing.toolHistoryProjection,
+                  toolHistoryProjection: outgoing.toolHistoryProjection,
                   messageCount: outgoing.messages.length, estimatedContextTokens: outgoing.snapshot.messageTokens + prepared.attemptStaticTokens,
                   imageLimitCut: preparation.imageLimitCut,
                 };
@@ -670,7 +670,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         const attempt = await attemptContextOverflowRecovery({
           guard: overflowGuard, turnCount: state.turn,
           messages: preparation.messages, onEvent,
-          tokensBefore: requestContext.beforeCompaction(),
+          tokensBefore: contextAnchor.estimate(),
           contextLimit: preparation.planned.contextLimit,
           prepareCompactedHistory: () => prepareCompactedHistory({ saved: false }), after: plannedOperation?.after ?? "continue", carryTurnEnd: state.personWait?.turnEnd === "recorded",
           emitContextUpdate: () => contextAnchor.emit(), options,

@@ -38,12 +38,6 @@ const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
 const STATEMENT_ID = /^## ((?:ARCH|PI)-[A-Z]+-\d{3})/;
 const CITED_ID = /\b(?:ARCH|PI)-[A-Z]+-\d{3}\b/g;
 const ADR_REFERENCE = /docs\/adrs|\bADR-\d+/gi;
-// The stale-tool-result masker never masks reads of any repository's ADRs, so
-// it and its test name the conventional directory as generic behavior.
-const GENERIC_ADR_PATH_FILES = new Set([
-  "src/orchestration/agent-runtime/compaction/stale-tool-result-masker.ts",
-  "tests/unit/orchestration/agent-runtime/context/stale-tool-result-masker.test.ts",
-]);
 
 const DOMAIN_LINK = /\]\(([^)/#\s]+\.md)\)/g;
 const INLINE_CODE = /`[^`]+`/;
@@ -231,12 +225,12 @@ function checkCitations(repoRoot: string, files: readonly string[], statements: 
   for (const file of files.filter(inCitingScope)) {
     const bytes = fs.readFileSync(path.join(repoRoot, file));
     if (bytes.includes(0)) continue;
-    const checkAdr = !GENERIC_ADR_PATH_FILES.has(file);
     for (const [index, text] of bytes.toString("utf8").split("\n").entries()) {
       for (const [id] of text.matchAll(CITED_ID)) {
         if (!statements.has(id)) out.push({ file, line: index + 1, rule: "dangling-id", detail: `${id} resolves to no statement` });
       }
-      if (!checkAdr) continue;
+      // The historical reader must reproduce the old exemption for this directory in any project.
+      if (file === "src/orchestration/agent-runtime/compaction/historical-tool-masks.ts" && text.startsWith("const REFERENCE_PATHS = ")) continue;
       for (const [reference] of text.matchAll(ADR_REFERENCE)) {
         out.push({ file, line: index + 1, rule: "adr-reference", detail: `cites retired record '${reference}'` });
       }

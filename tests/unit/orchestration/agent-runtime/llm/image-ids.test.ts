@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
-import { maskToolResultsById } from "../../../../../src/orchestration/agent-runtime/compaction/stale-tool-result-masker.js";
 import { chatCompletionsTarget, toChatCompletionsMessages } from "../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.js";
 import { createImageIds, createServedImages, type ServedImages } from "../../../../../src/orchestration/agent-runtime/llm/image-ids.js";
 import { resolveForwardedImages } from "../../../../../src/orchestration/agent-runtime/tools/read/forwarded-images.js";
@@ -35,7 +34,7 @@ describe("served image ids", () => {
     }
   });
 
-  test("parallel calls share one history lookup for a masked tool image and none for a sent image", async () => {
+  test("parallel calls share one history lookup for a tool image from before a context reset and none for a sent image", async () => {
     const call: ConversationMessage = { kind: "assistant", content: [{ type: "tool_use", id: "call-1", name: "read", input: {} }] };
     const result: ConversationMessage = { kind: "toolResult", toolUseId: "call-1", content: [IMAGE] };
     const messages: ConversationMessage[] = [{ kind: "user", content: "read it" }, call, result];
@@ -44,7 +43,7 @@ describe("served image ids", () => {
     const readImages = async () => { reads++; return [IMAGE]; };
     toChatCompletionsMessages(messages, true, TARGET, undefined, served.request(readImages));
     expect(served.resolve(IMAGE_ID)).toBe(IMAGE);
-    toChatCompletionsMessages(maskToolResultsById(messages, ["call-1"]), true, TARGET, undefined, served.request(readImages));
+    toChatCompletionsMessages([{ kind: "user", content: "continue from the checkpoint" }], true, TARGET, undefined, served.request(readImages));
     expect(reads).toBe(0);
     const context = { servedImages: served, executionCwd: "/scratch" };
     const send = () => resolveForwardedImages([IMAGE_ID], context);

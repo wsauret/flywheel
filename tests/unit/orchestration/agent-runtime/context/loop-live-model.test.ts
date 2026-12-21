@@ -7,9 +7,15 @@ import { createRequestToolSurface } from "../../../../../src/orchestration/agent
 import { testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js";
 import { DEFAULT_MODEL_INTERACTION_PROFILE } from "../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { withSessionNotes } from "./_loop-fixtures.js";
+import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 
 describe("agent loop live model reassignment", () => {
-  test("uses the next request's model and effort without ending the loop", async () => {
+  test.each([false, true])("uses the next request's model and effort without ending the loop (smaller window: %s)", async (smaller) => {
+    const { tools: checkpointTools, checkpoint } = withSessionNotes();
+    const enabled = smaller ? checkpointTools : new Map<string, RuntimeTool>();
+    const registrations = new Map([...enabled.keys()].map((name) => [name, name]));
+    let resets = 0;
     const requests: Array<{ model: string; effort: unknown }> = [];
     let selection = { model: "old-model", effort: "low" };
     const client: LLMClient = { historyTarget: ownHistoryTarget,
@@ -36,12 +42,17 @@ describe("agent loop live model reassignment", () => {
     };
 
     const tools = await createRequestToolSurface(
-      () => ({ eligibleTools: new Map(), tools: new Map(), omitted: [], usable: new Set(), turnedOff: [], registrationIds: new Map(), registrationIdentities: new Map(), kernel: testKernelToolDeps() }),
+      () => ({
+        eligibleTools: enabled, tools: enabled, omitted: [], usable: new Set(enabled.keys()), turnedOff: [],
+        registrationIds: registrations, registrationIdentities: registrations, kernel: testKernelToolDeps(),
+      }),
       testCapabilityModules,
       testRuntimeConfigCapture,
       async () => {
         const role = selection;
-        const selected = asModelClient({ ...client, model: role.model });
+        const selected = asModelClient({ ...client, model: role.model,
+          ...(smaller && role.model === "new-model" ? { accessProvider: "openai_api", modelFamily: "openai", contextLimit: 20_000, totalContextLimit: 20_000 } : {}),
+        });
         return {
           mainRoute: { client: selected },
           plannedAttempt: await selected.plannedAttempt(),
@@ -53,17 +64,25 @@ describe("agent loop live model reassignment", () => {
     const result = await runAgentLoop({
       client: asModelClient(client),
       tools,
+      ...(smaller ? { checkpoint } : {}),
       systemPrompt: stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: "/scratch",
       userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
       providerSessionKey: "live-model", promptCacheKey: "live-model", artifactScopeId: "live-model", retrievalSessionId: "live-model",
-      onEvent: () => {},
+      onEvent: (event) => { if (event.kind === "compaction_done" && event.success) resets++; },
       persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
+      seed: smaller ? { kind: "resume", priorMessages: [
+        { kind: "user", content: "read files" },
+        ...Array.from({ length: 5 }, (_, i) => [
+          { kind: "assistant" as const, content: [{ type: "tool_use" as const, name: "read", id: `r${i}`, input: { path: `${i}` } }] },
+          { kind: "toolResult" as const, toolUseId: `r${i}`, content: [{ type: "text" as const, text: "word ".repeat(4000) }] },
+        ]).flat(),
+      ] } : { kind: "fresh" },
     });
 
     expect(result.kind).toBe("completed");
+    expect(resets).toBe(smaller ? 1 : 0);
     expect(requests).toEqual([
       { model: "old-model", effort: "low" },
       { model: "new-model", effort: "high" },

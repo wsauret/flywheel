@@ -387,8 +387,6 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
     [/\bleafId\b/, "agentNodeId or nodeId", [
       // The conversation tree names the newest entry of a branch its leaf (ARCH-SESSIONS-047).
       "src/orchestration/session/",
-      // Request startup selects the conversation tree's recorded masking epoch.
-      "src/orchestration/agent-runtime/request/active-request-context.ts",
     ], [/"leafId" in /]],
     [/\blaneSteps?\b/, "agentParts"],
     [/\bcontentId\b/, "briefId", [

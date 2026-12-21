@@ -596,7 +596,7 @@ Only a message from the session's direct parent shows as a fully visible message
 
 ## PI-INTERACTION-193: Agents pass images to other agents as images
 
-An agent can pass any image that it sees or saw earlier in its own conversation, or an image file that it may read, to another agent. An image that left its active context, such as a masked tool result, still passes by its id. It can send them with a subagent's brief, to every agent of a workflow it launches, or in a message to another session. The recipient sees each one as an image and its transcript shows a preview. A message too large to deliver is refused with its reason.
+An agent can pass any image that it sees or saw earlier in its own conversation, or an image file that it may read, to another agent. An image that left its active context still passes by its id. It can send them with a subagent's brief, to every agent of a workflow it launches, or in a message to another session. The recipient sees each one as an image and its transcript shows a preview. A message too large to deliver is refused with its reason.
 
 ## PI-INTERACTION-135: Peer messages cannot keep sessions working
 

@@ -428,7 +428,7 @@ interface AgentBaseOptions {
 
 /** The durable facts of a run. A run with durable state writes them through `sessionEventWriter` and reads them
  *  through `sessionEventReader`, the one read surface of its registered session projections, the conversation
- *  checkpoint, usage settlement, and the recorded stale-mask seed. A run without durable state states neither. */
+ *  checkpoint, and usage settlement. A run without durable state states neither. */
 export type AgentDurableFacts =
   | { sessionEventWriter: SessionFactWriter; sessionEventReader: AsyncEventStateReadSurface }
   | { sessionEventWriter?: undefined; sessionEventReader?: undefined };

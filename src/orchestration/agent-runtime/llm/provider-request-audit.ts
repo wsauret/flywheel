@@ -14,7 +14,6 @@ import type { ProviderRequestAuditFact } from "../../session/runtime-facts/provi
 import {
   providerRequestAuditOptions,
   type PromptHistoryLowering,
-  type PromptStaleMasking,
   type PromptToolHistoryProjection,
   type ProviderRequestIdentity,
   type ProviderRequestAuditOmittedTool,
@@ -64,7 +63,6 @@ export interface ProviderRequestAuditWriter {
     cacheRetention: CacheRetention | undefined;
     cacheKey: string | undefined;
     providerOptions: ProviderRequestOptions | undefined;
-    staleMasking: PromptStaleMasking | undefined;
     toolHistoryProjection?: PromptToolHistoryProjection;
     historyLowering?: PromptHistoryLowering;
     /** The durable conversation-tree leaf that `messages` were assembled from (`captureTreeLeaf`). Absent for a
@@ -164,7 +162,6 @@ export function createProviderRequestAuditWriter(
       ...(input.cacheRetention ? { cacheRetention: input.cacheRetention } : {}),
       ...(input.cacheKey ? { cacheKey: input.cacheKey } : {}),
       ...(auditOptions !== undefined ? { providerOptions: auditOptions } : {}),
-      ...(input.staleMasking ? { staleMasking: input.staleMasking } : {}),
       ...(input.toolHistoryProjection ? { toolHistoryProjection: input.toolHistoryProjection } : {}),
       ...(input.historyLowering ? { historyLowering: input.historyLowering } : {}),
       ...(input.treeLeafEntryId === undefined ? {} : { treeLeafEntryId: input.treeLeafEntryId }),

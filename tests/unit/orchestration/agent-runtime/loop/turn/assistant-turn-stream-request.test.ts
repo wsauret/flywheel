@@ -10,7 +10,7 @@ import { DEFAULT_MODEL_INTERACTION_PROFILE } from "../../../../../../src/orchest
 import { chain, fakeAvailability, singletonCandidate, subscriptionCandidate } from "../../llm/_provider-chain-harness.js"
 import type { ProviderAffordabilityCapability } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-affordability.js"
 import { normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
-import { ContextLengthExceededError, StreamIdleTimeoutError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js"
+import { StreamIdleTimeoutError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js"
 import { copilotAffordability } from "../../../../../../src/orchestration/modules/provider-github-copilot/affordability.js"
 import type { AssistantAttemptInput } from "../../../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.js"
 import { renderSystemPrompt, stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
@@ -56,7 +56,7 @@ describe("streamAssistantTurn request identity forwarding", () => {
         recordRequest(input) { audit = input; return { requestId: input.requestId, turn: input.turn } },
         recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
       },
-      staleMasking: undefined, turn: 1, messageCount: 1,
+      turn: 1, messageCount: 1,
       estimatedContextTokens: 42, onEvent: () => {},
     })
     expect(messages).toEqual([{ kind: "user", content: "hello" }])
@@ -88,7 +88,7 @@ describe("streamAssistantTurn request identity forwarding", () => {
         client, executionCwd: "/scratch", interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
         messages: [], tools: [], systemPrompt: stableSystemPrompt(""), reasoningEffort: undefined, signal: undefined,
         cacheRetention: undefined, providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined,
-        requestAudit: undefined, staleMasking: undefined,
+        requestAudit: undefined,
         turn: 1, messageCount: 0, estimatedContextTokens, onEvent: () => {},
       })
     }
@@ -101,7 +101,7 @@ describe("streamAssistantTurn request identity forwarding", () => {
     expect(allowances).toEqual([943_331, undefined, undefined, 1])
   })
 
-  test("rejects an exhausted total context before the adapter call", async () => {
+  test("reports recoverable context overflow before an adapter call with no room for output", async () => {
     let adapterCalled = false
     const client = asModelClient({
       ...fakeAttempt("anthropic_api", "full"),
@@ -116,9 +116,9 @@ describe("streamAssistantTurn request identity forwarding", () => {
       client, executionCwd: "/scratch", interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
       messages: [], tools: [], systemPrompt: stableSystemPrompt(""), reasoningEffort: undefined, signal: undefined,
       cacheRetention: undefined, providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined,
-      requestAudit: undefined, staleMasking: undefined,
+      requestAudit: undefined,
       turn: 1, messageCount: 0, estimatedContextTokens: 105_245, onEvent: () => {},
-    })).rejects.toBeInstanceOf(ContextLengthExceededError)
+    })).resolves.toMatchObject({ outcome: { kind: "context_overflow", error: { _tag: "ContextOverflow" } } })
     expect(adapterCalled).toBe(false)
   })
 
@@ -147,7 +147,6 @@ describe("streamAssistantTurn request identity forwarding", () => {
       providerSessionKey: "conversation-1", promptCacheKey: "conversation-1",
       providerOptions: undefined,
       requestAudit,
-      staleMasking: undefined,
       turn: 1,
       messageCount: 0,
       estimatedContextTokens: 0,
@@ -210,7 +209,6 @@ describe("streamAssistantTurn admitted request", () => {
               },
               recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
             },
-            staleMasking: undefined,
             turn: 1, messageCount: messages.length, estimatedContextTokens: 20, onEvent: () => {},
           } satisfies AssistantAttemptInput,
           execute: (_candidate, fold) => fold({}, async (attempt) => {
@@ -323,7 +321,6 @@ describe("streamAssistantTurn admitted request", () => {
               recordResponse() { order.push(`closed:${revision}`) },
               recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
             },
-            staleMasking: undefined,
             turn: 1, messageCount: messages.length, estimatedContextTokens: 190 + revision, onEvent: () => {},
           },
           execute: (_candidate, fold) => fold({}, async (wireAttempt) => {
@@ -373,7 +370,7 @@ describe("streamAssistantTurn admitted request", () => {
             messages: [{ kind: "user", content: "hello" }], tools: [], systemPrompt: stableSystemPrompt("system"),
             reasoningEffort: undefined, signal: undefined, cacheRetention: undefined,
             providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined, requestAudit: undefined,
-            staleMasking: undefined, turn: 1, messageCount: 1, estimatedContextTokens: 1, onEvent: () => {},
+            turn: 1, messageCount: 1, estimatedContextTokens: 1, onEvent: () => {},
           },
           execute: (_candidate, fold) => fold({}, async (attempt) => {
             const value = await attempt.stream()
@@ -425,7 +422,6 @@ describe("streamAssistantTurn admitted request", () => {
       providerSessionKey: undefined, promptCacheKey: undefined,
       providerOptions: undefined,
       requestAudit: undefined,
-      staleMasking: undefined,
       turn: 1,
       messageCount: 1,
       estimatedContextTokens: 1,

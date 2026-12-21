@@ -299,7 +299,7 @@ describe("the shared agent host's history and records", () => {
     }, { seams: { createHostLauncher: (config) => { const launch = createHostLauncher(config); return (input) => { launches += 1; return launch(input); }; } } });
   }, 120_000);
 
-  test("a parked agent whose next request crosses a mask zone starts again with the wrapper on its first attempt", async () => {
+  test("a parked agent whose next request withholds refused content starts again with the wrapper on its first attempt", async () => {
     const lookups = (request: RecordedRequest): FakeReply => {
       const results = wireMessages(request).flatMap((message) => typeof message.content === "string" ? [] : message.content.filter((block) => block.type === "tool_result")).length;
       return results < 2 ? { blocks: [{ thinking: "I need a value." }, { tool: "lookup", input: { key: `k${results}` } }] } : { blocks: [{ thinking: "Done." }, { text: "Both values are ready." }] };
@@ -310,11 +310,13 @@ describe("the shared agent host's history and records", () => {
       agent.result(first?.id ?? "", "VALUE ONE");
       const [second] = streamedToolCalls(await agent.request());
       agent.result(second?.id ?? "", "VALUE TWO");
-      // The loop's mask zone now shortens the first result, so the agent's copy is no prefix of the request.
-      agent.outbound = (messages) => messages.map((message) => message.kind === "toolResult" && message.toolUseId === first?.id ? { ...message, content: [{ type: "text", text: "[masked]" }] } : message);
-      const masked = await agent.request();
-      expect(masked.error).toBeUndefined();
-      expect(streamedText(masked)).toBe("Both values are ready.");
+      agent.history.push({
+        kind: "system", content: "The provider refused the first lookup result.",
+        contentRepair: { kind: "withhold", toolUseId: first!.id, partIndex: 0, partKind: "text" },
+      });
+      const repaired = await agent.request();
+      expect(repaired.error).toBeUndefined();
+      expect(streamedText(repaired)).toBe("Both values are ready.");
       const sent = host.requests.filter((request) => !isDispatcher(request));
       expect(sent).toHaveLength(3);
       expect(lastUserTexts(sent[2]!).at(-1)).toBe(DISPATCH_TEXT);

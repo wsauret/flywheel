@@ -177,7 +177,7 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
 
   const resetInput = ({ operation, saved }: SettledCompaction) => ({
     messages: input.messages(), onEvent: input.onEvent,
-    tokensBefore: input.requestContext.beforeCompaction(),
+    tokensBefore: input.requestContext.anchor.estimate(),
     prepareCompactedHistory: () => prepareCompactedHistory({ saved }), after: operation.after, carryTurnEnd: input.carryTurnEnd(),
     emitContextUpdate: () => input.requestContext.anchor.emit(), options: input.options,
   });

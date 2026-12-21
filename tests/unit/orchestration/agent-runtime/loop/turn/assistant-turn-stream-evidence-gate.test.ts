@@ -13,7 +13,7 @@ function input(client: ModelClient) {
   return {
     client, interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE, messages: [], tools: [], systemPrompt: stableSystemPrompt("system"),
     reasoningEffort: undefined, signal: undefined, cacheRetention: undefined, providerSessionKey: undefined, promptCacheKey: undefined,
-    providerOptions: undefined, requestAudit: undefined, staleMasking: undefined, requestContext: undefined,
+    providerOptions: undefined, requestAudit: undefined, requestContext: undefined,
     turn: 1, messageCount: 0, estimatedContextTokens: 0, onEvent: (_event: ProviderStreamEvent) => {},
   };
 }

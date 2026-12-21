@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { openStandaloneTurn, RunLifecycle } from "../../../../../src/orchestration/agent-runtime/loop/turn/run-lifecycle.js";
 import { RequestToolMap, admitEveryTool } from "../../../../helpers/request-tool-surface.js";
 import { runBudgetExhaustionTurn } from "../../../../../src/orchestration/agent-runtime/loop/budget-exhaust.js";
+import { lowerToolHistoryById } from "../../../../../src/orchestration/agent-runtime/llm/history/tool-history-projection.js";
 import { resolveModelInteractionProfile } from "../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
 import { FUNCTION_TOOL_PRESENTATION, type ModelClient, type ProviderStreamEvent, type ServingAttempt, type StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ContentBlock, ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
@@ -81,7 +82,7 @@ describe("budget exhaust turn under failover", () => {
           providerOptions: undefined, executionAdmission: admitEveryTool, tools, appendEntries: async () => {}, materializeCandidatePolicy: () => {},
           prepareOutgoing: () => ({
             messages: [], prepared: { systemPrompt: stableSystemPrompt("test"), tools: [], auditTools: [], attemptStaticTokens: 0, interactionProfileId: interactionProfile.id, omittedTools: [] },
-            staleMasking: undefined, toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 0,
+            toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 0,
           }),
         };
       },
@@ -120,7 +121,7 @@ describe("budget exhaust turn under failover", () => {
               providerOptions: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(), appendEntries: async () => {}, materializeCandidatePolicy: () => {},
               prepareOutgoing: () => ({
                 messages: [], prepared: { systemPrompt: stableSystemPrompt("test"), tools: [], auditTools: [], attemptStaticTokens: 0, interactionProfileId: interactionProfile.id, omittedTools: [] },
-                staleMasking: undefined, toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 0,
+                toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 0,
               }),
             };
           },
@@ -141,13 +142,13 @@ describe("budget exhaust turn under failover", () => {
     const prepared: StreamOptions[] = [];
     const pushed: AssistantWrite[] = [];
     const messages: ConversationMessage[] = [
-      { kind: "assistant", content: [{ type: "tool_use", id: "old-tool", name: "bash", input: { command: "oldmaskedtoolbody" } }] },
-      { kind: "toolResult", toolUseId: "old-tool", content: [{ type: "text", text: "oldmaskedtoolbody" }] },
+      { kind: "assistant", content: [{ type: "tool_use", id: "old-tool", name: "bash", input: { command: "echo previous" } }] },
+      { kind: "toolResult", toolUseId: "old-tool", content: [{ type: "text", text: "previous" }] },
     ];
-    const audited: Array<{ systemPrompt: string; interactionProfileId: string; tools: string[]; omittedTools: ReadonlyArray<{ name: string; reason: string }>; attemptStaticTokens: number; messageCount: number; estimatedContextTokens: number; staleMasking: unknown; toolHistoryProjection: unknown }> = [];
+    const audited: Array<{ systemPrompt: string; interactionProfileId: string; tools: string[]; omittedTools: ReadonlyArray<{ name: string; reason: string }>; attemptStaticTokens: number; messageCount: number; estimatedContextTokens: number; toolHistoryProjection: unknown }> = [];
     const requestAudit: ProviderRequestAuditWriter = {
       async recordRequest(input) {
-        audited.push({ systemPrompt: input.systemPrompt, interactionProfileId: input.interactionProfileId, tools: input.tools.map(({ name }) => name), omittedTools: input.omittedTools, attemptStaticTokens: input.attemptStaticTokens, messageCount: input.messageCount, estimatedContextTokens: input.estimatedContextTokens, staleMasking: input.staleMasking, toolHistoryProjection: input.toolHistoryProjection });
+        audited.push({ systemPrompt: input.systemPrompt, interactionProfileId: input.interactionProfileId, tools: input.tools.map(({ name }) => name), omittedTools: input.omittedTools, attemptStaticTokens: input.attemptStaticTokens, messageCount: input.messageCount, estimatedContextTokens: input.estimatedContextTokens, toolHistoryProjection: input.toolHistoryProjection });
         return { requestId: "capped-request", turn: input.turn };
       },
       recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
@@ -166,15 +167,10 @@ describe("budget exhaust turn under failover", () => {
         prepareOutgoing: () => {
           const tools = [{ name: "bash", description: "canonical bash", input_schema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] } }];
           const preparedAttempt = { systemPrompt: stableSystemPrompt("sys"), tools, auditTools: tools.map(tool => ({ ...tool, registrationId: tool.name, executableId: tool.name })), attemptStaticTokens: Math.ceil(("sys".length + JSON.stringify(tools).length) / 4), interactionProfileId: interactionProfile.id, omittedTools: [] };
-          const outgoingMessages: ConversationMessage[] = [
-            { kind: "assistant", content: [{ type: "tool_use", id: "old-tool", name: "bash", input: { command: "[Old tool input cleared]" } }] },
-            { kind: "toolResult", toolUseId: "old-tool", content: [{ type: "text", text: "[Old tool result cleared]" }] },
-            messages[2]!,
-          ];
+          const outgoingMessages = lowerToolHistoryById(messages, ["old-tool"]);
           return {
             messages: outgoingMessages,
             prepared: preparedAttempt,
-            staleMasking: { cutoffIndex: 2, masksApplied: 2, bytesSaved: 34, maskedToolUseIds: ["old-tool"], maskedToolUseInputIds: ["old-tool"] },
             toolHistoryProjection: { loweredToolUseIds: ["old-tool"] },
             messageCount: outgoingMessages.length,
             estimatedContextTokens: 41 + preparedAttempt.attemptStaticTokens,
@@ -209,9 +205,9 @@ describe("budget exhaust turn under failover", () => {
     expect(prepared[0]?.tools.map(({ name }) => name)).toEqual(["bash"]);
     expect(prepared[0]?.toolChoice).toBeUndefined();
     expect(prepared[0]?.messages).not.toEqual(messages);
-    expect(JSON.stringify(prepared[0]?.messages)).not.toContain("oldmaskedtoolbody");
+    expect(JSON.stringify(prepared[0]?.messages)).toContain("previous");
     expect(prepared[0]?.messages.at(-1)).toEqual({ kind: "user", content: "Budget exhausted (5 LLM calls used). No tool runs now: provide a final summary of progress and remaining work in text." });
-    expect(audited).toEqual([{ systemPrompt: "sys", interactionProfileId: "default", tools: ["bash"], omittedTools: [], attemptStaticTokens: 38, messageCount: 3, estimatedContextTokens: 79, staleMasking: { cutoffIndex: 2, masksApplied: 2, bytesSaved: 34, maskedToolUseIds: ["old-tool"], maskedToolUseInputIds: ["old-tool"] }, toolHistoryProjection: { loweredToolUseIds: ["old-tool"] } }]);
+    expect(audited).toEqual([{ systemPrompt: "sys", interactionProfileId: "default", tools: ["bash"], omittedTools: [], attemptStaticTokens: 38, messageCount: 3, estimatedContextTokens: 79, toolHistoryProjection: { loweredToolUseIds: ["old-tool"] } }]);
     expect(pushed).toEqual([{ content: [{ type: "text", text: "the whole summary" }] }]);
   });
 
@@ -232,7 +228,7 @@ describe("budget exhaust turn under failover", () => {
         client, request: await client.admitRequest(), interactionProfile,
         providerOptions: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(),
         appendEntries: async () => {}, materializeCandidatePolicy: () => {},
-        prepareOutgoing: () => ({ messages: [...messages], prepared: { systemPrompt: stableSystemPrompt("sys"), tools: [], auditTools: [], attemptStaticTokens: 1, interactionProfileId: interactionProfile.id, omittedTools: [] }, staleMasking: undefined, toolHistoryProjection: undefined, messageCount: messages.length, estimatedContextTokens: 1 }),
+        prepareOutgoing: () => ({ messages: [...messages], prepared: { systemPrompt: stableSystemPrompt("sys"), tools: [], auditTools: [], attemptStaticTokens: 1, interactionProfileId: interactionProfile.id, omittedTools: [] }, toolHistoryProjection: undefined, messageCount: messages.length, estimatedContextTokens: 1 }),
       }),
       artifactScopeId: "artifacts-1", background: undefined, turn: openTurn(),
       requestAudit, turnOrdinal: 1, cacheRetention: undefined, providerSessionKey: "conversation-1", promptCacheKey: "conversation-1", signal: undefined,
@@ -292,7 +288,7 @@ describe("budget exhaust turn under failover", () => {
               attemptStaticTokens: selected.length,
               interactionProfileId: interactionProfile.id, omittedTools: [], tokenCountingPolicyIdentity: tokenCountingPolicy(servingAttempt.model, servingAttempt.modelFamily).identity,
             },
-            staleMasking: undefined, toolHistoryProjection: undefined, messageCount: messages.length, estimatedContextTokens: selected.length,
+            toolHistoryProjection: undefined, messageCount: messages.length, estimatedContextTokens: selected.length,
           };
         },
       }),
@@ -358,7 +354,7 @@ describe("budget exhaust turn under failover", () => {
               systemPrompt: stableSystemPrompt("sys"), tools: definitions, auditTools: definitions.map((definition) => ({ ...definition, registrationId: definition.name, executableId: definition.name })),
               attemptStaticTokens: 1, interactionProfileId: interactionProfile.id, omittedTools: [],
             },
-            staleMasking: undefined, toolHistoryProjection: undefined, messageCount: messages.length, estimatedContextTokens: 1,
+            toolHistoryProjection: undefined, messageCount: messages.length, estimatedContextTokens: 1,
           };
         },
       }),
@@ -438,7 +434,7 @@ describe("budget exhaust turn under failover", () => {
           return {
             messages: [...messages],
             prepared: { systemPrompt, tools: [], auditTools: [], attemptStaticTokens, tokenCountingPolicyIdentity: policy.identity, interactionProfileId: interactionProfile.id, omittedTools: [] },
-            staleMasking: undefined, toolHistoryProjection: undefined, messageCount: messages.length, estimatedContextTokens: attemptStaticTokens,
+            toolHistoryProjection: undefined, messageCount: messages.length, estimatedContextTokens: attemptStaticTokens,
           };
         },
       }),
@@ -478,7 +474,7 @@ describe("budget exhaust turn under failover", () => {
             providerOptions: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(), appendEntries: async () => {}, materializeCandidatePolicy: () => {},
             prepareOutgoing: () => ({
               messages: [], prepared: { systemPrompt: stableSystemPrompt("test"), tools: [], auditTools: [], attemptStaticTokens: 0, interactionProfileId: interactionProfile.id, omittedTools: [] },
-              staleMasking: undefined, toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 0,
+              toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 0,
             }),
           }),
           artifactScopeId: "stopped-budget", background: undefined, turn, signal: turn.signal,
@@ -525,7 +521,7 @@ describe("budget exhaust turn under failover", () => {
               systemPrompt: stableSystemPrompt("sys"), tools: definitions, auditTools: definitions.map((definition) => ({ ...definition, registrationId: definition.name, executableId: definition.name })),
               attemptStaticTokens: 1, interactionProfileId: interactionProfile.id, omittedTools: [],
             },
-            staleMasking: undefined, toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 1,
+            toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 1,
           };
         },
       }),

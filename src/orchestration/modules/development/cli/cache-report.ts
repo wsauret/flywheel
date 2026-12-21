@@ -5,8 +5,7 @@
 // model.requested and model.usage.recorded events, pairs consecutive requests of
 // the same conversation, and flags requests that failed to read back the previous
 // prompt without a cause that explains it: an identity change (system prompt,
-// tools, model, reasoning effort), compaction, an advance of stale tool-result
-// masking, or an idle gap long enough for the cache to expire.
+// tools, model, reasoning effort), compaction, a historical tool mask change, or an idle gap long enough for the cache to expire.
 
 import * as fs from "node:fs"
 import { CliArgsError, type CliArgsResult, parseArgsResult, requiredValue } from "../../../../infra/parsing/cli-args.js"
@@ -114,7 +113,7 @@ function printReport(options: CliOptions, dbPath: string, turns: TurnCacheReport
   }
   const unexplainedBreaks = turns.filter((t) => t.prefixBreak?.kind === "unexplained")
   if (unexplainedBreaks.length > 0) {
-    console.log(`UNEXPLAINED prefix break (read back < ${percent(PREFIX_READBACK_THRESHOLD)} of the previous prompt with identical request identity, no compaction, no mask advance, and no idle gap) on: ${unexplainedBreaks.map(turnKey).join(", ")} - the message history itself mutated`)
+    console.log(`UNEXPLAINED prefix break (read back < ${percent(PREFIX_READBACK_THRESHOLD)} of the previous prompt with identical request identity, no compaction, no historical tool mask change, and no idle gap) on: ${unexplainedBreaks.map(turnKey).join(", ")} - the message history itself mutated`)
   }
 }
 
@@ -123,6 +122,7 @@ type ExplainedBreak = Extract<NonNullable<TurnCacheReport["prefixBreak"]>, { kin
 /** The cause, and for an idle gap the idle time beside the retention that the
  *  previous request asked for, such as `idle-gap (idle 7m, requested 1h)`. */
 function describeExplainedBreak(prefixBreak: ExplainedBreak): string {
+  if (prefixBreak.cause === "stale-mask-advanced") return "historical tool mask changed"
   if (prefixBreak.cause !== "idle-gap") return prefixBreak.cause
   const idle = `idle ${Math.round(prefixBreak.idleMs / 60_000)}m`
   return `idle-gap (${prefixBreak.requestedRetention === undefined ? idle : `${idle}, requested ${prefixBreak.requestedRetention}`})`
@@ -205,8 +205,8 @@ function usage(): string {
     "requestId and pairing consecutive requests of the same conversation.",
     "Flags requests that failed to read back the previous prompt from cache",
     "without a cause that explains the break: an identity change (system",
-    "prompt, tools, model, reasoning effort), compaction, a stale-mask",
-    "advance, or an idle gap of 5 minutes or more (a possible expiry).",
+    "prompt, tools, model, reasoning effort), compaction, a historical tool mask",
+    "change, or an idle gap of 5 minutes or more (a possible expiry).",
     "Reads the event store of the project the root selected (--project-root, FLYWHEEL_PROJECT_ROOT, or discovery).",
     "",
     "Options:",

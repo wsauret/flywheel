@@ -6,9 +6,8 @@ import { FUNCTION_TOOL_PRESENTATION, presentToolHistory, type ProviderStreamEven
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { lowerToolHistoryById } from "../../../../../src/orchestration/agent-runtime/llm/history/tool-history-projection.js";
 import { assemblyPinned, RequestToolMap } from "../../../../helpers/request-tool-surface.js";
-import { asModelClient } from "../_model-client.js";
+import { asModelClient, fakeAttempt } from "../_model-client.js";
 import { makeCaptureClient, withSessionNotes } from "./_loop-fixtures.js";
-import { createStaleToolResultMasker } from "../../../../../src/orchestration/agent-runtime/compaction/stale-tool-result-masker.js";
 import { createActiveRequestContext } from "../../../../../src/orchestration/agent-runtime/request/active-request-context.js";
 import { DEFAULT_MODEL_INTERACTION_PROFILE } from "../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
 import { prepareLocalTokenizer } from "../../../../../src/infra/providers/local-tokenizer.js";
@@ -21,28 +20,50 @@ const prefix = (request: StreamOptions, presentation: ToolPresentation = FUNCTIO
     + JSON.stringify(request.tools.map((tool) => ({ ...tool, name: presentation.wireName?.(tool.name) ?? tool.name }))).length) / 4);
 const tokens = (messages: readonly ConversationMessage[]) => estimateConversationTokens(messages, tokenCountingPolicy("unmapped-model", "anthropic"));
 
-test("the first restored request cycle retains its recorded mask through provider preparation", async () => {
-  const { client } = makeCaptureClient([]);
-  const attempt = { ...await client.plannedAttempt(), contextLimit: 100 };
-  const history: ConversationMessage[] = [{ kind: "user", content: "start" }];
-  for (let index = 0; index < 10; index += 1) {
-    history.push(
-      { kind: "assistant", content: [{ type: "tool_use", name: "bash", id: `mask-${index}`, input: { command: "test" } }] },
-      { kind: "toolResult", toolUseId: `mask-${index}`, content: [{ type: "text", text: "x".repeat(500) }] },
-    );
+test("resuming above 60% of the window keeps tool calls and results through a model switch and back", async () => {
+  const write = { type: "tool_use", name: "write", id: "write-1", registrationId: "write", input: { path: "a.txt", content: "a".repeat(500) } } as const;
+  const thinking = { type: "thinking", thinking: "Use the proposed text.", signature: "signed" } as const;
+  const answer = {
+    kind: "assistant", accessProvider: "anthropic_api", provider: "anthropic", api: "anthropic-messages", model: "test-model",
+    content: [thinking, write],
+  } satisfies ConversationMessage;
+  const history: ConversationMessage[] = [
+    { kind: "user", content: "write the file" },
+    answer,
+    { kind: "toolResult", toolUseId: "write-1", content: [{ type: "text", text: "b".repeat(500) }] },
+    { kind: "assistant", content: "done" },
+    { kind: "user", content: "follow up ".repeat(10_000) },
+  ];
+  const tools = new RequestToolMap([["write", {
+    name: "write", description: "Write", action: "file_write", isConcurrencySafe: false,
+    inputSchema: { type: "object", properties: {} }, execute: async () => ({ content: "unused", outcome: "ok" }),
+  }]]);
+  const contextLimit = 40_000;
+  const anthropic = fakeAttempt("anthropic_api", "test-model");
+  const openai = fakeAttempt("openai_api", "other-model");
+  for (const attempt of [anthropic, openai, anthropic]) {
+    if (history.at(-1)?.kind === "assistant") history.push({ kind: "user", content: "continue" });
+    const requests: StreamOptions[] = [];
+    const client = asModelClient({
+      ...attempt, contextLimit,
+      async *streamWithTools(request) {
+        requests.push(request);
+        yield { kind: "text_delta", text: "done", blockKey: "text" } as const;
+        yield { kind: "done", stopReason: "end_turn" } as const;
+      },
+    });
+    await runAgentLoop({
+      client, tools: await assemblyPinned(tools), systemPrompt: stableSystemPrompt("test"), instruction: null,
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      providerSessionKey: "resume", promptCacheKey: "resume", artifactScopeId: "resume", retrievalSessionId: "resume",
+      persistence: { history: { append: (message) => { history.push(message); } } }, seed: { kind: "resume", priorMessages: structuredClone(history) }, onEvent: () => {},
+    });
+    expect(requests).toHaveLength(1);
+    const request = requests[0]!;
+    expect(request.estimatedContextTokens).toBeGreaterThan(contextLimit * 0.6);
+    expect(request.messages[1]).toEqual({ ...answer, content: attempt === anthropic ? [thinking, write] : [write] });
+    expect(request.messages[2]).toEqual(history[2]);
   }
-  const context = createActiveRequestContext({
-    messages: () => history, attempt: () => attempt, onEvent: () => {},
-    initialStaleMasking: { cutoffIndex: 8, zone: 0 },
-  });
-  const surface = await new RequestToolMap().resolve();
-  await surface.prepareStablePrompt(() => stableSystemPrompt("test"), DEFAULT_MODEL_INTERACTION_PROFILE);
-  context.prepareCycle(surface, attempt);
-  context.prepare(attempt);
-  context.advance();
-  expect(context.active().mask.staleMasking?.cutoffIndex).toBe(8);
-  context.prepareCycle(surface, attempt);
-  expect(context.active().mask.staleMasking!.cutoffIndex).toBeGreaterThan(8);
 });
 
 test("projects history from a different tool contract before token accounting", async () => {
@@ -85,7 +106,7 @@ test("projects history from a different tool contract before token accounting", 
   });
 });
 
-test("a withhold decision replaces the refused image in the outgoing view of every provider, after masking", async () => {
+test("a withhold decision replaces the refused image in the outgoing view of every provider", async () => {
   const note = "The provider refused the image of read shot, so it is withheld.";
   await prepareLocalTokenizer();
   const { client } = makeCaptureClient([]);
@@ -107,15 +128,14 @@ test("a withhold decision replaces the refused image in the outgoing view of eve
   }]]).resolve();
   await surface.prepareStablePrompt(() => stableSystemPrompt("test"), DEFAULT_MODEL_INTERACTION_PROFILE);
   const context = createActiveRequestContext({
-    messages: () => history, attempt: () => anthropic, onEvent: () => {}, initialStaleMasking: { cutoffIndex: 3, zone: 0 },
+    messages: () => history, attempt: () => anthropic, onEvent: () => {},
   });
-  context.select(surface, anthropic, undefined);
+  context.select(surface, anthropic);
 
   for (const attempt of [anthropic, openai]) {
     context.prepare(attempt);
     const outbound = context.active();
-    expect(outbound.mask.staleMasking?.maskedToolUseIds).toEqual(["old-shot"]);
-    expect(outbound.messages[2]).toEqual({ kind: "toolResult", toolUseId: "old-shot", content: [{ type: "text", text: expect.stringContaining("[stale-masked read]") }] });
+    expect(outbound.messages[2]).toEqual({ kind: "toolResult", toolUseId: "old-shot", content: [{ type: "text", text: "old" }, { type: "text", text: note }] });
     expect(outbound.messages[4]).toEqual({ kind: "toolResult", toolUseId: "shot", content: [{ type: "text", text: "now" }, { type: "text", text: note }] });
     expect(JSON.stringify(outbound.messages)).not.toContain(image.data);
   }
@@ -162,6 +182,22 @@ test("provider variants and appends do not recount unchanged presented history",
   history.push({ kind: "assistant", content: [{ type: "text", text: "new answer" }] });
   expect(counted(() => context.active())).toBe(1);
   expect(history[1]).toMatchObject({ content: [{ name: "read" }] });
+  const unavailable = await new RequestToolMap().resolve();
+  await unavailable.prepareStablePrompt(() => stableSystemPrompt("test"), DEFAULT_MODEL_INTERACTION_PROFILE);
+  context.select(unavailable, attempt);
+  for (const count of [1, 16]) {
+    for (let i = 1; i < count; i++) {
+      history.push(
+        { kind: "assistant", content: [{ type: "tool_use", id: `other-${i}`, name: "read", registrationId: "read", input: { path: `${i}` } }] },
+        { kind: "toolResult", toolUseId: `other-${i}`, content: [{ type: "text", text: "retained output ".repeat(1000) }] },
+      );
+    }
+    expect(context.active().toolHistoryProjection?.loweredToolUseIds).toHaveLength(count);
+    history.push({ kind: "user", content: "continue" });
+    expect(counted(() => context.active())).toBe(1);
+  }
+  context.select(surface, attempt);
+  expect(context.active().messages[2]).toEqual(history[2]);
 });
 
 test("model switches recount history with the selected policy and appends preserve the sent snapshot", async () => {
@@ -198,71 +234,65 @@ test("model switches recount history with the selected policy and appends preser
   expect(sent.messages).toEqual([first]);
   expect(next.messages).toEqual(history);
   expect(next.snapshot.messageTokens).toBe(tokens(history));
-  context.advance();
   expect(context.active()).toBe(next);
 });
 
-for (const priorMasked of [false, true]) {
-  test(`compaction counts checkpoint growth and ${priorMasked ? "excludes prior" : "includes newly applied"} masks`, async () => {
-    const requests: StreamOptions[] = [];
-    const events: StreamEvent[] = [];
-    const canonical: ConversationMessage[] = [
-      { kind: "user", content: "old task" },
-      { kind: "assistant", content: [{ type: "tool_use", id: "old", name: "read", input: { path: "old.txt" } }] },
-      { kind: "toolResult", toolUseId: "old", content: [{ type: "text", text: "old output ".repeat(5000) }] },
-      ...Array.from({ length: 8 }, (_, i): ConversationMessage => ({ kind: "user", content: `follow up ${i}` })),
-    ];
-    const checkpoint = "substantial checkpoint ".repeat(1000);
-    let compactQueued = false;
-    const client = asModelClient({
-      accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model",
-      contextLimit: 40_000, outputLimit: 8000, supportsReasoning: false,
-      toolPresentation: FUNCTION_TOOL_PRESENTATION,
-      async *streamWithTools(request) {
-        requests.push({ ...request, messages: [...request.messages] });
-        yield { kind: "text_delta", text: compactQueued ? checkpoint : "ready", blockKey: "answer" } as const;
-        if (requests.length === (priorMasked ? 2 : 1)) {
-          yield { kind: "tool_use", toolCall: { id: "checkpoint", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } } as const;
-          yield { kind: "done", stopReason: "tool_use" } as const;
-          return;
-        }
-        yield { kind: "done", stopReason: "end_turn" } as const;
-      },
-      priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
-    });
-    let beforeHistory: ConversationMessage[] = [];
-    const { tools, checkpoint: checkpointOwner } = withSessionNotes();
-    await runAgentLoop({
-      client, tools: await assemblyPinned(tools), checkpoint: checkpointOwner, systemPrompt: () => stableSystemPrompt("system prefix"), instruction: null,
-      initialRequestContext: "request-only context ".repeat(100), executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
-      providerSessionKey: "accounting", promptCacheKey: "accounting", artifactScopeId: "accounting", retrievalSessionId: "accounting",
-      seed: { kind: "resume", priorMessages: [...canonical] },
-      persistence: { history: { append: (message) => { canonical.push(message); } } },
-      onEvent: (event) => {
-        events.push(event);
-        if (event.kind === "compaction_start") beforeHistory = [...canonical];
-      },
-      inputSource: { drainPending: () => {
-        if (!compactQueued && (!priorMasked || requests.length === 1)) { compactQueued = true; return compactInput(); }
-        return null;
-      } },
-    });
-    const report = events.find((event) => event.kind === "compaction_done");
-    expect(report?.kind).toBe("compaction_done");
-    if (report?.kind !== "compaction_done") throw new Error("missing compaction report");
-    const checkpointRequest = requests[priorMasked ? 1 : 0]!;
-    const projectedBeforeHistory = lowerToolHistoryById(beforeHistory, ["old"]);
-    const expectedHistory = priorMasked
-      ? [...requests[0]!.messages, ...projectedBeforeHistory.slice(requests[0]!.messages.length)]
-      : projectedBeforeHistory;
-    expect(report.tokensBefore).toBe(prefix(checkpointRequest) + tokens(expectedHistory));
-    const afterRequest = requests.at(-1)!;
-    expect(report.tokensAfter).toBe(prefix(afterRequest) + tokens(afterRequest.messages));
-    const reportIndex = events.indexOf(report);
-    const reset = events.slice(reportIndex + 1).find((event) => event.kind === "context_update");
-    expect(reset?.kind === "context_update" ? reset.promptTokens : undefined).toBe(report.tokensAfter);
+test("manual compaction counts the full resumed history and checkpoint growth", async () => {
+  const requests: StreamOptions[] = [];
+  const events: StreamEvent[] = [];
+  const canonical: ConversationMessage[] = [
+    { kind: "user", content: "old task" },
+    { kind: "assistant", content: [{ type: "tool_use", id: "old", name: "read", input: { path: "old.txt" } }] },
+    { kind: "toolResult", toolUseId: "old", content: [{ type: "text", text: "old output ".repeat(5000) }] },
+    ...Array.from({ length: 8 }, (_, i): ConversationMessage => ({ kind: "user", content: `follow up ${i}` })),
+  ];
+  const checkpoint = "substantial checkpoint ".repeat(1000);
+  let compactQueued = false;
+  const client = asModelClient({
+    accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model",
+    contextLimit: 40_000, outputLimit: 8000, supportsReasoning: false,
+    toolPresentation: FUNCTION_TOOL_PRESENTATION,
+    async *streamWithTools(request) {
+      requests.push({ ...request, messages: [...request.messages] });
+      yield { kind: "text_delta", text: compactQueued ? checkpoint : "ready", blockKey: "answer" } as const;
+      if (requests.length === 2) {
+        yield { kind: "tool_use", toolCall: { id: "checkpoint", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } } as const;
+        yield { kind: "done", stopReason: "tool_use" } as const;
+        return;
+      }
+      yield { kind: "done", stopReason: "end_turn" } as const;
+    },
+    priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
   });
-}
+  let beforeHistory: ConversationMessage[] = [];
+  const { tools, checkpoint: checkpointOwner } = withSessionNotes();
+  await runAgentLoop({
+    client, tools: await assemblyPinned(tools), checkpoint: checkpointOwner, systemPrompt: () => stableSystemPrompt("system prefix"), instruction: null,
+    initialRequestContext: "request-only context ".repeat(100), executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    providerSessionKey: "accounting", promptCacheKey: "accounting", artifactScopeId: "accounting", retrievalSessionId: "accounting",
+    seed: { kind: "resume", priorMessages: [...canonical] },
+    persistence: { history: { append: (message) => { canonical.push(message); } } },
+    onEvent: (event) => {
+      events.push(event);
+      if (event.kind === "compaction_start") beforeHistory = [...canonical];
+    },
+    inputSource: { drainPending: () => {
+      if (!compactQueued && requests.length === 1) { compactQueued = true; return compactInput(); }
+      return null;
+    } },
+  });
+  const report = events.find((event) => event.kind === "compaction_done");
+  expect(report?.kind).toBe("compaction_done");
+  if (report?.kind !== "compaction_done") throw new Error("missing compaction report");
+  const checkpointRequest = requests[1]!;
+  const expectedHistory = lowerToolHistoryById(beforeHistory, ["old"]);
+  expect(report.tokensBefore).toBe(prefix(checkpointRequest) + tokens(expectedHistory));
+  const afterRequest = requests.at(-1)!;
+  expect(report.tokensAfter).toBe(prefix(afterRequest) + tokens(afterRequest.messages));
+  const reportIndex = events.indexOf(report);
+  const reset = events.slice(reportIndex + 1).find((event) => event.kind === "context_update");
+  expect(reset?.kind === "context_update" ? reset.promptTokens : undefined).toBe(report.tokensAfter);
+});
 
 test("planning and sending materialize each unchanged candidate once", async () => {
   const { client } = makeCaptureClient([{ events: [
@@ -285,32 +315,17 @@ test("planning and sending materialize each unchanged candidate once", async () 
   expect(preparations).toBe(1);
 });
 
-test("unchanged history and frozen cutoff reuse the same masked view", () => {
-  const masker = createStaleToolResultMasker();
-  const messages: ConversationMessage[] = [
-    { kind: "assistant", content: [{ type: "tool_use", id: "old", name: "read", input: { path: "old.txt" } }] },
-    { kind: "toolResult", toolUseId: "old", content: [{ type: "text", text: "old output ".repeat(500) }] },
-    { kind: "user", content: "work" },
-    { kind: "assistant", content: "answer" },
-  ];
-  const first = masker.mask(messages, 0.5);
-  expect(first).not.toBeNull();
-  expect(masker.mask(messages, 0)).toBe(first);
-  expect(masker.mask(messages, 0.5)).toBe(first);
-  messages.push({ kind: "user", content: "new work" });
-  const grown = masker.mask(messages, 0);
-  expect(grown).not.toBe(first);
-  expect(grown?.cutoffIndex).toBe(first?.cutoffIndex);
-  expect(first?.messages).toHaveLength(4);
-});
-
-test("proactive reset reports the next request including its prompt", async () => {
+test("proactive reset counts retained tool output and the next request including its prompt", async () => {
   const requests: StreamOptions[] = [];
   const events: StreamEvent[] = [];
   const history: ConversationMessage[] = [
     { kind: "user", content: "work" },
-    { kind: "assistant", content: "old answer ".repeat(4000) },
+    { kind: "assistant", content: [{ type: "tool_use", id: "call", name: "read", input: { path: "a.txt" } }] },
+    { kind: "toolResult", toolUseId: "call", content: [{ type: "text", text: "old output ".repeat(4000) }] },
+    { kind: "assistant", content: "done" },
+    { kind: "user", content: "continue" },
   ];
+  let beforeHistory: ConversationMessage[] = [];
   const tools = withSessionNotes().tools;
   const client = asModelClient({
     accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model",
@@ -335,13 +350,17 @@ test("proactive reset reports the next request including its prompt", async () =
     providerSessionKey: "background-accounting", promptCacheKey: "background-accounting", artifactScopeId: "background-accounting", retrievalSessionId: "background-accounting",
     seed: { kind: "resume", priorMessages: [...history] },
     checkpoint: withSessionNotes().checkpoint,
-    onEvent: (event) => events.push(event),
+    onEvent: (event) => {
+      events.push(event);
+      if (event.kind === "compaction_start") beforeHistory = [...history];
+    },
     persistence: { history: { append: (message) => { history.push(message); } } },
   });
   const report = events.find((event) => event.kind === "compaction_done");
   expect(report?.kind).toBe("compaction_done");
   if (report?.kind !== "compaction_done") throw new Error("missing compaction report");
   expect(requests).toHaveLength(2);
+  expect(report.tokensBefore).toBe(prefix(requests[0]!, NAMESPACED) + tokens(presentToolHistory(lowerToolHistoryById(beforeHistory, ["call"]), NAMESPACED)));
   expect(report.tokensAfter).toBe(prefix(requests[1]!, NAMESPACED) + tokens(requests[1]!.messages));
 });
 

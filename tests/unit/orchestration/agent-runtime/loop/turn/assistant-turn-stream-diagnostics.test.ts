@@ -68,7 +68,6 @@ describe("streamAssistantTurn provider failure diagnostics", () => {
       providerSessionKey: undefined, promptCacheKey: undefined,
       providerOptions: undefined,
       requestAudit,
-      staleMasking: undefined,
       turn: 1,
       messageCount: 0,
       estimatedContextTokens: 0,

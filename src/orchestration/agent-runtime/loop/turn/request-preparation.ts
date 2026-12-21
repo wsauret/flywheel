@@ -16,7 +16,7 @@ import type { ImagePart } from "../../llm/image-ids.js";
 import type { CommittedTree } from "../../../session/conversation/conversation-projection.js";
 import { appendEntries, appendProviderHistory, createLoopMessageWriters } from "./agent-loop-history.js";
 import { turnContextEntry } from "../../request/prompt/agent-loop-turn-context.js";
-import { createActiveRequestContext, prepareActiveRequestVariant, readStaleMaskSeed } from "../../request/active-request-context.js";
+import { createActiveRequestContext, prepareActiveRequestVariant } from "../../request/active-request-context.js";
 import type { OutgoingContextSnapshot } from "../../request/context-token-anchor.js";
 import { prepareAssistantTurn, type PreparedRequest } from "./assistant-turn-stream.js";
 import type { AssistantAttemptInput, ImageLimitCutRecord } from "./assistant-turn-attempt.js";
@@ -69,7 +69,7 @@ export interface RequestPreparationSinks {
 
 /** What a request's attempt input carries that its candidate and history do not decide. */
 type AttemptValues = Omit<AssistantAttemptInput,
-  "messages" | "prepareAttempt" | "staleMasking" | "toolHistoryProjection" | "messageCount" | "estimatedContextTokens" | "imageLimitCut" | "toolOutputs" | "readConversationImages">;
+  "messages" | "prepareAttempt" | "toolHistoryProjection" | "messageCount" | "estimatedContextTokens" | "imageLimitCut" | "toolOutputs" | "readConversationImages">;
 
 /** The committed tree retains images from before a reset.
  * @yields {ImagePart} Each image in a saved user message or tool result, including those omitted from the request. */
@@ -85,7 +85,7 @@ function* conversationImages(tree: CommittedTree): Generator<ImagePart> {
 /**
  * The one preparation of a run's requests (R5): the only code that builds request bytes. A send's loop and a
  * pre-start (`prepareRequest`) both open it on the run's request inputs and build every request through it: the
- * history and its writers, the planned serving attempt, the request context with its stale-masking seed, each
+ * history and its writers, the planned serving attempt, the request context, each
  * request cycle (`openCycle`), and the closure that prepares the request for each candidate of the walk
  * (`attemptInput`). Only the walk differs: a send serves (`streamAssistantTurn`), a pre-start prepares
  * (`prepareAssistantTurn`).
@@ -114,10 +114,6 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
   });
   const requestContext = createActiveRequestContext({
     messages: () => preparation.messages, attempt: () => preparation.planned, onEvent: sinks.onEvent,
-    initialStaleMasking: await readStaleMaskSeed({
-      reader: inputs.sessionEventReader, tree: committedTree,
-      conversationId: inputs.conversationId, sessionId: inputs.sessionId, messageCount: preparation.messages.length,
-    }),
   });
   const entryWriter = { append: writers.pushMessage, onUserMessage: sinks.onUserMessage, flush: sinks.flush };
   /** The attempt whose route messages and turn reminders the open cycle appended, until its first attempt input is
@@ -164,12 +160,11 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
       // The request's pre-send save point commits the entry, so recording it costs the request no flush of its own.
       if (turnContext !== undefined) await appendEntries({ ...entryWriter, flush: undefined }, [turnContextEntry(turnContext)]);
       requestContext.select(cycle.surface, variant.plannedAttempt);
-      const contextTokens = requestContext.prepareCycle(cycle.surface, variant.plannedAttempt);
-      return { ...variant, turnEffort, contextTokens };
+      return { ...variant, turnEffort, contextTokens: requestContext.anchor.estimate() };
     },
     /**
      * The closure that prepares a request for each candidate of its walk: it selects the candidate, appends the
-     * route's messages, advances the request context, and returns the attempt input with the outgoing snapshot that
+     * route's messages, and returns the attempt input with the outgoing snapshot that
      * its token accounting reads.
      */
     attemptInput(values: AttemptValues): (attempt: ServingAttempt) => Promise<{ readonly input: AssistantAttemptInput; readonly snapshot: OutgoingContextSnapshot }> {
@@ -178,7 +173,6 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
         if (attempt !== appendedAttempt) await appendProviderMessages(attempt);
         appendedAttempt = undefined;
         requestContext.prepare(attempt);
-        requestContext.advance();
         const outbound = requestContext.active();
         return {
           snapshot: outbound.snapshot,
@@ -186,7 +180,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
             ...values,
             ...(readConversationImages ? { readConversationImages } : {}),
             messages: outbound.messages, prepareAttempt: requestContext.prepare,
-            staleMasking: outbound.mask.staleMasking, toolHistoryProjection: outbound.toolHistoryProjection,
+            toolHistoryProjection: outbound.toolHistoryProjection,
             imageLimitCut: preparation.imageLimitCut, toolOutputs: preparation.toolOutputs,
             messageCount: outbound.messages.length, estimatedContextTokens: requestContext.anchor.estimate(),
           },

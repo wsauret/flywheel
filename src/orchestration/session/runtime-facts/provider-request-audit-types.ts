@@ -254,20 +254,14 @@ export const ProviderRequestTreePointerSchema = Schema.Struct({
   leafEntryId: Schema.NullOr(NonEmptyString),
 })
 
-// Stale tool-result masking applied to this request's outbound messages
-// (agent-runtime/context/stale-tool-result-masker.ts). `promptSha256` covers
-// the MASKED prompt (the bytes actually sent); reconstruction replays the mask
-// over the tree-rebuilt messages via `maskedToolUseIds` before verifying.
+// Historical requests hashed the masked prompt. Only reconstruction needs the recorded decisions.
 export const PromptStaleMaskingSchema = Schema.Struct({
   cutoffIndex: NonNegativeInt,
-  // Remove the optional historical shape after 2027-04-19. Startup converts
-  // records without a zone from the first request's pressure.
   zone: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1), Schema.isLessThanOrEqualTo(2))),
   masksApplied: PositiveInt,
   bytesSaved: NonNegativeInt,
   maskedToolUseIds: Schema.Array(Schema.String),
-  // Optional-key for reads only: facts recorded before tool-use input masking
-  // existed carry no list. The writer always sets it.
+  // Older records predate argument masking.
   maskedToolUseInputIds: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export const PromptToolHistoryProjectionSchema = Schema.Struct({
@@ -384,7 +378,6 @@ export interface ProviderRequestAuditRequestInput {
   /** Durable conversation-tree leaf the assembled messages came from. Present
    *  for chat and workflow workers; absent for subagents. */
   treeLeafEntryId?: string | null
-  staleMasking?: PromptStaleMasking
   toolHistoryProjection?: PromptToolHistoryProjection
   historyLowering?: PromptHistoryLowering
 }

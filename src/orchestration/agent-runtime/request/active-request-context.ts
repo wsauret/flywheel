@@ -1,11 +1,6 @@
 import { createContextTokenAnchor, type OutgoingContextSnapshot } from "./context-token-anchor.js";
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js";
 import { prepareLocalTokenizer } from "../../../infra/providers/local-tokenizer.js";
-import { createStaleToolResultMasker, maskStaleForTurn, type StaleMaskSeed, type TurnStaleMasking } from "../compaction/stale-tool-result-masker.js";
-import { CorruptEventRowError, type AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js";
-import { readProviderRequestAuditFact } from "../../session/runtime-facts/provider-request-audit-facts.js";
-import { providerRequestIdentityFromPayload } from "../../session/runtime-facts/provider-request-audit-types.js";
-import type { AgentLoopPersistence } from "../agent-loop-types.js";
 import {
   createTokenEstimationCache,
   estimateConversationTokens,
@@ -63,70 +58,17 @@ export function modelRequestRoute(
   return { client, ...(providerOptions ? { providerOptions } : {}) };
 }
 
-/** Read the latest request decision once at loop startup. Only the current
- * branch after its last compaction can supply a reusable masking prefix.
- * `tree` is the loop's own durable tree, which the loop's storage holds. */
-export async function readStaleMaskSeed(input: {
-  reader?: AsyncEventStateReadSurface | undefined;
-  tree?: AgentLoopPersistence["committedTree"];
-  conversationId?: string | undefined;
-  sessionId?: string | undefined;
-  messageCount: number;
-}): Promise<StaleMaskSeed | undefined> {
-  const { reader, conversationId, sessionId } = input;
-  if (!reader || !input.tree || !conversationId || !sessionId) return undefined;
-  const tree = await input.tree();
-  const currentHistory = new Set<string>();
-  let leaf = tree.leafId;
-  while (leaf !== null) {
-    const entry = tree.entriesById[leaf];
-    if (!entry || entry.kind === "compaction") break;
-    currentHistory.add(leaf);
-    leaf = entry.parentId;
-  }
-  let beforePosition: number | undefined;
-  // One startup scan, paged through indexed descending reads. Other
-  // conversations can share this session's request-audit aggregate.
-  while (true) {
-    const { facts } = await reader.readSlice({
-      aggregateId: `session:${sessionId}`, types: ["prompt.assembled"],
-      order: "desc", limit: 64, ...(beforePosition === undefined ? {} : { beforePosition }),
-    });
-    if (facts.length === 0) return undefined;
-    for (const event of facts) {
-      // oxlint-disable-next-line eslint/no-throw-literal -- boundary: preserve the narrowed durable-row Error and its identity
-      if (event instanceof CorruptEventRowError) throw event;
-      beforePosition = event.position;
-      const fact = readProviderRequestAuditFact(event);
-      if (fact.type !== "prompt.assembled") continue;
-      const identity = providerRequestIdentityFromPayload(fact.payload);
-      if (!("conversationId" in identity) || identity.conversationId !== conversationId) continue;
-      if (fact.version !== 4 && fact.version !== 5) return undefined;
-      const { treeLeafEntryId, messageCount, staleMasking } = fact.payload;
-      if (treeLeafEntryId == null || !currentHistory.has(treeLeafEntryId) || messageCount > input.messageCount) continue;
-      return staleMasking;
-    }
-  }
-}
-
-/** Owns the prepared request view, frozen masking, and the immutable usage baseline.
- * History appends refresh the active view without changing the snapshot charged by
- * the provider. A request cycle retains only its newly discarded token cost until
- * its checkpoint is compacted; earlier masks remain excluded.
- */
+/** Owns the prepared request view. Appends refresh the view without changing the snapshot charged by the provider. */
 export function createActiveRequestContext(input: {
   messages(): ConversationMessage[];
   attempt(): ServingAttempt;
   onEvent(event: StreamEvent): void;
-  initialStaleMasking?: StaleMaskSeed | undefined;
 }) {
-  const masker = createStaleToolResultMasker(input.initialStaleMasking);
-  let restoration = input.initialStaleMasking ? { history: input.messages(), prepared: false } : undefined;
   let selected: { surface: Surface; attempt: ServingAttempt; prepared: PreparedRequestAttempt } | undefined;
-  let removedTokens = 0;
-  let cached: { history: ConversationMessage[]; length: number; mask: TurnStaleMasking; toolHistoryProjection: ToolHistoryProjection | undefined; snapshot: OutgoingContextSnapshot; messages: ConversationMessage[] } | undefined;
+  let cached: { history: ConversationMessage[]; length: number; toolHistoryProjection: ToolHistoryProjection | undefined; snapshot: OutgoingContextSnapshot; messages: ConversationMessage[] } | undefined;
   const estimationCache = createTokenEstimationCache();
-  // Canonical appends clone content; masking and contract changes replace entries.
+  const loweredMessages = new WeakMap<ConversationMessage, ConversationMessage>();
+  // Canonical appends clone content; content substitutions and contract changes replace entries.
   // Only this history owner can safely retain provider views by source identity.
   const presentedMessages = new WeakMap<ConversationMessage, WeakMap<ToolPresentation, ConversationMessage>>();
   // An adapter stamps its turns with the model's wire id, which the candidate's attribution names.
@@ -140,14 +82,13 @@ export function createActiveRequestContext(input: {
   const activeRegistrationIds = (prepared: PreparedRequestAttempt): ReadonlyMap<string, string> =>
     new Map(prepared.auditTools.map(({ executableId, registrationId }) => [executableId, registrationId]));
 
-  const rebuild = (mask: TurnStaleMasking, preparedOverride?: PreparedRequestAttempt): NonNullable<typeof cached> => {
-    const history = input.messages();
+  const rebuild = (history: ConversationMessage[], preparedOverride?: PreparedRequestAttempt): NonNullable<typeof cached> => {
     if (!selected) throw new Error("Select a request surface before building its history");
     const prepared = preparedOverride ?? selected.prepared;
-    // Content substitutions follow masking, so the mask cutoff reads the unchanged history,
-    // and precede projection, so lowering never sees a removed call.
+    // Apply refusals before projection so lowering never sees a removed call.
     const projected = projectToolHistory({
-      messages: applyContentSubstitutions(mask.messages),
+      messages: applyContentSubstitutions(history),
+      loweredMessages,
       activeRegistrationIds: activeRegistrationIds(prepared),
       historicalRegistrationId: (message, block) => selected?.surface.historicalRegistrationId(block.name, message.model, message.provider),
     });
@@ -165,7 +106,7 @@ export function createActiveRequestContext(input: {
       return presented;
     }), policy, estimationCache);
     return {
-      history, length: history.length, mask, toolHistoryProjection: projected.projection, messages,
+      history, length: history.length, toolHistoryProjection: projected.projection, messages,
       snapshot: {
         messageTokens,
         staticTokens: prepared.attemptStaticTokens,
@@ -176,13 +117,7 @@ export function createActiveRequestContext(input: {
   const active = (): NonNullable<typeof cached> => {
     const history = input.messages();
     if (cached?.history === history && cached.length === history.length) return cached;
-    const masked = masker.mask(history, 0);
-    cached = rebuild(masked
-      ? { messages: masked.messages, staleMasking: {
-          cutoffIndex: masked.cutoffIndex, zone: masked.zone, masksApplied: masked.masksApplied, bytesSaved: masked.bytesSaved,
-          maskedToolUseIds: masked.maskedToolUseIds, maskedToolUseInputIds: masked.maskedToolUseInputIds,
-        } }
-      : { messages: history, staleMasking: undefined });
+    cached = rebuild(history);
     return cached;
   };
   const anchor = createContextTokenAnchor({ attempt: input.attempt, current: () => active().snapshot, onEvent: input.onEvent });
@@ -209,24 +144,7 @@ export function createActiveRequestContext(input: {
     return selected.prepared;
   }
 
-  function advance(): void {
-    // Admission and provider-candidate preparation both advance one request.
-    // Neither can replace the recorded prefix during the restored cycle.
-    if (restoration?.prepared && restoration.history === input.messages()) return;
-    const before = active();
-    const mask = maskStaleForTurn({
-      masker, messages: input.messages(), estimatedContextTokens: anchor.estimate(),
-      contextLimit: input.attempt().contextLimit,
-    });
-    if (restoration?.history === input.messages()) restoration.prepared = true;
-    if (mask.staleMasking?.cutoffIndex === before.mask.staleMasking?.cutoffIndex
-      && mask.staleMasking?.zone === before.mask.staleMasking?.zone) return;
-    cached = rebuild(mask);
-    removedTokens += before.snapshot.messageTokens - cached.snapshot.messageTokens;
-  }
-
-  function select(surface: Surface, attempt: ServingAttempt, newCycle = false): void {
-    if (newCycle) removedTokens = 0;
+  function select(surface: Surface, attempt: ServingAttempt): void {
     if (selected?.surface !== surface) {
       materialize(surface, attempt);
     } else prepare(attempt);
@@ -235,19 +153,11 @@ export function createActiveRequestContext(input: {
   return {
     anchor,
     prepare,
-    prepareCycle(surface: Surface, attempt: ServingAttempt): number {
-      if (restoration?.prepared) restoration = undefined;
-      select(surface, attempt, true);
-      advance();
-      return anchor.estimate();
-    },
     select,
-    advance,
     active,
     variant(prepared: PreparedRequestAttempt) {
-      return rebuild(active().mask, prepared);
+      return rebuild(input.messages(), prepared);
     },
-    beforeCompaction: () => anchor.estimate() + removedTokens,
     prefixTokens: () => selected?.prepared.attemptStaticTokens ?? 0,
     tokenPolicy: (): TokenCountingPolicy => policy,
   };

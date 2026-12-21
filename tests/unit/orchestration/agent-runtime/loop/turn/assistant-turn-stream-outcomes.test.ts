@@ -21,10 +21,9 @@ import { fakeAttempt } from "../../_model-client.js";
 type TurnInput = Parameters<typeof createAssistantAttempt>[1];
 type TurnResult = AssistantTurnResult;
 
-async function runTurn(client: LLMClient, input: Omit<TurnInput, "interactionProfile" | "staleMasking"> & Partial<Pick<TurnInput, "interactionProfile" | "staleMasking">>): Promise<TurnResult> {
+async function runTurn(client: LLMClient, input: Omit<TurnInput, "interactionProfile"> & Partial<Pick<TurnInput, "interactionProfile">>): Promise<TurnResult> {
   const actual = {
     interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
-    staleMasking: undefined,
     ...input,
   };
   const attempt = createAssistantAttempt({

@@ -7,7 +7,6 @@ import type { RequestBody } from "../../../../../../../../src/orchestration/agen
 import { streamChatGptAdapterWebSocket } from "../../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/websocket.js";
 import { retainWebSocketSession } from "../../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/websocket-session.js";
 import { ChatGptAdapterTransportError } from "../../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/types.js";
-import { createStaleToolResultMasker } from "../../../../../../../../src/orchestration/agent-runtime/compaction/stale-tool-result-masker.js";
 import { buildOpenAIResponseInput } from "../../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.js";
 import type { ConversationMessage } from "../../../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import type { ModelInfo } from "../../../../../../../../src/infra/providers/llm/models/models.js";
@@ -226,35 +225,11 @@ describe("WebSocket request failures", () => {
 });
 
 describe("the input of a continued WebSocket request", () => {
-	it("rejects same-id write arguments rewritten by stale masking", async () => {
-    const history: ConversationMessage[] = [
-      { kind: "user", content: "change the source file" },
-      {
-        kind: "assistant", api: "openai-responses", provider: "openai", accessProvider: "chatgpt", model: "gpt-5.5", timestamp: 1, stopReason: "tool_use",
-				content: [{ type: "tool_use", id: "call_1", providerCallId: "call_1", providerItemId: "fc_1", name: "write", input: { path: "src/sample.ts", content: "x".repeat(1000) } }],
-      },
-      { kind: "toolResult", toolUseId: "call_1", content: [{ type: "text", text: "Done" }] },
-      { kind: "user", content: "continue" },
-    ];
-    const convert = (messages: ConversationMessage[]) => {
-      return buildOpenAIResponseInput({ systemPrompt: "", messages, accessProvider: "chatgpt", model: "gpt-5.5", supportsImages: false, tools: [] }).input;
-    };
-    const original = convert(history);
-    const masked = createStaleToolResultMasker().mask(history, 0.3);
-    if (!masked) throw new Error("Expected stale mutation arguments to be masked");
-    const current = convert(masked.messages);
-    const oldCall = original[1];
-    const newCall = current[1];
-    if (oldCall?.type !== "function_call" || newCall?.type !== "function_call") throw new Error("Expected function calls");
-    expect(newCall.id).toBe(oldCall.id);
-    expect(newCall.arguments).not.toBe(oldCall.arguments);
-		expect(await continuedInput(baseRequestBody(current), answered(original.slice(0, 2), []))).toBeUndefined();
-  });
-
   const call = { type: "function_call", id: "fc_1", call_id: "call_1", name: "write", arguments: '{"content":"old"}' } as const;
   const custom = { type: "custom_tool_call", id: "ct_1", call_id: "call_2", name: "apply_patch", input: "old patch" } as const;
   const reasoning = { type: "reasoning", id: "r_1", summary: [{ type: "summary_text", text: "thinking" }], encrypted_content: "encrypted" } satisfies ResponseInput[number];
   const driftCases: Array<[string, ResponseInput[number], ResponseInput[number]]> = [
+    ["function arguments", call, { ...call, arguments: '{"content":"new"}' }],
     ["function name", call, { ...call, name: "edit" }],
     ["function call id", call, { ...call, call_id: "other" }],
     ["custom input", custom, { ...custom, input: "new patch" }],
@@ -418,7 +393,7 @@ describe("WebSocket continuation requests", () => {
       const first = await streamChatGptAdapterWebSocket("wss://example.test", baseRequestBody(prior), new Headers(), options);
       first.commitContinuation([{ ...call, status: "completed" }], "resp-1");
       for await (const _event of first.events) { /* drain */ }
-      const fullInput: ResponseInput = [...prior, { ...call, arguments: '{"content":"masked"}' }, { type: "function_call_output", call_id: "call_1", output: "Done" }];
+      const fullInput: ResponseInput = [...prior, { ...call, arguments: '{"content":"changed"}' }, { type: "function_call_output", call_id: "call_1", output: "Done" }];
       const second = await streamChatGptAdapterWebSocket("wss://example.test", baseRequestBody(fullInput), new Headers(), options);
       expect(ScriptedWebSocket.sent[1]).toEqual({ type: "response.create", ...baseRequestBody(fullInput) });
       const answer = assistantMessage("a1", "done");

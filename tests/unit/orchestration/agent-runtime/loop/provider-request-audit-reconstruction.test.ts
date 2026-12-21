@@ -10,7 +10,9 @@ import { loadProviderRequestAuditFromEvents } from "../../../../../src/orchestra
 import { createConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { buildSessionContext } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-context"
 import { reconstructProviderRequestPrompt } from "../../../../../src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction"
-import { createStaleToolResultMasker } from "../../../../../src/orchestration/agent-runtime/compaction/stale-tool-result-masker"
+import { DELIVERY_CONFIRMATION } from "../../../../../src/infra/substrate/output/notify/delivery-confirmation"
+import { replayHistoricalToolMasks } from "../../../../../src/orchestration/agent-runtime/compaction/historical-tool-masks"
+import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message"
 import { lowerToolHistoryById } from "../../../../../src/orchestration/agent-runtime/llm/history/tool-history-projection"
 import { applyHistoryLowering, planHistoryLowering } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history"
 import { openAIResponsesTarget } from "../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers"
@@ -89,17 +91,20 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     store.close()
   })
 
-  test("replays a recorded stale-result mask and thinking prefix repair and verifies the prompt sha256", async () => {
+  test.each(["results", "single", "batch"])("verifies historical tool masks and a thinking prefix repair (%s)", async (mode) => {
+    const withArguments = mode !== "results"
     const sessionId = "recon-masked"
     const conversationId = "conv-recon-masked"
 
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await tree.appendMessage({ kind: "user", content: "inspect the repo" })
-    await tree.appendMessage({
-      kind: "assistant",
-      content: [{ type: "tool_use", id: "tu-1", name: "bash", input: { command: "git log" } }],
-    })
+    const edit = { type: "tool_use", id: "tu-1", name: "edit" } as const
+    const input = {
+      path: "src/a.ts", edits: JSON.stringify([{ old_string: "short", new_string: "commit ".repeat(200) }]),
+      ...(mode === "single" ? { new_string: "commit ".repeat(200) } : {}),
+    }
+    await tree.appendMessage({ kind: "assistant", content: [{ ...edit, input }] })
     await tree.appendMessage({
       kind: "toolResult",
       toolUseId: "tu-1",
@@ -114,35 +119,44 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     const context = buildSessionContext(await tree.getBranch())
     await tree.dispose()
 
-    // Mask exactly what the agent loop of a conversation restored at cutoff 3 sends, and record the mask.
-    const masked = createStaleToolResultMasker({ cutoffIndex: 3, zone: 0 }).mask(context.messages, 0.3)
-    expect(masked).not.toBeNull()
-    const edits = planHistoryLowering(masked!.messages, anthropicHistoryTarget("anthropic_api", "m", false), "omit-replayed-thinking")
+    // Specify the old wire bytes independently of the renderer that must reproduce them.
+    const masked: ConversationMessage[] = [...context.messages]
+    if (mode === "single") masked[1] = { kind: "assistant", content: [{ ...edit, input: {
+      ...input, new_string: "[stale-masked edit.new_string] (1 lines, 1.4KB); input masked as stale, read the file for its current contents",
+    } }] }
+    if (mode === "batch") masked[1] = { kind: "assistant", content: [{ ...edit, input: {
+      path: "src/a.ts", edits: [{ old_string: "short", new_string: "[stale-masked edit.edits.0.new_string] (1 lines, 1.4KB); input masked as stale, read the file for its current contents" }],
+    } }] }
+    masked[2] = { kind: "toolResult", toolUseId: "tu-1", content: [
+      { type: "text", text: "[stale-masked edit] path=src/a.ts (1 lines, 1.4KB); result masked as stale, re-run the tool if needed" },
+    ] }
+    const edits = planHistoryLowering(masked, anthropicHistoryTarget("anthropic_api", "m", false), "omit-replayed-thinking")
     expect(edits).toEqual([{ at: 3, block: 0, reason: "thinking-prefix-mismatch" }])
-    const sent = applyHistoryLowering(masked!.messages, edits)
+    const sent = applyHistoryLowering(masked, edits)
 
     await appendProviderRequestFacts(store, sessionId, {
       identity: { providerSessionKey: conversationId, conversationId }, turn: 1, promptKind: "chat",
       systemPrompt: "sys",
       messages: sent,
       historyLowering: { edits },
-      messageCount: masked!.messages.length,
+      messageCount: masked.length,
       estimatedContextTokens: 10, contextWindow: 200_000,
       tools, omittedTools: [],
       attemptStaticTokens: 1, interactionProfileId: "default",
       model: "m", accessProvider: "anthropic_api", modelFamily: "anthropic",
       treeLeafEntryId: leafEntryId,
-      staleMasking: {
-        cutoffIndex: masked!.cutoffIndex,
-        masksApplied: masked!.masksApplied,
-        bytesSaved: masked!.bytesSaved,
-        maskedToolUseIds: masked!.maskedToolUseIds,
-      },
     })
 
-    const sessionEvents = store.read({ aggregateId: `session:${sessionId}` })
+    // Only historical facts carry the mask. Current request writers never emit it.
+    const staleMasking = {
+      cutoffIndex: 3, masksApplied: withArguments ? 2 : 1, bytesSaved: withArguments ? 2581 : 1299,
+      maskedToolUseIds: ["tu-1"],
+      ...(withArguments ? { zone: 0, maskedToolUseInputIds: ["tu-1"] } : {}),
+    }
+    const sessionEvents = store.read({ aggregateId: `session:${sessionId}` }).map((event) =>
+      event.type === "prompt.assembled" ? { ...event, payload: { ...event.payload, staleMasking } } : event)
     const entry = loadProviderRequestAuditFromEvents(sessionEvents)[0]
-    expect(entry?.prompt?.staleMasking?.maskedToolUseIds).toEqual(["tu-1"])
+    expect(entry?.prompt?.staleMasking).toEqual(staleMasking)
 
     const result = await reconstructProviderRequestPrompt({ entry: entry!, store, sessionEvents })
     if (result.kind !== "reconstructed") throw new Error(`expected a reconstruction, got ${result.kind}`)
@@ -150,6 +164,53 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     expect(result.verified).toBe(true)
     expect(result.messages).toEqual(sent)
     store.close()
+  })
+
+  test("historical replay respects the cutoff and exempt writes when a provider reused a call ID", () => {
+    const write = (path: string): ConversationMessage => ({
+      kind: "assistant", content: [{ type: "tool_use", id: "same", name: "write", input: { path, content: "a".repeat(500) } }],
+    })
+    const result: ConversationMessage = { kind: "toolResult", toolUseId: "same", content: [{ type: "text", text: "b".repeat(500) }] }
+    const history = [write("a.txt"), result, write("AGENTS.md"), result, write("later.txt"), result]
+    const replayed = replayHistoricalToolMasks(history, {
+      cutoffIndex: 4, masksApplied: 3, bytesSaved: 1000, maskedToolUseIds: ["same", "same"], maskedToolUseInputIds: ["same"],
+    })
+    expect(replayed[0]).not.toEqual(history[0])
+    expect(replayed[2]).toEqual(history[2])
+    expect(replayed.slice(4)).toEqual(history.slice(4))
+  })
+
+  test("historical masks replay only recorded fields, images and delivery receipts", () => {
+    const large = "x".repeat(500)
+    const receipt = { type: "text", text: DELIVERY_CONFIRMATION } as const
+    const history: ConversationMessage[] = [
+      { kind: "assistant", content: [
+        { type: "tool_use", id: "skill", name: "skill", input: { action: "load" } },
+        { type: "tool_use", id: "answer", name: "ask_user", input: { question: "Which?" } },
+        { type: "tool_use", id: "write", name: "write", input: { path: "a", content: large } },
+        { type: "tool_use", id: "patch", name: "apply_patch", input: { input: large } },
+        { type: "tool_use", id: "edit", name: "edit", input: { path: "b", old_string: large, new_string: "short" } },
+      ] },
+      { kind: "toolResult", toolUseId: "skill", content: [{ type: "text", text: large }] },
+      { kind: "toolResult", toolUseId: "answer", content: [{ type: "text", text: large }] },
+      { kind: "toolResult", toolUseId: "write", content: [{ type: "image", mediaType: "image/png", data: "aGVsbG8=" }, receipt] },
+      { kind: "toolResult", toolUseId: "patch", content: [{ type: "text", text: large }] },
+      { kind: "toolResult", toolUseId: "edit", content: [{ type: "text", text: "done" }] },
+    ]
+    const replayed = replayHistoricalToolMasks(history, {
+      cutoffIndex: 4, zone: 0, masksApplied: 6, bytesSaved: 2000,
+      maskedToolUseIds: ["skill", "answer", "write"], maskedToolUseInputIds: ["write", "patch", "edit"],
+    })
+    expect(replayed[0]).toMatchObject({ content: [
+      { input: { action: "load" } }, { input: { question: "Which?" } },
+      { input: { path: "a", content: "[stale-masked write.content] (1 lines, 500B); input masked as stale, read the file for its current contents" } },
+      { input: { input: "[stale-masked apply_patch.input] (1 lines, 500B); input masked as stale, read the file for its current contents" } },
+      { input: { old_string: "[stale-masked edit.old_string] (1 lines, 500B); input masked as stale, read the file for its current contents", new_string: "short" } },
+    ] })
+    expect(replayed[1]?.content).toEqual([{ type: "text", text: "[stale-masked skill] (1 lines, 500B); result masked as stale, re-run the tool if needed" }])
+    expect(replayed[2]?.content).toEqual([{ type: "text", text: "[stale-masked ask_user] (1 lines, 500B); result masked as stale, re-run the tool if needed" }])
+    expect(replayed[3]?.content).toEqual([{ type: "text", text: `[stale-masked write] path=a (1 lines, ${DELIVERY_CONFIRMATION.length}B, 1 images); result masked as stale, re-run the tool if needed` }, receipt])
+    expect(replayed.slice(4)).toEqual(history.slice(4))
   })
 
   test("replays recorded cross-model tool-history lowering", async () => {

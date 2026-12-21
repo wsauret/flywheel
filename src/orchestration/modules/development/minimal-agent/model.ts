@@ -108,7 +108,6 @@ export function createModelCaller(options: ModelCallerOptions) {
       providerOptions: undefined,
       requestAudit: undefined,
       usageSettlement,
-      staleMasking: undefined,
       turn: requests,
       messageCount: messages.length,
       estimatedContextTokens: messages.reduce((total, message) => total + estimateMessageTokens(message, 0), 0),

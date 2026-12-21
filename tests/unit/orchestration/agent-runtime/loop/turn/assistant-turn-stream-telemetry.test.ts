@@ -432,7 +432,7 @@ function makeAttempt(writer: ProviderRequestAuditWriter, stream: () => AsyncGene
     tools: [], systemPrompt: stableSystemPrompt("system"),
     reasoningEffort: undefined, signal: undefined, cacheRetention: "1h",
     providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined, requestAudit: writer,
-    staleMasking: undefined, turn: 1, messageCount: 1,
+    turn: 1, messageCount: 1,
     estimatedContextTokens: 0, onEvent: () => {}, ...overrides,
   }
   return createAssistantAttempt({

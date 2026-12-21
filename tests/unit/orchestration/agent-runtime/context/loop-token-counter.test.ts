@@ -6,7 +6,6 @@ import {
   estimateConversationTokens,
   tokenCountingPolicy,
 } from "../../../../../src/orchestration/agent-runtime/compaction/token-counter.js";
-import { createStaleToolResultMasker } from "../../../../../src/orchestration/agent-runtime/compaction/stale-tool-result-masker.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 
 /** The character heuristic of a model with no local tokenizer. */
@@ -31,7 +30,7 @@ describe("token estimation", () => {
     expect(estimateConversationTokens(history, local)).toBe(3);
   });
 
-  test("caches immutable message costs across appends and recalculates replaced or masked messages", () => {
+  test("caches immutable message costs across appends and recalculates replacement messages", () => {
     const oldInput = { path: "output.txt", content: "x".repeat(200) };
     const oldMessage: ConversationMessage = {
       kind: "assistant",
@@ -52,13 +51,13 @@ describe("token estimation", () => {
       expect(oldInputCalls).toBe(1);
       expect(appendedTotal).toBe(oldTotal + Math.ceil("next turn".length / 4));
 
-      const replacement = structuredClone(oldMessage);
-      expect(estimateConversationTokens([replacement, appended], HEURISTIC, cache)).toBe(appendedTotal);
+      const replacement: ConversationMessage = {
+        ...oldMessage, content: [{ type: "tool_use", id: "old", name: "write", input: { ...oldInput, content: "short" } }],
+      };
+      const replacedTotal = estimateConversationTokens([replacement, appended], HEURISTIC, cache);
+      expect(replacedTotal).toBeLessThan(appendedTotal);
+      expect(replacedTotal).toBe(estimateConversationTokens([replacement, appended], HEURISTIC));
       expect(oldInputCalls).toBe(1);
-
-      const masked = createStaleToolResultMasker({ cutoffIndex: 1, zone: 0 }).mask([oldMessage, appended], 0.3);
-      expect(masked).not.toBeNull();
-      expect(estimateConversationTokens(masked!.messages, HEURISTIC, cache)).toBe(estimateConversationTokens(masked!.messages, HEURISTIC));
     } finally {
       stringifySpy.mockRestore();
     }

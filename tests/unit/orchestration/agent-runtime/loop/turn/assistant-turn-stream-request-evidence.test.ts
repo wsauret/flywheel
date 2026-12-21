@@ -42,7 +42,6 @@ describe("streamAssistantTurn durable request evidence", () => {
       providerSessionKey: undefined, promptCacheKey: undefined,
       providerOptions: undefined,
       requestAudit,
-      staleMasking: undefined,
       turn: 1,
       messageCount: 1,
       estimatedContextTokens: 1,
@@ -91,7 +90,7 @@ describe("streamAssistantTurn durable request evidence", () => {
         omittedTools: [{ name: "hidden", reason: "not admitted" }],
       }),
       reasoningEffort: undefined, signal: undefined, cacheRetention: undefined, providerSessionKey: undefined, promptCacheKey: undefined,
-      providerOptions: undefined, requestAudit, staleMasking: undefined,
+      providerOptions: undefined, requestAudit,
       turn: 1, messageCount: 1, estimatedContextTokens: 1, onEvent: () => {},
       usageSettlement: {
         profileId: "test-profile", budgetStreamId: "test-budget", identity: { providerSessionKey: "stable" },
@@ -149,7 +148,7 @@ describe("streamAssistantTurn durable request evidence", () => {
       client, executionCwd: "/scratch", messages: [{ kind: "user", content: "hello" }], tools: [], systemPrompt: stableSystemPrompt("system"),
       interactionProfile: resolveModelInteractionProfile("gpt-6-luna", "openai"),
       reasoningEffort: undefined, signal: undefined, cacheRetention: undefined, providerSessionKey: undefined, promptCacheKey: undefined,
-      providerOptions: undefined, requestAudit, staleMasking: undefined,
+      providerOptions: undefined, requestAudit,
       turn: 1, messageCount: 1, estimatedContextTokens: 1, onEvent: () => {},
       usageSettlement: {
         profileId: "test-profile", budgetStreamId: "test-budget", identity: { providerSessionKey: "stable" },

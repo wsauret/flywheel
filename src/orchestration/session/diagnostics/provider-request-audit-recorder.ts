@@ -87,7 +87,6 @@ function buildProviderRequestFacts(
         ? { treeLeafEntryId: input.treeLeafEntryId }
         : {}),
       ...(input.parentToolUseId ? { parentToolUseId: input.parentToolUseId } : {}),
-      ...(input.staleMasking ? { staleMasking: input.staleMasking } : {}),
       ...(input.toolHistoryProjection ? { toolHistoryProjection: input.toolHistoryProjection } : {}),
       ...(input.historyLowering ? { historyLowering: input.historyLowering } : {}),
     },

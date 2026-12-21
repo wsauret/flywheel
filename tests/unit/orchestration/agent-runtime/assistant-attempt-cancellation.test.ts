@@ -30,7 +30,6 @@ for (const localFailure of [false, true]) {
       providerSessionKey: undefined, promptCacheKey: undefined,
       providerOptions: undefined,
       requestAudit: undefined,
-      staleMasking: undefined,
       turn: 1,
       messageCount: 1,
       estimatedContextTokens: 1,

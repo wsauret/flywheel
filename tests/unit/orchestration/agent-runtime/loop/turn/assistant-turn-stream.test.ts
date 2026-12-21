@@ -19,10 +19,9 @@ import { withDebugTier } from "../../../../../helpers/debug-tier.js";
 
 type TurnInput = Parameters<typeof streamAssistantTurn>[0];
 
-const runTurn = (input: Omit<TurnInput, "executionCwd" | "interactionProfile" | "staleMasking"> & Partial<Pick<TurnInput, "interactionProfile" | "staleMasking">>) => streamAssistantTurn({
+const runTurn = (input: Omit<TurnInput, "executionCwd" | "interactionProfile"> & Partial<Pick<TurnInput, "interactionProfile">>) => streamAssistantTurn({
   executionCwd: "/scratch",
   interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
-  staleMasking: undefined,
   ...input,
 });
 
@@ -76,7 +75,7 @@ describe("streamAssistantTurn canonical shell identity", () => {
       client, messages: [], tools: [structuredClone(shell)], systemPrompt: stableSystemPrompt("system"),
       interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
       reasoningEffort: undefined, signal: undefined, cacheRetention: "1h", providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined, requestAudit,
-      staleMasking: undefined, turn: 1, messageCount: 0, estimatedContextTokens: 0,
+      turn: 1, messageCount: 0, estimatedContextTokens: 0,
       canonicalizeToolCall: (call) => call.name === "Bash" ? { ...call, name: "bash", repairedFrom: call.name } : call,
       canonicalizeToolName: (name) => name === "Bash" ? "bash" : name,
       onEvent: (event) => { if (event.kind === "tool_input_start" || event.kind === "tool_use") forwardedNames.push(event.kind === "tool_input_start" ? event.name : event.toolCall.name); },
@@ -136,7 +135,6 @@ describe("streamAssistantTurn usage attribution stamping", () => {
       providerSessionKey: undefined, promptCacheKey: undefined,
       providerOptions: undefined,
       requestAudit: undefined,
-      staleMasking: undefined,
       turn: 1,
       messageCount: 1,
       estimatedContextTokens: 0,
@@ -325,7 +323,6 @@ describe("streamAssistantTurn provider request audit", () => {
       cacheRetention: "1h",
       cacheKey: "conv-abc",
       providerOptions: undefined,
-      staleMasking: undefined,
     }]);
     expect(responses).toEqual([{
       handle: { requestId: requests[0]!.requestId, turn: 3 },
@@ -425,7 +422,7 @@ describe("streamAssistantTurn provider request audit", () => {
       client, messages: [], tools: [], systemPrompt: stableSystemPrompt("system"), reasoningEffort: undefined,
       interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
       signal: undefined, cacheRetention: "1h", providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined,
-      requestAudit: undefined, staleMasking: undefined, turn: 1, messageCount: 0, estimatedContextTokens: 0,
+      requestAudit: undefined, turn: 1, messageCount: 0, estimatedContextTokens: 0,
       onEvent: () => {},
     });
 
@@ -457,7 +454,7 @@ describe("streamAssistantTurn provider request audit", () => {
       client, messages: [], tools: [], systemPrompt: stableSystemPrompt("system"), reasoningEffort: undefined,
       interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
       signal: undefined, cacheRetention: "1h", providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined,
-      requestAudit, staleMasking: undefined, turn: 1, messageCount: 0, estimatedContextTokens: 0,
+      requestAudit, turn: 1, messageCount: 0, estimatedContextTokens: 0,
       onEvent: () => {},
     });
 

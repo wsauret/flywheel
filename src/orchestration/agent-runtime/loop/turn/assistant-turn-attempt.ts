@@ -13,7 +13,7 @@ import { probeLoopUnit } from "../../../../infra/diagnostics/event-loop-lag.js";
 import { summarizeProviderError, type ProviderErrorDiagnostic } from "../../../../infra/providers/llm/errors/provider-error-diagnostic.js";
 import { classifyApiError } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
 import { type AgentRuntimeError, ApiError, fromStreamError, ProviderAuditSettlementError, StreamStalled } from "../../llm/routing/runtime-errors.js";
-import { ProviderAttemptFailure, type ProviderFailure } from "../../llm/stream/provider-failure.js";
+import { normalizeProviderAttemptFailure, ProviderAttemptFailure, type ProviderFailure } from "../../llm/stream/provider-failure.js";
 import { type AssistantMetadata, type LLMClient, type ProviderRequestAttribution, providerRequestAttribution, presentToolHistory, type ProviderStreamEvent, type RepetitionGuard, type ServingAttempt, type ServingCandidate, type StreamOptions } from "../../llm/types.js";
 import { type LlmStopReason, modelFamilyApi } from "../../../../infra/providers/llm/conversation/messages.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
@@ -22,7 +22,7 @@ import { ContextLengthExceededError, StreamIdleTimeoutError, ThinkingPrefixMisma
 import { renderSystemPrompt, type SystemPromptTiers } from "../../llm/system-prompt-tiers.js";
 import type { ProviderRequestAuditHandle, ProviderRequestAuditWriter } from "../../llm/provider-request-audit.js";
 import type { ModelInteractionProfile } from "../../request/prompt/model-interaction-profile.js";
-import type { PromptHistoryLowering, PromptStaleMasking, ProviderRequestIdentity } from "../../../session/runtime-facts/provider-request-audit-types.js";
+import type { PromptHistoryLowering, ProviderRequestIdentity } from "../../../session/runtime-facts/provider-request-audit-types.js";
 import { applyHistoryLowering, imageLimitCut, planHistoryLowering, type ProviderHistoryTarget } from "../../llm/history/provider-history.js";
 import type { PreparedRequestAttempt } from "../../request/request-tool-surface.js";
 import { type AssistantTurnResult, handleStreamEvent, settledTextOf, type TurnOutcome } from "./assistant-turn-result.js";
@@ -68,9 +68,6 @@ export interface AssistantAttemptInput {
    *  the counters; the stream owns the recording. */
   requestAudit: ProviderRequestAuditWriter | undefined;
   usageSettlement?: AssistantUsageSettlementContext;
-  /** Stale tool-result masking applied to `messages` for this request; recorded
-   *  on `prompt.assembled` so reconstruction can replay the mask. */
-  staleMasking: PromptStaleMasking | undefined;
   /** Historical tool contracts lowered for this request. */
   toolHistoryProjection?: import("../../../session/runtime-facts/provider-request-audit-types.js").PromptToolHistoryProjection;
   turn: number;
@@ -244,7 +241,8 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
       // provider so telemetry and terminal facts join the request that ran.
         const attempt = serving;
         const outputTokenLimit = candidate.prepared.outputTokenLimit ?? attempt.outputLimit;
-        if (outputTokenLimit < 1) throw new ContextLengthExceededError();
+        // A smaller window can fill before dispatch. Settle it like a provider overflow so the loop can compact.
+        if (outputTokenLimit < 1) throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
         attemptId = crypto.randomUUID();
         const { systemPrompt, tools: wireTools } = candidate.prepared;
         const renderedPrompt = renderSystemPrompt(systemPrompt);
@@ -435,7 +433,6 @@ function recordAuditRequest(
     cacheRetention: input.cacheRetention,
     cacheKey: input.cacheRetention === "none" ? undefined : input.promptCacheKey,
     providerOptions: input.providerOptions,
-    staleMasking: input.staleMasking,
     toolHistoryProjection: input.toolHistoryProjection,
     ...(historyLowering === undefined ? {} : { historyLowering }),
     ...(input.treeLeafEntryId === undefined ? {} : { treeLeafEntryId: input.treeLeafEntryId }),

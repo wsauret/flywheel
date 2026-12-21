@@ -104,7 +104,7 @@ describe("OpenRouter affordability", () => {
             interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
             reasoningEffort: undefined, signal: undefined, cacheRetention: "none",
             providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined, requestAudit: undefined,
-            staleMasking: undefined, requestContext: undefined,
+            requestContext: undefined,
             turn: 1, messageCount: 1, estimatedContextTokens: 100, onEvent() {},
           },
           execute: (_candidate, fold) => fold({}, async (attempt) => {

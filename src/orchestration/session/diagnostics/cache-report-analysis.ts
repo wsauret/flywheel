@@ -1,7 +1,7 @@
 import { providerRequestStreamKey, type ProviderRequestAuditEntry } from "../runtime-facts/provider-request-audit-types.js"
 
-/** Why a prefix break happened. `stale-mask-advanced` is a planned prefix
- *  mutation (ARCH-CONTEXT-011). `idle-gap` is only a possible cause: the gap
+/** Why a prefix break happened. The JSON name `stale-mask-advanced` covers any
+ *  change to a recorded mask, including its removal. `idle-gap` is only a possible cause: the gap
  *  reached the shortest retention that any supported route serves, so the
  *  cache may have expired. It carries the idle time and the retention that
  *  the previous request asked for, so a reader can see a gap shorter than
@@ -130,7 +130,7 @@ function explainBreak(entry: CompleteEntry, previous: CompleteEntry): BreakExpla
   // invalidates the whole prefix even when every byte is identical.
   if (previous.request.reasoningEffort !== entry.request.reasoningEffort) return { cause: "reasoning-changed" }
   if (entry.prompt.messageCount < previous.prompt.messageCount) return { cause: "compaction" }
-  // A mask advance is a certain mutation and idle expiry only a possible
+  // A change to a recorded mask is a certain mutation and idle expiry only a possible
   // one, so the mask is checked first.
   const mask = entry.prompt.staleMasking
   const previousMask = previous.prompt.staleMasking

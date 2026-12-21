@@ -12,6 +12,8 @@ export interface ToolHistoryProjection {
 
 interface ProjectToolHistoryInput {
   readonly messages: readonly ConversationMessage[];
+  /** The active request owner keeps lowered views stable for its per-message token cache. */
+  readonly loweredMessages?: WeakMap<ConversationMessage, ConversationMessage>;
   readonly activeRegistrationIds: ReadonlyMap<string, string>;
   historicalRegistrationId(message: AssistantMessage, block: ToolUseBlock): string | undefined;
 }
@@ -39,7 +41,7 @@ export function projectToolHistory(input: ProjectToolHistoryInput): ProjectedToo
   }
   if (loweredIds.size === 0) return { messages: [...input.messages], projection: undefined };
   return {
-    messages: lowerToolHistoryById(input.messages, [...loweredIds]),
+    messages: lowerToolHistoryById(input.messages, [...loweredIds], input.loweredMessages),
     projection: { loweredToolUseIds: [...loweredIds] },
   };
 }
@@ -58,6 +60,7 @@ export function projectToolHistoryAsContext(messages: readonly ConversationMessa
 export function lowerToolHistoryById(
   messages: readonly ConversationMessage[],
   loweredToolUseIds: readonly string[],
+  cache?: WeakMap<ConversationMessage, ConversationMessage>,
 ): ConversationMessage[] {
   const loweredIds = new Set(loweredToolUseIds);
   const output: ConversationMessage[] = [];
@@ -69,7 +72,17 @@ export function lowerToolHistoryById(
       continue;
     }
 
-    output.push(lowerAssistantCalls(message, loweredIds));
+    // A surface change can lower a different subset of parallel calls on the same message.
+    const prior = cache?.get(message);
+    const blocks = prior?.kind === "assistant" && Array.isArray(prior.content) ? prior.content : undefined;
+    if (prior && blocks && Array.isArray(message.content) && message.content.every((block, i) =>
+      block.type !== "tool_use" || loweredIds.has(block.id) === (blocks[i]?.type === "text"))) {
+      output.push(prior);
+    } else {
+      const lowered = lowerAssistantCalls(message, loweredIds);
+      cache?.set(message, lowered);
+      output.push(lowered);
+    }
     const neutralResults: ToolResultMessage[] = [];
     while (true) {
       const result = messages[index + 1];
@@ -78,7 +91,11 @@ export function lowerToolHistoryById(
       if (loweredIds.has(result.toolUseId)) neutralResults.push(result);
       else output.push(result);
     }
-    output.push(...neutralResults.map(neutralResult));
+    for (const result of neutralResults) {
+      const lowered = cache?.get(result) ?? neutralResult(result);
+      cache?.set(result, lowered);
+      output.push(lowered);
+    }
   }
   return output;
 }
