@@ -6,7 +6,7 @@ import type { CampaignTreatment } from "./campaign-subject.js";
 import { chatLedger, requireNewChatCampaign, type ChatCampaign, type ChatOutcome } from "./chat-store.js";
 import { renderChatReport } from "./chat-report.js";
 import { REPO_ROOT, TASKS_DIR } from "./harness-paths.js";
-import { captureSandbox, loadBenchTasks, provisionSandbox, type BenchTask, type CapturedCell } from "./tasks.js";
+import { captureSandbox, loadBenchTasks, provisionSandbox, type BenchTask, type CapturedCell, type SandboxOwner } from "./tasks.js";
 
 /** Capture frozen acceptance outcomes without treating absent execution evidence as zero usage. */
 export function chatGrade(task: Pick<BenchTask, "acceptanceBaseline">, captured: CapturedCell): NonNullable<ChatOutcome["grade"]> {
@@ -19,7 +19,7 @@ export function chatGrade(task: Pick<BenchTask, "acceptanceBaseline">, captured:
 const taskIdentity = ({ id, stratum, contentIdentity, timeoutMs }: BenchTask) => ({ id, stratum, contentIdentity, timeoutMs });
 
 /** Skill arms use the normal project skill store, and the agent loads the arm's skill itself. Provider filters are not treatments. */
-export function chatFamily(design: CampaignDesign, arms: ReadonlyMap<string, Arm>): CampaignFamily<BenchTask, Pick<ChatOutcome, "grade">, ChatCampaign, ChatOutcome> {
+export function chatFamily(design: CampaignDesign, arms: ReadonlyMap<string, Arm>, owner?: SandboxOwner): CampaignFamily<BenchTask, Pick<ChatOutcome, "grade">, ChatCampaign, ChatOutcome> {
   for (const [id, treatment] of Object.entries(design.treatments)) {
     if (design.challenge && typeof treatment !== "string" && treatment.subject === "claude-code") throw new Error("Challenge campaigns require Flywheel headless subjects");
     if (typeof treatment !== "string" && treatment.subject === "claude-code" && arms.get(id)?.id !== BASELINE_ARM_ID) {
@@ -48,7 +48,7 @@ export function chatFamily(design: CampaignDesign, arms: ReadonlyMap<string, Arm
       }),
     }),
     async provision(task, run, root, treatment, subject) {
-      const sandbox = await provisionSandbox(REPO_ROOT, task, run, root);
+      const sandbox = await provisionSandbox(REPO_ROOT, task, run, root, owner);
       try {
         if (subject === "flywheel") await installArm(sandbox.dir, arms.get(treatment)!);
         return sandbox;

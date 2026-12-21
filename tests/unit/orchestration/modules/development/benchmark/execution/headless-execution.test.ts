@@ -103,7 +103,7 @@ interface PromptScript {
 function subject(options: PromptScript & {
   plan?: unknown; exitCode?: number; malformed?: string; evidence?: unknown; updateSessionId?: string;
   noMeta?: boolean; unsettled?: boolean; snapshotExitCode?: number; roles?: unknown; workflowsMode?: "on" | "ask" | "off"; ignoreConfig?: boolean;
-  toolAudit?: readonly unknown[]; runs?: readonly PromptScript[];
+  toolAudit?: readonly unknown[]; runs?: readonly PromptScript[]; holdPrompt?: boolean;
 } = {}) {
   const commands: unknown[] = [];
   const launches: { command: readonly string[]; env: unknown }[] = [];
@@ -117,9 +117,9 @@ function subject(options: PromptScript & {
   const scope: LauncherScope = {
     open: () => scope,
     adoptOwned: async () => { throw new Error("no adoption"); },
-    close: async () => {
+    close: async (end) => {
       closed++;
-      await Promise.all(children.map((child) => child.terminate()));
+      await Promise.all(children.map((child) => child.terminate(end)));
       return options.unsettled ? { settled: false, reason: "descendant remains" } : { settled: true };
     },
     spawnOwned: async (command, launchOptions) => {
@@ -192,7 +192,11 @@ function subject(options: PromptScript & {
             emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId: options.updateSessionId ?? "root", update } });
           }
           prompt = id;
-          answerPrompt();
+          if (!options.holdPrompt) answerPrompt();
+        }
+        if (record.method === "session/cancel" && prompt !== undefined) {
+          emit({ jsonrpc: "2.0", id: prompt, result: { stopReason: "cancelled" } });
+          prompt = undefined;
         }
       };
       const sink = Bun.file(join(artifactDir, `stdin-${launches.length}.jsonl`)).writer();
@@ -480,6 +484,17 @@ test("refuses a result when execution ownership remains unsettled", async () => 
   const fixture = subject({ unsettled: true });
   await expect(executeHeadlessBenchmark(fixture.input)).rejects.toThrow("benchmark execution ownership unsettled: descendant remains");
   expect(fixture.closed()).toBe(1);
+});
+
+test("ends the owned launch instead of sending a root-only ACP cancellation for a benchmark refusal", async () => {
+  const fixture = subject({ holdPrompt: true });
+  const result = await executeHeadlessBenchmark({ ...fixture.input, observePrompt: async () => "cancel" });
+  expect(result).toMatchObject({ outcome: "failed", reason: "subject prompt cancelled by benchmark" });
+  expect(fixture.methods()).toContain("session/prompt");
+  expect(fixture.methods()).not.toContain("session/cancel");
+  expect(fixture.terminated()).toBe(1);
+  expect(fixture.closed()).toBe(1);
+  expect(fixture.launches.some(({ command }) => command.includes("evidence"))).toBe(false);
 });
 
 test.each([

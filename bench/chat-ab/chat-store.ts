@@ -23,7 +23,7 @@ const Manifest = Schema.Struct({
   })])),
   tasks: Schema.Array(ChatTaskSchema),
 });
-const Outcome = Schema.Struct({
+export const ChatOutcomeSchema = Schema.Struct({
   ...CampaignOutcomeV2Fields,
   grade: ChatGradeSchema,
   /** The process evidence of a guidance cell: the recorded events that guidance-score.ts reads, and the commits that
@@ -31,11 +31,11 @@ const Outcome = Schema.Struct({
   guidance: Schema.optionalKey(Schema.Struct({ events: CampaignArtifactSchema, pushedCommits: Schema.NullOr(CampaignCount) })),
 });
 export type ChatCampaign = typeof Manifest.Type;
-export type ChatOutcome = typeof Outcome.Type;
+export type ChatOutcome = typeof ChatOutcomeSchema.Type;
 
 /** The shared ledger is the only execution authority for new Chat campaigns. */
 export const chatLedger = createCampaignLedger<ChatCampaign, ChatOutcome>({
-  manifest: Manifest, outcome: () => Outcome, events: Schema.Union([CampaignAttemptSchema, Outcome]),
+  manifest: Manifest, outcome: () => ChatOutcomeSchema, events: Schema.Union([CampaignAttemptSchema, ChatOutcomeSchema]),
   requireWritable: () => {},
 });
 

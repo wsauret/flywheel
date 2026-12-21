@@ -31,6 +31,33 @@ class EvalsError(Exception):
     """A suite or controller refusal the command can show without a traceback."""
 
 
+class Throttled(EvalsError):  # noqa: N818 - public signal for an unmeasured trial
+    """The provider refused this trial. Never raise this for a measured product outcome."""
+
+    def __init__(self, retry_after_s: float | None, *, quota: bool = False) -> None:
+        """Supply the provider's minimum delay, if known. Set quota only for an exhausted usage window.
+
+        Raises:
+            ValueError: The delay is not finite and non-negative, or quota is not a boolean.
+        """
+        if retry_after_s is not None and (
+            not isinstance(retry_after_s, int | float)
+            or isinstance(retry_after_s, bool)
+            or not isfinite(retry_after_s)
+            or retry_after_s < 0
+        ):
+            raise ValueError("retry_after_s must be a finite non-negative number or None")
+        if not isinstance(quota, bool):
+            raise ValueError("quota must be a boolean")
+        self.retry_after_s = retry_after_s
+        self.quota = quota
+        super().__init__("provider quota exhausted" if quota else f"provider throttled (retry_after_s={retry_after_s})")
+
+    def refusal(self) -> dict[str, object]:
+        """Return only the non-secret signal for the controller and the attempt log."""
+        return {"kind": "quota" if self.quota else "throttled", "retry_after_s": self.retry_after_s}
+
+
 @dataclass(frozen=True)
 class Case:
     """One evaluation case.
@@ -191,6 +218,15 @@ class Suite:
         prepare: Optional setup for a local suite that owns a batch. Called once before a run with pending
             trials, including on resume. Reuse settled work in the run directory. Never called when planning,
             comparing or grading. Raise on failure to prevent dispatch.
+        capacity_key: Group treatments sharing a provider limit by a non-secret key. Defaults to one group.
+            Raise `Throttled` from ``run`` only for a provider refusal that can safely start a new attempt.
+        resolve_worker: Opt in to sending the non-secret pinned identity to the worker. Verify it against the
+            image and return the resolved identity for comparison. Otherwise the worker calls ``resolve``.
+        validate_plan: Check both resolved treatments and the cloud flag on run and resume, including dry runs.
+            Raise to refuse the plan. Do not prepare resources or access credentials here.
+        setup: Prepare the controller once before pending work on run or resume. Receives the run directory,
+            selected cases, both planned treatments, repeats, cloud flag, and the arms with pending trials.
+            Never called when no trial needs to launch. Raise to prevent dispatch.
     """
 
     name: str
@@ -202,6 +238,10 @@ class Suite:
     local_only: bool = False
     max_concurrency: int | None = None
     prepare: Callable[[Path, Sequence[Case], Mapping[Arm, Treatment], int], None] | None = None
+    capacity_key: Callable[[Treatment], str] | None = None
+    resolve_worker: Callable[[str, Mapping[str, str], JSON], JSON] | None = None
+    validate_plan: Callable[[Mapping[Arm, Treatment], bool], None] | None = None
+    setup: Callable[[Path, Sequence[Case], Mapping[Arm, Treatment], int, bool, frozenset[Arm]], None] | None = None
 
     def __post_init__(self) -> None:
         """Refuse repeated case ids and a concurrency cap below one.

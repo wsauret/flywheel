@@ -24,6 +24,7 @@ def trial_request(suite: Suite, trial: Trial) -> dict[str, object]:
         "ref": trial.treatment.ref,
         "settings": dict(trial.treatment.settings),
         "identity": digest(trial.treatment.identity),
+        **({"pinned": trial.treatment.identity} if suite.resolve_worker else {}),
     }
 
 
@@ -94,7 +95,13 @@ def execute_request(suite: Suite, request: dict[str, object], directory: Path) -
         or suite.version != request.get("version")
     ):
         raise EvalsError("worker suite or case does not match the plan")
-    treatment = Treatment(ref, settings, suite.resolve(ref, settings))
+    if suite.resolve_worker:
+        if "pinned" not in request or digest(request["pinned"]) != request.get("identity"):
+            raise EvalsError("worker treatment pin does not match the plan")
+        identity = suite.resolve_worker(ref, settings, cast(JSON, request["pinned"]))
+    else:
+        identity = suite.resolve(ref, settings)
+    treatment = Treatment(ref, settings, identity)
     trial = Trial(case, arm, treatment, repeat, directory)
     if trial_request(suite, trial) != request:
         raise EvalsError("worker treatment does not match the plan")

@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmod, realpath, symlink, writeFile } from "node:fs/promises";
+import { chmod, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { captureCampaignEventSearch, resolveCampaignSubject } from "../../../bench/chat-ab/campaign-subject.js";
 import type { LauncherScope } from "../../../src/infra/process-supervisor.js";
@@ -9,8 +9,37 @@ import { temporaryDirectories } from "../../helpers/directories.js";
 import { fakeOwnedCommandRunner, ownedCommandResult } from "../../helpers/owned-command-fake.js";
 import { challengeConversationEvidence } from "../../../bench/chat-ab/challenge-reply.js";
 import * as claudeSetupToken from "../../../bench/shared/claude-setup-token.js";
+import { executeHeadlessBenchmark } from "../../../src/orchestration/modules/development/benchmark/execution/headless-execution.js";
 
 const temporary = temporaryDirectories();
+
+test("a staged credential bypasses profile export and is removed even if the subject cannot start", async () => {
+  const root = temporary("staged-snapshot-");
+  const launches: (readonly string[])[] = [];
+  const snapshots: string[] = [];
+  const scope: LauncherScope = {
+    open: () => scope,
+    adoptOwned: async () => { throw new Error("no adoption"); },
+    close: async () => ({ settled: true }),
+    spawnOwned: async (command) => {
+      launches.push(command);
+      const flag = command.indexOf("--auth-snapshot");
+      if (flag !== -1) snapshots.push(await Bun.file(command[flag + 1]!).text());
+      throw new Error("launch failed");
+    },
+  };
+  const input = {
+    launcher: scope, commandPrefix: ["subject"], projectRoot: root, env: { TMPDIR: root },
+    profile: "benchmark", model: "model", effort: "medium" as const, artifactDir: root,
+    stagedAuth: { provider: "chatgpt", directory: root, write: async (path: string) => writeFile(path, "synthetic", { mode: 0o600 }) },
+  };
+  await executeHeadlessBenchmark(input);
+  await executeHeadlessBenchmark({ ...input, message: "Continue", sessionId: "root" });
+  expect(snapshots).toEqual(["synthetic", "synthetic"]);
+  expect(launches.flat()).not.toContain("snapshot-auth");
+  expect(launches.flat()).not.toContain("synthetic");
+  expect(await readdir(root)).toEqual([]);
+});
 
 test("captures only root assistant text appended after the challenge position", () => {
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: stored message content, which the reader decodes from JSON lines

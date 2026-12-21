@@ -1,15 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { Redacted } from "effect";
 import { campaignHeadlessOutcome } from "../../../bench/chat-ab/campaign-execution.js";
 import { chatGrade } from "../../../bench/chat-ab/chat-family.js";
 import { chatLedger, type ChatCampaign } from "../../../bench/chat-ab/chat-store.js";
 import { loadGuidanceCases, type GuidanceCase } from "../../../bench/chat-ab/guidance-cases.js";
 import { guidanceRecords, renderGuidanceReport } from "../../../bench/chat-ab/guidance-report.js";
+import { terminalProviderLimit, watchGuidanceCapacity } from "../../../bench/chat-ab/guidance-capacity.js";
+import { gradeGuidanceTrial, publishGuidanceArtifacts } from "../../../bench/chat-ab/guidance-trial.js";
 import { TASKS_DIR } from "../../../bench/chat-ab/harness-paths.js";
 import { loadBenchTasks } from "../../../bench/chat-ab/tasks.js";
+import { formatDebugLogLine, resolveDebugLogDirectory } from "../../../src/infra/diagnostics/debug-log.js";
+import type { ProviderErrorDiagnostic } from "../../../src/infra/providers/llm/errors/provider-error-diagnostic.js";
 import { unavailableBenchmarkAccounting } from "../../../src/orchestration/modules/development/benchmark/accounting/evidence.js";
-import { bytesIdentity } from "../../../src/orchestration/modules/development/benchmark/campaign/content-identity.js";
+import { bytesIdentity, structuredIdentity } from "../../../src/orchestration/modules/development/benchmark/campaign/content-identity.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 import { GUIDANCE_CHECKS, guidanceDifferences, scoreGuidanceCell, type GuidanceCheck, type GuidanceCheckId, type GuidanceEvidence } from "../../../bench/chat-ab/guidance-score.js";
 
@@ -312,6 +317,133 @@ describe("guidance process score", () => {
 });
 
 describe("guidance campaign", () => {
+  test("a portable challenge regrades moved evidence and counts cumulative usage only once", async () => {
+    const root = temporary("guidance-trial-");
+    const directory = join(root, "worker");
+    await mkdir(directory);
+    const [task] = await loadGuidanceCases(["debug-mutable-default"]);
+    const request = { case: task!.id, contentIdentity: task!.contentIdentity, arm: "candidate", repeat: 2, revision: "a".repeat(40), model: "model", effort: "high", provider: "chatgpt" };
+    const cell = { task: task!.id, treatment: request.arm, repeat: request.repeat };
+    const attempt = { kind: "attempt" as const, attemptId: "trial", at: "now", directory: ".", cell };
+    const retain = async (path: string, bytes: string) => {
+      await writeFile(join(directory, path), bytes);
+      return { path, sha256: bytesIdentity(bytes) };
+    };
+    const accounting = unavailableBenchmarkAccounting("not billed");
+    const outcome = campaignHeadlessOutcome(directory, attempt, [40, 90].map(value => ({
+      version: 1, outcome: "incomplete", exitCode: 0, wallMs: 1500, sessionId: ROOT,
+      evidence: { kind: "unavailable", reason: "not measured" }, artifacts: {},
+      totalAccounting: { ...accounting, tokens: { kind: "observed", value } }, parentAccounting: accounting,
+    })), 1, {
+      challenge: { delivered: "message" }, report: null, diff: await retain("diff.patch", ""),
+      guidance: { events: await retain("events.jsonl", recorded().evidence().events), pushedCommits: null },
+      grade: chatGrade(task!, { diff: "", linesAdded: 0, linesRemoved: 0, filesTouched: 0, acceptance: null }),
+    });
+    const evidence = await retain("outcome.json", JSON.stringify({ requestIdentity: structuredIdentity(request), outcome }));
+    const trial = { ...request, record: { tokens: 0 }, evidence };
+    await retain("trial.json", JSON.stringify(trial));
+    const moved = join(root, "download");
+    await mkdir(moved);
+    await mkdir(join(directory, "run-0"));
+    await retain("run-0/stderr.txt", "synthetic-secret");
+    const secrets = [Redacted.make("synthetic-secret")];
+    await expect(publishGuidanceArtifacts(directory, moved, secrets)).rejects.toThrow("Unsafe guidance evidence");
+    expect(await readdir(moved)).toEqual([]);
+    await retain("run-0/stderr.txt", "");
+    await publishGuidanceArtifacts(directory, moved, secrets);
+    await expect(publishGuidanceArtifacts(directory, moved, secrets)).rejects.toThrow();
+    expect(await gradeGuidanceTrial(moved)).toMatchObject({
+      cell, outcome: "incomplete", checks: { "challenge-delivered": { status: "pass" } },
+      wallSeconds: 3, approvals: 1, tokens: 90, billedUsd: null, requests: null,
+    });
+    await writeFile(join(moved, "trial.json"), JSON.stringify({ ...trial, model: "different" }));
+    await expect(gradeGuidanceTrial(moved)).rejects.toThrow("identity mismatch");
+    await writeFile(join(moved, "trial.json"), JSON.stringify(trial));
+    await writeFile(join(moved, "diff.patch"), "changed");
+    await expect(gradeGuidanceTrial(moved)).rejects.toThrow("evidence is missing or invalid");
+  });
+
+  test("only a terminal root response in the current prompt can explain a capacity recheck", () => {
+    const response = (cause: Partial<ProviderErrorDiagnostic>, sessionId = ROOT) => JSON.stringify({
+      type: "model.response_received", sessionId, timestamp: 200, payload: {
+        requestId: "request", error: { diagnostic: { name: "ProviderAttemptFailure", message: "failure", cause: { message: "failure", ...cause } } },
+      },
+    });
+    const throttle = { kind: "rate_limit", retryDelayMs: 1700 };
+    const earlier = response(throttle);
+    expect(terminalProviderLimit(earlier, ROOT, 100)).toEqual({ kind: "throttled", retry_after_s: 1.7 });
+    expect(terminalProviderLimit(response({ name: "QuotaExhaustedError" }), ROOT, 100)).toEqual({ kind: "quota", retry_after_s: null });
+    expect(terminalProviderLimit(earlier, ROOT, 201)).toBeUndefined();
+    expect(terminalProviderLimit(response(throttle, "child"), ROOT, 100)).toBeUndefined();
+    expect(terminalProviderLimit(response({ message: "rate_limit", name: "ApiError" }), ROOT, 100)).toBeUndefined();
+    expect(terminalProviderLimit(`${earlier}\n${response({ kind: "overload" })}`, ROOT, 100)).toBeUndefined();
+    expect(terminalProviderLimit(`${earlier}\n${JSON.stringify({ type: "model.response_received", sessionId: ROOT, timestamp: 210, payload: { outcome: "ok" } })}`, ROOT, 100)).toBeUndefined();
+    const headers = { "retry-after": "25" };
+    expect(terminalProviderLimit(response({ status: 429, headers }), ROOT, 100)).toEqual({ kind: "throttled", retry_after_s: 25 });
+    expect(terminalProviderLimit(response({ status: 429, code: "rate_limit_exceeded", headers }), ROOT, 100)).toEqual({ kind: "throttled", retry_after_s: 25 });
+    expect(terminalProviderLimit(response({ type: "rate_limit_exceeded", headers }), ROOT, 100)).toEqual({ kind: "throttled", retry_after_s: 25 });
+    expect(terminalProviderLimit(response({ kind: "rate_limit", cause: { message: "failure", status: 429, headers: { ...headers, "retry-after-ms": "1750" } } }), ROOT, 100))
+      .toEqual({ kind: "throttled", retry_after_s: 1.75 });
+    expect(terminalProviderLimit(response({ status: 429, code: "insufficient_quota", headers }), ROOT, 100)).toEqual({ kind: "quota", retry_after_s: null });
+    expect(terminalProviderLimit(response({ status: 429, headers: { ...headers, "x-should-retry": "false" } }), ROOT, 100)).toBeUndefined();
+    expect(terminalProviderLimit(response({ status: 503, headers }), ROOT, 100)).toBeUndefined();
+    const next = JSON.stringify({ type: "model.requested", sessionId: ROOT, timestamp: 200, payload: { requestId: "new-request" } });
+    expect(terminalProviderLimit(`${next}\n${earlier}`, ROOT, 100)).toBeUndefined();
+  });
+
+  test("watches only a current hold in the trial's launch tree", async () => {
+    const directory = temporary("guidance-capacity-");
+    const log = resolveDebugLogDirectory(directory);
+    await mkdir(log, { recursive: true });
+    const path = join(log, "recovery.jsonl");
+    const append = (sessionId: string, caller: string, reset: number, hold = "usage_limit") => formatDebugLogLine({
+      type: "agent.unattended.recovery", sessionId, payload: { caller, runId: sessionId, failure: "api_error",
+        decision: "wait", hold, resetsAtMs: reset, delayMs: reset - Date.now() },
+    });
+    const reads: string[] = [];
+    const watcher = watchGuidanceCapacity(directory, AbortSignal.timeout(30), async id => {
+      reads.push(id);
+      return {
+        owned: id !== "unrelated",
+        events: id === "outage" ? JSON.stringify({
+          type: "model.response_received", timestamp: responseAt, sessionId: id,
+          payload: { error: { diagnostic: { message: "failure", status: 503 } } },
+        }) : "",
+      };
+    }, 1);
+    const responseAt = Date.now();
+    const future = Date.now() + 60_000;
+    await writeFile(path, [
+      append(ROOT, "chat", Date.now() - 10, "rate_limit"),
+      append("unrelated", "subagent", future),
+      append("outage", "workflow-agent", future, "recheck"),
+      append("owned-child", "subagent", future),
+    ].join(""));
+    expect(await watcher).toMatchObject({ kind: "quota" });
+    expect(reads).toEqual(["unrelated", "outage", "owned-child"]);
+  });
+
+  test("rechecks an observed hold after reading the session's evidence", async () => {
+    const directory = temporary("guidance-recovery-");
+    const log = resolveDebugLogDirectory(directory);
+    await mkdir(log, { recursive: true });
+    const path = join(log, "recovery.jsonl");
+    const future = Date.now() + 60_000;
+    const record = (decision: string) => formatDebugLogLine({
+      type: "agent.unattended.recovery", sessionId: ROOT,
+      payload: { caller: "chat", runId: ROOT, decision, failure: "api_error", hold: "rate_limit", delayMs: 60_000, resetsAtMs: future },
+    })!;
+    let inspected = false;
+    const watcher = watchGuidanceCapacity(directory, AbortSignal.timeout(30), async () => {
+      inspected = true;
+      await writeFile(path, record("recheck"), { flag: "a" });
+      return { owned: true, events: "" };
+    }, 1);
+    await writeFile(path, record("wait"));
+    expect(await watcher).toBeUndefined();
+    expect(inspected).toBe(true);
+  });
+
   test("an attended case takes its fixture and rubric, and a challenge case keeps its Chat task identity", async () => {
     const [required, request, challenge] = await loadGuidanceCases(["approval-required", "fix-request", "debug-mutable-default"]);
     // The pair differs only in the request to fix, so a difference in asking is the effect of that request.

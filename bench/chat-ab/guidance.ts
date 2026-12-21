@@ -28,7 +28,7 @@ async function main(argv: readonly string[]): Promise<void> {
   // of each completed cell.
   if (flags.has("--identities")) {
     const cases = (await loadGuidanceCases()).map(({ id, guidance, contentIdentity }) => ({ id, kind: guidance.kind, contentIdentity }));
-    console.log(JSON.stringify({ cases, checks: GUIDANCE_CHECKS }));
+    console.log(JSON.stringify({ cases, checks: GUIDANCE_CHECKS, efforts: EFFORT_VALUES }));
     return;
   }
   const evidence = flags.value("--evidence");

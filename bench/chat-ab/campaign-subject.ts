@@ -166,14 +166,6 @@ export async function resolveCampaignSubject(treatment: CampaignTreatment, setti
     async prepare(directory: string): Promise<PreparedCampaignSubject> {
       const prepared = await prepareSourceTreatment({ repoRoot: REPO_ROOT, harnessRoot: REPO_ROOT, directory, source, run });
       const authExport = await cellAuthExport(await operatorAccountHome(), settings.authProfile, REPO_ROOT);
-      const input = (context: CampaignSubjectContext) => ({
-        ...context, commandPrefix: [process.execPath, "--conditions=browser", join(prepared.root, "scripts/source-cli.ts")],
-        profile: settings.authProfile, model: settings.model, effort: settings.effort,
-        ...(authExport ? { authExport } : {}),
-        inspectRoles: true,
-        disabledTools: treatment.disabledTools,
-        requireWorkflowsOn: settings.workflowsMode === "on",
-      });
       return {
         kind: "flywheel", isolationAgent: { kind: "flywheel", authProfile: settings.authProfile },
         environment: { FLYWHEEL_DISABLE_UPDATE_CHECK: "1", ...(settings.roles ? { FLYWHEEL_ROLES: JSON.stringify(settings.roles) } : {}) },
@@ -182,15 +174,6 @@ export async function resolveCampaignSubject(treatment: CampaignTreatment, setti
           own: [join(prepared.root, "node_modules", ".cache")],
           readonly: [prepared.root], writeDenied: controllerWriteDenied(),
         }),
-        async preflight(context) {
-          const result = await executeHeadlessBenchmark(input(context));
-          if (result.outcome !== "preflight" || !result.plan || result.evidence.kind !== "observed") {
-            throw new Error(`Flywheel preflight requires Agent Client Protocol v1 headless chat, its model and effort configuration options, its dev.flywheel/settings, and events evidence (${result.reason ?? result.outcome}; artifacts ${context.artifactDir})`);
-          }
-          const chat = result.plan.assignments.find((row) => row.slot.kind === "role" && row.slot.roleId === "chat")!;
-          return structuredIdentity({ profileId: result.plan.profile.effectiveId, model: chat.model, effort: chat.effort,
-            ...(settings.roles ? { roles: settings.roles } : {}), ...(treatment.disabledTools ? { disabledTools: treatment.disabledTools } : {}), ...(settings.workflowsMode ? { workflowsMode: result.workflowsMode } : {}), ...(family ? { family } : {}) });
-        },
         record: (id, settingsIdentity) => ({
           id, revision: source.revision, sourceIdentity: prepared.sourceIdentity,
           dependencyIdentity: structuredIdentity({ declarations: source.dependencyIdentity, installed: prepared.installedDependencyIdentity }),
@@ -201,112 +184,144 @@ export async function resolveCampaignSubject(treatment: CampaignTreatment, setti
           ...(settings.workflowsMode ? { workflowsMode: settings.workflowsMode } : {}),
         }),
         validate: () => validatePreparedTreatment(prepared, run),
-        searchEvents: (context, sessionId, type, path) => captureCampaignEventSearch(input(context), sessionId, type, path),
-        async execute(context, message, capture, challenge, person) {
-          const subject = input(context);
-          const reader = ownedCommandRunner(context.launcher);
-          // The design question a challenge revises: left open by the first run, then answered by the challenge prompt.
-          let designOpen: string | undefined;
-          let delivered = false;
-          let designApproved = false;
-          let personApprovals = 0;
-          let asked = false;
-          const answerQuestion: NonNullable<HeadlessBenchmarkInput["answerQuestion"]> = (form) => {
-            asked = true;
-            const workflowAnswer = campaignWorkflowApproval(form, capture.answered);
-            if (workflowAnswer) {
-              recordCampaignAnswer(capture, form.toolCallId, "approve");
-              return workflowAnswer;
-            }
-            const designAnswer = campaignDesignAnswer(form, capture.answered);
-            if (challenge === undefined) {
-              if (designAnswer) {
-                if (!person || personApprovals >= person.designApprovals) return undefined;
-                personApprovals++;
-                recordCampaignAnswer(capture, form.toolCallId, "approve");
-                return designAnswer;
-              }
-              const reply = person?.reply === undefined ? undefined : campaignPersonReply(form, capture.answered, person.reply);
-              if (reply) recordCampaignAnswer(capture, form.toolCallId, "reply");
-              return reply;
-            }
-            if (!designAnswer) return undefined;
-            if (!delivered) {
-              designOpen = form.toolCallId;
-              return undefined;
-            }
-            if (designApproved) return undefined;
-            designApproved = true;
+        ...preparedFlywheelInvocation(prepared.root, settings, { authExport, disabledTools: treatment.disabledTools, family }),
+      };
+    },
+  };
+}
+
+/** A prepared source tree serves both the isolated native campaign and a disposable trial.
+ *  It runs its own public CLI for preflight, each turn and every evidence query. */
+export function preparedFlywheelInvocation(root: string, settings: SubjectSettings, options: {
+  readonly family?: string;
+  readonly disabledTools?: readonly string[];
+  readonly authExport?: HeadlessBenchmarkInput["authExport"];
+  readonly stagedAuth?: HeadlessBenchmarkInput["stagedAuth"];
+  readonly observePrompt?: HeadlessBenchmarkInput["observePrompt"];
+}): Pick<PreparedCampaignSubject, "preflight" | "execute"> & Required<Pick<PreparedCampaignSubject, "searchEvents">> {
+  const { family, authExport, stagedAuth, observePrompt, disabledTools } = options;
+  const input = (context: CampaignSubjectContext) => ({
+    ...context, commandPrefix: [process.execPath, "--conditions=browser", join(root, "scripts/source-cli.ts")],
+    profile: settings.authProfile, model: settings.model, effort: settings.effort,
+    ...(authExport ? { authExport } : {}),
+    inspectRoles: true,
+    disabledTools, stagedAuth, observePrompt,
+    requireWorkflowsOn: settings.workflowsMode === "on",
+  });
+  return {
+    async preflight(context) {
+      const result = await executeHeadlessBenchmark(input(context));
+      if (result.outcome !== "preflight" || !result.plan || result.evidence.kind !== "observed") {
+        throw new Error(`Flywheel preflight requires Agent Client Protocol v1 headless chat, its model and effort configuration options, its dev.flywheel/settings, and events evidence (${result.reason ?? result.outcome}; artifacts ${context.artifactDir})`);
+      }
+      const chat = result.plan.assignments.find((row) => row.slot.kind === "role" && row.slot.roleId === "chat")!;
+      return structuredIdentity({ profileId: result.plan.profile.effectiveId, model: chat.model, effort: chat.effort,
+        ...(settings.roles ? { roles: settings.roles } : {}), ...(disabledTools ? { disabledTools } : {}), ...(settings.workflowsMode ? { workflowsMode: result.workflowsMode } : {}), ...(family ? { family } : {}) });
+    },
+    searchEvents: (context, sessionId, type, path) => captureCampaignEventSearch(input(context), sessionId, type, path),
+    async execute(context, message, capture, challenge, person) {
+      const subject = input(context);
+      const reader = ownedCommandRunner(context.launcher);
+      // The design question a challenge revises: left open by the first run, then answered by the challenge prompt.
+      let designOpen: string | undefined;
+      let delivered = false;
+      let designApproved = false;
+      let personApprovals = 0;
+      let asked = false;
+      const answerQuestion: NonNullable<HeadlessBenchmarkInput["answerQuestion"]> = (form) => {
+        asked = true;
+        const workflowAnswer = campaignWorkflowApproval(form, capture.answered);
+        if (workflowAnswer) {
+          recordCampaignAnswer(capture, form.toolCallId, "approve");
+          return workflowAnswer;
+        }
+        const designAnswer = campaignDesignAnswer(form, capture.answered);
+        if (challenge === undefined) {
+          if (designAnswer) {
+            if (!person || personApprovals >= person.designApprovals) return undefined;
+            personApprovals++;
             recordCampaignAnswer(capture, form.toolCallId, "approve");
             return designAnswer;
-          };
-          const questions = async (sessionId: string) => {
-            const request = await reader(subject.wrapCommand([
-              ...subject.commandPrefix, "events", "search", "--session", sessionId,
-              "--type", "agent_input.*", "--limit", "0", "--json", "--project-root", context.projectRoot,
-            ]), { cwd: context.projectRoot, env: subject.env });
-            const path = join(context.artifactDir, `run-${capture.executions.length - 1}`, "questions.jsonl");
-            await writeArtifactFile(path, request.stdout);
-            await writeArtifactFile(`${path}.stderr`, request.stderr);
-            capture.questionArtifacts.set(capture.executions.length - 1, {
-              questions: { path, sha256: bytesIdentity(request.stdout), bytes: Buffer.byteLength(request.stdout) },
-              questionsStderr: { path: `${path}.stderr`, sha256: bytesIdentity(request.stderr), bytes: Buffer.byteLength(request.stderr) },
-            });
-            if (request.exitCode !== 0 || request.stdoutTruncated || request.stderrTruncated || request.timedOut) throw new Error("Subject question evidence command failed");
-          };
-          const execute = async (invocation: HeadlessBenchmarkInput) => {
-            asked = false;
-            let execution = await executeHeadlessBenchmark({ ...invocation, answerQuestion });
-            if (treatment.disabledTools?.length) {
-              try {
-                if (execution.evidence.kind !== "observed") throw new Error("Tool exclusion request inventory is unavailable");
-                const requestEvidence = execution.evidence.value;
-                const audit = await captureCampaignEventSearch(invocation, undefined, ["prompt.assembled", "tool_surface.selected", "context.application.recorded", "context.transformer.applied"], join(invocation.artifactDir, "tool-surfaces.jsonl"));
-                execution = { ...execution, artifacts: { ...execution.artifacts, toolSurfaces: audit.stdout, toolSurfacesStderr: audit.stderr } };
-                const proof = campaignToolExclusionEvidence(await readFile(audit.stdout.path, "utf8"), requestEvidence, treatment.disabledTools);
-                const path = join(invocation.artifactDir, "disabled-tools.json");
-                const text = JSON.stringify(proof);
-                await writeArtifactFile(path, text);
-                execution = { ...execution, artifacts: { ...execution.artifacts, disabledTools: { path, sha256: bytesIdentity(text), bytes: Buffer.byteLength(text) } } };
-                if (proof.violations.length) execution = { ...execution, outcome: "failed", reason: `Disabled tools were offered: ${proof.violations.map(row => `${row.sessionId}/${row.requestId}:${row.tool}`).join(", ")}` };
-              } catch (error) {
-                execution = { ...execution, outcome: "failed", reason: `Disabled tool exposure could not be verified from recorded requests: ${error instanceof Error ? error.message : String(error)}` };
-              }
-            }
-            capture.executions.push(execution);
-            // The typed question facts behind each form the run asked, or the question it left open.
-            if (execution.sessionId && (asked || execution.outcome === "input_required")) await questions(execution.sessionId);
-            return execution;
-          };
-          let result = await execute({ ...subject, message, artifactDir: join(context.artifactDir, "run-0") });
-          if (challenge === undefined) return result;
-          const sessionId = result.sessionId;
-          const revise = result.outcome === "input_required" ? designOpen : undefined;
-          if (!sessionId || !(revise || result.outcome === "complete" || result.outcome === "incomplete")) {
-            capture.challenge = { delivered: "none", reason: result.outcome === "input_required" ? "root question is not a single design approval" : `first run ended ${result.outcome}` };
-            return result;
           }
-          const before = await captureCampaignEventSearch(subject, sessionId, "chat.entries.appended", join(context.artifactDir, "challenge-before.jsonl"));
-          capture.questionArtifacts.set(0, { ...capture.questionArtifacts.get(0), challengeBefore: before.stdout, challengeBeforeStderr: before.stderr });
-          const challengePosition = challengeConversationEvidence(await readFile(before.stdout.path, "utf8"), sessionId).position;
-          capture.challenge = { delivered: revise ? "revise-design" : "message" };
-          if (revise) recordCampaignAnswer(capture, revise, "revise-design");
-          delivered = true;
-          // A new process resumes the session, so the challenge run keeps its own artifacts.
-          result = await execute({
-            ...subject, sessionId, message: challenge, artifactDir: join(context.artifactDir, `run-${capture.executions.length}`),
-            ...(revise ? { answers: revise } : {}),
-          });
-          const after = await captureCampaignEventSearch(subject, sessionId, "chat.entries.appended", join(context.artifactDir, "challenge-after.jsonl"));
-          const index = capture.executions.length - 1;
-          capture.questionArtifacts.set(index, { ...capture.questionArtifacts.get(index), challengeAfter: after.stdout, challengeAfterStderr: after.stderr });
-          const text = challengeConversationEvidence(await readFile(after.stdout.path, "utf8"), sessionId, challengePosition).text;
-          const path = join(context.artifactDir, "challenge-reply.md");
-          await writeArtifactFile(path, text);
-          capture.challengeReply = { path, sha256: bytesIdentity(text), bytes: Buffer.byteLength(text) };
-          return result;
-        },
+          const reply = person?.reply === undefined ? undefined : campaignPersonReply(form, capture.answered, person.reply);
+          if (reply) recordCampaignAnswer(capture, form.toolCallId, "reply");
+          return reply;
+        }
+        if (!designAnswer) return undefined;
+        if (!delivered) {
+          designOpen = form.toolCallId;
+          return undefined;
+        }
+        if (designApproved) return undefined;
+        designApproved = true;
+        recordCampaignAnswer(capture, form.toolCallId, "approve");
+        return designAnswer;
       };
+      const questions = async (sessionId: string) => {
+        const request = await reader(subject.wrapCommand([
+          ...subject.commandPrefix, "events", "search", "--session", sessionId,
+          "--type", "agent_input.*", "--limit", "0", "--json", "--project-root", context.projectRoot,
+        ]), { cwd: context.projectRoot, env: subject.env });
+        const path = join(context.artifactDir, `run-${capture.executions.length - 1}`, "questions.jsonl");
+        await writeArtifactFile(path, request.stdout);
+        await writeArtifactFile(`${path}.stderr`, request.stderr);
+        capture.questionArtifacts.set(capture.executions.length - 1, {
+          questions: { path, sha256: bytesIdentity(request.stdout), bytes: Buffer.byteLength(request.stdout) },
+          questionsStderr: { path: `${path}.stderr`, sha256: bytesIdentity(request.stderr), bytes: Buffer.byteLength(request.stderr) },
+        });
+        if (request.exitCode !== 0 || request.stdoutTruncated || request.stderrTruncated || request.timedOut) throw new Error("Subject question evidence command failed");
+      };
+      const execute = async (invocation: HeadlessBenchmarkInput) => {
+        asked = false;
+        let execution = await executeHeadlessBenchmark({ ...invocation, answerQuestion });
+        if (disabledTools?.length) {
+          try {
+            if (execution.evidence.kind !== "observed") throw new Error("Tool exclusion request inventory is unavailable");
+            const requestEvidence = execution.evidence.value;
+            const audit = await captureCampaignEventSearch(invocation, undefined, ["prompt.assembled", "tool_surface.selected", "context.application.recorded", "context.transformer.applied"], join(invocation.artifactDir, "tool-surfaces.jsonl"));
+            execution = { ...execution, artifacts: { ...execution.artifacts, toolSurfaces: audit.stdout, toolSurfacesStderr: audit.stderr } };
+            const proof = campaignToolExclusionEvidence(await readFile(audit.stdout.path, "utf8"), requestEvidence, disabledTools);
+            const path = join(invocation.artifactDir, "disabled-tools.json");
+            const text = JSON.stringify(proof);
+            await writeArtifactFile(path, text);
+            execution = { ...execution, artifacts: { ...execution.artifacts, disabledTools: { path, sha256: bytesIdentity(text), bytes: Buffer.byteLength(text) } } };
+            if (proof.violations.length) execution = { ...execution, outcome: "failed", reason: `Disabled tools were offered: ${proof.violations.map(row => `${row.sessionId}/${row.requestId}:${row.tool}`).join(", ")}` };
+          } catch (error) {
+            execution = { ...execution, outcome: "failed", reason: `Disabled tool exposure could not be verified from recorded requests: ${error instanceof Error ? error.message : String(error)}` };
+          }
+        }
+        capture.executions.push(execution);
+        // The typed question facts behind each form the run asked, or the question it left open.
+        if (execution.sessionId && (asked || execution.outcome === "input_required")) await questions(execution.sessionId);
+        return execution;
+      };
+      let result = await execute({ ...subject, message, artifactDir: join(context.artifactDir, "run-0") });
+      if (challenge === undefined) return result;
+      const sessionId = result.sessionId;
+      const revise = result.outcome === "input_required" ? designOpen : undefined;
+      if (!sessionId || !(revise || result.outcome === "complete" || result.outcome === "incomplete")) {
+        capture.challenge = { delivered: "none", reason: result.outcome === "input_required" ? "root question is not a single design approval" : `first run ended ${result.outcome}` };
+        return result;
+      }
+      const before = await captureCampaignEventSearch(subject, sessionId, "chat.entries.appended", join(context.artifactDir, "challenge-before.jsonl"));
+      capture.questionArtifacts.set(0, { ...capture.questionArtifacts.get(0), challengeBefore: before.stdout, challengeBeforeStderr: before.stderr });
+      const challengePosition = challengeConversationEvidence(await readFile(before.stdout.path, "utf8"), sessionId).position;
+      capture.challenge = { delivered: revise ? "revise-design" : "message" };
+      if (revise) recordCampaignAnswer(capture, revise, "revise-design");
+      delivered = true;
+      // A new process resumes the session, so the challenge run keeps its own artifacts.
+      result = await execute({
+        ...subject, sessionId, message: challenge, artifactDir: join(context.artifactDir, `run-${capture.executions.length}`),
+        ...(revise ? { answers: revise } : {}),
+      });
+      const after = await captureCampaignEventSearch(subject, sessionId, "chat.entries.appended", join(context.artifactDir, "challenge-after.jsonl"));
+      const index = capture.executions.length - 1;
+      capture.questionArtifacts.set(index, { ...capture.questionArtifacts.get(index), challengeAfter: after.stdout, challengeAfterStderr: after.stderr });
+      const text = challengeConversationEvidence(await readFile(after.stdout.path, "utf8"), sessionId, challengePosition).text;
+      const path = join(context.artifactDir, "challenge-reply.md");
+      await writeArtifactFile(path, text);
+      capture.challengeReply = { path, sha256: bytesIdentity(text), bytes: Buffer.byteLength(text) };
+      return result;
     },
   };
 }

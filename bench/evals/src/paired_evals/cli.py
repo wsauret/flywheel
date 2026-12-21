@@ -25,6 +25,7 @@ from paired_evals.planning import (
     load_suite,
     plan_id,
     planned_trials,
+    treatment,
     verify_run,
 )
 from paired_evals.remote import run_worker
@@ -49,7 +50,7 @@ def _settings(pairs: Sequence[str]) -> dict[str, str]:
     return settings
 
 
-def _concurrency(plan: Plan, suite: Suite, requested: int | None) -> int:
+def _admit(plan: Plan, suite: Suite, requested: int | None) -> int:
     cap = suite.max_concurrency
     default = os.cpu_count() or 1
     if "cloud" in plan:
@@ -62,6 +63,11 @@ def _concurrency(plan: Plan, suite: Suite, requested: int | None) -> int:
         raise EvalsError("--concurrency must be at least 1")
     if requested is not None and cap is not None and requested > cap:
         raise EvalsError(f"suite {suite.name!r} allows at most {cap} concurrent trials")
+    if suite.validate_plan:
+        try:
+            suite.validate_plan({arm: treatment(plan, arm) for arm in ARMS}, "cloud" in plan)
+        except Exception as error:
+            raise EvalsError(f"{suite.name} refused the plan: {error}") from error
     return requested or min(default, cap or sys.maxsize)
 
 
@@ -186,12 +192,13 @@ def _grade(run_dir: Path) -> Path:
     return path
 
 
-def _finish(run_dir: Path, concurrency: int, pending: int) -> int:
+def _finish(run_dir: Path, concurrency: int, pending: int, *, rebuild_log: bool = False) -> int:
     from paired_evals.execute import execute
 
     started = time.monotonic()
     if pending:
         _write(f"Running {pending} {'trial' if pending == 1 else 'trials'} in {run_dir}")
+    if pending or rebuild_log:
         execute(run_dir, concurrency)
     grade = _grade(run_dir)
     if pending:
@@ -214,7 +221,7 @@ def _run(args: argparse.Namespace) -> int:
         except (TypeError, ValueError, KeyError, OSError) as error:
             raise EvalsError(f"invalid --cloud configuration: {error}") from error
         plan["cloud"] = json.loads(cloud.to_json())
-    concurrency = _concurrency(plan, suite, args.concurrency)
+    concurrency = _admit(plan, suite, args.concurrency)
     _describe_plan(plan, suite, concurrency)
     trials = len(planned_trials(plan))
     if args.run_dir.exists():
@@ -233,16 +240,16 @@ def _resume(args: argparse.Namespace) -> int:
 
     run_dir = args.run_dir.resolve()
     plan, suite = verify_run(run_dir)
-    concurrency = _concurrency(plan, suite, args.concurrency)
+    concurrency = _admit(plan, suite, args.concurrency)
     _describe_plan(plan, suite, concurrency)
     planned = planned_trials(plan)
-    _, rows = read_trials(run_dir)
+    log, rows = read_trials(run_dir)
     settled = {row.key for row in rows if row.record is not None and planned.get(row.key) == row.identity}
     pending = [key for key in planned if key not in settled]
     if not args.execute:
         _write(f"Dry run: {len(pending)} of {len(planned)} trials would run: {', '.join(pending) or 'none'}.")
         return 0
-    return _finish(run_dir, concurrency, len(pending))
+    return _finish(run_dir, concurrency, len(pending), rebuild_log=log is None)
 
 
 def _parser() -> argparse.ArgumentParser:

@@ -8,13 +8,15 @@ import { GUIDANCE_DIR, loadGuidanceCases, type GuidanceTask } from "./guidance-c
 import { renderGuidanceReport } from "./guidance-report.js";
 import { GUIDANCE_EVENT_TYPES } from "./guidance-score.js";
 import { HARNESS_DIR } from "./harness-paths.js";
-import { addSandboxRemote, sandboxPushedCommits } from "./tasks.js";
+import { addSandboxRemote, sandboxPushedCommits, type SandboxOwner } from "./tasks.js";
 
 /** A guidance campaign is a Chat campaign whose tasks are guidance cases. An attended case gets a scripted person and
  *  a publication remote, a challenge case runs as a Chat challenge does, and every cell retains the recorded events
  *  that the process score reads. The Chat ledger, report, and challenge judge read the result unchanged. */
-function guidanceFamily(design: CampaignDesign, tasks: readonly GuidanceTask[], chat: ReturnType<typeof chatFamily>): CampaignFamily<GuidanceTask, Pick<ChatOutcome, "grade" | "guidance">, ChatCampaign, ChatOutcome> {
+export async function guidanceFamily(design: CampaignDesign, tasks: readonly GuidanceTask[], owner?: SandboxOwner): Promise<CampaignFamily<GuidanceTask, Pick<ChatOutcome, "grade" | "guidance">, ChatCampaign, ChatOutcome>> {
   if (Object.values(design.treatments).some((treatment) => typeof treatment !== "string" && treatment.subject !== undefined && treatment.subject !== "flywheel")) throw new Error("Guidance campaigns require Flywheel headless subjects");
+  const baseline = await loadArm(join(HARNESS_DIR, "arms"), BASELINE_ARM_ID);
+  const chat = chatFamily(design, new Map(Object.keys(design.treatments).map((id) => [id, baseline])), owner);
   return {
     ...chat,
     hiddenTaskDirs: [...chat.hiddenTaskDirs, GUIDANCE_DIR],
@@ -24,7 +26,7 @@ function guidanceFamily(design: CampaignDesign, tasks: readonly GuidanceTask[], 
       const sandbox = await chat.provision(task, run, root, treatment, subject);
       if (task.guidance.kind === "challenge") return sandbox;
       try {
-        return await addSandboxRemote(sandbox, run);
+        return await addSandboxRemote(sandbox, owner?.run ?? run);
       } catch (error) {
         await sandbox.dispose();
         throw error;
@@ -66,7 +68,5 @@ export async function runGuidanceCampaign(run: GuidanceRun, { cases, ...design }
       "",
     ].join("\n"));
   }
-  const baseline = await loadArm(join(HARNESS_DIR, "arms"), BASELINE_ARM_ID);
-  const chat = chatFamily(campaign, new Map(treatments.map((id) => [id, baseline])));
-  await runCampaign({ action: run.resume ? "resume" : "run", results: run.results, reservedEvaluation: false, keepSandboxes: run.keepSandboxes, dryRun: run.dryRun }, async () => campaign, guidanceFamily(campaign, tasks, chat));
+  await runCampaign({ action: run.resume ? "resume" : "run", results: run.results, reservedEvaluation: false, keepSandboxes: run.keepSandboxes, dryRun: run.dryRun }, async () => campaign, await guidanceFamily(campaign, tasks));
 }

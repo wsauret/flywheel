@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from inspect_ai.log import read_eval_log
 from test_cli import Project
 from test_fargate import CONFIG, FakeAws
 
@@ -52,11 +53,20 @@ def test_worker_checks_the_baked_suite_before_running(tmp_path: Path) -> None:
     assert result["billed_usd"] == 0 and result["equivalent_usd"] is None
     assert result["wall_s"] is None
 
+    pinned = replace(trial, treatment=Treatment("branch", {}, {"revision": "commit"}))
+    assert "commit" not in json.dumps(trial_request(suite, pinned))
+    portable = replace(suite, resolve_worker=lambda ref, settings, identity: identity)
+    request = trial_request(portable, pinned)
+    with pytest.raises(EvalsError, match="treatment"):
+        execute_request(replace(portable, resolve_worker=lambda *_: {"revision": "different"}), request, tmp_path)
+    execute_request(portable, request, tmp_path)
+    assert calls == [trial, pinned]
+
 
 def test_resume_launches_only_the_failed_worker(tmp_path: Path, aws: FakeAws, monkeypatch: pytest.MonkeyPatch) -> None:
     """Drive Inspect, ECS commands and worker execution with the SDK intercepted before network I/O."""
     project = Project(tmp_path)
-    project.configure(fail=["a:candidate:1"])
+    project.configure(fail=["a:candidate:1"], refusals={"a:baseline:1": [{"retry_after_s": 0}]}, cloud=True)
     monkeypatch.setenv("PAIRED_EVALS_SUITE", str(project.suite))
     cloud = tmp_path / "cloud.json"
     cloud.write_text(CONFIG.to_json())
@@ -74,14 +84,27 @@ def test_resume_launches_only_the_failed_worker(tmp_path: Path, aws: FakeAws, mo
         "--baseline-set", "m=2", "--candidate-set", "m=3", "--run-dir", directory, "--cloud", str(cloud), "--execute",
     ]  # fmt: skip
     assert main(args) == 2
-    assert len(aws.operations("RunTask")) == 2
+    assert len(aws.operations("RunTask")) == 3
+    assert (project.run_dir / "setup.log").read_text() == "a a,b 1 True\n"
+    [refusal] = [key for key in aws.objects if key.endswith("/refusal.json")]
+    assert json.loads(aws.objects[refusal]) == {"kind": "throttled", "retry_after_s": 0}
+    assert refusal.replace("refusal.json", "result.json") not in aws.objects
+    samples = read_eval_log(str(project.logs()[0])).samples or []
+    [baseline] = [sample for sample in samples if sample.metadata["arm"] == "baseline"]
+    assert baseline.store["paired_evals.refusals"] == [json.loads(aws.objects[refusal])]
     assert list(compare_run(project.run_dir)["coverage"]["failed"]) == ["a:candidate:1"]
-    project.configure()
+    project.configure(cloud=False)
+    assert main(["resume", directory]) == 1
+    assert main(["resume", directory, "--execute"]) == 1
+    project.configure(cloud=True)
     assert main(["resume", directory, "--execute"]) == 0
     report = compare_run(project.run_dir)
     assert report["verdict"] == "improved" and report["cost"]["wall_s"]["candidate"]["total"] is None
-    assert len(aws.operations("RunTask")) == 3
-    assert sorted(project.calls()) == ["a:baseline:1", "a:candidate:1", "a:candidate:1"]
+    assert len(aws.operations("RunTask")) == 4
+    assert sorted(project.calls()) == ["a:baseline:1", "a:baseline:1", "a:candidate:1", "a:candidate:1"]
+    assert main(["resume", directory, "--execute"]) == 0
+    assert (project.run_dir / "setup.log").read_text() == "a a,b 1 True\n" * 2
+    assert (project.run_dir / "pending.log").read_text().splitlines() == ["baseline,candidate", "candidate"]
 
 
 def test_cloud_plan_is_offline_and_honors_suite_isolation(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

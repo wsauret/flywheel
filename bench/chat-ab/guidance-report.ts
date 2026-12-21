@@ -37,34 +37,39 @@ export async function guidanceRecords(directory: string): Promise<{ readonly man
   const cases = await loadGuidanceCases(manifest.tasks.map(({ id }) => id));
   const rubricChanged = cases.filter((task) => manifest.tasks.find(({ id }) => id === task.id)?.contentIdentity !== task.contentIdentity).map(({ id }) => id);
   const { completed } = chatLedger.validate(manifest, await store.load());
-  const records = await Promise.all([...completed.values()].map(async (outcome): Promise<GuidanceRecord> => {
-    const rubric = cases.find(({ id }) => id === outcome.cell.task)!.guidance;
-    const last = outcome.runs.at(-1);
-    const acceptance = outcome.grade ? scoreAcceptance(outcome.grade.acceptance) : null;
-    const measures = {
-      cell: outcome.cell, case: rubric.kind, outcome: last?.outcome ?? "interrupted",
-      acceptance: acceptance && { score: acceptance.score, resolved: acceptance.resolved },
-      requests: last?.evidence.kind === "observed" ? { total: last.evidence.requestCount, parent: last.evidence.parentRequestCount } : null,
-      childSessions: last?.evidence.kind === "observed" ? last.evidence.childSessionCount : null,
-      approvals: outcome.approvals, tokens: observed(outcome.accounting.tokens),
-      estimatedUsd: observed(outcome.accounting.estimatedUsd), billedUsd: observed(outcome.accounting.billedUsd),
-      wallSeconds: outcome.runs.reduce((total, run) => total + run.wallMs, 0) / 1000,
-    };
-    const rootSessionId = outcome.runs[0]?.sessionId;
-    const missing = !outcome.guidance ? "the cell retained no recorded events" : !outcome.diff || !outcome.grade ? "the cell retained no diff" : !rootSessionId ? "the cell has no session" : undefined;
-    if (missing !== undefined) return { ...measures, checks: null, unavailable: missing, unrecordedFiles: [] };
-    try {
-      const { linesAdded, linesRemoved } = outcome.grade!.diffStats;
-      return { ...measures, ...scoreGuidanceCell(rubric, {
-        rootSessionId: rootSessionId!, events: await readCampaignArtifact(directory, outcome.guidance!.events),
-        diff: await readCampaignArtifact(directory, outcome.diff!), changedLines: linesAdded + linesRemoved,
-        pushedCommits: outcome.guidance!.pushedCommits, ...(outcome.challenge ? { challenge: outcome.challenge } : {}),
-      }) };
-    } catch (error) {
-      return { ...measures, checks: null, unavailable: errorMessage(error), unrecordedFiles: [] };
-    }
-  }));
+  const records: GuidanceRecord[] = [];
+  for (const outcome of completed.values()) {
+    records.push(await guidanceRecord(directory, outcome, cases.find(({ id }) => id === outcome.cell.task)!.guidance));
+  }
   return { manifest, records, rubricChanged };
+}
+
+/** Score one native outcome from its campaign-relative evidence, without running the subject or its tests. */
+export async function guidanceRecord(directory: string, outcome: ChatOutcome, rubric: GuidanceCase): Promise<GuidanceRecord> {
+  const last = outcome.runs.at(-1);
+  const acceptance = outcome.grade ? scoreAcceptance(outcome.grade.acceptance) : null;
+  const measures = {
+    cell: outcome.cell, case: rubric.kind, outcome: last?.outcome ?? "interrupted",
+    acceptance: acceptance && { score: acceptance.score, resolved: acceptance.resolved },
+    requests: last?.evidence.kind === "observed" ? { total: last.evidence.requestCount, parent: last.evidence.parentRequestCount } : null,
+    childSessions: last?.evidence.kind === "observed" ? last.evidence.childSessionCount : null,
+    approvals: outcome.approvals, tokens: observed(outcome.accounting.tokens),
+    estimatedUsd: observed(outcome.accounting.estimatedUsd), billedUsd: observed(outcome.accounting.billedUsd),
+    wallSeconds: outcome.runs.reduce((total, run) => total + run.wallMs, 0) / 1000,
+  };
+  const rootSessionId = outcome.runs[0]?.sessionId;
+  const missing = !outcome.guidance ? "the cell retained no recorded events" : !outcome.diff || !outcome.grade ? "the cell retained no diff" : !rootSessionId ? "the cell has no session" : undefined;
+  if (missing !== undefined) return { ...measures, checks: null, unavailable: missing, unrecordedFiles: [] };
+  try {
+    const { linesAdded, linesRemoved } = outcome.grade!.diffStats;
+    return { ...measures, ...scoreGuidanceCell(rubric, {
+      rootSessionId: rootSessionId!, events: await readCampaignArtifact(directory, outcome.guidance!.events),
+      diff: await readCampaignArtifact(directory, outcome.diff!), changedLines: linesAdded + linesRemoved,
+      pushedCommits: outcome.guidance!.pushedCommits, ...(outcome.challenge ? { challenge: outcome.challenge } : {}),
+    }) };
+  } catch (error) {
+    return { ...measures, checks: null, unavailable: errorMessage(error), unrecordedFiles: [] };
+  }
 }
 
 const shown = (check: GuidanceCheck): string => `${check.status}${check.position === null ? "" : ` @${check.position}`}${check.note ? ` (${check.note})` : ""}`;

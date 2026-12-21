@@ -1,14 +1,21 @@
 """Tests of the ``evals`` command through its console script, with real Inspect AI and no network."""
 
+import asyncio
 import json
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 from filelock import FileLock
+from inspect_ai.log import read_eval_log, write_eval_log
+
+from paired_evals.cli import main
+from paired_evals.execute import run_trial
+from paired_evals.planning import build_plan, create_run, load_suite, treatment
 
 EVALS = shutil.which("evals", path=Path(sys.executable).parent)
 FIXTURE = Path(__file__).with_name("fixture_suite.py")
@@ -87,6 +94,141 @@ def test_dry_run_is_deterministic_and_spends_nothing(project: Project) -> None:
     assert "4 trials" in selected.stdout and "b@1" in selected.stdout and "a@1" not in selected.stdout
     unknown = project.run("--cases", "zzz")
     assert unknown.returncode == 1 and "unknown cases: zzz" in unknown.stderr
+    project.configure(cloud=True)
+    refused = project.run()
+    assert refused.returncode == 1 and "mode refused for change" in refused.stderr
+    assert not project.run_dir.exists()
+
+
+@pytest.mark.parametrize("hold", [{"retry_after_s": None, "quota": True}, {"retry_after_s": 86400}])
+def test_account_hold_leaves_gaps_until_resume(project: Project, hold: dict) -> None:
+    """An exhausted account skips queued work across arms until the person resumes."""
+    project.configure(refusals={"a:baseline:1": [hold]})
+    options = ["--cases", "a,b", "--repeats", "1", "--concurrency", "1", "--execute"]
+    assert project.run(*options).returncode == 2
+    assert project.calls() == ["a:baseline:1"]
+    assert project.report()["coverage"]["measured"] == 0
+    assert project.evals("resume", str(project.run_dir), "--execute").returncode == 0
+    assert (project.run_dir / "setup.log").read_text() == "a,b main,change 1 False\n" * 2
+    assert len(project.calls()) == 5
+    billed = project.report()["cost"]["billed_usd"]
+    assert billed["baseline"]["known"] == 1 and billed["candidate"]["total"] == 0
+
+
+def test_waiting_retry_yields_the_slot_to_another_account(project: Project) -> None:
+    """A provider delay blocks only its own account, and retries retain the rejected attempt's files."""
+    project.configure(refusals={"a:baseline:1": [{"retry_after_s": 0.2}]})
+    result = project.run(
+        "--cases", "a", "--repeats", "1", "--concurrency", "1", "--candidate-set", "account=other", "--execute"
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert project.calls() == ["a:baseline:1", "a:candidate:1", "a:baseline:1"]
+    folder = project.run_dir / "trials" / "a" / "baseline" / "1"
+    assert (folder / "attempt-1" / "diagnostic.txt").read_text() == "refused"
+    assert (folder / "attempt-2" / "output.txt").read_text() == "2"
+    cost = project.report()["cost"]
+    assert cost["billed_usd"]["baseline"]["total"] is None and cost["billed_usd"]["candidate"]["total"] == 0
+    assert cost["equivalent_usd"]["pairs"] == 0
+    assert cost["runner_s"]["baseline"]["total"] >= 0.2
+
+
+def test_setup_instance_is_local_to_each_invocation(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fresh prepared runner reaches each solver without serializing credentials into Inspect logs."""
+    project.configure(prepared=True, fail=["a:candidate:1"])
+    directory = str(project.run_dir)
+    args = [
+        "run", str(project.suite), "--baseline", "a", "--candidate", "b", "--cases", "a",
+        "--set", "m=3", "--run-dir", directory, "--execute",
+    ]  # fmt: skip
+    monkeypatch.setenv("FIXTURE_CREDENTIAL", "private-fixture-first")
+    assert main(args) == 2
+    assert sorted(project.calls()) == ["a:baseline:1", "a:candidate:1"]
+    project.configure(prepared=True)
+    monkeypatch.setenv("FIXTURE_CREDENTIAL", "private-fixture-second")
+    assert main(["resume", directory, "--execute"]) == 0
+    assert project.calls()[2:] == ["a:candidate:1"]
+    assert main(["resume", directory, "--execute"]) == 0
+    assert (project.run_dir / "pending.log").read_text().splitlines() == ["baseline,candidate", "candidate"]
+    assert (project.run_dir / "setup.log").read_text().splitlines() == ["a a,b 1 False"] * 2
+    assert len(project.logs()) == 2
+    for path in project.logs():
+        with ZipFile(path) as log:
+            assert all(b"private-fixture-" not in log.read(name) for name in log.namelist())
+
+
+@pytest.mark.parametrize("remove_log", [False, True])
+def test_resume_recovers_a_measured_failure_missing_from_inspect(project: Project, remove_log: bool) -> None:
+    """Recover the controller's first outcome, not the partial evidence of the failed launch."""
+    baseline, candidate = "a:baseline:1", "a:candidate:1"
+    project.configure(product_fail=[baseline], fail=[candidate])
+    first = project.run("--cases", "a", "--repeats", "1", "--baseline-set", "m=3", "--execute")
+    assert first.returncode == 2 and project.report()["coverage"]["measured"] == 1
+    [path] = project.logs()
+    if remove_log:
+        path.unlink()
+    else:
+        log = read_eval_log(str(path))
+        assert log.samples is not None
+        log.samples = [sample for sample in log.samples if sample.metadata["arm"] != "baseline"]
+        write_eval_log(log, str(path))
+
+    project.configure()
+    dry = project.evals("resume", str(project.run_dir))
+    assert dry.returncode == 0 and f"1 of 2 trials would run: {candidate}" in dry.stdout
+    resumed = project.evals("resume", str(project.run_dir), "--execute")
+    assert resumed.returncode == 0 and "Verdict: improved" in resumed.stdout
+    assert sorted(project.calls()[:2]) == [baseline, candidate]
+    assert project.calls()[2:] == [candidate]
+    assert (project.run_dir / "pending.log").read_text().splitlines() == ["baseline,candidate", "candidate"]
+    report = project.report()
+    assert metric(report, "correct")["per_case"]["a"] == {"baseline": [0.0], "candidate": [1.0]}
+    assert report["cost"]["billed_usd"]["baseline"] == {"total": 0.0, "known": 1, "of": 1}
+    assert report["cost"]["billed_usd"]["candidate"]["known"] == 0
+    if remove_log:
+        [path] = project.logs()
+        path.unlink()
+        finished = project.evals("resume", str(project.run_dir), "--execute")
+        assert finished.returncode == 0 and "Verdict: improved" in finished.stdout
+        assert project.calls()[2:] == [candidate]
+        assert (project.run_dir / "pending.log").read_text().splitlines() == ["baseline,candidate", "candidate"]
+
+
+def test_resume_refuses_a_completion_bound_to_other_evidence(project: Project) -> None:
+    """An intact completion for another trial or changed artifacts cannot settle a missing row."""
+    assert project.run("--cases", "a", "--repeats", "1", "--execute").returncode == 0
+    [path] = project.logs()
+    path.unlink()
+    completions = project.run_dir / "completions" / "a"
+    baseline = completions / "baseline" / "1.json"
+    saved = baseline.read_bytes()
+    shutil.copyfile(completions / "candidate" / "1.json", baseline)
+    refused = project.evals("resume", str(project.run_dir), "--execute")
+    assert refused.returncode == 1 and "saved completion changed for a:baseline:1" in refused.stderr
+
+    baseline.write_bytes(saved)
+    (project.run_dir / "trials" / "a" / "baseline" / "1" / "attempt-1" / "output.txt").write_text("incomplete")
+    refused = project.evals("resume", str(project.run_dir), "--execute")
+    assert refused.returncode == 1 and "saved artifacts changed for a:baseline:1" in refused.stderr
+    assert sorted(project.calls()) == ["a:baseline:1", "a:candidate:1"]
+    assert not project.logs()
+    assert (project.run_dir / "pending.log").read_text().splitlines() == ["baseline,candidate"]
+
+
+def test_local_runner_saves_completion_before_returning(project: Project) -> None:
+    """A returned observation survives even when Inspect never received the record."""
+    project.configure(product_fail=["a:baseline:1"])
+    suite = load_suite(project.suite)
+    plan = build_plan(project.suite, {"baseline": ("main", {"m": "3"}), "candidate": ("change", {"m": "3"})}, ["a"], 1)
+    create_run(project.run_dir, plan)
+    record = asyncio.run(run_trial(suite, treatment(plan, "baseline"), suite.cases[0], "baseline", 1, project.run_dir))
+    assert record["observation"] == {"output": 0}
+    assert not project.logs()
+
+    project.configure()
+    resumed = project.evals("resume", str(project.run_dir), "--execute")
+    assert resumed.returncode == 0 and "Verdict: improved" in resumed.stdout
+    assert project.calls() == ["a:baseline:1", "a:candidate:1"]
+    assert (project.run_dir / "pending.log").read_text().splitlines() == ["candidate"]
 
 
 def test_serial_suite_caps_concurrency(project: Project) -> None:
@@ -179,6 +321,8 @@ def test_failed_trials_block_the_verdict_and_resume_runs_only_them(project: Proj
     assert "Verdict: improved" in resumed.stdout
     report = project.report()
     assert [sorted(attempt["failed"]) for attempt in report["attempts"]] == [sorted(failing), sorted(failing), []]
+    assert report["cost"]["billed_usd"]["candidate"]["total"] is None
+    assert report["cost"]["runner_s"]["baseline"]["known"] == 4
     attempts = sorted(path.name for path in (project.run_dir / "trials" / "b" / "candidate" / "2").iterdir())
     assert attempts == ["attempt-1", "attempt-2", "attempt-3"]
     assert len(project.logs()) == 3

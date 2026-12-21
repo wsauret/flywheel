@@ -201,12 +201,15 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
                 "unpaired": [case for case in case_ids if case not in gains],
             }
 
+    def amount(key: str, measure: MeasureName) -> float | None:
+        # The final observation cannot price or time earlier failures. Only the solver times its own retries.
+        if key not in records or clean[key].resumed or (clean[key].retried and measure != "runner_s"):
+            return None
+        return records[key][measure]
+
     cost: dict[MeasureName, Measure] = {}
     for measure in MEASURES:
-        amounts = {
-            arm: [records[key][measure] if key in records else None for key in planned if f":{arm}:" in key]
-            for arm in ARMS
-        }
+        amounts = {arm: [amount(key, measure) for key in planned if f":{arm}:" in key] for arm in ARMS}
         pairs = [
             (a, b)
             for a, b in zip(amounts["baseline"], amounts["candidate"], strict=True)

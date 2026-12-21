@@ -357,13 +357,65 @@ bun run bench:guidance --report <dir> --json
 
 ### Compare revisions with paired evaluations
 
-The [paired runner](../README.md#paired-evaluations) uses all nine cases by default. Try one case first. This prints the plan without spending quota:
+The [paired runner](../README.md#paired-evaluations) schedules one disposable Linux container per case, revision, and repeat. It needs a full checkout, Bun and uv. Local execution also needs Docker. The separate `bun run bench:guidance` command above still runs a serial campaign on macOS.
+
+Try one case first. This prints the two planned trials without building an image or using model quota:
 
 ```bash
-bun run evals run bench/evals/suites/guidance.py --baseline HEAD~1 --candidate HEAD --set model=claude-sonnet-5-5 --set auth_profile=PROFILE --cases approval-required --run-dir bench/evals/results/guidance
+bun run evals run bench/evals/suites/guidance.py --baseline HEAD~1 --candidate HEAD --set model=claude-sonnet-5-5 --set provider=claude_agent_sdk --set auth_profile=PROFILE --cases approval-required --run-dir bench/evals/results/guidance
 ```
 
-Replace `PROFILE` with a signed-in profile. Add `--execute` for a live campaign. The native runner owns the macOS sandbox, serial order, and worktrees. The paired runner defaults to one repeat. It stores the native campaign in the run's `native` directory. Continue it with `bun run evals resume bench/evals/results/guidance --execute`.
+Replace `PROFILE` with a signed-in profile. Add `--execute` for a live run. Remove `--cases` to use all nine cases. The defaults are one repeat and `--set effort=high`. With `--repeats 2`, the runner schedules 36 trials. Use `--concurrency` to limit the number of active containers. Use fixed commit IDs when you plan to resume after a branch moves. Uncommitted edits to a treatment are not part of that revision.
+
+For a source comparison, use the same provider for both revisions. Local runs can use different profiles and providers with `--baseline-set` and `--candidate-set`. Fargate requires one profile and provider for both revisions. The default provider is `claude_agent_sdk` for model IDs that start with `claude-` and `chatgpt` otherwise. Select an API provider explicitly to use a key. Never put credentials in settings or the image.
+
+| Provider | Credential |
+|---|---|
+| `chatgpt` | The selected profile must have exactly one ChatGPT account. The host keeps its refresh token. |
+| `claude_agent_sdk` | A Claude subscription token from `claude setup-token`. Set `CLAUDE_CODE_OAUTH_TOKEN` or select a macOS keychain item with `GUIDANCE_CLAUDE_KEYCHAIN_ITEM`, not both. The supported items are `flywheel-claude-oauth-token` (default) and `flywheel-claude-oauth-token-2`. |
+| `openai_api` | The selected profile's OpenAI API key. Requests incur API charges. |
+| `anthropic_api` | The selected profile's Anthropic API key. Requests incur API charges. |
+
+The runner prepares each distinct source revision once. Each trial runs the revision's own headless chat against a fresh fixture, with its own home, account state and compile cache. Its scripted answers and scoring rules come from the controller checkout. Only run trusted source revisions: the runtime of the revision under test receives the selected provider credential. The trial does not need your login directory or a browser.
+
+Continue an interrupted run or score its private evidence again:
+
+```bash
+bun run evals resume bench/evals/results/guidance --execute
+bun run evals grade bench/evals/results/guidance
+bun run evals compare bench/evals/results/guidance
+```
+
+Resume skips measured trials, including product failures. It checks the saved evidence and refuses changed cases, revisions or controller rules. Use a new run directory after such a change. A provider refusal is not a zero score. After a temporary limit, the runner waits and probes that account with one trial before increasing concurrency again. When subscription quota is exhausted, wait for the account to reset before resuming. Grading saved trials needs neither the container nor the provider credential.
+
+#### Run on Fargate
+
+Build the image for the two commits on a machine that targets the architecture of your [Fargate task](../README.md#portable-suites-on-fargate):
+
+```bash
+baseline=$(git rev-parse HEAD~1)
+candidate=$(git rev-parse HEAD)
+uv run --locked --project bench/evals python bench/evals/guidance_image.py --revision "$baseline" --revision "$candidate"
+```
+
+Publish that image to your private registry and pin its digest in the task definition. Use the image's entry point. Rebuild and pin a new image when the revisions, cases, scripted person, scoring or isolation rules change. The worker checks its controller and revision against the plan before running the subject.
+
+Give the task execution role permission to read a private secret for this comparison. Map the secret to `FLYWHEEL_AUTH_SNAPSHOT` in the container's `secrets` list. All tasks use the same access-only snapshot for one account. Supply it as the secret value, not as a command argument, task override, or trial artifact. The export command requires a pipe. For example, to update an existing AWS Secrets Manager secret from a shell with `pipefail`:
+
+```bash
+bun --conditions=browser run bench/chat-ab/guidance-auth.ts PROFILE chatgpt 3600 |
+  aws secretsmanager put-secret-value --secret-id "$BENCHMARK_SECRET" --secret-string file:///dev/stdin
+```
+
+The last argument to the exporter is the minimum remaining OAuth lifetime in seconds. Allow time for provisioning, queued work and retries. Refresh the secret before resuming if needed. Restrict access to the secret, the image and the run's S3 prefix. Remove the secret when you no longer need it. The runner does not provision these resources.
+
+Use the same commits, provider and profile in the plan. Add `--execute` only when you intend to start the tasks and spend quota:
+
+```bash
+bun run evals run bench/evals/suites/guidance.py --baseline "$baseline" --candidate "$candidate" --set model=gpt-6.2-sol --set provider=chatgpt --set auth_profile=PROFILE --repeats 2 --cloud CONFIG.json --run-dir bench/evals/results/cloud-guidance
+```
+
+#### Replay an existing macOS campaign
 
 To use retained evidence instead, set the two revisions to the original control and candidate. Replace the model and profile settings with `--set replay=CAMPAIGN_DIR`. Use a fresh run directory and select cases and repeats that the campaign contains. `--execute` then imports and grades those cells without calling a model. Keep the original campaign in place for regrading. A changed fixture or rubric blocks replay unless you add `--set rubric=current` for diagnostics. Those cases have no primary score.
 

@@ -8,6 +8,7 @@ import { bytesIdentity, directoryIdentity, structuredIdentity } from "../../src/
 import { objectValue, parseImplementSandbox, stringValue, type ImplementSandboxSpec } from "../../src/orchestration/modules/development/benchmark/tasks/task-schema.js";
 import { parseAcceptanceBaseline, type AcceptanceBaseline } from "./acceptance.js";
 import { parseJUnitReport, type TestOutcome } from "../../src/orchestration/modules/development/benchmark/implement-task/junit-report.js";
+import { readJsonFile } from "../../src/orchestration/modules/development/benchmark/campaign/json-lines.js";
 
 /** The task contract (one directory per task under bench/chat-ab/tasks/<id>/):
  *  task.json (id, stratum, timeoutMinutes, sandbox: the shared sandbox spec of
@@ -259,10 +260,16 @@ async function rejectLinks(dir: string): Promise<void> {
   }
 }
 
+/** A worker can transfer the clean fixture to its subject before setup. All subsequent commands use its runner. */
+export interface SandboxOwner {
+  assign(directory: string, home: string): Promise<void>;
+  readonly run: OwnedCommandRunner;
+}
+
 /** Provisions the task's source (the pinned archive or the task's fixture
  * directory) in its own repository, applies the task patch, and runs setup
  * before committing the subject's clean baseline. */
-export async function provisionSandbox(repoRoot: string, task: SandboxTask, run: OwnedCommandRunner, root: string = tmpdir()): Promise<Sandbox> {
+export async function provisionSandbox(repoRoot: string, task: SandboxTask, run: OwnedCommandRunner, root: string = tmpdir(), owner?: SandboxOwner): Promise<Sandbox> {
   const dir = await mkdtemp(join(root, "flywheel-"));
   const home = await mkdtemp(join(root, "home-"));
   const dispose = async () => {
@@ -289,6 +296,8 @@ export async function provisionSandbox(repoRoot: string, task: SandboxTask, run:
     const ignorePath = join(dir, ".gitignore");
     const ignore = existsSync(ignorePath) ? await readFile(ignorePath, "utf8") : "";
     if (!/^\/?\.flywheel\/?$/m.test(ignore)) await Bun.write(ignorePath, `${ignore}${ignore && !ignore.endsWith("\n") ? "\n" : ""}.flywheel/\n`);
+    await owner?.assign(dir, home);
+    const inside = owner?.run ?? run;
     // Setup runs before the baseline commit, so the agent starts on a clean
     // worktree and whatever setup writes outside the ignore rules (a refreshed
     // lockfile) is part of the baseline, not of the captured diff.
@@ -297,11 +306,11 @@ export async function provisionSandbox(repoRoot: string, task: SandboxTask, run:
       // Each cell has a fresh HOME, so `bun install` starts with an empty
       // package cache. Three of them in parallel failed once in validation
       // (2026-10-05) and passed alone, so one retry absorbs a registry flake.
-      await runChecked(run, home, command, dir).catch(async () => await runChecked(run, home, command, dir));
+      await runChecked(inside, home, command, dir).catch(async () => await runChecked(inside, home, command, dir));
     }
-    await runChecked(run, home, ["git", "add", "-A"], dir);
-    await runChecked(run, home, ["git", ...BASELINE_AUTHOR, "commit", "-qm", "Import source"], dir);
-    const baseline = (await runChecked(run, home, ["git", "rev-parse", "HEAD"], dir)).trim();
+    await runChecked(inside, home, ["git", "add", "-A"], dir);
+    await runChecked(inside, home, ["git", ...BASELINE_AUTHOR, "commit", "-qm", "Import source"], dir);
+    const baseline = (await runChecked(inside, home, ["git", "rev-parse", "HEAD"], dir)).trim();
     return { dir, home, baseline, dispose };
   } catch (error) {
     await dispose();
@@ -381,6 +390,6 @@ export async function captureSandbox(task: SandboxTask & Pick<DraftTask, "accept
   const reportPath = join(sandbox.home, "acceptance.xml");
   await rm(reportPath, { force: true });
   const result = await runIn(run, sandbox.home, ["bun", "test", ...(options.tests ?? ["./acceptance"]), "--reporter=junit", `--reporter-outfile=${reportPath}`], sandbox.dir, { timeoutMs: ACCEPTANCE_TIMEOUT_MS });
-  const report = result.timedOut ? undefined : await readFile(reportPath, "utf8").catch(() => undefined);
+  const report = result.timedOut ? undefined : await readJsonFile(reportPath).catch(() => undefined);
   return { ...captured, acceptance: report === undefined ? null : parseJUnitReport(report) };
 }

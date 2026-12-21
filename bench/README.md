@@ -14,6 +14,8 @@ The doctrine: recorded findings establish performance only for the model, effort
 
 Use `bun run evals` to ask whether a change improves a suite's primary metric. It starts the standalone [paired-evals](evals/pyproject.toml) package through uv. The project defaults to Python 3.15. The wheel supports Python 3.11 through 3.15. A dry plan resolves both references and prints the cases, repeats, and concurrency. Only `run` and `resume` with `--execute` start trials.
 
+For a working example, [compare two Flywheel revisions on the guidance cases](chat-ab/README.md#compare-revisions-with-paired-evaluations). Run one case in Docker or distribute the full comparison across Fargate tasks. Both use the same Linux image and native scorer.
+
 ```bash
 bun run evals run suite.py --baseline main --candidate HEAD --repeats 2 --run-dir bench/evals/results/change
 bun run evals resume bench/evals/results/change

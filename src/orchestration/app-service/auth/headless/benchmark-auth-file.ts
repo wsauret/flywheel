@@ -254,7 +254,7 @@ function fileAdmitsOwnerOnly(metadata: Stats): boolean {
 function requireOneAccountPerSubscription(store: AuthStore | AccessCredentialStore): void {
   for (const [providerId, value] of Object.entries(store)) {
     if (Array.isArray(value) && value.length > 1) {
-      throw new Error(`Headless auth snapshots carry one account for each subscription provider, but this profile has ${value.length} ${providerId} accounts. Export a profile that has one ${providerId} account.`)
+      throw new HeadlessAuthAccountSelectionError(`Headless auth snapshots carry one account for each subscription provider, but this profile has ${value.length} ${providerId} accounts. Export a profile that has one ${providerId} account.`)
     }
   }
 }
@@ -285,9 +285,13 @@ export function consumeHeadlessAuthSnapshot(path: string, providers: readonly Ac
       throw new Error("Headless auth snapshot must be a private, owner-controlled regular file")
     }
     if (metadata.size === 0 || metadata.size > MAX_BYTES) throw new Error("Headless auth snapshot size is invalid")
-    const snapshot = decodeSnapshotContent(descriptor, providers)
-    requireOneAccountPerSubscription(snapshot.credentials)
-    return snapshot
+    let content: string
+    try {
+      content = readFileSync(descriptor, "utf8")
+    } catch {
+      throw unreadableSnapshot()
+    }
+    return decodeHeadlessAuthSnapshot(content, providers)
   } finally {
     try {
       unlinkIfSameFile(path, fstatSync(descriptor))
@@ -297,10 +301,11 @@ export function consumeHeadlessAuthSnapshot(path: string, providers: readonly Ac
   }
 }
 
-/** Decodes and validates snapshot bytes. Every failure has one message, because a decode error can quote credential bytes. */
-function decodeSnapshotContent(descriptor: number, providers: readonly AccessProviderDefinition[]): HeadlessAuthSnapshot {
+/** Validates snapshot contents before use or transfer. Throws a refusal without credential values. */
+export function decodeHeadlessAuthSnapshot(content: string, providers: readonly AccessProviderDefinition[]): HeadlessAuthSnapshot {
+  if (content.length === 0 || Buffer.byteLength(content) > MAX_BYTES) throw new Error("Headless auth snapshot size is invalid")
   try {
-    const snapshot = Schema.decodeUnknownSync(SnapshotSchema, { onExcessProperty: "error" })(JSON.parse(readFileSync(descriptor, { encoding: "utf8" })))
+    const snapshot = Schema.decodeUnknownSync(SnapshotSchema, { onExcessProperty: "error" })(JSON.parse(content))
     const installed = new Set(installedCredentialProviderIds())
     if (Object.keys(snapshot.credentials).some((provider) => !installed.has(provider))) throw new Error("unknown credential provider")
     validateAccessCredentialStore(snapshot.credentials, providers)
@@ -321,20 +326,30 @@ function decodeSnapshotContent(descriptor: number, providers: readonly AccessPro
       if (tokenLoginOf(providers, providerId) === undefined) throw new Error("no enabled provider takes this token login")
       return [providerId, logins.map(({ access }) => Redacted.make(access))]
     }))
+    const profile = requireAuthProfileName(snapshot.profile)
+    requireOneAccountPerSubscription(snapshot.credentials)
     return {
-      profile: requireAuthProfileName(snapshot.profile), credentials: snapshot.credentials,
+      profile, credentials: snapshot.credentials,
       ...(snapshot.modelAccess === undefined ? {} : { modelAccess: snapshot.modelAccess }),
       ...(externalLogins === undefined ? {} : { externalLogins }),
     }
-  } catch {
-    log.warn("Headless auth snapshot has an unreadable shape")
-    // A snapshot that another binary wrote can fail here too, so the one message names the remedy.
-    throw new Error("Headless auth snapshot content is invalid. Export a new one with `flywheel headless snapshot-auth` from the binary of this run.")
+  } catch (error) {
+    if (error instanceof HeadlessAuthAccountSelectionError) throw error
+    throw unreadableSnapshot()
   }
+}
+
+function unreadableSnapshot(): Error {
+  log.warn("Headless auth snapshot has an unreadable shape")
+  // Decode errors can quote credential bytes.
+  return new Error("Headless auth snapshot content is invalid. Export a new one with `flywheel headless snapshot-auth` from the binary of this run.")
 }
 
 /** A refusal whose message names only provider ids and lifetimes, never a credential value. */
 class SnapshotRefusal extends Error {}
+
+/** The snapshot selection lacks a requested credential or includes multiple accounts for a subscription provider. */
+export class HeadlessAuthAccountSelectionError extends SnapshotRefusal {}
 
 /** The providers of `store` that `providerIds` names, or the whole store without a filter. */
 function keptProviders(store: AuthStore, providerIds: readonly string[] | undefined): AuthStore {
@@ -423,7 +438,7 @@ export async function writeHeadlessAuthSnapshot(options: { readonly userDataRoot
     throw new Error("Headless auth snapshot export failed")
   }
   const absent = options.providerIds?.find((providerId) => captured.store[providerId] === undefined && !tokenLogins.has(providerId))
-  if (absent !== undefined) throw new SnapshotRefusal(`Headless auth snapshot refused: the selected profile holds no ${absent} credential.`)
+  if (absent !== undefined) throw new HeadlessAuthAccountSelectionError(`Headless auth snapshot refused: the selected profile holds no ${absent} credential.`)
   requireOneAccountPerSubscription(captured.store)
   const profile = options.asProfile ?? captured.profile
   const refreshes = hostRefreshes(options.providers)
@@ -519,6 +534,7 @@ function readAuthText(access: AuthProfileAccess): string {
  *  the newer saved token. Refuses a token that its provider cannot rotate or whose rotation fails. */
 async function renewShortLivedTokens(access: AuthProfileAccess, providers: readonly AccessProviderDefinition[], minimumMs: number, providerIds: readonly string[] | undefined): Promise<void> {
   const store = keptProviders(await access.withLock(() => validateCapturedStore(JSON.parse(readAuthText(access)), providers).store), providerIds)
+  requireOneAccountPerSubscription(store)
   const refreshes = hostRefreshes(providers)
   const classifySlot = slotClassifier(providers)
   for (const token of shortLivedTokens(store, minimumMs)) {

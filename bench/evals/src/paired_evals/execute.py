@@ -1,4 +1,4 @@
-"""Runs planned trials as an Inspect AI task and reads them back from its logs.
+"""Runs planned trials as an Inspect AI task and reconciles its logs with local completions.
 
 Inspect owns scheduling, repeats (epochs), logs, and selective retry. A retry recreates the task through
 `paired_trials`, which checks the run identity first, because Inspect itself reuses a saved sample by its id
@@ -9,8 +9,10 @@ import hashlib
 import json
 import sys
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TypedDict
 
 import inspect_ai
@@ -20,18 +22,33 @@ from inspect_ai.log import list_eval_logs, read_eval_log, read_eval_log_sample_s
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import store
 
-from paired_evals import ARMS, JSON, Arm, Case, EvalsError, Observation, Suite, Treatment, Trial
+from paired_evals import ARMS, JSON, Arm, Case, EvalsError, Observation, Suite, Throttled, Treatment, Trial
 from paired_evals.fargate import CloudConfig
-from paired_evals.planning import load_suite, read_plan, treatment, trial_identity, trial_key, verify_run
+from paired_evals.planning import (
+    PLAN_FILE,
+    Plan,
+    case_identity,
+    digest,
+    load_suite,
+    planned_trials,
+    read_plan,
+    treatment,
+    trial_identity,
+    trial_key,
+    verify_run,
+)
+from paired_evals.recovery import TrialAdmission
 from paired_evals.remote import RemoteRunner
 
 RECORD = "paired_evals.record"
+REFUSALS = "paired_evals.refusals"
 LOGS = "logs"
 TRIALS = "trials"
+_COMPLETIONS = "completions"
 
 
 class Record(TypedDict):
-    """What a successful trial saved in its Inspect sample."""
+    """The observation, accounting, and evidence of a measured trial."""
 
     observation: JSON
     billed_usd: float | None
@@ -40,6 +57,62 @@ class Record(TypedDict):
     runner_s: float
     artifacts: str
     artifact_digest: str
+
+
+class _Completion(TypedDict):
+    request_sha256: str
+    record: Record
+    refusals: list[dict[str, object]]
+
+
+@dataclass(frozen=True)
+class _Result:
+    key: str
+    identity: str
+    record: Record | None
+    refusals: list[dict[str, object]]
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class _Invocation:
+    suite: Suite
+    concurrency: int
+    pending_arms: frozenset[Arm]
+    settled: dict[str, _Result]
+
+
+# Inspect logs task arguments and replays them on resume. Keep the prepared suite in memory only.
+_INVOCATION: ContextVar[_Invocation | None] = ContextVar("paired_evals.invocation", default=None)
+
+
+def _completion_path(root: Path, key: str) -> Path:
+    case, arm, repeat = key.split(":")
+    return root / _COMPLETIONS / case / arm / f"{repeat}.json"
+
+
+def _save_completion(root: Path, key: str, identity: str, record: Record, refusals: list[dict[str, object]]) -> None:
+    # This file is outside the runner's artifact directory and exists only after a validated return.
+    completion: _Completion = {"request_sha256": digest([key, identity]), "record": record, "refusals": refusals}
+    path = _completion_path(root, key)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as staging:
+        staged = Path(staging) / path.name
+        staged.write_text(json.dumps({"sha256": digest(completion), "completion": completion}))
+        staged.replace(path)
+
+
+def _read_completion(root: Path, key: str, identity: str) -> _Result | None:
+    try:
+        envelope = json.loads(_completion_path(root, key).read_bytes())
+        completion: _Completion = envelope["completion"]
+        if envelope["sha256"] != digest(completion) or completion["request_sha256"] != digest([key, identity]):
+            raise ValueError("completion or request digest mismatch")
+        return _Result(key, identity, completion["record"], completion["refusals"])
+    except FileNotFoundError:
+        return None
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        raise EvalsError(f"saved completion changed for {key}; refusing to reuse the trial") from error
 
 
 def artifact_digest(folder: Path) -> str:
@@ -56,8 +129,12 @@ def artifact_digest(folder: Path) -> str:
     return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
 
 
+def _attempt_name(number: int) -> str:
+    return f"attempt-{number}"
+
+
 async def run_trial(suite: Suite, treatment: Treatment, case: Case, arm: Arm, repeat: int, run_dir: Path) -> Record:
-    """Runs one trial in a new artifact directory and returns its record.
+    """Runs one trial in a new artifact directory and saves its completion when it has a local plan.
 
     Args:
         suite: The suite whose runner measures the trial.
@@ -74,11 +151,42 @@ async def run_trial(suite: Suite, treatment: Treatment, case: Case, arm: Arm, re
 
     Raises:
         Exception: What the runner raised, or TypeError when it returned no JSON-serializable `Observation`.
+        EvalsError: The request does not match the local plan.
     """
+    identity = None
+    if (run_dir / PLAN_FILE).is_file():
+        plan = read_plan(run_dir)
+        if "cloud" not in plan:
+            entry = case_identity(case)
+            requested = {"ref": treatment.ref, "settings": dict(treatment.settings), "identity": treatment.identity}
+            if (
+                suite.name != plan["suite"]["name"]
+                or suite.version != plan["suite"]["version"]
+                or entry not in plan["cases"]
+                or not 1 <= repeat <= plan["repeats"]
+                or digest(requested) != digest(plan["treatments"][arm])
+            ):
+                raise EvalsError(f"trial {trial_key(case.id, arm, repeat)} does not match the local plan")
+            identity = trial_identity(plan, entry, arm)
+    return await _measure_trial(suite, treatment, case, arm, repeat, run_dir, identity=identity)
+
+
+async def _measure_trial(
+    suite: Suite,
+    treatment: Treatment,
+    case: Case,
+    arm: Arm,
+    repeat: int,
+    run_dir: Path,
+    *,
+    identity: str | None,
+    started_retries: float | None = None,
+    refusals: list[dict[str, object]] | None = None,
+) -> Record:
     key = trial_key(case.id, arm, repeat)
     attempts = run_dir / TRIALS / case.id / arm / str(repeat)
     attempts.mkdir(mode=0o700, parents=True, exist_ok=True)
-    artifacts = attempts / f"attempt-{sum(1 for _ in attempts.iterdir()) + 1}"
+    artifacts = attempts / _attempt_name(sum(1 for _ in attempts.iterdir()) + 1)
     artifacts.mkdir(mode=0o700)
     started = time.perf_counter()
     try:
@@ -88,20 +196,24 @@ async def run_trial(suite: Suite, treatment: Treatment, case: Case, arm: Arm, re
         if not isinstance(observation, Observation):
             raise TypeError(f"the runner returned {type(observation).__name__}, not Observation")
         data = json.loads(json.dumps(observation.data, allow_nan=False))
+        record: Record = {
+            "observation": data,
+            "billed_usd": observation.billed_usd,
+            "equivalent_usd": observation.equivalent_usd,
+            "wall_s": observation.wall_s,
+            "runner_s": time.perf_counter() - started,
+            "artifacts": str(artifacts.relative_to(run_dir)),
+            "artifact_digest": artifact_digest(artifacts),
+        }
+        if refusals and started_retries is not None:
+            record["runner_s"] = time.perf_counter() - started_retries
+        if identity is not None:
+            _save_completion(run_dir, key, identity, record, refusals or [])
     except Exception as error:
         sys.stderr.write(f"trial {key}: failed ({type(error).__name__})\n")
         raise
-    runner_s = time.perf_counter() - started
-    sys.stderr.write(f"trial {key}: ok in {runner_s:.2f}s\n")
-    return {
-        "observation": data,
-        "billed_usd": observation.billed_usd,
-        "equivalent_usd": observation.equivalent_usd,
-        "wall_s": observation.wall_s,
-        "runner_s": runner_s,
-        "artifacts": str(artifacts.relative_to(run_dir)),
-        "artifact_digest": artifact_digest(artifacts),
-    }
+    sys.stderr.write(f"trial {key}: ok in {record['runner_s']:.2f}s\n")
+    return record
 
 
 @solver
@@ -109,16 +221,55 @@ def trial_solver(run_dir: str) -> Solver:
     """Returns the solver that runs the trial of each sample and stores its record in the sample."""
     root = Path(run_dir)
     plan = read_plan(root)
-    suite = load_suite(Path(plan["suite"]["path"]))
+    invocation = _INVOCATION.get()
+    suite = invocation.suite if invocation else load_suite(Path(plan["suite"]["path"]))
     if "cloud" in plan:
         config = CloudConfig.from_json(json.dumps(plan["cloud"]))
         suite = replace(suite, run=RemoteRunner(suite, config, plan["cloud_run_id"]))
     cases = {case.id: case for case in suite.cases}
+    admission = TrialAdmission(invocation.concurrency if invocation else sys.maxsize)
+    treatments = {arm: treatment(plan, arm) for arm in ARMS}
+    keys = {
+        arm: suite.capacity_key(value) if suite.capacity_key else ""
+        for arm, value in treatments.items()
+        if invocation is None or arm in invocation.pending_arms
+    }
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         arm = state.metadata["arm"]
         case = cases[state.metadata["case"]]
-        store().set(RECORD, await run_trial(suite, treatment(plan, arm), case, arm, state.epoch, root))
+        key = trial_key(case.id, arm, state.epoch)
+        if invocation and (saved := invocation.settled.get(key)):
+            store().set(RECORD, saved.record)
+            if saved.refusals:
+                store().set(REFUSALS, saved.refusals)
+            return state
+
+        refusals: list[dict[str, object]] = []
+        started: float | None = None
+
+        async def measure() -> Record:
+            nonlocal started
+            if started is None:
+                started = time.perf_counter()
+            try:
+                return await _measure_trial(
+                    suite,
+                    treatments[arm],
+                    case,
+                    arm,
+                    state.epoch,
+                    root,
+                    identity=None if "cloud" in plan else state.metadata["identity"],
+                    started_retries=started,
+                    refusals=refusals,
+                )
+            except Throttled as error:
+                refusals.append(error.refusal())
+                store().set(REFUSALS, refusals)
+                raise
+
+        store().set(RECORD, await admission.run(keys[arm], measure))
         return state
 
     return solve
@@ -151,60 +302,77 @@ def _logs(run_dir: Path) -> list[str]:
 
 
 def execute(run_dir: Path, concurrency: int) -> None:
-    """Runs every trial of the run that has no successful sample yet.
+    """Runs every planned trial without a saved observation.
 
     The first call evaluates the whole plan. A later call retries the newest log, which recovers a log that a
-    crash left open and runs only its failed and missing samples, so a settled trial never runs again.
+    crash left open. A validated local completion covers the gap before Inspect saves the sample.
 
     Args:
         run_dir: Absolute path of the run directory.
         concurrency: The most trials that run at once.
     """
     plan, suite = verify_run(run_dir)
-    if suite.prepare:
+    logs = _logs(run_dir)
+    planned = planned_trials(plan)
+    rows = _results(run_dir, plan, logs[0] if logs else None, planned)
+    settled = {row.key: row for row in rows if row.record is not None and planned.get(row.key) == row.identity}
+    pending = planned.keys() - settled.keys()
+    if not pending and logs:
+        return
+    pending_arms = frozenset(arm for arm in ARMS if any(f":{arm}:" in key for key in pending))
+    if pending_arms and (suite.prepare or suite.setup):
         cases = {case.id: case for case in suite.cases}
+        selected = [cases[entry["id"]] for entry in plan["cases"]]
+        treatments = {arm: treatment(plan, arm) for arm in ARMS}
         try:
-            suite.prepare(
-                run_dir,
-                [cases[entry["id"]] for entry in plan["cases"]],
-                {arm: treatment(plan, arm) for arm in ARMS},
-                plan["repeats"],
-            )
+            if suite.setup:
+                suite.setup(run_dir, selected, treatments, plan["repeats"], "cloud" in plan, pending_arms)
+            if suite.prepare:
+                suite.prepare(run_dir, selected, treatments, plan["repeats"])
         except Exception as error:
             raise EvalsError(f"could not prepare {suite.name}: {error}") from error
     log_dir = str(run_dir / LOGS)
-    logs = _logs(run_dir)
-    if logs:
-        inspect_ai.eval_retry(
-            logs[0], log_dir=log_dir, max_samples=concurrency, display="none", fail_on_error=False, ctl_server=False
-        )
-    else:
-        inspect_ai.eval(
-            paired_trials(run_dir=str(run_dir)),
-            model=None,
-            log_dir=log_dir,
-            max_samples=concurrency,
-            display="none",
-            fail_on_error=False,
-            ctl_server=False,
-        )
+    # A sleeping sample still occupies its Inspect slot. Let other accounts reach admission during the delay.
+    samples = len(planned) if suite.capacity_key else concurrency
+    token = _INVOCATION.set(_Invocation(suite, concurrency, pending_arms, settled))
+    try:
+        if logs:
+            inspect_ai.eval_retry(
+                logs[0], log_dir=log_dir, max_samples=samples, display="none", fail_on_error=False, ctl_server=False
+            )
+        else:
+            inspect_ai.eval(
+                paired_trials(run_dir=str(run_dir)),
+                model=None,
+                log_dir=log_dir,
+                max_samples=samples,
+                display="none",
+                fail_on_error=False,
+                ctl_server=False,
+            )
+    finally:
+        _INVOCATION.reset(token)
 
 
 @dataclass(frozen=True)
 class TrialRow:
-    """One trial as the newest log saved it.
+    """One trial from the newest Inspect log or a validated local completion.
 
     Attributes:
         key: The trial key.
         identity: The trial identity that the sample was planned with.
         record: The record of a successful trial, or None.
         error: The error of a failed trial, or None.
+        retried: The sample contains a provider refusal before its final attempt.
+        resumed: The successful trial also had attempts before this invocation.
     """
 
     key: str
     identity: str
     record: Record | None
     error: str | None
+    retried: bool = False
+    resumed: bool = False
 
 
 class Attempt(TypedDict):
@@ -216,27 +384,63 @@ class Attempt(TypedDict):
     failed: list[str]
 
 
-def read_trials(run_dir: Path) -> tuple[str | None, list[TrialRow]]:
-    """Returns the file name of the newest log of a run and its trials, or None and no trials."""
-    logs = _logs(run_dir)
-    if not logs:
-        return None, []
-    rows = []
-    for sample in read_eval_log(logs[0]).samples or []:
+def _results(root: Path, plan: Plan, log: str | None, planned: dict[str, str]) -> list[_Result]:
+    rows: list[_Result] = []
+    samples = (read_eval_log(log).samples or []) if log else []
+    for sample in samples:
         record: Record | None = None if sample.error else sample.store.get(RECORD)
         key = trial_key(sample.metadata["case"], sample.metadata["arm"], sample.epoch)
         error = sample.error.message if sample.error else None
         if record is None:
             error = error or "no observation saved"
-        else:
-            folder = (run_dir / record["artifacts"]).resolve()
+        rows.append(_Result(key, sample.metadata["identity"], record, sample.store.get(REFUSALS, []), error))
+    if "cloud" not in plan and (root / _COMPLETIONS).is_dir():
+        logged = {row.key for row in rows if row.record is not None and planned.get(row.key) == row.identity}
+        recovered = {
+            key: saved
+            for key, identity in planned.items()
+            if key not in logged and (saved := _read_completion(root, key, identity)) is not None
+        }
+        for index, row in enumerate(rows):
+            if row.record is None and row.identity == planned.get(row.key) and row.key in recovered:
+                rows[index] = recovered.pop(row.key)
+        rows.extend(recovered.values())
+    for row in rows:
+        if row.record is None:
+            continue
+        folder = root / row.record["artifacts"]
+        case, arm, repeat = row.key.split(":")
+        try:
             if (
-                not folder.is_relative_to(run_dir.resolve() / TRIALS)
-                or artifact_digest(folder) != record["artifact_digest"]
+                folder.resolve().parent != root.resolve() / TRIALS / case / arm / repeat
+                or artifact_digest(folder) != row.record["artifact_digest"]
             ):
-                raise EvalsError(f"saved artifacts changed for {key}; refusing to reuse the trial")
-        rows.append(TrialRow(key, sample.metadata["identity"], record, error))
-    return Path(logs[0]).name, rows
+                raise ValueError("artifact path or digest mismatch")
+        except (EvalsError, ValueError, OSError) as error:
+            raise EvalsError(f"saved artifacts changed for {row.key}; refusing to reuse the trial") from error
+    return rows
+
+
+def read_trials(run_dir: Path) -> tuple[str | None, list[TrialRow]]:
+    """Returns the newest Inspect log name and the reconciled trial rows."""
+    logs = _logs(run_dir)
+    if not logs and not (run_dir / _COMPLETIONS).is_dir():
+        return None, []
+    log = logs[0] if logs else None
+    plan = read_plan(run_dir)
+    rows = [
+        TrialRow(
+            row.key,
+            row.identity,
+            row.record,
+            row.error,
+            bool(row.refusals),
+            # An account hold fails queued samples without launching them. Only launches advance this number.
+            row.record is not None and Path(row.record["artifacts"]).name != _attempt_name(len(row.refusals) + 1),
+        )
+        for row in _results(run_dir, plan, log, planned_trials(plan))
+    ]
+    return Path(log).name if log else None, rows
 
 
 def history(run_dir: Path) -> list[Attempt]:

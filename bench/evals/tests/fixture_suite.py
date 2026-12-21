@@ -6,9 +6,25 @@ trials ran.
 """
 
 import json
+import os
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 
-from paired_evals import JSON, Case, Grader, Metric, Observation, Suite, Trial, immutable_reference
+from paired_evals import (
+    JSON,
+    Arm,
+    Case,
+    Grader,
+    Metric,
+    Observation,
+    Suite,
+    Throttled,
+    Treatment,
+    Trial,
+    immutable_reference,
+)
+from paired_evals.planning import load_suite
 
 HERE = Path(__file__).parent
 CONFIG = json.loads((HERE / "config.json").read_text())
@@ -27,9 +43,18 @@ async def run(trial: Trial) -> Observation:
     key = f"{trial.case.id}:{trial.arm}:{trial.repeat}"
     with (HERE / "calls.log").open("a") as calls:
         calls.write(key + "\n")
-    if key in CONFIG.get("fail", []):
-        raise RuntimeError("injected infrastructure failure")
     output = number(trial.case.input, "x") * int(trial.treatment.settings["m"])
+    if key in CONFIG.get("fail", []):
+        (trial.artifacts / "trial.json").write_text(json.dumps({"output": output}))
+        raise RuntimeError("injected infrastructure failure")
+    refusals = CONFIG.get("refusals", {}).get(key, [])
+    if refusals:
+        attempt = (HERE / "calls.log").read_text().splitlines().count(key)
+        if attempt <= len(refusals):
+            (trial.artifacts / "diagnostic.txt").write_text("refused")
+            raise Throttled(**refusals[attempt - 1])
+    if key in CONFIG.get("product_fail", []):
+        output = 0
     (trial.artifacts / "output.txt").write_text(str(output))
     return Observation(data={"output": output}, billed_usd=0.0, equivalent_usd=None if trial.case.id == "c" else 0.25)
 
@@ -48,6 +73,28 @@ def grade(case: Case, observation: JSON, artifacts: Path) -> dict[str, float | N
     }
 
 
+def validate(treatments: Mapping[Arm, Treatment], cloud: bool) -> None:
+    """Allow only the configured execution mode for this pair."""
+    if "cloud" in CONFIG and cloud != CONFIG["cloud"]:
+        raise ValueError(f"mode refused for {treatments['candidate'].identity}")
+
+
+def setup(
+    root: Path,
+    cases: Sequence[Case],
+    treatments: Mapping[Arm, Treatment],
+    repeats: int,
+    cloud: bool,
+    pending: frozenset[Arm],
+) -> None:
+    """Record preparation separately from trial execution."""
+    with (root / "setup.log").open("a") as log:
+        identities = ",".join(str(treatments[arm].identity) for arm in sorted(treatments))
+        log.write(f"{','.join(case.id for case in cases)} {identities} {repeats} {cloud}\n")
+    with (root / "pending.log").open("a") as log:
+        log.write(",".join(sorted(pending)) + "\n")
+
+
 suite = Suite(
     name="tiny",
     version=CONFIG["version"],
@@ -62,4 +109,40 @@ suite = Suite(
     ),
     local_only=CONFIG.get("serial", False),
     max_concurrency=1 if CONFIG.get("serial") else None,
+    capacity_key=lambda treatment: treatment.settings.get("account", "shared"),
+    validate_plan=validate,
+    setup=setup,
 )
+
+
+class PreparedRunner:
+    """A local runner that can only execute on the object prepared for this invocation."""
+
+    def __init__(self) -> None:
+        """Start without a credential."""
+        self.credential: str | None = None
+
+    def setup(
+        self,
+        root: Path,
+        cases: Sequence[Case],
+        treatments: Mapping[Arm, Treatment],
+        repeats: int,
+        cloud: bool,
+        pending: frozenset[Arm],
+    ) -> None:
+        """Capture a synthetic credential. Evict the import cache to require explicit instance ownership."""
+        self.credential = os.environ["FIXTURE_CREDENTIAL"]
+        setup(root, cases, treatments, repeats, cloud, pending)
+        load_suite.cache_clear()
+
+    async def run(self, trial: Trial) -> Observation:
+        """Reject an unprepared instance or one left over from another invocation."""
+        if self.credential != os.environ["FIXTURE_CREDENTIAL"]:
+            raise RuntimeError("runner is not prepared")
+        return await run(trial)
+
+
+if CONFIG.get("prepared"):
+    runner = PreparedRunner()
+    suite = replace(suite, run=runner.run, setup=runner.setup)

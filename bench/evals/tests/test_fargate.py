@@ -21,6 +21,7 @@ import boto3
 import pytest
 from botocore.awsrequest import AWSPreparedRequest, AWSResponse
 
+from paired_evals import Throttled
 from paired_evals.fargate import CloudConfig, CloudTrialError, Fargate, work
 
 BUCKET = "evals-private"
@@ -388,6 +389,36 @@ def test_resume_never_scores_a_result_whose_exit_ecs_no_longer_reports(aws: Fake
     assert (caught.value.kind, caught.value.exit_code) == ("task", None)
     assert len(aws.operations("RunTask")) == 1
     assert not (tmp_path / "again").exists()
+
+
+def test_quota_refusal_requires_confirmed_exit_and_preserves_attempt_claim(aws: FakeAws, tmp_path: Path) -> None:
+    """A refusal is not a result. A killed worker does not authorize automatic retry."""
+
+    def refuse(request: dict[str, object], directory: Path) -> dict[str, object]:
+        raise Throttled(3600, quota=True)
+
+    aws.execute = refuse
+    aws.container = lambda command: aws.run_worker(command) or 137
+    with pytest.raises(CloudTrialError) as killed:
+        asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "c1"}, tmp_path))
+    assert killed.value.exit_code == 137
+    aws.container = aws.run_worker
+    with pytest.raises(Throttled) as refused:
+        asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "c1"}, tmp_path))
+    assert refused.value.quota and refused.value.retry_after_s == 3600
+    with pytest.raises(ValueError, match="different request"):
+        asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "changed"}, tmp_path))
+    assert len([key for key in aws.objects if key.endswith("/claim.json")]) == 2
+    assert not any(key.endswith("/result.json") for key in aws.objects)
+
+
+@pytest.mark.parametrize("delay", [-1, True, "invalid", float("inf")])
+def test_invalid_refusal_is_not_retryable(aws: FakeAws, tmp_path: Path, delay: object) -> None:
+    """Malformed cooldowns must not launch new work or expose request content."""
+    aws.objects[f"{ATTEMPT}refusal.json"] = json.dumps({"kind": "throttled", "retry_after_s": delay}).encode()
+    aws.container = lambda _: 0
+    with pytest.raises(CloudTrialError, match="refusal"):
+        asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "c1"}, tmp_path))
 
 
 def _forged(aws: FakeAws, manifest: object, files: dict[str, bytes] | None = None) -> Callable[[list[str]], int]:

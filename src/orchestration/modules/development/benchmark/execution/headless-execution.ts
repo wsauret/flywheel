@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Schema } from "effect";
 import { canonicalModelId } from "../../../../../infra/providers/model-id.js";
 import type { OwnedProcess } from "../../../../../infra/supervision/launch/owned-subprocess.js";
-import type { LauncherScope } from "../../../../../infra/process-supervisor.js";
+import type { LauncherScope, OwnershipClosure } from "../../../../../infra/process-supervisor.js";
 import { applyWindowsPrivateDirectoryAcl } from "../../../../../infra/platform/files/windows/windows-private-directory-acl.js";
 import { AcpElicitationParamsSchema, AcpSessionMetaSchema, type AcpElicitationParams } from "../../../../../protocol/rpc/acp.js";
 import { decodeExecutionEvidence } from "../../../../../protocol/session/execution-evidence.js";
@@ -74,6 +74,12 @@ interface HeadlessBenchmarkOptions {
   readonly profile: string;
   /** Narrows that export and adds variables to the export process only; absent exports the whole profile. */
   readonly authExport?: HeadlessAuthExport;
+  /** A disposable worker supplies its one-use snapshot instead of exporting a host profile.
+   *  The writer gets a fresh private path per launch and sets its ownership for the subject. */
+  readonly stagedAuth?: { readonly provider: string; readonly directory: string; write(path: string): Promise<void> };
+  /** Watch only the open prompt. A requested cancellation ends the owned launch,
+   *  not just the ACP turn, and fails this attempt without measuring it. */
+  readonly observePrompt?: (sessionId: string, signal: AbortSignal) => Promise<"cancel" | void>;
   /** Canonical model id and effort. The public plan must report this exact pair. */
   readonly model: string;
   readonly effort: ModelSelectionEffort;
@@ -151,9 +157,10 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
   let failure: string | undefined;
   let exitCode: number | null = null;
   let owned: OwnedProcess | undefined;
+  let endingPrompt: Promise<OwnershipClosure> | undefined;
   let stopping: Promise<unknown> | undefined;
   const stop = () => {
-    if (owned && !stopping) {
+    if (owned && !stopping && !endingPrompt) {
       stopping = owned.terminate().catch(() => { failure ??= "subject termination failed"; });
     }
   };
@@ -242,9 +249,11 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
     artifacts.plan = await writeArtifact(join(input.artifactDir, "plan.json"), JSON.stringify(plan));
     const assignment = plan.assignments.find((row) => row.slot.kind === "role" && row.slot.roleId === "chat");
     const route = plan.plans.find((row) => row.model === model);
+    const provider = input.stagedAuth?.provider;
     if (plan.sessionId !== sessionId || plan.profile.effectiveId !== input.profile ||
         assignment?.model !== model || assignment.effort !== input.effort ||
-        route?.kind !== "available" || route.candidates.length === 0) {
+        route?.kind !== "available" || route.candidates.length === 0 ||
+        (provider !== undefined && route.candidates.some(candidate => candidate.providerId !== provider))) {
       throw new Error("subject public model plan refused the requested profile, model, effort, or route");
     }
     if (input.inspectRoles) {
@@ -264,12 +273,27 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
       // A prompt sent while the resumed question's form is open is refused.
       await reasked.promise;
       prompting = true;
-      const response = await call("session/prompt", { sessionId, prompt: [{ type: "text", text: input.message }] });
-      prompting = false;
-      if (response.error === undefined) answer = { kind: "stopped", ...Schema.decodeUnknownSync(PromptResultSchema)(response.result) };
-      else {
-        const reported = Schema.decodeUnknownOption(PromptErrorSchema)(response.error);
-        answer = { kind: "failed", failure: reported._tag === "Some" && reported.value.data ? reported.value.data.failure : "unreported" };
+      const observer = new AbortController();
+      const promptSessionId = sessionId;
+      const watching = input.observePrompt?.(promptSessionId, observer.signal).then(decision => {
+        if (decision !== "cancel" || observer.signal.aborted || failure) return;
+        // ACP cancel stops only the root turn. An attended subject waits for its
+        // children even after that response, so settle the owned launch instead.
+        failure = "subject prompt cancelled by benchmark";
+        endingPrompt = scope.close({ reason: "benchmark prompt cancelled", evidence: { sessionId: promptSessionId } });
+      }).catch(() => { failure ??= "subject prompt observation failed"; stop(); });
+      try {
+        const response = await call("session/prompt", { sessionId, prompt: [{ type: "text", text: input.message }] });
+        if (response.error === undefined) {
+          answer = { kind: "stopped", ...Schema.decodeUnknownSync(PromptResultSchema)(response.result) };
+        } else {
+          const reported = Schema.decodeUnknownOption(PromptErrorSchema)(response.error);
+          answer = { kind: "failed", failure: reported._tag === "Some" && reported.value.data ? reported.value.data.failure : "unreported" };
+        }
+      } finally {
+        prompting = false;
+        observer.abort();
+        await watching;
       }
     }
     owned?.stdin?.end();
@@ -298,21 +322,25 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
   let evidence: HeadlessBenchmarkExecution["evidence"] = { kind: "unavailable", reason: "subject supplied no session id" };
   let total = createBenchmarkAccounting().observe();
   let parent = createBenchmarkAccounting().observe();
-  let closure: Awaited<ReturnType<LauncherScope["close"]>>;
+  let closure: OwnershipClosure;
   let executionFailure: { cause: unknown } | undefined;
   let stage: string | undefined;
   try {
     try {
-      // The stage is in the cell's own temporary folder, which its confinement lets both commands write and read.
-      stage = await mkdtemp(join(env.TMPDIR ?? tmpdir(), "flywheel-auth-bundle-"));
+      // A separate worker uid must not control the parent where its next one-use file is created.
+      stage = await mkdtemp(join(authStageDirectory(input), "flywheel-auth-bundle-"));
       applyWindowsPrivateDirectoryAcl(stage);
       const snapshot = join(stage, "auth.json");
-      const exportLaunch = input.authExport ? { ...launch, env: { ...env, ...input.authExport.environment } } : launch;
-      const exported = await runCaptured(scope, command(authSnapshotExportArgs(input.profile, snapshot, input.authExport)), exportLaunch, artifacts,
-        [["authSnapshot", join(input.artifactDir, "auth-snapshot.txt")], ["authSnapshotStderr", join(input.artifactDir, "auth-snapshot-stderr.txt")]]);
-      if (!exported) {
-        failure = "subject auth snapshot export failed";
-        throw new Error(failure);
+      if (input.stagedAuth) {
+        await input.stagedAuth.write(snapshot);
+      } else {
+        const exportLaunch = input.authExport ? { ...launch, env: { ...env, ...input.authExport.environment } } : launch;
+        const exported = await runCaptured(scope, command(authSnapshotExportArgs(input.profile, snapshot, input.authExport)), exportLaunch, artifacts,
+          [["authSnapshot", join(input.artifactDir, "auth-snapshot.txt")], ["authSnapshotStderr", join(input.artifactDir, "auth-snapshot-stderr.txt")]]);
+        if (!exported) {
+          failure = "subject auth snapshot export failed";
+          throw new Error(failure);
+        }
       }
       owned = await scope.spawnOwned(command(["--headless", "--acp", "--auth-snapshot", snapshot, ...(input.disabledTools ?? []).flatMap(name => ["--disable-tool", name]), "--project-root", input.projectRoot]), launch);
       const driving = drive().catch(() => { failure ??= "subject ACP protocol or settings validation failed"; stop(); });
@@ -341,7 +369,7 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
       stop();
       await stopping;
     }
-    if (sessionId) {
+    if (sessionId && !endingPrompt) {
       evidence = { kind: "unavailable", reason: "subject evidence capture failed" };
       try {
         const read = await runCaptured(scope, command(["events", "evidence", "--session", sessionId, "--project-root", input.projectRoot]), launch, artifacts,
@@ -375,7 +403,7 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
   } catch (cause) {
     executionFailure = { cause };
   } finally {
-    closure = await scope.close();
+    closure = await (endingPrompt ?? scope.close());
     // The subject consumes the snapshot when it starts; a run that ended before that leaves it here.
     if (stage) await rm(stage, { recursive: true, force: true });
   }
@@ -401,6 +429,10 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
     ...(failure ? { reason: failure } : {}),
     evidence, totalAccounting: total, parentAccounting: parent, artifacts,
   };
+}
+
+function authStageDirectory(input: HeadlessBenchmarkInput): string {
+  return input.stagedAuth?.directory ?? input.env.TMPDIR ?? tmpdir();
 }
 
 /** Runs one finite subject command with no input and records its stdout and

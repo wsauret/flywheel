@@ -14,6 +14,8 @@ Each trial has numbered attempts. S3 layout under `s3://{bucket}/{prefix}/{run_i
   an attempt executes at most once.
 - `artifacts/{path}`: the files that `execute` left in its directory.
 - `result.json`: `{"result": {...}, "artifacts": [{"path", "size", "sha256"}]}`. The worker writes it last.
+- `refusal.json`: instead of a result, a provider refusal with only `kind` and `retry_after_s`. Only a confirmed
+  zero exit with no result can signal a throttle. The next attempt gets its own claim and launch token.
 
 The RunTask client token derives from the attempt location, so every RunTask call for an attempt, also from a later
 controller that lost the launch record, names the same task. A result counts only after ECS confirmed a zero exit
@@ -63,6 +65,8 @@ import boto3
 from botocore.client import BaseClient
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+
+from paired_evals import Throttled
 
 LOGGER = logging.getLogger(__name__)
 
@@ -230,6 +234,10 @@ class _Trial:
     def result(self) -> str:
         return f"{self.root}result.json"
 
+    @property
+    def refusal(self) -> str:
+        return f"{self.root}refusal.json"
+
     def artifact(self, path: str) -> str:
         return f"{self.root}artifacts/{path}"
 
@@ -321,6 +329,7 @@ class Fargate:
             ValueError: When an id is unsafe, the request is not JSON within the size limit, or an earlier controller
                 stored a different request for the same ids.
             CloudTrialError: When the trial failed for an infrastructure reason. Never score it.
+            Throttled: The worker reported a provider refusal instead of a result.
         """
         for name, value in (("run_id", run_id), ("trial_id", trial_id)):
             if not isinstance(value, str) or not _ID.fullmatch(value):
@@ -355,9 +364,14 @@ class Fargate:
                 attempt = _Trial(self._config.bucket, f"{root}{number}/")
                 document = _read(self._s3, attempt.bucket, attempt.launch)
                 record = None if document is None else _Launch.parse(document)
+                matches = (
+                    _put_once(self._s3, attempt.bucket, attempt.request, body)
+                    if record is None
+                    else _read(self._s3, attempt.bucket, attempt.request) == body
+                )
+                if not matches:
+                    raise ValueError(f"{attempt.request} holds a different request; start a new run")
                 if record is None or not record.stopped or _exists(self._s3, attempt.bucket, attempt.result):
-                    if not _put_once(self._s3, attempt.bucket, attempt.request, body):
-                        raise ValueError(f"{attempt.request} holds a different request; start a new run")
                     return attempt, record or self._launch(attempt)
                 LOGGER.debug("Attempt %s stopped without a result", attempt.root)
                 number += 1
@@ -517,6 +531,9 @@ class Fargate:
             try:
                 document = _read(self._s3, trial.bucket, trial.result)
                 if document is None:
+                    refusal = _read(self._s3, trial.bucket, trial.refusal)
+                    if refusal is not None:
+                        raise _parse_refusal(refusal)
                     raise CloudTrialError("result", "the trial stopped without writing result.json")
                 result, artifacts = _parse_manifest(document)
                 directory.mkdir(parents=True, exist_ok=True)
@@ -585,12 +602,26 @@ def work(bucket: str, key: str, execute: Execute) -> None:
             raise CloudTrialError("claimed", "another worker already claimed this attempt")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            result = execute(request, root)
+            try:
+                result = execute(request, root)
+            except Throttled as error:
+                s3.put_object(Bucket=bucket, Key=trial.refusal, Body=_encode(error.refusal()))
+                return
             if not isinstance(result, dict):
                 raise ValueError("execute must return a dict")
             _encode({"result": result})
             artifacts = [_upload(s3, trial, root, path) for path in _artifact_files(root)]
         s3.put_object(Bucket=bucket, Key=trial.result, Body=_encode({"result": result, "artifacts": artifacts}))
+
+
+def _parse_refusal(document: bytes) -> Throttled:
+    try:
+        data = json.loads(document)
+        if isinstance(data, dict) and set(data) == {"kind", "retry_after_s"} and data["kind"] in ("quota", "throttled"):
+            return Throttled(data["retry_after_s"], quota=data["kind"] == "quota")
+    except (ValueError, OverflowError):
+        pass
+    raise CloudTrialError("result", "refusal.json is invalid")
 
 
 def _put_once(s3: BaseClient, bucket: str, key: str, body: bytes) -> bool:

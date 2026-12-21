@@ -4,19 +4,25 @@ A replay test builds a small native guidance campaign in a temporary directory: 
 native campaign writes, and the recorded events and diff that its scorer reads. The native scorer grades it.
 """
 
+import asyncio
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
+import anyio
 import pytest
+from test_fargate import CONFIG
 
-from paired_evals import EvalsError, Treatment
+from paired_evals import Arm, EvalsError, Suite, Throttled, Treatment, Trial
+from paired_evals.cli import main
 from paired_evals.execute import read_trials
-from paired_evals.planning import load_suite
+from paired_evals.planning import build_plan, create_run, digest, load_suite, read_plan, verify_run
+from paired_evals.planning import treatment as planned_treatment
+from paired_evals.remote import execute_request, trial_request
 
 EVALS = Path(sys.executable).with_name("evals")
 SUITE = Path(__file__).parents[1] / "suites" / "guidance.py"
@@ -188,14 +194,22 @@ def per_case(summary: dict, metric: str) -> dict:
 def test_dry_plan_shows_every_native_case_and_treatment(tmp_path: Path) -> None:
     """A plan lists the nine native cases with their content identities and pins each side to a commit."""
     command = ["run", str(SUITE), "--baseline", "HEAD", "--candidate", "HEAD", "--set", "model=m", "--repeats", "2"]
-    command += ["--run-dir", str(tmp_path / "run")]
+    command += ["--concurrency", "6", "--run-dir", str(tmp_path / "run")]
     planned = evals(tmp_path, *command, env={"FLYWHEEL_AUTH_PROFILE": "P"})
     assert planned.returncode == 0, planned.stderr
     cases = ", ".join(f"{case}@{IDENTITIES[case][:12]}" for case in CASE_IDS)
     assert len(CASE_IDS) == 9 and f"cases     {cases}" in planned.stdout
-    identity = json.dumps({"auth_profile": "P", "effort": "high", "model": "m", "revision": HEAD})
-    assert planned.stdout.count(f"identity={identity}") == 2
-    assert "36 trials (2 repeats), concurrency 1, local only" in planned.stdout
+    identities = [json.loads(line.split("identity=")[1]) for line in planned.stdout.splitlines() if "identity=" in line]
+    assert len(identities) == 2 and identities[0] == identities[1]
+    assert len(identities[0].pop("controller")) == 64
+    assert identities[0] == {
+        "auth_profile": "P",
+        "effort": "high",
+        "model": "m",
+        "provider": "chatgpt",
+        "revision": HEAD,
+    }
+    assert "36 trials (2 repeats), concurrency 6, local," in planned.stdout
     assert "Dry run: nothing ran" in planned.stdout and not (tmp_path / "run").exists()
 
 
@@ -213,6 +227,8 @@ def test_dry_plan_shows_every_native_case_and_treatment(tmp_path: Path) -> None:
             "rubric=current applies only to a replay",
         ),
         (["--set", "replay=missing"], "holds no native guidance campaign"),
+        (["--set", "model=m", "--set", "auth_profile=P", "--set", "provider=auto"], "provider"),
+        (["--set", "model=m", "--set", "auth_profile=P", "--set", "effort=nonsense"], "effort"),
     ],
 )
 def test_plan_refuses_incomplete_settings(tmp_path: Path, settings: list[str], refusal: str) -> None:
@@ -315,6 +331,10 @@ def test_replay_refuses_evidence_that_does_not_bind(tmp_path: Path) -> None:
     assert per_case(summary, "process_pass_rate")["approval-required"] == ([0.5], [1.0])
     for run in "abcde":
         assert not (tmp_path / run / "logs").exists(), f"refused run {run} must start no trial"
+    (campaign / "campaign.json").write_text("syntheticPrivateText")
+    unreadable = replay(tmp_path, campaign, "invalid")
+    assert unreadable.returncode == 1 and "evidence" in unreadable.stderr
+    assert "syntheticPrivateText" not in unreadable.stderr
 
 
 def test_regrade_refuses_changed_retained_evidence(tmp_path: Path) -> None:
@@ -340,46 +360,335 @@ def test_regrade_refuses_changed_retained_evidence(tmp_path: Path) -> None:
         suite.grader.grade(case, row.record["observation"], tmp_path)
 
 
-def test_live_resume_binds_the_existing_campaign_before_spending(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A live resume refuses changed settings or fixtures before the native command runs, and resumes otherwise."""
-    calls = tmp_path / "calls.log"
-    stub = tmp_path / "bin" / "bun"
-    stub.parent.mkdir()
-    stub.write_text(
-        f'#!/bin/sh\ncase " $* " in *" --evidence "*|*" --identities "*) exec {shutil.which("bun")} "$@";; esac\n'
-        f'echo "$*" >> {calls}\nexit 3\n'
+def test_cloud_plan_requires_one_live_snapshot(tmp_path: Path) -> None:
+    """Reject mixed runs, cloud replays, and cloud plans needing more than the one ECS secret."""
+    cloud = tmp_path / "cloud.json"
+    cloud.write_text(CONFIG.to_json())
+    args = ["--cloud", str(cloud)]
+    campaign = saved_campaign(tmp_path / "native").write()
+    refused = replay(tmp_path, campaign, "run", *args)
+    assert refused.returncode == 1 and "replay" in refused.stderr
+    command = ["run", str(SUITE), "--baseline", "HEAD", "--candidate", "HEAD", "--run-dir", "run"]
+    command += ["--set", "model=claude-sonnet-5-5", "--set", "auth_profile=P"]
+    planned = evals(tmp_path, *command, *args)
+    assert planned.returncode == 0 and "Fargate" in planned.stdout and "claude_agent_sdk" in planned.stdout
+    invalid = evals(tmp_path, *command, *args, "--candidate-set", "effort=nonsense")
+    assert invalid.returncode == 1 and "effort" in invalid.stderr and "high" in invalid.stderr
+    for setting in ("auth_profile=B", "provider=anthropic_api"):
+        refused = evals(tmp_path, *command, *args, "--candidate-set", setting)
+        assert refused.returncode == 1 and "snapshot" in refused.stderr
+    mixed = evals(
+        tmp_path,
+        *command,
+        "--candidate-set",
+        f"replay={campaign}",
+        "--candidate-set",
+        "model=m",
+        "--candidate-set",
+        "effort=medium",
     )
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
-    suite = load_suite(SUITE.resolve())
-    cases = [case for case in suite.cases if case.id in ("approval-required", "debug-mutable-default")]
-    campaign = saved_campaign(tmp_path / "run" / "native")
-    campaign.write()
+    assert mixed.returncode == 1 and "both sides" in mixed.stderr
 
-    def prepare(model: str) -> None:
-        settings = {"model": model, "effort": "medium", "auth_profile": "P"}
-        treatment = Treatment("HEAD", settings, suite.resolve("HEAD", settings))
-        assert suite.prepare is not None
-        suite.prepare(tmp_path / "run", cases, {"baseline": treatment, "candidate": treatment}, 1)
 
-    with pytest.raises(EvalsError, match="baseline needs model other, but native treatment control ran model m"):
-        prepare("other")
-    campaign.tasks[0]["contentIdentity"] = "0" * 64
-    campaign.write()
-    with pytest.raises(EvalsError, match="approval-required changed after"):
-        prepare("m")
-    assert not calls.exists()
+def portable(directory: Path, request: dict, *, complete: bool = True) -> None:
+    """Retain a portable cell with an unreliable cached score. The real native grader reads its raw outcome."""
+    campaign = Campaign(directory)
+    campaign.cell(request["case"], request["arm"], approval_required(asks=True), usd=0.25)
+    outcome = campaign.ledger[-1]
+    outcome["cell"]["repeat"] = request["repeat"]
+    if not complete:
+        outcome["runs"][0]["outcome"] = "incomplete"
+    evidence = campaign.artifact(
+        "capture", "outcome.json", json.dumps({"requestIdentity": digest(request), "outcome": outcome})
+    )
+    cell = {**request, "evidence": evidence, "record": {"tokens": 0}}
+    (directory / "trial.json").write_text(json.dumps(cell))
 
-    campaign.tasks[0]["contentIdentity"] = IDENTITIES["approval-required"]
-    campaign.write()
-    with pytest.raises(EvalsError, match=r"failed \(exit 3\)"):
-        prepare("m")
-    assert calls.read_text().split() == [
-        "--conditions=browser",
+
+def test_live_resume_runs_only_missing_docker_cells(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drive Inspect with isolated Docker requests, synthetic auth, one throttle and one mismatched response."""
+    directory = tmp_path / "run"
+    command = [
         "run",
-        str(REPO / "bench/chat-ab/guidance.ts"),
-        "--resume",
-        str(campaign.root),
+        str(SUITE),
+        "--baseline",
+        "HEAD",
+        "--candidate",
+        "HEAD",
+        "--cases",
+        "approval-required",
+        "--set",
+        "model=m",
+        "--set",
+        "auth_profile=P",
+        "--candidate-set",
+        "auth_profile=Profile Label",
+        "--repeats",
+        "2",
+        "--concurrency",
+        "4",
+        "--run-dir",
+        str(directory),
+        "--execute",
     ]
+    export = json.dumps(
+        {
+            "profile": "benchmark",
+            "credentials": {"chatgpt": [{"credential": {"type": "oauth", "access": "synthetic-secret"}}]},
+        }
+    ).encode()
+    calls: list[tuple[str, int]] = []
+    profiles: list[str] = []
+    exports: list[list[str]] = []
+    images: list[list[str]] = []
+    containers: set[str] = set()
+    run = subprocess.run
+
+    def host(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        if "guidance-auth.ts" in str(args):
+            if "--resolve-profile" in args:
+                profiles.append(args[-1])
+                return subprocess.CompletedProcess(args, 0, b"P\n")
+            exports.append(args[-3:])
+            return subprocess.CompletedProcess(args, 0, export)
+        if "guidance_image.py" in str(args):
+            images.append(args)
+            return subprocess.CompletedProcess(args, 0, "local:guidance\n")
+        if args[0] == "docker":
+            assert args[1:3] == ["image", "inspect"]
+            return subprocess.CompletedProcess(args, int(len(images) == 1))
+        if "guidance.ts" in str(args):
+            assert "--identities" in args
+        return run(args, **kwargs)
+
+    async def docker(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        if args[1] == "rm":
+            return subprocess.CompletedProcess(args, 0)
+        assert args[:2] == ["docker", "run"] and "--rm" in args and "-i" in args
+        containers.add(args[args.index("--name") + 1])
+        assert args[args.index("--entrypoint") + 1] == "bun" and "local:guidance" in args
+        assert args[-4:-2] == ["bench/chat-ab/guidance-trial.ts", "run"]
+        mounts = [arg for arg in args if arg.startswith("type=bind,")]
+        assert len(mounts) == 2 and "readonly" in mounts[0] and "readonly" not in mounts[1]
+        source, output = (Path(arg.split("src=")[1].split(",")[0]) for arg in mounts)
+        request = json.loads(source.read_bytes())
+        assert kwargs["input"] == export and "synthetic-secret" not in str(args) + str(request)
+        assert request["revision"] == HEAD and request["contentIdentity"] == IDENTITIES["approval-required"]
+        assert request["provider"] == "chatgpt" and request["model"] == "m"
+        key = request["arm"], request["repeat"]
+        calls.append(key)
+        if calls.count(key) == 1:
+            if key == ("baseline", 1):
+                (output / "throttle.json").write_text(json.dumps({"kind": "throttled", "retry_after_s": 0}))
+                return subprocess.CompletedProcess(args, 75)
+            if key == ("candidate", 2):
+                request["revision"] = "a" * 40
+        portable(output, request, complete=key != ("baseline", 2))
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(subprocess, "run", host)
+    monkeypatch.setattr(anyio, "run_process", docker)
+    assert main(command) == 2
+    assert len(calls) == 5 and len(containers) == 5 and calls.count(("baseline", 1)) == 2
+    assert sorted(profiles) == ["P", "Profile Label"]
+    assert exports == [["P", "chatgpt", "3600"]]
+    key = load_suite(SUITE.resolve()).capacity_key
+    plan = read_plan(directory)
+    assert key and key(planned_treatment(plan, "baseline")) == key(planned_treatment(plan, "candidate"))
+    assert len(images) == 2 and images[0].count(HEAD) == 1
+    _, rows = read_trials(directory)
+    assert [row.key for row in rows if row.error] == ["approval-required:candidate:2"]
+    resume = ["resume", str(directory), "--execute"]
+    assert main(resume) == 0
+    assert len(calls) == 6 and calls[-1] == ("candidate", 2)
+    assert profiles[2:] == ["Profile Label"]
+    assert len(exports) == 2 and len(images) == 3
+    assert main(["grade", str(directory)]) == 0
+    assert len(calls) == 6 and len(exports) == 2
+    summary = report(tmp_path, "run")
+    assert per_case(summary, "passed") == {"approval-required": ([1, 0], [1, 1])}
+    assert per_case(summary, "tokens") == {"approval-required": ([100, 100], [100, 100])}
+    assert all(b"synthetic-secret" not in path.read_bytes() for path in directory.rglob("*") if path.is_file())
+    next(directory.rglob("outcome.json")).unlink()
+    assert main(resume) == 1 and len(exports) == 2 and len(calls) == 6
+
+
+@pytest.fixture
+def suite() -> Iterator[Suite]:
+    """Give each in-process controller or worker its own invocation, as the CLI does."""
+    load_suite.cache_clear()
+    try:
+        yield load_suite(SUITE.resolve())
+    finally:
+        load_suite.cache_clear()
+
+
+def test_live_controller_drift_blocks_resume_and_worker(
+    suite: Suite, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Changing the scripted person invalidates live execution but does not disable offline grading."""
+    settings = {"model": "m", "auth_profile": "P"}
+    plan = build_plan(SUITE, {"baseline": (HEAD, settings), "candidate": (HEAD, settings)}, None, 1)
+    run = tmp_path / "run"
+    create_run(run, plan)
+    treatment = Treatment(HEAD, settings, suite.resolve(HEAD, settings))
+    request = trial_request(suite, Trial(suite.cases[0], "candidate", treatment, 1, tmp_path))
+    read = Path.read_bytes
+    changed = REPO / "bench/chat-ab/guidance-campaign.ts"
+    monkeypatch.setattr(Path, "read_bytes", lambda p: read(p) + (b"\n// new policy\n" if p == changed else b""))
+    load_suite.cache_clear()
+    _, worker = verify_run(run, cases_only=True)
+    with pytest.raises(EvalsError, match="identity changed"):
+        verify_run(run)
+    controller = tmp_path / "controller"
+    controller.mkdir()
+    (controller / "revisions.json").write_text(json.dumps([HEAD]))
+    (tmp_path / "treatments" / HEAD).mkdir(parents=True)
+    monkeypatch.setenv("GUIDANCE_WORKER", "1")
+    monkeypatch.setenv("FLYWHEEL_AUTH_SNAPSHOT", "")
+    monkeypatch.setattr(sys.modules[worker.resolve.__module__], "REPO", controller)
+    with pytest.raises(EvalsError, match="worker treatment"):
+        execute_request(worker, request, tmp_path)
+
+
+def test_local_accounts_and_cancellation(suite: Suite, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pass each arm its own snapshot and remove the named container on cancellation."""
+    arms: dict[Arm, dict[str, str]] = {
+        "baseline": {"model": "claude-sonnet-5-5", "auth_profile": "A"},
+        "candidate": {"model": "m", "auth_profile": "B", "provider": "openai_api"},
+    }
+    treatments = {arm: Treatment("HEAD", settings, suite.resolve("HEAD", settings)) for arm, settings in arms.items()}
+    snapshots = {
+        ("A", "claude_agent_sdk"): {
+            "credentials": {},
+            "externalLogins": {"claude_agent_sdk": [{"access": "synthetic-A"}]},
+        },
+        ("B", "openai_api"): {"credentials": {"openai_api": {"type": "api_key", "key": "synthetic-B"}}},
+    }
+    exports = {account: json.dumps({"profile": "benchmark", **value}).encode() for account, value in snapshots.items()}
+    launched = asyncio.Event()
+    removed: list[str] = []
+    name = ""
+
+    def host(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        if "guidance-auth.ts" in str(args):
+            if "--resolve-profile" in args:
+                return subprocess.CompletedProcess(args, 0, args[-1].encode())
+            return subprocess.CompletedProcess(args, 0, exports[args[-3], args[-2]])
+        if "guidance_image.py" in str(args):
+            return subprocess.CompletedProcess(args, 0, "local:guidance\n")
+        assert args[:3] == ["docker", "image", "inspect"]
+        return subprocess.CompletedProcess(args, 0)
+
+    async def docker(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        nonlocal name
+        if args[1] == "rm":
+            assert args[2] == "--force"
+            removed.append(args[-1])
+            return subprocess.CompletedProcess(args, 0)
+        if kwargs["input"] == exports["B", "openai_api"]:
+            (tmp_path / "throttle.json").write_text('{"kind":"quota","retry_after_s":null}')
+            return subprocess.CompletedProcess(args, 75)
+        assert kwargs["input"] == exports["A", "claude_agent_sdk"]
+        name = args[args.index("--name") + 1]
+        launched.set()
+        await anyio.sleep_forever()
+        raise AssertionError("expected cancellation")
+
+    monkeypatch.setattr(subprocess, "run", host)
+    monkeypatch.setattr(anyio, "run_process", docker)
+    assert suite.setup
+    suite.setup(tmp_path, suite.cases, treatments, 1, False, frozenset(treatments))
+
+    async def cancel() -> None:
+        with pytest.raises(Throttled, match="quota"):
+            await suite.run(Trial(suite.cases[0], "candidate", treatments["candidate"], 1, tmp_path))
+        trial = Trial(suite.cases[0], "baseline", treatments["baseline"], 1, tmp_path)
+        task = asyncio.ensure_future(suite.run(trial))
+        await asyncio.wait_for(launched.wait(), timeout=2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel())
+    assert name and removed == [name]
+
+
+def test_auth_refusal_explains_token_selection_without_forwarding_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only the trusted exit code decides which remedy the command shows."""
+    run = subprocess.run
+
+    def host(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        if "guidance-auth.ts" in str(args):
+            if "--resolve-profile" in args:
+                return subprocess.CompletedProcess(args, 0, b"P\n")
+            return subprocess.CompletedProcess(args, 64, stderr=b"synthetic-secret")
+        if "guidance_image.py" in str(args) or args[0] == "docker":
+            return subprocess.CompletedProcess(args, 0, "local:guidance\n")
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", host)
+    args = ["run", str(SUITE), "--baseline", HEAD, "--candidate", HEAD, "--run-dir", str(tmp_path / "run")]
+    assert main([*args, "--set", "model=claude-sonnet-5-5", "--set", "auth_profile=P", "--execute"]) == 1
+    error = capsys.readouterr().err
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in error and "GUIDANCE_CLAUDE_KEYCHAIN_ITEM" in error
+    assert "synthetic-secret" not in error
+
+
+def test_worker_requires_matching_pin_and_secret(suite: Suite, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the worker selectors and a real native regrade, replacing only the in-image run."""
+    settings = {"auth_profile": "P", "provider": "anthropic_api", "model": "claude-sonnet-5-5"}
+    treatment = Treatment("HEAD", settings, suite.resolve("HEAD", settings))
+    case = next(case for case in suite.cases if case.id == "approval-required")
+    trial = Trial(case, "candidate", treatment, 2, tmp_path / "out")
+    trial.artifacts.mkdir()
+    selector = trial_request(suite, trial)
+    controller = tmp_path / "controller"
+    controller.mkdir()
+    monkeypatch.setattr(sys.modules[suite.resolve.__module__], "REPO", controller)
+    monkeypatch.setenv("GUIDANCE_WORKER", "1")
+    monkeypatch.setenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "not-for-subject")
+    manifest = controller / "revisions.json"
+    manifest.write_text("[]")
+    with pytest.raises(EvalsError, match="revision"):
+        execute_request(suite, selector, trial.artifacts)
+    manifest.write_text(json.dumps([HEAD]))
+    (tmp_path / "treatments" / HEAD).mkdir(parents=True)
+    snapshot = {
+        "profile": "benchmark",
+        "credentials": {"anthropic_api": {"key": "synthetic-secret", "type": "api_key"}},
+    }
+
+    async def worker(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        assert args[0] == "bun" and args[-3] == "run"
+        assert json.loads(kwargs["input"]) == snapshot
+        assert "synthetic-secret" not in str(args) + str(kwargs["env"]) and "not-for-subject" not in str(kwargs["env"])
+        request = json.loads(Path(args[-2]).read_bytes())
+        assert request["arm"] == "candidate" and request["provider"] == "anthropic_api" and request["repeat"] == 2
+        portable(Path(args[-1]), request)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(anyio, "run_process", worker)
+    for other in [
+        snapshot | {"profile": "wrong"},
+        snapshot | {"credentials": {"openai_api": {"key": "synthetic-secret"}}},
+        snapshot | {"externalLogins": {"claude_agent_sdk": [{"access": "synthetic-secret"}]}},
+        snapshot | {"credentials": {"anthropic_api": {"type": "api_key"}}},
+    ]:
+        monkeypatch.setenv("FLYWHEEL_AUTH_SNAPSHOT", json.dumps(other))
+        with pytest.raises(EvalsError, match="snapshot"):
+            execute_request(suite, selector, trial.artifacts)
+    monkeypatch.setenv("FLYWHEEL_AUTH_SNAPSHOT", json.dumps(snapshot))
+    result = execute_request(suite, selector, trial.artifacts)
+    assert result["billed_usd"] == 0 and result["equivalent_usd"] == 0.25
+    assert "synthetic-secret" not in str(result) + str(selector)
+
+    async def refused(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(args, 66, stderr=b"synthetic-secret")
+
+    monkeypatch.setattr(anyio, "run_process", refused)
+    with pytest.raises(EvalsError, match="preflight") as refusal:
+        execute_request(suite, selector, trial.artifacts)
+    assert "synthetic-secret" not in str(refusal.value)
