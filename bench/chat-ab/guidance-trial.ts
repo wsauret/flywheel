@@ -1,38 +1,32 @@
-import { chmod, chown, cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { Redacted, Schema } from "effect";
 import { createCliLauncher } from "../../src/cli/account-service/runtime-launch.js";
-import { EffortSchema } from "../../src/infra/definitions/workflow/workflow-types.js";
 import { ownedCommandRunner } from "../../src/infra/owned-command.js";
-import type { LauncherScope } from "../../src/infra/process-supervisor.js";
 import { bytesIdentity, structuredIdentity } from "../../src/orchestration/modules/development/benchmark/campaign/content-identity.js";
 import { createJsonFile, readJsonFile } from "../../src/orchestration/modules/development/benchmark/campaign/json-lines.js";
-import { decodeExecutionEvidence } from "../../src/protocol/session/execution-evidence.js";
 import { requireStrictBenchmarkSettlement } from "./benchmark-infrastructure.js";
 import { campaignArtifactReference, readCampaignArtifact } from "./campaign-artifacts.js";
 import { campaignHeadlessOutcome } from "./campaign-execution.js";
 import { captureCampaignResult } from "./campaign-runner.js";
-import { CampaignArtifactSchema, CampaignHash, CampaignId } from "./campaign-store.js";
-import { preparedFlywheelInvocation, type CampaignInvocationCapture, type CampaignSubjectContext } from "./campaign-subject.js";
+import { CampaignArtifactSchema, CampaignHash } from "./campaign-store.js";
+import { preparedFlywheelInvocation, type CampaignInvocationCapture } from "./campaign-subject.js";
 import { ChatOutcomeSchema, type ChatOutcome } from "./chat-store.js";
 import { validateGuidanceSnapshot } from "./guidance-auth.js";
 import { guidanceFamily } from "./guidance-campaign.js";
-import { terminalProviderLimit, watchGuidanceCapacity, type GuidanceThrottle } from "./guidance-capacity.js";
+import type { GuidanceThrottle } from "./guidance-capacity.js";
 import { loadGuidanceCases, type GuidanceTask } from "./guidance-cases.js";
 import { guidanceRecord, type GuidanceRecord } from "./guidance-report.js";
 import { REPO_ROOT } from "./harness-paths.js";
+import {
+  prepareWorkerOutput, publishWorkerArtifacts, workerCapacity, WorkerRequest as Request,
+  workerStagedAuth, workerStrict as strict, workerSubjectContext, workerSubjectDirectory, workerSubjectScope, workerSubjectUid,
+} from "./worker-trial.js";
 
-const Request = Schema.Struct({
-  case: CampaignId, contentIdentity: CampaignHash, arm: Schema.Literals(["baseline", "candidate"]),
-  repeat: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), revision: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)),
-  model: Schema.NonEmptyString, effort: EffortSchema, provider: Schema.NonEmptyString,
-});
 type TrialRequest = typeof Request.Type;
 const Trial = Schema.Struct({ ...Request.fields, record: Schema.Unknown, evidence: CampaignArtifactSchema });
 const Evidence = Schema.Struct({ requestIdentity: CampaignHash, outcome: ChatOutcomeSchema });
-const strict = { onExcessProperty: "error" } as const;
-const uid = 10001;
 
 // The caller can report the failing stage without forwarding any subject output or parser errors.
 const failureCodes = { setup: 64, snapshot: 65, preflight: 66, fixture: 67, subject: 68, capture: 69 };
@@ -57,103 +51,41 @@ export async function gradeGuidanceTrial(directory: string): Promise<GuidanceRec
   return record;
 }
 
-// Bun starts an owned command supervisor before its payload. It must never read a subject-controlled
-// bunfig, preload or HOME as root. Change directory and install the cell environment only after setpriv.
-function subjectScope(scope: LauncherScope): LauncherScope {
-  return {
-    ...scope,
-    open: policy => subjectScope(scope.open(policy)),
-    spawnOwned(command, options) {
-      if (!options?.cwd || !options.env) throw new Error("A trial launch needs a sandbox and a clean environment");
-      const variables = Object.entries(options.env).flatMap(([key, value]) => value === undefined ? [] : [`${key}=${value}`]);
-      return scope.spawnOwned([
-        "setpriv", "--no-new-privs", `--reuid=${uid}`, `--regid=${uid}`, "--clear-groups", "env", "-C", options.cwd, ...variables, ...command,
-      ], { ...options, cwd: "/", env: { PATH: process.env.PATH } });
-    },
-  };
-}
-
-async function ownedDirectory(path: string): Promise<string> {
-  await mkdir(path, { mode: 0o700 });
-  await chown(path, uid, uid);
-  return path;
-}
-
 async function executeTrial(request: TrialRequest, task: GuidanceTask, snapshot: Redacted.Redacted<string>, workspace: string, directory: string, progress: Progress): Promise<GuidanceThrottle | undefined> {
   const source = join("/opt/treatments", request.revision);
   await chmod(source, 0o755);
   const launcher = await createCliLauncher();
   try {
     const control = ownedCommandRunner(launcher.scope);
-    const isolated = subjectScope(launcher.scope);
+    const isolated = workerSubjectScope(launcher.scope);
     const run = ownedCommandRunner(isolated);
     const settings = { model: request.model, effort: request.effort, authProfile: "benchmark" };
     const family = await guidanceFamily({ ...settings, name: "guidance", tasks: [task.id], repeats: 1, treatments: { [request.arm]: request.revision } }, [task], {
       async assign(project, home) {
-        if (!task.challenge) await ownedDirectory(`${project}.git`);
-        const assigned = await control(["chown", "-R", `${uid}:${uid}`, project, home], { cwd: "/", env: { PATH: process.env.PATH } });
+        if (!task.challenge) await workerSubjectDirectory(`${project}.git`);
+        const assigned = await control(["chown", "-R", `${workerSubjectUid}:${workerSubjectUid}`, project, home], { cwd: "/", env: { PATH: process.env.PATH } });
         if (assigned.exitCode !== 0 || assigned.timedOut) throw new Error("Fixture ownership failed");
       },
       run: (command, options) => run(command, { ...options, env: { ...options?.env, BUN_INSTALL_CACHE_DIR: "/opt/fixture-cache" } }),
     });
-    const stagedAuth = {
-      directory: workspace, provider: request.provider,
-      async write(path: string) {
-        await writeFile(path, Redacted.value(snapshot), { flag: "wx", mode: 0o600 });
-        await chown(path, uid, uid);
-        await chown(dirname(path), uid, uid);
-      },
-    };
-    const context = async (projectRoot: string, artifactDir: string): Promise<CampaignSubjectContext> => {
-      const home = await ownedDirectory(join(workspace, crypto.randomUUID()));
-      const tmp = await ownedDirectory(join(workspace, crypto.randomUUID()));
-      return {
-        launcher: isolated, projectRoot, artifactDir, wrapCommand: command => command,
-        env: { PATH: process.env.PATH, HOME: home, TMPDIR: tmp, TMUX_TMPDIR: tmp, FLYWHEEL_AUTH_PROFILE: settings.authProfile, FLYWHEEL_DISABLE_UPDATE_CHECK: "1" },
-      };
-    };
+    const stagedAuth = workerStagedAuth(workspace, request.provider, snapshot);
     progress.stage = "preflight";
-    const preflight = await ownedDirectory(join(workspace, "preflight"));
-    await preparedFlywheelInvocation(source, settings, { stagedAuth }).preflight(await context(preflight, join(directory, "preflight")));
+    const preflight = await workerSubjectDirectory(join(workspace, "preflight"));
+    await preparedFlywheelInvocation(source, settings, { stagedAuth }).preflight(
+      await workerSubjectContext(isolated, workspace, preflight, join(directory, "preflight")),
+    );
     progress.stage = "fixture";
     const sandbox = await family.provision(task, control, workspace, request.arm, "flywheel");
     progress.stage = "subject";
-    const subject = await context(sandbox.dir, directory);
+    const subject = await workerSubjectContext(isolated, workspace, sandbox.dir, directory);
     const cell = { treatment: request.arm, task: task.id, repeat: request.repeat };
     const capture: CampaignInvocationCapture = { executions: [], questionArtifacts: new Map(), answered: new Set(), approvals: 0 };
-    let started = 0;
-    let limit: GuidanceThrottle | undefined;
-    const capacityEvidence = async (args: readonly string[], signal?: AbortSignal): Promise<string> => {
-      const result = await run([process.execPath, "--conditions=browser", join(source, "scripts/source-cli.ts"), "events",
-        ...args, "--project-root", sandbox.dir], { cwd: sandbox.dir, env: subject.env, ...(signal ? { signal } : {}) });
-      if (result.exitCode !== 0 || result.timedOut || result.stdoutTruncated) throw new Error("Guidance capacity evidence is unavailable");
-      return result.stdout;
-    };
-    const providerEvents = (id: string, signal?: AbortSignal) => capacityEvidence(["search", "--session", id,
-      "--type", "model.requested", "--type", "model.response_received", "--type", "chat.turn.stopped",
-      "--since", String(started), "--limit", "0", "--json"], signal);
-    const invocation = preparedFlywheelInvocation(source, settings, {
-      stagedAuth,
-      async observePrompt(id, signal) {
-        started = Date.now();
-        limit = await watchGuidanceCapacity(sandbox.dir, signal, async (member, current) => {
-          if (member !== id) {
-            const evidence = decodeExecutionEvidence(JSON.parse(await capacityEvidence(["evidence", "--session", id], current)));
-            if (evidence.rootSessionId !== id || evidence.projectRoot !== sandbox.dir) throw new Error("Guidance capacity evidence identity does not match");
-            if (!evidence.sessions.some(session => session.sessionId === member)) return { owned: false, events: "" };
-          }
-          return { owned: true, events: await providerEvents(member, current) };
-        });
-        if (limit) return "cancel";
-      },
-    });
+    const capacity = workerCapacity(source, subject);
+    const invocation = preparedFlywheelInvocation(source, settings, { stagedAuth, observePrompt: capacity.observePrompt });
     const result = await invocation.execute(subject, family.message(task, request.arm, "flywheel"), capture, family.challenge?.(task), family.person?.(task));
     if (result.outcome === "failed") {
-      if (result.reason === "subject prompt cancelled by benchmark" && limit) return limit;
-      if (result.reason === "subject turn failed (api_error)" && result.sessionId) {
-        const terminal = terminalProviderLimit(await providerEvents(result.sessionId), result.sessionId, started);
-        if (terminal) return terminal;
-      }
+      const refusal = await capacity.refusal(result);
+      if (refusal) return refusal;
       throw new Error("Guidance subject failed");
     }
     progress.stage = "capture";
@@ -188,9 +120,7 @@ async function runGuidanceTrial(requestPath: string, output: string, progress: P
   const snapshot = Redacted.make(await Bun.stdin.text());
   const secret = validateGuidanceSnapshot(Redacted.value(snapshot), request.provider);
   progress.stage = "setup";
-  await mkdir(output, { recursive: true, mode: 0o700 });
-  await chmod(output, 0o700);
-  if ((await readdir(output)).length) throw new Error("Guidance output directory is not empty");
+  await prepareWorkerOutput(output);
   const workspace = await mkdtemp(join(tmpdir(), "guidance-"));
   try {
     await chmod(workspace, 0o711);
@@ -214,19 +144,7 @@ async function runGuidanceTrial(requestPath: string, output: string, progress: P
 
 /** Copy controller evidence to an existing private mount. Refuse credential echoes before exporting any files. */
 export async function publishGuidanceArtifacts(directory: string, output: string, secrets: readonly Redacted.Redacted<string>[]): Promise<void> {
-  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const bytes = await readFile(join(entry.parentPath, entry.name));
-    if (secrets.some(secret => bytes.includes(Redacted.value(secret)))) throw new Error("Unsafe guidance evidence");
-  }
-  for (const name of await readdir(directory)) {
-    await cp(join(directory, name), join(output, name), { recursive: true, force: false, errorOnExist: true });
-  }
-  // A Linux bind mount belongs to the caller. Root-only captures must remain readable after the worker exits.
-  const owner = await stat(output);
-  if (process.platform === "linux" && owner.uid !== process.getuid?.()) {
-    for (const name of await readdir(output, { recursive: true })) await chown(join(output, name), owner.uid, owner.gid);
-  }
+  await publishWorkerArtifacts(directory, output, secrets, "Unsafe guidance evidence");
 }
 
 if (import.meta.main) {

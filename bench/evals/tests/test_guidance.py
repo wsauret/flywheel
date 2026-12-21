@@ -526,7 +526,7 @@ def suite() -> Iterator[Suite]:
 def test_live_controller_drift_blocks_resume_and_worker(
     suite: Suite, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Changing the scripted person invalidates live execution but does not disable offline grading."""
+    """Changing shared subject launch code invalidates live execution but not the grader."""
     settings = {"model": "m", "auth_profile": "P"}
     plan = build_plan(SUITE, {"baseline": (HEAD, settings), "candidate": (HEAD, settings)}, None, 1)
     run = tmp_path / "run"
@@ -534,10 +534,11 @@ def test_live_controller_drift_blocks_resume_and_worker(
     treatment = Treatment(HEAD, settings, suite.resolve(HEAD, settings))
     request = trial_request(suite, Trial(suite.cases[0], "candidate", treatment, 1, tmp_path))
     read = Path.read_bytes
-    changed = REPO / "bench/chat-ab/guidance-campaign.ts"
+    changed = REPO / "bench/chat-ab/worker-trial.ts"
     monkeypatch.setattr(Path, "read_bytes", lambda p: read(p) + (b"\n// new policy\n" if p == changed else b""))
     load_suite.cache_clear()
     _, worker = verify_run(run, cases_only=True)
+    assert worker.grader.version == suite.grader.version
     with pytest.raises(EvalsError, match="identity changed"):
         verify_run(run)
     controller = tmp_path / "controller"

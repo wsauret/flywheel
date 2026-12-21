@@ -7,7 +7,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 from uuid import uuid4
 
 from paired_evals import ARMS, JSON, Arm, Case, EvalsError, Suite, Treatment
@@ -22,6 +22,9 @@ class SuiteEntry(TypedDict):
     path: str
     name: str
     version: str
+    interpretation: NotRequired[str]
+    pair_order: NotRequired[Literal["balanced"]]
+    separate_measured_cost: NotRequired[Literal[True]]
 
 
 class TreatmentEntry(TypedDict):
@@ -135,9 +138,16 @@ def build_plan(
             "settings": dict(sorted(settings.items())),
             "identity": identity,
         }
+    entry: SuiteEntry = {"path": str(path), "name": suite.name, "version": suite.version}
+    if suite.interpretation is not None:
+        entry["interpretation"] = suite.interpretation
+    if suite.balance_pair_order:
+        entry["pair_order"] = "balanced"
+    if suite.separate_measured_cost:
+        entry["separate_measured_cost"] = True
     return {
         "format": FORMAT,
-        "suite": {"path": str(path), "name": suite.name, "version": suite.version},
+        "suite": entry,
         "treatments": resolved,
         "cases": [case_identity(case) for case in cases],
         "repeats": repeats,

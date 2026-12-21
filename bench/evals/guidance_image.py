@@ -37,16 +37,12 @@ SOURCE = (
     "THIRD-PARTY-NOTICES.md",
     "THIRD-PARTY-LICENSES.txt",
 )
-HARNESS_CODE = (
+WORKER_CODE = (
     ":(glob)bench/chat-ab/*.ts",
     ":(glob)bench/evals/src/**/*.py",
-    ":(glob)bench/evals/suites/**/*.py",
     "bench/evals/guidance_image.py",
-    "bench/evals/Dockerfile.guidance",
 )
-HARNESS_DATA = (
-    "bench/chat-ab/guidance",
-    "bench/chat-ab/tasks",
+WORKER_DATA = (
     "bench/shared/claude-setup-token.ts",
     "bench/shared/runtime.ts",
     "bench/shared/sum.ts",
@@ -54,6 +50,8 @@ HARNESS_DATA = (
     "bench/evals/pyproject.toml",
     "bench/evals/uv.lock",
 )
+HARNESS_CODE = (*WORKER_CODE, ":(glob)bench/evals/suites/**/*.py", "bench/evals/Dockerfile.guidance")
+HARNESS_DATA = (*WORKER_DATA, "bench/chat-ab/guidance", "bench/chat-ab/tasks")
 
 
 def _git(*args: str, cwd: Path = ROOT, data: bytes | None = None) -> bytes:
@@ -65,7 +63,8 @@ def _git(*args: str, cwd: Path = ROOT, data: bytes | None = None) -> bytes:
     ).stdout
 
 
-def _revision(value: str) -> str:
+def pinned_revision(value: str) -> str:
+    """Accept only a full lowercase Git SHA, not a branch or tag name."""
     if not re.fullmatch("[0-9a-f]{40}", value):
         raise argparse.ArgumentTypeError("expected a full lowercase commit SHA")
     return value
@@ -98,7 +97,7 @@ def _fixtures(context: Path) -> None:
         sandbox = json.loads((task / "task.json").read_bytes())["sandbox"]
         if not sandbox.get("paths"):
             continue
-        commit = _revision(sandbox["commit"])
+        commit = pinned_revision(sandbox["commit"])
         commits.add(commit)
         if sandbox.get("setup"):
             # One challenge adds a dependency in its sandbox patch. Warm the patched lock, not the base lock.
@@ -113,15 +112,14 @@ def _fixtures(context: Path) -> None:
         _git("pack-objects", str(controller / ".git/objects/pack/pack"), data=objects)
 
 
-def _prepare(revisions: list[str], context: Path | None) -> str:
-    for revision in revisions:
-        if _git("cat-file", "-t", revision).strip() != b"commit":
-            raise ValueError(f"{revision} is not a commit")
-    manifest = json.dumps(revisions).encode()
-    digest = hashlib.sha256(manifest)
-    tracked = _git("ls-files", "-z", "--", *SOURCE, *HARNESS_CODE, *HARNESS_DATA)
-    additions = _git("ls-files", "-z", "--others", "--exclude-standard", "--", *HARNESS_CODE)
-    for name in sorted((tracked + additions).decode().split("\0")):
+def controller_digest(harness_code: tuple[str, ...], harness_data: tuple[str, ...], staging: Path | None = None) -> str:
+    """Hash exactly the allowed controller files, optionally staging those same bytes."""
+    digest = hashlib.sha256()
+    selected = (*SOURCE, *harness_code, *harness_data)
+    tracked = _git("ls-files", "-z", "--", *selected).decode().split("\0")
+    deleted = _git("ls-files", "-z", "--deleted", "--", *selected).decode().split("\0")
+    additions = _git("ls-files", "-z", "--others", "--exclude-standard", "--", *harness_code).decode().split("\0")
+    for name in sorted((set(tracked) - set(deleted)).union(additions)):
         path = Path(name)
         if not name or any(p.startswith(".") for p in path.parts):
             continue
@@ -132,18 +130,34 @@ def _prepare(revisions: list[str], context: Path | None) -> str:
         mode = 0o755 if source.stat().st_mode & 0o111 else 0o644
         digest.update(f"{name}\0{mode}\0{len(content)}\0".encode())
         digest.update(content)
-        if context:
-            target = context / "controller" / path
+        if staging:
+            target = staging / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
             target.chmod(mode)
-    if context:
-        controller = context / "controller"
+    return digest.hexdigest()
+
+
+def worker_image_digest(revisions: list[str], controller: str) -> str:
+    """Bind the controller contents and packaged revisions to one image tag."""
+    return hashlib.sha256(json.dumps(revisions).encode() + bytes.fromhex(controller)).hexdigest()
+
+
+def prepare_worker_sources(
+    revisions: list[str], context: Path | None, harness_code: tuple[str, ...], harness_data: tuple[str, ...]
+) -> str:
+    """Stage the controller, pinned treatments, their identities, and package install inputs."""
+    for revision in revisions:
+        if _git("cat-file", "-t", revision).strip() != b"commit":
+            raise ValueError(f"{revision} is not a commit")
+    controller = context / "controller" if context else None
+    digest = controller_digest(harness_code, harness_data, controller)
+    if context and controller:
+        manifest = json.dumps(revisions).encode()
         (controller / "revisions.json").write_bytes(manifest)
-        shutil.copyfile(controller / "bench/evals/Dockerfile.guidance", context / "Dockerfile")
+        (controller / "controller.sha256").write_text(digest + "\n")
         for revision in revisions:
             _archive(revision, SOURCE, context / "treatments" / revision)
-        _fixtures(context)
         # Keep the expensive Linux install layer independent of changes to the controller and the source.
         for root in (controller, *(context / "treatments" / r for r in revisions)):
             for name in (*MANIFESTS, "scripts/patch-deps.ts"):
@@ -152,13 +166,21 @@ def _prepare(revisions: list[str], context: Path | None) -> str:
                 target = context / "packages" / root.relative_to(context) / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(root / name, target)
-    return f"flywheel-guidance:{digest.hexdigest()}"
+    return worker_image_digest(revisions, digest)
+
+
+def _prepare(revisions: list[str], context: Path | None) -> str:
+    digest = prepare_worker_sources(revisions, context, HARNESS_CODE, HARNESS_DATA)
+    if context:
+        shutil.copyfile(context / "controller/bench/evals/Dockerfile.guidance", context / "Dockerfile")
+        _fixtures(context)
+    return f"flywheel-guidance:{digest}"
 
 
 def main() -> None:
     """Print the tag of a local build, or compute it without Docker when passed --print-tag."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--revision", action="append", type=_revision, required=True)
+    parser.add_argument("--revision", action="append", type=pinned_revision, required=True)
     parser.add_argument("--tag")
     parser.add_argument("--print-tag", action="store_true")
     args = parser.parse_args()

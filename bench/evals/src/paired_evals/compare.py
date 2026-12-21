@@ -1,12 +1,12 @@
 """Compares the two sides of a run from its saved trials and grade, without running or grading anything."""
 
-from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from statistics import fmean
 from typing import Literal, NotRequired, TypedDict
 
 from paired_evals import ARMS, Arm, Goal
-from paired_evals.execute import Attempt, Record, TrialRow, history, read_trials
+from paired_evals.execute import Attempt, Record, classify_trials, history, read_trials
 from paired_evals.grading import GraderSpec, find_grade
 from paired_evals.planning import SuiteEntry, TreatmentEntry, plan_id, planned_trials, read_plan, trial_key
 
@@ -88,6 +88,7 @@ class Report(TypedDict):
     metrics: list[MetricSummary]
     primary: Primary | None
     cost: dict[MeasureName, Measure]
+    measured_cost: NotRequired[dict[MeasureName, Measure]]
     verdict: Verdict
     reasons: list[str]
 
@@ -107,7 +108,12 @@ def _total(values: list[float | None]) -> Total:
 
 
 def _summarize(
-    name: str, goal: Goal, case_ids: list[str], per_case: dict[str, dict[Arm, list[float | None]]]
+    name: str,
+    goal: Goal,
+    case_ids: list[str],
+    per_case: dict[str, dict[Arm, list[float | None]]],
+    *,
+    binary: bool = False,
 ) -> tuple[MetricSummary, dict[str, float]]:
     """Summarizes one metric and returns the per-case change of every case that both sides cover."""
     paired: dict[str, tuple[float, float]] = {}
@@ -117,18 +123,49 @@ def _summarize(
             paired[case] = (baseline, candidate)
     baseline = fmean(pair[0] for pair in paired.values()) if paired else None
     candidate = fmean(pair[1] for pair in paired.values()) if paired else None
+    change = candidate - baseline if candidate is not None and baseline is not None else None
+    changes = {case: pair[1] - pair[0] for case, pair in paired.items()}
+    if binary and paired:
+        # Every case has the same planned repeat count and only complete pairs enter this calculation.
+        repeats = len(per_case[next(iter(paired))]["baseline"])
+        counts = {case: [per_case[case][arm].count(1) for arm in ARMS] for case in paired}
+        total = repeats * len(counts)
+        baseline = sum(a for a, _ in counts.values()) / total
+        candidate = sum(b for _, b in counts.values()) / total
+        change = sum(b - a for a, b in counts.values()) / total
+        changes = {case: (b - a) / repeats for case, (a, b) in counts.items()}
     summary: MetricSummary = {
         "name": name,
         "goal": goal,
         "baseline": baseline,
         "candidate": candidate,
-        "change": candidate - baseline if candidate is not None and baseline is not None else None,
+        "change": change,
         "paired_cases": len(paired),
         "cases": len(case_ids),
         "unknown_values": {arm: sum(values[arm].count(None) for values in per_case.values()) for arm in ARMS},
         "per_case": per_case,
     }
-    return summary, {case: pair[1] - pair[0] for case, pair in paired.items()}
+    return summary, changes
+
+
+def _cost(planned: dict[str, str], amount: Callable[[str, MeasureName], float | None]) -> dict[MeasureName, Measure]:
+    totals: dict[MeasureName, Measure] = {}
+    for measure in MEASURES:
+        amounts = {arm: [amount(key, measure) for key in planned if f":{arm}:" in key] for arm in ARMS}
+        pairs = [
+            (a, b)
+            for a, b in zip(amounts["baseline"], amounts["candidate"], strict=True)
+            if a is not None and b is not None
+        ]
+        delta = sum(b for _, b in pairs) - sum(a for a, _ in pairs) if pairs else None
+        totals[measure] = {
+            "baseline": _total(amounts["baseline"]),
+            "candidate": _total(amounts["candidate"]),
+            "change": delta if len(pairs) == len(amounts["baseline"]) else None,
+            "paired_change": delta,
+            "pairs": len(pairs),
+        }
+    return totals
 
 
 def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade: Path | None = None) -> Report:
@@ -149,29 +186,20 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
     plan = read_plan(run_dir)
     planned = planned_trials(plan)
     log, rows = read_trials(run_dir)
-    grade = find_grade(run_dir, rows, grader_version, exact_grade) if log else None
+    slots = classify_trials(rows, planned)
+    clean = slots.clean
+    grade = find_grade(run_dir, list(clean.values()), grader_version, exact_grade) if log else None
     grades = grade["trials"] if grade else {}
-
-    by_key: dict[str, list[TrialRow]] = defaultdict(list)
-    for row in rows:
-        by_key[row.key].append(row)
-    clean = {
-        key: found[0]
-        for key, found in by_key.items()
-        if key in planned and len(found) == 1 and found[0].identity == planned[key]
-    }
     records: dict[str, Record] = {key: row.record for key, row in clean.items() if row.record is not None}
     values = {key: grades[key]["metrics"] for key in records if "metrics" in grades.get(key, {})}
     coverage: Coverage = {
         "planned": len(planned),
         "measured": len(records),
-        "missing": [key for key in planned if key not in by_key],
+        "missing": slots.missing,
         "failed": {key: row.error for key, row in clean.items() if row.record is None},
-        "duplicated": sorted(key for key, found in by_key.items() if len(found) > 1),
-        "drifted": sorted(
-            key for key, found in by_key.items() if key in planned and any(r.identity != planned[key] for r in found)
-        ),
-        "unplanned": sorted(key for key in by_key if key not in planned),
+        "duplicated": slots.duplicated,
+        "drifted": slots.drifted,
+        "unplanned": slots.unplanned,
         "ungraded": {key: grades.get(key, {}).get("error", "no grade") for key in records if key not in values},
     }
 
@@ -186,7 +214,7 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
             case: {arm: [values.get(trial_key(case, arm, repeat), {}).get(name) for repeat in repeats] for arm in ARMS}
             for case in case_ids
         }
-        summary, changes = _summarize(name, metric["goal"], case_ids, per_case)
+        summary, changes = _summarize(name, metric["goal"], case_ids, per_case, binary=metric.get("binary", False))
         metrics.append(summary)
         if spec and name == spec["primary"]:
             sign = 1 if metric["goal"] == "higher" else -1
@@ -201,28 +229,14 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
                 "unpaired": [case for case in case_ids if case not in gains],
             }
 
-    def amount(key: str, measure: MeasureName) -> float | None:
-        # The final observation cannot price or time earlier failures. Only the solver times its own retries.
-        if key not in records or clean[key].resumed or (clean[key].retried and measure != "runner_s"):
-            return None
-        return records[key][measure]
+    def measured(key: str, measure: MeasureName) -> float | None:
+        return records[key][measure] if key in records else None
 
-    cost: dict[MeasureName, Measure] = {}
-    for measure in MEASURES:
-        amounts = {arm: [amount(key, measure) for key in planned if f":{arm}:" in key] for arm in ARMS}
-        pairs = [
-            (a, b)
-            for a, b in zip(amounts["baseline"], amounts["candidate"], strict=True)
-            if a is not None and b is not None
-        ]
-        delta = sum(b for _, b in pairs) - sum(a for a, _ in pairs) if pairs else None
-        cost[measure] = {
-            "baseline": _total(amounts["baseline"]),
-            "candidate": _total(amounts["candidate"]),
-            "change": delta if len(pairs) == len(amounts["baseline"]) else None,
-            "paired_change": delta,
-            "pairs": len(pairs),
-        }
+    def all_attempts(key: str, measure: MeasureName) -> float | None:
+        # The final observation cannot price or time earlier failures. Only the solver times its own retries.
+        if key in clean and (clean[key].resumed or (clean[key].retried and measure != "runner_s")):
+            return None
+        return measured(key, measure)
 
     gaps = (
         ("missing results", coverage["missing"]),
@@ -241,7 +255,7 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
     verdict: Verdict = "no verdict"
     if not reasons and primary and primary["gain"] is not None:
         verdict = "improved" if primary["gain"] > 0 else "regressed" if primary["gain"] < 0 else "unchanged"
-    return {
+    report: Report = {
         "run": str(run_dir),
         "plan": plan_id(plan),
         "suite": plan["suite"],
@@ -253,7 +267,10 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
         "coverage": coverage,
         "metrics": metrics,
         "primary": primary,
-        "cost": cost,
+        "cost": _cost(planned, all_attempts),
         "verdict": verdict,
         "reasons": reasons,
     }
+    if plan["suite"].get("separate_measured_cost"):
+        report["measured_cost"] = _cost(planned, measured)
+    return report

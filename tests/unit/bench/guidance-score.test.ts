@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Redacted } from "effect";
 import { campaignHeadlessOutcome } from "../../../bench/chat-ab/campaign-execution.js";
@@ -317,6 +317,20 @@ describe("guidance process score", () => {
 });
 
 describe("guidance campaign", () => {
+  test("refuses a JSON-escaped credential or a filesystem link before publishing any evidence", async () => {
+    const directory = temporary("worker-evidence-");
+    const output = temporary("worker-output-");
+    const artifact = join(directory, "outcome.json");
+    const credential = "fictional\"credential";
+    await writeFile(artifact, JSON.stringify({ text: credential }));
+    await expect(publishGuidanceArtifacts(directory, output, [Redacted.make(credential)])).rejects.toThrow("Unsafe guidance evidence");
+    expect(await readdir(output)).toEqual([]);
+    await writeFile(artifact, "{}");
+    await symlink(artifact, join(directory, "linked.json"));
+    await expect(publishGuidanceArtifacts(directory, output, [])).rejects.toThrow("Unsafe guidance evidence");
+    expect(await readdir(output)).toEqual([]);
+  });
+
   test("a portable challenge regrades moved evidence and counts cumulative usage only once", async () => {
     const root = temporary("guidance-trial-");
     const directory = join(root, "worker");

@@ -9,11 +9,13 @@ import hashlib
 import json
 import sys
 import time
+from collections import defaultdict
+from collections.abc import Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TypedDict
+from typing import Generic, TypedDict, TypeVar
 
 import inspect_ai
 from inspect_ai import Task, task
@@ -238,7 +240,8 @@ def trial_solver(run_dir: str) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         arm = state.metadata["arm"]
         case = cases[state.metadata["case"]]
-        key = trial_key(case.id, arm, state.epoch)
+        repeat = state.metadata.get("repeat", state.epoch)
+        key = trial_key(case.id, arm, repeat)
         if invocation and (saved := invocation.settled.get(key)):
             store().set(RECORD, saved.record)
             if saved.refusals:
@@ -258,7 +261,7 @@ def trial_solver(run_dir: str) -> Solver:
                     treatments[arm],
                     case,
                     arm,
-                    state.epoch,
+                    repeat,
                     root,
                     identity=None if "cloud" in plan else state.metadata["identity"],
                     started_retries=started,
@@ -277,12 +280,30 @@ def trial_solver(run_dir: str) -> Solver:
 
 @task
 def paired_trials(run_dir: str) -> Task:
-    """Returns the Inspect task of a planned run: one sample per case and arm, one epoch per repeat.
+    """Returns the Inspect task of a planned run.
 
     Raises:
         EvalsError: The current suite no longer matches the saved plan.
     """
     plan, _ = verify_run(Path(run_dir))
+    if plan["suite"].get("pair_order") == "balanced":
+        # Inspect repeats one dataset order in every epoch. Explicit slots let the pair order vary.
+        samples = [
+            Sample(
+                id=trial_key(case["id"], arm, repeat),
+                input=case["id"],
+                metadata={
+                    "case": case["id"],
+                    "arm": arm,
+                    "identity": trial_identity(plan, case, arm),
+                    "repeat": repeat,
+                },
+            )
+            for repeat in range(1, plan["repeats"] + 1)
+            for index, case in enumerate(plan["cases"])
+            for arm in (ARMS if (index + repeat) % 2 else reversed(ARMS))
+        ]
+        return Task(dataset=samples, solver=trial_solver(run_dir))
     samples = [
         Sample(
             id=trial_identity(plan, case, arm),
@@ -315,7 +336,9 @@ def execute(run_dir: Path, concurrency: int) -> None:
     logs = _logs(run_dir)
     planned = planned_trials(plan)
     rows = _results(run_dir, plan, logs[0] if logs else None, planned)
-    settled = {row.key: row for row in rows if row.record is not None and planned.get(row.key) == row.identity}
+    slots = classify_trials(rows, planned)
+    slots.require_compatible()
+    settled = {key: row for key, row in slots.clean.items() if row.record is not None}
     pending = planned.keys() - settled.keys()
     if not pending and logs:
         return
@@ -375,6 +398,48 @@ class TrialRow:
     resumed: bool = False
 
 
+_SlotRow = TypeVar("_SlotRow", _Result, TrialRow)
+
+
+@dataclass(frozen=True)
+class TrialSlots(Generic[_SlotRow]):
+    """Partition the saved rows before they are reused, graded, or compared."""
+
+    clean: dict[str, _SlotRow]
+    missing: list[str]
+    duplicated: list[str]
+    drifted: list[str]
+    unplanned: list[str]
+
+    def require_compatible(self) -> None:
+        """Refuse resume before Inspect can reuse or erase conflicting samples."""
+        conflicts = sorted(set(self.duplicated + self.drifted + self.unplanned))
+        if conflicts:
+            raise EvalsError(f"saved trial slots conflict: {', '.join(conflicts)}; refusing to resume")
+
+
+def classify_trials(rows: Sequence[_SlotRow], planned: dict[str, str]) -> TrialSlots[_SlotRow]:
+    """Find unique compatible rows and name missing, duplicated, drifted or unplanned slots."""
+    by_key: dict[str, list[_SlotRow]] = defaultdict(list)
+    for row in rows:
+        by_key[row.key].append(row)
+    return TrialSlots(
+        clean={
+            key: found[0]
+            for key, found in by_key.items()
+            if key in planned and len(found) == 1 and found[0].identity == planned[key]
+        },
+        missing=[key for key in planned if key not in by_key],
+        duplicated=sorted(key for key, found in by_key.items() if len(found) > 1),
+        drifted=sorted(
+            key
+            for key, found in by_key.items()
+            if key in planned and any(row.identity != planned[key] for row in found)
+        ),
+        unplanned=sorted(by_key.keys() - planned.keys()),
+    )
+
+
 class Attempt(TypedDict):
     """One Inspect log of a run: its status and its failed trial keys."""
 
@@ -389,23 +454,23 @@ def _results(root: Path, plan: Plan, log: str | None, planned: dict[str, str]) -
     samples = (read_eval_log(log).samples or []) if log else []
     for sample in samples:
         record: Record | None = None if sample.error else sample.store.get(RECORD)
-        key = trial_key(sample.metadata["case"], sample.metadata["arm"], sample.epoch)
+        key = trial_key(sample.metadata["case"], sample.metadata["arm"], sample.metadata.get("repeat", sample.epoch))
         error = sample.error.message if sample.error else None
         if record is None:
             error = error or "no observation saved"
         rows.append(_Result(key, sample.metadata["identity"], record, sample.store.get(REFUSALS, []), error))
+    slots = classify_trials(rows, planned)
     if "cloud" not in plan and (root / _COMPLETIONS).is_dir():
-        logged = {row.key for row in rows if row.record is not None and planned.get(row.key) == row.identity}
+        recoverable = (*slots.missing, *(key for key, row in slots.clean.items() if row.record is None))
         recovered = {
-            key: saved
-            for key, identity in planned.items()
-            if key not in logged and (saved := _read_completion(root, key, identity)) is not None
+            key: saved for key in recoverable if (saved := _read_completion(root, key, planned[key])) is not None
         }
+        slots.clean.update(recovered)
         for index, row in enumerate(rows):
-            if row.record is None and row.identity == planned.get(row.key) and row.key in recovered:
+            if row.key in recovered:
                 rows[index] = recovered.pop(row.key)
         rows.extend(recovered.values())
-    for row in rows:
+    for row in slots.clean.values():
         if row.record is None:
             continue
         folder = root / row.record["artifacts"]
@@ -454,7 +519,13 @@ def history(run_dir: Path) -> list[Attempt]:
                 "log": Path(name).name,
                 "status": log.status,
                 "trials": len(samples),
-                "failed": [trial_key(s.metadata["case"], s.metadata["arm"], s.epoch) for s in samples if s.error],
+                "failed": [
+                    trial_key(
+                        sample.metadata["case"], sample.metadata["arm"], sample.metadata.get("repeat", sample.epoch)
+                    )
+                    for sample in samples
+                    if sample.error
+                ],
             }
         )
     return attempts

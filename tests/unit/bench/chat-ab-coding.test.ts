@@ -1,15 +1,72 @@
 import { describe, expect, test } from "bun:test";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { codingRedaction, judgeBlocks } from "../../../bench/chat-ab/block-judge.js";
 import { acceptanceTestPaths, captureCodingCell, codingMessage, findCodingTask, type CodingTask } from "../../../bench/chat-ab/coding-task.js";
+import { captureCodingPatch } from "../../../bench/chat-ab/coding-trial.js";
 import type { OwnedCommandRunner } from "../../../src/infra/owned-command.js";
+import type { LauncherScope } from "../../../src/infra/process-supervisor.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 import { unavailableBenchmarkAccounting } from "../../../src/orchestration/modules/development/benchmark/accounting/evidence.js";
 
 const temporary = temporaryDirectories();
 
 describe("coding task", () => {
+  test("does not publish model.patch when Git exits after writing only a prefix", async () => {
+    const directory = temporary("coding-patch-");
+    const exit = { code: 128, signal: null, statusOf: "payload", ownership: "surrendered" } as const;
+    const launcher: LauncherScope = {
+      open: () => launcher,
+      adoptOwned: async () => ({ kind: "refused" }),
+      close: async () => ({ settled: true }),
+      spawnOwned: async () => ({
+        pid: 10, token: "fixture", stdin: undefined, stderr: undefined,
+        stdout: new Blob(["partial diff"]).stream(),
+        exited: Promise.resolve(exit), terminate: async () => exit,
+      }),
+    };
+    const patch = join(directory, "model.patch");
+    await expect(captureCodingPatch({
+      launcher, artifactDir: directory, projectRoot: directory, env: {}, wrapCommand: command => command,
+    }, "a".repeat(40), patch)).rejects.toThrow("Committed patch capture failed");
+    await expect(readFile(patch)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  test("settles expired Git capture without publishing model.patch", async () => {
+    const directory = temporary("coding-patch-timeout-");
+    const exit = { code: 0, signal: null, statusOf: "payload", ownership: "surrendered" } as const;
+    const completion = Promise.withResolvers<typeof exit>();
+    let terminated = false;
+    let closed = false;
+    const stdout = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("partial diff"));
+        void completion.promise.then(() => controller.close());
+      },
+    });
+    const launcher: LauncherScope = {
+      open: () => launcher,
+      adoptOwned: async () => ({ kind: "refused" }),
+      close: async () => { closed = true; return { settled: true }; },
+      spawnOwned: async () => ({
+        pid: 10, token: "fixture", stdin: undefined, stderr: undefined, stdout, exited: completion.promise,
+        terminate: async () => { terminated = true; completion.resolve(exit); return exit; },
+      }),
+    };
+    const path = join(directory, "model.patch");
+    const naturalExit = setTimeout(() => completion.resolve(exit), 25);
+    try {
+      await expect(captureCodingPatch({
+        launcher, artifactDir: directory, projectRoot: directory, env: {}, wrapCommand: command => command,
+      }, "a".repeat(40), path, 1)).rejects.toThrow("Committed patch capture timed out");
+      expect(terminated).toBe(true);
+      expect(closed).toBe(true);
+      await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      clearTimeout(naturalExit);
+    }
+  });
+
   test("states the bug, the constraints, and the workflow shape", () => {
     const message = codingMessage({ summary: "Repair the lock.", constraints: ["Keep the API."], workflow: "review" });
     expect(message).toStartWith("Repair the lock.\n\nConstraints:\n- Keep the API.");

@@ -6,11 +6,11 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from math import isfinite
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from paired_evals import Case, EvalsError, Goal, Grader
-from paired_evals.execute import Record, TrialRow, read_trials
-from paired_evals.planning import digest, verify_run
+from paired_evals.execute import Record, TrialRow, classify_trials, read_trials
+from paired_evals.planning import digest, planned_trials, verify_run
 
 GRADES = "grades"
 
@@ -20,6 +20,7 @@ class MetricSpec(TypedDict):
 
     name: str
     goal: Goal
+    binary: NotRequired[Literal[True]]
 
 
 class GraderSpec(TypedDict):
@@ -49,9 +50,15 @@ class Grade(TypedDict):
 
 def grader_spec(grader: Grader) -> GraderSpec:
     """Returns the identity of a grader: its version and its metric definitions."""
+    metrics: list[MetricSpec] = []
+    for metric in grader.metrics:
+        spec: MetricSpec = {"name": metric.name, "goal": metric.goal}
+        if metric.binary:
+            spec["binary"] = True
+        metrics.append(spec)
     return {
         "version": grader.version,
-        "metrics": [{"name": metric.name, "goal": metric.goal} for metric in grader.metrics],
+        "metrics": metrics,
         "primary": grader.primary,
     }
 
@@ -69,9 +76,12 @@ def _grade_one(grader: Grader, case: Case, record: Record, run_dir: Path) -> Tri
     names = [metric.name for metric in grader.metrics]
     if sorted(values) != sorted(names):
         return {"error": f"the grader returned metrics {sorted(values)}, not {sorted(names)}"}
-    for name, value in values.items():
+    for metric in grader.metrics:
+        name, value = metric.name, values[metric.name]
         if value is not None and (isinstance(value, bool) or not isinstance(value, int | float) or not isfinite(value)):
             return {"error": f"metric {name} is {value!r}, not a finite number or None"}
+        if metric.binary and value not in (None, 0, 1):
+            return {"error": f"metric {name} is {value!r}, not zero, one or None"}
     return {"metrics": values}
 
 
@@ -91,17 +101,18 @@ def grade_run(run_dir: Path) -> tuple[Path, bool]:
     Raises:
         EvalsError: The run has no log yet, or a planned case changed since the run was planned.
     """
-    _, suite = verify_run(run_dir, cases_only=True)
+    plan, suite = verify_run(run_dir, cases_only=True)
     log, rows = read_trials(run_dir)
     if log is None:
         raise EvalsError(f"{run_dir} has no trials to grade yet")
     spec = grader_spec(suite.grader)
-    observed = observations_digest(rows)
+    clean = list(classify_trials(rows, planned_trials(plan)).clean.values())
+    observed = observations_digest(clean)
     folder = run_dir / GRADES
     cases = {case.id: case for case in suite.cases}
     trials = {
         row.key: _grade_one(suite.grader, cases[row.key.split(":")[0]], row.record, run_dir)
-        for row in rows
+        for row in clean
         if row.record is not None
     }
     # Recheck external evidence even when the version is unchanged. A repaired grader can replace a failed

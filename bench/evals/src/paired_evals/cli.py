@@ -32,7 +32,7 @@ from paired_evals.remote import run_worker
 
 # Planning and worker startup do not need the Inspect scheduler or its log readers.
 if TYPE_CHECKING:
-    from paired_evals.compare import Report, Total
+    from paired_evals.compare import Measure, MeasureName, Report, Total
 
 
 def _write(text: str) -> None:
@@ -103,8 +103,19 @@ def _total(measure: "Total") -> str:
     return _number(measure["total"])
 
 
+def _render_cost(label: str, measures: "dict[MeasureName, Measure]") -> None:
+    _write(f"  {label:<16} {'baseline':>26} {'candidate':>26} {'paired change':>16}  pairs")
+    for name, measure in measures.items():
+        _write(
+            f"  {name:<16} {_total(measure['baseline']):>26} {_total(measure['candidate']):>26} "
+            f"{_number(measure['paired_change'], signed=True):>16}  {measure['pairs']}/{measure['baseline']['of']}"
+        )
+
+
 def _render(report: "Report") -> None:
     _write(f"{report['suite']['name']} | plan {report['plan']} | repeats: {report['repeats']}")
+    if interpretation := report["suite"].get("interpretation"):
+        _write(interpretation)
     for arm in ARMS:
         entry = report["treatments"][arm]
         _write(f"  {arm}: {entry['ref']} {json.dumps(entry['settings'], sort_keys=True)}")
@@ -150,12 +161,12 @@ def _render(report: "Report") -> None:
         ]:
             if cases:
                 _write(f"  {label} ({len(cases)}): {', '.join(cases)}")
-    _write(f"  {'trial totals':<16} {'baseline':>26} {'candidate':>26} {'paired change':>16}  pairs")
-    for name, measure in report["cost"].items():
-        _write(
-            f"  {name:<16} {_total(measure['baseline']):>26} {_total(measure['candidate']):>26} "
-            f"{_number(measure['paired_change'], signed=True):>16}  {measure['pairs']}/{measure['baseline']['of']}"
-        )
+    if "measured_cost" in report:
+        _render_cost("All attempts", report["cost"])
+        if report["measured_cost"] != report["cost"]:
+            _render_cost("Measured trials", report["measured_cost"])
+    else:
+        _render_cost("trial totals", report["cost"])
     if any(a["failed"] for a in report["attempts"]):
         _write("Totals cover measured trials only. Failed attempts may have incurred additional cost.")
     reasons = f": {'; '.join(report['reasons'])}" if report["reasons"] else ""
@@ -236,7 +247,7 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def _resume(args: argparse.Namespace) -> int:
-    from paired_evals.execute import read_trials
+    from paired_evals.execute import classify_trials, read_trials
 
     run_dir = args.run_dir.resolve()
     plan, suite = verify_run(run_dir)
@@ -244,7 +255,9 @@ def _resume(args: argparse.Namespace) -> int:
     _describe_plan(plan, suite, concurrency)
     planned = planned_trials(plan)
     log, rows = read_trials(run_dir)
-    settled = {row.key for row in rows if row.record is not None and planned.get(row.key) == row.identity}
+    slots = classify_trials(rows, planned)
+    slots.require_compatible()
+    settled = {key for key, row in slots.clean.items() if row.record is not None}
     pending = [key for key in planned if key not in settled]
     if not args.execute:
         _write(f"Dry run: {len(pending)} of {len(planned)} trials would run: {', '.join(pending) or 'none'}.")

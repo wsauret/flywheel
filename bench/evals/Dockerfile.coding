@@ -1,0 +1,56 @@
+ARG DASEL_IMAGE
+ARG SCC_IMAGE
+ARG TEXTUAL_IMAGE
+FROM ${DASEL_IMAGE} AS dasel
+FROM ${SCC_IMAGE} AS scc
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun
+FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
+FROM ${TEXTUAL_IMAGE}
+
+USER root
+WORKDIR /opt/controller
+ENV PATH=/usr/local/go/bin:/usr/local/bin:$PATH
+RUN unlink /usr/local/bin/bun
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN apt-get update && apt-get install -y --no-install-recommends libseccomp2 util-linux \
+    && rm -r /var/lib/apt/lists/* \
+    && command -v git && command -v go && command -v pytest && command -v setpriv \
+    && useradd --uid 10001 --user-group --create-home --shell /bin/bash subject \
+    && useradd --uid 10002 --user-group --create-home --shell /bin/bash verifier \
+    && test "$(setpriv --reuid=10001 --regid=10001 --clear-groups bun --version)" = 1.4.4 \
+    && ln -s bun /usr/local/bin/bunx
+
+COPY controller/bench/evals/pyproject.toml controller/bench/evals/uv.lock bench/evals/
+# Keep the evals environment off PATH. The task still uses the original editable Textual and pytest.
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    UV_PROJECT_ENVIRONMENT=/opt/evals uv sync --project bench/evals --locked --no-dev --no-cache \
+    --python "$(command -v python3)" --no-python-downloads --no-install-project
+
+COPY packages/ /opt/
+# Share Bun's hardlink cache only among identical dependency and patch inputs.
+RUN set -e; for dir in /opt/controller /opt/treatments/*; do \
+      cd "$dir"; \
+      key=$(sha256sum package.json bunfig.toml bun.lock */package.json scripts/patch-deps.ts | sha256sum | cut -d' ' -f1); \
+      bun install --cache-dir="/opt/install-cache/$key" --frozen-lockfile; \
+    done; rm -r /opt/install-cache
+
+COPY treatments/ /opt/treatments/
+COPY controller/ /opt/controller/
+COPY cases/ /opt/cases/
+COPY --from=dasel /app /opt/cases/dasel-html-document-format/app
+COPY --from=dasel /root/go /opt/cases/dasel-html-document-format/go
+COPY --from=scc /app /opt/cases/scc-bounded-memory-spilling/app
+COPY --from=scc /root/go /opt/cases/scc-bounded-memory-spilling/go
+
+# Both the subject and the verifier stage a fresh /app. The editable package points to /app/src.
+RUN mv /app /opt/cases/textual-kitty-key-phases/app \
+    && mkdir /opt/cases/textual-kitty-key-phases/go \
+    && chmod 0700 /opt/cases /opt/controller /opt/treatments/* \
+    && chmod 0711 /opt/treatments \
+    && for dir in /opt/treatments/*; do install -d -o subject -g subject "$dir/node_modules/.cache" || exit 1; done
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    UV_PROJECT_ENVIRONMENT=/opt/evals uv sync --project bench/evals --locked --no-dev --no-cache \
+    --python "$(command -v python3)" --no-python-downloads --no-editable
+
+ENV CODING_WORKER=1 PAIRED_EVALS_SUITE=/opt/controller/bench/evals/suites/coding.py
+ENTRYPOINT ["/opt/evals/bin/evals"]

@@ -154,10 +154,12 @@ class Metric:
     Attributes:
         name: Metric name.
         goal: ``"higher"`` or ``"lower"`` when a change has a direction, ``"descriptive"`` when it does not.
+        binary: The only measured values are zero and one. Compare exact pass counts before division.
     """
 
     name: str
     goal: Goal
+    binary: bool = False
 
 
 @dataclass(frozen=True)
@@ -227,6 +229,9 @@ class Suite:
         setup: Prepare the controller once before pending work on run or resume. Receives the run directory,
             selected cases, both planned treatments, repeats, cloud flag, and the arms with pending trials.
             Never called when no trial needs to launch. Raise to prevent dispatch.
+        balance_pair_order: Alternate the first arm across cases and repeats in the trial schedule.
+        interpretation: Optional context for interpreting the saved comparison.
+        separate_measured_cost: Report known observation amounts separately from all-attempt totals.
     """
 
     name: str
@@ -242,6 +247,9 @@ class Suite:
     resolve_worker: Callable[[str, Mapping[str, str], JSON], JSON] | None = None
     validate_plan: Callable[[Mapping[Arm, Treatment], bool], None] | None = None
     setup: Callable[[Path, Sequence[Case], Mapping[Arm, Treatment], int, bool, frozenset[Arm]], None] | None = None
+    balance_pair_order: bool = False
+    interpretation: str | None = None
+    separate_measured_cost: bool = False
 
     def __post_init__(self) -> None:
         """Refuse repeated case ids and a concurrency cap below one.

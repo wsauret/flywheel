@@ -4,7 +4,7 @@ The benchmarks measure how well a model, an effort level, and Flywheel's guidanc
 
 This directory contains Flywheel's benchmark harnesses, fixtures, tasks, raw run artifacts, and the runtime/cost menu below. Detailed comparative findings live in `bench/findings/`. The coded role policy lives in `src/orchestration/config/models/role-model-defaults.ts`.
 
-Every runnable fixture works in a public clone. A fixture depends only on content in the public repository: a commit in its history, files inside the task (a vendored `project/` folder), or an empty tree. A patch and setup commands can change any of these sources. `bun run lint:bench-pins`, a step of `bun run lint`, fails when a fixture names a commit that is not an ancestor of HEAD, and it fails in a shallow clone. Tasks that fetch a public upstream source download it at run time.
+Bundled fixtures work in a public clone. They use a commit in its history, files inside the task (a vendored `project/` folder), or an empty tree. A patch and setup commands can change any of these sources. `bun run lint:bench-pins`, a step of `bun run lint`, fails when a fixture names a commit that is not an ancestor of HEAD, and it fails in a shallow clone. Tasks that fetch a public upstream source download it at run time. The separate coding diagnostic panel uses pinned task packages that you supply.
 
 The measured menus on this page are results from the earlier fixtures, which pinned commits of the development repository from before the public history. The public fixtures restore the same defects on a public base or vendor the same files, but a model can see different surrounding code, so their numbers need a new baseline before you compare against them.
 
@@ -14,7 +14,7 @@ The doctrine: recorded findings establish performance only for the model, effort
 
 Use `bun run evals` to ask whether a change improves a suite's primary metric. It starts the standalone [paired-evals](evals/pyproject.toml) package through uv. The project defaults to Python 3.15. The wheel supports Python 3.11 through 3.15. A dry plan resolves both references and prints the cases, repeats, and concurrency. Only `run` and `resume` with `--execute` start trials.
 
-For a working example, [compare two Flywheel revisions on the guidance cases](chat-ab/README.md#compare-revisions-with-paired-evaluations). Run one case in Docker or distribute the full comparison across Fargate tasks. Both use the same Linux image and native scorer.
+For working examples, [run the coding diagnostic panel](#coding-diagnostic-panel) or [compare two revisions on the guidance cases](chat-ab/README.md#compare-revisions-with-paired-evaluations).
 
 ```bash
 bun run evals run suite.py --baseline main --candidate HEAD --repeats 2 --run-dir bench/evals/results/change
@@ -52,6 +52,53 @@ Use `--cloud CONFIG.json` for a suite that can run in a Linux image. The image s
 ```
 
 Replace the examples with your resources. Use a private S3 prefix with restricted access and a retention policy. The [transport contract](evals/src/paired_evals/fargate.py) lists permissions and recovery rules. Planning uses no AWS credentials. Executing can incur compute, storage, and model charges. Keep the controller running. It requests a stop if a task exceeds `max_task_seconds`, which defaults to 24 hours. That leaves a measurement gap, not a product score.
+
+### Coding diagnostic panel
+
+The `flywheel-coding` suite uses three pinned DeepSWE 1.1 tasks: Dasel HTML document format, SCC bounded-memory spilling, and Textual Kitty key phases. Each trial starts the selected Flywheel revision on a fresh task checkout. It grades only `git diff --binary BASE HEAD` on a second fresh checkout with the original verifier. Staged or uncommitted work does not count.
+
+Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 18 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
+
+```bash
+baseline=$(git rev-parse HEAD)
+candidate=$baseline
+bun run evals run bench/evals/suites/coding.py \
+  --baseline "$baseline" --candidate "$candidate" \
+  --set model=gpt-6-luna --set effort=medium --set provider=chatgpt \
+  --set auth_profile=PROFILE --repeats 3 --concurrency 1 \
+  --cloud CONFIG.json --run-dir bench/evals/results/coding
+```
+
+Replace one commit for A/B. Keep the same root Chat model, effort, provider, and profile. Child routing follows the tested revision. This is not a controlled single-model test of descendant requests. `--cases ID` selects a case for a diagnostic probe. Planning does not build an image, use AWS credentials, or write results.
+
+Supply the original task inputs under `TASK_DIR/<case>/<package SHA without sha256:>/`, using the [catalog](evals/coding_cases.json) for case IDs and file hashes. Build the Linux amd64 worker with the same revisions:
+
+```bash
+uv run --locked --project bench/evals python bench/evals/coding_image.py \
+  --task-dir "$TASK_DIR" --revision "$baseline" --revision "$candidate"
+```
+
+Add `--print-tag` to validate the files and compute the tag without Docker. Use the [preconfigured Fargate path](#portable-suites-on-fargate) for a live panel. Pin the Linux amd64 worker image digest in the task definition. The controller must run as root with writable checkout, temporary, and evidence paths. The original subject and verifier each specify 2 CPUs, 8,192 MB of memory, and 20,480 MB of storage. Measure storage headroom for the combined image, writable staging, and retained evidence before launching the panel.
+
+Supply the same access-only snapshot to each Fargate task through `FLYWHEEL_AUTH_SNAPSHOT`, following the [snapshot setup](chat-ab/README.md#run-on-fargate). For ChatGPT, the snapshot must cover the 5,400-second agent deadline plus the time until the last subject starts, including queue, provisioning, staging, and retry delays. The 3,600-second guidance example does not cover that window. Add `--execute` only to start the live run.
+
+For local Docker, omit `--cloud` and set `CODING_TASK_DIR` to the task input root. Each admitted subject gets a fresh access-only snapshot. Local execution verifies in a second container with `--network none`. Fargate verifies in the same worker after the subject settles. Its verifier runs as a separate user and blocks non-Unix socket creation, including TCP loopback. None of the three original verifiers requires TCP loopback. Hidden tests are not available to the subject. Only the original binary reward, aggregate counts, supported integrity flags, and process status leave the verifier. The submitted code and the original verifier share a verifier user during grading, so the reports do not establish adversarial tamper resistance.
+
+```bash
+bun run evals resume bench/evals/results/coding --concurrency 1
+bun run evals grade bench/evals/results/coding
+bun run evals compare bench/evals/results/coding --json
+```
+
+Add `--execute` to `resume` to run only the missing or unmeasured slots. Keep `--concurrency 1` to preserve serial dispatch because resume recalculates concurrency. A native agent timeout is a scored failure even when the original verifier reward is unavailable. Patch collection has a separate 300-second deadline. Provider refusals and missed collection or verifier results for completed subjects are gaps. `compare` withholds a verdict for missing, duplicate, mismatched, or ungraded slots.
+
+Read strict pass rate separately from feature, preservation, patch application, and integrity results. `compare --json` shows results per case and arm, including missing values. The report averages repeats per case before weighting cases equally. Its verdict describes observed movement in this panel, not a demonstrated improvement or regression. Use A/A to measure noise. Confirm changes on fresh tasks before drawing broader conclusions.
+
+Keep each run private. Evidence is under `trials/<case>/<arm>/<repeat>/attempt-*/`. For blinded review, give the reviewer the pinned instruction and neutral copies of `model.patch`, with the mapping held elsewhere. Hide the arm, revision, score, and cost until review ends. Record blockers, test adequacy, design fit, and clarity separately; do not turn them into a quality score.
+
+For integrity review, consult `lookup-events.jsonl` and note the evidence for a human finding. In `coding-reviews.json` beside `plan.json`, map the SHA-256 of the measured `trial.json` to an object with `confirmedSolutionLookup` and an `evidence` citation. Run `grade` again. Confirmed lookup changes strict pass to zero without changing the original verifier reward. No entry means unreviewed.
+
+`trial.json` has recorded wall time, billed and API-equivalent cost, and child-session totals. The cost includes children when measured. `native.json` links to the canonical `evidence` artifact. It lists observed child request models, efforts, providers, and usage. Missing fields are unavailable, not evidence that the child used the root setting. Failed local attempts can also retain accounting in `native.json`. Earlier attempts stay separate from the final observation. Fargate does not return failed-attempt artifacts, so their accounting is unavailable. In `compare --json`, `measured_cost` retains known amounts from measured trials, and `cost` marks incomplete all-attempt amounts unknown. Solver time can include automatic retries in the same invocation.
 
 ## Coding benchmark menu
 

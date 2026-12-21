@@ -23,23 +23,25 @@ import hashlib
 import json
 import os
 import subprocess
-import sys
 from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
+from runpy import run_path
 from statistics import fmean
 from tempfile import TemporaryDirectory
-from uuid import uuid4
 
 import anyio
 
-from paired_evals import JSON, Arm, Case, EvalsError, Grader, Metric, Observation, Suite, Throttled, Treatment, Trial
+from paired_evals import JSON, Arm, Case, EvalsError, Grader, Metric, Observation, Suite, Treatment, Trial
 
 REPO = Path(__file__).resolve().parents[3]
 NATIVE = REPO / "bench" / "chat-ab"
-BUN = ["bun", "--conditions=browser", "run"]
+_SUPPORT = Path(__file__).with_name("worker_support.py")
+_WORKER = run_path(str(_SUPPORT))
+BUN = _WORKER["BUN"]
+_snapshot = _WORKER["snapshot"]
 DRIVER = "bench/chat-ab/guidance-trial.ts"
-PROVIDERS = ("chatgpt", "claude_agent_sdk", "openai_api", "anthropic_api")
+PROVIDERS = _WORKER["PROVIDERS"]
 NATIVE_IDS: dict[Arm, str] = {"baseline": "control", "candidate": "candidate"}
 SHARED = (("model", "model"), ("effort", "effort"), ("auth_profile", "authProfile"))
 SETTINGS = frozenset({"model", "effort", "auth_profile", "provider", "replay", "rubric"})
@@ -126,8 +128,10 @@ def _controller() -> str:
         NATIVE / "guidance-capacity.ts",
         NATIVE / "guidance-cases.ts",
         NATIVE / "tasks.ts",
+        NATIVE / "worker-trial.ts",
         REPO / "bench/shared/claude-setup-token.ts",
         REPO / "bench/evals/Dockerfile.guidance",
+        _SUPPORT,
         REPO / "bench/evals/guidance_image.py",
         REPO / "src/orchestration/agent-runtime/llm/stream/provider-failure.ts",
         REPO / "src/orchestration/app-service/auth/headless/benchmark-auth-file.ts",
@@ -258,95 +262,17 @@ def _resolve_worker(_ref: str, settings: Mapping[str, str], pinned: JSON) -> JSO
 
 
 def _image(revisions: set[str]) -> str:
-    command = [sys.executable, str(REPO / "bench/evals/guidance_image.py")]
-    for revision in sorted(revisions):
-        command.extend(["--revision", revision])
-
-    def builder(*args: str) -> str:
-        return subprocess.run([*command, *args], cwd=REPO, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-
-    tag = builder("--print-tag")
-    inspect = subprocess.run(["docker", "image", "inspect", tag], capture_output=True, check=False)
-    if inspect.returncode and builder() != tag:
-        raise EvalsError("the guidance image inputs changed during the build")
-    return tag
-
-
-def _snapshot(data: bytes, provider: str) -> bytes:
-    """Check selection here. The native reader owns strict credential decoding."""
-    try:
-        snapshot = json.loads(data)
-    except ValueError:
-        snapshot = None
-    if isinstance(snapshot, dict) and snapshot.get("profile") == "benchmark":
-        credentials, logins = snapshot.get("credentials"), snapshot.get("externalLogins", {})
-        selected, other = (logins, credentials) if provider == "claude_agent_sdk" else (credentials, logins)
-        if other == {} and isinstance(selected, dict) and list(selected) == [provider]:
-            match provider, selected[provider]:
-                case "claude_agent_sdk", [{"access": str() as token}] if token:
-                    return data
-                case "chatgpt", [{"credential": {"type": "oauth", "access": str() as token}}] if token:
-                    return data
-                case (("openai_api" | "anthropic_api"), {"type": "api_key", "key": str() as key}) if key:
-                    return data
-    raise EvalsError("expected one benchmark snapshot for the selected provider")
+    return _WORKER["image"](REPO, "guidance", revisions)
 
 
 def _auth(*args: str) -> bytes:
-    result = subprocess.run([*BUN, str(NATIVE / "guidance-auth.ts"), *args], cwd=REPO, capture_output=True, check=False)
-    if result.returncode == 64:
-        raise EvalsError(
-            "Claude setup token unavailable or ambiguous. Set CLAUDE_CODE_OAUTH_TOKEN or select "
-            "flywheel-claude-oauth-token or flywheel-claude-oauth-token-2 with GUIDANCE_CLAUDE_KEYCHAIN_ITEM."
-        )
-    if result.returncode == 65:
-        raise EvalsError("Select a profile with one ChatGPT account.")
-    if result.returncode:
-        raise EvalsError("guidance auth failed; check the selected profile and provider account")
-    return result.stdout
+    return _WORKER["auth"](REPO, *args)
 
 
 async def _docker(request: Path, output: Path, snapshot: bytes, image: str) -> int:
-    name = f"guidance-{uuid4().hex}"
-    command = [
-        "docker",
-        "run",
-        "--rm",
-        "--init",
-        "-i",
-        "--pull=never",
-        "--name",
-        name,
-        "--mount",
-        f"type=bind,src={request},dst=/opt/controller/request.json,readonly",
-        "--mount",
-        f"type=bind,src={output},dst=/opt/controller/evidence",
-        "--entrypoint",
-        "bun",
-        image,
-        *BUN[1:],
-        DRIVER,
-        "run",
-        "request.json",
-        "evidence",
-    ]
-    code = None
-
-    async def launch() -> None:
-        nonlocal code
-        code = (await anyio.run_process(command, input=snapshot, check=False)).returncode
-
-    try:
-        # A plain asyncio cancellation lets run_process wait for normal exit. A task group cancels the CLI too.
-        async with anyio.create_task_group() as group:
-            group.start_soon(launch)
-    finally:
-        # Losing the Docker client does not stop the container.
-        if code not in (0, 75):
-            with anyio.CancelScope(shield=True):
-                await anyio.run_process(["docker", "rm", "--force", name], check=False)
-    assert code is not None
-    return code
+    return await _WORKER["docker"](
+        "guidance", request, output, snapshot, image, "bun", [*BUN[1:], DRIVER, "run", "request.json", "evidence"]
+    )
 
 
 async def _launch(request: Path, output: Path, snapshot: bytes, image: str | None) -> None:
@@ -356,10 +282,7 @@ async def _launch(request: Path, output: Path, snapshot: bytes, image: str | Non
         command = [*BUN, DRIVER, "run", str(request), str(output)]
         env = {"PATH": os.environ["PATH"], "GUIDANCE_WORKER": "1"}
         code = (await anyio.run_process(command, cwd=REPO, env=env, input=snapshot, check=False)).returncode
-    if code == 75 and not (output / "trial.json").exists():
-        refusal = json.loads((output / "throttle.json").read_bytes())
-        if set(refusal) == {"kind", "retry_after_s"} and refusal["kind"] in ("throttled", "quota"):
-            raise Throttled(refusal["retry_after_s"], quota=refusal["kind"] == "quota")
+    _WORKER["refusal"](code, output)
     if code:
         stage = {
             64: "worker setup failed; check the pinned image and writable output mount",

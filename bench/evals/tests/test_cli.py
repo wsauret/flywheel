@@ -332,7 +332,8 @@ def test_changed_inputs_are_refused_without_running(project: Project) -> None:
     """A resume or a grade refuses changed case content, and a resume refuses a changed suite version."""
     project.suite.write_text(
         project.suite.read_text() + "\nfrom dataclasses import replace\n"
-        "suite = replace(suite, resolve=lambda *_: CONFIG.get('identity', True))\n"
+        "suite = replace(suite, resolve=lambda *_: CONFIG.get('identity', True), "
+        "balance_pair_order=CONFIG.get('balance_pair_order', False))\n"
     )
     project.configure(fail=["a:baseline:1"])
     assert project.run("--execute").returncode == 2
@@ -350,6 +351,9 @@ def test_changed_inputs_are_refused_without_running(project: Project) -> None:
     project.configure(identity=1)
     refused = project.evals("resume", str(project.run_dir), "--execute")
     assert refused.returncode == 1 and "run identity changed (treatments)" in refused.stderr
+    project.configure(balance_pair_order=True)
+    refused = project.evals("resume", str(project.run_dir))
+    assert refused.returncode == 1 and "run identity changed (suite)" in refused.stderr
     assert len(project.calls()) == TRIALS and len(project.logs()) == 1
 
 

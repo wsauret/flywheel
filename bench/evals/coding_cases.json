@@ -1,0 +1,53 @@
+{
+  "dasel-html-document-format": {
+    "base": "0dd6132e0c58edbd9b1a5f7ffd00dfab1e6085ad",
+    "package": "sha256:ed40e92c29778c2488fa271593417cf4daa7488352472a990b0340ff8fb49541",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:0529d5659b2d11ee76e3ba13a877043b3e43bcf123f36a840f9cf5b5ade09b78",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "eee0408cb309aa0e077c5078c32a799df61122c0ae638da0b382267a7e042619",
+      "instruction.md": "53a67fd1336d4b281f47b37e809834369ebd9d1d2178c5da2c80fd1b0e4393f8",
+      "task.toml": "e3c55694ce9ad4522c2d21d7d2c8bb9d3be5215d16eb63069554ffd68e722a01",
+      "tests/Dockerfile": "ca38860b2a2e6b9828cdd8e7eff7b58647784023a2f41ae2d715f1f81200bbfd",
+      "tests/config.json": "e7d759b64af0e0924645964ab28c3026a43e6f6cb2ee0a90de0ef7b5ac685840",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "bb1e42d866510f92b7c880bb580eff0fa14b072a7f176e85e2cc99dd4c248d40",
+      "tests/test.sh": "d01f75d8005e4acf291ddb2890b8b7a01491a39fc7f3afbd5ae11b4b0ce0d160"
+    }
+  },
+  "scc-bounded-memory-spilling": {
+    "base": "bc2796e01998ebc2d40818323f93113aed2542ea",
+    "package": "sha256:52b0fbf109608f749676af2cfcf2093cb973292873ce6402e3d3b7013dede2b0",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:483e18c744ab845e5c776f514d4bc27f7e3ff66494f14f20173c73b065bc6f62",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "5003fa7a006fb18f4f563edc6f0ca514a0b141497cb2c1c0ae750a2f199c32ef",
+      "instruction.md": "fc99a21974fa57940e3ff7e9eb81c31b06728cbc39177faf5500667cd51a816e",
+      "task.toml": "ca2b6454417491bb298a26a466c8388558e883dc3ac8497aae12a002170cfa35",
+      "tests/Dockerfile": "3d4c1fba85e1bc64d3a412f20eb4534cb47854d892b6786c48fd0ff63bbffeb8",
+      "tests/config.json": "b8db15513d3a79790bc28c1a8ffc76e713162613d242deddf87d9c53970495e3",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "4c945a497090002daadb33c6ceca8b5e0cdee41ec5fe93a991e172dad5cc560a",
+      "tests/test.sh": "ec3e9327826cbf84ac01c69dee5f0dbc4e622e5a3c948b92bac569da753cf723"
+    }
+  },
+  "textual-kitty-key-phases": {
+    "base": "9737a5ab723f79e59f0a83eb036a3d15fad6b054",
+    "package": "sha256:11e8bcc74ae78928040965b2f03dddf7d2c8ff9480e96b268cae47455693f0cd",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:3b7cbf5e05be13f403362e7eb6dd9c404d3b736a8e2b8b916abd6cfa7efde51e",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "b79d9ead0a67ad9fd94e4d8847cdbb4526159ef7a5ea0674712bc0ec897abb01",
+      "instruction.md": "88a48b1028f82a815f135e122e9b57cc0e942c677cf0dfe49cbc93318e1c5093",
+      "task.toml": "3fbcce994e3480903a993beea7b5834f9bf49ef364836323a51530f1f2622182",
+      "tests/Dockerfile": "8d5c7ea1d70a5b66f813ab0c930e530a988f1f1123ae39cd3203d2585812c697",
+      "tests/config.json": "517ffbb446b43e3dbf215967d7020ee5202de87572e5fc9c3126e3e9d8880587",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "501bd72f9f02628b15fb011592b47b647f3c129f098cb946b43434863d386a5d",
+      "tests/test.sh": "7f743b0f8719ee9f305ba8ba09bab768fb4df03d6ec75fab6912e8c02f03dca1"
+    }
+  }
+}

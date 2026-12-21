@@ -1,7 +1,9 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { basename, join, relative } from "node:path";
 import { setInterval } from "node:timers/promises";
 import { Schema } from "effect";
 import { listDebugLogFiles, resolveDebugLogDirectory } from "../../src/infra/diagnostics/debug-log.js";
+import { errnoCode } from "../../src/infra/platform/files/system-error.js";
 import { ProviderErrorDiagnosticSchema, type ProviderErrorDiagnostic } from "../../src/infra/providers/llm/errors/provider-error-diagnostic.js";
 import { classifyProviderFailure, getRetryAfterMs } from "../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 
@@ -81,27 +83,50 @@ function resetOf(row: RecoveryRecord): number | undefined {
   return resetsAtMs ?? (delayMs === undefined ? undefined : row.ts + delayMs);
 }
 
+function withTrialLogs<T>(projectRoot: string, read: (paths: string[]) => T): T {
+  const dir = resolveDebugLogDirectory(projectRoot);
+  if (process.platform !== "linux") return read(listDebugLogFiles(dir));
+  // Anchor each component to its open parent. A subject can replace .flywheel or log with a link.
+  const descriptors: number[] = [];
+  let path = projectRoot;
+  try {
+    for (const component of ["", ...relative(projectRoot, dir).split("/")]) {
+      try {
+        descriptors.push(openSync(join(path, component), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW));
+      } catch (error) {
+        const code = errnoCode(error);
+        if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return read([]);
+        throw error;
+      }
+      path = `/proc/self/fd/${descriptors.at(-1)}`;
+    }
+    return read(listDebugLogFiles(path));
+  } finally {
+    for (const descriptor of descriptors) closeSync(descriptor);
+  }
+}
+
 /** The runtime owns in-place retries. Inspect only new typed holds, and confirm
  * ownership and freshness before releasing the benchmark cell. The reader runs
  * as the subject, so the controller never opens a subject-controlled database. */
 export async function watchGuidanceCapacity(projectRoot: string, signal: AbortSignal,
   inspect: (sessionId: string, signal: AbortSignal) => Promise<{ readonly owned: boolean; readonly events: string }>, pollMs = 500): Promise<GuidanceThrottle | undefined> {
-  const dir = resolveDebugLogDirectory(projectRoot);
-  const offsets = new Map(listDebugLogFiles(dir).map(path => [path, lstatSync(path).size]));
+  const offsets = withTrialLogs(projectRoot, paths => new Map(paths.map(path => [basename(path), lstatSync(path).size])));
   const pending = new Map<string, RecoveryRecord>();
   const started = Date.now();
-  const readNewDecisions = () => {
-    for (const path of listDebugLogFiles(dir)) {
+  const readNewDecisions = () => withTrialLogs(projectRoot, paths => {
+    for (const path of paths) {
       // Read only complete new records. A resumed prompt shares its predecessor's log directory.
       const descriptor = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
       let lines: string;
       try {
-        const offset = offsets.get(path) ?? 0;
+        const name = basename(path);
+        const offset = offsets.get(name) ?? 0;
         const stat = fstatSync(descriptor);
         if (!stat.isFile() || stat.size <= offset) continue;
         const bytes = Buffer.alloc(stat.size - offset);
         const end = bytes.subarray(0, readSync(descriptor, bytes, 0, bytes.length, offset)).lastIndexOf(10) + 1;
-        offsets.set(path, offset + end);
+        offsets.set(name, offset + end);
         lines = bytes.toString("utf8", 0, end);
       } finally {
         closeSync(descriptor);
@@ -117,7 +142,7 @@ export async function watchGuidanceCapacity(projectRoot: string, signal: AbortSi
         else if (current?.payload.runId === payload.runId) pending.delete(id);
       }
     }
-  };
+  });
   try {
     // A directory watch can omit appends to an existing log. Follow byte offsets instead.
     for await (const _tick of setInterval(pollMs, undefined, { signal })) {
