@@ -204,6 +204,11 @@ export function fakeRuntimeClient(initial: InitialOutputBlocks = {}) {
     ...lanes.client,
   }
 
+  function holdDelta(sessionId: string, delta: OutputDelta): () => void {
+    const patch = sequencer.publish({ cursor: outputCursor(sessionId), payload: { kind: "output.delta", delta } })
+    return () => listener({ type: "patch", patch })
+  }
+
   return {
     client,
     totalCalls: () => totalCalls,
@@ -245,9 +250,8 @@ export function fakeRuntimeClient(initial: InitialOutputBlocks = {}) {
       lastPatch = { type: "patch", patch: sequencer.publish({ cursor: outputCursor(sessionId), payload: { kind: "output.delta", delta: liveDelta(v) } }) }
       listener(lastPatch)
     },
-    liveDelta: (sessionId: string, d: OutputDelta) => {
-      listener({ type: "patch", patch: sequencer.publish({ cursor: outputCursor(sessionId), payload: { kind: "output.delta", delta: d } }) })
-    },
+    holdDelta,
+    liveDelta: (sessionId: string, delta: OutputDelta) => holdDelta(sessionId, delta)(),
     redeliverLastPatch: () => { if (lastPatch) listener(lastPatch) },
     /** Publish a runtime.invalidate on the session's output cursor (rebase by
      *  default: the server announced a new absolute coordinate baseline). */

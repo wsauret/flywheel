@@ -29,7 +29,7 @@ export function mountTranscript(
     })
     createEffect(on(generation, current => {
       if (current === undefined || view.visibleRange()?.window.hasAfter) return
-      void session.hydrateToHead(id, () => mounted && untrack(sessionId) === id).catch(failed)
+      void session.hydrateToHead(id, () => mounted && untrack(sessionId) === id && untrack(generation) === current).catch(failed)
     }))
   })
 

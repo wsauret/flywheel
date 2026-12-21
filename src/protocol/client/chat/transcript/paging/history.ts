@@ -11,12 +11,26 @@ import { TranscriptPages } from "./pages.js"
 type PageRead = HydratedOutputRange & Pick<TranscriptPage, "tailPosition">
 type Direction = "older" | "newer"
 type Edge = { readonly direction: Direction; readonly index: number; readonly blockId: string }
+export type PageLoadResult = "loaded" | "skipped" | "failed"
+type PageAttempt = PageLoadResult | "deferred" | "stale"
+
+const FIRST_STALE_RETRY_MS = 16
+const MAX_STALE_RETRY_MS = 250
+
 interface PendingRead {
   readonly edge: Edge
+  readonly signal: AbortSignal
   readonly promise: Promise<PageRead | undefined>
   readonly expedite: () => void
   readonly dispose: () => void
   touched: number
+}
+
+interface ResumableDemand {
+  readonly result: PromiseWithResolvers<PageLoadResult>
+  state: "queued" | "waiting" | { readonly timer: ReturnType<typeof setTimeout> }
+  started: boolean
+  retryDelayMs: number
 }
 
 /** History belongs to one watched session. Hiding the chat withdraws its
@@ -25,7 +39,7 @@ interface PendingRead {
 export function createTranscriptHistory(options: {
   readonly pageBlocks: number
   readonly window: () => TranscriptView
-  readonly ready: () => boolean
+  readonly availability: () => "ready" | "gap" | "unavailable"
   readonly enqueue: (operation: () => Promise<void>) => Promise<void>
   readonly adopt: (direction: Direction, page: TranscriptPage, held: boolean, readingAhead: boolean) => boolean | undefined
   readonly failed: (direction: Direction, cause: unknown) => void
@@ -38,11 +52,12 @@ export function createTranscriptHistory(options: {
   let position: RuntimePosition | null = null
   const pending = new Map<string, PendingRead>()
   const demands = new Map<Direction, Promise<boolean>>()
+  const resumable = new Map<Direction, ResumableDemand>()
   let walking: PendingRead | undefined
   const stopped = new Map<Direction, string>()
   let prefer: Direction = "older"
 
-  function cancel(): void {
+  function cancelReads(): void {
     reads?.abort()
     reads = undefined
     for (const read of pending.values()) read.dispose()
@@ -53,8 +68,28 @@ export function createTranscriptHistory(options: {
     prefer = "older"
   }
 
-  function reset(): void {
-    cancel()
+  function finishDemand(direction: Direction, demand: ResumableDemand, result: PageLoadResult): void {
+    if (resumable.get(direction) !== demand) return
+    resumable.delete(direction)
+    if (typeof demand.state === "object") clearTimeout(demand.state.timer)
+    demand.result.resolve(result)
+  }
+
+  function cancelPageLoads(scope: "all" | "started" = "all"): void {
+    if (!resumable.size) return
+    // A page queued behind a new window has not chosen its starting row yet.
+    for (const [direction, demand] of resumable) {
+      if (scope === "all" || demand.started) finishDemand(direction, demand, "skipped")
+    }
+    if (scope === "all") cancelReads()
+  }
+
+  function reset(reason: "replace" | "repair" | "gap" = "replace"): void {
+    // A gap leaves held pages intact. A repair also invalidates those pages,
+    // but its seed can retain the view that asked for them.
+    if (reason === "replace" && resumable.size) cancelPageLoads()
+    else cancelReads()
+    if (reason === "gap") return
     pages = undefined
     position = null
   }
@@ -96,6 +131,7 @@ export function createTranscriptHistory(options: {
     }
     const read: PendingRead = {
       edge,
+      signal,
       expedite: () => retry?.expedite(),
       dispose: () => retry?.dispose(),
       touched: direction === "older" ? -1 : Infinity,
@@ -117,7 +153,11 @@ export function createTranscriptHistory(options: {
   /** A refused seam stays available to a gesture. Live tokens do not
    * continually restart a read the runtime could not serve. */
   function pump(): void {
-    if (!collecting || walking || !options.ready()) return
+    if ((!collecting && resumable.size === 0) || options.availability() !== "ready") return
+    for (const [direction, demand] of resumable) {
+      if (demand.state === "waiting") queueDemand(direction, demand)
+    }
+    if (!collecting || walking) return
     const view = options.window()
     // The surface can mount in the first window notification, just before
     // the store publishes readiness. A closed cursor gap resumes here too.
@@ -152,26 +192,63 @@ export function createTranscriptHistory(options: {
     return block && { direction, index: start + offset, blockId: blockIdentity(block) }
   }
 
-  /** Phone reads never own the queue that a jump or recovery needs. A
-   * completed page is consumed synchronously from the current buffer. */
-  async function load(direction: Direction, current: () => boolean): Promise<boolean> {
+  /** Read at the current seam. A completed read still has to meet the window
+   * that received live edits while the request was out. */
+  async function readPage(direction: Direction, current: () => boolean, attempts = 2): Promise<PageAttempt> {
     const edge = edgeOf(direction)
-    if (!edge || !options.ready()) return false
+    if (!edge) return "skipped"
+    const initial = options.availability()
+    if (initial !== "ready") return initial === "gap" ? "deferred" : "skipped"
     const active = collecting
     const held = pages?.page(direction, options.window(), options.pageBlocks)
-    if (held) return options.adopt(direction, held, true, active) === true
-    for (let attempt = 0; attempt < 2; attempt++) {
+    if (held) return options.adopt(direction, held, true, active) === true ? "loaded" : "skipped"
+    for (let attempt = 0; attempt < attempts; attempt++) {
       const read = request(edge)
       read.expedite()
       const page = await read.promise
-      if (!current() || !options.ready() || page?.kind !== "ok") return false
+      if (!current()) return "skipped"
+      // The predecessor can arrive before the cancelled query settles. The
+      // signal still says this answer cannot fill the seam after that gap
+      // or while an authoritative repair has put the live anchor aside.
+      if (read.signal.aborted) return "deferred"
+      const availability = options.availability()
+      if (availability === "gap") return "deferred"
+      if (availability === "unavailable") return "skipped"
+      if (page?.kind !== "ok") return "failed"
       if (stale(read, page)) continue
-      if (!active) return options.adopt(direction, page, false, false) === true
-      if (edgeOf(direction)?.blockId !== edge.blockId) return false
+      if (!active) return options.adopt(direction, page, false, false) === true ? "loaded" : "failed"
+      if (edgeOf(direction)?.blockId !== edge.blockId) return "skipped"
       const prepared = pages?.page(direction, options.window(), options.pageBlocks)
-      if (prepared) return options.adopt(direction, prepared, true, true) === true
+      if (prepared) return options.adopt(direction, prepared, true, true) === true ? "loaded" : "skipped"
     }
-    return false
+    return "stale"
+  }
+
+  function retryStalePage(direction: Direction, demand: ResumableDemand): void {
+    // Keep the first retry fast. Once that also goes stale, use one
+    // attempt at a time and back off while output continues to change.
+    demand.retryDelayMs = demand.retryDelayMs === 0 ? FIRST_STALE_RETRY_MS : Math.min(MAX_STALE_RETRY_MS, demand.retryDelayMs * 2)
+    const timer = setTimeout(() => queueDemand(direction, demand), demand.retryDelayMs)
+    demand.state = { timer }
+  }
+
+  /** The queue is held only for a page attempt, never for readiness or pacing. */
+  function queueDemand(direction: Direction, demand: ResumableDemand): void {
+    demand.state = "queued"
+    const current = () => resumable.get(direction) === demand
+    let result: PageAttempt = "failed"
+    void options.enqueue(async () => {
+      if (!current()) return
+      demand.started = true
+      result = await readPage(direction, current, demand.retryDelayMs === 0 ? 2 : 1)
+    }).then(() => {
+      if (!current()) return
+      if (result === "deferred") {
+        demand.state = "waiting"
+        pump()
+      } else if (result === "stale") retryStalePage(direction, demand)
+      else finishDemand(direction, demand, result)
+    })
   }
 
   return {
@@ -180,7 +257,7 @@ export function createTranscriptHistory(options: {
       const existing = demands.get(direction)
       if (existing) return existing
       let loaded = false
-      const run = async () => { loaded = await load(direction, () => demands.get(direction) === work) }
+      const run = async () => { loaded = await readPage(direction, () => demands.get(direction) === work) === "loaded" }
       // The non-phone pager serializes the full read, including jumps queued
       // behind it. Only the phone can read through a separate page buffer.
       const work: Promise<boolean> = (collecting ? run() : options.enqueue(run)).then(() => loaded).finally(() => {
@@ -189,10 +266,19 @@ export function createTranscriptHistory(options: {
       demands.set(direction, work)
       return work
     },
+    loadPage(direction: Direction): Promise<PageLoadResult> {
+      const current = resumable.get(direction)
+      if (current) return current.result.promise
+      const demand: ResumableDemand = { result: Promise.withResolvers(), state: "queued", started: false, retryDelayMs: 0 }
+      resumable.set(direction, demand)
+      queueDemand(direction, demand)
+      return demand.result.promise
+    },
+    cancelPageLoads,
     readAhead(on: boolean): void {
       if (on === collecting) return
       collecting = on
-      if (!on) { cancel(); return }
+      if (!on) { cancelReads(); return }
       pump()
     },
     /** Keep the old view only across an uninterrupted watch. A new snapshot
@@ -204,7 +290,7 @@ export function createTranscriptHistory(options: {
       // Serialized pages queued behind this snapshot have not chosen an
       // edge yet. Only concurrent phone reads can belong to the old window.
       if (!collecting) return
-      if (moved) cancel()
+      if (moved) cancelReads()
       else {
         pages?.remember(options.window())
         demands.clear()
@@ -237,7 +323,6 @@ export function createTranscriptHistory(options: {
       }
       pages?.apply(delta, options.window(), next)
     },
-    cancel,
     reset,
     pump,
   }

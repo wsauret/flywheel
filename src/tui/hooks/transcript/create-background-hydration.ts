@@ -23,11 +23,13 @@ export function createBackgroundHydration(deps: {
   readonly transcriptCache: TranscriptPaging
   readonly residentBlockBudget: number
 }) {
-  const draining = new Set<string>()
+  const draining = new Map<string, () => boolean>()
 
   async function hydrateToHead(id: string, isForeground: () => boolean): Promise<void> {
-    if (draining.has(id)) return
-    draining.add(id)
+    // A mount that returned can start before the old mount's withdrawn page
+    // settles. Only the pass that still owns a visible surface blocks a start.
+    if (draining.get(id)?.()) return
+    draining.set(id, isForeground)
     try {
       let pages = 0
       while (isForeground()) {
@@ -50,7 +52,7 @@ export function createBackgroundHydration(deps: {
       // reconnect) must not toast. Log and stop; a later re-open re-triggers it.
       log.info("background hydration stopped on error", { sessionId: id, error: errorMessage(err) })
     } finally {
-      draining.delete(id)
+      if (draining.get(id) === isForeground) draining.delete(id)
     }
   }
 

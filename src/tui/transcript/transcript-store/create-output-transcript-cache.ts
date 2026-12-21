@@ -48,7 +48,7 @@ interface Resident {
   lastPageMs?: number
   readonly watches: WatchReading
   reader?: import("../../../protocol/client/chat/transcript/transcript-view.js").TranscriptReader
-  readonly store: TranscriptStore
+  readonly store: ReturnType<typeof createTranscriptStore>
   unsubscribe: () => void
   /** Identity of the resident block-index space; see TranscriptSnapshot.generation. */
   generation: number
@@ -557,19 +557,10 @@ export function createOutputTranscriptCache(deps: {
     return created
   }
 
-  function loadPage(id: string, direction: LoadDirection): Promise<LoadPageResult> {
-    const store = residents.get(id)?.store
-    if (!store) return Promise.resolve("skipped")
-    const generation = store.windowGeneration
-    return (direction === "older" ? store.loadOlder() : store.loadNewer()).then((loaded): LoadPageResult => {
-      if (loaded) return "loaded"
-      // The store answers false both when nothing is left toward the edge and
-      // when its read failed, came back unavailable, or did not meet the
-      // window. Only the second leaves the same window offering that edge.
-      const offered = store.view.blocks.length > 0 && (direction === "older" ? store.view.hasBefore : !store.view.atTail)
-      if (!offered || !store.windowCurrent || store.windowGeneration !== generation || residents.get(id)?.store !== store) return "skipped"
-      throw new Error(`Could not load ${direction === "older" ? "earlier" : "later"} transcript rows.`)
-    })
+  async function loadPage(id: string, direction: LoadDirection): Promise<LoadPageResult> {
+    const result = await residents.get(id)?.store.loadPage(direction)
+    if (result === "failed") throw new Error(`Could not load ${direction === "older" ? "earlier" : "later"} transcript rows.`)
+    return result ?? "skipped"
   }
 
   const snapshotOf = (id: string): TranscriptSnapshot | undefined => {
@@ -683,13 +674,18 @@ export function createOutputTranscriptCache(deps: {
     }
   }
 
-  function retain(id: string): { release(): void } {
+  function retain(id: string) {
     const handle = residents.retain(id)
     if (deferred.delete(id)) {
       dirty.add(id)
       flush("immediate", false)
     }
-    return handle
+    return {
+      release() {
+        handle.release()
+        if (!residents.retained(id)) residents.get(id)?.store.cancelPageLoads()
+      },
+    }
   }
 
   async function open(id: string): Promise<void> {

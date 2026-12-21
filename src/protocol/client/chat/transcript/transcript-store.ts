@@ -10,7 +10,7 @@ import { cursorKey, type RuntimePosition } from "../../../runtime/runtime-ui-pro
 import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtime/cursor-intake.js"
 import type { RuntimeConnection } from "../../runtime/connection.js"
 import { bodyId, boundedWindow, coversResidentSpan, detachedDelta, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
-import { createTranscriptHistory } from "./paging/history.js"
+import { createTranscriptHistory, type PageLoadResult } from "./paging/history.js"
 import type { BlockReplacement, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
 import { readTranscriptGroupChildren } from "./paging/group-children.js"
 import { createEmptyRenderEpisodes } from "./transcript-empty-render.js"
@@ -142,6 +142,14 @@ export interface TranscriptStore {
   dispose(): void
 }
 
+interface ResumableTranscriptStore extends TranscriptStore {
+  /** Share a page across callers. A gap or stale response defers the page.
+   * Only an unusable read fails. */
+  loadPage(direction: "older" | "newer"): Promise<PageLoadResult>
+  /** Withdraw resumable pages when their surface no longer needs them. */
+  cancelPageLoads(): void
+}
+
 export interface TranscriptStoreOptions {
   /** Live watch delivery, including outside a detached window. Reads never
    *  announce historical lines. The count is cumulative for this command. */
@@ -186,7 +194,7 @@ const DEFAULT_MAX_RESIDENT_BLOCKS = 600
 const DEFAULT_RECOVERY_BACKOFF: BackoffOptions = { baseMs: 250, maxMs: 4_000, factor: 2 }
 const DEFAULT_RECOVERY_MAX_ATTEMPTS = 4
 
-export function createTranscriptStore(options: TranscriptStoreOptions): TranscriptStore {
+export function createTranscriptStore(options: TranscriptStoreOptions): ResumableTranscriptStore {
   const mutationEvidence = createMutationEvidenceReader(options)
   const pageBlocks = options.pageBlocks ?? DEFAULT_PAGE_BLOCKS
   const pageBytes = options.pageBytes ?? DEFAULT_PAGE_BYTES
@@ -270,7 +278,9 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     return options.connection.query({ type: "outputRange", sessionId: options.sessionId, request }, { signal })
   }
   const history = createTranscriptHistory({
-    pageBlocks, window: () => view, ready: () => !disposed && status === "ready" && intake.heldPosition !== null && intake.pendingCount === 0,
+    pageBlocks,
+    window: () => view,
+    availability: () => disposed || status !== "ready" || intake.heldPosition === null ? "unavailable" : intake.pendingCount > 0 ? "gap" : "ready",
     enqueue, adopt: adoptPage, query: queryRange,
     failed: (direction, cause) => options.onDiagnostic?.(`${direction} transcript page failed`, cause),
     connection: options.connection,
@@ -314,6 +324,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     if (status === next && unavailable === detail) return
     status = next
     unavailable = detail
+    if (next === "unavailable" || next === "recovery-failed") history.cancelPageLoads()
     emit({ kind: "status" })
   }
 
@@ -448,7 +459,10 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     } finally {
       seedingAdopted = undefined
     }
-    if (reason !== "merge") windowGeneration += 1
+    if (reason !== "merge") {
+      windowGeneration += 1
+      history.cancelPageLoads("started")
+    }
     emit({ kind: "window", reason, adopted })
     setStatus("ready")
     emptyRenders.note(view, "read")
@@ -531,8 +545,10 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
    * work, such as a slow page, and the intake holds only while the read runs:
    * a read that ends without a seed puts the anchor back that it set aside. */
   function rejoin(cause: "attach" | "repair" | "latest" | "repave", holdLive = false): Promise<void> {
-    // Moved coordinates and missed live output leave no held page current.
-    if (cause === "repave" || cause === "repair") history.reset()
+    // Moved coordinates and missed live output leave no held page current,
+    // but a repair can preserve the window that asked for it.
+    if (cause === "repave") history.reset()
+    else if (cause === "repair") history.reset("repair")
     retainRejoinIntent(cause)
     if (holdLive) unanchorLive()
     if (rejoinPending) {
@@ -638,7 +654,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     if (disposed || event.type !== "patch") return
     const { patch } = event
     // The intake also answers "gap" for patches belonging to other cursors.
-    if (intake.accept(patch) === "gap" && cursorKey(patch.cursor) === cursorId) history.cancel()
+    if (intake.accept(patch) === "gap" && cursorKey(patch.cursor) === cursorId) history.reset("gap")
     if (rejoining !== undefined) rejoining.heldPatches = Math.max(rejoining.heldPatches, intake.pendingCount)
     const carried = isOutputPayload(patch.payload) && cursorKey(patch.cursor) === cursorId ? unheldUserMessages(patch.payload.delta, blockIndex) : []
     if (carried.length > 0) emit({ kind: "carried", blocks: carried })
@@ -677,6 +693,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     get unavailable() { return unavailable },
     loadOlder: () => history.load("older"),
     loadNewer: () => history.load("newer"),
+    loadPage: history.loadPage,
+    cancelPageLoads: history.cancelPageLoads,
     readAhead: history.readAhead,
     dropBefore(blockIndexToKeep) {
       const start = view.startBlockIndex
@@ -768,7 +786,10 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
         }
       })
     },
-    jumpToLatest: () => rejoin("latest"),
+    jumpToLatest: () => {
+      history.cancelPageLoads()
+      return rejoin("latest")
+    },
     refresh: () => rejoin("attach"),
     open() {
       return status === "ready" && !showsNothingOfOutput(view) ? Promise.resolve() : rejoin("attach")
@@ -783,6 +804,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
         // a read would only replace that window and lose its row heights.
         found = resolve()
         if (found !== undefined) return
+        history.cancelPageLoads()
         try {
           const settlementRecovery = settlement.requestedBarrier
           const snapshot = await options.connection.query({
