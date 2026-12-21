@@ -1,19 +1,16 @@
-<div class="board" role="img" aria-label="Provider routing order for one turn: subscriptions first, then API keys">
-  <div class="board-head"><span>provider routing &middot; <b>one turn</b></span><span>subscriptions first</span></div>
+<div class="board" role="img" aria-label="Example: when one Claude account reaches its limit, a second account uses its included quota to continue the same turn on the same model. Paid alternatives can serve if authorized and eligible.">
+  <div class="board-head"><span><b>Example: two Claude accounts</b></span><span>one model</span></div>
   <div class="zone">
-    <div class="zone-label"><span class="no">1</span>Subscriptions</div>
-    <div class="prow"><span class="name">Claude</span><span class="accounts">3 accounts</span><span class="chips"><span class="chip on">serving</span></span></div>
-    <div class="prow"><span class="name">ChatGPT</span><span class="accounts">2 accounts</span><span class="chips"><span class="chip">ready</span></span></div>
-    <div class="prow"><span class="name">GitHub Copilot</span><span class="accounts">1 account</span><span class="chips"><span class="chip">ready</span></span></div>
-    <div class="prow"><span class="name">SuperGrok</span><span class="accounts">1 account</span><span class="chips"><span class="chip">ready</span></span></div>
-    <div class="prow"><span class="name">OpenCode Go</span><span class="accounts">1 account</span><span class="chips"><span class="chip">ready</span></span></div>
+    <div class="zone-label"><span class="no">1</span>Included quota</div>
+    <div class="prow"><span class="name">Claude account 1</span><span class="chips"><span class="chip">at limit</span></span></div>
+    <div class="prow"><span class="name">Claude account 2</span><span class="chips"><span class="chip on">takes over</span></span></div>
   </div>
   <div class="zone">
-    <div class="zone-label"><span class="no">2</span>API keys &middot; fallback</div>
+    <div class="zone-label"><span class="no">2</span>Paid fallback</div>
     <div class="prow dim">
-      <span class="name">Anthropic &middot; OpenAI &middot; Google &middot; DeepSeek &middot; OpenRouter</span>
-      <span class="chips"><span class="chip">any OpenAI-compatible endpoint</span></span>
+      <span class="name">Prepaid balance, automatic billing, or API keys</span>
+      <span class="chips"><span class="chip">if allowed and eligible</span></span>
     </div>
   </div>
-  <div class="board-foot"><span class="tick">&#9642;</span>every request records which provider and account served it</div>
+  <div class="board-foot"><span class="tick">&#9642;</span>same model, same turn</div>
 </div>

@@ -1,3 +1,8 @@
+const menu = document.querySelector<HTMLDetailsElement>(".nav-menu");
+menu?.addEventListener("click", (event) => {
+  if (event.target instanceof HTMLAnchorElement) menu.open = false;
+});
+
 const installWidgets = document.querySelectorAll<HTMLElement>(".install");
 
 for (const widget of installWidgets) {

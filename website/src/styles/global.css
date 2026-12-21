@@ -101,7 +101,7 @@
   --space-xs: 8px; --space-sm: 12px; --space-md: 24px;
   --space-lg: 48px; --space-xl: 96px;
   /* type scale: 1.33 ratio, hero fluid */
-  --t-hero: clamp(46px, 6vw, 80px);
+  --t-hero: clamp(min(12vw, 46px), 6vw, 80px);
   --t-h2: clamp(30px, 3.4vw, 44px);
   --t-lede: 18px;
   --t-body: 16.5px;
@@ -112,10 +112,11 @@
   --display: "Schibsted Grotesk", sans-serif;
   --text: "Wix Madefor Text", sans-serif;
   --mono: "Monaspace Argon", monospace;
+  --nav-height: 60px;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
-html { background: var(--ink-0); }
+html { background: var(--ink-0); scroll-padding-top: calc(var(--nav-height) + var(--space-xs)); }
 body { font-family: var(--text); font-size: var(--t-body); line-height: 1.65; color: var(--paper); -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
 a:focus-visible, button:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
@@ -132,7 +133,7 @@ img { display: block; max-width: 100%; height: auto; }
 .mono { font-family: var(--mono); font-size: var(--t-mono); }
 
 header { border-bottom: 1px solid var(--rule-soft); position: sticky; top: 0; z-index: 10; background: var(--ink-0); }
-.nav { display: flex; align-items: center; gap: var(--space-md); height: 60px; }
+.nav { display: flex; align-items: center; gap: var(--space-md); height: var(--nav-height); }
 .brand { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-weight: 700; font-size: 18px; }
 .brand svg { color: var(--signal); }
 .nav-links { display: flex; gap: clamp(12px, 2vw, 26px); margin-left: auto; font-size: var(--t-small); color: var(--paper-dim); }
@@ -180,6 +181,7 @@ h2 { font-family: var(--display); font-weight: 700; font-size: var(--t-h2); line
 
 /* Provider routing board */
 .board { border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--ink-1); overflow: hidden; }
+.body + .board { margin-top: var(--space-md); }
 .board-head { display: flex; justify-content: space-between; gap: var(--space-md); padding: 12px 16px; border-bottom: 1px solid var(--rule-soft); font-family: var(--mono); font-size: 12px; color: var(--paper-faint); }
 .board-head b { color: var(--paper); font-weight: 400; }
 .zone { padding: 14px 16px 16px; }
