@@ -650,6 +650,10 @@ When an agent delegates work that concerns an image it can see, such as one the 
 
 A root chat agent can search and read its own recorded history, and can search, list, and read the earlier chats of its project, filtered by words, dates, and role. A subagent or workflow agent has no access to recorded history and asks its parent for what it needs from it. A search across chats never shows another chat's checkpoint or its reset openings.
 
+## PI-AGENT-171: Chat checks the record before answering about earlier work
+
+A root chat checks the original evidence before answering about earlier work, including later corrections and the outcomes of attempted actions. It searches recorded history if the evidence is missing from context and before saying it cannot find a fact.
+
 ## PI-AGENT-152: A large context section reaches a workflow agent as a file
 
 When a section of a workflow agent's context is larger than 16 KB, the brief keeps its heading and Flywheel's directions. A file holds the exact text of its recorded items, with credentials masked, and the brief names the file with its size and outline. Such sections include the output of the phase before, read outputs, withheld join items, and recorded file edits. The agent receives the same context as before. An agent that cannot read the whole file gets the section in its brief. Every run, retry, reopen, or reset of the attempt finds the same file content.

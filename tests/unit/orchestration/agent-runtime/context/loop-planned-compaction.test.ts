@@ -594,9 +594,9 @@ describe("planned agent-loop compaction", () => {
     expect(resets).toBe(1);
     expect(sessions).toEqual(["parked-surface", "parked-surface", "parked-surface"]);
     expect(JSON.stringify(capturedMessages[1])).toContain("Save the checkpoint now:");
-    // The checkpoint instruction names recall only when its request offers it.
+    // The save prompt asks for search terms only when its request offers recall.
     expect(advertised[1]).toContain("recall");
-    expect(JSON.stringify(capturedMessages[1])).toContain("Use the `recall` tool");
+    expect(JSON.stringify(capturedMessages[1])).toContain("put distinctive search words next to the outcome");
     // A park ends the compaction's admission: the message reads the new choice.
     expect(advertised[2]).not.toContain("recall");
   });

@@ -32,7 +32,7 @@ const RECALL_INPUT_SCHEMA = {
     limit: { type: "number", description: `UTF-16 units per expanded entry, for expand and from. Default ${RECALL_READ_DEFAULT_LIMIT}, max ${RECALL_READ_MAX_LIMIT}.` },
     page: { type: "number", description: "Result page, from 1." },
     scope: { type: "string", enum: ["lineage", "all", "project"], description: "lineage (default): the active branch. all: every branch. project: the project's root chats." },
-    conversation: { type: "string", description: "Session id of another root chat of this project, to search or read its active branch." },
+    conversation: { type: "string", description: "Session ID of a root chat in this project, to search or read its active branch. For expand or from after a project search, use the session ID shown on the hit." },
     since: { type: "string", description: "YYYY-MM-DD, or a date-time with a zone: search or list only from then." },
     until: { type: "string", description: "As `since`, but only until then; a date includes that day." },
     roles: { type: "array", items: { type: "string", enum: RECALL_ROLES }, description: "Search only these roles. Default: every role, or user and assistant in project scope." },
@@ -45,7 +45,13 @@ export function createRecallTool(recall: RecallPort): RuntimeTool {
     name: "recall",
     action: "search",
     isConcurrencySafe: true,
-    description: "Search and read conversation history, including turns that compaction removed. Use it before you redo work. Search with 2 to 4 key words. Results show each entry's id and #coordinate; expand reads entries by either one, and from with count reads on from one. Scope project searches the project's earlier chats, action list lists them, and conversation reads one of them.",
+    // Keep the historical lookup policy with the tool that root chats can use (PI-AGENT-145, PI-AGENT-171).
+    description: "Search and read conversation history, including turns that compaction removed. Use it before you redo work. " +
+      "Before you answer about earlier work, check the original evidence. If it is not already in context, read a known entry directly with expand or search for it. " +
+      "Check for later corrections. Distinguish attempted actions from confirmed results. Search before you say that you cannot find a historical fact. " +
+      "Current-state questions and routine resumption do not require a search. " +
+      "Search with 2 to 4 key words. Results show each entry's id and #coordinate; expand reads entries by either one, and from with count reads on from one. " +
+      "Scope project searches the project's earlier chats, action list lists them, and conversation reads one of them.",
     inputSchema: RECALL_INPUT_SCHEMA,
     async execute(input: RuntimeToolInput, _context: ToolContext): Promise<ToolResult> {
       return executeRecallTool(recall, input);

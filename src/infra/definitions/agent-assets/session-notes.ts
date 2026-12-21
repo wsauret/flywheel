@@ -22,13 +22,18 @@ export function canUseCheckpoint(available: boolean, tools: { has(name: string):
 
 // Working state is written only in the save round before a compaction (PI-AGENT-151): mid-work saves were rarely
 // read back, and a checkpoint written only at the save round recovered as well.
-// The save-round notice alone states what working state holds (Relevant skills, request references, important
-// actions), because that round is the only moment the reader writes it.
+// The save-round notice alone states what working state holds, because that round is the only time the reader writes it.
 const SESSION_NOTES_GUIDANCE_TEMPLATE = `For tasks that may span context windows, keep your working context across compaction with the checkpoint tools. {checkpoint_origin_guidance} The design intent with the user's decisions is limited to ${CHECKPOINT_PART_LIMIT_BYTES.intent.toLocaleString("en-US")} UTF-8 bytes of the text you read, and the working state to ${CHECKPOINT_PART_LIMIT_BYTES.working.toLocaleString("en-US")}; each save reports the size of both. When a write is refused, curate the part it names. {design_intent_guidance} Write working state, such as the current state, the next step, references, and working notes, only in the save round that the runtime asks for before a compaction, not while you work. Use only the scoped checkpoint tools, not Markdown files or ordinary project file tools.\n\nCompaction starts a fresh context without a generated summary; prior conversation messages are not carried into it. After a reset, recover details from the checkpoint{recall_recovery_source}.\n\nDo not mention the checkpoint{recall_bookkeeping} in user-facing messages.\n`;
 
-const SESSION_NOTES_AUTO_COMPACT_FALLBACK_TEMPLATE = "<context_window_reminder>\nThe current context window is exhausted. Do not continue the task or give a final answer in this window. Compaction starts a fresh context without a generated summary; prior conversation messages are not carried into it. Save the checkpoint now: optionally use only `checkpoint_read` in the first response to recover saved context, then use `checkpoint_replace` or `checkpoint_decide` to save the current state, the next step, and the other sections that changed{request_reference_clause}, as well as important actions/tool calls for future reference. Read existing content before replacing it. If you cannot recover saved user intent, leave the existing checkpoint intact rather than replace it with empty recovery prose. {skill_checkpoint_guidance} {design_intent_guidance} {recall_guidance} After saving, continue in the next context; do not use other tools in this exhausted context.\n</context_window_reminder>";
+const SESSION_NOTES_AUTO_COMPACT_FALLBACK_TEMPLATE = "<context_window_reminder>\nThe current context window is exhausted. Do not continue the task or give a final answer in this window. Compaction starts a fresh context without a generated summary; prior conversation messages are not carried into it. " +
+  "Save the checkpoint now: optionally use only `checkpoint_read` in the first response to recover saved context, then use `checkpoint_replace` or `checkpoint_decide` to save the current state, the next step, and the other sections that changed. " +
+  "Save a concise handoff. In Current state, record the task, what is complete, and what remains. Use Open questions for unresolved questions and Next step for the next action. " +
+  "In Working notes, record what you tried, what happened, and why you dropped an approach, when relevant. Leave enough detail to resume. " +
+  "Read existing content before replacing it. If you cannot recover saved user intent, leave the existing checkpoint intact rather than replace it with empty recovery prose. " +
+  "{skill_checkpoint_guidance} {design_intent_guidance} {recall_save_guidance} After saving, continue in the next context; do not use other tools in this exhausted context.\n</context_window_reminder>";
 
-const RECALL_GUIDANCE = "Use the `recall` tool to recover details by durable entry ID.";
+const RECALL_SAVE_GUIDANCE = "In References, save the durable entry IDs you already know for active user requests and useful evidence. Do not guess IDs or search during this save. " +
+  "For important details without a known ID, put distinctive search words next to the outcome in Working notes.";
 const SKILL_CHECKPOINT_GUIDANCE = 'The working state includes a short "Relevant skills" section with the exact IDs of loaded skills that still apply to ongoing work and one short reason each remains relevant. Remove skills for completed phases. Do not copy skill bodies into the checkpoint.';
 /** A child's own checkpoint opens empty even when its brief restates an earlier attempt's checkpoint, and a reset
  *  opening shows it once a save wrote it, so a read before a save finds nothing new. */
@@ -47,8 +52,7 @@ function renderTemplate(template: string, { has, role }: SessionNotesPromptInput
     .replace("{skill_checkpoint_guidance}", skill ? SKILL_CHECKPOINT_GUIDANCE : "")
     .replace("{checkpoint_origin_guidance}", role === "child" ? CHILD_CHECKPOINT_ORIGIN : "")
     .replace("{design_intent_guidance}", role === "root" ? DESIGN_INTENT_GUIDANCE : "")
-    .replace("{recall_guidance}", recall ? RECALL_GUIDANCE : "")
-    .replace("{request_reference_clause}", recall ? ", and the durable recall entry ID of every relevant user request still being solved" : "")
+    .replace("{recall_save_guidance}", recall ? RECALL_SAVE_GUIDANCE : "")
     .replace("{recall_recovery_source}", recall ? ", and durable conversation recall" : "")
     .replace("{recall_bookkeeping}", recall ? " or recall" : "")
     .replace(/ {2,}/g, " ")
