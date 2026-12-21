@@ -290,7 +290,7 @@ async def _launch(request: Path, output: Path, snapshot: bytes, image: str | Non
     else:
         command = [*BUN, DRIVER, "run", str(request), str(output)]
         env = {"PATH": os.environ["PATH"], "GUIDANCE_WORKER": "1"}
-        code = (await anyio.run_process(command, cwd=REPO, env=env, input=snapshot, check=False)).returncode
+        code = await _WORKER["native"](command, cwd=REPO, env=env, snapshot=snapshot)
     _WORKER["refusal"](code, output)
     if code:
         stage = {
@@ -390,19 +390,22 @@ class _Guidance:
                 "repeat": trial.repeat,
                 **{key: identity[key] for key in ("revision", "model", "effort", "provider")},
             }
-            if self.image is None:
-                if os.environ.get("GUIDANCE_WORKER") != "1":
-                    raise EvalsError("guidance execution requires a prepared image")
-                snapshot = _snapshot(worker_snapshot(), identity["provider"])
-            else:
-                profile, provider = _account(trial.treatment)
-                snapshot = self.snapshots[self.profiles[profile], provider]
-            with TemporaryDirectory() as staging:
-                path = Path(staging) / "request.json"
-                path.write_text(json.dumps(request))
-                path.chmod(0o600)
-                await _launch(path, trial.artifacts, snapshot, self.image)
-            record = await anyio.to_thread.run_sync(_portable, trial.artifacts, request)
+            worker = self.image is None
+            with _WORKER["progress"]("guidance", "task", enabled=worker):
+                if worker:
+                    if os.environ.get("GUIDANCE_WORKER") != "1":
+                        raise EvalsError("guidance execution requires a prepared image")
+                    snapshot = _snapshot(worker_snapshot(), identity["provider"])
+                else:
+                    profile, provider = _account(trial.treatment)
+                    snapshot = self.snapshots[self.profiles[profile], provider]
+                with TemporaryDirectory() as staging:
+                    path = Path(staging) / "request.json"
+                    path.write_text(json.dumps(request))
+                    path.chmod(0o600)
+                    await _launch(path, trial.artifacts, snapshot, self.image)
+                with _WORKER["progress"]("guidance", "verification", enabled=worker):
+                    record = await anyio.to_thread.run_sync(_portable, trial.artifacts, request)
             binding = {"request": request, "case_identity": request["contentIdentity"]}
         requests = record["requests"] or {}
         return Observation(

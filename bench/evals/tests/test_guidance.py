@@ -640,7 +640,7 @@ def test_auth_refusal_explains_token_selection_without_forwarding_stderr(
 
 @pytest.mark.parametrize("provider", ["anthropic_api", "opencode_go"])
 def test_worker_requires_matching_pin_and_secret(
-    suite: Suite, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str
+    suite: Suite, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], provider: str
 ) -> None:
     """Use the worker selectors and a real native regrade, replacing only the in-image run."""
     settings = {"auth_profile": "P", "provider": provider, "model": "synthetic-model"}
@@ -674,10 +674,13 @@ def test_worker_requires_matching_pin_and_secret(
         assert args[0] == "bun" and args[-3] == "run"
         assert json.loads(kwargs["input"]) == snapshot
         assert "synthetic-secret" not in str(args) + str(kwargs["env"]) and "not-for-subject" not in str(kwargs["env"])
+        (fd,) = kwargs.get("pass_fds", ())
+        assert fd > 2 and kwargs["env"]["FLYWHEEL_WORKER_PROGRESS_FD"] == str(fd)
+        os.write(fd, b'{"kind":"eval_progress","suite":"guidance","stage":"prompt","event":"started","elapsedMs":0}\n')
         request = json.loads(Path(args[-2]).read_bytes())
         assert request["arm"] == "candidate" and request["provider"] == provider and request["repeat"] == 2
         portable(Path(args[-1]), request)
-        return subprocess.CompletedProcess(args, 0)
+        return subprocess.CompletedProcess(args, 0, stdout=b"private stdout", stderr=b"private stderr")
 
     monkeypatch.setattr(anyio, "run_process", worker)
     invalid_snapshots = [
@@ -705,9 +708,19 @@ def test_worker_requires_matching_pin_and_secret(
         with pytest.raises(EvalsError, match="snapshot"):
             execute_request(suite, selector, trial.artifacts)
     monkeypatch.setenv("FLYWHEEL_AUTH_SNAPSHOT", json.dumps(snapshot))
+    capfd.readouterr()
     result = execute_request(suite, selector, trial.artifacts)
     assert result["billed_usd"] == 0 and result["equivalent_usd"] == 0.25
     assert "synthetic-secret" not in str(result) + str(selector)
+    logs = capfd.readouterr()
+    assert [(event["stage"], event["event"]) for event in map(json.loads, logs.out.splitlines())] == [
+        ("task", "started"),
+        ("prompt", "started"),
+        ("verification", "started"),
+        ("verification", "finished"),
+        ("task", "finished"),
+    ]
+    assert logs.err == ""
 
     async def refused(args: list[str], **kwargs) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(args, 66, stderr=b"synthetic-secret")

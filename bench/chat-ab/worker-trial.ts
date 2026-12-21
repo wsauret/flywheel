@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { closeSync, constants, createReadStream, openSync, writeSync } from "node:fs";
 import { chmod, chown, cp, mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Redacted, Schema } from "effect";
@@ -21,6 +21,58 @@ export const WorkerRequest = Schema.Struct({
 });
 export const workerStrict = { onExcessProperty: "error" } as const;
 export const workerSubjectUid = 10001;
+
+function openProgressDescriptor(): number | undefined {
+  const inherited = Number(process.env.FLYWHEEL_WORKER_PROGRESS_FD);
+  if (!Number.isSafeInteger(inherited) || inherited < 3) return undefined;
+  try {
+    // Reopen with close-on-exec so the subject cannot inherit the log. A full pipe drops progress instead of delaying work.
+    return openSync(`/dev/fd/${inherited}`, constants.O_WRONLY | constants.O_APPEND | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  } finally {
+    try { closeSync(inherited); } catch { /* Progress is optional. */ }
+  }
+}
+
+type HeadlessBenchmarkProgress = Parameters<NonNullable<HeadlessBenchmarkInput["onProgress"]>>[0];
+
+/** Reports trusted phase changes and sanitized prompt events to the worker's private log. */
+export function workerProgress<Stage extends string>(suite: "coding" | "guidance", initialStage: Stage) {
+  const fd = openProgressDescriptor();
+  let stage = initialStage;
+  let started = performance.now();
+  let promptNumber = 0;
+  const emit = (event: HeadlessBenchmarkProgress | { stage: Stage; event: "started" | "finished" | "failed"; elapsedMs: number },
+    prompt?: number) => {
+    if (fd === undefined) return;
+    try {
+      writeSync(fd, `${JSON.stringify({ kind: "eval_progress", suite, ...event, prompt })}\n`);
+    } catch { /* The log is not a measurement dependency. */ }
+  };
+  const finish = (event: "finished" | "failed") => emit({ stage, event, elapsedMs: Math.round(performance.now() - started) });
+  emit({ stage, event: "started", elapsedMs: 0 });
+  return {
+    get stage() { return stage; },
+    enter(next: Stage, previous: "finished" | "failed" = "finished") {
+      if (next === stage) return;
+      finish(previous);
+      stage = next;
+      started = performance.now();
+      emit({ stage, event: "started", elapsedMs: 0 });
+    },
+    finish,
+    onProgress: fd === undefined ? undefined : (event: HeadlessBenchmarkProgress) => {
+      if (event.stage === "prompt" && event.event === "started") promptNumber++;
+      emit(event, promptNumber);
+    },
+    [Symbol.dispose]() {
+      if (fd !== undefined) {
+        try { closeSync(fd); } catch { /* The log is not a measurement dependency. */ }
+      }
+    },
+  };
+}
 
 // The owned command supervisor starts as root. Do not let it read the subject's bunfig, preloads or HOME.
 export function workerSubjectScope(scope: LauncherScope, onHeadlessLaunch?: (subject: OwnedProcess) => void): LauncherScope {

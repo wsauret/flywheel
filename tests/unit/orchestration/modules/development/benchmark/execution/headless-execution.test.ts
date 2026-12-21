@@ -89,9 +89,12 @@ const launchQuestion = (toolUseId: string): PendingQuestionView => ({ kind: "que
 ] }] });
 const text = (value: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: value } });
 
+type ScriptedUpdate = { sessionUpdate: string; [field: string]: unknown };
+
 /** One subject process's prompt: the updates it streams, the questions it asks as forms in order, and how it stops. */
 interface PromptScript {
-  readonly updates?: readonly unknown[];
+  readonly updates?: readonly ScriptedUpdate[];
+  readonly unrelatedUpdate?: ScriptedUpdate;
   readonly forms?: readonly PendingQuestionView[];
   /** The question the session still has open, which a resume asks again. */
   readonly reask?: PendingQuestionView;
@@ -157,6 +160,7 @@ function subject(options: PromptScript & {
       let prompt: string | number | undefined;
       let asked = 0;
       const ask = (question: PendingQuestionView) => emit({ jsonrpc: "2.0", id: `flywheel-${++asked}`, method: "elicitation/create", params: acpQuestionForm(question, "root") });
+      const notify = (update: ScriptedUpdate, sessionId = "root") => emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
       const answerPrompt = () => {
         const next = forms.shift();
         if (next) return ask(next);
@@ -165,6 +169,7 @@ function subject(options: PromptScript & {
         prompt = undefined;
         if (script.promptFailure) emit({ jsonrpc: "2.0", id, error: { code: -32603, message: "subject detail", data: { failure: script.promptFailure } } });
         else emit({ jsonrpc: "2.0", id, result: { stopReason: script.stopReason ?? "end_turn", usage: { totalTokens: 1, inputTokens: 1, outputTokens: 0, thoughtTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0 } } });
+        if (script.unrelatedUpdate) notify(script.unrelatedUpdate);
       };
       const respond = (record: { id?: string | number; method?: string; params?: { configId?: string; value?: string; sessionId?: string }; result?: { action?: string } }) => {
         const { id } = record;
@@ -185,12 +190,12 @@ function subject(options: PromptScript & {
         }
         if (record.method === "session/set_config_option") {
           if (!options.ignoreConfig && record.params?.configId && record.params.value) Object.assign(configId, { [record.params.configId]: record.params.value });
+          if (script.unrelatedUpdate) notify(script.unrelatedUpdate);
           emit({ jsonrpc: "2.0", id, result: settings() });
         }
         if (record.method === "session/prompt") {
-          for (const update of script.updates ?? [text("do"), text("ne")]) {
-            emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId: options.updateSessionId ?? "root", update } });
-          }
+          if (script.unrelatedUpdate) notify(script.unrelatedUpdate, "other");
+          for (const update of script.updates ?? [text("do"), text("ne")]) notify(update, options.updateSessionId);
           prompt = id;
           if (!options.holdPrompt) answerPrompt();
         }
@@ -297,6 +302,42 @@ test("accepts a completed execution only after verified settings and the turn's 
     expect(artifact.sha256).toBe(createHash("sha256").update(bytes).digest("hex"));
   }
   expect(await readFile(join(fixture.artifactDir, "stderr.txt"), "utf8")).toBe("diagnostic\n");
+});
+
+test("observes only content-free prompt and tool transitions", async () => {
+  const tool = (sessionUpdate: string, toolCallId: string, status: string, name: string) => ({
+    sessionUpdate, toolCallId, status, title: "private title", rawInput: { tool: name, input: "private input" },
+    content: [{ type: "content", content: { type: "text", text: "private output" } }],
+  });
+  const fixture = subject({ unrelatedUpdate: tool("tool_call", "history-private-id", "completed", "bash"), updates: [
+    tool("tool_call", "first-private-id", "pending", "bash"),
+    tool("tool_call", "second-private-id", "pending", "unknown-private-name"),
+    { ...tool("tool_call_update", "first-private-id", "pending", "bash"), title: "changed private title" },
+    tool("tool_call_update", "first-private-id", "in_progress", "bash"),
+    tool("tool_call_update", "second-private-id", "failed", "unknown-private-name"),
+    tool("tool_call_update", "second-private-id", "failed", "unknown-private-name"),
+    tool("tool_call_update", "first-private-id", "completed", "bash"),
+    tool("tool_call", "instant-private-id", "completed", "read"),
+    text("done"),
+  ] });
+  const records: unknown[] = [];
+  const result = await executeHeadlessBenchmark({
+    ...fixture.input, message: "private prompt", onProgress(record) {
+      records.push(record);
+      throw new Error("unavailable progress sink");
+    },
+  });
+  expect(result.outcome).toBe("complete");
+  expect(records).toEqual([
+    { stage: "prompt", event: "started", elapsedMs: 0 },
+    { stage: "tool", event: "started", tool: "bash", ordinal: 1, elapsedMs: 0 },
+    { stage: "tool", event: "started", tool: "other", ordinal: 2, elapsedMs: 0 },
+    { stage: "tool", event: "failed", tool: "other", ordinal: 2, elapsedMs: expect.any(Number) },
+    { stage: "tool", event: "finished", tool: "bash", ordinal: 1, elapsedMs: expect.any(Number) },
+    { stage: "tool", event: "started", tool: "read", ordinal: 3, elapsedMs: 0 },
+    { stage: "tool", event: "finished", tool: "read", ordinal: 3, elapsedMs: 0 },
+    { stage: "prompt", event: "finished", elapsedMs: expect.any(Number) },
+  ]);
 });
 
 test("preflight verifies settings, closes stdin, and applies confinement to both commands without sending work", async () => {
@@ -503,7 +544,9 @@ test.each([
   { name: "failed", script: { promptFailure: "api_error" } },
 ])("retains observed usage for $name without a handoff", async ({ name, script }) => {
   const fixture = subject(script);
-  const result = await executeHeadlessBenchmark(fixture.input);
+  const progress: unknown[] = [];
+  const result = await executeHeadlessBenchmark({ ...fixture.input, onProgress: record => progress.push(record) });
+  expect(progress.at(-1)).toEqual({ stage: "prompt", event: name === "input_required" ? "finished" : "failed", elapsedMs: expect.any(Number) });
   expect(result.outcome).toBe(name);
   expect(result.handoff).toBeUndefined();
   expect(result.totalAccounting.tokens).toEqual({ kind: "observed", value: 30 });

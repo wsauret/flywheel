@@ -1,10 +1,14 @@
 """Controller mechanisms shared by the native Flywheel evaluation suites."""
 
 import json
+import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from time import monotonic_ns
+from typing import Literal
 from uuid import uuid4
 
 import anyio
@@ -13,6 +17,58 @@ from paired_evals import EvalsError, Throttled
 
 BUN = ["bun", "--conditions=browser", "run"]
 PROVIDERS = ("chatgpt", "claude_agent_sdk", "openai_api", "anthropic_api", "opencode_go")
+
+
+@contextmanager
+def progress(
+    suite: Literal["coding", "guidance"], stage: Literal["task", "staging", "verification"], *, enabled: bool = True
+) -> Generator[None]:
+    """Send one start and result to the worker log without waiting for the log sink."""
+    if not enabled:
+        yield
+        return
+
+    def emit(event: str, elapsed_ms: int) -> None:
+        record = {"kind": "eval_progress", "suite": suite, "stage": stage, "event": event, "elapsedMs": elapsed_ms}
+        try:
+            fd = os.open("/dev/fd/1", os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK)
+            try:
+                os.write(fd, (json.dumps(record) + "\n").encode())
+            finally:
+                os.close(fd)
+        except OSError:
+            pass  # The log is not a measurement dependency.
+
+    started = monotonic_ns()
+    emit("started", 0)
+    try:
+        yield
+    except BaseException:
+        emit("failed", (monotonic_ns() - started) // 1_000_000)
+        raise
+    else:
+        emit("finished", (monotonic_ns() - started) // 1_000_000)
+
+
+async def native(command: Sequence[str], *, cwd: Path, env: dict[str, str], snapshot: bytes) -> int:
+    """Pass trusted progress separately. Capture and discard both arbitrary native output streams."""
+    try:
+        fd = os.dup(1)
+    except OSError:
+        return (await anyio.run_process(command, cwd=cwd, env=env, input=snapshot, check=False)).returncode
+    try:
+        return (
+            await anyio.run_process(
+                command,
+                cwd=cwd,
+                env={**env, "FLYWHEEL_WORKER_PROGRESS_FD": str(fd)},
+                input=snapshot,
+                check=False,
+                pass_fds=(fd,),
+            )
+        ).returncode
+    finally:
+        os.close(fd)
 
 
 def image(repo: Path, label: str, revisions: set[str], *options: str) -> str:

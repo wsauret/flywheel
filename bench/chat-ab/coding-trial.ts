@@ -14,7 +14,7 @@ import { validateGuidanceSnapshot } from "./guidance-auth.js";
 import type { GuidanceThrottle } from "./guidance-capacity.js";
 import { REPO_ROOT } from "./harness-paths.js";
 import {
-  prepareWorkerOutput, publishWorkerArtifacts, workerCapacity, WorkerCommit, WorkerRequest,
+  prepareWorkerOutput, publishWorkerArtifacts, workerCapacity, WorkerCommit, workerProgress, WorkerRequest,
   workerStagedAuth, workerStrict, workerSubjectContext, workerSubjectScope,
 } from "./worker-trial.js";
 
@@ -26,7 +26,7 @@ const Request = Schema.Struct({
 type CodingRequest = typeof Request.Type;
 
 const failureCodes = { setup: 64, snapshot: 65, fixture: 67, subject: 68, capture: 69, collectionTimeout: 70 };
-interface Progress { stage: keyof typeof failureCodes }
+type Progress = ReturnType<typeof workerProgress<keyof typeof failureCodes>>;
 
 const PROJECT = "/app";
 const AUDIT_EVENTS = [
@@ -107,15 +107,16 @@ async function executeTrial(
       if (result.exitCode !== 0 || result.timedOut || result.stdoutTruncated) throw new Error("Coding fixture Git setup failed");
       return result.stdout.trim();
     };
-    progress.stage = "fixture";
+    progress.enter("fixture");
     if (await git("rev-parse", "--verify", "HEAD") !== request.base) throw new Error("Coding fixture base mismatch");
     await git("config", "--local", "user.name", "Benchmark Subject");
     await git("config", "--local", "user.email", "benchmark@example.invalid");
 
-    progress.stage = "subject";
+    progress.enter("subject");
     const capacity = workerCapacity(source, subject);
     const invocation = preparedFlywheelInvocation(source, { ...request, authProfile: "benchmark" }, {
       stagedAuth: workerStagedAuth(workspace, request.provider, snapshot),
+      onProgress: progress.onProgress,
       async observePrompt(id, signal) {
         promptStarted = true;
         if (await capacity.observePrompt(id, signal) === "cancel" && !signal.aborted) {
@@ -156,7 +157,7 @@ async function executeTrial(
       return 75;
     }
     if (status === null) return failureCodes.subject;
-    progress.stage = "capture";
+    progress.enter("capture");
     let patch: Awaited<ReturnType<typeof captureCodingPatch>> | null = null;
     let lookupEvidence: Awaited<ReturnType<typeof captureCodingPatch>> | null = null;
     let patchCollection: "failed" | "timeout" | undefined;
@@ -191,10 +192,10 @@ async function runCodingTrial(requestPath: string, output: string, progress: Pro
   requireStrictBenchmarkSettlement();
   const request = Schema.decodeUnknownSync(Request, workerStrict)(JSON.parse(await readFile(requestPath, "utf8")));
   const instruction = await readFile(join("/opt/cases", request.case, "instruction.md"), "utf8");
-  progress.stage = "snapshot";
+  progress.enter("snapshot");
   const snapshot = Redacted.make(await Bun.stdin.text());
   const secret = validateGuidanceSnapshot(Redacted.value(snapshot), request.provider);
-  progress.stage = "setup";
+  progress.enter("setup");
   await prepareWorkerOutput(output);
   const workspace = await mkdtemp(join(tmpdir(), "coding-"));
   try {
@@ -202,7 +203,7 @@ async function runCodingTrial(requestPath: string, output: string, progress: Pro
     const directory = join(workspace, "evidence");
     await mkdir(directory, { mode: 0o700 });
     const code = await executeTrial(request, instruction, snapshot, workspace, directory, progress);
-    progress.stage = "capture";
+    progress.enter("capture", code ? "failed" : "finished");
     await publishWorkerArtifacts(directory, output, [secret], "Unsafe coding evidence");
     return code;
   } finally {
@@ -213,12 +214,14 @@ async function runCodingTrial(requestPath: string, output: string, progress: Pro
 if (import.meta.main) {
   Log.suppress();
   const [action, request, output, ...extra] = process.argv.slice(2);
-  const progress: Progress = { stage: "setup" };
+  using progress = workerProgress<keyof typeof failureCodes>("coding", "setup");
   try {
     if (action !== "run" || !request || !output || extra.length) throw new Error("Invalid coding trial arguments");
     process.exitCode = await runCodingTrial(resolve(request), resolve(output), progress);
+    progress.finish(process.exitCode === failureCodes.capture || process.exitCode === failureCodes.collectionTimeout ? "failed" : "finished");
   } catch {
     process.exitCode = failureCodes[progress.stage];
+    progress.finish("failed");
   }
   if (process.exitCode !== 0 && process.exitCode !== 75) {
     console.error(`Coding trial failed (code ${process.exitCode})`);

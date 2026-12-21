@@ -88,15 +88,16 @@ def _require_settled(uid: int) -> None:
 
 async def subject(request_path: Path, request: dict, output: Path, snapshot: bytes) -> int:
     """Run the native coding driver with the access-only snapshot on stdin."""
-    _require_settled(_SUBJECT)
-    _stage(_CASES / request["case"], request["base"], _SUBJECT, _SUBJECT_GO)
+    with _WORKER["progress"]("coding", "staging"):
+        _require_settled(_SUBJECT)
+        _stage(_CASES / request["case"], request["base"], _SUBJECT, _SUBJECT_GO)
     command = [*_WORKER["BUN"], "bench/chat-ab/coding-trial.ts", "run", str(request_path), str(output)]
     try:
-        result = await anyio.run_process(
-            command, cwd=_CONTROLLER, env={**_environment(), "CODING_WORKER": "1"}, input=snapshot, check=False
+        code = await _WORKER["native"](
+            command, cwd=_CONTROLLER, env={**_environment(), "CODING_WORKER": "1"}, snapshot=snapshot
         )
         _require_settled(_SUBJECT)
-        return result.returncode
+        return code
     finally:
         shutil.rmtree(_APP)
         shutil.rmtree(_SUBJECT_GO)

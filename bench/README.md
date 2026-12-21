@@ -61,6 +61,18 @@ Select a provider and profile in the plan. On each new launch, including on resu
 
 Plans, saved results and comparison reports contain no credentials. Existing configurations without the prefix still use the snapshot supplied by the task definition.
 
+#### Check a running worker
+
+Use the task ID from the attempt's `launch.json` in S3. It is the last part of the task ARN. With the `awslogs` driver, the stream name combines the configured stream prefix, container name and task ID. To inspect the latest events once:
+
+```bash
+aws logs get-log-events --region "$REGION" --log-group-name "$LOG_GROUP" \
+  --log-stream-name "$STREAM_PREFIX/$CONTAINER/$TASK_ID" --limit 20 \
+  --query 'events[].[timestamp,message]' --output text
+```
+
+The coding and guidance workers report trial stages and tool activity from the main session. A tool start without a finish is the last observed state. A gap can include model reasoning, a long command, or work in a child session. Use the private trial artifacts for the transcript and the verifier for the score. No live connection to the controller is required to collect the events.
+
 ### Coding diagnostic panel
 
 The `flywheel-coding` suite uses three pinned DeepSWE 1.1 tasks: Dasel HTML document format, SCC bounded-memory spilling, and Textual Kitty key phases. Each trial starts the selected Flywheel revision on a fresh task checkout. It grades only `git diff --binary BASE HEAD` on a second fresh checkout with the original verifier. Staged or uncommitted work does not count.

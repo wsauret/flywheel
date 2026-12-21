@@ -198,14 +198,15 @@ export function preparedFlywheelInvocation(root: string, settings: SubjectSettin
   readonly authExport?: HeadlessBenchmarkInput["authExport"];
   readonly stagedAuth?: HeadlessBenchmarkInput["stagedAuth"];
   readonly observePrompt?: HeadlessBenchmarkInput["observePrompt"];
+  readonly onProgress?: HeadlessBenchmarkInput["onProgress"];
 }): Pick<PreparedCampaignSubject, "preflight" | "execute"> & Required<Pick<PreparedCampaignSubject, "searchEvents">> {
-  const { family, authExport, stagedAuth, observePrompt, disabledTools } = options;
+  const { family, authExport, stagedAuth, observePrompt, onProgress, disabledTools } = options;
   const input = (context: CampaignSubjectContext) => ({
     ...context, commandPrefix: [process.execPath, "--conditions=browser", join(root, "scripts/source-cli.ts")],
     profile: settings.authProfile, model: settings.model, effort: settings.effort,
     ...(authExport ? { authExport } : {}),
     inspectRoles: true,
-    disabledTools, stagedAuth, observePrompt,
+    disabledTools, stagedAuth, observePrompt, onProgress,
     requireWorkflowsOn: settings.workflowsMode === "on",
   });
   return {

@@ -20,7 +20,7 @@ import { loadGuidanceCases, type GuidanceTask } from "./guidance-cases.js";
 import { guidanceRecord, type GuidanceRecord } from "./guidance-report.js";
 import { REPO_ROOT } from "./harness-paths.js";
 import {
-  prepareWorkerOutput, publishWorkerArtifacts, workerCapacity, WorkerRequest as Request,
+  prepareWorkerOutput, publishWorkerArtifacts, workerCapacity, workerProgress, WorkerRequest as Request,
   workerStagedAuth, workerStrict as strict, workerSubjectContext, workerSubjectDirectory, workerSubjectScope, workerSubjectUid,
 } from "./worker-trial.js";
 
@@ -30,7 +30,7 @@ const Evidence = Schema.Struct({ requestIdentity: CampaignHash, outcome: ChatOut
 
 // The caller can report the failing stage without forwarding any subject output or parser errors.
 const failureCodes = { setup: 64, snapshot: 65, preflight: 66, fixture: 67, subject: 68, capture: 69 };
-interface Progress { stage: keyof typeof failureCodes }
+type Progress = ReturnType<typeof workerProgress<keyof typeof failureCodes>>;
 
 async function taskOf(request: TrialRequest): Promise<GuidanceTask> {
   const [task] = await loadGuidanceCases([request.case]);
@@ -69,26 +69,26 @@ async function executeTrial(request: TrialRequest, task: GuidanceTask, snapshot:
       run: (command, options) => run(command, { ...options, env: { ...options?.env, BUN_INSTALL_CACHE_DIR: "/opt/fixture-cache" } }),
     });
     const stagedAuth = workerStagedAuth(workspace, request.provider, snapshot);
-    progress.stage = "preflight";
+    progress.enter("preflight");
     const preflight = await workerSubjectDirectory(join(workspace, "preflight"));
     await preparedFlywheelInvocation(source, settings, { stagedAuth }).preflight(
       await workerSubjectContext(isolated, workspace, preflight, join(directory, "preflight")),
     );
-    progress.stage = "fixture";
+    progress.enter("fixture");
     const sandbox = await family.provision(task, control, workspace, request.arm, "flywheel");
-    progress.stage = "subject";
+    progress.enter("subject");
     const subject = await workerSubjectContext(isolated, workspace, sandbox.dir, directory);
     const cell = { treatment: request.arm, task: task.id, repeat: request.repeat };
     const capture: CampaignInvocationCapture = { executions: [], questionArtifacts: new Map(), answered: new Set(), approvals: 0 };
     const capacity = workerCapacity(source, subject);
-    const invocation = preparedFlywheelInvocation(source, settings, { stagedAuth, observePrompt: capacity.observePrompt });
+    const invocation = preparedFlywheelInvocation(source, settings, { stagedAuth, observePrompt: capacity.observePrompt, onProgress: progress.onProgress });
     const result = await invocation.execute(subject, family.message(task, request.arm, "flywheel"), capture, family.challenge?.(task), family.person?.(task));
     if (result.outcome === "failed") {
       const refusal = await capacity.refusal(result);
       if (refusal) return refusal;
       throw new Error("Guidance subject failed");
     }
-    progress.stage = "capture";
+    progress.enter("capture");
     const artifacts: Pick<ChatOutcome, "report" | "diff" | "grade" | "guidance"> = { ...family.emptyCapture(), report: null, diff: null };
     await captureCampaignResult(directory, directory, result, artifacts, () => family.capture(task, sandbox, run, result.handoff, {
       executions: capture.executions, cell, artifactRoot: directory, directory,
@@ -116,10 +116,10 @@ async function runGuidanceTrial(requestPath: string, output: string, progress: P
   requireStrictBenchmarkSettlement();
   const request = Schema.decodeUnknownSync(Request, strict)(JSON.parse(await readFile(requestPath, "utf8")));
   const task = await taskOf(request);
-  progress.stage = "snapshot";
+  progress.enter("snapshot");
   const snapshot = Redacted.make(await Bun.stdin.text());
   const secret = validateGuidanceSnapshot(Redacted.value(snapshot), request.provider);
-  progress.stage = "setup";
+  progress.enter("setup");
   await prepareWorkerOutput(output);
   const workspace = await mkdtemp(join(tmpdir(), "guidance-"));
   try {
@@ -127,7 +127,7 @@ async function runGuidanceTrial(requestPath: string, output: string, progress: P
     const directory = join(workspace, "evidence");
     await mkdir(directory, { mode: 0o700 });
     const limit = await executeTrial(request, task, snapshot, workspace, directory, progress);
-    progress.stage = "capture";
+    progress.enter("capture", limit ? "failed" : "finished");
     if (limit) {
       const refusal = join(workspace, "refusal");
       await mkdir(refusal, { mode: 0o700 });
@@ -149,14 +149,16 @@ export async function publishGuidanceArtifacts(directory: string, output: string
 
 if (import.meta.main) {
   const [action, path, output, ...extra] = process.argv.slice(2);
-  const progress: Progress = { stage: "setup" };
+  using progress = workerProgress<keyof typeof failureCodes>("guidance", "setup");
   try {
     if (action === "grade" && path && !output) console.log(JSON.stringify(await gradeGuidanceTrial(resolve(path))));
     else if (action === "run" && path && output && !extra.length) await runGuidanceTrial(resolve(path), resolve(output), progress);
     else throw new Error("Invalid guidance trial arguments");
+    progress.finish("finished");
   } catch {
     // Snapshot parsing and subject diagnostics can contain private input.
     console.error(`Guidance trial failed during ${action === "run" ? progress.stage : "grading"}`);
     process.exitCode = action === "run" ? failureCodes[progress.stage] : 1;
+    progress.finish("failed");
   }
 }

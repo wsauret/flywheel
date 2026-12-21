@@ -56,13 +56,60 @@ const InboundSchema = Schema.Struct({
   result: Schema.optionalKey(Schema.Unknown),
   error: Schema.optionalKey(Schema.Unknown),
 });
-/** The subject's session updates. Only a message chunk's text matters here, so the content of every other update,
- *  such as a tool call's array of results, passes undecoded. */
+/** The parts of a subject update used for the final message or optional progress. Tool results pass undecoded. */
 const SessionUpdateSchema = Schema.Struct({
   sessionId: Schema.String,
-  update: Schema.Struct({ sessionUpdate: Schema.String, content: Schema.optionalKey(Schema.Unknown) }),
+  update: Schema.Struct({
+    sessionUpdate: Schema.String, content: Schema.optionalKey(Schema.Unknown),
+    toolCallId: Schema.optionalKey(Schema.Unknown), status: Schema.optionalKey(Schema.Unknown),
+    rawInput: Schema.optionalKey(Schema.Unknown),
+  }),
 });
 const MessageChunkContentSchema = Schema.Struct({ type: Schema.String, text: Schema.optionalKey(Schema.String) });
+const ProgressToolNameSchema = Schema.Literals([
+  "bash", "read", "list", "search", "edit", "write", "apply_patch", "process", "subagent", "skill", "web",
+]);
+const decodeToolName = Schema.decodeUnknownOption(Schema.Struct({ tool: ProgressToolNameSchema }));
+type ProgressToolName = typeof ProgressToolNameSchema.Type | "other";
+type ProgressEvent = "started" | "finished" | "failed";
+
+/** Prompt-local milestones. Tool ordinals are not subject identifiers. */
+type HeadlessBenchmarkProgress =
+  | { readonly stage: "prompt"; readonly event: ProgressEvent; readonly elapsedMs: number }
+  | { readonly stage: "tool"; readonly event: ProgressEvent; readonly elapsedMs: number; readonly ordinal: number;
+      readonly tool: ProgressToolName };
+
+function promptProgress(observer: (record: HeadlessBenchmarkProgress) => void) {
+  const started = performance.now();
+  const tools = new Map<string, { ordinal: number; tool: ProgressToolName; started: number; finished: boolean }>();
+  const emit = (record: HeadlessBenchmarkProgress) => {
+    try { observer(record); } catch { /* A progress sink never decides an attempt. */ }
+  };
+  emit({ stage: "prompt", event: "started", elapsedMs: 0 });
+  return {
+    update({ sessionUpdate, toolCallId, status, rawInput }: typeof SessionUpdateSchema.Type["update"]) {
+      if (typeof toolCallId !== "string" || (sessionUpdate !== "tool_call" && sessionUpdate !== "tool_call_update")) return;
+      const ended = status === "completed" || status === "failed";
+      if (!ended && status !== "pending" && status !== "in_progress") return;
+      let call = tools.get(toolCallId);
+      const now = performance.now();
+      if (!call && sessionUpdate === "tool_call") {
+        const name = decodeToolName(rawInput);
+        call = { ordinal: tools.size + 1, tool: name._tag === "Some" ? name.value.tool : "other", started: now, finished: false };
+        tools.set(toolCallId, call);
+        emit({ stage: "tool", event: "started", ordinal: call.ordinal, tool: call.tool, elapsedMs: 0 });
+      }
+      if (ended && call && !call.finished) {
+        call.finished = true;
+        emit({ stage: "tool", event: status === "failed" ? "failed" : "finished", ordinal: call.ordinal, tool: call.tool,
+          elapsedMs: Math.round(now - call.started) });
+      }
+    },
+    finish(ok: boolean) {
+      emit({ stage: "prompt", event: ok ? "finished" : "failed", elapsedMs: Math.round(performance.now() - started) });
+    },
+  };
+}
 
 interface HeadlessBenchmarkOptions {
   readonly launcher: LauncherScope;
@@ -80,6 +127,8 @@ interface HeadlessBenchmarkOptions {
   /** Watch only the open prompt. A requested cancellation ends the owned launch,
    *  not just the ACP turn, and fails this attempt without measuring it. */
   readonly observePrompt?: (sessionId: string, signal: AbortSignal) => Promise<"cancel" | void>;
+  /** Optional synchronous observer of safe progress records. Its errors never affect execution. */
+  readonly onProgress?: (record: HeadlessBenchmarkProgress) => void;
   /** Canonical model id and effort. The public plan must report this exact pair. */
   readonly model: string;
   readonly effort: ModelSelectionEffort;
@@ -150,6 +199,7 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
   let workflowsMode: HeadlessBenchmarkExecution["workflowsMode"];
   let answer: PromptAnswer | undefined;
   let prompting = false;
+  let progress: ReturnType<typeof promptProgress> | undefined;
   let leftOpen = false;
   // The agent's message since the last update of any other kind: at the end of
   // the prompt, its final message.
@@ -215,6 +265,7 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
     } else if (inbound.method === "session/update" && inbound.id === undefined) {
       const { sessionId: updated, update } = Schema.decodeUnknownSync(SessionUpdateSchema)(inbound.params);
       if (updated !== sessionId || !prompting) return;
+      progress?.update(update);
       if (update.sessionUpdate === "agent_message_chunk") message += Schema.decodeUnknownSync(MessageChunkContentSchema)(update.content).text ?? "";
       else if (update.sessionUpdate !== "usage_update" && update.sessionUpdate !== "config_option_update") message = "";
     } else {
@@ -273,6 +324,7 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
       // A prompt sent while the resumed question's form is open is refused.
       await reasked.promise;
       prompting = true;
+      if (input.onProgress) progress = promptProgress(input.onProgress);
       const observer = new AbortController();
       const promptSessionId = sessionId;
       const watching = input.observePrompt?.(promptSessionId, observer.signal).then(decision => {
@@ -292,6 +344,8 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
         }
       } finally {
         prompting = false;
+        progress?.finish(answer?.kind === "stopped" && answer.stopReason === "end_turn" && !failure);
+        progress = undefined;
         observer.abort();
         await watching;
       }

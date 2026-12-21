@@ -293,7 +293,8 @@ async def _verify(request: dict, output: Path, *, network_filter: bool) -> None:
     pins = {name for name in case["files"] if name.startswith("tests/")}
     if any(_sha(tests / name) != case["files"][name] for name in pins):
         raise EvalsError("coding worker tests do not match the package pin")
-    await _NATIVE["verify"](request, output, case["verifier_s"], sorted(pins), network_filter=network_filter)
+    with _WORKER["progress"]("coding", "verification"):
+        await _NATIVE["verify"](request, output, case["verifier_s"], sorted(pins), network_filter=network_filter)
 
 
 def _export_snapshot(trial: Trial, profile: str, handoff_s: int = 0) -> bytes:
@@ -339,7 +340,7 @@ class _Coding:
         request = _request(trial)
         provider = _object(trial.treatment.identity)["provider"]
         output = trial.artifacts.resolve()
-        with TemporaryDirectory() as staging:
+        with _WORKER["progress"]("coding", "task", enabled=self.image is None), TemporaryDirectory() as staging:
             path = Path(staging) / "request.json"
             path.write_text(json.dumps(request))
             path.chmod(0o600)
@@ -363,7 +364,7 @@ class _Coding:
                 except (EvalsError, OSError, subprocess.SubprocessError):
                     if native["status"] != "timeout":
                         raise
-        return _observe(output, request)
+            return _observe(output, request)
 
     @staticmethod
     async def _local(phase: str, path: Path, output: Path, snapshot: bytes, image: str) -> int:
