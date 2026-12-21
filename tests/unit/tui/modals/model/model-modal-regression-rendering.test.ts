@@ -24,7 +24,7 @@ test("catalog publication keeps model renderables and the top visible model afte
   }));
   const [state, setState] = createSignal<ModelModalState>({
     view: { kind: "models" }, scope: "defaults", scopeToggleAvailable: false,
-    assignmentItems: [], modelOptions: options,
+    assignmentItems: [], modelOptions: options, highestInputPrice: 0,
     query: "model", pendingEfforts: new Map(), cursor: 12, loading: false, confirmReset: false,
   });
   const selections: number[] = [];
@@ -105,7 +105,7 @@ test("catalog publication keeps model renderables and the top visible model afte
     result.resize(40, 24);
     setState((previous) => ({
       ...previous, scope: "session", scopeToggleAvailable: true, cursor: previous.modelOptions.length - 1,
-      pendingEfforts: new Map([["model-283", "low"]]),
+      pendingEfforts: new Map([["model-283", "low"]]), highestInputPrice: 1,
       modelOptions: previous.modelOptions.map((row) => ({
         ...row,
         current: row.model === "model-283",
@@ -124,6 +124,7 @@ test("catalog publication keeps model renderables and the top visible model afte
     expect(wrappedFrame).toContain("DeepSeek API");
     expect(wrappedFrame).toContain("Input");
     expect(wrappedFrame).toContain("$1 / 1M");
+    expect(wrappedFrame).toContain("━●");
     const narrowLines = wrappedFrame.split("\n");
     const providerLines = narrowLines.filter((frameLine) => /Providers:|→|Key →/.test(frameLine) && !frameLine.includes("←→"));
     expect(providerLines.map((providerLine) => providerLine.replaceAll("│", "").trim()).join(" ").replace(/\s+/g, " "))
@@ -181,7 +182,7 @@ test("the picker says it is loading, then opens with the current row in view", a
   }));
   const [state, setState] = createSignal<ModelModalState>({
     view: { kind: "models", displayLabel: "build", direct: true }, scope: "session", scopeToggleAvailable: false,
-    assignmentItems: [], modelOptions: [], query: "", pendingEfforts: new Map(), cursor: 0, loading: true, confirmReset: false,
+    assignmentItems: [], modelOptions: [], highestInputPrice: 0, query: "", pendingEfforts: new Map(), cursor: 0, loading: true, confirmReset: false,
   });
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
@@ -203,7 +204,7 @@ describe("model modal rendering structure", () => {
   test("workflow picker context names the profile scope and the saved model", () => {
     expect(contextLine({
       view: { kind: "models" }, scope: "session", profileOwned: true, savedModel: "lost-model",
-      scopeToggleAvailable: false, assignmentItems: [], modelOptions: [],
+      scopeToggleAvailable: false, assignmentItems: [], modelOptions: [], highestInputPrice: 0,
       query: "", pendingEfforts: new Map(), cursor: 0, loading: false, confirmReset: false,
     })).toBe("Changes apply to this auth profile. · Saved: lost-model");
   });

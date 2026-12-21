@@ -63,7 +63,6 @@ export function ModelModal(props: ModelModalProps) {
   const markerKey = createMemo(() => markerKeyText(theme))
   const markerKeyFits = createMemo(() => footerWidth() >= displayWidth(SEARCH_LABEL + SEARCH_PLACEHOLDER) + styledWidth(markerKey()))
   const selectedModel = createMemo(() => props.state.view.kind === "models" ? props.state.modelOptions[props.state.cursor] : undefined)
-  const inputPrices = createMemo(() => props.state.modelOptions.flatMap((option) => option.cost ? [option.cost.input] : []))
   const showCost = createMemo(() => props.state.view.kind === "models" && !(props.state.loading && props.state.modelOptions.length === 0))
 
   useKeyedListScroll({ scrollbox: scrollboxRef, keys: rowKeys, cursor: cursorDisplayIndex, anchor: scrollAnchorIndex, height: viewportHeight })
@@ -133,8 +132,8 @@ export function ModelModal(props: ModelModalProps) {
       <Show when={showCost()}>
         <box height={1} />
         <box paddingLeft={2} flexDirection="column" flexShrink={0}>
-          <Show when={inputPrices().length > 0}>
-            <text ref={(el: TextRenderable) => { createEffect(() => { el.content = costBarText(selectedModel()?.cost?.input, inputPrices(), theme, contentWidth()) }) }} overflow="hidden" wrapMode="none" />
+          <Show when={props.state.highestInputPrice > 0}>
+            <text ref={(el: TextRenderable) => { createEffect(() => { el.content = costBarText(selectedModel()?.cost?.input, props.state.highestInputPrice, theme, contentWidth()) }) }} overflow="hidden" wrapMode="none" />
           </Show>
           <text ref={(el: TextRenderable) => { createEffect(() => { el.content = priceHeaderText(theme) }) }} overflow="hidden" wrapMode="none" />
           <text ref={(el: TextRenderable) => { createEffect(() => { el.content = priceValueText(selectedModel()?.cost, theme) }) }} overflow="hidden" wrapMode="none" />

@@ -29,6 +29,7 @@ function modelState(view: ModelModalView, overrides: Partial<ModelModalState> = 
     scopeToggleAvailable: true,
     assignmentItems: [],
     modelOptions: [],
+    highestInputPrice: 0,
     query: "",
     pendingEfforts: new Map(),
     cursor: 0,

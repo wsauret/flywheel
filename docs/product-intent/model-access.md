@@ -144,7 +144,11 @@ The model picker names each model's eligible providers once each, in resolution 
 
 ## PI-MODEL-044: Model picker shows effort and price in place
 
-The model picker shows each eligible model with its supported effort levels and the effort that will apply, which the user can adjust before confirming both. Each option shows the selected role's effort adjusted to the model's levels, and changing one role never changes another role's effort. The picker shows the highlighted model's input, cached input, and output prices per million tokens and their place in the listed models' price range. A model offered through several providers shows one price and one effort set, each value taken from the first provider in selection order that states it, else from models.dev.
+The model picker shows each eligible model with its supported effort levels and the effort that will apply, which the user can adjust before confirming both. Each option shows the selected role's effort adjusted to the model's levels, and changing one role never changes another role's effort. The picker shows the highlighted model's input, cached input, and output prices per million tokens. A model offered through several providers shows one price and one effort set, each value taken from the first provider in selection order that states it, else from models.dev.
+
+## PI-MODEL-103: The price bar compares a model with every enabled model
+
+The terminal model picker shows the highlighted model's input price as a mark on a bar that runs from free to the highest input price among the models the picker offers. The mark follows the model's share of that highest price on a scale that keeps cheaper models apart. A search never moves a model's mark. The bar follows when the offered models or their prices change.
 
 ## PI-MODEL-102: The terminal model picker marks models with symbols
 

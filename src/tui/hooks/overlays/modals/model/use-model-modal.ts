@@ -153,6 +153,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     return [{ kind: "available", depth: 0, target }, ...roles]
   })
   const filteredModelOptions = createMemo(() => filterModelOptions(state.modelOptions))
+  const highestInputPrice = createMemo(() => Math.max(0, ...state.modelOptions.map((option) => option.cost?.input ?? 0)))
 
   function filterModelOptions(options: readonly ModelOptionRow[], query = state.query): readonly ModelOptionRow[] {
     const needle = query.trim().toLowerCase()
@@ -181,6 +182,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     scopeChoices: scopeChoices(),
     assignmentItems: assignmentItems(),
     modelOptions: filteredModelOptions(),
+    highestInputPrice: highestInputPrice(),
     query: state.query,
     pendingEfforts: state.pendingEfforts,
     cursor: state.cursor,

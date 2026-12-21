@@ -28,18 +28,14 @@ function costGradient(theme: TuiTheme, width: number): RGBA[] {
   })
 }
 
-function costMarker(value: number | undefined, minimum: number, maximum: number, width: number): number | undefined {
-  if (value === undefined || value <= 0 || minimum <= 0 || maximum <= 0 || width <= 0) return undefined
-  if (width === 1) return 0
-  if (minimum === maximum) return Math.floor((width - 1) / 2)
-  const position = (Math.log(value) - Math.log(minimum)) / (Math.log(maximum) - Math.log(minimum))
-  return Math.round(Math.max(0, Math.min(1, position)) * (width - 1))
-}
-
-export function costBarText(value: number | undefined, prices: readonly number[], theme: TuiTheme, width: number): StyledText {
-  const available = prices.filter((price) => Number.isFinite(price) && price > 0)
-  if (available.length === 0 || width <= 0) return new StyledText([])
-  const marker = costMarker(value, Math.min(...available), Math.max(...available), width)
+/** The price bar from free to `highest`, the highest input price of the listed
+ *  models, with a marker at `value`. The marker sits at the square root of its
+ *  share of `highest`: on a logarithmic scale one very cheap model pushes every
+ *  other model to the right end, and on a linear scale one very expensive model
+ *  pushes them to the left end. */
+export function costBarText(value: number | undefined, highest: number, theme: TuiTheme, width: number): StyledText {
+  if (highest <= 0 || width <= 0) return new StyledText([])
+  const marker = value === undefined ? undefined : Math.round(Math.sqrt(value / highest) * (width - 1))
   const colors = costGradient(theme, width)
   const white = RGBA.fromInts(255, 255, 255)
   return new StyledText(colors.map((color, index) =>

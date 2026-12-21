@@ -138,6 +138,7 @@ function state(overrides: Partial<ModelModalState> = {}): ModelModalState {
     scopeToggleAvailable: true,
     assignmentItems: [{ kind: "assignment", row: fakeRow("chat", "Chat"), depth: 0 }],
     modelOptions: [],
+    highestInputPrice: 0,
     query: "",
     pendingEfforts: new Map(),
     cursor: 0,

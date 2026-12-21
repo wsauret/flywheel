@@ -37,6 +37,10 @@ export interface ModelModalState {
   scopeToggleAvailable: boolean
   assignmentItems: readonly ModelAssignmentItem[]
   modelOptions: readonly ModelOptionRow[]
+  /** The highest input price of every option, also of those that the query
+   *  hides, so a search never moves a model on the price bar. Zero when no
+   *  option has a price. */
+  highestInputPrice: number
   query: string
   pendingEfforts: ReadonlyMap<string, ModelSelectionEffort>
   cursor: number

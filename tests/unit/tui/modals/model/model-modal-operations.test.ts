@@ -136,6 +136,7 @@ describe("model modal operation identity", () => {
         slot: roleSlot("chat"), model: `model-${index}`, label: `ghjkl ${index}`,
         selectable: index !== 0, current: index === 12,
         efforts: ["low", "high"], effort: "high", providers: [],
+        cost: { input: index === 11 ? 8 : 1, output: 10 },
       })))
       await flush()
       for (const name of "ghjkl") harness.modal.input({ name, sequence: name })
@@ -151,6 +152,8 @@ describe("model modal operation identity", () => {
       harness.modal.input({ name: "space", sequence: " " })
       harness.modal.input({ name: "2", sequence: "2" })
       expect(harness.modelModal.modelModalState().modelOptions.map((row) => row.model)).toEqual(["model-2", "model-20", "model-21", "model-22", "model-23"])
+      // The search hides the most expensive model, and the price bar keeps its scale.
+      expect(harness.modelModal.modelModalState().highestInputPrice).toBe(8)
       expect(harness.modelModal.modelModalState().cursor).toBe(0)
       harness.modal.input({ name: "end" })
       expect(harness.modelModal.modelModalState().cursor).toBe(4)
