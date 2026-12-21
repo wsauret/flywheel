@@ -6,7 +6,7 @@ description: Use when the person asks to build, publish, or iterate on a claude.
 
 Input: what the person wants the page to show or do, and any page, url, comments, screenshots, or feedback that already exist.
 
-Reach artifacts only through the artifact tool. It runs inside Flywheel on the person's Claude sign-in and starts no browser. Never read Claude sign-in credentials, call claude.ai or Anthropic endpoints yourself, or run any other Claude program, and never tell a subagent to do so in its brief.
+Reach artifacts only through the artifact tool. It runs inside Flywheel on the person's Claude sign-in and starts no browser.
 
 An artifact is a self-contained page that the artifact tool publishes on claude.ai, on the person's Claude sign-in. The person and the people they share it with view it on claude.ai and comment on it. You build the page; the tool only publishes it, fetches it, and carries the comments.
 

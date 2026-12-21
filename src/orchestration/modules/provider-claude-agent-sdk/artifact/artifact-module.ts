@@ -76,7 +76,7 @@ export function artifactPromptFragment(skillExposed: boolean): string {
     "## Claude artifacts",
     "",
     `The artifact tool publishes a page as a private artifact on claude.ai, on the person's Claude sign-in, and reads and answers the comments that viewers leave on it.${skillExposed ? " When the person asks for an artifact, or asks to build or change a page there, load the claude-artifact skill first and follow it." : ""}`,
-    "Reach claude.ai artifacts only through the artifact tool, which runs inside Flywheel on the person's Claude sign-in and starts no browser. Never read Claude sign-in credentials, call claude.ai or Anthropic endpoints, or run another Claude program, yourself or through a subagent.",
+    "Reach claude.ai artifacts only through the artifact tool, which runs inside Flywheel on the person's Claude sign-in and starts no browser.",
     "When a design settles or a research report finishes, and a visual or interactive page would serve the person better than text, offer once to build it as an artifact. Never publish without the person asking for it.",
   ].join("\n");
 }
