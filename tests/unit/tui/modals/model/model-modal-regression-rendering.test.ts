@@ -41,7 +41,7 @@ test("catalog publication keeps model renderables and the top visible model afte
     await result.renderOnce();
     expect(result.captureCharFrame()).toContain("Providers: Copilot → Anthropic API");
     const initialFrame = result.captureCharFrame();
-    expect(initialFrame).toContain("Search: model");
+    expect(initialFrame).toMatch(/Search: model +★ default  ● current/);
     expect(initialFrame.indexOf("Providers:")).toBeGreaterThan(initialFrame.indexOf("Cached input"));
     expect(initialFrame.indexOf("Providers:")).toBeLessThan(initialFrame.indexOf("↑↓ select"));
     const providerText = nodes().find((node): node is TextRenderable => node instanceof TextRenderable && node.plainText.startsWith("Providers:"))!;
@@ -119,6 +119,7 @@ test("catalog publication keeps model renderables and the top visible model afte
     await result.renderOnce();
     const wrappedFrame = result.captureCharFrame();
     expect(wrappedFrame).toMatch(/> model-283\s+Low/);
+    expect(wrappedFrame).not.toContain("★");
     expect(wrappedFrame).toContain("Providers: ChatGPT Subscription");
     expect(wrappedFrame).toContain("DeepSeek API");
     expect(wrappedFrame).toContain("Input");
@@ -286,12 +287,13 @@ describe("model modal rendering structure", () => {
     };
     const column = modelLabelColumn([row, fixed]);
     const max = modelText(row, true, theme, 52, column, "max");
-    expect(styledTextContent(max)).toEndWith("■■■■■■  Max      default current");
+    expect(styledTextContent(max)).toEndWith("■■■■■■  Max      ★ ●");
     expect(max.chunks.find((chunk) => chunk.text === "■■■■■")?.fg).toEqual(theme.primary);
     expect(max.chunks.find((chunk) => chunk.text.trim() === "■")?.fg).toEqual(theme.textSubtle);
     const adaptive = modelText({ ...row, effort: "max" }, true, theme, 52, column, "adaptive");
-    expect(styledTextContent(adaptive)).toEndWith("■■■■■■  Adaptive default current");
-    expect(displayWidth(styledTextContent(adaptive))).toBe(52);
+    expect(styledTextContent(adaptive)).toEndWith("■■■■■■  Adaptive ★ ●");
+    // The widest effort name and both markers still leave whole model names at the picker's full width.
+    expect(styledTextContent(modelText(fixed, false, theme, 52, column))).toContain("gemini-4-hydrogen  ■");
     expect(adaptive.chunks.find((chunk) => chunk.text === "■■■■■■")?.fg).toEqual(theme.primary);
     expect(adaptive.chunks.find((chunk) => chunk.text.includes("Adaptive"))?.fg).toEqual(theme.primary);
     const saved = modelText(row, false, theme, 57, column);
@@ -300,7 +302,7 @@ describe("model modal rendering structure", () => {
     expect(high).toMatch(/■■■■\s+High/);
     expect(fixedText.chunks.find((chunk) => chunk.text === "■■■")?.fg).toEqual(theme.textMuted);
     expect(fixedText.chunks.find((chunk) => chunk.text.trim() === "■")?.fg).toEqual(theme.textSubtle);
-    expect(styledTextContent(saved)).toEndWith("■■■■■■  Adaptive default current");
+    expect(styledTextContent(saved)).toEndWith("■■■■■■  Adaptive ★ ●");
     expect(saved.chunks.find((chunk) => chunk.text === "■■■■■■")?.fg).toEqual(theme.textMuted);
     expect(styledTextContent(saved).indexOf("■")).toBe(high.indexOf("■"));
     expect(styledTextContent(saved).indexOf("Adaptive")).toBe(high.indexOf("High"));
@@ -319,8 +321,8 @@ describe("model modal rendering structure", () => {
     const rendered = rows.map((row) => styledTextContent(modelText(row, false, theme, 48, column)));
 
     expect(new Set(rendered.map((text) => text.indexOf("■"))).size).toBe(1);
-    expect(rendered[0]!.indexOf("■")).toBe(18);
-    expect(rendered[1]).toEndWith("High   default current");
+    expect(rendered[0]!.indexOf("■")).toBe(30);
+    expect(rendered[1]).toEndWith("High   ★ ●");
     for (const text of rendered) expect(displayWidth(text)).toBeLessThanOrEqual(48);
     const compact = modelText(rows[1]!, true, theme, 26, column, "low");
     expect(styledTextContent(compact)).toMatch(/^> gpt-6\.1-sol\s+Low   $/);
@@ -457,6 +459,6 @@ describe("model modal rendering structure", () => {
       providers: [{ name: "Provider One", shortName: "One", serving: true }],
     };
     expect(modelLabelColumn([row]).labelWidth).toBe(row.label.length);
-    expect(styledTextContent(modelText(row, false, theme, 52))).toMatch(/^  minimax-m2\.5  ■■■ +Medium default$/);
+    expect(styledTextContent(modelText(row, false, theme, 52))).toMatch(/^  minimax-m2\.5  ■■■ +Medium ★$/);
   });
 });

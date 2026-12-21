@@ -12,7 +12,7 @@ import { displayWidth, truncateToWidth } from "@tui/terminal/text"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
 import { isSelectableItem } from "./model-modal-helpers.js"
 import { contextLine, descriptionLine, modalHelpRows, modalTitle } from "./model-modal-chrome.js"
-import { modelAssignmentText, modelLabelColumn, modelText, providerChainText, type ModelLabelColumn } from "./model-modal-text.js"
+import { markerKeyText, modelAssignmentText, modelLabelColumn, modelText, providerChainText, type ModelLabelColumn } from "./model-modal-text.js"
 import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
 import { modalDisclosureMarker } from "../../components/modal/modal-disclosure.js"
 import { scopeChromeColor } from "./model-modal-scope.js"
@@ -22,6 +22,9 @@ import { MODAL_FRAME_WIDTHS } from "../../components/modal/modal-copy.js"
 import { costBarText, modelModalContentWidth, priceHeaderText, priceValueText } from "./model-modal-cost.js"
 import type { ModelOptionRow, ModelSelectionEffort } from "../../../protocol/auth/model-assignment-protocol-types.js"
 
+
+const SEARCH_LABEL = "Search: "
+const SEARCH_PLACEHOLDER = "type to filter"
 
 interface ModelModalProps {
   state: ModelModalState
@@ -57,6 +60,8 @@ export function ModelModal(props: ModelModalProps) {
   const scrollAnchorIndex = createMemo(() => selectedScrollAnchorIndex(rows(), props.state))
   const contentWidth = createMemo(() => modelModalContentWidth(modalWidth()))
   const footerWidth = createMemo(() => modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
+  const markerKey = createMemo(() => markerKeyText(theme))
+  const markerKeyFits = createMemo(() => footerWidth() >= displayWidth(SEARCH_LABEL + SEARCH_PLACEHOLDER) + styledWidth(markerKey()))
   const selectedModel = createMemo(() => props.state.view.kind === "models" ? props.state.modelOptions[props.state.cursor] : undefined)
   const inputPrices = createMemo(() => props.state.modelOptions.flatMap((option) => option.cost ? [option.cost.input] : []))
   const showCost = createMemo(() => props.state.view.kind === "models" && !(props.state.loading && props.state.modelOptions.length === 0))
@@ -75,8 +80,11 @@ export function ModelModal(props: ModelModalProps) {
         </box>
       </Show>
       <Show when={props.state.view.kind === "models"}>
-        <box height={1}>
-          <text fg={props.state.query ? theme.text : theme.textMuted} overflow="hidden" wrapMode="none">Search: {props.state.query || "type to filter"}</text>
+        <box height={1} flexDirection="row" justifyContent="space-between">
+          <text fg={props.state.query ? theme.text : theme.textMuted} flexShrink={1} minWidth={0} overflow="hidden" wrapMode="none">{SEARCH_LABEL}{props.state.query || SEARCH_PLACEHOLDER}</text>
+          <Show when={markerKeyFits()}>
+            <text ref={(el: TextRenderable) => { createEffect(() => { el.content = markerKey() }) }} flexShrink={0} wrapMode="none" />
+          </Show>
         </box>
       </Show>
       <Show when={contextGap()}>
@@ -284,6 +292,10 @@ function tierLabel(tier: ModelOptionTier): string {
   return "Cheap"
 }
 
+
+function styledWidth(text: StyledText): number {
+  return text.chunks.reduce((total, chunk) => total + displayWidth(chunk.text), 0)
+}
 
 function sectionHeadingContent(text: string, loading: boolean, theme: TuiTheme): StyledText {
   const chunks: TextChunk[] = []

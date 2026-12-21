@@ -62,11 +62,25 @@ interface RowMarker {
   readonly tone: "textMuted" | "primary"
 }
 
+// One symbol each, because every column a marker takes comes off the model names.
+const DEFAULT_MARKER = { text: " ★", tone: "textMuted" } as const satisfies RowMarker
+const CURRENT_MARKER = { text: " ●", tone: "primary" } as const satisfies RowMarker
+
 function rowMarkers(row: ModelOptionRow): RowMarker[] {
   const markers: RowMarker[] = []
-  if (row.roleDefault) markers.push({ text: " default", tone: "textMuted" })
-  if (row.current) markers.push({ text: " current", tone: "primary" })
+  if (row.roleDefault) markers.push(DEFAULT_MARKER)
+  if (row.current) markers.push(CURRENT_MARKER)
   return markers
+}
+
+/** The key to the row markers, in the order that a row shows them. */
+export function markerKeyText(theme: TuiTheme): StyledText {
+  return new StyledText([
+    stFg(theme[DEFAULT_MARKER.tone])(DEFAULT_MARKER.text),
+    stFg(theme.textMuted)(" default "),
+    stFg(theme[CURRENT_MARKER.tone])(CURRENT_MARKER.text),
+    stFg(theme.textMuted)(" current"),
+  ])
 }
 
 /** A picker row: cursor, label column, effort meter and word, then markers.
@@ -85,16 +99,17 @@ export function modelText(
   const reason = !row.selectable && row.reason ? row.reason : undefined
   const showsEffort = reason === undefined && row.efforts.length > 0
   const effort = pendingEffort ?? row.effort
-  const effortColumnsWidth = showsEffort ? 2 + METER_CELLS + 1 + column.effortWidth : 0
-  const fullLabelCell = Math.max(0, Math.min(column.labelWidth, width - 2 /* cursor and leading space */ - effortColumnsWidth - column.markersWidth))
-  const compact = fullLabelCell < MIN_LABEL_CELLS
+  const effortColumnsWidth = 2 + METER_CELLS + 1 + column.effortWidth
+  const unreservedWidth = width - 2 /* cursor and leading space */ - column.markersWidth
+  // Every row of a list turns compact at the same width, with or without an effort of its own.
+  const compact = unreservedWidth - effortColumnsWidth < MIN_LABEL_CELLS
   const word = effortDisplayLabel(effort).padEnd(column.effortWidth)
   const markers = compact ? [] : rowMarkers(row).map((marker) => stFg(theme[marker.tone])(marker.text))
   // The refusal must keep space beside the name even when the badges yield.
   const reasonWidth = compact && reason ? Math.min(displayWidth(reason) + 1, Math.max(0, width - 2 - MIN_LABEL_CELLS)) : 0
   const labelCell = compact
     ? Math.max(0, Math.min(column.labelWidth, width - 2 - (showsEffort ? 1 + word.length : 0) - reasonWidth))
-    : fullLabelCell
+    : Math.min(column.labelWidth, unreservedWidth - (showsEffort ? effortColumnsWidth : 0))
   const label = labelChunks(row, labelCell, theme)
   const labelPad = labelCell - label.reduce((total, chunk) => total + displayWidth(chunk.text), 0)
   const chunks: TextChunk[] = [

@@ -146,6 +146,10 @@ The model picker names each model's eligible providers once each, in resolution 
 
 The model picker shows each eligible model with its supported effort levels and the effort that will apply, which the user can adjust before confirming both. Each option shows the selected role's effort adjusted to the model's levels, and changing one role never changes another role's effort. The picker shows the highlighted model's input, cached input, and output prices per million tokens and their place in the listed models' price range. A model offered through several providers shows one price and one effort set, each value taken from the first provider in selection order that states it, else from models.dev.
 
+## PI-MODEL-102: The terminal model picker marks models with symbols
+
+The terminal model picker marks the role's default model and the current model with one symbol each, never with words in the row, so model names keep the space. A key beside the search text says what the symbols mean when the picker has room for it.
+
 ## PI-MODEL-099: Adaptive effort is opt-in
 
 Adaptive is an experimental effort choice for OpenAI models on routes that support it. The model picker lists it last, simply as Adaptive. The terminal shows it as the last block in the effort meter. Flywheel never chooses it as a shipped default or ranks it on the fixed effort scale. When a route cannot serve Adaptive, it uses the closest supported effort to High without changing the saved choice. Adaptive does not turn on Persistent mode.
