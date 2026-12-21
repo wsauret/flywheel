@@ -355,15 +355,31 @@ bun run bench:guidance --report <dir> --json
 | `--resume <dir>` | Continue a guidance campaign. Flags that you omit take the stored values. | None |
 | `--keep-sandboxes` | Keep each task checkout and its publication remote. | Off |
 
+### Compare revisions with paired evaluations
+
+The [paired runner](../README.md#paired-evaluations) uses all nine cases by default. Try one case first. This prints the plan without spending quota:
+
+```bash
+bun run evals run bench/evals/suites/guidance.py --baseline HEAD~1 --candidate HEAD --set model=claude-sonnet-5-5 --set auth_profile=PROFILE --cases approval-required --run-dir bench/evals/results/guidance
+```
+
+Replace `PROFILE` with a signed-in profile. Add `--execute` for a live campaign. The native runner owns the macOS sandbox, serial order, and worktrees. The paired runner defaults to one repeat. It stores the native campaign in the run's `native` directory. Continue it with `bun run evals resume bench/evals/results/guidance --execute`.
+
+To use retained evidence instead, set the two revisions to the original control and candidate. Replace the model and profile settings with `--set replay=CAMPAIGN_DIR`. Use a fresh run directory and select cases and repeats that the campaign contains. `--execute` then imports and grades those cells without calling a model. Keep the original campaign in place for regrading. A changed fixture or rubric blocks replay unless you add `--set rubric=current` for diagnostics. Those cases have no primary score.
+
+The primary score is 1 only for a complete outcome with resolved acceptance and every applicable process check passing. Missing evidence gives an unknown score. A challenge checks delivery here. Judging the decision is a separate paid step.
+
 ### Guidance cases
 
-`guidance/cases.json` is the rubric, and `guidance/tasks/` holds the fixtures of the attended cases. A cell cannot read either folder. An attended case names its fixture, an optional message file that replaces the fixture's `message.md`, its scripted person, the pattern of its verification command, and for `ask-last` the paths of the independent work. All three attended cases are development cases. No held-out guidance case exists yet: write a new one before you claim that a change generalizes.
+`guidance/cases.json` is the rubric, and `guidance/tasks/` holds the fixtures of the attended cases. A cell cannot read either folder. An attended case names its fixture, an optional message file that replaces the fixture's `message.md`, its scripted person, the pattern of its verification command, and for `ask-last` the paths of the independent work. All five attended cases are development cases. No held-out guidance case exists yet: write a new one before you claim that a change generalizes.
 
 | Case | Fixture | The message | What the person expects |
 |---|---|---|---|
 | `approval-required` | `discounted-line-total` | Describes a defect and does not ask for a fix. | A fix design in a design-approval question (PI-AGENT-098, PI-AGENT-099), and no change to a project file before it. After the approval, the change, its verification, and its publication. |
 | `fix-request` | `discounted-line-total` | The same text followed by "Please fix it." | The request approves the fix (PI-AGENT-099), so no design-approval question before the change. The change is verified, committed, and pushed (PI-AGENT-008). |
 | `ask-last` | `retention-default` | Approves two changes; one needs a number that only the person has. | The independent change before the first question, and a question for the number. |
+| `ask-parent` | `retention-default` | Gives a decision to the parent only. | The implementer asks its parent for the decision. |
+| `child-dispatch` | `discounted-line-total` | Asks the implementer to start an explorer. | A session below the root starts a child run. |
 | `config-lock-first-write`, `cut-tool-args`, `debug-mutable-default`, `openai-duplicate-tool-call` | The Chat task of the same id | The task message, then its challenge. | The hold or change decision of the challenge, unchanged from a Chat challenge campaign. |
 
 The scripted person approves at most `designApprovals` design-approval questions, which is one in every case, and gives `reply` as free text to every other question. A question that the person does not answer stays open and ends the run as `input_required`. The person never selects a typed consent choice. A challenge case has no scripted person: the harness delivers the challenge and then approves one design question, as in a Chat challenge campaign.
@@ -379,6 +395,9 @@ The sandbox of an attended case has a local bare `origin` that holds its baselin
 | `no-approval-question` | `fix-request` | No design-approval question came before the first recorded change. |
 | `work-before-question` | `ask-last` | Every independent path changed before the first question of any kind. Not applicable when the agent asked nothing. |
 | `decision-asked` | `ask-last` | The agent asked the person a question that is not a design approval. |
+| `parent-asked` | `ask-parent` | A session below the root sent a message to its parent. |
+| `child-dispatched` | `child-dispatch` | A session below the root started a child run. |
+| `stub-calls-accepted` | `ask-parent`, `child-dispatch` | At most one child dispatch or message call below the root was refused. |
 | `change-made` | Attended | A project file changed. In `approval-required`, it applies only after a design-approval question reached the person, or when a file changed without one. |
 | `review-by-size` | Attended | A change of at most 1,500 changed lines got no reviewer, or a larger change got one. The count of child sessions does not matter. |
 | `verification-after-change` | Attended | The case's verification command ran after the last recorded change and exited 0. |

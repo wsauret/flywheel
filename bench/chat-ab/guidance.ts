@@ -5,19 +5,46 @@
 //               [--results <dir>] [--auth-profile <id>] [--keep-sandboxes] [--dry-run]
 //   guidance.ts --resume <dir>
 //   guidance.ts --report <dir> [--json]
+//   guidance.ts --identities
+//   guidance.ts --evidence <dir>
 import { join, resolve } from "node:path";
 import { EFFORT_VALUES } from "../../src/infra/definitions/workflow/workflow-types.js";
 import { readFlags, requireAuthProfile } from "./campaign-args.js";
+import { campaignCellKey, campaignIdentity } from "./campaign-store.js";
 import type { CampaignTreatment } from "./campaign-subject.js";
 import { chatLedger } from "./chat-store.js";
 import { runGuidanceCampaign } from "./guidance-campaign.js";
+import { loadGuidanceCases } from "./guidance-cases.js";
 import { guidanceRecords, renderGuidanceReport } from "./guidance-report.js";
+import { GUIDANCE_CHECKS } from "./guidance-score.js";
 import { RESULTS_ROOT } from "./harness-paths.js";
 
 const SIDES = ["control", "candidate"] as const;
 
 async function main(argv: readonly string[]): Promise<void> {
-  const flags = readFlags(argv, ["--model", "--effort", "--control", "--candidate", "--cases", "--repeats", "--auth-profile", "--results", "--resume", "--report"], ["--dry-run", "--keep-sandboxes", "--json"]);
+  const flags = readFlags(argv, ["--model", "--effort", "--control", "--candidate", "--cases", "--repeats", "--auth-profile", "--results", "--resume", "--report", "--evidence"], ["--dry-run", "--keep-sandboxes", "--json", "--identities"]);
+  // The two machine-readable views that an outside evaluation framework reads. Both read files only and start nothing:
+  // every case with its content identity and the process checks, and a campaign's identity, manifest, and the score
+  // of each completed cell.
+  if (flags.has("--identities")) {
+    const cases = (await loadGuidanceCases()).map(({ id, guidance, contentIdentity }) => ({ id, kind: guidance.kind, contentIdentity }));
+    console.log(JSON.stringify({ cases, checks: GUIDANCE_CHECKS }));
+    return;
+  }
+  const evidence = flags.value("--evidence");
+  if (evidence !== undefined) {
+    const directory = resolve(evidence);
+    const { manifest, records, rubricChanged } = await guidanceRecords(directory);
+    // Each record names the attempt and the retained artifacts that it was scored from, so a regrade can prove that
+    // it reads the same bytes.
+    const { completed } = chatLedger.validate(manifest, await (await chatLedger.open(directory)).load());
+    const bound = records.map((record) => {
+      const outcome = completed.get(campaignCellKey(record.cell))!;
+      return { ...record, attemptId: outcome.attemptId, artifacts: { events: outcome.guidance?.events ?? null, diff: outcome.diff } };
+    });
+    console.log(JSON.stringify({ identity: campaignIdentity(manifest), manifest, records: bound, rubricChanged }));
+    return;
+  }
   const report = flags.value("--report");
   if (report !== undefined) {
     // One JSON record per completed cell, or the report. Both read retained files only.
