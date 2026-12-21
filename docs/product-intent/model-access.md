@@ -212,7 +212,7 @@ An agent uses the current effective model, reasoning effort, and provider option
 
 ## PI-MODEL-062: A switch across providers continues the conversation
 
-A switch to a model of another provider, or between the Claude engine and another route, continues the same conversation without a warning, also while tool calls are pending. The agent reads its earlier replies, progress updates, and tool work as its own. After a switch to Google Antigravity, which accepts no structured history, it reads the earlier work as text. It never reads the earlier model's private reasoning, so that reasoning cannot appear as something the agent said.
+Each switch between model families, providers, or the Claude engine and another route continues the same conversation without a warning, even after repeated switches and while tools run. The agent reads its earlier replies, progress updates, and tool work as its own. After a switch to Google Antigravity, which accepts no structured history, it reads the earlier work as text. It never reads another model’s private reasoning. Incompatible private reasoning never interrupts the conversation or removes tool work.
 
 ## PI-MODEL-022: Prefilled SuperGrok sign-in
 

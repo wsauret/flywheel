@@ -61,6 +61,7 @@ export interface AnthropicBetaRequest {
   readonly contextLimit: number | undefined;
   readonly speed?: "fast" | undefined;
   readonly thinkingDisplay?: string | undefined;
+  readonly thinkingBinding?: boolean;
 }
 
 interface BetaFacts {
@@ -97,6 +98,7 @@ const ANTHROPIC_BETAS: ReadonlyArray<{ readonly beta: string; readonly when: (fa
   // Fast mode is first-party API only, as in the Claude engine, so the Copilot path never sends it.
   { beta: "fast-mode-2026-02-01", when: ({ copilot, request }) => request.speed === "fast" && !copilot },
   { beta: "thinking-display-updates-2026-08-18", when: ({ request }) => request.thinkingDisplay === "updates" },
+  { beta: "thinking-binding-controls-2026-08-01", when: ({ request }) => request.thinkingBinding === true },
 ];
 
 function isFirstPartyAnthropicRoute(accessProvider: AccessProviderId): boolean {
@@ -130,6 +132,12 @@ interface AnthropicEffortMessage {
 
 /** One message of an Anthropic request. */
 export type AnthropicWireMessage = Anthropic.MessageParam | AnthropicEffortMessage;
+
+/** Tests the converted request, after foreign and unsigned thinking have left the history. */
+export function replaysThinking(messages: readonly AnthropicWireMessage[]): boolean {
+  return messages.some(({ role, content }) => role === "assistant" && typeof content !== "string"
+    && content.some((block) => block.type === "thinking" || block.type === "redacted_thinking"));
+}
 
 /**
  * The messages with the Claude engine's copy of the effort inside the conversation. On the first-party route, for a model

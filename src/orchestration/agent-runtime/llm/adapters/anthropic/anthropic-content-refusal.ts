@@ -1,9 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { RefusedPart } from "../../../../../infra/providers/llm/content-substitution.js";
 import { isRecord } from "../../../../../infra/guards/record.js";
-import type { AnthropicWireMessage } from "./anthropic-adapter-helpers.js";
+import { replaysThinking, type AnthropicWireMessage } from "./anthropic-adapter-helpers.js";
 import { anthropicToolResultParts, type BlockOrigins } from "../../conversions/anthropic-messages.js";
-import { ContentRefusedError } from "../../errors.js";
+import { ContentRefusedError, ThinkingPrefixMismatchError } from "../../errors.js";
 import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js";
 
 /** The message and block of the prepared request that the provider's request holds at wire message `wireMessage`,
@@ -15,10 +15,12 @@ export type PreparedBlockLocation = (prepared: BlockOrigins, wireMessage: number
  *  `messages.3.content.1.tool_result.content.1.image.source.base64: The image was specified ...`). */
 const TOOL_RESULT_PART_PATH = /^messages\.(\d+)\.content\.(\d+)\.tool_result\.content\.(\d+)\.(text|image)\b/;
 const LEADING_PATH = /^messages\.[^\s:]*:\s*/;
+const THINKING_PREFIX_MISMATCH = /^Invalid `?signature`? in `?thinking`? block\. The block is bound to a different conversation\./i;
 
 /**
  * Returns a ContentRefusedError for a content refusal, with `part` set when the named wire part resolves to a
- * canonical tool result part of the kind that the error names; returns `error` unchanged for every other error.
+ * canonical tool result part of the kind that the error names. A thinking prefix mismatch gets its own error,
+ * even when the provider names a tool result as the first changed block. Other errors pass through unchanged.
  * A content refusal is an `invalid_request_error` whose message starts with a `messages.` path or names an image
  * (probe d3: `Could not process image`). The returned error keeps `error` as its cause, so the failure text that the
  * person reads does not change.
@@ -29,6 +31,7 @@ const LEADING_PATH = /^messages\.[^\s:]*:\s*/;
  * the route's map from a wire position to a prepared one (absent: the prepared messages are the wire).
  */
 export function anthropicContentRefusal(error: Error, thrown: unknown, request: {
+  readonly sawOutput?: boolean;
   readonly wireMessages: readonly AnthropicWireMessage[];
   readonly canonicalMessages: readonly ConversationMessage[];
   readonly wireIds: ReadonlyMap<string, string>;
@@ -38,8 +41,12 @@ export function anthropicContentRefusal(error: Error, thrown: unknown, request: 
 }): Error {
   const refused = anthropicErrorBody(thrown);
   if (refused?.type !== "invalid_request_error") return error;
+  const reason = refused.message.replace(LEADING_PATH, "");
+  if (THINKING_PREFIX_MISMATCH.test(reason)) {
+    return new ThinkingPrefixMismatchError("Anthropic", reason, error, !request.sawOutput && replaysThinking(request.wireMessages));
+  }
   if (!/^messages\.\d/.test(refused.message) && !/\bimages?\b/i.test(refused.message)) return error;
-  return new ContentRefusedError("Anthropic", error, { reason: refused.message.replace(LEADING_PATH, ""), part: refusedPart(refused.message, request) });
+  return new ContentRefusedError("Anthropic", error, { reason, part: refusedPart(refused.message, request) });
 }
 
 /** The `type` and `message` of an Anthropic error body, read from an SDK error or a stream error frame. */

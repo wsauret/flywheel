@@ -136,6 +136,9 @@ function isLegacyChatCompletionsTurn(message: AssistantMessage, target: ReplayId
  *  reasoning of a historical chat-completions turn, or none, which sends only its progress updates, as text. */
 export type DeliberationReplay = "all" | "chat-completions" | "none";
 
+/** A request-local change to the normal replay rules after the serving route rejects its history. */
+export type HistoryRepair = "omit-replayed-thinking";
+
 /** Whether a request for `target` reads `message`: it reads neither system entries nor framing that it does not read. */
 function reads(message: ConversationMessage, target: ProviderHistoryTarget): boolean {
   return message.kind !== "system" && (message.kind !== "user" || readsFraming(message, target));
@@ -191,19 +194,24 @@ function imageLimitEdits(history: readonly ConversationMessage[], target: Provid
 /** The edits that a request for `target` makes to `history`: it leaves out request framing that the target does not
  *  read, withholds every deliberation block that it does not replay natively (`deliberationReplays`), and replaces
  *  the oldest images past the model's image limit (`imageLimitCut`). A progress update, which the agent said to its
- *  person, goes as text instead. Edits come in history order. */
-export function planHistoryLowering(history: readonly ConversationMessage[], target: ProviderHistoryTarget): HistoryLoweringEdit[] {
+ *  person, goes as text instead. After a prefix mismatch, the continuation also omits native thinking, retaining
+ *  its progress as text. Edits come in history order. */
+export function planHistoryLowering(history: readonly ConversationMessage[], target: ProviderHistoryTarget, repair?: HistoryRepair): HistoryLoweringEdit[] {
   const replays = deliberationReplays(history, target);
   const imageEdits = imageLimitEdits(history, target);
   return history.flatMap((message, at): HistoryLoweringEdit[] => {
     if (message.kind === "user" && !reads(message, target)) return [{ at, reason: message.framing === "claude" ? "claude-framing" : message.framing === "model" ? "model-framing" : "agent-host-framing" }];
     if (message.kind === "user" || message.kind === "toolResult") return imageEdits.get(at) ?? [];
     const replay = replays[at];
-    if (message.kind !== "assistant" || typeof message.content === "string" || replay === "all") return [];
+    if (message.kind !== "assistant" || typeof message.content === "string" || (replay === "all" && !repair)) return [];
     return message.content.flatMap((part, block): HistoryLoweringEdit[] => {
+      if (part.type === "thinking" && replay !== "chat-completions") {
+        const reason = replay === "all" ? "thinking-prefix-mismatch" : "foreign-deliberation";
+        return [{ at, block, reason: isProgressUpdate(part) ? "progress-as-text" : reason }];
+      }
+      if (replay === "all") return [];
       if (part.type === "reasoning") return [{ at, block, reason: "foreign-deliberation" }];
       if (replay === "chat-completions") return [];
-      if (part.type === "thinking") return [{ at, block, reason: isProgressUpdate(part) ? "progress-as-text" : "foreign-deliberation" }];
       return part.type === "tool_use" && part.thoughtSignature !== undefined ? [{ at, block, reason: "foreign-thought-signature" }] : [];
     });
   });
@@ -242,6 +250,7 @@ export function applyHistoryLowering<T extends readonly ConversationMessage[]>(h
       const edit = own.find((candidate) => candidate.block === block);
       if (edit === undefined) return [part];
       if (edit.reason === "progress-as-text" && part.type === "thinking") return [{ type: "text", text: part.thinking }];
+      if (edit.reason === "thinking-prefix-mismatch" && part.type === "thinking") return [];
       if (edit.reason === "foreign-deliberation" && (part.type === "thinking" || part.type === "reasoning")) return [];
       if (edit.reason === "foreign-thought-signature" && part.type === "tool_use") {
         const { thoughtSignature: _withheld, ...call } = part;

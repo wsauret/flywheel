@@ -2,6 +2,7 @@ import { summarizeProviderError } from "../../../../infra/providers/llm/errors/p
 import { attemptRequest, createAssistantAttempt, type AssistantAttemptInput } from "./assistant-turn-attempt.js";
 import type { AssistantTurnResult } from "./assistant-turn-result.js";
 import { isFailoverFailure } from "../../llm/stream/provider-failure.js";
+import { ThinkingPrefixMismatchError } from "../../llm/errors.js";
 import type { PreparedRequestAttempt } from "../../request/request-tool-surface.js";
 import { NO_SYSTEM_PROMPT } from "../../llm/system-prompt-tiers.js";
 import { resolveCacheRetention, type AdmittedModelRequest, type AdmittedModelRequestExecution, type PreparedCandidate, type PreparedServingRequest, type ProviderResample, type ProviderRetry, type ProviderStreamEvent, type ServingAttempt, type ServingCandidate, type StreamOptions, type TurnModelClient } from "../../llm/types.js";
@@ -225,6 +226,11 @@ export async function streamAssistantTurn<T>(input: AssistantTurnRequest<T> | (R
         attempt.releaseIdentity();
         attemptInput.onStreamAbandoned?.(attemptInput.signal?.aborted ? "interrupted" : "retry");
         return { kind: "success", value: settled.value };
+      }
+      if (failure?._tag === "InvalidRequestFailure" && failure.cause instanceof ThinkingPrefixMismatchError && failure.cause.canOmitThinking) {
+        attempt.releaseIdentity();
+        attemptInput.onStreamAbandoned?.("retry");
+        return { kind: "thinking_prefix_mismatch", failure, value: settled.value };
       }
       if (failure?._tag === "AuthFailure") {
         attempt.releaseIdentity();

@@ -14,11 +14,11 @@ import { summarizeProviderError, type ProviderErrorDiagnostic } from "../../../.
 import { classifyApiError } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
 import { type AgentRuntimeError, ApiError, fromStreamError, ProviderAuditSettlementError, StreamStalled } from "../../llm/routing/runtime-errors.js";
 import { ProviderAttemptFailure, type ProviderFailure } from "../../llm/stream/provider-failure.js";
-import { type AssistantMetadata, type LLMClient, type ProviderRequestAttribution, providerRequestAttribution, presentToolHistory, type ProviderStreamEvent, type RepetitionGuard, type ServingAttempt, type StreamOptions } from "../../llm/types.js";
+import { type AssistantMetadata, type LLMClient, type ProviderRequestAttribution, providerRequestAttribution, presentToolHistory, type ProviderStreamEvent, type RepetitionGuard, type ServingAttempt, type ServingCandidate, type StreamOptions } from "../../llm/types.js";
 import { type LlmStopReason, modelFamilyApi } from "../../../../infra/providers/llm/conversation/messages.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { ReadConversationImages, ServedImages } from "../../llm/image-ids.js";
-import { ContextLengthExceededError, StreamIdleTimeoutError } from "../../llm/errors.js";
+import { ContextLengthExceededError, StreamIdleTimeoutError, ThinkingPrefixMismatchError } from "../../llm/errors.js";
 import { renderSystemPrompt, type SystemPromptTiers } from "../../llm/system-prompt-tiers.js";
 import type { ProviderRequestAuditHandle, ProviderRequestAuditWriter } from "../../llm/provider-request-audit.js";
 import type { ModelInteractionProfile } from "../../request/prompt/model-interaction-profile.js";
@@ -167,9 +167,13 @@ export function attemptRequest(candidate: Readonly<{ attempt: ServingAttempt; pr
   };
 }
 
+type AttemptCandidate = Pick<ServingCandidate, "attempt" | "prepared" | "historyRepair">
+  & Partial<Pick<ServingCandidate, "sample" | "repetitionGuard">>
+  & { readonly client: Pick<LLMClient, "streamWithTools" | "historyTarget"> };
+
 /** Settles usage at stream exit. The owner closes audit after canonical barriers. The serving client receives the
  *  history lowered for its target (`lowerProviderHistory`), and the audit records the lowered prompt with its edits. */
-export function createAssistantAttempt(candidate: Readonly<{ attempt: ServingAttempt; client: Pick<LLMClient, "streamWithTools" | "historyTarget">; prepared: import("../../llm/types.js").PreparedServingRequest; sample?: number; repetitionGuard?: RepetitionGuard }>, input: AssistantAttemptInput, prepared: PreparedRequestAttempt | undefined) {
+export function createAssistantAttempt(candidate: AttemptCandidate, input: AssistantAttemptInput, prepared: PreparedRequestAttempt | undefined) {
   const result = initialResult();
   const start = performance.now();
   let auditHandle: ProviderRequestAuditHandle | undefined;
@@ -250,7 +254,7 @@ export function createAssistantAttempt(candidate: Readonly<{ attempt: ServingAtt
         requestEffort = request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort };
         const target = await candidate.client.historyTarget(request);
         replayIdentity = { accessProvider: target.accessProvider, provider: target.provider, api: target.api, model: target.model };
-        const edits = planHistoryLowering(request.messages, target);
+        const edits = planHistoryLowering(request.messages, target, candidate.historyRepair);
         const messages = applyHistoryLowering(request.messages, edits);
         recordImageLimitCut(request.messages, target, input.turn, input.imageLimitCut);
         auditHandle = await recordAuditRequest(input, messages, edits.length === 0 ? undefined : { edits }, attemptId, providerRequestAttribution(attempt), renderedPrompt, request, attemptStaticTokens, prepared, attempt.toolPresentation);
@@ -358,7 +362,9 @@ export function createAssistantAttempt(candidate: Readonly<{ attempt: ServingAtt
       finalizeOutcome(result, recoverable, { ...replayIdentity, ...requestEffort });
       return result;
     }
-    log.error("assistant turn stream failed (fatal)", {
+    if (cause instanceof ThinkingPrefixMismatchError && cause.canOmitThinking) {
+      log.info("provider rejected replayed thinking before output", { attemptId, model: serving.model, accessProvider: serving.accessProvider });
+    } else log.error("assistant turn stream failed (fatal)", {
       error: diagnostic,
       errorDetail: errorDetail(err),
       tag: typed._tag,

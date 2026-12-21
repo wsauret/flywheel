@@ -16,7 +16,7 @@ import type { ProviderIdentity } from "../../../infra/providers/llm/errors/auth-
 import type { SystemPromptTiers } from "./system-prompt-tiers.js";
 import type { ProviderTransportContext } from "../../session/runtime-facts/provider-request-audit-types.js";
 import type { SharedTree } from "../request/shared-tree.js";
-import type { ProviderHistoryTarget } from "./history/provider-history.js";
+import type { HistoryRepair, ProviderHistoryTarget } from "./history/provider-history.js";
 
 /**
  * Provider-agnostic LLM types: the client, request, and stream contract over
@@ -621,10 +621,13 @@ export interface ProviderAdapter {
  *  wait. When that login is declined it ends the request, except on a provider
  *  whose accounts never rotate (`ProviderChainDeps.singleAccountProviders`),
  *  where it advances the chain to another provider (PI-MODEL-094).
+ *  `thinking_prefix_mismatch` retains the settled failure for a request that
+ *  can continue on the same candidate without replaying rejected thinking.
  *  `repetition` is an attempt whose reasoning collapsed into repetition,
  *  which the walk resamples on the same candidate. */
 export type AdmittedModelRequestExecution<T> =
   | { readonly kind: "success"; readonly value: T }
+  | { readonly kind: "thinking_prefix_mismatch"; readonly failure: Extract<ProviderFailure, { readonly _tag: "InvalidRequestFailure" }>; readonly value: T }
   | { readonly kind: "login_refused"; readonly failure: Extract<ProviderFailure, { readonly _tag: "AuthFailure" }>; readonly value: T }
   | { readonly kind: "provider_failure"; readonly failure: FailoverFailure }
   | { readonly kind: "repetition"; readonly failure: Extract<ProviderFailure, { readonly _tag: "DegenerateRepetitionFailure" }> };
@@ -655,8 +658,9 @@ export type PreparedCandidate = Readonly<{ attempt: ServingAttempt; client: LLMC
 
 /** One attempt the walk sends on a prepared candidate. `sample` numbers the attempts of one model response from 1,
  *  and grows by one with each resample. `repetitionGuard` is `reasoning_off` on the last attempt that the walk's
- *  resample budget allows and `detect` on every earlier one (`RepetitionGuard`). */
-export type ServingCandidate = PreparedCandidate & Readonly<{ sample: number; repetitionGuard: RepetitionGuard }>;
+ *  resample budget allows and `detect` on every earlier one (`RepetitionGuard`). A history repair changes only
+ *  replay, not the model's reasoning effort. */
+export type ServingCandidate = PreparedCandidate & Readonly<{ sample: number; repetitionGuard: RepetitionGuard; historyRepair?: HistoryRepair }>;
 
 /** How one admitted request prepares its outbound revision for a candidate. */
 export interface AdmittedModelRequestPreparation {

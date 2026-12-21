@@ -14,6 +14,7 @@ import { createStaleToolResultMasker } from "../../../../../src/orchestration/ag
 import { lowerToolHistoryById } from "../../../../../src/orchestration/agent-runtime/llm/history/tool-history-projection"
 import { applyHistoryLowering, planHistoryLowering } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history"
 import { openAIResponsesTarget } from "../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers"
+import { anthropicHistoryTarget } from "../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers"
 import type { ProviderRequestAuditEntry } from "../../../../../src/orchestration/session/runtime-facts/provider-request-audit-types"
 import { DISPATCH_TEXT } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/engine-text"
 import { conversationTierEntry, ENGINE_INSTRUCTIONS } from "../../../../helpers/hosted-engine-text.js"
@@ -88,7 +89,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     store.close()
   })
 
-  test("replays a recorded stale-result mask and verifies the masked prompt sha256", async () => {
+  test("replays a recorded stale-result mask and thinking prefix repair and verifies the prompt sha256", async () => {
     const sessionId = "recon-masked"
     const conversationId = "conv-recon-masked"
 
@@ -104,6 +105,10 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
       toolUseId: "tu-1",
       content: [{ type: "text", text: "commit ".repeat(200) }],
     })
+    await tree.appendMessage({
+      kind: "assistant", accessProvider: "anthropic_api", provider: "anthropic", api: "anthropic-messages", model: "m",
+      content: [{ type: "thinking", thinking: "private", signature: "signed" }, { type: "text", text: "Read the log." }],
+    })
     await tree.appendMessage({ kind: "user", content: "now summarize" })
     const leafEntryId = await tree.getLeafId()
     const context = buildSessionContext(await tree.getBranch())
@@ -112,11 +117,15 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     // Mask exactly what the agent loop of a conversation restored at cutoff 3 sends, and record the mask.
     const masked = createStaleToolResultMasker({ cutoffIndex: 3, zone: 0 }).mask(context.messages, 0.3)
     expect(masked).not.toBeNull()
+    const edits = planHistoryLowering(masked!.messages, anthropicHistoryTarget("anthropic_api", "m", false), "omit-replayed-thinking")
+    expect(edits).toEqual([{ at: 3, block: 0, reason: "thinking-prefix-mismatch" }])
+    const sent = applyHistoryLowering(masked!.messages, edits)
 
     await appendProviderRequestFacts(store, sessionId, {
       identity: { providerSessionKey: conversationId, conversationId }, turn: 1, promptKind: "chat",
       systemPrompt: "sys",
-      messages: masked!.messages,
+      messages: sent,
+      historyLowering: { edits },
       messageCount: masked!.messages.length,
       estimatedContextTokens: 10, contextWindow: 200_000,
       tools, omittedTools: [],
@@ -139,7 +148,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     if (result.kind !== "reconstructed") throw new Error(`expected a reconstruction, got ${result.kind}`)
 
     expect(result.verified).toBe(true)
-    expect(result.messages).toEqual(masked!.messages)
+    expect(result.messages).toEqual(sent)
     store.close()
   })
 

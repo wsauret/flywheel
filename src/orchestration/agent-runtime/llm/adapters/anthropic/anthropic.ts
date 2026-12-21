@@ -40,12 +40,13 @@ import {
   convertMessages,
   ANTHROPIC_SDK_HEADER_TIMEOUT_MS,
   anthropicBodyOptIns,
+  replaysThinking,
   streamsToolInputEagerly,
   type AnthropicWireMessage,
 } from "./anthropic-adapter-helpers.js";
 import { anthropicContentRefusal, type PreparedBlockLocation } from "./anthropic-content-refusal.js";
 import type { BlockOrigins } from "../../conversions/anthropic-messages.js";
-import { anthropicProviderMetadata } from "./anthropic-provider-metadata.js";
+import { anthropicProviderMetadata, anthropicTransformations, recordAnthropicTransformations } from "./anthropic-provider-metadata.js";
 import { observeProviderTelemetry } from "../../stream/stream-observe.js";
 import { STREAM_IDLE_TIMEOUT_PATIENT_MS, type StreamLivenessOptions } from "../../stream/stream-liveness.js";
 import { sendStreamingRequest, timingFetch } from "../../stream/request-timing.js";
@@ -68,11 +69,12 @@ interface StringHeaders {
 interface AdditionalRequestFields {
   [key: string]: unknown;
 }
-/** The thinking field that Flywheel sends. Its display also takes the `updates` value of the progress-updates beta,
- *  which the SDK's non-beta type lacks. */
+/** The SDK's non-beta type lacks progress updates and thinking binding controls. */
 type ThinkingConfig =
-  | { type: "adaptive"; display?: AnthropicThinkingDisplay }
-  | { type: "enabled"; budget_tokens: number; display?: AnthropicThinkingDisplay }
+  | ({ type: "adaptive" } | { type: "enabled"; budget_tokens: number }) & {
+    display?: AnthropicThinkingDisplay;
+    block_binding?: { prefix_mismatch_behavior: "drop_block" };
+  }
   | Anthropic.ThinkingConfigDisabled;
 /** The request that Flywheel sends: the SDK's streaming request with Flywheel's own thinking field, messages, and
  *  function tools. */
@@ -195,6 +197,9 @@ export function prepareAnthropicRequest(input: AnthropicRequestInput & {
     ),
   };
   const thinking = params.thinking?.type === "disabled" ? undefined : params.thinking;
+  if (thinking && accessProvider === "anthropic_api" && replaysThinking(anthropicRequest.messages)) {
+    thinking.block_binding = { prefix_mismatch_behavior: "drop_block" };
+  }
   Object.assign(params, anthropicBodyOptIns({ accessProvider, model, thinking: thinking !== undefined, messages: anthropicRequest.messages, effort: params.output_config?.effort }));
   const lowered = anthropicRequest.origins.values();
   const origins = params.messages.map((message) => message.role === "system" ? [] : lowered.next().value ?? []);
@@ -203,7 +208,10 @@ export function prepareAnthropicRequest(input: AnthropicRequestInput & {
   applyProviderExtraBody(params, options.providerOptions?.anthropic?.extra_body, ANTHROPIC_RESERVED_BODY_KEYS);
   const speed = accessProvider === "github_copilot" ? undefined : options.providerOptions?.anthropic?.speed;
   if (speed) params.speed = speed;
-  const betaHeader = buildBetaHeaders({ model, accessProvider, info, hasTools: options.tools.length > 0, contextLimit: input.contextLimit, speed, thinkingDisplay: thinking?.display ?? undefined });
+  const betaHeader = buildBetaHeaders({
+    model, accessProvider, info, hasTools: options.tools.length > 0, contextLimit: input.contextLimit, speed,
+    thinkingDisplay: thinking?.display ?? undefined, thinkingBinding: thinking?.block_binding !== undefined,
+  });
   return immutablePreparedRequest({
     endpoint: "anthropic-messages",
     params,
@@ -363,12 +371,14 @@ export async function createAnthropicAdapter(
           // Usage state lives above the try so the catch can report what a failed
           // attempt was billed before rethrowing.
           let sawMessageStart = false;
+          let sawOutput = false;
+          let responseId = "";
+          let inputTransformations: ReturnType<typeof anthropicTransformations>;
           let sawUsage = false;
           const usage = emptyAnthropicUsage();
           const usageEvent = () => anthropicUsageEvent(usage);
-          // The failure that `surfaced` (today's classification of the provider's error) becomes, typed as a content
-          // refusal when the provider refused the conversation's content.
           const failure = (surfaced: Error, cause: unknown) => normalizeProviderAttemptFailure(anthropicContentRefusal(surfaced, cause, {
+            sawOutput,
             wireMessages: descriptor.params.messages, canonicalMessages: options.messages, wireIds: descriptor.wireIds, wireOrigins: descriptor.origins, supportsImages: supportsImageInput(info), preparedBlock: operations.preparedBlock,
           }));
           // The failure for an error that the SDK throws: a context overflow first, then the provider's classification.
@@ -431,8 +441,6 @@ export async function createAnthropicAdapter(
             const thinkingBuffers = new Map<number, { thinking: string; signature: string; redacted?: boolean }>();
             let receivedMessageStop = false;
             let stopReason: CompletedStopReason = "unknown";
-            let responseId = "";
-
 
             const providerEvents = rawStream[Symbol.asyncIterator]();
             while (true) {
@@ -466,6 +474,7 @@ export async function createAnthropicAdapter(
               observeProviderTelemetry(options.telemetry, event.type, () => anthropicProviderMetadata(event));
 
               if (event.type === "content_block_start") {
+                sawOutput = true;
                 const block = event.content_block;
                 if (block.type === "tool_use") {
                   const name = canonicalNames.get(block.name) ?? overrides?.toolPresentation?.canonicalName?.(block.name) ?? block.name;
@@ -484,8 +493,9 @@ export async function createAnthropicAdapter(
                 }
               } else if (event.type === "message_start") {
                 sawMessageStart = true;
-                yield { kind: "provider_response_started" } as const;
+                inputTransformations = anthropicTransformations(event.message);
                 if (event.message?.id) responseId = event.message.id;
+                yield { kind: "provider_response_started" } as const;
                 if (event.message?.usage) {
                   sawUsage = true;
                   foldAnthropicMessageStartUsage(event.message.usage, usage);
@@ -495,12 +505,14 @@ export async function createAnthropicAdapter(
                   }
                 }
               } else if (event.type === "content_block_delta") {
+                sawOutput = true;
                 if (event.delta.type === "thinking_delta" && typeof event.delta.thinking === "string") streamLiveness.append(event.delta.thinking);
                 yield* handleAnthropicDelta(event, toolInputBuffers, thinkingBuffers, runId, params.thinking?.type !== "disabled" && params.thinking?.display === "updates");
               } else if (event.type === "content_block_stop") {
                 if (thinkingBuffers.has(event.index)) streamLiveness.complete(`${runId}:${event.index}`);
                 yield* handleAnthropicBlockStop(event, toolInputBuffers, thinkingBuffers, runId, params.thinking?.type !== "disabled" && params.thinking?.display === "updates");
               } else if (event.type === "message_delta") {
+                inputTransformations = anthropicTransformations(event, inputTransformations);
                 // Anthropic emits cumulative deltas of all usage counters here; keep
                 // the latest for accurate cost accounting (pi captures all fields).
                 if (event.usage) {
@@ -566,6 +578,7 @@ export async function createAnthropicAdapter(
             } as const;
           } finally {
             await releaseStream?.();
+            recordAnthropicTransformations(inputTransformations, responseId, model);
           }
           }, options);
       },

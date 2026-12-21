@@ -2,9 +2,10 @@ import { Schema } from "effect";
 import { AuthStoreMutationError } from "../../../../infra/providers/auth/store/auth-store-mutations.js";
 import type { AuthStoreCondition } from "../../../../infra/providers/auth/store/auth-store.js";
 import { isAbortError } from "../../../../infra/timing/abort.js";
-import type { ProviderRecovery } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
+import { summarizeProviderError } from "../../../../infra/providers/llm/errors/provider-error-diagnostic.js";
+import type { ProviderRecovery, ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
 import { ChatGptAdapterApiError } from "../chatgpt-adapter-error.js";
-import { classifyQuotaError, ContextLengthExceededError, LlmStreamError, ModelAccessRefusedError, OutputLengthExceededError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError, RouteUnavailableError } from "../errors.js";
+import { classifyQuotaError, ContextLengthExceededError, LlmStreamError, ModelAccessRefusedError, OutputLengthExceededError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError, RouteUnavailableError, StreamIdleTimeoutError } from "../errors.js";
 import { DegenerateRepetitionError } from "./reasoning-repetition.js";
 import { ThinkingStallError } from "./thinking-stall.js";
 
@@ -145,6 +146,24 @@ export class ProviderAttemptFailure extends Error {
     this.failure = failure;
     this.cause = cause;
   }
+}
+
+/** Which reason the terminal error presents for a candidate the provider walk passed. */
+export function failureCopyCause(failure: FailoverFailure): ProviderUnavailableCause {
+  if (failure._tag === "QuotaExhaustedFailure") return "quota";
+  if (failure._tag === "ModelAccessFailure") return failure.cause instanceof ModelAccessRefusedError && failure.cause.refusal.kind === "extended-context" ? "extended_context" : "model_access";
+  if (failure._tag === "AuthConditionFailure") return "ineligible";
+  // A route that cannot run on this machine comes back only when a person
+  // installs or repairs its program, so waiting does not clear it.
+  if (failure._tag === "RouteUnavailableFailure") return "route_unavailable";
+  if (failure._tag === "RateLimitFailure") return "rate_limit";
+  if (failure.cause instanceof ThinkingStallError || (failure.cause instanceof StreamIdleTimeoutError && failure.cause.phase === "idle")) return "stall";
+  // Adapters can classify a 503 as overload while retaining the HTTP status
+  // only in the SDK cause. Read the existing diagnostic projection, not prose.
+  let diagnostic = summarizeProviderError(failure);
+  while (diagnostic.status === undefined && diagnostic.cause !== undefined) diagnostic = diagnostic.cause;
+  if (diagnostic.status !== undefined && diagnostic.status >= 500 && diagnostic.status !== 529) return "server_error";
+  return failure._tag === "OverloadedFailure" ? "overload" : "connection";
 }
 
 /** What a later run can do after a request failed with `failure`, which is the

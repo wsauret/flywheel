@@ -53,13 +53,11 @@ import type { ModelFamily } from "../../../../infra/providers/llm/models/model-f
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { exhaustedProvidersCopy, exhaustedProvidersRecovery, exhaustedRequestFault, extractProviderErrorDetail, waitingClears, type CapacityHold, type CapacityReset, type ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
-import { summarizeProviderError } from "../../../../infra/providers/llm/errors/provider-error-diagnostic.js";
 import { providerOptionsUnservableReason, type ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
-import { AllCandidatesExhaustedError, ModelAccessRefusedError, QuotaExhaustedError, StreamIdleTimeoutError, SUBSCRIPTION_PAID_REVIEW_DETAIL } from "../errors.js";
+import { AllCandidatesExhaustedError, ModelAccessRefusedError, QuotaExhaustedError, SUBSCRIPTION_PAID_REVIEW_DETAIL } from "../errors.js";
 import type { ModelRefusal } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js";
-import { ThinkingStallError } from "../stream/thinking-stall.js";
 import type { AuthStoreCondition } from "../../../../infra/providers/auth/store/auth-store.js";
-import { isFailoverFailure, isProviderAttributedFailure, normalizeProviderAttemptFailure, RETRY_AFTER_MAX_MS, type FailoverFailure, type ProviderFailure } from "../stream/provider-failure.js";
+import { failureCopyCause, isFailoverFailure, isProviderAttributedFailure, normalizeProviderAttemptFailure, RETRY_AFTER_MAX_MS, type FailoverFailure, type ProviderFailure } from "../stream/provider-failure.js";
 import { SAFE_RECHECK_MS } from "./provider-availability.js";
 import type { ProviderAvailability, QuotaExhaustion, QuotaProbe, RecheckPending, RequestAdmission, SubscriptionAllowanceResolver, SubscriptionBankedResetResolver, SubscriptionSpendAuthorizationResolver } from "./provider-availability-types.js";
 import type {
@@ -68,6 +66,7 @@ import type {
   AdmittedModelRequestPreparation,
   AdmittedModelRequestRun,
   PreparedCandidate,
+  ServingCandidate,
   ServingAttempt,
   PreparedServingRequest,
   RepetitionGuard,
@@ -607,9 +606,19 @@ export function createFailoverClient(deps: ProviderChainDeps): ModelClient {
           let retries = 0;
           if (attempt.client === undefined) throw new Error("Serving selection has no connected provider client");
           let prepared = attempt.prepared;
+          let historyRepair: ServingCandidate["historyRepair"];
           for (;;) {
-            const result = await request.execute(Object.freeze({ attempt: attempt.servingAttempt, client: attempt.client, prepared, sample: resamples + 1, repetitionGuard: repetitionGuard(resamples) }));
+            const result = await request.execute(Object.freeze({
+              attempt: attempt.servingAttempt, client: attempt.client, prepared,
+              sample: resamples + 1, repetitionGuard: repetitionGuard(resamples), historyRepair,
+            }));
             request.signal?.throwIfAborted();
+            if (result.kind === "thinking_prefix_mismatch") {
+              // Keep this candidate and its prepared revision. The next attempt audits the repair before dispatch.
+              if (historyRepair) return result.value;
+              historyRepair = "omit-replayed-thinking";
+              continue;
+            }
             if (result.kind === "repetition") {
               // The provider served the request and a fresh sample almost always recovers: the same request goes to
               // the same candidate at once, with no backoff, no outage mark, and no failover. The attempt recorded
@@ -750,23 +759,6 @@ function spendModeState(
   })();
   if (!authorized) return { available: false, kind: "terminal", reason: "ineligible", detail: SUBSCRIPTION_PAID_REVIEW_DETAIL, reset: undefined };
   return UNMETERED;
-}
-
-function failureCopyCause(failure: FailoverFailure): ProviderUnavailableCause {
-  if (failure._tag === "QuotaExhaustedFailure") return "quota";
-  if (failure._tag === "ModelAccessFailure") return failure.cause instanceof ModelAccessRefusedError && failure.cause.refusal.kind === "extended-context" ? "extended_context" : "model_access";
-  if (failure._tag === "AuthConditionFailure") return "ineligible";
-  // A route that cannot run on this machine comes back only when a person
-  // installs or repairs its program, so waiting does not clear it.
-  if (failure._tag === "RouteUnavailableFailure") return "route_unavailable";
-  if (failure._tag === "RateLimitFailure") return "rate_limit";
-  if (failure.cause instanceof ThinkingStallError || (failure.cause instanceof StreamIdleTimeoutError && failure.cause.phase === "idle")) return "stall";
-  // Adapters can classify a 503 as overload while retaining the HTTP status
-  // only in the SDK cause. Read the existing diagnostic projection, not prose.
-  let diagnostic = summarizeProviderError(failure);
-  while (diagnostic.status === undefined && diagnostic.cause !== undefined) diagnostic = diagnostic.cause;
-  if (diagnostic.status !== undefined && diagnostic.status >= 500 && diagnostic.status !== 529) return "server_error";
-  return failure._tag === "OverloadedFailure" ? "overload" : "connection";
 }
 
 function exhaustedChainError(model: string, skipped: readonly SkippedCandidate[], shortName: (provider: AccessProviderId) => string, availability: ProviderAvailability, bankedResetFor: SubscriptionBankedResetResolver | undefined): AllCandidatesExhaustedError {

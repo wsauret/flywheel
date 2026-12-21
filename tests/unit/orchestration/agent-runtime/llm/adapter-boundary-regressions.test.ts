@@ -1,4 +1,5 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log.js";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { GenerateContentResponse } from "@google/genai";
@@ -360,7 +361,65 @@ const reminder: ConversationMessage = { kind: "user", origin: "system", content:
 // Wire: 0 greeting, 1 the engine's section, 2 answer, 3 the request, 4 the engine's copy of the reminder.
 const remindedGreeting: ConversationMessage[] = [{ kind: "user", content: "Say hello." }, { kind: "assistant", content: [{ type: "text", text: "Hello." }], ...sameProvider, timestamp: 1 }, reminder];
 
+describe("Anthropic thinking replay", () => {
+  it.each([
+    ["claude-opus-5-6", "anthropic_api", "medium", true, true],
+    ["claude-fable-5-2", "anthropic_api", "medium", true, true],
+    ["claude-sonnet-5-5", "anthropic_api", "off", true, true],
+    ["claude-haiku-4-5", "anthropic_api", "medium", true, true],
+    ["claude-haiku-4-5", "anthropic_api", "off", true, false],
+    ["claude-haiku-4-5", "anthropic_api", "medium", false, false],
+    ["claude-haiku-4-5", "github_copilot", "medium", true, false],
+    ["claude-haiku-4-5", "claude_agent_sdk", "medium", true, false],
+  ] as const)("pairs the binding beta and body only on active first-party replay (%s, %s, %s, signed: %j)", async (model, accessProvider, reasoningEffort, signed, active) => {
+    const sent: Request[] = [];
+    const sdk = new Anthropic({ apiKey: "test-key", maxRetries: 0, fetch: async (url, init) => {
+      sent.push(new Request(url, init));
+      return wireResponse([{ type: "message_stop" }]);
+    } });
+    const client = await createAnthropicAdapter(Redacted.make("key"), model, { ...imageModel, id: model }, { accessProvider, operations: operationsFromAnthropicClient(sdk) });
+    expect(await failureOf(client, { reasoningEffort, messages: [
+      { kind: "user", content: "Hello." },
+      { kind: "assistant", ...sameProvider, accessProvider, model, content: [
+        { type: "thinking", thinking: "private", ...(signed ? { signature: "signature" } : {}) },
+        { type: "text", text: "Hi." },
+      ] },
+      { kind: "user", content: "Next." },
+    ] })).toBeUndefined();
+    expect(sent).toHaveLength(1);
+    const body: { thinking?: { block_binding?: unknown }; messages: { role: string; content: unknown[] }[] } = JSON.parse(await sent[0]!.text());
+    expect(sent[0]!.headers.get("anthropic-beta")?.includes("thinking-binding-controls-2026-08-01")).toBe(active);
+    expect(body.thinking?.block_binding).toEqual(active ? { prefix_mismatch_behavior: "drop_block" } : undefined);
+    const assistant = body.messages.find((message) => message.role === "assistant");
+    if (signed) expect(assistant?.content[0]).toEqual({ type: "thinking", thinking: "private", signature: "signature" });
+    else expect(assistant?.content).toEqual([{ type: "text", text: "Hi." }]);
+  });
+
+  it.each([false, true])("counts only the final reported discards without content (replacement: %j)", async (replacement) => {
+    const drop = { type: "thinking_dropped", reason: "prefix_binding_mismatch", path: "messages.2.content.0" };
+    const start = [drop, drop, { type: "thinking_mismatch_allowed", reason: drop.reason }];
+    const final = [{ ...drop, reason: "model_binding_mismatch" }, { ...drop, reason: "untrusted text" }];
+    using record = spyOn(DebugLog, "record").mockImplementation(() => {});
+    const client = await anthropic([
+      { type: "message_start", message: { id: "msg_replay", input_transformations: start } },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, ...(replacement ? { input_transformations: final } : {}) },
+      { type: "message_stop" },
+    ]);
+    expect(await failureOf(client)).toBeUndefined();
+    expect(record.mock.calls.flatMap(([input]) => input.type === "model.input_transformations.reported" ? [input] : [])).toEqual([{
+      type: "model.input_transformations.reported", notable: true,
+      payload: { responseId: "msg_replay", model: OPUS.id, state: "reported", removedThinking: replacement ? { model_binding_mismatch: 1, other: 1 } : { prefix_binding_mismatch: 2 }, otherTransformations: replacement ? 0 : 1 },
+    }]);
+  });
+});
+
 describe("Anthropic content refusals", () => {
+  it.each(["http", "stream", "frame"] as const)("never treats a thinking prefix mismatch as refused conversation content (%s)", async (entry) => {
+    const failure = await refusalOf(entry, twoReads([{ type: "text", text: "ok" }]), "messages.4.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Content before this block differs, first at messages.3.content.2.");
+    expect(failure.cause).not.toBeInstanceOf(ContentRefusedError);
+    expect(failure.failure._tag).toBe("InvalidRequestFailure");
+  });
+
   const located: LocatedCase[] = [
     { entry: "http", name: "native route", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.2.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1 },
     { entry: "http", name: "native route behind the per-turn effort message", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.3.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, effort: true },

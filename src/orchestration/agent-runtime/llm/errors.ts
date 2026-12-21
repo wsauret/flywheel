@@ -186,6 +186,15 @@ export class ProviderRequestValidationError extends Error {
   }
 }
 
+/** Signed thinking no longer matches its conversation prefix. Only an unanswered request that sent thinking can
+ *  continue without it. The changed prefix is not refused conversation content. */
+export class ThinkingPrefixMismatchError extends ProviderRequestValidationError {
+  constructor(provider: string, issue: string, cause: Error, readonly canOmitThinking: boolean) {
+    super(provider, issue, { cause });
+    this.name = "ThinkingPrefixMismatchError";
+  }
+}
+
 /** The provider refused the request because of conversation content. It is a request validation error, so the
  *  walk neither retries nor advances: every candidate receives the same content. `cause` is the error the adapter
  *  would throw without this classification, and its message is the failure text the person reads. `reason` is the
