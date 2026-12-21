@@ -17,10 +17,40 @@ describe("built site output", () => {
     expect(html).toContain("<footer");
     const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
     expect(new Set(ids).size).toBe(ids.length);
+    const sectionIds = [...html.matchAll(/<section\b[^>]*\sid="([^"]+)"/g)].map((match) => match[1]);
+    expect(sectionIds).toEqual([
+      "workflows", "subscriptions", "durable", "recall", "models", "surfaces",
+      "blocked", "learning", "remote-setup", "profiles", "more", "themes", "get-started",
+    ]);
     expect(html).toContain('<link rel="canonical" href="https://flywl.sh/">');
     expect(html).toMatch(/<meta property="og:title" content="[^"]+">/);
     expect(html).toContain("Apache 2.0");
     expect(html).not.toContain("MIT");
+  });
+
+  test("keeps both header menus in chapter order and links directly to install", () => {
+    const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/)?.[1] ?? "";
+    const menus = [...header.matchAll(/<nav\b[^>]*>([\s\S]*?)<\/nav>/g)];
+    expect(menus).toHaveLength(2);
+    for (const [, menu] of menus) {
+      const links = [...menu.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map((match) => match[1]);
+      expect(links).toEqual(["#workflows", "#subscriptions", "#recall", "#surfaces", "https://github.com/wsauret/flywheel"]);
+    }
+    expect(header).toContain('href="#install"');
+  });
+
+  test("puts the qualified comparison and methodology below the hero introduction and before install", () => {
+    const hero = html.match(/<section\b[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? "";
+    const summary = hero.match(/<p\b[^>]*>[\s\S]*?<\/p>/g)?.[1] ?? "";
+    expect(summary).toContain("30% lower estimated API cost");
+    expect(summary).toContain("22 wins, 11 losses, and 11 ties");
+    expect(summary).toContain("blinded judging");
+    expect(summary).toContain("with standalone subagents off");
+    const comparator = html.match(/<b>Flywheel vs\. ([^<]+)<\/b>/)?.[1];
+    expect(comparator).toBeDefined();
+    expect(summary).toContain(`than ${comparator}`);
+    expect(summary).toContain('href="https://github.com/wsauret/flywheel/blob/main/bench/findings/workflow-audit-results.md#2026-10-23-parity-run"');
+    expect(hero.indexOf(summary)).toBeLessThan(hero.indexOf('id="install"'));
   });
 
   test("references only built font and media assets", async () => {

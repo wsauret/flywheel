@@ -8,6 +8,7 @@ import SiteHeader from "../components/SiteHeader.astro";
 import SiteLayout from "../layouts/SiteLayout.astro";
 
 const description = "Flywheel is an open-source coding agent. Use your subscriptions to run a team of agents that tests ideas in parallel and builds on the results.";
+const comparisonUrl = "https://github.com/wsauret/flywheel/blob/main/bench/findings/workflow-audit-results.md#2026-10-23-parity-run";
 ---
 
 <SiteLayout title="Flywheel - Your subscriptions. One coding team." description={description}>
@@ -28,6 +29,7 @@ const description = "Flywheel is an open-source coding agent. Use your subscript
         <div class="hero-inner">
           <h1>Your subscriptions.<br /><span class="dim">One coding team.</span></h1>
           <p class="lede">Flywheel is an open-source coding agent. Give it a goal and a few constraints. The team keeps planning brief. Agents run small experiments in parallel on your code, then use the results to decide what to build next.</p>
+          <p class="hero-comparison">In our October 2026 workflow comparison, Flywheel (with standalone subagents off) had <strong>30% lower estimated API cost</strong> than Claude Code with Ultracode and <strong>22 wins, 11 losses, and 11 ties</strong> in blinded judging. <a href={comparisonUrl}>Method and caveats</a></p>
           <InstallCommand id="install" />
           <p class="privacy">Run <code>flywheel</code> in your project and sign in if prompted.</p>
           <div class="hero-links">
@@ -45,25 +47,6 @@ const description = "Flywheel is an open-source coding agent. Use your subscript
             <span><b>&gt;</b> five reviewers check a change in parallel</span>
             <span>Apache 2.0 &middot; macOS &middot; Linux &middot; Windows</span>
           </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="chapter" id="subscriptions">
-      <div class="shell chapter-grid">
-        <div>
-          <h2>Use the quota you already pay for.</h2>
-          <p class="body">Connect Claude, ChatGPT, GitHub Copilot, SuperGrok, or OpenCode Go. If one account hits its cap, Flywheel moves to the next eligible account for the same model. You never retry by hand.</p>
-          <Checks items={[
-            "Within a provider, Flywheel prefers included quota that expires soonest when reset times are known.",
-            "Subscription overage starts off. Where supported, allow prepaid or automatic billing per account in Provider Settings. Add API keys for more fallback options.",
-            "OpenRouter and OpenCode Go can prefer eligible free routes when you turn them on.",
-          ]} />
-          <p class="body">Open <code>/usage</code> for reported allowances, resets, and history. Track estimated spend separately from included subscription value, and set alerts per profile.</p>
-          <p class="body">Anthropic's Claude engine handles interactive sign-in and keeps the token. Google Antigravity is a separate, opt-in Gemini route. Enable it in Settings and confirm the warning. It does not rotate accounts.</p>
-        </div>
-        <div>
-          <ProviderFlow />
         </div>
       </div>
     </section>
@@ -86,93 +69,28 @@ const description = "Flywheel is an open-source coding agent. Use your subscript
               <div class="lrow"><span class="ev">average time</span><span class="det">5% shorter</span></div>
               <div class="lrow"><span class="ev">blinded quality</span><span class="det">22 wins &middot; 11 losses &middot; 11 ties</span></div>
             </div>
-            <div class="board-foot"><span class="tick">&#9642;</span><a href="https://github.com/wsauret/flywheel/blob/main/bench/findings/workflow-audit-results.md#2026-10-23-parity-run">Full results, method, and caveats</a></div>
+            <div class="board-foot"><span class="tick">&#9642;</span><a href={comparisonUrl}>Full results, method, and caveats</a></div>
           </div>
           <p class="privacy">We ran 11 tasks four times each against Claude Code 2.1.310. Both used Sonnet 5.5 for the main chat and workflow agents. These results are for Flywheel with standalone subagents disabled.</p>
         </div>
       </div>
     </section>
 
-    <section class="chapter" id="recall">
-      <div class="shell">
-        <div class="chapter-head">
-          <h2>Recall exact details weeks later.</h2>
-          <p class="body">“What was the exact error we hit last month, and why did we change the plan?” Ask the main chat. It can check original messages and tool results, including those in earlier chats in the same project.</p>
-          <p class="body">Before planned compaction, the agent saves the goal, decisions, and next steps in a checkpoint. That tells it where to resume. For details, it searches the original transcript.</p>
-        </div>
-        <ul class="facts pairs">
-          <li><b>Find it yourself.</b> In the terminal, <code>/find</code> searches the open transcript and <code>Ctrl+S</code> finds earlier chats by content. In the web client, use Find &gt; All chats.</li>
-          <li><b>Why keep the record?</b> <a href="https://arxiv.org/abs/2611.39334">You Don't Need Long Context, You Need the Record</a> studies how transcript search helps coding agents recover details that summaries leave out.</li>
-        </ul>
-      </div>
-    </section>
-
-    <section class="chapter" id="learning">
-      <div class="shell">
-        <div class="chapter-head">
-          <h2>Teach it how you work.</h2>
-          <p class="body">Tell Flywheel which checks your project needs before a release. It can remember that preference across chats and save a repeatable procedure as a skill you can read and edit.</p>
-          <p class="body">Run <code>/learn</code> to review a chat for lessons. Inspect saved preferences with <code>/memory history</code>. You can turn Learning off and still search past chats with Recall.</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="chapter" id="surfaces">
-      <div class="shell">
-        <div class="chapter-head">
-          <h2>One live session across your devices.</h2>
-          <p class="body">Start in the terminal, check a review in the browser, and answer an agent's question from your phone.</p>
-        </div>
-        <div class="devices">
-          <ProductFrame title="flywheel web">
-            <img src="/media/web.png" alt="The Flywheel browser client showing the Link Fixes review" width="2880" height="1800" loading="lazy" decoding="async" />
-          </ProductFrame>
-          <div class="phone">
-            <img src="/media/phone.png" alt="The Flywheel phone client showing a question with answer choices" width="1206" height="2622" loading="lazy" decoding="async" />
-          </div>
-        </div>
-        <ul class="facts">
-          <li><b>Local browser.</b> Run <code>flywheel web</code> in your project. With the service running, <a href="https://remote.flywl.sh/local">remote.flywl.sh/local</a> opens known projects on that machine.</li>
-          <li><b>Phone or another browser.</b> Run <code>/remote</code> and scan the QR code or open the pairing link. No Flywheel account is needed. Add the app to your Home Screen to retain pairing.</li>
-          <li><b>Remote privacy.</b> The relay carries end-to-end encrypted chats, sees routing data, and delivers the phone's client files. Read the <a href="https://github.com/wsauret/flywheel/blob/main/docs/privacy.md#remote-access">relay privacy details</a> or <a href="https://github.com/wsauret/flywheel/blob/main/relay/README.md#self-hosting-the-relay">run your own relay</a>.</li>
-          <li><b>VS Code.</b> Install the <a href="https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel">Flywheel extension</a> to use the same workspace chats. Opt in to installation on SSH hosts through Microsoft Remote - SSH.</li>
-        </ul>
-      </div>
-    </section>
-
-    <section class="chapter" id="remote-setup">
-      <div class="shell">
-        <div class="chapter-head">
-          <h2>Put the team on another machine.</h2>
-          <p class="body">Run <code>flywheel remote machines setup</code> on your computer. Paste the SSH command for your workstation or server. Setup can install Flywheel, pair the machine, and prepare a repository.</p>
-          <p class="body">Open its projects with <code>flywheel --remote</code> from a paired terminal. From your phone, wake a known project or clone a repository using the machine's Git access.</p>
-        </div>
-        <ul class="facts pairs">
-          <li><b>Bring what you need.</b> Copy private <code>.env</code> files only if you opt in over SSH. A transferred profile may need fresh sign-ins. If you run a source or local build, install Flywheel on the other machine first.</li>
-          <li><b>Manage your devices.</b> List or revoke paired devices with <code>flywheel remote devices</code>. The <a href="https://github.com/wsauret/flywheel#run-flywheel-on-another-machine">remote setup guide</a> covers SSH, pairing without SSH, and scripts.</li>
-        </ul>
-      </div>
-    </section>
-
-    <section class="chapter" id="blocked">
+    <section class="chapter" id="subscriptions">
       <div class="shell chapter-grid">
         <div>
-          <h2>See what needs your attention.</h2>
-          <p class="body"><b>Needs you</b> shows open questions and unread stops. Answer a question from the terminal, browser, or phone.</p>
+          <h2>Use the quota you already pay for.</h2>
+          <p class="body">Connect Claude, ChatGPT, GitHub Copilot, SuperGrok, or OpenCode Go. If one account hits its cap, Flywheel moves to the next eligible account for the same model. You never retry by hand.</p>
           <Checks items={[
-            "Allow phone notifications for push alerts. On iOS, add Flywheel to the Home Screen first.",
-            "The separate project Notifications list keeps notices for 48 hours.",
+            "Within a provider, Flywheel prefers included quota that expires soonest when reset times are known.",
+            "Subscription overage starts off. Where supported, allow prepaid or automatic billing per account in Provider Settings. Add API keys for more fallback options.",
+            "OpenRouter and OpenCode Go can prefer eligible free routes when you turn them on.",
           ]} />
+          <p class="body">Open <code>/usage</code> for reported allowances, resets, and history. Track estimated spend separately from included subscription value, and set alerts per profile.</p>
+          <p class="body">Anthropic's Claude engine handles interactive sign-in and keeps the token. Google Antigravity is a separate, opt-in Gemini route. Enable it in Settings and confirm the warning. It does not rotate accounts.</p>
         </div>
         <div>
-          <div class="board" role="img" aria-label="Example terminal: two agents are working and one waits for your answer">
-            <div class="board-head"><span><b>Example terminal</b></span><span>3 chats</span></div>
-            <div class="zone">
-              <div class="lrow"><span class="ev">api-refactor</span><span class="det">working</span></div>
-              <div class="lrow"><span class="ev wait">? docs</span><span class="det">waiting for you</span></div>
-              <div class="lrow"><span class="ev">tests</span><span class="det">working</span></div>
-            </div>
-          </div>
+          <ProviderFlow />
         </div>
       </div>
     </section>
@@ -203,6 +121,20 @@ const description = "Flywheel is an open-source coding agent. Use your subscript
       </div>
     </section>
 
+    <section class="chapter" id="recall">
+      <div class="shell">
+        <div class="chapter-head">
+          <h2>Recall exact details weeks later.</h2>
+          <p class="body">“What was the exact error we hit last month, and why did we change the plan?” Ask the main chat. It can check original messages and tool results, including those in earlier chats in the same project.</p>
+          <p class="body">Before planned compaction, the agent saves the goal, decisions, and next steps in a checkpoint. That tells it where to resume. For details, it searches the original transcript.</p>
+        </div>
+        <ul class="facts pairs">
+          <li><b>Find it yourself.</b> In the terminal, <code>/find</code> searches the open transcript and <code>Ctrl+S</code> finds earlier chats by content. In the web client, use Find &gt; All chats.</li>
+          <li><b>Why keep the record?</b> <a href="https://arxiv.org/abs/2611.39334">You Don't Need Long Context, You Need the Record</a> studies how transcript search helps coding agents recover details that summaries leave out.</li>
+        </ul>
+      </div>
+    </section>
+
     <section class="chapter" id="models">
       <div class="shell chapter-grid">
         <div>
@@ -222,6 +154,76 @@ const description = "Flywheel is an open-source coding agent. Use your subscript
             <div class="board-foot"><span class="tick">&#9642;</span>$ /model</div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="surfaces">
+      <div class="shell">
+        <div class="chapter-head">
+          <h2>One live session across your devices.</h2>
+          <p class="body">Start in the terminal, check a review in the browser, and answer an agent's question from your phone.</p>
+        </div>
+        <div class="devices">
+          <ProductFrame title="flywheel web">
+            <img src="/media/web.png" alt="The Flywheel browser client showing the Link Fixes review" width="2880" height="1800" loading="lazy" decoding="async" />
+          </ProductFrame>
+          <div class="phone">
+            <img src="/media/phone.png" alt="The Flywheel phone client showing a question with answer choices" width="1206" height="2622" loading="lazy" decoding="async" />
+          </div>
+        </div>
+        <ul class="facts">
+          <li><b>Local browser.</b> Run <code>flywheel web</code> in your project. With the service running, <a href="https://remote.flywl.sh/local">remote.flywl.sh/local</a> opens known projects on that machine.</li>
+          <li><b>Phone or another browser.</b> Run <code>/remote</code> and scan the QR code or open the pairing link. No Flywheel account is needed. Add the app to your Home Screen to retain pairing.</li>
+          <li><b>Remote privacy.</b> The relay carries end-to-end encrypted chats, sees routing data, and delivers the phone's client files. Read the <a href="https://github.com/wsauret/flywheel/blob/main/docs/privacy.md#remote-access">relay privacy details</a> or <a href="https://github.com/wsauret/flywheel/blob/main/relay/README.md#self-hosting-the-relay">run your own relay</a>.</li>
+          <li><b>VS Code.</b> Install the <a href="https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel">Flywheel extension</a> to use the same workspace chats. Opt in to installation on SSH hosts through Microsoft Remote - SSH.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="chapter" id="blocked">
+      <div class="shell chapter-grid">
+        <div>
+          <h2>See what needs your attention.</h2>
+          <p class="body"><b>Needs you</b> shows open questions and unread stops. Answer a question from the terminal, browser, or phone.</p>
+          <Checks items={[
+            "Allow phone notifications for push alerts. On iOS, add Flywheel to the Home Screen first.",
+            "The separate project Notifications list keeps notices for 48 hours.",
+          ]} />
+        </div>
+        <div>
+          <div class="board" role="img" aria-label="Example terminal: two agents are working and one waits for your answer">
+            <div class="board-head"><span><b>Example terminal</b></span><span>3 chats</span></div>
+            <div class="zone">
+              <div class="lrow"><span class="ev">api-refactor</span><span class="det">working</span></div>
+              <div class="lrow"><span class="ev wait">? docs</span><span class="det">waiting for you</span></div>
+              <div class="lrow"><span class="ev">tests</span><span class="det">working</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="learning">
+      <div class="shell">
+        <div class="chapter-head">
+          <h2>Teach it how you work.</h2>
+          <p class="body">Tell Flywheel which checks your project needs before a release. It can remember that preference across chats and save a repeatable procedure as a skill you can read and edit.</p>
+          <p class="body">Run <code>/learn</code> to review a chat for lessons. Inspect saved preferences with <code>/memory history</code>. You can turn Learning off and still search past chats with Recall.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="remote-setup">
+      <div class="shell">
+        <div class="chapter-head">
+          <h2>Put the team on another machine.</h2>
+          <p class="body">Run <code>flywheel remote machines setup</code> on your computer. Paste the SSH command for your workstation or server. Setup can install Flywheel, pair the machine, and prepare a repository.</p>
+          <p class="body">Open its projects with <code>flywheel --remote</code> from a paired terminal. From your phone, wake a known project or clone a repository using the machine's Git access.</p>
+        </div>
+        <ul class="facts pairs">
+          <li><b>Bring what you need.</b> Copy private <code>.env</code> files only if you opt in over SSH. A transferred profile may need fresh sign-ins. If you run a source or local build, install Flywheel on the other machine first.</li>
+          <li><b>Manage your devices.</b> List or revoke paired devices with <code>flywheel remote devices</code>. The <a href="https://github.com/wsauret/flywheel#run-flywheel-on-another-machine">remote setup guide</a> covers SSH, pairing without SSH, and scripts.</li>
+        </ul>
       </div>
     </section>
 

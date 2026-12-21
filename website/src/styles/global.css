@@ -147,8 +147,11 @@ header { border-bottom: 1px solid var(--rule-soft); position: sticky; top: 0; z-
 h1 { font-family: var(--display); font-weight: 800; font-size: var(--t-hero); line-height: 1.0; letter-spacing: -0.028em; }
 h1 .dim { color: var(--paper-faint); }
 .lede { margin-top: var(--space-md); font-size: var(--t-lede); color: var(--paper-dim); max-width: 56ch; }
+.hero-comparison { margin-top: var(--space-sm); max-width: 70ch; font-size: var(--t-small); color: var(--paper-dim); }
+.hero-comparison strong { color: var(--paper); }
 
 .install { margin-top: var(--space-lg); max-width: 760px; border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--ink-1); }
+.hero-comparison + .install { margin-top: var(--space-md); }
 .install-head { display: flex; align-items: center; border-bottom: 1px solid var(--rule-soft); padding: 0 6px; }
 .install-head button { font-family: var(--text); font-size: 13px; color: var(--paper-faint); background: none; border: none; padding: 12px 14px; cursor: pointer; position: relative; }
 .install-head button[aria-selected="true"] { color: var(--paper); }
@@ -253,7 +256,7 @@ footer a { color: var(--paper-dim); } footer a:hover { color: var(--paper); }
 .phone img { border-radius: 27px; }
 .facts { margin-top: var(--space-lg); list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-md); color: var(--paper-dim); font-size: 15px; }
 .facts b { display: block; color: var(--paper); font-family: var(--display); font-weight: 600; font-size: 15.5px; margin-bottom: 4px; }
-.facts a, .privacy a { color: var(--paper); text-decoration: underline; text-decoration-color: var(--signal); text-underline-offset: 3px; }
+.facts a, .privacy a, .hero-comparison a { color: var(--paper); text-decoration: underline; text-decoration-color: var(--signal); text-underline-offset: 3px; }
 .themes { margin-top: var(--space-lg); border-radius: var(--r-panel); }
 .facts.pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(32px, 5vw, 80px); }
 .privacy { margin-top: var(--space-md); max-width: 70ch; font-size: 13.5px; color: var(--paper-faint); }

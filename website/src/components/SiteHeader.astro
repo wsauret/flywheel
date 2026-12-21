@@ -1,5 +1,13 @@
 ---
 import { FLYWHEEL_MARK_PATHS } from "../../../src/protocol/client/brand.ts"
+
+const links = [
+  { href: "#workflows", label: "Workflows" },
+  { href: "#subscriptions", label: "Subscriptions" },
+  { href: "#recall", label: "Recall" },
+  { href: "#surfaces", label: "Sessions" },
+  { href: "https://github.com/wsauret/flywheel", label: "GitHub" },
+];
 ---
 <header>
   <div class="shell nav">
@@ -8,12 +16,12 @@ import { FLYWHEEL_MARK_PATHS } from "../../../src/protocol/client/brand.ts"
       Flywheel
     </a>
     <nav class="nav-links">
-      <a href="#subscriptions">Subscriptions</a><a href="#workflows">Workflows</a><a href="#recall">Recall</a><a href="#surfaces">Sessions</a><a href="https://github.com/wsauret/flywheel">GitHub</a>
+      {links.map(({ href, label }) => <a href={href}>{label}</a>)}
     </nav>
     <details class="nav-menu">
       <summary aria-label="Menu">Menu</summary>
       <nav>
-        <a href="#subscriptions">Subscriptions</a><a href="#workflows">Workflows</a><a href="#recall">Recall</a><a href="#surfaces">Sessions</a><a href="https://github.com/wsauret/flywheel">GitHub</a>
+        {links.map(({ href, label }) => <a href={href}>{label}</a>)}
       </nav>
     </details>
     <a class="install-link" href="#install">Install</a>
