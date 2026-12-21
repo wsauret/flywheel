@@ -184,6 +184,7 @@ export function mountAppReadiness(options: Parameters<typeof createAppReadiness>
     },
     MutationObserver: class { observe() {} disconnect() {} },
     getComputedStyle: () => ({ lineHeight: "20" }),
+    matchMedia: (query: string) => ({ matches: query === (options.phone ? "(pointer: coarse)" : "(pointer: fine)") }),
   }
   const originals = Object.keys(shims).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
   for (const [name, value] of Object.entries(shims)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })

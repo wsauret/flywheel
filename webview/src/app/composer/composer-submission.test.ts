@@ -15,6 +15,7 @@ test("shell input names the host and both directories, keeps the selection on Es
     assert.equal(field.properties.autocapitalize, "off")
     assert.equal(field.properties.autocorrect, "off")
     assert.equal(field.properties.spellcheck, false)
+    assert.equal(button("Autocorrect"), undefined, "a fine pointer keeps the prompt's traits and has no Autocorrect control")
     field.focus()
     mounted.type("! git status")
     assert.equal(field.ownerDocument.activeElement, field)

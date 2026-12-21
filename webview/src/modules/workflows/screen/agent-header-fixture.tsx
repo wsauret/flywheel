@@ -47,7 +47,7 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
       launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "toolu_run" }, admittedActions: [],
     })
     const root = createElement("root")
-    const shims = { document: { addEventListener() {}, removeEventListener() {} }, MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} } }
+    const shims = { document: { addEventListener() {}, removeEventListener() {} }, matchMedia: () => ({ matches: false }), MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} } }
     const originals = Object.keys(shims).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
     for (const [key, value] of Object.entries(shims)) Object.defineProperty(globalThis, key, { configurable: true, value })
     const moves: (1 | -1)[] = []

@@ -30,8 +30,10 @@ const settle = async () => {
  *  when the composer mounts, until `arriveCatalog` publishes it. With
  *  `caret: "end"`, the textarea's caret sits at the end of its value, as a
  *  browser puts it after a programmatic value write; by default it sits at the start.
- *  With `activeModel`, the open session reports that model as the one it resolved. */
-export function mountComposerSubmission(options: { readonly inputScope?: string; readonly stale?: boolean; readonly catalogLater?: boolean; readonly catalog?: RuntimeCommandCatalog; readonly question?: FrontendQuestionBlock; readonly attentionAtMount?: boolean; readonly caret?: "end"; readonly activeModel?: { readonly model: string; readonly effort: string } } = {}) {
+ *  With `activeModel`, the open session reports that model as the one it resolved.
+ *  With `touch`, the page's primary pointer is coarse, as on a phone. With
+ *  `storage`, the page's local storage reads and writes that map. */
+export function mountComposerSubmission(options: { readonly inputScope?: string; readonly stale?: boolean; readonly catalogLater?: boolean; readonly catalog?: RuntimeCommandCatalog; readonly question?: FrontendQuestionBlock; readonly attentionAtMount?: boolean; readonly caret?: "end"; readonly activeModel?: { readonly model: string; readonly effort: string }; readonly touch?: boolean; readonly storage?: Map<string, string> } = {}) {
   const sent: { text: string; attachments: readonly ProtocolChatAttachment[] | undefined }[] = []
   const reports: string[] = []
   const commands: { name: string; args: string | undefined }[] = []
@@ -222,6 +224,8 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   const previousResizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver")
   const previousMutationObserver = Object.getOwnPropertyDescriptor(globalThis, "MutationObserver")
   const previousComputedStyle = Object.getOwnPropertyDescriptor(globalThis, "getComputedStyle")
+  const previousMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia")
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
   type CapturedKey = { key: string; shiftKey: boolean; preventDefault(): void; stopPropagation(): void }
   const captures = new Set<(event: CapturedKey) => void>()
   Object.defineProperty(globalThis, "document", { configurable: true, value: {
@@ -239,6 +243,9 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   } })
   // The transcript measures the sent messages that history reads.
   Object.defineProperty(globalThis, "getComputedStyle", { configurable: true, writable: true, value: () => ({ lineHeight: "20" }) })
+  Object.defineProperty(globalThis, "matchMedia", { configurable: true, writable: true, value: (query: string) => ({ matches: query === (options.touch ? "(pointer: coarse)" : "(pointer: fine)") }) })
+  const storage = options.storage
+  if (storage) Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value) }, removeItem: (key: string) => { storage.delete(key) } } })
   return createRoot((dispose) => {
     const root = createElement("root")
     let handle: ComposerHandle | undefined
@@ -481,6 +488,10 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
         else Reflect.deleteProperty(globalThis, "MutationObserver")
         if (previousComputedStyle) Object.defineProperty(globalThis, "getComputedStyle", previousComputedStyle)
         else Reflect.deleteProperty(globalThis, "getComputedStyle")
+        if (previousMatchMedia) Object.defineProperty(globalThis, "matchMedia", previousMatchMedia)
+        else Reflect.deleteProperty(globalThis, "matchMedia")
+        if (previousStorage) Object.defineProperty(globalThis, "localStorage", previousStorage)
+        else Reflect.deleteProperty(globalThis, "localStorage")
       },
     }
   })

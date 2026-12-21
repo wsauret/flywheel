@@ -19,6 +19,7 @@ import { createMentionPanel } from "./menus/mention-panel.js"
 import { createAttachMenu } from "./menus/attach-menu.js"
 import { createComposerAttachments, transferredFiles } from "./attachments.js"
 import { createShellInput } from "./drafts/person-shell.js"
+import { createAutocorrect } from "./drafts/autocorrect.js"
 import { AttachmentPicker } from "./drafts/attachment-picker.js"
 import { CLAIMED_ELSEWHERE, isBareTypingKey } from "./composer-claim.js"
 import { Icon, ICONS } from "../controls/icons.js"
@@ -118,6 +119,7 @@ export function Composer(props: {
     client.report("warning", message)
   }
   const attachments = createComposerAttachments()
+  const holdsFiles = () => attachments.preparing() || attachments.items().length > 0
   const removeFile = (marker: string) => {
     drafts.edited()
     attachments.remove(marker)
@@ -226,7 +228,7 @@ export function Composer(props: {
    *  searchable as an action label. */
   const panelQuery = createMemo((): string | undefined => {
     const text = draft()
-    if (questionAttention.panelHidden() || attachments.preparing() || attachments.items().length > 0 || !text.startsWith("/") || text.includes("\n")) return undefined
+    if (questionAttention.panelHidden() || holdsFiles() || !text.startsWith("/") || text.includes("\n")) return undefined
     if (text === "/") return ""
     const command = asCommand()
     if (!command || !state().builtInCommands.length) return undefined
@@ -275,8 +277,13 @@ export function Composer(props: {
   const focusKey = (action: string, item?: string) => JSON.stringify(["composer", state().sessionId ?? null, action, item])
   const shell = createShellInput({
     draft, edit: setDraft, field: () => composer, focusKey, accepted: drafts.acceptCommand, fileRefused: drafts.fileRefused,
-    files: () => attachments.preparing() || attachments.items().length > 0,
+    files: holdsFiles,
     otherInput: () => props.input?.() !== undefined,
+  })
+  // A message with files is a message even when its words start with a slash, as submit routes it.
+  const autocorrect = createAutocorrect({
+    field: () => composer, focusKey,
+    command: () => shell.active() || (!holdsFiles() && draft().trimStart().startsWith("/")),
   })
   const mention = createMentionPanel({
     client,
@@ -594,9 +601,8 @@ export function Composer(props: {
           rows="1"
           placeholder={composerPlaceholder()}
           value={draft()}
-          // iOS reads these at focus, before the command prefix exists.
           autocapitalize="off"
-          autocorrect="off"
+          autocorrect={autocorrect.corrects() ? "on" : "off"}
           spellcheck={false}
           enterkeyhint={shell.active() ? "go" : "send"}
           disabled={!editable()}
@@ -605,6 +611,7 @@ export function Composer(props: {
             setCaret(event.currentTarget.selectionStart)
             grow(event.currentTarget)
           }}
+          onFocus={autocorrect.focused}
           onKeyDown={onKeyDown}
           onKeyUp={syncCaret}
           onClick={syncCaret}
@@ -619,15 +626,7 @@ export function Composer(props: {
         <div class="composer-actions">
           <Show when={shell.active()}>{shell.backButton()}</Show>
           <Show when={!child() && !shell.active()}>
-            <button
-              class="composer-slash"
-              data-input-focus={focusKey("commands")}
-              title="Settings and commands"
-              aria-label="Commands"
-              onClick={handle.openCommands}
-            >
-              /
-            </button>
+            <button class="composer-slash" data-input-focus={focusKey("commands")} title="Settings and commands" aria-label="Commands" onClick={handle.openCommands}>/</button>
           {/* The ways to put something other than typed words into the message:
               files or photos from this device, or a project file's path. Commands
               stay with the slash button beside it, which acts rather than adds. */}
@@ -644,6 +643,7 @@ export function Composer(props: {
             <Icon path={ICONS.plus} />
           </button>
           </Show>
+          <Show when={editable() && !shell.active()}>{autocorrect.button()}</Show>
           {/* The seat in use, always in view the way the terminal's prompt
               frame shows it: the running agent's model during a workflow, the
               chat's otherwise. Tapping it opens the model sheet. */}

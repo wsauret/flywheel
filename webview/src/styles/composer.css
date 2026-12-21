@@ -130,6 +130,7 @@
    that same shape in the theme's action colours. */
 .composer-slash,
 .composer-attach,
+.composer-autocorrect,
 .composer-send,
 .composer-stop {
   display: grid;
@@ -144,7 +145,8 @@
 /* The slash affordance. A typeahead nobody knows about is a feature nobody
    uses, and this is the smallest thing that says it exists. */
 .composer-slash,
-.composer-attach {
+.composer-attach,
+.composer-autocorrect {
   background: transparent;
   color: var(--fw-fg-muted);
   font-family: var(--fw-font-mono);
@@ -152,10 +154,18 @@
 }
 .composer-attach svg { display: block; }
 @media (pointer: coarse) {
-  .composer-slash, .composer-attach { background: var(--fw-bg-raised); }
+  .composer-slash, .composer-attach, .composer-autocorrect { background: var(--fw-bg-raised); }
 }
 .composer-slash:hover,
 .composer-attach:hover { background: var(--fw-bg-raised); color: var(--fw-fg); }
+
+/* Autocorrect shows only under a coarse pointer. Its two states differ in
+   shape, not colour: the letters carry a check when on and are struck
+   through with a cross when off. */
+.composer-autocorrect { align-content: center; gap: 1px; line-height: 1; }
+.composer-autocorrect-mark { font-size: var(--fw-text-2xs); font-weight: 600; }
+.composer-autocorrect[aria-pressed="false"] .composer-autocorrect-mark { text-decoration: line-through; }
+.composer-autocorrect svg { display: block; }
 
 /* The name yields first; the chevron remains visible as the menu affordance. */
 .composer-model {

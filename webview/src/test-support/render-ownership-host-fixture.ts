@@ -47,7 +47,10 @@ interface Node {
   classList: { toggle(name: string, enabled: boolean): void; remove(name: string): void }
   offsetHeight: number
   style: { height: string; setProperty(name: string, value: string): void; removeProperty(name: string): string }
-  focus(): void
+  /** Moves focus here and calls `onFocus` when focus was elsewhere, as a browser fires `focus` once; records the options under `properties.focusOptions`. */
+  focus(options?: FocusOptions): void
+  /** Leaves focus with nothing, as a browser does; counts each call under `properties.blurs`. */
+  blur(): void
   click(): void
   /** Selects a field's text, as an input that opens for editing asks; records the request under `properties.textSelected`. */
   select(): void
@@ -245,7 +248,18 @@ function createNode(tag: string | undefined, text?: string): Node {
         return typeof previous === "string" ? previous : ""
       },
     },
-    focus() { document.activeElement = created; created.properties.focused = true },
+    focus(options) {
+      created.properties.focusOptions = options
+      created.properties.focused = true
+      if (document.activeElement === created) return
+      document.activeElement = created
+      const handler = created.properties.onFocus
+      if (typeof handler === "function") handler({ target: created, currentTarget: created })
+    },
+    blur() {
+      created.properties.blurs = Number(created.properties.blurs ?? 0) + 1
+      if (document.activeElement === created) document.activeElement = null
+    },
     click() {
       const handler = created.properties.onClick
       if (typeof handler === "function") handler({ target: created, currentTarget: created })

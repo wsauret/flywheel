@@ -686,6 +686,10 @@ The web header always shows the open session's title, shortened when space is sh
 
 The web prompt is one rounded card with text above a persistent row of controls, including on a phone before the keyboard opens. The row keeps separate commands and attachment controls, the model picker, and the send or run controls. Context usage lives in the header, not the prompt. On every web pane a message from the person longer than eight lines shows those eight lines and a control that shows the rest.
 
+## PI-INTERACTION-220: Autocorrect in the touch prompt
+
+On a touch device, the web prompt lets the keyboard correct messages by default. The Autocorrect button shows and changes that choice without moving the cursor or closing the keyboard. The browser remembers the choice across chats and visits when it can. Shell and slash commands pause autocorrect without changing the choice for messages.
+
 ## PI-INTERACTION-059: The system terminal theme follows the terminal
 
 When the user selects the system terminal theme, Flywheel uses the terminal's reported colors and adjusts text colors for readability on their surfaces. Without reported colors, Flywheel still starts with a usable theme. The choice does not change the independent write syntax palette.
