@@ -73,7 +73,7 @@ describe("the workflow-authoring reference", () => {
   ] as const) {
     it(`keeps inconclusive observations distinct from both decisions in ${example}`, async () => {
       const accept = exampleOutput(example === "build-review-loop" ? buildReview : loadExample(example), phase)
-      const claim = { summary: "Check the save action.", expected: "Save retains the draft.", ...(example === "build-review-loop" ? { cause: "Save clears the draft." } : {}) }
+      const claim = { summary: "Check the save action.", expected: "Save retains the draft." }
       for (const [verdict, observed, evidence] of [
         [positive, "Draft lost.", "Save clears the only copy at editor.ts:12."],
         [negative, "Draft retained.", "Save copies the draft to storage at editor.ts:11."],
@@ -93,12 +93,14 @@ describe("the workflow-authoring reference", () => {
     const draft = { criteria: ["save: device check pending"], deviations: [], files: ["editor.ts"], worktrees: [] }
     const gap = { check: "save", expected: "The draft reopens.", observed: "No device.", evidence: "Reopen the draft on a device.", verdict: "uncertain" }
     const failure = { check: "cancel", expected: "Cancel retains edits.", observed: "The edit disappeared.", evidence: "editor.ts:12 clears the draft.", verdict: "failed" }
-    const open = ["cancel: retain the draft at editor.ts:12"]
+    const open = [{ group: "editor.ts", owns: ["editor.ts", "editor.test.ts"], repairs: ["cancel: retain the draft at editor.ts:12"] }]
     const mixed = await verify({ ...draft, summary: "Cancel loses data.", open, results: [failure, gap] })
     expect(mixed).toMatchObject({ ok: true, notes: [], payload: { open, results: [failure, gap] } })
+    expect(await verify({ ...draft, summary: "Cancel loses data.", open: [...open, ...open], results: [failure, gap] }))
+      .toMatchObject({ ok: false, problems: [{ path: "open" }] })
     const unresolved = ["save: no device. Reopen the draft on a device."]
-    const fixed = await repair({ ...draft, summary: "Fixed cancel.", resolved: ["Retain edits on cancel."], unresolved })
-    expect(fixed).toMatchObject({ ok: true, notes: [], payload: { unresolved } })
+    const fixed = await repair({ summary: "Fixed cancel.", files: ["editor.ts"], deviations: [], resolved: ["Retain edits on cancel."], unresolved, worktrees: [] })
+    expect(fixed).toMatchObject({ ok: true, notes: [], payload: { files: ["editor.ts"], unresolved } })
     const pass = { ...failure, observed: "The edit remained.", evidence: "The reopened draft contains the edit.", verdict: "verified" }
     expect(await verify({ ...draft, summary: "Cancel retains edits. Save is unverified.", open: [], results: [pass, gap] }))
       .toMatchObject({ ok: true, notes: [], payload: { open: [], results: [pass, gap] } })

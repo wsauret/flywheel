@@ -195,7 +195,7 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 - `over: <source>.<field>`. The source is `input`, an earlier phase of one agent, an earlier phase with a join, or the last phase of an earlier stream. The field is a list of its output, of its join output (such as `over: reviews.kept`), or of the input contract.
 - `label` names a short string field of each item, such as `path`, naming its agent on the card. Without it, agents show as numbers: always set it.
 - `votes: <n>` (2 to 10) runs n agents on each item, named `<label> #<n>`, each with its vote number, so each vote takes its own angle. Join with `quorum`, no `group_by`, `min_valid` at most n: one verdict per item, with its `key` and `label`.
-- `join: { reducer, with, write }` folds every agent's output once all are done. `reducer` is `collect`, `coverage`, `dedupe`, `top`, `quorum`, or `latest`, and `with` holds its parameters. Absent, the join is `{ reducer: collect }`. The join writes one transient artifact named after the phase, unless its `write` key, in the form of one item of `writes`, names another.
+- `join: { reducer, with, write }` folds every agent's output once all are done. `reducer` is `collect`, `coverage`, `dedupe`, `top`, `quorum`, `latest`, or `group`, and `with` holds its parameters. Absent, the join is `{ reducer: collect }`. The join writes one transient artifact named after the phase, unless its `write` key, in the form of one item of `writes`, names another.
 
 ### Stream phases
 
@@ -237,6 +237,7 @@ An agent receives the request as background, not as its task, the launch input, 
 A stream is the default for work in several phases over a list. A join is the only barrier, and it is correct only when the next phase needs all items together:
 
 - dedupe or merge across the whole set before expensive work;
+- group matching results before one agent acts on all matches of a group;
 - an early stop when the total is zero;
 - a phase that compares against the other findings.
 
@@ -276,7 +277,7 @@ Attempts that wait on no other run at the same time. Declare `guardrails.max_par
 - Dedupe before verify: finders, a `dedupe` barrier, then work on each kept finding. `examples/review-changes.workflow.yaml` verifies each finding of a file review, and `examples/dedupe-before-verify.workflow.yaml` reproduces and judges each bug in a stream.
 - Adversarial verify: one refuter for each finding. Add `votes: 3` and a `quorum` join only when acting on a wrong finding is costly or cannot be undone and no later phase checks it again (`examples/adversarial-quorum.workflow.yaml`). An unsure refuter votes `abstain`.
 - Give each named review agent a different lens.
-- Build and verify: size the review by its method, rank and check causes, and repair only confirmed defects. Verify even without a repair. Report gaps to chat.
+- Build and verify: assign causes to units with disjoint edits, then check each cause. Join the checks with `group` and run one repair per nonempty group. Give one agent the combined verification, even without a repair. Report gaps to chat.
 {{if:subagent&type:reviewer-quality&type:reviewer-elegance&type:implementer}}
   Copy `examples/build-review-loop.workflow.yaml`. A unit that the review method calls small needs no workflow: give it to one implementer subagent, which its gates validate.
 {{end}}

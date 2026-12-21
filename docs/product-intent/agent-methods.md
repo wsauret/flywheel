@@ -18,6 +18,10 @@ A survey reports how many of its required targets it surveyed out of all of them
 
 A workflow join that narrows the results of its agents reports what it dropped and why, beside what it kept. A join that removes a duplicate names the item of the agent whose entry it kept. A join that keeps the top entries names each entry below the cut. Each join names the agents that failed, and its result does not depend on the order in which the agents finished. An agent whose handoff was delivered after it did not pass its contract is a finished agent for the join.
 
+## PI-AGENT-172: A workflow can group matching results for parallel work
+
+A workflow can filter results by a declared outcome and run one agent for each group with a match. Each group keeps every matching item. Verification can inspect all outcomes, including failures and results that did not match. A result that failed its contract does not authorize a repair.
+
 ## PI-AGENT-061: Workflow votes count a failed agent as an abstention
 
 A phase over a list can cast several independent votes on each item, and no vote sees another. Its join gives each item one verdict and reports the valid, refuted, and abstaining votes against its thresholds. An agent that failed counts as an abstention, so a verdict that no agent supported never passes. An agent whose handoff was delivered after it did not pass its contract votes with what it sent, and a vote that is not one of the declared values counts as an abstention.

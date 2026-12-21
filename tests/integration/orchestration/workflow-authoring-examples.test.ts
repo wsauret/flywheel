@@ -18,6 +18,8 @@ import { resolveWorkflowAgents } from "../../../src/workflows/definitions/agent-
 import { authoredGuardrailLimits, compileWorkflowControl } from "../../../src/workflows/vm/compile/compile.js"
 import { SAMPLED_LAUNCH, sampleItems } from "../../../src/workflows/vm/graph/list-expansion.js"
 import type { ListNode } from "../../../src/workflows/control-facts/graph-types.js"
+import type { AttemptExecutionInput } from "../../../src/workflows/vm/control/commands.js"
+import { nodeOutput } from "../../../src/workflows/vm/graph/node-outputs.js"
 import { worstCaseAttempts } from "../../../src/workflows/vm/graph/structural-admission.js"
 import type { WorkflowVmHostDeps } from "../../../src/workflows/vm/host/host-types.js"
 import { FieldMapSchema, type Field, type FieldMap } from "../../../src/workflows/output-contract/grammar.js"
@@ -126,7 +128,9 @@ function fieldNames(fields: FieldMap): string[] {
 
 /** The declared output fields of one agent record. */
 function recordFields(workflow: WorkflowDefinition, definitionId: string): FieldMap {
-  return contractFields(agentRecords(workflow).get(definitionId)?.keys.output)
+  const records = agentRecords(workflow)
+  const keys = records.get(definitionId)?.keys
+  return contractFields(keys?.runs === undefined ? keys?.output : records.get(keys.runs)?.keys.output)
 }
 
 /** A handoff that fills each declared output field of one agent record. */
@@ -161,6 +165,31 @@ async function attemptContext(
 }
 
 const EXAMPLES = readdirSync(EXAMPLES_DIR).filter((name) => name.endsWith(".workflow.yaml")).sort()
+const BUILD_REVIEW = "build-review-loop.workflow.yaml"
+const CHECKS = [
+  { id: "src/editor.ts:12#1", group: "src/editor.ts", verdict: "confirmed" },
+  { id: "src/editor.ts:24#1", group: "src/editor.ts", verdict: "confirmed" },
+  { id: "src/sidebar.ts:8#1", group: "src/sidebar.ts", verdict: "confirmed" },
+  { id: "src/editor.ts:29#1", group: "src/editor.ts", verdict: "refuted" },
+  { id: "src/help.ts:8#1", group: "src/help.ts", verdict: "uncertain" },
+  { id: "src/theme.ts:8#1", group: "src/theme.ts", verdict: "invalid" },
+  { id: "src/toolbar.ts:8#1", group: "src/toolbar.ts", verdict: "failed" },
+] as const
+const FIRST_REPAIR_GROUPS = [
+  { group: "src/editor.ts", members: ["src/editor.ts:12#1", "src/editor.ts:24#1"] },
+  { group: "src/sidebar.ts", members: ["src/sidebar.ts:8#1"] },
+]
+const FOLLOW_UP = [
+  { group: "src/editor.ts", owns: ["src/editor.ts", "tests/editor.test.ts"], repairs: ["save: retain the draft at src/editor.ts:12"] },
+  { group: "src/sidebar.ts", owns: ["src/sidebar.ts"], repairs: ["sidebar: retain the selection at src/sidebar.ts:8"] },
+]
+
+const BUILD_REVIEW_INPUT = {
+  base: "HEAD",
+  design_path: "/scratch/unit.md",
+  criteria: [{ id: "save", check: "Save retains the draft." }, { id: "sidebar", check: "The sidebar retains the selection." }],
+  gates: ["bun run test tests/unit/editor.test.ts"],
+}
 
 describe("the workflow-authoring examples", () => {
   // Authors copy the skeleton of a conditional reference into their own file,
@@ -222,7 +251,7 @@ phases:
   // that must see what a later round of a repeat dropped as seen.
   const SEES = {
     "adversarial-quorum.workflow.yaml": {},
-    "build-review-loop.workflow.yaml": { triage: ["quality", "elegance"], fix: ["checks", "triage"], verify: ["build", "triage", "checks"], refix: ["verify"] },
+    [BUILD_REVIEW]: { triage: ["quality", "elegance"], fix: ["build", "triage", "checks"], verify: ["build", "triage", "checks"], refix: ["verify"] },
     "curated-variants.workflow.yaml": { compare: ["variants"] },
     "dedupe-before-verify.workflow.yaml": { report: ["finders", "judge", "dropped"] },
     "judge-panel.workflow.yaml": { judges: ["drafts"], synthesize: ["drafts", "judges"] },
@@ -235,21 +264,64 @@ phases:
 
   /** Run one example to completion with synthetic handoffs, and record the
    *  context of each attempt as the attempt runner builds it. */
-  async function runExample(name: string) {
+  async function runExample(name: string, buildReview: "mixed" | "empty" | "no-match" = "mixed") {
     const { workflow } = await launchExample(name)
     const agents = resolveWorkflowAgents(workflow)
-    const vm = new SqliteVmDriver({ workflow, skills: revision.skills, input: fullLaunchInput(workflow, authoredGuardrailLimits(workflow)) })
+    const vm = new SqliteVmDriver({
+      workflow, skills: revision.skills,
+      input: name === BUILD_REVIEW ? BUILD_REVIEW_INPUT : fullLaunchInput(workflow, authoredGuardrailLimits(workflow)),
+    })
     drivers.push(vm)
     await vm.initialize()
     const contexts = new Map<string, AccumulatedContext[]>()
+    const items = new Map<string, AttemptExecutionInput["item"][]>()
     const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (input, active) => {
+      const { definitionId, attemptId, scope } = input
+      const { conversationId } = active
       const context = await attemptContext(vm.workflowStores().contextStore, agents, input, active)
-      contexts.set(input.definitionId, [...contexts.get(input.definitionId) ?? [], context])
-      const item = input.scope._tag === "item" ? input.scope.key : "phase"
-      return { kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: syntheticHandoff(workflow, input.definitionId, item), reassessment: null }
+      contexts.set(definitionId, [...contexts.get(definitionId) ?? [], context])
+      items.set(definitionId, [...items.get(definitionId) ?? [], input.item])
+      const item = scope._tag === "item" ? scope.key : "phase"
+      const handoff = syntheticHandoff(workflow, definitionId, item)
+      const success = { kind: "success" as const, attemptId, conversationId, handoff, reassessment: null }
+      if (name !== BUILD_REVIEW) return success
+
+      if (definitionId === "triage") {
+        const checks = buildReview === "empty" ? [] : CHECKS
+        const causes = checks.map(({ id, group }) => ({
+          id, group, cause: `Cause at ${id}`, evidence: `Read ${id}`, sites: [id.split("#")[0] ?? id],
+          severity: "P2", scenario: "Reopen the saved view.", fix: `Retain state in ${group}.`,
+        }))
+        const units = [...new Set(checks.map(({ group }) => group))].map((group) => ({
+          group, owns: group === "src/editor.ts" ? [group, "tests/editor.test.ts"] : [group],
+        }))
+        return { ...success, handoff: { ...handoff, causes, units } }
+      }
+      if (definitionId === "checks") {
+        const check = CHECKS.find(({ id }) => id === item)
+        if (check === undefined) throw new Error(`No check for ${item}`)
+        if (check.verdict === "failed") return { kind: "fatal", attemptId, conversationId, reason: "Check agent failed." }
+        if (check.verdict === "invalid") {
+          return { ...success, handoff: { ...handoff, verdict: "confirmed", evidence: 1 }, issues: [{ path: "evidence", message: "Expected a string." }] }
+        }
+        const verdict = buildReview === "no-match" && check.verdict === "confirmed" ? "refuted" : check.verdict
+        return { ...success, handoff: { ...handoff, verdict } }
+      }
+      if (definitionId === "verify") {
+        const firstRound = contexts.get("verify")?.length === 1
+        const open = buildReview === "mixed" && firstRound ? FOLLOW_UP : []
+        const results = BUILD_REVIEW_INPUT.criteria.map(({ id, check }) => ({
+          check: id, expected: check, observed: open.length > 0 ? "State was reset." : "State was retained.",
+          evidence: `verify|phase|${id}|evidence`, verdict: open.length > 0 ? "failed" : "verified",
+        }))
+        return { ...success, handoff: { ...handoff, open, results } }
+      }
+      return success
     }
-    expect((await mapHost(vm, "launch", answer).run()).kind).toBe("completed")
-    return { workflow, contexts }
+    // A failed check leaves its siblings and verification runnable, but the run still fails.
+    const expected = name === BUILD_REVIEW && buildReview !== "empty" ? "failed" : "completed"
+    expect((await mapHost(vm, "launch", answer).run()).kind).toBe(expected)
+    return { workflow, contexts, items, vm }
   }
 
   // A dedupe or quorum join compares its keys as exact strings. A key that an
@@ -297,7 +369,7 @@ phases:
 
   for (const [name, sees] of Object.entries(SEES)) {
     it(`puts the output that each agent of ${name} names in front of that agent, and each read output only in front of its reader`, async () => {
-      const { workflow, contexts } = await runExample(name)
+      const { workflow, contexts, items, vm } = await runExample(name)
 
       for (const [reader, sources] of Object.entries<readonly string[]>(sees)) {
         const seen = (contexts.get(reader) ?? []).map((context) => JSON.stringify(context))
@@ -314,26 +386,42 @@ phases:
           // The dedupe join keeps only findings. A finding that it dropped at
           // a shared site, and the deviations that each reviewer classifies
           // in its summary, reach triage only in the whole reviewer handoffs.
-          if (name === "build-review-loop.workflow.yaml" && reader === "triage") {
+          if (name === BUILD_REVIEW && reader === "triage") {
             for (const reviewer of ["quality", "elegance"]) expect(context).toContain(`"${reviewer}|phase|summary"`)
           }
         }
       }
-      // Each repair updates the latest repair record: the verify of round 1
-      // receives the fix, each later verify the refix before it, and each
-      // refix the record that its verify copies forward.
-      if (name === "build-review-loop.workflow.yaml") {
-        const verify = (contexts.get("verify") ?? []).map((context) => JSON.stringify(context.priorHandoff))
-        const [first, ...later] = verify
-        expect(later.length).toBeGreaterThan(0)
-        expect(first).toContain("\"fix|phase|summary\"")
-        for (const prior of later) expect(prior).toContain("\"refix|phase|summary\"")
-        const refix = (contexts.get("refix") ?? []).map((context) => JSON.stringify(context.priorHandoff))
-        expect(refix.length).toBe(verify.length - 1)
-        for (const prior of refix) {
-          expect(prior).toContain("\"verify|phase|files|0\"")
-          expect(prior).toContain("\"verify|phase|results|0|evidence\"")
+      if (name === BUILD_REVIEW) {
+        const verify = contexts.get("verify") ?? []
+        expect(verify).toHaveLength(2)
+        expect(items.get("fix")).toEqual(FIRST_REPAIR_GROUPS)
+        expect(items.get("refix")).toEqual(FOLLOW_UP)
+        for (const { reads } of verify) {
+          const checks = reads.find(({ id }) => id === "checks")?.entry.handoff
+          expect(checks).toMatchObject({
+            groups: FIRST_REPAIR_GROUPS,
+            items: CHECKS.map(({ id, verdict }) => ({
+              key: id,
+              ...(verdict === "failed" ? { disposition: "failed", handoff: null }
+                : { handoff: { content: { verdict: verdict === "invalid" ? "confirmed" : verdict } } }),
+            })).toSorted((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0),
+            dropped: expect.arrayContaining([{ key: "src/theme.ts:8#1", reason: "handoff did not pass its contract" }]),
+          })
         }
+        for (const [round, repair] of ["fix", "refix"].entries()) {
+          const prior = JSON.stringify(verify[round]?.priorHandoff)
+          for (const { group } of FIRST_REPAIR_GROUPS) expect(prior).toContain(`"${repair}|${group}|summary"`)
+        }
+        expect(verify[1]?.artifacts).toMatchObject([{ id: "verification", value: { open: FOLLOW_UP } }])
+        for (const { reads } of contexts.get("refix") ?? []) {
+          expect(reads[0]?.entry.handoff).toMatchObject({ files: ["verify|phase|files|0", "verify|phase|files|1"], open: FOLLOW_UP })
+        }
+        const replay = vm.freshState()
+        expect(replay.lifecycle).toBe("failed")
+        const { committed } = replay.context
+        const checks = committed.graph.nodes.find((node) => node.kind === "list" && node.reducer.id === "group")
+        if (checks === undefined) throw new Error("The replay has no grouped check join")
+        expect(nodeOutput(committed, checks)).toMatchObject({ groups: FIRST_REPAIR_GROUPS })
       }
       // Context is lean: each attempt receives exactly the outputs that its
       // record names, and an agent that names none, a sibling, or an item of
@@ -344,6 +432,20 @@ phases:
           expect({ definitionId, reads: context.reads.map(({ id }) => id) }).toEqual({ definitionId, reads: [...records.get(definitionId)?.keys.reads ?? []] })
         }
       }
+    })
+  }
+
+  for (const buildReview of ["empty", "no-match"] as const) {
+    it(`verifies the tree once without a repair when the checks are ${buildReview}`, async () => {
+      const { contexts, items } = await runExample(BUILD_REVIEW, buildReview)
+      expect(items.get("fix")).toBeUndefined()
+      expect(items.get("refix")).toBeUndefined()
+      expect(contexts.get("verify")).toHaveLength(1)
+      const verify = contexts.get("verify")?.[0]
+      expect(verify?.priorHandoff?.handoff).toEqual({ total: 0, completed: 0, failed: 0, items: [] })
+      expect(verify?.reads.find(({ id }) => id === "checks")?.entry.handoff).toMatchObject({
+        total: buildReview === "empty" ? 0 : CHECKS.length, groups: [],
+      })
     })
   }
 

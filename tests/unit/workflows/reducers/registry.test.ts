@@ -206,14 +206,14 @@ function reviewSlot(ordinal: number, file: string, content: { readonly [key: str
 const finding = (id: string, severity: "low" | "medium" | "high", score?: number) => ({ id, severity, ...(score === undefined ? {} : { score }) })
 
 /** Fold one reducer over `slots` against the output contract that
- *  compilation pins for these contracts and a width of 4. `version` picks a
+ *  compilation pins for these contracts and the supplied width. `version` picks a
  *  registered version other than the latest, and `earlierRounds` are the
  *  outputs of the earlier rounds of the loop that owns the join. */
-function foldWithVersion(id: string, params: { readonly [key: string]: unknown }, slots: readonly ReducerInputSlot[], contracts = reviewContracts(), { version, earlierRounds = [] }: { readonly version?: number; readonly earlierRounds?: readonly EarlierRound[] } = {}) {
+function foldWithVersion(id: string, params: { readonly [key: string]: unknown }, slots: readonly ReducerInputSlot[], contracts = reviewContracts(), { version, earlierRounds = [], width = 4 }: { readonly version?: number; readonly earlierRounds?: readonly EarlierRound[]; readonly width?: number } = {}) {
   const reducer = version === undefined ? latestReducer(id)! : requireReducer(id, version)
   const decoded = reducer.decodeParams(params)
   expect(reducer.check(decoded, contracts)).toBeUndefined()
-  const contract = reducer.output(decoded, contracts, 4)
+  const contract = reducer.output(decoded, contracts, width)
   const output = runReducer(reducer, decoded, { slots, key: "file", source: null, contract, earlierRounds, round: earlierRounds.length + 1 })
   return { output, contract, selection: reducer.selection?.(output, contract) }
 }
@@ -485,6 +485,76 @@ describe("quorum@1", () => {
   })
 })
 
+describe("group@1", () => {
+  const params = { by: "area", where: "verdict", equals: "confirmed" }
+  const contracts = reviewContracts({ verdict: { type: "enum", values: ["confirmed", "refuted", "uncertain"] } })
+  const group = (slots: readonly ReducerInputSlot[]) => foldWithVersion("group", params, slots, contracts, { version: 1, width: 8 })
+
+  it("keeps every matching item by its original group and retains all handoff references (PI-AGENT-172)", () => {
+    const issues = [{ path: "evidence", message: "expected a string" }]
+    const slots = [
+      reviewSlot(1, "z.ts", { verdict: "confirmed" }, "ui"),
+      reviewSlot(2, "a.ts", { verdict: "confirmed", area: "core" }, "ui"),
+      reviewSlot(3, "b.ts", { verdict: "confirmed" }, "core"),
+      reviewSlot(4, "c.ts", { verdict: "refuted" }, "ui"),
+      reviewSlot(5, "d.ts", { verdict: "uncertain" }, "empty"),
+      { ...reviewSlot(6, "e.ts", { verdict: "confirmed" }, "invalid"), issues },
+      reviewSlot(7, "f.ts", "failed", "empty"),
+    ]
+    const { output, selection } = group(slots)
+    const dropped = [
+      { key: "c.ts", reason: '"verdict" does not equal "confirmed"' },
+      { key: "d.ts", reason: '"verdict" does not equal "confirmed"' },
+      { key: "e.ts", reason: "handoff did not pass its contract" },
+    ]
+    expect(output).toEqual({
+      total: 7, completed: 6, failed: 1,
+      items: [
+        { key: "a.ts", disposition: "completed", handoff: { step_id: "group:branch:2:stage:1:attempt:1", sha256: "sha-a.ts" } },
+        { key: "b.ts", disposition: "completed", handoff: { step_id: "group:branch:3:stage:1:attempt:1", sha256: "sha-b.ts" } },
+        { key: "c.ts", disposition: "completed", handoff: { step_id: "group:branch:4:stage:1:attempt:1", sha256: "sha-c.ts" } },
+        { key: "d.ts", disposition: "completed", handoff: { step_id: "group:branch:5:stage:1:attempt:1", sha256: "sha-d.ts" } },
+        { key: "e.ts", disposition: "completed", handoff: { step_id: "group:branch:6:stage:1:attempt:1", sha256: "sha-e.ts" } },
+        { key: "f.ts", disposition: "failed", handoff: null },
+        { key: "z.ts", disposition: "completed", handoff: { step_id: "group:branch:1:stage:1:attempt:1", sha256: "sha-z.ts" } },
+      ],
+      groups: [{ group: "core", members: ["b.ts"] }, { group: "ui", members: ["a.ts", "z.ts"] }],
+      dropped,
+    })
+    expect(selection).toEqual({ verb: "kept", kept: [{ key: "a.ts" }, { key: "b.ts" }, { key: "z.ts" }], dropped, failed: ["f.ts"] })
+    expect(group(slots.toReversed())).toEqual(group(slots))
+  })
+
+  it("emits no repair group for an empty join or for a join without an accepted match", () => {
+    expect(group([]).output).toEqual({ total: 0, completed: 0, failed: 0, items: [], groups: [], dropped: [] })
+    expect(group([reviewSlot(1, "a.ts", {})]).output).toMatchObject({
+      groups: [],
+      dropped: [{ key: "a.ts", reason: '"verdict" does not equal "confirmed"' }],
+    })
+  })
+
+  it("compares enum values without converting their types", () => {
+    const numeric = reviewContracts({ verdict: { type: "enum", values: [1, "1"] } })
+    const slots = [reviewSlot(1, "text.ts", { verdict: "1" }), reviewSlot(2, "number.ts", { verdict: 1 })]
+    expect(foldWith("group", { ...params, equals: 1 }, slots, numeric).output["groups"])
+      .toEqual([{ group: "core", members: ["number.ts"] }])
+  })
+
+  it("refuses an undeclared, optional, or wrong-type parameter field and a value outside the enum", () => {
+    const reducer = requireReducer("group", 1)
+    const check = (overrides: Partial<typeof params>, declared = contracts) => reducer.check(reducer.decodeParams({ ...params, ...overrides }), declared)
+    expect(check({ by: "missing" })).toContain('by "missing" is not a declared field')
+    expect(check({}, { ...contracts, item: { ...contracts.item, fields: compiledFields({ area: { type: "string", optional: true } }) } }))
+      .toContain('by "area" must be a required and not nullable field')
+    expect(check({ where: "missing" })).toContain('where "missing" is not a declared field')
+    expect(check({}, reviewContracts({ verdict: { type: "string" } }))).toContain('where "verdict" must be an enum field')
+    expect(check({ equals: "unknown" })).toContain('equals "unknown" is not a declared value of "verdict"')
+    expect(() => reducer.decodeParams({ ...params, where: "" })).toThrow()
+    expect(() => reducer.decodeParams({ ...params, equals: true })).toThrow()
+    expect(() => reducer.decodeParams({ ...params, extra: "field" })).toThrow()
+  })
+})
+
 describe("flywheel workflow reducers", () => {
   it("lists each reducer with the parameters that its join takes", () => {
     const written: string[] = []
@@ -527,6 +597,10 @@ describe("flywheel workflow reducers", () => {
       "  items: A list field of each agent's output whose entries the record keys.",
       "  by: The required string field of each entry that is its key. The agent scheduled on a key replaces its entry; another agent can only add a new key.",
       "  seed (optional): A `<phase>.<field>` list of an earlier phase outside the repeat, whose items the first fold starts from.",
+      "group@1:",
+      "  by: A required string field of the original item that names its group.",
+      "  where: A required enum field of each agent's output that the join checks.",
+      "  equals: The declared enum value that keeps an item whose handoff passed its contract.",
       "",
     ])
   })
