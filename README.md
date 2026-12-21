@@ -28,20 +28,12 @@ Run `flywheel` in your project and sign in if prompted. The release includes the
 
 ## Why Flywheel
 
-- **Keep your model when an account hits its limit.** Flywheel tries your other eligible accounts before it spends money on extra usage.
-- **Test ideas before you commit.** Agents can try different approaches side by side. Your goals and constraints stay with the team through implementation and review.
-- **Pick up a decision weeks later.** Ask why you ruled out an approach. Flywheel can look up the original exchange, even in another chat in the project.
-- **Leave your desk without stopping the job.** Run the work on your machine or a server. Answer questions from your phone.
-
-## Use your included quota first
-
-Connect paid accounts for **Claude, ChatGPT, GitHub Copilot, SuperGrok, or OpenCode Go**. For example, if two Claude accounts can serve the same model, Flywheel can keep the turn going on the second when the first hits its cap. You never retry by hand.
-
-- **Use quota before it expires.** When the provider reports reset times, Flywheel prefers the account whose included quota expires soonest.
-- **Decide what to pay for.** Subscription overage starts off. Approve prepaid or automatic billing per account and mode in Provider Settings. Authorized paid routes and configured API keys can serve when included quota cannot. On OpenRouter and OpenCode Go, you can also prefer eligible free routes where available.
-- **Know what is left.** `/usage` shows reported allowances, reset times, and usage history. It separates estimated spend from included subscription value. Set alerts per profile. The Copilot monthly cap checks provider-reported pooled included credits, not Flywheel-only consumption or paid usage.
-
-For interactive Claude sign-in, Anthropic's Claude engine handles the login and keeps the token. To use Google Antigravity for Gemini, enable the separate route in Settings and confirm the warning. It uses Google's own sign-in and does not rotate between Antigravity accounts.
+- [Test ideas side by side](#less-planning-more-experiments). Agents compare approaches on your code before building the change.
+- [Keep your model when an account hits its limit](#use-your-included-quota-first). Flywheel tries your other eligible accounts before spending extra.
+- [Close the terminal without stopping the job](#unattended-work-and-recovery). If quota runs out overnight, work can resume when it resets.
+- [Recall a decision weeks later](#recall-exact-details-weeks-later). Ask why you ruled out an approach, even in another chat.
+- [Choose a model for each role](#model-selection-by-role). Use a fast model to explore and a stronger one to review.
+- [Follow one session across devices](#one-live-session-on-every-screen). Start in the terminal and answer questions from your phone.
 
 ## Less planning. More experiments.
 
@@ -49,7 +41,9 @@ For interactive Claude sign-in, Anthropic's Claude engine handles the login and 
 
 Two agents try different queries in parallel on the same set of orders. One reuses the query behind the page. The other writes a query just for the export.
 
-Suppose the first query returns the two orders on screen. The second also returns a third order from a store the user cannot access. That experiment settles the choice before anyone builds the export. The team reuses the page's query, then checks the finished CSV against the filters and permissions you specified. Open the workflow card to see what each agent tried and how they verified the result.
+Suppose the first query returns the two orders on screen. The second also returns a third order from a store the user cannot access. That experiment settles the choice before anyone builds the export. The team reuses the page's query, then checks the finished CSV against the filters and permissions you specified.
+
+Your goals and constraints stay with the team through implementation and review. Open the workflow card to see what each agent tried and how they verified the result.
 
 <p align="center"><img src="website/public/media/hero.png" alt="Flywheel's terminal showing five reviewers working in parallel" width="92%"></p>
 
@@ -57,6 +51,22 @@ Suppose the first query returns the two orders on screen. The second also return
 - **Choose how far to check.** Persistent mode defaults to **Auto**. Use `/persistent on` to ask for deeper verification, such as comparing the exported rows with the filtered list in the browser. It does not change your model, effort, or approvals.
 
 **How the workflows compared.** While tuning Flywheel, we repeatedly saw estimated costs 20–30% below Claude Code's. In the [October 2026 comparison](bench/findings/workflow-audit-results.md#2026-10-23-parity-run), we ran 11 tasks four times each against Claude Code 2.1.310 with Ultracode. Both used Sonnet 5.5 for the main chat and workflow agents. With standalone subagents disabled in Flywheel, estimated cost at API rates was **30% lower** and average time was **5% shorter**. In blinded judging, Flywheel won 22, lost 11, and tied 11.
+
+## Use your included quota first
+
+Connect paid accounts for **Claude, ChatGPT, GitHub Copilot, SuperGrok, or OpenCode Go**. Flywheel tries your other eligible accounts before it spends money on extra usage. For example, if two Claude accounts can serve the same model, Flywheel can keep the turn going on the second when the first hits its cap. You never retry by hand.
+
+- **Use quota before it expires.** When the provider reports reset times, Flywheel prefers the account whose included quota expires soonest.
+- **Decide what to pay for.** Subscription overage starts off. Approve prepaid or automatic billing per account and mode in Provider Settings. Authorized paid routes and configured API keys can serve when included quota cannot. On OpenRouter and OpenCode Go, you can also prefer eligible free routes where available.
+- **Know what is left.** `/usage` shows reported allowances, reset times, and usage history. It separates estimated spend from included subscription value. Set alerts per profile. The Copilot monthly cap checks provider-reported pooled included credits, not Flywheel-only consumption or paid usage.
+
+For interactive Claude sign-in, Anthropic's Claude engine handles the login and keeps the token. To use Google Antigravity for Gemini, enable the separate route in Settings and confirm the warning. It uses Google's own sign-in and does not rotate between Antigravity accounts.
+
+## Unattended work and recovery
+
+Run the work on your machine or a server. You can close the terminal without stopping the job. Choose **Interrupt** to pause a turn or **Close chat** to close the chat. If Flywheel stops unexpectedly, you can pick up where you left off.
+
+If every eligible account runs out of quota, your chat can wait for the reset and continue automatically. During a planned update, Flywheel hands running commands and turns to the new release.
 
 ## Recall exact details weeks later
 
@@ -68,9 +78,9 @@ Before planned compaction, the agent saves the goal, decisions, and next steps i
 - **Explore an alternative.** Ask a side question with `/btw` without interrupting the job, or use `/fork` to branch the conversation. Use `/compact` to make room now.
 - **Coordinate chats.** One chat can ask another about its work or send instructions to a running workflow. You can see the messages in both transcripts.
 
-## Teach it how you work
+## Model selection by role
 
-Tell Flywheel which checks your project needs before a release. It can remember the preference across chats and save a repeatable procedure as a skill you can read and edit. Run `/learn` to review a chat for lessons, `/memory history` to inspect saved changes, or `flywheel skills why <name>` to trace a skill's use. You can turn Learning off and still search earlier chats with Recall.
+Use `/model` to see eligible providers, known prices, and supported effort. Set a model and effort for each role, or override them for a workflow or an individual agent. You can also switch models mid-chat without starting the conversation again.
 
 ## One live session on every screen
 
@@ -79,7 +89,7 @@ Tell Flywheel which checks your project needs before a release. It can remember 
   <img src="website/public/media/phone.png" alt="The Flywheel phone client showing a question with answer choices" width="20.4%">
 </p>
 
-Start in the terminal, check a review in the browser, and answer a question from your phone. You can close the terminal without stopping the job. Choose **Interrupt** to pause a turn or **Close chat** to close the chat. If Flywheel stops unexpectedly, you can pick up where you left off.
+Start in the terminal, check a review in the browser, and answer a question from your phone.
 
 - **Local browser.** Run `flywheel web` in your project. With the service running, [remote.flywl.sh/local](https://remote.flywl.sh/local) opens the known projects on that machine.
 - **Phone or another browser.** In Flywheel, run `/remote` and scan the QR code or open the pairing link. No Flywheel account is needed. The phone can wake a known project or clone a repository using the machine's Git access. Add the app to your Home Screen to retain pairing. Use `flywheel remote devices` to list or revoke paired devices.
@@ -88,7 +98,9 @@ Start in the terminal, check a review in the browser, and answer a question from
 
 Use **Needs you** to find open questions and unread stops. Phone push is optional and needs permission. On iOS, add the app to the Home Screen first. The separate project **Notifications** list keeps notices for 48 hours.
 
-If every eligible account runs out of quota, your chat can wait for the reset and continue automatically. During a planned update, Flywheel hands running commands and turns to the new release.
+## Teach it how you work
+
+Tell Flywheel which checks your project needs before a release. It can remember the preference across chats and save a repeatable procedure as a skill you can read and edit. Run `/learn` to review a chat for lessons, `/memory history` to inspect saved changes, or `flywheel skills why <name>` to trace a skill's use. You can turn Learning off and still search earlier chats with Recall.
 
 ## Run Flywheel on another machine
 
@@ -122,7 +134,6 @@ For an editor or automation client that speaks Agent Client Protocol, run `flywh
 
 ## Make it your own
 
-- **Models and effort by role.** Give exploration a fast model and review a stronger one. `/model` shows eligible providers, known prices, and supported effort. Change the model for a chat without starting the conversation again, or override it for a workflow or an agent.
 - **Separate work from personal projects.** Use separate accounts, model choices, and spend permissions in Work and Personal profiles. Bind each project to a private default. Use `/profile` to switch a chat or change the default for new chats.
 - **Bring your tools.** Import your MCP servers with `flywheel mcp import .mcp.json`, and sign in to servers that require OAuth. Optional claude.ai connectors can serve models from other providers. Disable optional capabilities in Settings without losing their history.
 - **Try the agent without switching.** The [latest release](https://github.com/wsauret/flywheel/releases/latest) includes a separate package for Claude Code with the chat agent, specialist agents, and skills, not the full Flywheel runtime.
