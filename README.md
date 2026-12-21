@@ -167,7 +167,7 @@ Flywheel ships about 40 themes, from Catppuccin to Gruvbox, and a new theme appl
 - **Search every chat.** `/find` searches the text of this chat or of every chat in the project.
 - **Measured speed.** `/stats` compares the measured speed of each model and effort.
 - **Streaming diffs.** The transcript names each file as the agent edits it. Open the edit to watch the diff appear line by line.
-- **Long chats keep their details.** After a long chat is summarized to make room, the agent can still find and reread the exact earlier text: an error, a file path, or the reason for a decision.
+- **Long chats keep their details.** Before compaction, the agent saves your goal, decisions, and next steps in a checkpoint. Afterward, it can search the original transcript for an exact error message, a file path, or the reason for a decision. [You Don't Need Long Context, You Need the Record](https://arxiv.org/abs/2611.39334) shows how transcript search helps coding agents recover details that summaries leave out.
 - **Your changes to built-in skills stay yours.** Change a built-in skill, persona, or workflow. When a new version ships, Flywheel asks whether to keep yours, take the new one, or merge the two. It never overwrites your work.
 - **Chats can talk to each other.** An agent in one chat can ask or answer another chat or workflow in the same project. You see each message in both transcripts.
 - **Bring your MCP servers.** `flywheel mcp import .mcp.json` brings over the MCP servers you set up for Claude Code.
