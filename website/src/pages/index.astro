@@ -7,7 +7,7 @@ import SiteFooter from "../components/SiteFooter.astro";
 import SiteHeader from "../components/SiteHeader.astro";
 import SiteLayout from "../layouts/SiteLayout.astro";
 
-const description = "Flywheel is an open-source coding agent that uses your included subscription quota first. Run a team of agents, check their work, and recall exact details from earlier chats.";
+const description = "Flywheel is an open-source coding agent. Use your subscriptions to run a team of agents that tests ideas in parallel and builds on the results.";
 ---
 
 <SiteLayout title="Flywheel - Your subscriptions. One coding team." description={description}>
@@ -27,7 +27,7 @@ const description = "Flywheel is an open-source coding agent that uses your incl
       <div class="shell">
         <div class="hero-inner">
           <h1>Your subscriptions.<br /><span class="dim">One coding team.</span></h1>
-          <p class="lede">Flywheel is an open-source coding agent. Use your existing subscriptions to run a team of agents that builds, reviews, and tests your changes. When one account hits a limit, another can take over without switching models.</p>
+          <p class="lede">Flywheel is an open-source coding agent. Give it a goal and a few constraints. The team keeps planning brief. Agents run small experiments in parallel on your code, then use the results to decide what to build next.</p>
           <InstallCommand id="install" />
           <p class="privacy">Run <code>flywheel</code> in your project and sign in if prompted.</p>
           <div class="hero-links">
@@ -71,9 +71,10 @@ const description = "Flywheel is an open-source coding agent that uses your incl
     <section class="chapter" id="workflows">
       <div class="shell chapter-grid">
         <div>
-          <h2>Approve the plan. Inspect the result.</h2>
+          <h2>Less planning. More experiments.</h2>
           <p class="body" id="scope">“Add CSV export for filtered orders. Keep the public API unchanged. Show that the export respects permissions and uses the same filters as the page.”</p>
-          <p class="body">One agent can build the export while others prepare checks for filters and permissions. Each gets the requirements you approved. If the file includes orders the user cannot see, Flywheel can fix the query and rerun the checks.</p>
+          <p class="body">Two agents try different queries in parallel on the same set of orders. One reuses the query behind the page. The other writes a query just for the export.</p>
+          <p class="body">Suppose the first query returns the two orders on screen. The second also returns a third order from a store the user cannot access. That experiment settles the choice before anyone builds the export. The team reuses the page's query, then checks the finished CSV against your filters and permissions.</p>
           <p class="body">Inspect each agent's work on the workflow card. Choose whether Flywheel asks before launching a team. Use <code>/persistent on</code> for deeper checks, like comparing exported rows with the page in a browser.</p>
         </div>
         <div>

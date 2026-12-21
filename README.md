@@ -2,7 +2,9 @@
 
 **Your subscriptions. One coding team.**
 
-Flywheel is an open-source coding agent that puts the subscriptions you already have to work together. Give it a change, agree on the scope, and watch a team of agents build, review, and test it. Follow the same session in your terminal, browser, VS Code, or on your phone.
+Give Flywheel a goal and a few constraints. Its team of agents keeps planning brief. Agents run small experiments in parallel on your code, then use the results to decide what to build next.
+
+Flywheel is an open-source coding agent that puts the subscriptions you already have to work together. Follow the same session in your terminal, browser, VS Code, or on your phone.
 
 In our [published comparison with Claude Code workflows](bench/findings/workflow-audit-results.md#2026-10-23-parity-run), Flywheel won twice as many blinded comparisons as it lost at **30% lower estimated API cost**.
 
@@ -27,7 +29,7 @@ Run `flywheel` in your project and sign in if prompted. The release includes the
 ## Why Flywheel
 
 - **Keep your model when an account hits its limit.** Flywheel tries your other eligible accounts before it spends money on extra usage.
-- **Keep the team on scope.** Your approved goals and constraints follow the work from implementation through review.
+- **Test ideas before you commit.** Agents can try different approaches side by side. Your goals and constraints stay with the team through implementation and review.
 - **Pick up a decision weeks later.** Ask why you ruled out an approach. Flywheel can look up the original exchange, even in another chat in the project.
 - **Leave your desk without stopping the job.** Run the work on your machine or a server. Answer questions from your phone.
 
@@ -41,11 +43,13 @@ Connect paid accounts for **Claude, ChatGPT, GitHub Copilot, SuperGrok, or OpenC
 
 For interactive Claude sign-in, Anthropic's Claude engine handles the login and keeps the token. To use Google Antigravity for Gemini, enable the separate route in Settings and confirm the warning. It uses Google's own sign-in and does not rotate between Antigravity accounts.
 
-## Approve the plan. Inspect the result.
+## Less planning. More experiments.
 
 > Add CSV export for filtered orders. Keep the public API unchanged. Show that the export respects permissions and matches the filters on screen.
 
-For a change like this, Flywheel can give one agent the implementation and have two others check filters and permissions in parallel. Each gets the requirements you approved. If the export includes orders the user cannot see, the team can fix the query and run the checks again. Open the workflow card to inspect each agent's work and the evidence behind the result.
+Two agents try different queries in parallel on the same set of orders. One reuses the query behind the page. The other writes a query just for the export.
+
+Suppose the first query returns the two orders on screen. The second also returns a third order from a store the user cannot access. That experiment settles the choice before anyone builds the export. The team reuses the page's query, then checks the finished CSV against the filters and permissions you specified. Open the workflow card to see what each agent tried and how they verified the result.
 
 <p align="center"><img src="website/public/media/hero.png" alt="Flywheel's terminal showing five reviewers working in parallel" width="92%"></p>
 
