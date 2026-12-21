@@ -168,6 +168,7 @@ describe("subscription usage provider readers", () => {
       const reader = createCopilotUsageReader(async () => new Response(JSON.stringify({ quota_snapshots: { premium_interactions: fixture.premium } })));
       const outcome = await reader(context());
       assertSuccess(outcome);
+      expect(outcome.report.providerStatus).toBe("ok");
       expect(outcome.report.metrics).toEqual([fixture.metric]);
     }
   });
@@ -197,13 +198,21 @@ describe("subscription usage provider readers", () => {
     } } })));
     const credits = await aiCredits(context());
     assertSuccess(credits);
+    expect(credits.report.providerStatus).toBe("exhausted");
     expect(credits.report.metrics.map(({ allowanceMode, used, limit, remaining }) => ({ allowanceMode, used: used?.value, limit: limit?.value, remaining: remaining?.value })))
       .toEqual([{ allowanceMode: "finite", used: 20003, limit: 20000, remaining: 0 }]);
 
-    const interactions = createCopilotUsageReader(async () => new Response(JSON.stringify({ quota_snapshots: { premium_interactions: { unlimited: false, remaining: -2, entitlement: 50 } } })));
+    const interactions = createCopilotUsageReader(async () => new Response(JSON.stringify({ quota_snapshots: { premium_interactions: { unlimited: false, remaining: -2, entitlement: 50, overage_permitted: true } } })));
     const requests = await interactions(context());
     assertSuccess(requests);
+    expect(requests.report.providerStatus).toBe("exhausted");
+    expect(requests.report.spendSources).toEqual([{ kind: "automatic-billing", enablement: "enabled" }]);
     expect(requests.report.metrics.map(({ metricKey, remaining }) => ({ metricKey, remaining: remaining?.value }))).toEqual([{ metricKey: "premium_interactions", remaining: 0 }]);
+
+    const noTotal = createCopilotUsageReader(async () => Response.json({ quota_snapshots: { premium_interactions: { unlimited: false, remaining: 0 } } }));
+    const empty = await noTotal(context());
+    assertSuccess(empty);
+    expect(empty.report.providerStatus).toBe("exhausted");
   });
 
   test("rejects Copilot's malformed token-based billing flag", async () => {
@@ -341,7 +350,7 @@ describe("subscription usage provider readers", () => {
     const fresh = async (): Promise<StoredTokens> => ({ accessToken: Redacted.make("chat-secret"), refreshToken: Redacted.make("refresh-secret"), expiresAtMs: Date.now() + 60_000, accountId: "account-2" });
     const reader = createChatGPTUsageReader(async () => new Response(JSON.stringify({
       plan_type: "pro",
-      rate_limit: null,
+      rate_limit: { allowed: true, limit_reached: false, secondary_window: { used_percent: 100, limit_window_seconds: 604_800, reset_after_seconds: 120, reset_at: 1_800_000_100 } },
       credits: { has_credits: true, unlimited: false, balance: "17.25" },
       spend_control: { reached: false, individual_limit: {
         source: "workspace",
@@ -359,6 +368,7 @@ describe("subscription usage provider readers", () => {
 
     expect(outcome.kind).toBe("success");
     if (outcome.kind === "success") {
+      expect(outcome.report.providerStatus).toBe("exhausted");
       expect(outcome.report.spendSources).toEqual([
         {
           kind: "prepaid",
@@ -494,7 +504,7 @@ describe("subscription usage provider readers", () => {
       return new Response(JSON.stringify({ config: {
         creditUsagePercent: 18, currentPeriod: { start: "2026-08-01T00:00:00Z", end: "2026-08-08T00:00:00Z" }, productUsage: [{ product: "GrokBuild", usagePercent: 9 }],
         prepaidBalance: { val: 1250 }, onDemandUsed: { val: 200 }, onDemandCap: { val: 5000 },
-        monthlyLimit: { val: 10_000 }, used: { val: 2_500 }, billingPeriodEnd: "2026-09-01T00:00:00Z",
+        monthlyLimit: { val: 10_000 }, used: { val: 10_000 }, billingPeriodEnd: "2026-09-01T00:00:00Z",
       } }));
     }, fresh);
     const outcome = await reader(context({ providerId: "supergrok" }));
@@ -503,9 +513,10 @@ describe("subscription usage provider readers", () => {
     expect(headers.has("x-userid")).toBe(false);
     expect(outcome.kind).toBe("success");
     if (outcome.kind === "success") {
+      expect(outcome.report.providerStatus).toBe("exhausted");
       expect(outcome.report.metrics.some((metric) => metric.metricKey === "prepaid_balance" || metric.metricKey === "on_demand")).toBe(false);
       expect(outcome.report.metrics.find((metric) => metric.metricKey === "product:GrokBuild")).toMatchObject({ usedFraction: 0.09 });
-      expect(outcome.report.metrics.find((metric) => metric.metricKey === "monthly")).toMatchObject({ used: { value: 25 }, limit: { value: 100 }, timing: { kind: "unavailable", resetId: "2026-09-01T00:00:00Z" } });
+      expect(outcome.report.metrics.find((metric) => metric.metricKey === "monthly")).toMatchObject({ used: { value: 100 }, limit: { value: 100 }, timing: { kind: "unavailable", resetId: "2026-09-01T00:00:00Z" } });
       expect(outcome.report.metrics.find((metric) => metric.metricKey === "credits")?.timing).toEqual({ kind: "exact", startMs: Date.parse("2026-08-01T00:00:00Z"), endMs: Date.parse("2026-08-08T00:00:00Z") });
       expect(outcome.report.spendSources).toEqual([
         { kind: "prepaid", availability: "funded", remaining: { kind: "money", value: 12.5, currency: "USD", provenance: "provider", precision: "exact" } },

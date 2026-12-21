@@ -1,6 +1,6 @@
 import type { RuntimeAuthStatusScope } from "../auth/auth-status-protocol-types.js"
 import { Schema } from "effect"
-import { type SubscriptionUsageMetric, type SubscriptionUsageSpendSource, SubscriptionUsageMetricSchema, SubscriptionUsageSpendSourceSchema } from "../../infra/providers/llm/usage/subscription-usage.js"
+import { reportedUsageFraction, type SubscriptionUsageMetric, type SubscriptionUsageSpendSource, SubscriptionUsageMetricSchema, SubscriptionUsageSpendSourceSchema } from "../../infra/providers/llm/usage/subscription-usage.js"
 import { RuntimeAuthStatusScopeSchema } from "../auth/auth-status-protocol-schemas.js"
 import { defineProtocolModule, defineProtocolMutation, defineProtocolQuery, type ModuleRow } from "../protocol-module.js"
 import { formatGenerationSpeed, GenerationStatisticsSchema, type GenerationStatistics } from "../session/generation-statistics.js"
@@ -521,29 +521,29 @@ export function isDetailWindow(metric: Pick<UsageMetric, "detail">): boolean {
   return metric.detail === true
 }
 
-function sameUnit(left: Value | undefined, right: Value | undefined): boolean {
-  if (!left || !right || left.kind !== right.kind) return false
-  if (left.kind === "count" && right.kind === "count") return left.unit === right.unit
-  if (left.kind === "money" && right.kind === "money") return left.currency === right.currency
-  return true
+/** The total for a native count reading: the provider's matching limit, else the local cap. */
+export function usageCountTotal(metric: UsageMetric, cap: number | undefined): number | undefined {
+  if (metric.used?.kind !== "count") return undefined
+  return metric.limit?.kind === "count" && metric.limit.unit === metric.used.unit ? metric.limit.value : cap
 }
 
 /** How much of a metric is used, between 0 and 1, from whichever pair the
  *  provider reported, else against a cap of Flywheel's own; nothing when
  *  neither gives a usable pair. */
 export function usageFraction(metric: UsageMetric, cap: number | undefined): number | undefined {
-  let fraction: number | undefined
-  if (metric.usedFraction !== undefined) fraction = metric.usedFraction
-  else if (sameUnit(metric.used, metric.limit) && metric.used && metric.limit && metric.limit.value > 0) fraction = metric.used.value / metric.limit.value
-  else if (sameUnit(metric.remaining, metric.limit) && metric.remaining && metric.limit && metric.limit.value > 0) fraction = 1 - metric.remaining.value / metric.limit.value
-  else if (cap !== undefined && cap > 0 && metric.used?.kind === "count") fraction = metric.used.value / cap
-  return fraction === undefined ? undefined : Math.max(0, Math.min(1, fraction))
+  return reportedUsageFraction(metric) ?? (cap !== undefined && cap > 0 && metric.used?.kind === "count" ? Math.min(1, metric.used.value / cap) : undefined)
+}
+
+/** Formats a bounded share as a whole percentage without rounding a partial reading to full. */
+export function formatUsagePercent(fraction: number): string {
+  const rounded = Math.round(fraction * 100)
+  return rounded === 100 && fraction < 1 ? "<100%" : `${rounded}%`
 }
 
 function formatValue(value: Value): string {
   switch (value.kind) {
     case "percentage":
-      return `${Math.round(value.value * 100)}%`
+      return formatUsagePercent(value.value)
     case "money":
       return value.value.toLocaleString("en-US", { style: "currency", currency: value.currency })
     case "count":
@@ -555,15 +555,16 @@ function formatValue(value: Value): string {
  *  value the provider sent. */
 function latestReading(metric: UsageMetric): string {
   const fraction = usageFraction(metric, undefined)
-  if (fraction !== undefined) return `${Math.round(fraction * 100)}% used`
+  if (fraction !== undefined) return `${formatUsagePercent(fraction)} used`
   if (metric.used !== undefined && metric.limit !== undefined) return `${formatValue(metric.used)} of ${formatValue(metric.limit)}`
   if (metric.remaining !== undefined) return `${formatValue(metric.remaining)} left`
   if (metric.used !== undefined) return `${formatValue(metric.used)} used`
   return "No reading"
 }
 
-function tone(metric: UsageMetric, status: ProviderStatus, fraction: number | undefined): UsageSeriesTone | undefined {
-  if (metric.providerStatus === "exhausted" || status === "exhausted" || fraction === 1) return "error"
+/** Colors one window, never applying another window's exhaustion to its reading. */
+export function usageWindowTone(metric: UsageMetric, fraction: number | undefined, status?: ProviderStatus): UsageSeriesTone | undefined {
+  if (metric.providerStatus === "exhausted" || fraction === 1) return "error"
   if (metric.providerStatus === "warning" || status === "warning") return "warn"
   return undefined
 }
@@ -591,7 +592,6 @@ export function formatUsd(value: number): string {
  *  is an empty chart. The first window stays whatever it saw, so a source is
  *  never blank. */
 export function historySeries(source: UsageHistorySource, showDetail: boolean): readonly HistorySeries[] {
-  const status = source.providerStatus ?? "unknown"
   const current = new Set(source.samples.at(-1)?.metrics.map((metric) => metric.metricKey) ?? source.latest.map((metric) => metric.metricKey))
   const peakOf = (key: string) => {
     const peak = source.peak.find((candidate) => candidate.metricKey === key)
@@ -609,14 +609,14 @@ export function historySeries(source: UsageHistorySource, showDetail: boolean): 
       })
       const fraction = usageFraction(metric, undefined)
       const peakFraction = peakOf(metric.metricKey)
-      const seriesTone = tone(metric, status, fraction)
+      const seriesTone = usageWindowTone(metric, fraction, source.providerStatus)
       return {
         metricKey: metric.metricKey,
         label: metric.label,
         points,
         resets: source.resetMarkers.flatMap((marker) => (marker.metricName === metric.metricKey && marker.resetAtMs !== undefined ? [marker.resetAtMs] : [])),
         latest: latestReading(metric),
-        ...(peakFraction === undefined ? {} : { peak: `${Math.round(peakFraction * 100)}% peak` }),
+        ...(peakFraction === undefined ? {} : { peak: `${formatUsagePercent(peakFraction)} peak` }),
         ...(seriesTone === undefined ? {} : { tone: seriesTone }),
       }
     })

@@ -31,6 +31,17 @@ describe("historySeries", () => {
     expect(series?.peak).toBe("90% peak")
   })
 
+  test("keeps a partial window below 100% and neutral beside a full window", () => {
+    const primary = metric("Primary", "primary", 0.999)
+    const secondary = metric("Secondary", "secondary", 1, 1)
+    const metrics = [primary, secondary]
+    const result = historySeries(source({ latest: metrics, peak: metrics, providerStatus: "exhausted" }), false)
+    expect(result.map(({ latest, peak, tone }) => [latest, peak, tone])).toEqual([
+      ["<100% used", "<100% peak", undefined],
+      ["100% used", "100% peak", "error"],
+    ])
+  })
+
   test("drops a key the provider no longer reports and a window that saw no use, keeping the first window", () => {
     const rows = source({
       providerId: "opencode_go", label: "OpenCode Go", count: 2,

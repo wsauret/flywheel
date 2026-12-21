@@ -140,22 +140,26 @@ describe("subscription spend consent service", () => {
     ]);
   });
 
-  test("shows the last reading's prepaid evidence after it ages and after a failed refresh", async () => {
+  test("shows exhausted included quota beside funded prepaid evidence, including retained readings", async () => {
     const directory = profiles.profile("consent-aged-evidence");
     const definitions = ["aged", "retained"].map(definition);
     writeAccounts(directory, definitions);
     const funded = [{ kind: "prepaid" as const, availability: "funded" as const, remaining: { kind: "money" as const, value: 12.5, currency: "USD", provenance: "provider" as const, precision: "exact" as const } }];
+    const metrics = [
+      { metricKey: "primary_window", label: "Primary window", scope: { kind: "account" }, rank: 0, timing: { kind: "unavailable" }, usedFraction: 0.21 },
+      { metricKey: "secondary_window", label: "Secondary window", scope: { kind: "account" }, rank: 1, timing: { kind: "unavailable" }, usedFraction: 1 },
+    ] as const;
     let now = 10_000;
     const agingUsage = createSubscriptionUsageService({
       profile: () => ({ id: "default", directory }),
       registry: () => registry(definitions, new Map<string, SubscriptionUsageReader>([
-        ["aged", async () => ({ kind: "success" as const, report: { ...report("aged", 10_000), spendSources: funded } })],
+        ["aged", async () => ({ kind: "success" as const, report: { ...report("aged", 10_000), metrics, spendSources: funded } })],
         ["retained", async () => ({ kind: "fetch-failure" as const })],
       ])),
       thresholds: () => [],
       now: () => now,
     });
-    agingUsage.store()!.record({ ...report("retained", 9_000), spendSources: funded });
+    agingUsage.store()!.record({ ...report("retained", 9_000), metrics, spendSources: funded });
     await agingUsage.check();
     expect(agingUsage.snapshot()?.accounts.map((state) => [state.account.providerId, state.kind])).toEqual([["aged", "supported"], ["retained", "stale"]]);
     now = 10_000 + 5 * 60_000 + 1;
@@ -164,9 +168,9 @@ describe("subscription spend consent service", () => {
     const view = await service.view();
 
     if (view.kind !== "available") throw new Error("expected available consent view");
-    expect(view.accounts.map((row) => [row.providerId, row.modes.map((mode) => mode.evidence)])).toEqual([
-      ["aged", funded],
-      ["retained", funded],
+    expect(view.accounts.map((row) => [row.providerId, row.providerStatus, row.modes.map((mode) => mode.evidence)])).toEqual([
+      ["aged", "exhausted", funded],
+      ["retained", "exhausted", funded],
     ]);
     agingUsage.closeAdmission();
     await agingUsage.settled();

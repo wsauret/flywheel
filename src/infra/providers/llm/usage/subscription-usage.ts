@@ -160,10 +160,33 @@ function isPrintableText(value: string): boolean {
   });
 }
 
-/** Decodes a provider-owned report after one account has been normalized. Missing spend observations remain an explicit empty collection. */
+type UsageValue = NonNullable<SubscriptionUsageMetric["used"]>;
+
+function sameUsageUnit(value: UsageValue, limit: UsageValue): boolean {
+  switch (value.kind) {
+    case "percentage": return limit.kind === "percentage";
+    case "money": return limit.kind === "money" && value.currency === limit.currency;
+    case "count": return limit.kind === "count" && value.unit === limit.unit;
+  }
+}
+
+/** Returns the share used on the provider's scale, not against a Flywheel cap. */
+export function reportedUsageFraction({ usedFraction, used, limit, remaining }: SubscriptionUsageMetric): number | undefined {
+  if (usedFraction !== undefined) return usedFraction;
+  // A finite allowance can report nothing left without giving the original total.
+  if (remaining?.value === 0) return 1;
+  if (limit !== undefined && limit.value > 0) {
+    if (used !== undefined && sameUsageUnit(used, limit)) return Math.min(1, used.value / limit.value);
+    if (remaining !== undefined && sameUsageUnit(remaining, limit)) return Math.max(0, 1 - remaining.value / limit.value);
+  }
+  return used?.kind === "percentage" ? used.value : undefined;
+}
+
+/** Decodes a provider report and reconciles included quota without changing its window or paid evidence. */
 export function normalizeSubscriptionUsageReport(value: unknown): NormalizedSubscriptionUsageReport {
   const report = Schema.decodeUnknownSync(SubscriptionUsageReportSchema, { onExcessProperty: "error" })(value);
-  return { ...report, spendSources: report.spendSources ?? [] };
+  const exhausted = report.metrics.some((metric) => metric.scope.kind === "account" && (metric.providerStatus === "exhausted" || reportedUsageFraction(metric) === 1));
+  return { ...report, providerStatus: exhausted ? "exhausted" : report.providerStatus, spendSources: report.spendSources ?? [] };
 }
 
 

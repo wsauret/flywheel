@@ -459,6 +459,8 @@ describe("the Agent SDK provider module", () => {
     // A full window of one model spends that model's allowance only, so the account stays in service.
     usage.answer({ loggedIn: true, reply: { rate_limits_available: true, rate_limits: { seven_day: { utilization: 40, resets_at: null }, model_scoped: [{ ...fable, utilization: 100 }] } } });
     expect(await usage.read(LOGGED_IN)).toMatchObject({ kind: "success", report: { providerStatus: "ok", metrics: [{ metricKey: "seven_day" }, { metricKey: "seven_day_overage_included", usedFraction: 1 }] } });
+    usage.answer({ loggedIn: true, reply: { rate_limits_available: true, rate_limits: { seven_day: { utilization: 40, resets_at: null }, five_hour: { utilization: 100, resets_at: null } } } });
+    expect(await usage.read(LOGGED_IN)).toMatchObject({ kind: "success", report: { providerStatus: "exhausted", spendSources: [{ kind: "automatic-billing", enablement: "enabled" }] } });
   });
 
   test("names the unnamed weekly window of one model that a rate-limit report carries with the one model window that the CLI's last reply named, and keeps the reply's windows when it named several", async () => {

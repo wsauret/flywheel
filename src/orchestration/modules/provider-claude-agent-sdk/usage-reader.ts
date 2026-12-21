@@ -1,6 +1,6 @@
 import type { LauncherScope } from "../../../infra/process-supervisor.js";
-import type { SubscriptionUsageOutcome, SubscriptionUsageReader, SubscriptionUsageReaderContext } from "../../../infra/providers/llm/usage/subscription-usage.js";
-import { processUsageReadings, usageMetrics, usageReplyWindows, usageStatus, type UsageWindows } from "./account-usage.js";
+import { normalizeSubscriptionUsageReport, type SubscriptionUsageOutcome, type SubscriptionUsageReader, type SubscriptionUsageReaderContext } from "../../../infra/providers/llm/usage/subscription-usage.js";
+import { processUsageReadings, usageMetrics, usageReplyWindows, type UsageWindows } from "./account-usage.js";
 import { cliLaunch, observationsOf, type ClaudeAgentSdkSeams } from "./cli-launch.js";
 import { cliLogin } from "./login/cli-login.js";
 
@@ -65,10 +65,10 @@ export function claudeUsageReader(seams: ClaudeAgentSdkSeams): SubscriptionUsage
     const read = processUsageReadings.recent({ configDir, accountId: account.instanceId }, Date.now()) ?? await askCli(context, seams);
     if ("kind" in read) return read;
     const plan = login.account.plan ?? observationsOf(seams).plan({ configDir, accountId: account.instanceId });
-    return { kind: "success", report: {
-      providerId, instanceId: account.instanceId, identity: account.identity, providerStatus: usageStatus(read.windows), observedAtMs: read.observedAtMs,
+    return { kind: "success", report: normalizeSubscriptionUsageReport({
+      providerId, instanceId: account.instanceId, identity: account.identity, providerStatus: read.windows === undefined ? "unknown" : "ok", observedAtMs: read.observedAtMs,
       ...(plan === undefined ? {} : { plan }),
       metrics: usageMetrics(read.windows), spendSources: [{ kind: "automatic-billing", enablement: login.extraUsage }],
-    } };
+    }) };
   };
 }

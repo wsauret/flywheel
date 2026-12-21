@@ -2,11 +2,50 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import type { UsageAccountsResult, UsageMutationResult, UsageSpendResult } from "../../../../src/protocol/modules/subscription-usage.js"
-import { usageAccounts, usageSpend } from "../../../../tests/unit/tui/usage-fixtures.js"
+import { usageAccounts, usageMetric, usageSpend } from "../../../../tests/unit/tui/usage-fixtures.js"
 import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 
 const fixture: Promise<typeof import("./usage-render-fixture.js")> = buildMemoryHostFixture(new URL("usage-render-fixture.tsx", import.meta.url))
 const time = new Date(usageAccounts.asOf).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+
+test("Usage updates the rendered allowance and its color in place", async () => {
+  const { mountUsageSheet } = await fixture
+  const account = usageAccounts.sources[0]
+  if (account?.kind !== "subscription" || account.observation.state !== "supported") throw new Error("Expected a supported subscription")
+  const observation = account.observation
+  const reading = (fraction: number): UsageAccountsResult => ({ ...usageAccounts, sources: [{
+    ...account, observation: { ...observation, metrics: [usageMetric("primary_window", "Primary Window", fraction)] },
+  }] })
+  let current = reading(0.999)
+  const mounted = mountUsageSheet({ accounts: async () => current })
+  try {
+    await mounted.settle()
+    const row = mounted.row("ChatGPT Work")
+    assert.ok(row)
+    const click = row.properties.onClick
+    if (typeof click !== "function") throw new Error("Expected the account to open")
+    click()
+    const elements = () => mounted.elements()
+    const detail = () => elements().find((node) => node.properties.class === "usage-metric-reading")
+    const bar = () => elements().find((node) => node.properties.role === "progressbar")
+    const metric = detail()
+    const progress = bar()
+    assert.ok(metric && progress)
+    assert.equal(metric.textContent, "<100% used")
+    assert.deepEqual(metric.properties.classList, { "tone-plain": true })
+    assert.equal(progress.properties["aria-valuenow"], 99.9)
+
+    current = reading(1)
+    mounted.refresh(); await mounted.settle()
+    assert.equal(mounted.row("ChatGPT Work"), row)
+    assert.equal(detail(), metric)
+    assert.equal(bar(), progress)
+    assert.match(row.textContent, /100% used/)
+    assert.equal(metric.textContent, "100% used")
+    assert.deepEqual(metric.properties.classList, { "tone-error": true })
+    assert.equal(progress.properties["aria-valuenow"], 100)
+  } finally { mounted.dispose() }
+})
 
 test("Usage waits for the next lane for its first reading and keeps that reading through failed or delayed refreshes", async () => {
   const { mountUsageSheet, laneLost } = await fixture

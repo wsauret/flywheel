@@ -32,6 +32,49 @@ async function clickText(result: Awaited<ReturnType<typeof testRender>>, text: s
   await result.mockMouse.click(x, y)
 }
 describe("Usage account browser", () => {
+  it("colors only the full window, and keeps a stale rail reading a warning", async () => {
+    const source = fixtures.usageAccounts.sources[0]
+    if (source?.kind !== "subscription" || source.observation.state !== "supported") throw new Error("Expected a supported subscription")
+    const observation = { ...source.observation, metrics: [fixtures.usageMetric("primary_window", "Primary Window", 1)] }
+    const accounts = { ...fixtures.usageAccounts, sources: [{ ...source, observation }] }
+    const { result, setProps } = await renderUsage({ accounts })
+    const theme = resolveTheme(flywheelTheme, "dark")
+    const span = (text: string) => result.captureSpans().lines.flatMap((line) => line.spans).find((part) => part.text.trim() === text)
+    try {
+      expect(span("100% used")?.fg.equals(theme.error)).toBe(true)
+      setProps("accounts", { ...accounts, sources: [{
+        ...source,
+        observation: { ...observation, providerStatus: "exhausted", metrics: [
+          fixtures.usageMetric("primary_window", "Primary Window", 0.21),
+          fixtures.usageMetric("secondary_window", "Secondary Window", 1, 1),
+        ] },
+      }] })
+      await result.renderOnce()
+      expect(span("21% used")?.fg.equals(theme.textMuted)).toBe(true)
+      expect(span("Secondary Window  100% used")?.fg.equals(theme.error)).toBe(true)
+      setProps("accounts", { ...accounts, sources: [{ ...source, observation: { ...observation, providerStatus: "exhausted", state: "stale", message: "Provider data is stale" } }] })
+      await result.renderOnce()
+      expect(span("100% used")?.fg.equals(theme.warning)).toBe(true)
+      expect(result.captureCharFrame()).toContain("Provider data is stale")
+    } finally { result.renderer.destroy() }
+  })
+  it("colors the full Flywheel count cap without changing the provider status", async () => {
+    const source = fixtures.usageAccounts.sources[1]
+    if (source?.kind !== "subscription" || source.observation.state !== "stale") throw new Error("Expected a retained subscription")
+    const [metric] = source.observation.metrics
+    if (metric?.used?.kind !== "count") throw new Error("Expected a count")
+    const accounts = { ...fixtures.usageAccounts, sources: [{ ...source, observation: {
+      ...source.observation, state: "supported" as const, providerStatus: "ok" as const,
+      metrics: [{ ...metric, used: { ...metric.used, value: 3900 } }],
+    } }] }
+    const { result } = await renderUsage({ accounts, selectedSourceId: source.sourceId })
+    const theme = resolveTheme(flywheelTheme, "dark")
+    try {
+      const spans = result.captureSpans().lines.flatMap((line) => line.spans)
+      expect(spans.find((span) => span.text.trim() === "100% used")?.fg.equals(theme.error)).toBe(true)
+      expect(spans.find((span) => span.text.includes("3,900 of 3,900 · 100% used"))?.fg.equals(theme.error)).toBe(true)
+    } finally { result.renderer.destroy() }
+  })
   it("uses a wide rail and ordered flat detail sections", async () => {
     const currentScroll = createModalScrollController()
     const { result, setProps } = await renderUsage({ currentScroll })

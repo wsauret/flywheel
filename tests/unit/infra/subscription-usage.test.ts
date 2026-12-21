@@ -19,6 +19,25 @@ const exactMetric = {
 } as const;
 
 describe("subscription usage metric contract", () => {
+  test.each([
+    { status: "unknown", metrics: [{ ...exactMetric, usedFraction: 1 }], expected: "exhausted" },
+    { status: "ok", metrics: [{ ...exactMetric, usedFraction: 0.999 }], expected: "ok" },
+    { status: "warning", metrics: [{ ...exactMetric, usedFraction: 1, scope: { kind: "feature", featureKey: "one-model" } }], expected: "warning" },
+    { status: "unknown", metrics: [exactMetric], expected: "unknown" },
+    { status: "exhausted", metrics: [exactMetric], expected: "exhausted" },
+  ])("normalizes included status from $status to $expected without rewriting the metrics", ({ status, metrics, expected }) => {
+    const report = normalizeSubscriptionUsageReport({
+      providerId: "chatgpt",
+      instanceId: "account-a",
+      identity: "user@example.com",
+      providerStatus: status,
+      observedAtMs: 1_500,
+      metrics,
+    });
+    expect(report.providerStatus).toBe(expected);
+    expect(report.metrics).toEqual(metrics);
+  });
+
   test("preserves exact bounds and reset evidence for a window without bounds", () => {
     const unavailable = {
       ...exactMetric,

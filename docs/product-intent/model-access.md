@@ -126,6 +126,10 @@ Usage is one view with Accounts, Spend, and History a tap apart. A line beside t
 
 An Anthropic subscription account's headline shows its weekly all-models usage window, and its details show the five-hour window and each weekly per-model window under the model's name. ChatGPT per-model windows stay hidden until the person asks for them. A Claude usage-only enterprise account reads as a metered account, with no provider allowance or usage windows, only what Flywheel tracked and billed. No account row shows an internal account id.
 
+## PI-MODEL-104: A full allowance shows as exhausted
+
+In Usage, a current subscription reading shows 100% used in red when the displayed allowance is fully used. A partial reading never rounds up to 100%. Provider Settings shows the included quota as exhausted when any account-wide allowance is full, even if paid use remains available. A limit for one model or feature alone does not exhaust the account.
+
 ## PI-MODEL-053: Usage reports each account's tracked activity
 
 Each account's Flywheel activity reports the current local calendar month and each current account-wide provider usage window separately, with explicit date ranges. While Usage is open, tracked activity updates as model requests are recorded. Missing or partial accounting is explicit, and an unknown price is flagged on its account and model and adds no money. A period reads incomplete only while an ended request's usage is not yet in the ledger; a request in progress does not make it incomplete. An unavailable ledger reads unavailable, never zero.

@@ -1,5 +1,5 @@
 import type { RuntimeAuthView } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { formatUsd, isDetailWindow, prepaidBalances, sumUsageCoverage, sumUsageTokens, USAGE_CACHE_UNAVAILABLE_REASON, usageCoverageText, usageFraction, usageTokenBreakdown, type UsageAccountSource, type UsageCoverageCounts, type UsageHistorySource, type UsageSpendResult, type UsageTokens } from "../../../../src/protocol/modules/subscription-usage.js"
+import { formatUsd, formatUsagePercent, isDetailWindow, prepaidBalances, sumUsageCoverage, sumUsageTokens, USAGE_CACHE_UNAVAILABLE_REASON, usageCountTotal, usageCoverageText, usageFraction, usageTokenBreakdown, usageWindowTone, type UsageAccountSource, type UsageCoverageCounts, type UsageHistorySource, type UsageSpendResult, type UsageTokens } from "../../../../src/protocol/modules/subscription-usage.js"
 
 
 /** Usage, in words a sheet can show.
@@ -36,7 +36,7 @@ export interface UsageLine {
  *  would put a number in front of someone that no provider ever sent. */
 export function describeMetric(metric: UsageMetric): string {
   if (metric.used !== undefined && metric.limit !== undefined) return `${metric.label} ${formatValue(metric.used)}/${formatValue(metric.limit)}`
-  if (metric.usedFraction !== undefined) return `${metric.label} ${Math.round(metric.usedFraction * 100)}%`
+  if (metric.usedFraction !== undefined) return `${metric.label} ${formatUsagePercent(metric.usedFraction)}`
   if (metric.remaining !== undefined) return `${metric.label} ${formatValue(metric.remaining)} left`
   if (metric.used !== undefined) return `${metric.label} ${formatValue(metric.used)} used`
   return metric.label
@@ -45,19 +45,12 @@ export function describeMetric(metric: UsageMetric): string {
 function formatValue(value: Value): string {
   switch (value.kind) {
     case "percentage":
-      return `${Math.round(value.value * 100)}%`
+      return formatUsagePercent(value.value)
     case "money":
       return value.value.toLocaleString(undefined, { style: "currency", currency: value.currency })
     case "count":
       return `${value.value.toLocaleString()} ${value.unit}`
   }
-}
-
-function sameUnit(left: Value | undefined, right: Value | undefined): boolean {
-  if (!left || !right || left.kind !== right.kind) return false
-  if (left.kind === "count" && right.kind === "count") return left.unit === right.unit
-  if (left.kind === "money" && right.kind === "money") return left.currency === right.currency
-  return true
 }
 
 /** Flywheel's own cap on a pooled allowance metric, when the source carries one for it. */
@@ -67,21 +60,13 @@ function capFor(source: UsageAccountSource, metric: UsageMetric): number | undef
 
 /** A metric's reading against its total: the provider's limit in the same
  *  unit, else Flywheel's cap, else whatever the provider said. */
-function metricReading(metric: UsageMetric, cap: number | undefined): string {
+function metricReading(metric: UsageMetric, cap: number | undefined, fraction: number | undefined): string {
+  if (fraction !== undefined) return `${formatUsagePercent(fraction)} used`
   if (metric.used?.kind === "count") {
-    const total = sameUnit(metric.used, metric.limit) && metric.limit ? metric.limit.value : cap
+    const total = usageCountTotal(metric, cap)
     if (total !== undefined) return `${metric.used.value.toLocaleString()} of ${total.toLocaleString()}`
   }
-  return describeMetric(metric).slice(metric.label.length).trim()
-}
-
-/** The one-line form of a reading for a list row: a percentage whenever a
- *  total is known, since the row has no room for raw counts. */
-function compactReading(metric: UsageMetric, cap: number | undefined): string {
-  const fraction = usageFraction(metric, cap)
-  if (fraction !== undefined) return `${Math.round(fraction * 100)}% used`
-  const reading = metricReading(metric, cap)
-  return reading.length > 0 ? `${reading} used` : "No reading"
+  return describeMetric(metric).slice(metric.label.length).trim() || "No reading"
 }
 
 /** When a metric's window resets, as the person will read it. */
@@ -155,6 +140,7 @@ function stateStatus(observation: Subscription["observation"]): AccountStatus {
     case "unsupported": return { text: "Not reported" }
     case "identity-unavailable": return { text: "Account unknown" }
     case "expired-auth": return { text: "Signed out", tone: "warn" }
+    case "stale": return { text: "Stale reading", tone: "warn" }
     case "failure": return { text: "Reading failed", tone: "error" }
     default: return { text: "No reading" }
   }
@@ -179,8 +165,10 @@ export function accountStatus(source: UsageAccountSource): AccountStatus {
   const observation = source.observation
   const [first] = observedMetrics(source)
   if (!("metrics" in observation) || first === undefined) return stateStatus(observation)
-  const tone = observedTone(observation)
-  return { text: compactReading(first, capFor(source, first)), ...(tone === undefined ? {} : { tone }) }
+  const cap = capFor(source, first)
+  const fraction = usageFraction(first, cap)
+  const tone = observation.state === "supported" ? usageWindowTone(first, fraction, observation.providerStatus) : stateStatus(observation).tone
+  return { text: metricReading(first, cap, fraction), ...(tone === undefined ? {} : { tone }) }
 }
 
 /** What sits under an account's name: its plan, who it is signed in as, and
@@ -213,6 +201,7 @@ export function prepaidBalanceLines(source: UsageAccountSource): readonly UsageL
 
 /** One metric as a bar: its reading, how full it is, when it resets, and the cap it reads against. */
 export interface MetricBar {
+  readonly metricKey: string
   readonly label: string
   readonly reading: string
   readonly fraction?: number
@@ -224,12 +213,13 @@ type ProviderStatus = UsageHistorySource["providerStatus"]
 
 function barFor(metric: UsageMetric, cap: number | undefined, now: number, status: ProviderStatus): MetricBar {
   const fraction = usageFraction(metric, cap)
-  const capNote = cap !== undefined && !(sameUnit(metric.used, metric.limit) && metric.limit) ? "Flywheel cap" : undefined
+  const capNote = cap !== undefined && usageCountTotal(metric, undefined) === undefined && metric.used?.kind === "count" ? "Flywheel cap" : undefined
   const note = joined([resetText(metric, now), capNote])
-  const tone = metric.providerStatus === "exhausted" || status === "exhausted" || fraction === 1 ? "error" : metric.providerStatus === "warning" || status === "warning" ? "warn" : undefined
+  const tone = usageWindowTone(metric, fraction, status)
   return {
+    metricKey: metric.metricKey,
     label: metric.label,
-    reading: fraction !== undefined ? `${Math.round(fraction * 100)}% used` : metricReading(metric, cap) || "No reading",
+    reading: metricReading(metric, cap, fraction),
     ...(fraction === undefined ? {} : { fraction }),
     ...(note.length === 0 ? {} : { note }),
     ...(tone === undefined ? {} : { tone }),

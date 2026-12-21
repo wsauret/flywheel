@@ -7,7 +7,7 @@ import { displayWidth, truncateToWidth } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
 import { createEffect, createMemo, For, type JSX, on, onCleanup, Show } from "solid-js"
 import type { SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js"
-import { USAGE_HISTORY_RANGES, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageModelSummary, type UsageSpendResult, type UsageSpendSource, type UsageSubscriptionObservation, historySeries, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, sumUsageCoverage, sumUsageTokens, usageCoverageText, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine } from "../../../protocol/modules/subscription-usage.js"
+import { USAGE_HISTORY_RANGES, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageModelSummary, type UsageSpendResult, type UsageSpendSource, type UsageSubscriptionObservation, formatUsagePercent, historySeries, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, sumUsageCoverage, sumUsageTokens, usageCountTotal, usageCoverageText, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
 
 import { progressBar } from "../../components/charts/progress-bar.js"
 import { sparkline } from "../../components/charts/sparkline.js"
@@ -92,53 +92,26 @@ function shortDateRange(startMs: number, endMs: number): string {
 function valueText(value: SubscriptionUsageMetric["used"]): string | undefined {
   if (!value) return undefined
   switch (value.kind) {
-    case "percentage": return `${Math.round(value.value * 100)}%`
+    case "percentage": return formatUsagePercent(value.value)
     case "money": return `${value.currency} ${value.value}`
     case "count": return `${value.value.toLocaleString("en-US")} ${value.unit}`
     default: return value satisfies never
   }
 }
-function isMatchingUnit(left: SubscriptionUsageMetric["used"], right: SubscriptionUsageMetric["limit"]): boolean {
-  if (!left || !right) return false
-  switch (left.kind) {
-    case "percentage": return right.kind === "percentage"
-    case "money": return right.kind === "money" && left.currency === right.currency
-    case "count": return right.kind === "count" && left.unit === right.unit
-    default: return left satisfies never
-  }
-}
-function usageFraction(metric: SubscriptionUsageMetric): number | undefined {
-  if (metric.usedFraction !== undefined) return metric.usedFraction
-  if (isMatchingUnit(metric.used, metric.limit) && metric.used && metric.limit && metric.limit.value > 0) return metric.used.value / metric.limit.value
-  if (isMatchingUnit(metric.remaining, metric.limit) && metric.remaining && metric.limit && metric.limit.value > 0) return 1 - metric.remaining.value / metric.limit.value
-  return undefined
-}
-function clampedFraction(metric: SubscriptionUsageMetric): number | undefined {
-  const fraction = usageFraction(metric)
-  return fraction === undefined ? undefined : Math.max(0, Math.min(1, fraction))
-}
-/** The total a count metric reads against: the provider's limit in the same unit, else Flywheel's cap. */
-function metricTotal(metric: SubscriptionUsageMetric, cap: number | undefined): number | undefined {
-  if (metric.used?.kind !== "count") return undefined
-  return isMatchingUnit(metric.used, metric.limit) && metric.limit ? metric.limit.value : cap
-}
 function capFor(source: UsageAccountSource, metric: SubscriptionUsageMetric): number | undefined {
   return source.kind === "subscription" && source.allowanceCap?.metricKey === metric.metricKey ? source.allowanceCap.value : undefined
 }
 function metricText(metric: SubscriptionUsageMetric, cap?: number): string {
-  const fraction = clampedFraction(metric)
-  if (fraction !== undefined) return `${Math.round(fraction * 100)}% used`
-  const total = metricTotal(metric, cap)
+  const fraction = usageFraction(metric, undefined)
+  if (fraction !== undefined) return `${formatUsagePercent(fraction)} used`
+  const total = usageCountTotal(metric, cap)
   // The label already names the unit for a metric such as "AI Credits", so the text does not repeat it.
-  if (metric.used?.kind === "count" && total !== undefined) return `${metric.used.value.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}${metric.used.unit === metric.label ? "" : ` ${metric.used.unit}`} used`
-  return valueText(metric.used) ? `${valueText(metric.used)} used` : "Usage unavailable"
-}
-/** The rail's one-line form of the same fact: a percentage whenever a total is known, since the rail has no room for
- *  raw counts and the detail pane shows them. */
-function compactMetricText(metric: SubscriptionUsageMetric, cap?: number): string {
-  const total = metricTotal(metric, cap)
-  if (metric.used?.kind === "count" && total !== undefined && total > 0) return `${Math.round(Math.min(1, metric.used.value / total) * 100)}% used`
-  return metricText(metric, cap)
+  if (metric.used?.kind === "count" && total !== undefined) {
+    const counts = `${metric.used.value.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}${metric.used.unit === metric.label ? "" : ` ${metric.used.unit}`}`
+    return usageFraction(metric, cap) === 1 ? `${counts} · 100% used` : `${counts} used`
+  }
+  const used = valueText(metric.used)
+  return used === undefined ? "Usage unavailable" : `${used} used`
 }
 function resetText(metric: SubscriptionUsageMetric, now: number): string | undefined {
   const resetAtMs = metric.timing.kind === "exact" ? metric.timing.endMs : metric.timing.resetAtMs
@@ -159,11 +132,14 @@ function metricColumns(source: UsageAccountSource, metrics: readonly Subscriptio
   return { label: Math.max(0, ...metrics.map((metric) => metric.label.length)), used: Math.max(0, ...metrics.map((metric) => metricText(metric, capFor(source, metric)).length)) }
 }
 function Metric(props: { metric: SubscriptionUsageMetric; width: number; now: number; columns: MetricColumns; cap: number | undefined }) {
-  const { theme } = useTheme(); const fraction = () => clampedFraction(props.metric); const reset = () => resetText(props.metric, props.now)
+  const { theme } = useTheme(); const fraction = () => usageFraction(props.metric, props.cap); const reset = () => resetText(props.metric, props.now)
   const text = () => metricText(props.metric, props.cap)
-  const capNote = () => props.cap !== undefined && metricTotal(props.metric, props.cap) === props.cap && !(isMatchingUnit(props.metric.used, props.metric.limit) && props.metric.limit) ? "Flywheel cap" : undefined
+  const capNote = () => props.cap !== undefined && usageCountTotal(props.metric, undefined) === undefined && props.metric.used?.kind === "count" ? "Flywheel cap" : undefined
   const lead = () => `${props.metric.label.padEnd(props.columns.label)}  ${text().padEnd(props.columns.used)}`
-  const color = () => props.metric.providerStatus === "exhausted" || fraction() === 1 ? theme.error : props.metric.providerStatus === "warning" ? theme.warning : fraction() === undefined ? theme.text : theme.success
+  const color = () => {
+    const tone = usageWindowTone(props.metric, fraction())
+    return tone === "error" ? theme.error : tone === "warn" ? theme.warning : fraction() === undefined ? theme.text : theme.success
+  }
   const inlineBarWidth = () => Math.max(4, Math.min(18, Math.floor(props.width / 3)))
   const inline = () => {
     const lengths = [lead().length]
@@ -225,10 +201,9 @@ function Choices<T extends string>(props: { items: readonly T[]; active: T | und
   const label = (item: T) => props.label?.(item) ?? item
   return <box flexDirection="row" gap={2}><For each={props.items}>{(item) => <box onMouseDown={() => !props.disabled && props.onSelect(item)}><text fg={item === props.active ? theme.primary : theme.textMuted} attributes={item === props.active ? BOLD : undefined}>{item === props.active ? `[${label(item)}]` : label(item)}</text></box>}</For></box>
 }
-/** A rail row is one line, so an expired sign-in reads as a short status there; the detail pane carries the full recovery step. */
-function primaryStatus(source: UsageAccountSource): string { const observed = accountObservation(source); const metric = observed?.metrics.toSorted((a, b) => a.rank - b.rank)[0]; return metric ? compactMetricText(metric, capFor(source, metric)) : source.kind === "metered" ? meteredStatus(source.observation) : observationStatus(source.observation) }
 /** A metered key has no allowance: its reading is the balance its provider reports, else why there is none. */
 function meteredStatus(observation: UsageSubscriptionObservation | undefined): string { return observation === undefined ? "Metered" : "metrics" in observation ? prepaidBalances(observation)[0] ?? "No reading" : observationStatus(observation) }
+/** The rail uses the short sign-in status. The detail pane shows the recovery step. */
 function observationStatus(observation: UsageSubscriptionObservation): string { return observation.state === "expired-auth" ? "Sign-in expired" : accountStateMessage(observation) }
 /** An observation's colour: a failed or expired reading is an error, a stale one a warning, else the provider's own status. */
 function observationColor(theme: ReturnType<typeof useTheme>["theme"], observation: UsageSubscriptionObservation | undefined) {
@@ -285,16 +260,33 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "selectedSourceI
   const selectPrevious = (): void => { const source = previous(); if (source) props.onSourceChange(source.sourceId) }
   const selectNext = (): void => { const source = nextSource(); if (source) props.onSourceChange(source.sourceId) }
   const Detail = () => <Show when={selected()}>{(source) => <AccountDetail source={source} width={props.split ? Math.max(1, props.width - MIN_ACCOUNT_RAIL_WIDTH - ACCOUNT_PANE_GAP) : props.width} maxHeight={props.split ? props.maxHeight : Math.max(1, props.maxHeight - 1)} now={now()} showDetailMetrics={props.showDetailMetrics} currentScroll={props.currentScroll} onApply={() => props.onBeginReset?.()} busy={props.resetAttempt?.kind === "busy"} outcome={props.resetAttempt?.kind === "idle" ? props.resetAttempt.outcome : undefined} />}</Show>
-  // Every row reads the same way: the first window's use, in the provider's colour when it is short or gone. A banked
-  // reset is the detail pane's. Only the selected account carries a marker: an unselected account draws nothing there.
+  // The first window is the headline, even if a different window has exhausted included quota.
   const RailItem = (item: { source: UsageAccountSource }) => {
     const current = () => item.source.sourceId === selected()?.sourceId
+    const reading = createMemo(() => {
+      const source = item.source
+      const observation = accountObservation(source)
+      const metric = observation?.metrics.toSorted((left, right) => left.rank - right.rank)[0]
+      if (observation === undefined || metric === undefined) {
+        return {
+          text: source.kind === "metered" ? meteredStatus(source.observation) : observationStatus(source.observation),
+          color: observationColor(theme, source.observation),
+        }
+      }
+      const cap = capFor(source, metric)
+      const fraction = usageFraction(metric, cap)
+      const tone = usageWindowTone(metric, fraction, observation.providerStatus)
+      return {
+        text: fraction === undefined ? metricText(metric, cap) : `${formatUsagePercent(fraction)} used`,
+        color: observation.state !== "supported" ? observationColor(theme, observation) : tone === "error" ? theme.error : tone === "warn" ? theme.warning : theme.textMuted,
+      }
+    })
     onCleanup(() => sourceElements.delete(item.source.sourceId))
     return <box ref={(element: Renderable) => sourceElements.set(item.source.sourceId, element)} onMouseDown={() => props.onSourceChange(item.source.sourceId)} flexDirection="row" width={MIN_ACCOUNT_RAIL_WIDTH}>
       <text fg={theme.primary}>{current() ? "▌ " : "  "}</text>
       <box flexDirection="column" width={MIN_ACCOUNT_RAIL_WIDTH - 2}>
         <text fg={current() ? theme.primary : theme.text} attributes={current() ? BOLD : undefined} overflow="hidden" wrapMode="none" truncate>{item.source.label}</text>
-        <text fg={observationColor(theme, item.source.observation)} overflow="hidden" wrapMode="none" truncate>{primaryStatus(item.source)}</text>
+        <text fg={reading().color} overflow="hidden" wrapMode="none" truncate>{reading().text}</text>
       </box>
     </box>
   }

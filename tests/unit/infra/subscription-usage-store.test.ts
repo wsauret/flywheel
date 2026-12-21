@@ -48,19 +48,21 @@ describe("subscription usage authority", () => {
     const db = new Database(store.dbFile);
     try {
       const revision = store.revision();
-      for (const [index, remaining] of [40, 10].entries()) {
+      for (const [index, remaining] of [40, 0, 100].entries()) {
         const observation = { ...report(now() + index * HOUR_MS, remaining), resetCredits: { availableCount: 1, credits: [{ id: "credit", resetType: "codex_rate_limits", status: "available", expiresAtMs: null }] } } as const;
         const claim = method === "completeFetch" ? store.claimFetch(observation) : undefined;
         if (claim !== undefined && claim.kind !== "won") throw new Error("fetch claim did not win");
         const committed = claim === undefined ? store.record(observation, [75]) : store.completeFetch(claim.lease, { kind: "success", report: observation }, [75]);
         expect(committed.kind).toBe("committed");
         expect(store.current(observation)).toEqual(committed.snapshot);
-        expect(committed.snapshot).toMatchObject({ observedAtMs: observation.observedAtMs, readerGeneration: index + 1, metrics: observation.metrics, spendSources: observation.spendSources, resetCredits: observation.resetCredits });
+        const providerStatus = remaining === 0 ? "exhausted" : "ok";
+        expect(committed.snapshot).toMatchObject({ observedAtMs: observation.observedAtMs, readerGeneration: index + 1, providerStatus, metrics: observation.metrics, spendSources: observation.spendSources, resetCredits: observation.resetCredits });
         const history = store.history(observation, ALL_HISTORY);
         expect(history).toHaveLength(index + 1);
         expect(history[0]?.metrics).toEqual(observation.metrics);
+        expect(history[0]?.providerStatus).toBe(providerStatus);
         expect(store.revision()).toBe(revision + index + 1);
-        expect(store.threshold(observation, "premium_interactions", 75)).toMatchObject({ lastValue: 100 - remaining, armed: index === 0 });
+        expect(store.threshold(observation, "premium_interactions", 75)).toMatchObject({ lastValue: 100 - remaining, armed: remaining !== 0 });
         expect(store.alerts(observation).map(({ threshold }) => threshold)).toEqual(index === 0 ? [] : [75]);
         expect(db.query<{ count: number }, []>("select count(*) as count from subscription_usage_current").get()?.count).toBe(0);
         if (claim !== undefined) expect(db.query<{ lease_expires_at: number }, []>("select lease_expires_at from subscription_usage_fetch_leases").get()?.lease_expires_at).toBe(0);

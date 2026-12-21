@@ -97,9 +97,29 @@ describe("metricBars", () => {
       { ...metric("Spark primary", { usedFraction: 0 }), detail: true },
       { ...metric("Spark secondary", { usedFraction: 0 }), detail: true },
     ], spendSources: [] })
-    assert.deepEqual(metricBars(source, 0, false), [{ label: "Weekly", reading: "100% used", fraction: 1, note: "Resets in 5 hours", tone: "error" }])
+    assert.deepEqual(accountStatus(source), { text: "100% used", tone: "error" })
+    assert.deepEqual(metricBars(source, 0, false), [{ metricKey: "weekly", label: "Weekly", reading: "100% used", fraction: 1, note: "Resets in 5 hours", tone: "error" }])
     assert.equal(detailMetricCount(source), 2)
     assert.deepEqual(metricBars(source, 0, true).map(bar => bar.label), ["Weekly", "Spark primary", "Spark secondary"])
+  })
+
+  test("a full secondary window does not color a partial primary window", () => {
+    const source = subscription({ state: "supported", providerStatus: "exhausted", observedAtMs: 0, metrics: [
+      metric("Primary", { usedFraction: 0.21 }),
+      metric("Secondary", { usedFraction: 1 }),
+    ], spendSources: [] })
+    assert.deepEqual(accountStatus(source), { text: "21% used" })
+    assert.deepEqual(metricBars(source, 0, false).map(({ reading, tone }) => [reading, tone]), [["21% used", undefined], ["100% used", "error"]])
+  })
+
+  test("a Flywheel cap colors the count reading only when it is full and current", () => {
+    const observation = { state: "supported", providerStatus: "ok", observedAtMs: 0, metrics: [metric("Credits", { used: count(1000, "credits") })], spendSources: [] } as const
+    assert.deepEqual(accountStatus(subscription(observation)), { text: `${(1000).toLocaleString()} credits used` })
+    const source = { ...subscription(observation), allowanceCap: { metricKey: "credits", value: 1000 } }
+    assert.deepEqual(accountStatus(source), { text: "100% used", tone: "error" })
+    assert.deepEqual(metricBars(source, 0, false).map(({ reading, tone, note }) => [reading, tone, note]), [["100% used", "error", "Flywheel cap"]])
+    const retained = { ...source, observation: { ...observation, state: "stale" as const, providerStatus: "exhausted" as const } }
+    assert.deepEqual(accountStatus(retained), { text: "100% used", tone: "warn" })
   })
 })
 

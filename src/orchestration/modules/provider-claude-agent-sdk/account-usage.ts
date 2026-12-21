@@ -1,4 +1,4 @@
-import { boundedProviderText, type SubscriptionUsageMetric, type SubscriptionUsageReport } from "../../../infra/providers/llm/usage/subscription-usage.js";
+import { boundedProviderText, type SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js";
 
 /** One plan window of a Claude account: the share of it used, and when it resets in epoch ms when the source says. */
 interface UsageWindow {
@@ -141,13 +141,6 @@ export function usageMetrics(windows: UsageWindows | undefined): SubscriptionUsa
     const model = window.model ?? UNNAMED_MODEL;
     return usageMetric(window, window.metricKey, `Seven days (${model})`, WINDOWS.length + index, { kind: "feature", featureKey: model });
   })];
-}
-
-/** The account's state that the windows show: spent when a window that covers every model is full. A full model
- *  window spends that model's allowance only. */
-export function usageStatus(windows: UsageWindows | undefined): SubscriptionUsageReport["providerStatus"] {
-  if (windows === undefined) return "unknown";
-  return WINDOWS.some(({ key }) => (windows[key]?.usedFraction ?? 0) >= 1) ? "exhausted" : "ok";
 }
 
 /** One account's login: its config directory and the Claude account that the login there holds. */

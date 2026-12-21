@@ -222,7 +222,7 @@ function AccountDetail(props: { readonly source: UsageAccountSource; readonly no
         <div class="sheet-section">Provider allowance</div>
         <Show when={notice()}>{(line) => <LineRow line={line()} />}</Show>
         <Show when={bars().length > 0} fallback={<Show when={!notice()}><div class="usage-summary">Provider allowance unavailable</div></Show>}>
-          <div class="usage-metrics"><For each={bars()}>{(bar) => <MetricLine bar={bar} />}</For></div>
+          <div class="usage-metrics"><Key each={bars()} by="metricKey">{(bar) => <MetricLine bar={bar()} />}</Key></div>
         </Show>
         <Show when={detail() > 0}>
           <button class="ghost-text usage-toggle" onClick={props.onToggleDetail}>{props.showDetail ? "Hide detail windows" : `Show ${detail()} detail window${detail() === 1 ? "" : "s"}`}</button>
@@ -306,7 +306,7 @@ function LineRow(props: { readonly line: UsageLine }) {
 
 /** One window: its name and reading on a line, the bar beneath, then when it resets. */
 function MetricLine(props: { readonly bar: MetricBar }) {
-  const percent = () => Math.round((props.bar.fraction ?? 0) * 100)
+  const percent = () => (props.bar.fraction ?? 0) * 100
   return (
     <div class="usage-metric">
       <span class="usage-metric-head">
