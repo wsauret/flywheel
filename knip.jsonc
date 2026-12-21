@@ -2,6 +2,8 @@
   "$schema": "node_modules/knip/schema.json",
   "workspaces": {
     ".": {
+      // The benchmark commands use the system Python package manager, not an npm binary.
+      "ignoreBinaries": ["uv"],
       // The bench CLIs are entry points: they consume the shared benchmark service
       // in src/orchestration/benchmark. Task and fixture trees under bench are
       // corpora, not code this project builds.

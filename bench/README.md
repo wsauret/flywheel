@@ -10,6 +10,47 @@ The measured menus on this page are results from the earlier fixtures, which pin
 
 The doctrine: recorded findings establish performance only for the model, effort, task, and guidance that the campaign measured. Current role preferences are policy, not evidence of an unmeasured successor's performance.
 
+## Paired evaluations
+
+Use `bun run evals` to ask whether a change improves a suite's primary metric. It starts the standalone [paired-evals](evals/pyproject.toml) package through uv. The project defaults to Python 3.15. The wheel supports Python 3.11 through 3.15. A dry plan resolves both references and prints the cases, repeats, and concurrency. Only `run` and `resume` with `--execute` start trials.
+
+```bash
+bun run evals run suite.py --baseline main --candidate HEAD --repeats 2 --run-dir bench/evals/results/change
+bun run evals resume bench/evals/results/change
+bun run evals grade bench/evals/results/change
+bun run evals compare bench/evals/results/change --json
+```
+
+Replace `suite.py` with a trusted suite module. Add `--execute` to the first command to create the run before using the others. Use `--cases a,b` for a subset. `--set key=value` applies to both sides. `--baseline-set` and `--candidate-set` override individual settings. Keep secrets out of settings and references: both appear in reports. Keep the run directory private. It contains the Inspect logs, trial files and grades. A resume checks the saved inputs and resolved treatments before retrying missing or failed trials. It refuses a branch that moved.
+
+`grade` scores retained evidence without running the subjects. `compare` reads the newest saved grade for those observations, or the version selected by `--grader`. Each case has equal weight after averaging repeats. The report names the cases that improved, regressed, or tied. It withholds a verdict if either side lacks any planned primary score. This is a descriptive comparison, not a significance test. Cost and time changes use only pairs where both values are known. A known subtotal excludes unknown charges. `wall_s` measures the work the suite timed. `runner_s` measures the runner call. Summed trial seconds are not elapsed campaign time.
+
+### Use the runner in another project
+
+Run `uv add /path/to/flywheel/bench/evals` from that project, then `uv run evals run --help`. The package contains no Flywheel suite or runtime. Define a module variable `suite` with the [Python API](evals/src/paired_evals/__init__.py). The [test suite example](evals/tests/fixture_suite.py) shows a local runner and an offline grader. The project owns the cases, execution and scoring. Resolve moving references to immutable identities and run those identities. Report a product failure as an observation. Raise an exception when the trial could not be measured. Version the suite when execution changes, each case when its external inputs change, and the grader when scoring changes.
+
+### Portable suites on Fargate
+
+Use `--cloud CONFIG.json` for a suite that can run in a Linux image. The image supplies Python. Start from `python:3.15.3-slim` and install the same package, trusted suite, dependencies, and case inputs. Use `ENTRYPOINT ["evals"]` and set `PAIRED_EVALS_SUITE` to the absolute suite path. Pin the image by digest in an existing task definition. The controller starts one task per case, side, and repeat, up to the configured limit and AWS quotas. It provisions no cluster, roles, network, or bucket.
+
+```json
+{
+  "region": "us-east-1",
+  "cluster": "evals",
+  "task_definition": "evals-worker:3",
+  "container": "worker",
+  "subnets": ["subnet-example"],
+  "security_groups": ["sg-example"],
+  "assign_public_ip": false,
+  "bucket": "example-private-bucket",
+  "prefix": "evals",
+  "max_tasks": 100,
+  "max_task_seconds": 86400
+}
+```
+
+Replace the examples with your resources. Use a private S3 prefix with restricted access and a retention policy. The [transport contract](evals/src/paired_evals/fargate.py) lists permissions and recovery rules. Planning uses no AWS credentials. Executing can incur compute, storage, and model charges. Keep the controller running. It requests a stop if a task exceeds `max_task_seconds`, which defaults to 24 hours. That leaves a measurement gap, not a product score.
+
 ## Coding benchmark menu
 
 Use these observed ranges to budget a run, not as guaranteed completion times or prices. The Flywheel rows are results from the earlier fixtures and need a new baseline (refer to the start of this page). Measurements are from October 11–13, 2026, using **gpt-6.1-sol / high**, the maintainer's auth profile, and a 25-minute candidate budget. Observed serving was ChatGPT. Time covers candidate model and tool work, not provisioning, final grading, or judges. Cost is the estimated API-equivalent USD per candidate, not a subscription invoice. Fully accounted runs below recorded **$0 billed**; Rust and Scheme have incomplete accounting and no known full-run billed total.
@@ -419,13 +460,14 @@ A challenge that loses still gets recorded in the findings document, so the next
 
 ## Validation
 
-Every harness entrypoint and its unit tests type-check under a strict tsc gate that runs as part of `bun run lint`. Validate without provider spend:
+TypeScript harnesses and their unit tests type-check under a strict tsc gate that runs as part of `bun run lint`. The Python package has a separate uv command for Ruff formatting, lint, ty, and pytest. Validate without provider spend:
 
 ```bash
 bun run lint:bench
 bun run lint:bench-tables
 bun run lint:doc-coherence
 bun run lint:doc-src-paths
+bun run check:evals
 ```
 
 Harness unit tests live in `tests/unit/bench/` and run with the main suite.
