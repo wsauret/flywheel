@@ -210,18 +210,14 @@ describe("SessionTranscriptProjection child indexes", () => {
     }
   })
 
-  // A Resume records its continuation before the step's first request, so
-  // until the step's first reply commits, the step's record still says the
-  // step waits for a person. The live run is the truth then, so the card
-  // never flashes paused while the resumed step runs.
-  it("states a resumed workflow step's live run over its recorded interrupt", async () => {
+  // A Resume records its continuation before the step's first request, so the
+  // card states the run as running from then on, not from the first reply.
+  it("states a workflow step as interrupted until its recorded Resume, and then the clock of its live run", async () => {
     const { sessionId, conversationId } = await createChat()
     const { memberId, member } = await publishMember(sessionId, conversationId)
     const step = await openExistingTree({ conversationId: member.conversationId, sessionId: memberId, store })
     await step.appendMessage({ kind: "user", content: "Review the change.", origin: "human" })
     await step.appendMessage({ kind: "user", content: "The process exited.", origin: "system" }, turnEndEntryId({ reason: "crash" }, "exit"))
-    await step.appendMessage({ kind: "user", content: CONTINUATION_MESSAGES.resumed, origin: "system" })
-    step.dispose()
     let child: Extract<SessionEntry, { kind: "workflow-agent" }> | undefined
     const cache = createTranscriptProjectionCache({ reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), sessionStore: { get: (id) => id === memberId ? child : undefined }, projectRoot: baseDir })
     const pending: AnyBlock = {
@@ -230,8 +226,9 @@ describe("SessionTranscriptProjection child indexes", () => {
     }
     const card = (status: "pending" | "paused"): AnyBlock => status === "paused" ? { ...pending, status, pausedBy: "runtime" } : pending
     try {
-      // No runner runs the step: the recorded exit is the truth.
       expect(await cache.projector(sessionId)(card("pending"))).toMatchObject({ status: "paused", pausedBy: "runtime" })
+      await step.appendMessage({ kind: "user", content: CONTINUATION_MESSAGES.resumed, origin: "system" })
+      expect(await cache.projector(sessionId)(card("paused"))).toMatchObject({ status: "active" })
       const start = store.read({ aggregateId: "workflow:workflow-child", types: ["attempt.started"] })[0]!.timestamp
       child = { ...entryRuntimeDefaults(() => [], start), kind: "workflow-agent", workflowId: "workflow-child", operations: null, runner: null, conversationId: member.conversationId, description: "Review", runnerState: "streaming", streamingStartedAt: start + 2_000 }
       store.append({ aggregateId: `session:${memberId}`, sessionId: memberId, timestamp: start + 4_000, actor: "agent", type: "tool.input.completed", version: 1, payload: {
@@ -246,6 +243,7 @@ describe("SessionTranscriptProjection child indexes", () => {
         expect(running).not.toHaveProperty("pausedBy")
       }
     } finally {
+      step.dispose()
       await cache.dispose()
     }
   })

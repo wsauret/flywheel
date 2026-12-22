@@ -8,7 +8,7 @@ import { factRowsChanged } from "../../../../src/infra/substrate/store/sqlite-ev
 import { createBackgroundWorkRegistry } from "../../../../src/orchestration/session/control/background-work/background-work.js"
 import { createConversationTreeProjection, releaseConversationTreeProjection } from "../../../../src/orchestration/session/conversation/conversation-projection.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
-import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId, type TurnInterruption } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { CONTINUATION_MESSAGES, interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId, type TurnInterruption } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { openReplyWait, suspendReplyWaits } from "../../../../src/orchestration/session/control/messaging/reply-waits.js"
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership.js"
 import { conversationToolUseIds, createStartedAgentStates, readStartedAgentsLive } from "../../../../src/orchestration/workflow-host/started-agent-states.js"
@@ -42,7 +42,7 @@ async function cutOnWait(gate: (reader: AsyncEventStateReadSurface) => AsyncEven
   const deps = { projectionReader: read, eventWriter: writer, addresseeState: async () => "running" as const, lineage: async (sessionId: string) => [sessionId] }
   const tasks = (sessionId: string) => ({ sessionId, tasks: createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }) })
   return {
-    store, reader, counter, states, member, other, end, deps, tasks,
+    store, reader, counter, states, tree, member, other, end, deps, tasks,
     turnEndOfA: async () => (await states.turnEnds("wf")).find(({ attemptId }) => attemptId === "a")?.turnEnd,
     interruptedAtOfA: async () => (await states.conversations("wf", ["conv-a"], () => false)).get("conv-a")?.interruptedAt,
     dispose() { suspendReplyWaits(read); states.dispose(); store.close() },
@@ -256,6 +256,22 @@ describe("started agent states", () => {
     }
     expect(await whileWaiting("runtime")).toBeUndefined()
     expect(await whileWaiting("person")).toEqual(expect.any(Number))
+  })
+
+  test("a recorded Resume ends an agent's interruption before its first reply, and a new interrupt starts another", async () => {
+    const f = await cutOnWait(undefined, "person")
+    try {
+      expect(await f.interruptedAtOfA()).toEqual(expect.any(Number))
+      const moved: string[][] = []
+      f.states.onChange((_workflowIds, conversationIds) => { moved.push([...conversationIds]) })
+      await f.tree.appendMessage({ kind: "user", origin: "system", content: "A background command finished." })
+      expect(await f.interruptedAtOfA()).toEqual(expect.any(Number))
+      await f.tree.appendMessage({ kind: "user", origin: "system", content: CONTINUATION_MESSAGES.resumed })
+      expect(await f.interruptedAtOfA()).toBeUndefined()
+      expect(moved).toEqual([["conv-a"], ["conv-a"]])
+      await f.tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage("person", false) }, turnEndEntryId(f.end, "again"))
+      expect(await f.interruptedAtOfA()).toEqual(expect.any(Number))
+    } finally { f.dispose() }
   })
 
   test("a wait that opens after a turn-end read took the waits, and before that read finished, reads the agent again", async () => {

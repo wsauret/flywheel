@@ -523,11 +523,14 @@ function legacyUserInterrupt(entry: TurnEndEntry): boolean {
  *  reads as a crash until recovery writes its record. A record that only
  *  produced input follows stays `recorded` (`chatTurnEndOf`).
  *  `backgroundWait` marks a record that the runtime or an unexpected exit
- *  wrote while the turn waited on background work (`backgroundWaitOf`). */
+ *  wrote while the turn waited on background work (`backgroundWaitOf`).
+ *  `resumed` marks a record that a Resume followed, while the resumed turn
+ *  has no reply yet (`continuedSinceTurnEnd`). */
 export interface ChatTurnEnd {
   readonly end: TurnEnd
   readonly recorded: boolean
   readonly backgroundWait?: true
+  readonly resumed?: true
 }
 
 /** Walks the tail of a branch, newest first, to the entry that says how the
@@ -852,7 +855,8 @@ function chatTurnEndDecision<Entry extends TurnEndEntry>(tail: readonly Entry[],
       const found = end.reason === "crash" || (end.reason === "paused" && end.pausedBy === "runtime" && end.closed !== true)
         ? backgroundWaitOf(tail, holdsWait) : undefined
       const wait = found === "older" ? undefined : found
-      return { turnEnd: wait ? { end, recorded: true, backgroundWait: true } : { end, recorded: true }, entry, ...(wait ? { wait } : {}), ...(found === "older" ? { readsOlder: true as const } : {}) }
+      const turnEnd = { end, recorded: true, ...(wait ? { backgroundWait: true as const } : {}), ...(continuedSinceTurnEnd(tail) ? { resumed: true as const } : {}) }
+      return { turnEnd, entry, ...(wait ? { wait } : {}), ...(found === "older" ? { readsOlder: true as const } : {}) }
     }
     if (entry.displayOnly === true) continue
     if (isProducedInput(entry.message)) {
@@ -1060,27 +1064,29 @@ export function carriedTurnEndRecord(branch: readonly TurnEndEntry[]): CarriedTu
  *  wakes a turn that no restart cut. Close chat's cut is not such a cut: the
  *  close ended that work, so the turn waits for the person. The unrecorded
  *  crash shape does not wait: an idle tail that a notification follows
- *  reads the same way. */
+ *  reads the same way. A recorded Resume does not end the wait before the
+ *  resumed turn replies: a chat request that fails first records no turn
+ *  end, so this end is what still admits Resume. */
 export function waitsForPerson(turnEnd: ChatTurnEnd | undefined): boolean {
   return turnEnd?.recorded === true && isResumableTurnEnd(turnEnd.end) && turnEnd.backgroundWait !== true
 }
 
 /** Whether a person sees the last turn as interrupted: it waits for the
- *  person (`waitsForPerson`), and the cut is visible (`isVisibleTurnEnd`).
- *  An orderly exit cut stays hidden; a crash record remains visible even
- *  when the runtime will continue the work (PI-INTERACTION-102). */
+ *  person (`waitsForPerson`), the cut is visible (`isVisibleTurnEnd`), and
+ *  no Resume followed it (PI-INTERACTION-191). An orderly exit cut stays
+ *  hidden; a crash record remains visible until the runtime continues the
+ *  work (PI-INTERACTION-102). */
 export function holdsForPerson(turnEnd: ChatTurnEnd | undefined): boolean {
-  return isVisibleTurnEnd(turnEnd?.end) && waitsForPerson(turnEnd)
+  return isVisibleTurnEnd(turnEnd?.end) && waitsForPerson(turnEnd) && turnEnd?.resumed !== true
 }
 
 /** Whether the runtime still owes this conversation its continuation: an exit
  *  of the runtime cut its last turn, and nothing continued it since. A cut
  *  that a person or a parent agent made, an ordinary runtime interrupt, and
- *  an exit that repeats before any progress owe nothing. The display reader
- *  deliberately sees a cut through its Resume; this rule does not. */
+ *  an exit that repeats before any progress owe nothing. */
 export function owesContinuation(tail: readonly TurnEndEntry[]): boolean {
   const cut = chatTurnEndOf(tail)
-  return cut?.recorded === true && isAutomaticCut(cut.end) && !continuedSinceTurnEnd(tail)
+  return cut?.recorded === true && isAutomaticCut(cut.end) && cut.resumed !== true
 }
 
 /** A committed Resume is the start of another request, even without an

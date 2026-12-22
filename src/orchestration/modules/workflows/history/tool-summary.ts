@@ -466,10 +466,9 @@ type WorkflowCardState =
  *  running workflow that its successor continues, as it does for a subagent,
  *  and so does the paused control that the cut's abort commits while the
  *  successor owes the run its continuation (the caller passes it as
- *  running). A Resume records its continuation before the agent's first request, so a
- *  resumed agent reads interrupted here until its first reply commits. This
- *  reader holds only durable evidence; the transcript's card join lays the
- *  child's live run over it, as a row's live status wins over its evidence. */
+ *  running). This reader holds only the durable evidence of one agent; the
+ *  transcript's card join lays the live run of every member over it, as a
+ *  row's live status wins over its evidence. */
 function workflowCardState(status: WorkflowView["status"] | undefined, agentTurnEnd: ChatTurnEnd | undefined, cut: "person" | "agent" | "runtime" | "replacement" | undefined): WorkflowCardState {
   switch (status) {
     case undefined:

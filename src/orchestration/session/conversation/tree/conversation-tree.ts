@@ -388,8 +388,8 @@ export class ConversationTree {
       // wait. A newest record of any other cut already
       // makes the wait park only, so it gets no second record.
       const cutWait = options.cutsRestoredWait === true && turnEnd?.backgroundWait === true && isAutomaticCut(turnEnd.end);
-      // A Resume commits before the next answer. The display still reads
-      // the earlier interruption through that input, but this is a new cut.
+      // A Resume commits before the next answer, so the turn end still names
+      // the earlier interruption, but this is a new cut.
       const continued = options.ownerDead === true && continuedSinceTurnEnd(tail);
       const parked = recovery && options.waitingOnWork && !turnEnd && question === undefined;
       // Work after a branch that ends at its turn-end record belongs to the
