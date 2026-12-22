@@ -18,7 +18,8 @@ import { loadTreeSitterParser } from "../src/infra/parsing/tree-sitter-parser.js
 // What the check sees, from the syntax alone:
 // - `readSlice(query)`, `capturedFacts(reader, query, bounds)`, and
 //   `readCapturedFacts(reader, query, bounds)`, where the query is an object
-//   literal or a lexically visible `const` bound to one in the same file.
+//   literal or a lexically visible `const` bound to one in the same file,
+//   outside the factory of a `heldProjection` call.
 // - `read(query)` and `readTolerant(query)` when every key of that literal is a
 //   FactQuery key, which separates an event reader from the many other `read`
 //   methods.
@@ -27,16 +28,21 @@ import { loadTreeSitterParser } from "../src/infra/parsing/tree-sitter-parser.js
 //   function. Retry and paging loops (`while`, counted `for`) do not count.
 //
 // What it cannot see:
-// - A query built elsewhere and passed in as a parameter, or spread from a
-//   value it cannot resolve. It trusts such a query to carry its own bound.
+// - A query built elsewhere and imported or passed in as a parameter, or spread
+//   from a value it cannot resolve. It trusts such a query to carry its own
+//   bound.
 // - A full read behind a helper. The helper's own read is checked, but a hot
 //   caller of a one-shot helper is not.
 // - A loop that calls a helper which reads, and whether a loop runs per change.
 //   The loop rule therefore covers every loop, not only change handlers.
 // - The receiver's type. A method named `readSlice` on an unrelated object is
-//   checked as if it read events.
+//   checked as if it read events, and a read through an aliased or computed
+//   method name is not checked.
 // - Runtime values or mutations of query objects. A visible `undefined` or
-//   `void` bound does not count; other opaque bound values are trusted.
+//   `void` bound does not count; other opaque bound values are trusted, and
+//   nothing proves that a bound advances.
+// - Whether the enclosing `heldProjection` call owns the read. Any read inside
+//   its factory passes.
 
 /** Every key a FactQuery declares, in src/infra/substrate/store/event-store-types.ts. */
 const FACT_QUERY_KEYS = new Set([

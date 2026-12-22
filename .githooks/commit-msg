@@ -1,0 +1,8 @@
+#!/bin/sh
+# Refuses a commit message that breaks the changelog contract. `bun run hooks:install` turns it on.
+command -v bun >/dev/null 2>&1 || exit 0
+# `git commit --fixup` and `--squash` write these headers for a commit that a rebase folds away.
+case "$(head -n 1 "$1")" in "fixup! "* | "squash! "* | "amend! "*) exit 0 ;; esac
+# Git has not removed the comment lines yet, and a commit template can put some above the header.
+git stripspace --strip-comments <"$1" |
+  bun "$(dirname "$0")/../scripts/commit-contract.ts" check-message >/dev/null

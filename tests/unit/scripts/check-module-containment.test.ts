@@ -5,7 +5,6 @@ import { dirname, join } from "node:path";
 import { findFactRetentionViolations, type FactRetentionRegistry } from "../../../scripts/check-fact-retention.js";
 import { clientRegistryEntries, discoverModuleHomes, findModuleHomeImportViolations, findModuleRegistryViolations, findModuleVocabularyViolations, type ModuleContainmentRegistry, type ModuleVocabulary } from "../../../scripts/check-module-containment.js";
 import { moduleHomeImportViolation } from "../../../scripts/module-homes.js";
-import type { ModuleContainmentAllowance } from "../../../scripts/module-containment-allowlist.js";
 import { collectImportSpecifiers } from "../../../scripts/source-imports.js";
 
 const MODULE_IDS = ["gizmo", "widget"];
@@ -32,12 +31,12 @@ function withTree<T>(files: Files, run: (root: string) => T): T {
   }
 }
 
-function violations(files: Files, allowlist: readonly ModuleContainmentAllowance[] = []) {
-  return withTree(files, (root) => findModuleVocabularyViolations(root, VOCABULARY, allowlist));
+function violations(files: Files) {
+  return withTree(files, (root) => findModuleVocabularyViolations(root, VOCABULARY));
 }
 
-const summary = (report: ReturnType<typeof findModuleVocabularyViolations>): string[] =>
-  report.violations.map((violation) => `${violation.path} ${violation.rule} ${violation.literal}`);
+const summary = (found: ReturnType<typeof findModuleVocabularyViolations>): string[] =>
+  found.map((violation) => `${violation.path} ${violation.rule} ${violation.literal}`);
 
 describe("check-module-containment", () => {
   test("flags foreign module ids but not capability terms, module homes, registries or unrelated vocabulary", () => {
@@ -72,18 +71,6 @@ describe("check-module-containment", () => {
       "src/orchestration/modules/gizmo/facts.ts": 'export const schema = defineFact({\n  type: "gizmo.recorded",\n})\n',
     });
     expect(summary(report)).toEqual(["src/orchestration/session/gizmo-facts.ts fact-family gizmo.recorded"]);
-  });
-
-  test("an allowance suppresses one hit and a stale allowance fails", () => {
-    const report = violations(
-      { "src/orchestration/session/gizmo-facts.ts": 'const type = "gizmo.recorded"\n' },
-      [
-        { path: "src/orchestration/session/gizmo-facts.ts", literal: "gizmo.recorded", unit: 13 },
-        { path: "src/orchestration/session/gone.ts", literal: "gizmo", unit: 13 },
-      ],
-    );
-    expect(summary(report)).toEqual([]);
-    expect(report.stale).toEqual([{ path: "src/orchestration/session/gone.ts", literal: "gizmo", unit: 13 }]);
   });
 });
 

@@ -15,6 +15,8 @@ import { checkAggregateReads } from "./aggregate-reads.ts";
 // this gate exists to keep the next factory from quietly opting out of it: a
 // `createEventProjection` call that is not the body of a `heldProjection`
 // registration fails the build with the file and line that needs the wrapper.
+// It matches source text, so an alias, a helper, or unusual formatting can hide
+// a construction or a stale `getState` read from it.
 //
 // The same gate names syntactically visible full and per-item durable reads,
 // which scripts/aggregate-reads.ts finds and

@@ -7,7 +7,6 @@ import { MODULE_IDS } from "../src/protocol/runtime/module-ids.js";
 import { PROTOCOL_MODULES } from "../src/protocol/modules.js";
 import { isUnderAny, MODULE_REGISTRIES, moduleFactHomes, moduleHomeId, moduleHomeImportViolation, moduleHomes } from "./module-homes.js";
 import { CAPABILITY_PHRASES, findCapabilityTableDrift, findCapabilityTermViolations, isCapabilityTermArgument, realCapabilityVocabulary } from "./capability-terms.js";
-import { MODULE_CONTAINMENT_ALLOWLIST, type ModuleContainmentAllowance } from "./module-containment-allowlist.js";
 import { scanSourceImports, type SourceImport } from "./source-imports.js";
 
 // A module's vocabulary is its id, its protocol domains with their snapshot
@@ -15,8 +14,8 @@ import { scanSourceImports, type SourceImport } from "./source-imports.js";
 // inside the module's homes and in the few kernel files that hold every
 // module's vocabulary by design: the registries, the wire vocabulary, and the
 // readers that present or maintain every fact family. Anything else is a
-// leak. The empty allowlist is permanent: a new capability extends its homes
-// and registries instead of adding an exception.
+// leak. The check has no exceptions (ARCH-STRUCTURE-020): a new capability
+// extends its homes and registries.
 //
 // A module id is matched only in a file that handles module ids, which is
 // one that imports the module system (a path whose basename names a module
@@ -29,8 +28,7 @@ import { scanSourceImports, type SourceImport } from "./source-imports.js";
 // Domain and fact literals are distinctive and are matched everywhere.
 //
 // A module's vocabulary in model text, its tool names and capability phrases,
-// is checked by the capability-term rule in capability-terms.ts, which has no
-// exception ledger at all.
+// is checked by the capability-term rule in capability-terms.ts.
 
 export interface ModuleVocabulary {
   readonly moduleIds: readonly string[];
@@ -46,12 +44,6 @@ export interface ModuleVocabularyViolation {
   readonly literal: string;
   readonly module: string;
   readonly rule: "module-id" | "protocol-domain" | "fact-family";
-}
-
-export interface ModuleVocabularyReport {
-  readonly violations: readonly ModuleVocabularyViolation[];
-  /** Allowances that matched no hit, so the list can only shrink. */
-  readonly stale: readonly ModuleContainmentAllowance[];
 }
 
 export interface ModuleContainmentRegistry {
@@ -225,9 +217,8 @@ function terms(vocabulary: ModuleVocabulary): ReadonlyMap<string, readonly Term[
   return byLiteral;
 }
 
-const allowanceKey = (allowance: { readonly path: string; readonly literal: string }): string => `${allowance.path}\u0000${allowance.literal}`;
-
-export function findModuleVocabularyViolations(repoRoot: string, vocabulary: ModuleVocabulary, allowlist: readonly ModuleContainmentAllowance[]): ModuleVocabularyReport {
+/** Each foreign literal is reported once per file, at its first use. */
+export function findModuleVocabularyViolations(repoRoot: string, vocabulary: ModuleVocabulary): readonly ModuleVocabularyViolation[] {
   const byLiteral = terms(vocabulary);
   const files: string[] = [];
   for (const root of SCAN_ROOTS) {
@@ -235,8 +226,6 @@ export function findModuleVocabularyViolations(repoRoot: string, vocabulary: Mod
     if (fs.existsSync(dir)) listSourceFiles(dir, files);
   }
 
-  const allowed = new Map(allowlist.filter((allowance) => !allowance.literal.includes("/")).map((allowance) => [allowanceKey(allowance), allowance]));
-  const used = new Set<string>();
   const violations: ModuleVocabularyViolation[] = [];
 
   for (const file of files) {
@@ -251,26 +240,17 @@ export function findModuleVocabularyViolations(repoRoot: string, vocabulary: Mod
       if (!candidates) continue;
       // One spelling can be both a module id and that module's domain. A file
       // that is at home with, or a reader of, either reading may spell it;
-      // otherwise the first reading that applies here is the leak, and one
-      // report per literal per file is what an allowance names.
+      // otherwise the first reading that applies here is the leak.
       const atHome = candidates.some((candidate) => isUnderAny(relPath, candidate.homes) || isUnderAny(relPath, candidate.readers));
       const termArgument = isCapabilityTermArgument(source, match.index ?? 0);
       const term = atHome ? undefined : candidates.find((candidate) => !(candidate.onlyWhereModuleIdsAreHandled && !handlesIds) && !(candidate.rule === "module-id" && termArgument));
       if (!term) continue;
       reported.add(literal);
-      const key = allowanceKey({ path: relPath, literal });
-      if (allowed.has(key)) {
-        used.add(key);
-        continue;
-      }
       violations.push({ path: relPath, line: lineOf(source, match.index ?? 0), literal, module: term.module, rule: term.rule });
     }
   }
 
-  // An entry that names a term outside every vocabulary can never match, and
-  // is reported here rather than silently kept.
-  const stale = [...allowed.values()].filter((allowance) => !used.has(allowanceKey(allowance)));
-  return { violations, stale };
+  return violations;
 }
 
 function realVocabulary(): ModuleVocabulary {
@@ -341,7 +321,7 @@ export function clientRegistryEntries(imports: readonly SourceImport[], registry
 if (import.meta.main) {
   const repoRoot = path.resolve(import.meta.dir, "..");
   const { imports } = scanSourceImports(repoRoot, SCAN_ROOTS);
-  const report = findModuleVocabularyViolations(repoRoot, realVocabulary(), MODULE_CONTAINMENT_ALLOWLIST);
+  const vocabularyViolations = findModuleVocabularyViolations(repoRoot, realVocabulary());
   const catalog = [...SHIPPED_MODULES, ...DEVELOPMENT_MODULES];
   const capabilityVocabulary = await realCapabilityVocabulary(repoRoot, catalog);
   const capabilityViolations = await findCapabilityTermViolations(repoRoot, capabilityVocabulary);
@@ -356,7 +336,7 @@ if (import.meta.main) {
     web: clientRegistryEntries(imports, "webview/src/modules.ts", fs.readFileSync(path.join(repoRoot, "webview/src/modules.ts"), "utf8"), "WEB_MODULES"),
     homes,
   });
-  for (const violation of report.violations) {
+  for (const violation of vocabularyViolations) {
     console.error(`module-containment: ${violation.path}:${violation.line} names "${violation.literal}" (${violation.rule} of ${violation.module}) outside that module's homes`);
   }
   for (const violation of importViolations) {
@@ -371,13 +351,10 @@ if (import.meta.main) {
   for (const drift of capabilityDrift) {
     console.error(`module-containment: ${drift}`);
   }
-  for (const allowance of report.stale) {
-    console.error(`module-containment: stale allowance ${allowance.path} "${allowance.literal}" (unit ${allowance.unit}) no longer matches; remove it from scripts/module-containment-allowlist.ts`);
-  }
-  const problems = report.violations.length + importViolations.length + registryViolations.length + report.stale.length + capabilityViolations.length + capabilityDrift.length;
+  const problems = vocabularyViolations.length + importViolations.length + registryViolations.length + capabilityViolations.length + capabilityDrift.length;
   if (problems > 0) {
     console.error(`\nmodule-containment: ${problems} problem(s). Module registries, homes, imports, ids, domains, fact families, and capability terms must agree.`);
     process.exit(1);
   }
-  console.log(`module-containment: ${MODULE_CONTAINMENT_ALLOWLIST.length} allowed leak(s) remain`);
+  console.log(`module-containment: ${catalog.length} module(s) contained`);
 }

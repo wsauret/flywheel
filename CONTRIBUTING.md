@@ -73,7 +73,7 @@ Use the `bun run` scripts. Do not call the underlying tools directly.
 ```bash
 bun run test               # the fast unit suite
 bun run lint               # types, oxlint, and the project gates
-bun run check:boundaries   # the source-layer dependency rules
+bun run check:boundaries   # the source-layer dependency rules, which lint also runs
 ```
 
 All three must pass before you open a pull request. Read the complete output: the scripts already show only the failures. The one exception is a source-only change to a native crate that you cannot rebuild, which "Change the source of a crate" in [crates/README.md](crates/README.md#change-the-source-of-a-crate) describes.
@@ -115,13 +115,13 @@ The credentials come only from environment variables:
 
 When the selected backend has no key, the scripts print a warning and check nothing, also when `CI` is set. `lint:slop:diff --backend command --command "<shell command>"` sends the prompt to a command on stdin instead.
 
-To review each push, turn on the optional pre-push hook once per clone:
+To review each push, turn on the repository's Git hooks once per clone:
 
 ```bash
 bun run hooks:install   # git config core.hooksPath .githooks
 ```
 
-On `git push`, `.githooks/pre-push` runs the changed-code questions and the diff rules on the commits being pushed: those after the remote branch, or, for a new branch, those after its merge base with `origin/main`. It prints what they find and never stops the push. Without a decision model key it prints nothing. After one minute it ends its checks and prints `skipped: timed out`. Oxlint reads your working tree, so the hook judges only a pushed branch that is checked out, and the changed-code questions also read uncommitted and untracked files under `src/`. To turn the hook off, run `git config --unset core.hooksPath`.
+This also turns on the `commit-msg` hook (refer to "Write commit messages to the contract"). On `git push`, `.githooks/pre-push` runs the changed-code questions and the diff rules on the commits being pushed: those after the remote branch, or, for a new branch, those after its merge base with `origin/main`. It prints what they find and never stops the push. Without a decision model key it prints nothing. After one minute it ends its checks and prints `skipped: timed out`. Oxlint reads your working tree, so the pre-push hook judges only a pushed branch that is checked out, and the changed-code questions also read uncommitted and untracked files under `src/`. To turn the hooks off, run `git config --unset core.hooksPath`.
 
 ## Verify a user-visible change
 
@@ -161,7 +161,7 @@ The release notes on the [Releases page](https://github.com/wsauret/flywheel/rel
 - In the body, name the intent statement that a fix restores, and the identifier of each statement that the change alters.
 - For a breaking change, put `!` after the type and add a `BREAKING CHANGE:` paragraph that says what breaks and what the user must do.
 
-Check a draft message before you commit:
+`bun run hooks:install` turns on `.githooks/commit-msg`, which refuses a commit whose message breaks this form and says why. It lets the temporary messages of `git commit --fixup` and `--squash` through. To check a draft, such as a pull request title, without a commit:
 
 ```bash
 printf "%s\n" "fix(tui): keep the prompt focused after a paste" | bun run scripts/commit-contract.ts check-message

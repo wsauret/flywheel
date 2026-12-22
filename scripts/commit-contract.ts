@@ -4,9 +4,10 @@
  *  for authors: `<type>(<scope>)?: <subject>`, where a feat, fix, or perf
  *  subject reads as a standalone release-note entry and a `Changelog:` trailer
  *  carries the user-facing sentence when it differs from the engineering
- *  subject. This module is the one machine reading of that contract: the CI
- *  gate (`check`) and the release-note generator (`notes`) both parse with it,
- *  so a message the gate accepts is a message the generator understands.
+ *  subject. This module is the one machine reading of that contract: the
+ *  `commit-msg` hook (`check-message`), the CI gate (`check`), and the
+ *  release-note generator (`notes`) all parse with it, so a message a gate
+ *  accepts is a message the generator understands.
  *
  * Usage:
  *   bun run scripts/commit-contract.ts check --base <sha> --head <sha>
@@ -119,7 +120,7 @@ export function validateCommitMessage(message: string): string[] {
   if (isExemptMessage(message)) return [];
   const parsed = parseCommitMessage(message);
   if (parsed === undefined) {
-    return [`the header does not parse as <type>(<scope>)?: <subject> with a type in {${Object.keys(COMMIT_TYPES).join(", ")}}`];
+    return [`the header does not parse as <type>(<scope>)?: <subject> with a type in {${Object.keys(COMMIT_TYPES).join(", ")}} and an optional lowercase scope`];
   }
   const reasons: string[] = [];
   if (/^[A-Z]/.test(parsed.subject)) reasons.push("the subject starts with an uppercase letter; the contract states lowercase imperative");

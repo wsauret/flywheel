@@ -931,11 +931,24 @@ function collectShellViolations(out: OwnedProcessViolation[], file: string, text
   }
 }
 
-if (import.meta.main) {
-  const repoRoot = path.resolve(import.meta.dir, "..");
-  const violations = await findOwnedProcessLaunchViolations(repoRoot);
-  for (const violation of violations) {
-    process.stderr.write(`owned-processes: ${violation.file}:${violation.line} ${violation.rule}: ${violation.detail}\n`);
+/** The text the gate prints: one line per violation, then what to use instead
+ *  of a raw launch. The console rule's own line already names its fix. */
+export function ownedProcessLaunchReport(violations: readonly OwnedProcessViolation[]): string {
+  const lines = violations.map((violation) => `owned-processes: ${violation.file}:${violation.line} ${violation.rule}: ${violation.detail}`);
+  if (violations.some((violation) => violation.rule !== "no-unstated-console")) {
+    lines.push(
+      "",
+      "Start a process with spawnOwned (LauncherScope in src/infra/process-supervisor.ts), runOwnedCommand (src/infra/owned-command.ts), or openExternalUrl (src/infra/substrate/output/notify/open-external-url.ts).",
+      "Only a process that is explicitly authorized to outlive Flywheel uses src/infra/supervision/persistent/persistent-subprocess.ts.",
+    );
   }
-  if (violations.length > 0) process.exit(1);
+  return `${lines.join("\n")}\n`;
+}
+
+if (import.meta.main) {
+  const violations = await findOwnedProcessLaunchViolations(path.resolve(import.meta.dir, ".."));
+  if (violations.length > 0) {
+    process.stderr.write(ownedProcessLaunchReport(violations));
+    process.exit(1);
+  }
 }

@@ -24,7 +24,7 @@ This file is the complete guide for contributors. The maintainer also checks out
 
 - Chat captures design intent (PI-AGENT-003, ARCH-AGENCY-015), every implementation route returns a first draft (ARCH-AGENCY-020), and the agent that holds the intent revises the draft from its recorded deviations and the review's findings until it realizes the design, adding nothing beyond it (ARCH-AGENCY-021, ARCH-AGENCY-023, ARCH-AGENCY-024). Read `docs/architecture-intent/agency.md` before changing any implementer prompt, dispatch prompt, or result contract (ARCH-AGENCY-026).
 
-- Every commit message follows this repository's changelog contract. Use `<type>(<scope>)?: <subject>`, with type `feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `chore`, or `release`. The optional scope is lowercase. Write an imperative lowercase subject with no trailing period. About 72 characters is a readability target, not a validated limit or a reason to rewrite a commit. Reserve `feat`, `fix`, and `perf` for observable shipped-product outcomes, with subjects that stand alone as release notes. Use `chore` for CI, release-process, and repository-tooling work, including speed improvements. Add a `Changelog:` trailer when the engineering subject differs from the user-facing sentence. Pair `!` after the type with a `BREAKING CHANGE:` body paragraph stating what breaks and what the user must do. Group one complete user-visible unit per commit, including its supporting tests and refactors. The body of a fix names the intent statement that the fix restores, and the body of a commit that changes a statement names its identifier. Validate a draft message before committing by piping it to `bun run scripts/commit-contract.ts check-message`; `check --base <sha> --head <sha>` validates existing commits. Public release notes are generated from commit history: `bun run release` reads every commit whose header parses and drops the rest, so a header that does not parse is a release note lost.
+- Every commit message follows this repository's changelog contract: `<type>(<scope>)?: <subject>`, with an imperative, lowercase subject. Reserve `feat`, `fix`, and `perf` for observable shipped-product outcomes, with subjects that stand alone as release notes. Use `chore` for CI, release-process, and repository-tooling work, including speed improvements. The other types are `docs`, `refactor`, `test`, and `release`. About 72 characters is a readability target, not a limit. Add a `Changelog:` trailer when the engineering subject differs from the user-facing sentence. For a breaking change, put `!` after the type and add a `BREAKING CHANGE:` paragraph that states what breaks and what the user must do. Group one complete user-visible unit per commit, including its supporting tests and refactors. The body of a fix names the intent statement that the fix restores, and the body of a commit that changes a statement names its identifier. `bun run hooks:install` turns on the `commit-msg` hook, which refuses a message that breaks the format. `bun run release` writes the public release notes only from commits whose header parses, so a header that does not parse is a release note lost.
 
 - Startup responsiveness is load-bearing. Keep first-frame rendering, prompt input, and chat runner readiness free of noncritical synchronous work and contention. Defer optional initialization, maintenance, preloading, and views through owned background or lazy execution with contained failures. A change that can affect startup must pass `bun run test:perf`; a measured startup regression greater than 20% is never acceptable.
 - Interactive clients attach through the one resident `flywheel serve` account service. It is the only production serving owner, opens isolated project compositions on demand, and owns dormant remote wake. Do not add per-project server rendezvous, serving processes, launch aliases, or a second remote coordinator.
@@ -108,11 +108,11 @@ Reaching a skill: `action:"load"` returns one skill's instructions and names the
 
 **Always use `bun run` scripts - avoid invoking tools directly.**
 
-**A dependency change ships whole.** A unit that adds, removes, or upgrades a package commits `package.json` and `bun.lock` together, and `bun install --frozen-lockfile` must pass on the result. Its handoff to the user states that checkouts need `bun install`. `bun run install:local` runs `bun install --frozen-lockfile` before it builds, so a pull that changes dependencies never breaks the local install.
+**A dependency change ships whole.** A unit that adds, removes, or upgrades a package commits `package.json` and `bun.lock` together, and its handoff to the user states that checkouts need `bun install`.
 
 **Never set an outer shell or tool timeout on the repository's core `bun run` validation commands, including `test`, `lint`, `check:*`, and their focused variants.** These scripts own their failure aggregation, duration budgets, diagnostics, and hang guards. Let them finish so they can report every failure. If a command does not settle, inspect its live output and process state, then stop it only after identifying the hang; do not use a speculative deadline that can discard the final report.
 
-**`bun run lint`, `bun run test`, every `bun run test:integration:*` mode, and `bun run test:perf` share one validation lane per user per machine.** One of them runs at a time; a later arrival waits in order and prints who holds the lane, and its own duration budgets start only once it is admitted. Two sessions or worktrees never run gates side by side, so never bypass the lane by invoking the underlying runners or `bun test` over the whole suite directly.
+**`bun run lint`, `bun run test`, every `bun run test:integration:*` mode, and `bun run test:perf` share one validation lane per user per machine.** One of them runs at a time, and a later arrival waits in order. Never bypass the lane by invoking the underlying runners or `bun test` over the whole suite directly.
 
 Validate ordinary changes with unit tests and a focused end-to-end script that exercises the changed behavior through its real boundary. Write temporary scripts in the session scratchpad and run them outside the shared validation lane. An agent that makes a Git worktree, for example to run gates apart from concurrent work, removes it before it hands off or reports, unless it holds unpublished work, and then the report says why (ARCH-DIRECTORIES-016). Do not wrap an integration suite in a script to bypass the lane. Run integration suites rarely, primarily for release readiness, not as routine proof that a change works. Outside release readiness, run one only when explicitly requested or when a named evidence gap cannot be closed by unit tests and a focused script. Explain that gap before occupying the lane.
 
@@ -122,13 +122,11 @@ Launch a scratch script that imports `src/` with `bun --env-file=.env.test`, or 
 |---|---|---|
 | `bun run test` | Before committing a unit | Fast unit suite |
 | `bun run test:integration:no-api` | Release readiness; rarely for an explicit request or an evidence gap that focused checks cannot close | Every file under `tests/integration/` except `providers/`; needs no credentials and costs nothing |
-| `bun run lint` | Before committing a unit | TypeScript for `src` and separately for `tests` and `scripts`, oxlint including SolidJS reactivity, unused exports, file and naming limits, safety comments, terminal I/O, owned-process launches, and doc coherence |
-| `bun run check:boundaries` | After adding/moving files | Source-layer and client-host dependency enforcement |
-| `bun run check:architecture` | After adding/moving files or changing module interfaces | Module cycles, tangles, field leaks, shallow modules, wide directories, and long files (ARCH-STRUCTURE-045) against the known findings in `scripts/architecture-allowlist.ts`; fails on a new finding and on a stale entry |
-| `bun run lint:module-containment` | After changing a module, registry, module home, protocol domain, or fact family | Fails registry/home drift, foreign imports into module homes, and module-owned vocabulary outside its owner; `scripts/module-containment-allowlist.ts` is permanently empty |
+| `bun run lint` | Before committing a unit | TypeScript for `src` and separately for `tests` and `scripts`, oxlint including SolidJS reactivity, unused exports, and the repository's own gates, such as the lockfile, layer boundaries, file and naming limits, owned-process launches, and doc coherence |
+| `bun run check:boundaries` | For fast feedback after adding/moving files; `bun run lint` includes it | Source-layer and client-host dependency enforcement |
+| `bun run check:architecture` | After adding/moving files or changing module interfaces | Module cycles, tangles, field leaks, shallow modules, wide directories, and long files (ARCH-STRUCTURE-045) against the known findings in `scripts/architecture-allowlist.ts` |
+| `bun run lint:module-containment` | After changing a module, registry, module home, protocol domain, or fact family | Registry and home drift, foreign imports into module homes, and module-owned vocabulary outside its owner |
 | `bun run test:perf` | After a change that can affect startup | Builds the host archive and measures startup (empty store, large store, and a remote first attach through a loopback relay) against absolute budgets and the published baseline in one run; startup regressions above 20% fail. Run it alone on the machine; a concurrent gate inflates both |
-
-`tsconfig.json` covers `src` only, so `tests` and `scripts` are type-checked by their own project (`tsconfig.tests.json`) through `lint:test-types`. Both must stay free of type errors.
 
 Quick and full release readiness run `bun run check:role-models` against the live models.dev catalog. If a newer version exists, show the affected roles and replacements. Ask the user whether to update the shipped defaults in `ROLE_MODEL_DEFAULTS`. Do not change them without approval. If the user declines, readiness stays failed. If the catalog cannot verify a preference, readiness stays blocked.
 
@@ -142,7 +140,7 @@ These gates bind the session that owns the change. A delegated subagent runs onl
 | Integration | `tests/integration/` | Minutes |
 | Live UAT | `src/orchestration/modules/development/definitions/skills/flywheel-uat/SKILL.md` | Several minutes |
 
-**Unit tests must NOT:** make API calls, spawn real processes, use `setTimeout` >30ms, drive the live TUI, create files in the project directory or under a literal `/tmp` (use a directory under `tmpdir()`), or leave anything in the temporary directory. Remove every temporary entry in `afterEach`, `afterAll`, or `finally`; `temporaryDirectories()` and `fileTemporaryDirectory()` in `tests/helpers/directories.ts` do it for you. `bun run test` and every `bun run test:integration:*` mode give each test process its own TMPDIR and fail when anything is left in it. `tests/preload.ts` refuses every `fetch` and `WebSocket` to a host other than this machine from a test file outside `tests/integration/`, and fails the test that made the request with its URL and caller; fake the network at the seam the product exposes, such as an injected `modelsClient`. Every `bun test` process also loads `.env.test`, so git in a test reads no global or system git configuration, and no background service that such configuration starts can write into a temporary repository after the test removed it. A literal `/tmp` path bypasses that guard, so the oxlint rule `flywheel/no-tmp-literal-path` rejects one anywhere under `tests/`; a fake path uses a root that does not exist, such as `/scratch`. Any test that cannot stay fast and hermetic belongs under `tests/integration/`.
+**Unit tests must NOT:** make API calls, spawn real processes, use `setTimeout` >30ms, drive the live TUI, create files in the project directory or under a literal `/tmp`, or leave anything in the temporary directory. Make temporary directories with `temporaryDirectories()` or `fileTemporaryDirectory()` from `tests/helpers/directories.ts`, which also remove them. Fake the network at the seam the product exposes, such as an injected `modelsClient`. A fake path uses a root that does not exist, such as `/scratch`. Any test that cannot stay fast and hermetic belongs under `tests/integration/`.
 
 **Build isolation into every test and fixture.** Bun can run unrelated files in the same process. Each test must pass alone and in any order with other tests. Pair setup with cleanup when you write the test, before the first operation that can fail.
 
@@ -158,7 +156,7 @@ Fix all errors and warnings from `bun run lint` before moving on unless the fail
 
 Every lint suppression in production code must stay on one line and include `-- <reason>`. A suppression is boundary documentation, not a way to hide debt. Use `boundary:` when an external or runtime boundary makes the exception unavoidable.
 
-Fix slow tests immediately, something has gone wrong if the test suite is taking > 20 seconds to run.
+Fix slow tests immediately. `bun run test` fails when the suite exceeds the duration budget in `scripts/test-parallel.ts`.
 
 ### TUI Verification
 
@@ -166,7 +164,7 @@ Styled rendering tests inspect color and blink metadata, not only plain text.
 
 After any change affecting behavior or rendering, verify the live TUI yourself and cite the observed pane output. Load the `flywheel-uat` package. It always drives the installed binary (`bun run install:local`), never `bun run dev` and never `bin/flywheel`, and a scripted regression harness does not substitute for it. If a change only touches internals with no user-visible TUI behavior, say why live verification is not applicable.
 
-Test and UAT TUI launches use `FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS=1` to suppress automatic auth and paid-use dialogs without changing authentication, paid permissions, recorded answers, or manual dialogs. Set `0` explicitly when testing automatic dialogs; never dismiss those questions as readiness recovery. Refer to the canonical `flywheel-uat` package for the launch contract and exception pattern.
+The `flywheel-uat` harness suppresses automatic auth and paid-use dialogs with `FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS=1`, and a direct test launch of the TUI sets the same variable. Set `0` explicitly when testing automatic dialogs; never dismiss those questions as readiness recovery.
 
 ---
 
@@ -200,12 +198,9 @@ src/
   tui/             --> imports from orchestration/ + protocol/ + infra/
 ```
 
-**Dependency direction (one-way):** infra <- protocol <- workflows <- orchestration <- tui.
-
 - Import nothing from `src/` except `src/protocol/` in the three workspace members outside it (ARCH-STRUCTURE-001, ARCH-STRUCTURE-043, ARCH-PROTOCOL-003, ARCH-PROTOCOL-031): `webview/` (the web client, with host shells in `webview/local/` and `webview/editor/`), `vscode/` (the editor host, which takes the host contract from `src/protocol/client/`), and `relay/` (the phone host and the relay Worker).
-- `bun run check:boundaries` enforces all three, and `bun run lint:relay` type-checks both relay deployables against their own runtimes. `bun run lint:webview` adds the client's stylesheet gate: colours, font sizes, z-indexes, and container widths come only from `webview/src/styles/tokens.css` and its width ladder (ARCH-PROTOCOL-064).
+- Take the web client's colours, font sizes, z-indexes, and container widths only from `webview/src/styles/tokens.css` and its width ladder (ARCH-PROTOCOL-064).
 - Keep every client surface (terminal, desktop web, phone web, and editor) mounted while the thing it shows exists. UI state belongs to the surface and stays local, and network updates patch it in place (PI-INTERACTION-062, ARCH-PROTOCOL-062). Stability takes precedence over showing new data sooner. For the web method and guard tests, load the `webview-rendering` package before you change a web client surface.
-- Run `bun run check:boundaries` after any file addition or move.
 - Render ordinary TUI action buttons with `src/tui/components/controls/button.tsx`, never a copy of its styling in a new clickable box; callers own actions, keyboard routing, and progress text. Tabs, selectable rows, header chrome, and transcript-inline Stop/Detach keep their specialized rendering (ARCH-PROTOCOL-065).
 
 Each layer and module home owns one kind of concern (ARCH-STRUCTURE-002, ARCH-STRUCTURE-018, ARCH-WORKFLOWS-010), and each layer has one static module registry (ARCH-STRUCTURE-017):
@@ -228,17 +223,16 @@ Each layer and module home owns one kind of concern (ARCH-STRUCTURE-002, ARCH-ST
 
 - Make a new capability a module unless ARCH-STRUCTURE-008 lists it as kernel, and give it one line in each registry it reaches.
 - The home for each kind of code (module protocol, runtime, and client homes; workflow templates with inline briefs and output contracts; hooks; runner stacks; migrations; skills) is the routing list in `docs/architecture.md` under "Where New Code Lives". Read it before adding a file.
-- Keep the module-containment allowlist empty (ARCH-STRUCTURE-020). Module facts, retained history readers, and historical migrations compose from the installed catalog even while the module is disabled; new capability work composes from enabled admission (ARCH-STRUCTURE-029).
+- Module containment has no exceptions: a new capability adds its home and its declarations (ARCH-STRUCTURE-020). Module facts, retained history readers, and historical migrations compose from the installed catalog even while the module is disabled; new capability work composes from enabled admission (ARCH-STRUCTURE-029).
 - The kernel owns migration ordering and workspace exclusion, not module transformations (ARCH-SUBSTRATE-045).
 - Give each domain one home. Deep relative imports mean the file is in the wrong place; when a module moves, update every import, with no re-exports, bridge files, compatibility shims, or forwarding addresses (ARCH-STRUCTURE-003).
 - Put a capability that exists only for developing Flywheel in `src/orchestration/modules/development/`, which a release never installs. Nothing in `src/` branches on `isDevelopmentBuild()` to expose a tool or a definition (ARCH-STRUCTURE-013).
 - Add behavior by registration, not by editing a switch (ARCH-STRUCTURE-017). First-party modules and their tools register through `src/orchestration/modules.ts`, or `src/orchestration/credential-provider-modules.ts` for a module that claims a credential provider id, and one descriptor under `src/orchestration/modules/`. Commands register at the TUI command dispatch and controller boundary; the other registries are listed in the `typescript-bun` package.
 - A module's optional per-runner runtime is constructed only while the module is enabled, and tool factories, exposure and execution gates, and prompt fragments read it through the module's typed handle from `{ kernel, modules }` deps (ARCH-STRUCTURE-027). A module's optional process-scoped service is declared the same way and built once per process in dependency order (ARCH-RUNTIME-048).
-- State a condition that a person should see through the composition's notify seam, never by naming the notifications module (ARCH-STRUCTURE-034).
+- State a condition that a person should see through the composition's notify seam, never by naming the `project-notifications` module (ARCH-STRUCTURE-034).
 - Runtime and workflow hooks are typed callbacks on their owning boundary (ARCH-STRUCTURE-042). A hook that affects model-visible context or durable state must be inspectable and recorded (ARCH-CONTEXT-003).
 - Register every projection's lifetime with `src/infra/substrate/projection/projection-registry.ts`, and never build one per call: wrap the construction in `heldProjection(reader, key, () => createEventProjection(...))`, where the key names the family and every id the factory closes over (ARCH-SUBSTRATE-016). `createEventProjection` initializes lazily on its first awaited operation, and rebuilding it discards its cursor and repeats history.
 - Read a registered projection with `replay()`. Only an owner that feeds the projection itself through `apply()` reads `getState()` (ARCH-SUBSTRATE-016).
-- `bun run lint:projections` checks projection construction and unfed `getState()` reads through source-text patterns. These checks do not prove registration or freshness through aliases, helpers, or arbitrary source formatting.
 
 Advance derived state; never recompute it (ARCH-SUBSTRATE-017). A hot path is code that runs per store change, per stored-fact batch, per tick, per live subscription, or per member, item, or agent of a loop. Every hot path follows three rules:
 
@@ -248,9 +242,7 @@ Advance derived state; never recompute it (ARCH-SUBSTRATE-017). A hot path is co
 
 A change to a hot path ships with a work-count test at its owner: drive N changes over M members and assert the reads or state requests per change, which must not grow with M or with history length. Count them with `countStateRequests` from `tests/helpers/state-requests.ts`. Wall time is not that test.
 
-The aggregate-read part of `bun run lint:projections` parses `src/**/*.ts` and `src/**/*.tsx` with the shared tree-sitter loader. It flags unbounded `readSlice`, `capturedFacts`, and `readCapturedFacts` queries outside a syntactic `heldProjection` ancestor. It also checks `read` and `readTolerant` when every visible query key belongs to `FactQuery`. Queries resolve through object literals, lexical `const` bindings, spreads, conditional alternatives, and TypeScript expression wrappers. Every visible alternative must carry a defined `afterPosition`, `fromSeq`, `positions`, `limit`, `toolUseIds`, or `parentToolUseIds` bound; `beforePosition` alone does not count. The loop rule flags these reads and the named durable-request methods in `scripts/aggregate-reads.ts`, including `readPage` and `capturePosition`, inside `for...of`, `for...in`, or the listed array-iteration callbacks in the same function. Reviewed exceptions live in `scripts/aggregate-read-allowlist.ts`; unmatched exceptions fail.
-
-This syntax check is not complete coverage of the derived-state rule. It does not follow helper calls, imported queries, mutable query objects, aliased or computed method names, or receiver types. Unresolved queries and spreads, and opaque bound values, are trusted; their runtime values can still be unbounded. Counted `for` and `while` loops are excluded as paging or retry syntax. It cannot identify a caller's cadence, prove that a bound advances, or prove that a `heldProjection` ancestor owns the read. Review callers and use work-count tests to cover these blind spots.
+`bun run lint:projections` checks the projection and read rules from the syntax alone. The header of `scripts/aggregate-reads.ts` states what it cannot see; review the callers and use work-count tests to cover that.
 
 ---
 
@@ -261,10 +253,10 @@ No package owns these; they are this system's own substrate rules.
 | Pattern | Instead | Statement |
 |---|---|---|
 | Deterministic work modeled as an executable workflow node | Typed XState control event and `workflow:<sessionId>` fact proposal; deterministic nodes never invoke a model | ARCH-WORKFLOWS-004 |
-| Hand-extracting fields from a known fact with `asString`/`asNumber` | Decode the fact once via `parseProjectionFact`; read typed fields | ARCH-SUBSTRATE-011 |
+| Hand-extracting fields from the payload of a known fact | Decode the fact once via `parseProjectionFact`; read typed fields | ARCH-SUBSTRATE-011 |
 | Parallel idempotency key / dedup record / attempt "resumed" marker | The event-sourced conversation is the ledger; a retry replays it, never re-runs | ARCH-SUBSTRATE-038 |
 | A tool input schema whose root is a union (`oneOf`, `anyOf`, `allOf`) or anything other than one `type: "object"` schema | One flat object with a discriminating enum field such as `kind` or `action`; the handler enforces per-variant requirements; `materializeToolInputSchema` refuses any other root and the planner test materializes every registration | ARCH-TOOLS-003 |
-| A direct raw external-process launch or shell wrapper in production code | Ordinary launches use `spawnOwned`, `runOwnedCommand`, or `openExternalUrl`; explicitly authorized survival uses only `src/infra/supervision/persistent/persistent-subprocess.ts`; raw launch stays in the authority modules listed by `bun run lint:owned-processes` (`scripts/check-owned-process-launches.ts`), which enforces it | ARCH-TOOLS-022 |
+| A raw external-process launch or shell wrapper in production code | `spawnOwned`, `runOwnedCommand`, or `openExternalUrl`; explicitly authorized survival uses only `src/infra/supervision/persistent/persistent-subprocess.ts` | ARCH-TOOLS-022 |
 
 ---
 
@@ -292,7 +284,7 @@ Instrument every decision so that a person can tell what happened, when, and why
 - Per-call, per-request, and per-iteration paths log at DEBUG. `loggedOperation` in `src/infra/diagnostics/operation-log.ts` writes a start and done pair as one done record with its duration, above DEBUG only past `slowMs` or on failure (ARCH-RUNTIME-076).
 - No content in a record: ids, byte counts, hashes, and kinds only. Conversation text, tool output, prompts, and file content live in `.flywheel/flywheel.sqlite`, which `flywheel events search` reads (ARCH-RUNTIME-075).
 - Repeats coalesce: the first occurrence of a condition records, and later repeats become one count reported when the condition ends or changes. `coalesceRepeats` in `src/infra/diagnostics/repeat-coalescer.ts` does this, and an owner whose failures repeat routes them to it through the `onFailure` option of `loggedOperation` (ARCH-RUNTIME-077).
-- `src/infra/diagnostics/diagnostics-registry.ts` decides every record family's tier: `info`, `debug`, or `notable`, which reaches the default level only for a record its producer marks failed or slow. An unregistered type is DEBUG, `bun run lint:diagnostics` enforces the registry, and `tests/integration/local/diagnostics-volume-budget.test.ts` fails when steady-state log volume grows (ARCH-RUNTIME-078).
+- `src/infra/diagnostics/diagnostics-registry.ts` decides every record family's tier: `info`, `debug`, or `notable`, which reaches the default level only for a record its producer marks failed or slow. `bun run lint:diagnostics` fails when a producer in `src/` and the registry disagree, and `tests/integration/local/diagnostics-volume-budget.test.ts` fails when steady-state log volume grows (ARCH-RUNTIME-078).
 
 The folder layout, the fact and debug-log split, content-addressed tool text, the in-flight-state rule, the store maintenance commands, and the diagnostics mechanics are in `docs/architecture.md`, "Session Artifacts" and its "Diagnostics" part. Read them when adding per-session state, a fact family, or a diagnostic record. When debugging a session, load the `session-debugging` package.
 

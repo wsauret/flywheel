@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { findOwnedProcessLaunchViolations, type OwnedProcessViolation } from "../../../scripts/check-owned-process-launches.js";
+import { findOwnedProcessLaunchViolations, ownedProcessLaunchReport, type OwnedProcessViolation } from "../../../scripts/check-owned-process-launches.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 
 const temporaryDirectory = temporaryDirectories();
@@ -59,6 +59,21 @@ describe("check-owned-process-launches", () => {
       "src/infra/process-supervisor.ts:3 no-unstated-console",
       "src/infra/process-supervisor.ts:4 no-unstated-console",
     ]);
+  });
+
+  it("tells the author of a raw launch what to use, and stays quiet about it for a console violation", async () => {
+    const raw = ownedProcessLaunchReport(await withRepo((write) => {
+      write("src/infra/a.ts", "Bun.spawn([\"git\"], { windowsHide: true })\n");
+    }));
+    expect(raw).toContain("owned-processes: src/infra/a.ts:1 no-raw-launch: Bun.spawn\n");
+    for (const replacement of ["spawnOwned", "runOwnedCommand", "openExternalUrl", "src/infra/supervision/persistent/persistent-subprocess.ts"]) {
+      expect(raw).toContain(replacement);
+    }
+
+    const silentConsole = ownedProcessLaunchReport(await withRepo((write) => {
+      write("scripts/build.ts", "Bun.spawn([\"git\"])\n");
+    }));
+    expect(silentConsole).toBe("owned-processes: scripts/build.ts:1 no-unstated-console: Bun.spawn(...) without windowsHide\n");
   });
 
   it("accepts domain methods that share a launcher name but carry no launch provenance", async () => {
