@@ -1,0 +1,76 @@
+website/src/scripts/sketch.ts
+  h_4b47e9e4a8b456 7-15,37-47,108-113,115-120,122,132,147,156
+  h_4b47e9e4a8b456 1-6,16-36,48-107,114,121,123-131,133-146,148-155,157-158
+website/scripts/prepare-sketch.ts
+  s_003e077571a48f::t_61d9874a6cb492 1-3,8-15,19-30,32-33,61-117,120-125,128-188
+  h_4b47e9e4a8b456 4-7,16-18,31,34-60,118-119,126-127
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 3,35,63-71,73,93-95,101,112-122,124,137,154-163,165,204-211,213,220-226,233-239,250-255,262-269,282-287,294
+  h_4b47e9e4a8b456 9,20-32,36,38,61,131-136,310
+website/src/styles/global.css
+  h_4b47e9e4a8b456 56-57,89,106,129,161-163,166-167,169-184,187,191,208-209,211,255-269
+  h_4b47e9e4a8b456 1,3,5,7,58-59,61-62,64-72,77,85,93-94,109,113-115,117-128,130-135,137,140-141,143,147-148,151,154-157,160,164-165,168,185-186,188-189,193-194,196,200,202-203,206,210,212,215-218,221-222,235,238-239,246-250,252-253,274,276,280,282-284,287
+website/src/components/Framed.astro
+  h_4b47e9e4a8b456 1-18
+website/src/components/ProviderFlow.astro
+  h_4b47e9e4a8b456 2,11-12
+website/public/fonts/OFL-fraunces.txt
+  s_8e81d4fd31bad8::t_65a7b60f8c9015 1,5
+website/src/components/Sketch.astro
+  s_8e81d4fd31bad8::t_536e9c2b871c46 1-16
+website/src/scripts/site.ts
+  s_4f50f5fa9cd050::t_61af3276ddcb2a 6-27
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 112
+bun.lock
+  h_4b47e9e4a8b456 79
+knip.jsonc
+  h_4b47e9e4a8b456 40-44
+knip.production.jsonc
+  h_4b47e9e4a8b456 43-45
+website/README.md
+  h_4b47e9e4a8b456 15-26
+website/package.json
+  h_4b47e9e4a8b456 15
+website/src/layouts/SiteLayout.astro
+  h_4b47e9e4a8b456 11,30,33,36-39
+website/tests/site-output.test.ts
+  h_4b47e9e4a8b456 56,59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b95c8c722a8fe007db64a1181912645081b72af9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_003e077571a48f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c68-c5fb-7f43-9e50-2f2532106de0",
+        "model": "unknown"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    },
+    "s_4f50f5fa9cd050": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c6a-ddc3-7743-8426-beb72a33857c",
+        "model": "unknown"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    },
+    "s_8e81d4fd31bad8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c6a-ddc3-75a0-b0ba-838c88833b1b",
+        "model": "unknown"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
