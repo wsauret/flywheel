@@ -162,13 +162,15 @@ type TrialRequestOutcome = ProviderRequestOutcome | "refused"
 const isProviderRequestOutcome = Schema.is(ProviderRequestOutcomeSchema)
 const isRequestOutcome = (value: unknown): value is TrialRequestOutcome => value === "refused" || isProviderRequestOutcome(value)
 
-const isContentFilterStop = (response: JsonObject | undefined): boolean => response?.outcome === "ok" && response.stopReason === "content_filter"
+// Older audits recorded filtered output as a served stop. Current ones retain the stream error as well.
+const isContentFilterStop = (response: JsonObject | undefined): boolean =>
+  response?.stopReason === "content_filter" && (response.outcome === "ok" || response.outcome === "stream_error")
 
 function trialRequestOutcome(response: JsonObject | undefined, contentFilterExhausted: () => boolean): TrialRequestOutcome {
   const outcome = response?.outcome
   if (!isProviderRequestOutcome(outcome)) throw new Error("invalid model.response_received outcome")
-  if (outcome === "stream_error" && object(response?.error)?.tag === "ContentRefused") return "refused"
-  return isContentFilterStop(response) && contentFilterExhausted() ? "refused" : outcome
+  if (isContentFilterStop(response)) return contentFilterExhausted() ? "refused" : outcome
+  return outcome === "stream_error" && object(response?.error)?.tag === "ContentRefused" ? "refused" : outcome
 }
 
 /** Whether the session's last response is a content-filter stop that ended its turn as a refusal, as

@@ -101,17 +101,20 @@ describe("applyContentSubstitutions", () => {
 describe("planRefusalSubstitution", () => {
   const reason = "Could not process image";
 
-  test("a withhold note names the part kind, the call its result answers, and the provider's reason", () => {
+  test("a withhold note identifies the part and tool without raw arguments or provider wording", () => {
     const history: ConversationMessage[] = [
       { kind: "assistant", content: [{ type: "tool_use", id: "call-1", name: "read", input: { path: "a.png" } }] },
       { kind: "toolResult", toolUseId: "call-1", content: [image] },
     ];
 
-    expect(planRefusalSubstitution(history, { reason, part: { toolUseId: "call-1", partIndex: 0, kind: "image" } }, "anthropic_api")).toEqual({
-      kind: "system",
-      content: '[Flywheel withheld this image from the result of read {"path":"a.png"} because the provider refused it: Could not process image]',
+    const decision = planRefusalSubstitution(history, { reason, part: { toolUseId: "call-1", partIndex: 0, kind: "image" } }, "anthropic_api");
+    expect(decision).toMatchObject({
       contentRepair: { kind: "withhold", toolUseId: "call-1", partIndex: 0, partKind: "image" },
     });
+    expect(decision?.content).toContain("image");
+    expect(decision?.content).toContain("read");
+    expect(decision?.content).not.toContain("a.png");
+    expect(decision?.content).not.toContain(reason);
   });
 
   test("a remove note joins every removed call, and a removal before the newest assistant message does not block it", () => {
@@ -123,10 +126,14 @@ describe("planRefusalSubstitution", () => {
       { kind: "toolResult", toolUseId: "call-3", content: [{ type: "text", text: "b.png" }] },
     ];
 
-    expect(planRefusalSubstitution(history, { reason }, "anthropic_api")).toEqual({
-      kind: "system",
-      content: 'Flywheel removed your most recent tool calls (read {"path":"b.png"}; bash {"command":"ls"}) and their results from this conversation, because the provider refused the request that contained them: Could not process image. Running them again would repeat the refusal. Do not run them again; continue the task without their results, or tell the person that you cannot continue without them.',
+    const decision = planRefusalSubstitution(history, { reason }, "anthropic_api");
+    expect(decision).toMatchObject({
       contentRepair: { kind: "remove", toolUseIds: ["call-2", "call-3"] },
     });
+    expect(decision?.content).toContain("read");
+    expect(decision?.content).toContain("bash");
+    expect(decision?.content).toContain("Do not repeat");
+    expect(decision?.content).not.toContain("b.png");
+    expect(decision?.content).not.toContain(reason);
   });
 });

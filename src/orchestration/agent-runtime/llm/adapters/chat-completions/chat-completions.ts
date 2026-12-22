@@ -540,7 +540,8 @@ export async function createChatCompletionsAdapter(
               textRunOrdinal += 1;
             }
 
-            for (const tc of toolCalls.ordered) {
+            // Only a non-filtered terminal frame can complete a buffered call.
+            for (const tc of finishReason === "content_filter" ? [] : toolCalls.ordered) {
               const { input, parseError } = parseToolArguments(tc.argumentsBuffer);
               const thoughtSignature = tc.providerCallId === undefined ? undefined : reasoningDetailsByToolCallId.get(tc.providerCallId);
               yield {

@@ -209,6 +209,7 @@ function runtimeFailureResult(
   // replacement asked the run to stop. It records the run's completion, as a
   // run whose loop returned `aborted` does.
   if (failure.kind === "aborted") log.info("agent runner completed", { ...fields, terminal: failure.kind });
+  else if (failure.kind === "api_error" && failure.contentRefused) log.info("agent runner blocked by provider refusal", { ...fields, refusal: error._tag });
   else log.error("agent runner failed", { ...fields, failureKind: failure.kind, error: errorMessage(error) });
   return {
     durationMs: Date.now() - startTime,

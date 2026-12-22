@@ -58,7 +58,50 @@ export type TurnOutcome =
   | { kind: "aborted" }
   | { kind: "context_overflow"; error: ContextOverflow }
   | { kind: "output_overflow"; error: OutputOverflow }
-  | { kind: "stream_error"; error: AgentRuntimeError };
+  | { kind: "stream_error"; error: AgentRuntimeError; responseRefusal?: { toolName?: string } };
+
+/** Tracks generated output that need not reach a canonical block, and which tool drafts are still open. */
+export function createResponseEvidence() {
+  let generatedOutput = false;
+  const drafts = new Map<string, string>();
+  return {
+    get generatedOutput() { return generatedOutput; },
+    get interruptedToolName() { return [...drafts.values()].at(-1); },
+    observe(event: ProviderStreamEvent): void {
+      switch (event.kind) {
+        case "text_delta":
+          generatedOutput ||= event.text.length > 0;
+          break;
+        case "text_terminal":
+          generatedOutput ||= event.content.length > 0;
+          break;
+        case "thinking_complete":
+          generatedOutput ||= event.thinking.length > 0 || Boolean(event.signature);
+          break;
+        // A reasoning item opens with an empty delta before it produces any text.
+        case "thinking_delta":
+        case "reasoning":
+          generatedOutput = true;
+          break;
+        case "tool_input_start":
+          generatedOutput = true;
+          drafts.set(event.toolUseId, event.name);
+          break;
+        case "tool_input_delta":
+          generatedOutput ||= (event.generationText ?? event.partialJson).length > 0;
+          break;
+        case "tool_use":
+          generatedOutput = true;
+          drafts.delete(event.toolCall.id);
+          break;
+        case "stream_retry":
+          generatedOutput = false;
+          drafts.clear();
+          break;
+      }
+    },
+  };
+}
 
 export interface AssistantTurnResult {
   /** Reserved before the attempt can publish any public output. */

@@ -441,6 +441,7 @@ export async function createAnthropicAdapter(
             const thinkingBuffers = new Map<number, { thinking: string; signature: string; redacted?: boolean }>();
             let receivedMessageStop = false;
             let stopReason: CompletedStopReason = "unknown";
+            let refusalDetail: string | undefined;
 
             const providerEvents = rawStream[Symbol.asyncIterator]();
             while (true) {
@@ -528,17 +529,12 @@ export async function createAnthropicAdapter(
                     throw normalizeProviderAttemptFailure(new OutputLengthExceededError("Response truncated"));
                   }
                   stopReason = resolved.stopReason;
-                  if (resolved.refusal) {
-                    // The refusal's stop_details.explanation names what was refused
-                    // (pi `anthropic-messages.ts:1336-1340`); surface it
-                    // as a transcript notice, never as model-visible content.
+                  if (stopReason === "content_filter") {
                     // SAFETY: narrow read of the refusal wire field the SDK's
                     // MessageDeltaEvent delta type omits; string-checked before use.
                     const refusalDelta: { stop_details?: { explanation?: string | null } | null } = event.delta;
                     const explanation = refusalDelta.stop_details?.explanation;
-                    if (typeof explanation === "string" && explanation.length > 0) {
-                      yield { kind: "provider_status", message: `Model refused to continue: ${explanation}`, level: "error" } as const;
-                    }
+                    if (typeof explanation === "string" && explanation.length > 0) refusalDetail = explanation;
                   }
                 }
               } else if (event.type === "message_stop") {
@@ -567,6 +563,7 @@ export async function createAnthropicAdapter(
             yield {
               kind: "done",
               stopReason,
+              ...(refusalDetail === undefined ? {} : { refusalDetail }),
               metadata: {
                 api: "anthropic-messages",
                 provider: "anthropic",
@@ -682,11 +679,11 @@ function buildRequestTelemetryMetadata(
 
 type AnthropicStopResolution =
   | { readonly truncated: true }
-  | { readonly truncated?: undefined; readonly stopReason: CompletedStopReason; readonly refusal?: true };
+  | { readonly truncated?: undefined; readonly stopReason: CompletedStopReason };
 
 /** Maps a raw Anthropic stop_reason wire value to the canonical completed
  *  stop reason plus the reactions the stream loop owes it: `truncated` throws
- *  the typed length-recovery error, `refusal` surfaces stop_details.explanation. */
+ *  the typed length-recovery error. */
 function resolveAnthropicStopReason(raw: string): AnthropicStopResolution {
   // `model_context_window_exceeded` is truncation by the context ceiling
   // rather than by max_tokens; both get length semantics.
@@ -696,7 +693,7 @@ function resolveAnthropicStopReason(raw: string): AnthropicStopResolution {
   if (raw === "pause_turn") return { stopReason: "end_turn" };
   // `refusal` / `sensitive` surface as `content_filter` so the loop doesn't
   // silently treat them like a successful end_turn.
-  if (raw === "refusal" || raw === "sensitive") return { stopReason: "content_filter", refusal: true };
+  if (raw === "refusal" || raw === "sensitive") return { stopReason: "content_filter" };
   if (raw === "end_turn" || raw === "stop_sequence" || raw === "tool_use") return { stopReason: raw };
   // A wire value this adapter does not know stays "unknown" instead of leaking
   // into the LlmStopReason union as a raw string.

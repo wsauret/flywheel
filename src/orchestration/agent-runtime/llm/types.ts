@@ -212,7 +212,8 @@ export type ProviderStreamEvent =
   // (0: none can run). Only the loop's compaction plan owner states it.
   | { kind: "context_update"; promptTokens: number; contextWindow: number; compactionTriggerTokens?: number }
   | { kind: "provider_status"; message: string; level?: "info" | "error" }
-  | { kind: "done"; stopReason: CompletedStopReason; metadata?: AssistantMetadata }
+  /** `refusalDetail` is provider audit data, never a stream notice or assistant content. */
+  | { kind: "done"; stopReason: CompletedStopReason; metadata?: AssistantMetadata; refusalDetail?: string }
   // What a transport between the adapter and the service added to this
   // request, as the transport states it. The attempt keeps it for the
   // request's audit response and forwards it to no consumer.

@@ -239,7 +239,11 @@ describe("budget exhaust turn under failover", () => {
     expect(prepares).toBe(1);
   });
 
-  it.each(["handoff", "Handoff"])("fences and records the capped handoff (streamed name: %s)", async (streamedName) => {
+  it.each([
+    { streamedName: "handoff", stopReason: "tool_use" },
+    { streamedName: "Handoff", stopReason: "tool_use" },
+    { streamedName: "handoff", stopReason: "content_filter" },
+  ] as const)("fences and records the capped $streamedName handoff on $stopReason", async ({ streamedName, stopReason }) => {
     const prepared: StreamOptions[] = [];
     const messages: ConversationMessage[] = [];
     const pushed: AssistantWrite[] = [];
@@ -268,7 +272,7 @@ describe("budget exhaust turn under failover", () => {
         prepared.push(options);
         yield { kind: "tool_input_start", toolUseId: "forced-handoff", name: streamedName } as const;
         yield { kind: "tool_use", toolCall: { id: "forced-handoff", name: streamedName, input: {} } } as const;
-        yield { kind: "done", stopReason: "tool_use" } as const;
+        yield { kind: "done", stopReason } as const;
       },
     });
 

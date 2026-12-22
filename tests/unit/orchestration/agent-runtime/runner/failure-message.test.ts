@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { exhaustedProvidersCopy } from "../../../../../src/infra/providers/llm/errors/provider-error-copy.js"
 import { blockedFailureRecord, describeAgentFailure, formatAgentFailure } from "../../../../../src/orchestration/agent-runtime/runner/failure-message.js"
+import { workerOutcome } from "../../../../../src/orchestration/workflow-host/attempt/worker-outcome.js"
 import { PersistenceWriteRefused, type PersistenceWriteStage } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { fromStreamError } from "../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js"
 import { toFailureReason } from "../../../../../src/orchestration/agent-runtime/runner/errors.js"
@@ -95,13 +96,20 @@ describe("formatAgentFailure", () => {
     expect(formatAgentFailure({ kind: "api_error", message: "no access provider can run", copy, recovery: { kind: "none" } })).toEndWith(`ChatGPT: Connection lost. ${detail}`)
   })
 
-  it("says that the provider declined a policy refusal and gives its detail, never a lost connection or a retry", () => {
+  it("reports a terminal refusal once without provider detail, a lost connection, or a retry", () => {
     const detail = "ChatGPT backend error: This content was flagged for possible cybersecurity risk."
     const reason = toFailureReason(fromStreamError(new ContentRefusedError("openai", new ProviderRequestValidationError("OpenAI", detail), { reason: detail, part: undefined, policy: "cyber_policy" })))
-    expect(blockedFailureRecord(describeAgentFailure(reason))).toBe(
-      `Request declined. The provider declined this request under its content policy. Rephrase the message or try a different model. Switch models with /model. Provider detail: ${detail}`,
-    )
-    expect(formatAgentFailure(reason)).toBe(`Request declined: ${detail}`)
+    const copy = describeAgentFailure(reason)
+    const blocked = blockedFailureRecord(copy)
+    expect(blocked).toContain("Request declined.")
+    expect(blocked).toContain("Switch models with /model.")
+    expect(blocked).not.toContain(detail)
+    expect(copy.detail).toBeUndefined()
+    expect(formatAgentFailure(reason)).not.toContain(detail)
+    if (reason.kind !== "api_error") throw new Error("Expected an API failure")
+    const worker = workerOutcome({ servedRequests: 0, durationMs: 1, terminal: { ...reason, message: detail } })
+    expect(worker).toMatchObject({ output: "failed", failureKind: "api_error" })
+    expect(JSON.stringify(worker)).not.toContain(detail)
   })
 
   it("labels structured terminal kinds", () => {

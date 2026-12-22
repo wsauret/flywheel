@@ -57,8 +57,23 @@ describe("agent loop stream_error recovery", () => {
     expect(streamCalls).toBe(1);
   });
 
-  test("a content filter error takes the content-filter nudge and sends the next request", async () => {
+  test.each([
+    { label: "typed content filter", policy: false, output: [{ kind: "text_delta", text: "partial", blockKey: "text" }] },
+    { label: "policy stop during thinking", policy: true, output: [{ kind: "thinking_delta", text: "partial thought", blockKey: "thinking" }] },
+    { label: "policy stop as a reasoning item opens", policy: true, output: [{ kind: "thinking_delta", text: "", blockKey: "thinking" }] },
+    { label: "policy stop during tool input", policy: true, output: [
+      { kind: "reasoning", id: "reasoning", encryptedContent: "cipher", blockKey: "thinking" },
+      { kind: "tool_use", toolCall: { id: "kept", name: "read", input: { path: "kept" } } },
+      { kind: "tool_input_start", toolUseId: "draft", name: "read" },
+      { kind: "tool_input_delta", toolUseId: "draft", partialJson: '{"path":"draft argument' },
+    ] },
+  ] satisfies Array<{ label: string; policy: boolean; output: ProviderStreamEvent[] }>)("$label continues privately without repeating the declined action", async ({ policy, output }) => {
     const requests: ConversationMessage[][] = [];
+    const events: string[] = [];
+    const shown: string[] = [];
+    const echoed: Array<string | object[]> = [];
+    const providerMessage = "provider boilerplate";
+    let executions = 0;
     const client: LLMClient = { historyTarget: ownHistoryTarget,
       accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model",
       contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
@@ -66,8 +81,10 @@ describe("agent loop stream_error recovery", () => {
       async *streamWithTools(request: StreamOptions): AsyncGenerator<ProviderStreamEvent> {
         requests.push([...request.messages]);
         if (requests.length === 1) {
-          yield { kind: "text_delta", text: "partial", blockKey: "text" };
-          throw normalizeProviderAttemptFailure(new ContentFilteredError("Output blocked by content filtering policy"));
+          yield* output;
+          throw normalizeProviderAttemptFailure(policy
+            ? new ContentRefusedError("OpenAI", new Error(providerMessage), { reason: providerMessage, part: undefined, policy: "policy" })
+            : new ContentFilteredError(providerMessage));
         }
         yield { kind: "text_delta", text: "done", blockKey: "text" };
         yield { kind: "done", stopReason: "end_turn" };
@@ -77,7 +94,11 @@ describe("agent loop stream_error recovery", () => {
 
     await expect(runAgentLoop({
       client: asModelClient(client),
-      tools: await assemblyPinned(new RequestToolMap()),
+      tools: await assemblyPinned(new RequestToolMap([["read", {
+        name: "read", description: "Read", action: "file_read", isConcurrencySafe: true,
+        inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+        execute: async () => { executions++; return { content: "read", outcome: "ok" }; },
+      }]])),
       systemPrompt: stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: "/scratch",
@@ -85,16 +106,30 @@ describe("agent loop stream_error recovery", () => {
       providerSessionKey: "content-filter", promptCacheKey: "content-filter",
       artifactScopeId: "content-filter",
       retrievalSessionId: "content-filter",
-      onEvent: () => {},
+      onEvent: (event) => { events.push(event.kind); },
+      onSystemMessage: (message) => { shown.push(message); },
+      onUserMessage: (content) => { echoed.push(content); },
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
-    })).resolves.toBeDefined();
+    })).resolves.toEqual({ kind: "completed" });
 
     expect(requests).toHaveLength(2);
     const next = requests[1]!;
-    expect(next.some((message) => message.kind === "assistant" && JSON.stringify(message.content).includes("partial"))).toBe(true);
-    expect(next.at(-1)).toMatchObject({ kind: "user" });
-    expect(JSON.stringify(next.at(-1))).toContain("stopped by the provider's content filter");
+    if (!policy) expect(next.some((message) => message.kind === "assistant" && JSON.stringify(message.content).includes("partial"))).toBe(true);
+    const nudge = next.at(-1);
+    expect(nudge).toMatchObject({ kind: "user", origin: "system" });
+    expect(JSON.stringify(nudge)).toContain("permitted approach");
+    if (output.some((event) => event.kind === "tool_input_start")) expect(JSON.stringify(nudge)).toContain("read");
+    expect(JSON.stringify(next)).not.toContain("draft argument");
+    expect(JSON.stringify(next)).not.toContain(providerMessage);
+    expect(events).toContain("stream_abandoned");
+    const completedCall = output.some((event) => event.kind === "tool_use");
+    expect(events.filter((kind) => kind === "tool_use")).toHaveLength(completedCall ? 1 : 0);
+    if (completedCall) expect(next.find((message) => message.kind === "toolResult" && message.toolUseId === "kept"))
+      .toMatchObject({ kind: "toolResult", content: [{ type: "text", text: "read" }] });
+    expect(executions).toBe(completedCall ? 1 : 0);
+    expect(shown).toEqual([]);
+    expect(echoed).toEqual(["work"]);
   });
 
   describe("content refusal substitution", () => {
@@ -117,7 +152,10 @@ describe("agent loop stream_error recovery", () => {
         async *streamWithTools(request: StreamOptions): AsyncGenerator<ProviderStreamEvent> {
           requests.push([...request.messages]);
           const refusal = refuse(request.messages);
-          if (refusal) throw normalizeProviderAttemptFailure(new ContentRefusedError("Anthropic", new Error(PROVIDER_MESSAGE), { reason: REASON, part: refusal.part }));
+          if (refusal) {
+            yield { kind: "provider_response_started" };
+            throw normalizeProviderAttemptFailure(new ContentRefusedError("Anthropic", new Error(PROVIDER_MESSAGE), { reason: REASON, part: refusal.part, ...(refusal.part ? {} : { policy: "policy" }) }));
+          }
           yield { kind: "text_delta", text: "done", blockKey: "text" };
           yield { kind: "done", stopReason: "end_turn" };
         },
@@ -151,7 +189,7 @@ describe("agent loop stream_error recovery", () => {
     const toolUseIds = (messages: readonly ConversationMessage[]) => messages.flatMap((message) =>
       message.kind === "assistant" && typeof message.content !== "string" ? message.content.flatMap((block) => block.type === "tool_use" ? [block.id] : []) : []);
 
-    test("resumes an earlier withhold and reports each new image refusal to the model and live transcript", async () => {
+    test("resumes an earlier withhold and privately records each new image refusal", async () => {
       const ids = Array.from({ length: 7 }, (_, index) => `call-${index}`);
       const { run, requests, appended, shown } = await runRefusingLoop([
         { kind: "user", content: "look at the screenshots" },
@@ -167,7 +205,7 @@ describe("agent loop stream_error recovery", () => {
       expect(requests).toHaveLength(8);
       const withholds = decisions(appended);
       expect(withholds.map((decision) => decision.kind === "system" && decision.contentRepair)).toEqual(ids.map((id) => ({ kind: "withhold", toolUseId: id, partIndex: 1, partKind: "image" })));
-      expect(shown).toEqual(withholds.map((decision) => decision.content));
+      expect(shown).toEqual([]);
       const last = requests[7]!;
       expect(last.find((message) => message.kind === "toolResult" && message.toolUseId === "earlier")?.content).toEqual([{ type: "text", text: "[earlier withhold]" }]);
       expect(last.some((message) => message.kind === "toolResult" && message.content.some((part) => part.type === "image"))).toBe(false);
@@ -177,7 +215,7 @@ describe("agent loop stream_error recovery", () => {
       }
     });
 
-    test("removes the newest assistant message's calls when the named part is already withheld", async () => {
+    test("does not withhold a named part twice or remove unrelated calls", async () => {
       const { run, requests, appended } = await runRefusingLoop([
         { kind: "user", content: "look" },
         { kind: "assistant", content: [readCall("call-a"), readCall("call-b")] },
@@ -186,12 +224,10 @@ describe("agent loop stream_error recovery", () => {
         { kind: "system", content: "[withheld]", contentRepair: { kind: "withhold", toolUseId: "call-a", partIndex: 1, partKind: "image" } },
       ], (messages) => toolUseIds(messages).length > 0 ? { part: { toolUseId: "call-a", partIndex: 1, kind: "image" } } : undefined);
 
-      await expect(run).resolves.toEqual({ kind: "completed" });
+      await expect(run).rejects.toMatchObject({ _tag: "ContentRefused" });
 
-      expect(requests).toHaveLength(2);
-      const [removal] = decisions(appended);
-      expect(removal?.kind === "system" && removal.contentRepair).toEqual({ kind: "remove", toolUseIds: ["call-a", "call-b"] });
-      expect(requests[1]!.some((message) => message.kind === "user" && message.origin === "system" && message.content === removal!.content)).toBe(true);
+      expect(requests).toHaveLength(1);
+      expect(decisions(appended)).toEqual([]);
     });
 
     test("a second pathless refusal after the removal ends the run with the provider's message", async () => {
@@ -217,28 +253,33 @@ describe("agent loop stream_error recovery", () => {
       { kind: "toolResult", toolUseId: "call-a", content: [image] },
       { kind: "assistant", content: [readCall("call-b")] },
       { kind: "toolResult", toolUseId: "call-b", content: [{ type: "text", text: "listing" }] },
+      { kind: "assistant", content: "I have the listing." },
+      { kind: "user", content: "continue", origin: "human" },
     ];
     const locatedAfterPathless = (messages: readonly ConversationMessage[]): Refusal => toolUseIds(messages).includes("call-b") ? {} : { part: { toolUseId: "call-a", partIndex: 0, kind: "image" } };
 
-    test("a located refusal after the removal's one retry ends the run", async () => {
-      const { run, requests, appended } = await runRefusingLoop([...removable], locatedAfterPathless);
+    test("a marker-only refusal removes the latest tool exchange once and later withholds a newly located part", async () => {
+      const { run, requests, appended } = await runRefusingLoop([...removable], (messages) =>
+        toolUseIds(messages).includes("call-b") || firstImage(messages) ? locatedAfterPathless(messages) : undefined);
 
-      await expect(run).rejects.toMatchObject({ _tag: "ContentRefused", message: PROVIDER_MESSAGE });
+      await expect(run).resolves.toEqual({ kind: "completed" });
 
-      expect(requests).toHaveLength(2);
-      expect(decisions(appended).map((decision) => decision.kind === "system" && decision.contentRepair?.kind)).toEqual(["remove"]);
+      expect(requests).toHaveLength(3);
+      expect(decisions(appended).map((decision) => decision.contentRepair?.kind)).toEqual(["remove", "withhold"]);
+      expect(toolUseIds(requests[2]!)).toEqual(["call-a"]);
+      expect(firstImage(requests[2]!)).toBeUndefined();
     });
 
-    test("a located refusal ends a run resumed after a removal", async () => {
+    test("a run resumed after a removal can still withhold a newly located part", async () => {
       const { run, requests, appended } = await runRefusingLoop([
         ...removable,
         { kind: "system", content: "[removed]", contentRepair: { kind: "remove", toolUseIds: ["call-b"] } },
-      ], locatedAfterPathless);
+      ], firstImage);
 
-      await expect(run).rejects.toMatchObject({ _tag: "ContentRefused", message: PROVIDER_MESSAGE });
+      await expect(run).resolves.toEqual({ kind: "completed" });
 
-      expect(requests).toHaveLength(1);
-      expect(decisions(appended)).toEqual([]);
+      expect(requests).toHaveLength(2);
+      expect(decisions(appended)).toMatchObject([{ contentRepair: { kind: "withhold", toolUseId: "call-a" } }]);
     });
 
     test("a pathless refusal with no tool calls to remove ends the run at once", async () => {

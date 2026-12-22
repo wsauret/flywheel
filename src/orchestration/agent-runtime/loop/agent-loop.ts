@@ -36,7 +36,6 @@ import { createRunEndProcessNotice } from "./nudges/run-end-process-notice.js";
 import { createCleanupReminders } from "./nudges/cleanup-reminders.js";
 import { createContextAdmission } from "../compaction/compaction-policy.js";
 import type { ToolCall } from "../llm/types.js";
-import { planRefusalSubstitution } from "../llm/history/content-substitution.js";
 import { createStreamedEditTurn } from "./tool-calls/streamed-edit-turn.js";
 import { prepareLocalTokenizer } from "../../../infra/providers/local-tokenizer.js";
 import { trackTurnHop } from "./turn-hop.js";
@@ -102,7 +101,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const turnBudget = createLoopTurnBudget(options.maxLLMCalls, handoffRequired, options.turnBudgetOverride);
   const cleanupReminders = createCleanupReminders(options, handoffRequired);
   const handoffTracker = createHandoffTracker({ background: options.background?.tasks, reminder: cleanupReminders.atHandoff, onStarted: lifecycle?.onHandoffStarted });
-  const contentFilter = createContentFilterRecovery({ providerSessionKey: options.providerSessionKey, pushUser, onSystemMessage: options.onSystemMessage });
+  const contentFilter = createContentFilterRecovery({
+    history: () => preparation.messages, providerSessionKey: options.providerSessionKey, pushMessage,
+  });
   const pendingWorkNudge = createPendingWorkNudge({ providerSessionKey: options.providerSessionKey, pushUser });
   const runEndProcessNotice = createRunEndProcessNotice();
 
@@ -144,6 +145,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const consumed = await consumeAgentLoopMessageInput(message, start, preserve, messageInputEffects);
       // Input that starts the turn before the Resume does supersedes the cut.
       if (start) continuedWait = undefined;
+      if (message.origin === "human" || message.origin === "session") contentFilter.progress();
       meetOpenWait({ ...message, content: message.text });
       return consumed;
     },
@@ -289,8 +291,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // end. The chat closes its conversation writer's turn and its transcript
   // turn here, and workflow observers nudge here, so firing it mid-loop splits
   // one turn in two. Per-request durability rides flushCanonicalMessages instead.
-  const endCompletedTurn = (contentRefused = false): Promise<void> =>
-    Promise.resolve(lifecycle?.onTurnEnded?.({ handoffWritten: false, turnCount: state.turn, ...(contentRefused ? { contentRefused: true } : {}), runtimeConfig: surface.current().runtimeConfig }));
+  const endCompletedTurn = (): Promise<void> =>
+    Promise.resolve(lifecycle?.onTurnEnded?.({ handoffWritten: false, turnCount: state.turn, runtimeConfig: surface.current().runtimeConfig }));
   // A model turn finished with nothing left to run. Every human message gets
   // visible reply text before the loop goes quiet: a silent park would leave
   // the user staring at nothing while the model's answer sits in a thinking
@@ -298,7 +300,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // the logical turn, before its end, and its writes stay in that turn. Any
   // other finish ends the turn, and resolveTurnEnd drains what the end's
   // observers enqueued.
-  const finishTurn = async (turnSignal: AbortSignal, contentRefused = false): Promise<"continue" | AgentLoopTerminal> => {
+  const finishTurn = async (turnSignal: AbortSignal): Promise<"continue" | AgentLoopTerminal> => {
     if (closureMode === "park" && !turnSignal.aborted && replyNudge.consumeNudge()) {
       log.info("silent reply while user awaits; injecting reply nudge instead of ending the turn", { turnCount: state.turn, providerSessionKey: options.providerSessionKey });
       await pushUser(SILENT_REPLY_NUDGE);
@@ -310,7 +312,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const cleanup = turnSignal.aborted || state.wait ? undefined : await cleanupReminders.atTurnEnd();
     if (cleanup) { await pushUser(cleanup); return "continue"; }
     if (!turnSignal.aborted && !state.wait && !state.personWait && await remindUnfinishedTasks(options, preparation)) return "continue";
-    if (!state.wait || closureMode !== "handoff") await endCompletedTurn(contentRefused);
+    if (!state.wait || closureMode !== "handoff") await endCompletedTurn();
     return resolveTurnEnd(turnSignal);
   };
   // What follows the compaction a plan asked for, whether its checkpoint
@@ -581,6 +583,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       if (usageAnchor) contextAnchor.observeApiUsage(usageAnchor, sentRequestSnapshot);
       if (attemptSettled.turn.outcome.kind === "ok" && !turnSignal.aborted) compactionState.observeCache(usageAnchor, sentRequestSnapshot, candidate.attempt, servingStartedAt, candidate.prepared.cacheRetention);
       const batch = attemptSettled.batch;
+      if (attemptSettled.turn.outcome.kind === "ok" || batch.toolResults.some((result) => result.outcome === "ok")) contentFilter.progress();
       let policy: "continue" | AgentLoopTerminal | typeof finishTurn | undefined;
       if (batch.suspended || signal?.aborted) policy = { kind: "aborted" };
       else if (!interruptSignal.aborted) {
@@ -650,7 +653,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 
     const { assistantContent, toolCalls, outcome } = settled.turn;
 
-    const stopReason = outcome.kind === "ok" ? outcome.stopReason : "unknown";
+    const stopReason = outcome.kind === "ok" ? outcome.stopReason
+      : outcome.kind === "stream_error" && outcome.responseRefusal ? "content_filter" : "unknown";
     tally.stopReason = stopReason;
 
     switch (outcome.kind) {
@@ -695,13 +699,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       }
       case "stream_error": {
         if (compactionState.hasPlanned()) break;
-        if (outcome.error._tag === "ContentRefused") {
-          const decision = planRefusalSubstitution(preparation.messages, outcome.error, preparation.planned.accessProvider);
-          if (decision) {
-            await pushMessage(decision);
-            continue;
-          }
-        }
+        if (await contentFilter.recover(outcome, {
+          turnCount: state.turn, accessProvider: preparation.planned.accessProvider, tools: requestSurface.usableToolNames,
+          handoffRequired, handoffNotice: handoffTracker.isHandingOff ? HANDOFF_OWED_NOTICE : undefined,
+        })) continue;
         throw outcome.error;
       }
       case "incomplete": break;
@@ -718,14 +719,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // A save round that has not saved yet asks again, also after a text-only or failed response.
     if (compactionState.hasPlanned()) continue;
 
-    const filtered = await contentFilter.observe({ stopReason, hadToolCalls: toolCalls.length > 0, turnCount: state.turn });
-    if (filtered === "retry") continue;
-
     // A one-shot single request that may call no tool, such as a side call,
     // ends on its answer: its refused calls cannot earn it another request.
     if (toolCalls.length === 0 || (closureMode === "oneshot" && options.maxLLMCalls === 1 && requestSurface.usableToolNames.size === 0)) {
       log.debug("response completed", { stopReason, turnCount: state.turn, hadOutput: hasAssistantOutput(assistantContent), toolCalls: toolCalls.length, executableTools: requestSurface.tools.size, providerSessionKey: options.providerSessionKey });
-      const end = await finishTurn(requestSignal, filtered === "refused");
+      const end = await finishTurn(requestSignal);
       if (end === "continue") continue;
       return end;
     }

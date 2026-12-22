@@ -16,7 +16,7 @@ export function workerOutcome(result: AgentRunResult): AgentOutcome {
     case "input_closed": return failed(terminal.kind, "Worker input source closed mid-run. This indicates a runtime bug: an agent's input queue must outlive its worker.")
     case "output_overflow":
     case "aborted": return failed(terminal.kind, formatAgentFailure(terminal))
-    case "api_error":
+    case "api_error": return failed(terminal.kind, formatAgentFailure(terminal), terminal.contentRefused ? undefined : terminal.message)
     case "model_unavailable":
     case "transient_disconnect":
     case "stream_stalled":

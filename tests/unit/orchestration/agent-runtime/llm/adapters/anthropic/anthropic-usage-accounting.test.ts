@@ -299,7 +299,7 @@ describe("Anthropic usage accounting", () => {
     expect(done).toMatchObject({ stopReason: "unknown" });
   });
 
-  it("surfaces the refusal explanation as a provider_status notice", async () => {
+  it("retains the refusal explanation in the terminal frame without publishing a notice", async () => {
     streamEvents = [
       MESSAGE_START,
       {
@@ -314,11 +314,9 @@ describe("Anthropic usage accounting", () => {
     const { events, error } = await collectWithError(client);
 
     expect(error).toBeUndefined();
-    const status = events.find((event) => event.kind === "provider_status");
-    expect(status).toMatchObject({ level: "error" });
-    expect(status?.kind === "provider_status" && status.message).toContain("cannot help with that request");
+    expect(events.some((event) => event.kind === "provider_status")).toBe(false);
     const done = events.find((event) => event.kind === "done");
-    expect(done).toMatchObject({ stopReason: "content_filter" });
+    expect(done).toMatchObject({ stopReason: "content_filter", refusalDetail: "cannot help with that request" });
   });
 
   it("does not report an empty stream as successful after caller cancellation", async () => {

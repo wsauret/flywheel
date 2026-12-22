@@ -7,7 +7,7 @@ type AssistantMessage = Extract<ConversationMessage, { kind: "assistant" }>;
 type ToolResultMessage = Extract<ConversationMessage, { kind: "toolResult" }>;
 type DecisionMessage = Extract<ConversationMessage, { kind: "system" }> & { contentRepair: NonNullable<Extract<ConversationMessage, { kind: "system" }>["contentRepair"]> };
 interface Withheld { readonly partIndex: number; readonly partKind: "text" | "image"; readonly note: string }
-interface Refusal { readonly reason: string; readonly part?: RefusedPart }
+interface Refusal { readonly reason: string; readonly part?: RefusedPart; readonly reportBlocker?: string }
 
 const log = Log.create({ service: "content-substitution" });
 
@@ -54,10 +54,8 @@ export function applyContentSubstitutions(messages: readonly ConversationMessage
  *  with the provider's error. Writes one INFO record per refusal with the decision's kind and the refusal's
  *  shape, never its content; otherwise linear in the history.
  *
- *  A removal after the newest assistant message means the last-resort retry was already refused, so nothing is
- *  planned. A located part that is not yet withheld is withheld. Otherwise the tool calls of the newest assistant
- *  message are removed, when it has any. The decision's `content` is its note: the transcript notice and the
- *  text the model receives. */
+ *  A located part that is not yet withheld is withheld, even after a removal. An unlocated refusal can
+ *  remove the latest tool exchange once. The decision's `content` is the private note the model receives. */
 export function planRefusalSubstitution(history: readonly ConversationMessage[], refusal: Refusal, accessProvider: AccessProviderId): DecisionMessage | undefined {
   const { part } = refusal;
   const decision = planContentSubstitution(history, refusal);
@@ -70,27 +68,28 @@ export function planRefusalSubstitution(history: readonly ConversationMessage[],
 }
 
 function planContentSubstitution(history: readonly ConversationMessage[], refusal: Refusal): DecisionMessage | undefined {
-  const newest = history.findLastIndex((message) => message.kind === "assistant");
-  if (history.slice(newest + 1).some((message) => isDecision(message) && message.contentRepair.kind === "remove")) return undefined;
-
-  const { part, reason } = refusal;
-  if (part && !history.some((message) => isDecision(message) && message.contentRepair.kind === "withhold"
-    && message.contentRepair.toolUseId === part.toolUseId && message.contentRepair.partIndex === part.partIndex)) {
+  const { part, reportBlocker = "If you cannot continue, report what you cannot complete." } = refusal;
+  const guidance = `Do not repeat the declined action. Use a different permitted approach. ${reportBlocker}`;
+  if (part) {
+    if (history.some((message) => isDecision(message) && message.contentRepair.kind === "withhold"
+      && message.contentRepair.toolUseId === part.toolUseId && message.contentRepair.partIndex === part.partIndex)) return undefined;
     // SAFETY: the refused request was built from this history, which pairs every tool result with its call.
     const call = history.flatMap(toolCalls).find((block) => block.id === part.toolUseId)!;
     return {
       kind: "system",
-      content: `[Flywheel withheld this ${part.kind} from the result of ${describeCall(call)} because the provider refused it: ${reason}]`,
+      content: `The provider declined a part (${part.kind}) from the ${call.name} result. ${guidance}`,
       contentRepair: { kind: "withhold", toolUseId: part.toolUseId, partIndex: part.partIndex, partKind: part.kind },
     };
   }
 
-  const newestAssistant = history[newest];
-  const removed = newestAssistant === undefined ? [] : toolCalls(newestAssistant);
-  if (removed.length === 0) return undefined;
+  const latest = history.findLast((message) =>
+    (isDecision(message) && message.contentRepair.kind === "remove") || toolCalls(message).length > 0);
+  if (latest?.kind !== "assistant") return undefined;
+  const removed = toolCalls(latest);
+  const names = [...new Set(removed.map((call) => call.name))].join(", ");
   return {
     kind: "system",
-    content: `Flywheel removed your most recent tool calls (${removed.map(describeCall).join("; ")}) and their results from this conversation, because the provider refused the request that contained them: ${/[.!?]$/.test(reason) ? reason : `${reason}.`} Running them again would repeat the refusal. Do not run them again; continue the task without their results, or tell the person that you cannot continue without them.`,
+    content: `The provider declined the request containing the latest tool exchange (${names}). Its calls and results are withheld. ${guidance}`,
     contentRepair: { kind: "remove", toolUseIds: removed.map((block) => block.id) },
   };
 }
@@ -100,10 +99,6 @@ type ToolUseBlock = Extract<ContentBlock, { type: "tool_use" }>;
 function toolCalls(message: ConversationMessage): ToolUseBlock[] {
   if (message.kind !== "assistant" || typeof message.content === "string") return [];
   return message.content.filter((block): block is ToolUseBlock => block.type === "tool_use");
-}
-
-function describeCall(call: ToolUseBlock): string {
-  return `${call.name} ${JSON.stringify(call.input)}`;
 }
 
 function isDecision(message: ConversationMessage): message is DecisionMessage {

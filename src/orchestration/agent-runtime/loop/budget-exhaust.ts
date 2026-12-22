@@ -290,6 +290,7 @@ async function attemptExhaustionTurn(input: ExhaustionStreamInput & BudgetReques
           observedCalls.push(registered);
           return registered;
         },
+        onStreamAbandoned: (reason) => input.onEvent({ kind: "stream_abandoned", reason }),
       }, async (attempt) => {
         const settled = await input.turn.settle<SettledTurn<AssistantTurnResult>, PersistenceWriteRefused>((publishSettlement) => settleTurn({
           dispatcher,
@@ -309,11 +310,12 @@ async function attemptExhaustionTurn(input: ExhaustionStreamInput & BudgetReques
         const handedOff = settled.batch.toolResults.some((result) => observedCalls.some((call) => call.name === handoffToolName && call.id === result.toolUseId));
         const outcome = settled.turn.outcome;
         const handoffWritten = handoffToolName !== undefined && input.handoffTracker.recordBatch(observedCalls, settled.batch.toolResults, outcome.kind);
+        const handoffSurvivedRefusal = handoffWritten && outcome.kind === "stream_error" && outcome.responseRefusal !== undefined;
         return {
           value: {
             answered: settled.turn.assistantContent.length > 0 && (handedOff || observedCalls.length === 0),
             handoffWritten,
-            ...(outcome.kind === "stream_error" || outcome.kind === "context_overflow" ? { failure: outcome.error } : {}),
+            ...(!handoffSurvivedRefusal && (outcome.kind === "stream_error" || outcome.kind === "context_overflow") ? { failure: outcome.error } : {}),
           },
           stop: handedOff,
         };

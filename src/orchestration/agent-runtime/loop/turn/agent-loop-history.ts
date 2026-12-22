@@ -14,7 +14,7 @@ import { isAnthropicNarration } from "../../../../infra/providers/llm/anthropic-
 type ToolResultMessage = Extract<ConversationMessage, { kind: "toolResult" }>;
 
 /** One canonical append funnel for produced content, tool results, and user input.
- * Produced content is redacted; human-typed content passes through unchanged. A system message is echoed to
+ * Produced content is redacted; human-typed content passes through unchanged. A public system message is echoed to
  * `onSystemMessage` from its committed content, so the live transcript shows the row a reopen projects. */
 export function createLoopMessageWriters(input: {
   messages(): ConversationMessage[];
@@ -30,7 +30,7 @@ export function createLoopMessageWriters(input: {
       input.messages().push(visible);
     } else input.messages().push(message);
     await input.history.append(message, entryId);
-    if (message.kind === "system") input.onSystemMessage?.(message.content);
+    if (message.kind === "system" && message.contentRepair === undefined) input.onSystemMessage?.(message.content);
     return message;
   };
   return {

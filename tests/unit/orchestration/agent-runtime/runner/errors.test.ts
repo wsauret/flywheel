@@ -31,7 +31,9 @@ describe("content refusal on the runtime channel", () => {
     expect(typed.message).toBe(original)
     expect(typed.reason).toBe(refused.reason)
     expect(typed.part).toEqual(part)
-    expect(toFailureReason(typed)).toEqual({ kind: "api_error", message: original, recovery: { kind: "none" }, contentRefused: true })
+    const failure = toFailureReason(typed)
+    expect(failure).toMatchObject({ kind: "api_error", recovery: { kind: "none" }, contentRefused: true })
+    expect(JSON.stringify(failure)).not.toContain(original)
   })
 })
 

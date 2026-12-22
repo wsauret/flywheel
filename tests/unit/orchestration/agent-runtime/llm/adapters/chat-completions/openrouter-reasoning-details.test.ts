@@ -49,6 +49,22 @@ function toolCallChunks(detailPosition: "before" | "after"): Array<UnknownRecord
 }
 
 describe("OpenRouter reasoning_details capture", () => {
+  test.each(['{"path":', '{"path":"a"}'])("does not complete a buffered tool call after a content filter stop: %s", async (args) => {
+    const chunks = [
+      { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_abc", function: { name: "read", arguments: args } }] } }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: "content_filter" }], usage: { prompt_tokens: 10, completion_tokens: 5 } },
+    ];
+    const adapter = await createChatCompletionsAdapter(wireClient(chunks), "claude-opus-4-8", MODEL_INFO, { accessProvider: "openrouter" });
+    const events = [];
+    for await (const event of adapter.streamWithTools({ messages: [{ kind: "user", content: "hi" }], tools: [], systemPrompt: stableSystemPrompt("") })) {
+      events.push(event);
+    }
+
+    expect(events.some((event) => event.kind === "tool_input_delta")).toBe(true);
+    expect(events.some((event) => event.kind === "tool_use")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ kind: "done", stopReason: "content_filter" });
+  });
+
   test.each(["before", "after"] as const)(
     "binds an encrypted detail arriving %s the tool-call delta as thoughtSignature",
     async (position) => {

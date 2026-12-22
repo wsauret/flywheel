@@ -12,7 +12,7 @@ Flywheel orders failover candidates by spend class: included subscription use fi
 
 ## PI-MODEL-059: A failure the request caused is reported at once
 
-When the request itself caused a failure, such as a rejected or malformed request, bad credentials, or an error the provider did not classify, Flywheel reports it at once instead of trying other candidates. The report names that failure and never describes it as spent quota or credits. The one exception is bad credentials on a provider whose accounts never rotate (PI-MODEL-094): when the person does not log in again, the request moves to another provider.
+Except for content refusals (PI-MODEL-031), Flywheel reports request failures such as malformed requests, bad credentials or unclassified errors at once without trying other candidates. The report names the failure, never spent quota or credits. For bad credentials on a provider whose accounts never rotate (PI-MODEL-094), the request moves to another provider when the person does not log in again.
 
 ## PI-MODEL-060: A failing candidate is retried in place before failover
 
@@ -344,9 +344,9 @@ An agent can list the models that its session can use now under the active profi
 
 The model settings list the Benchmark Judge role only while the development module is on. A model set for that role stays saved while the module is off or absent, and applies again when it is back on.
 
-## PI-MODEL-031: A refusal of conversation content does not end the run
+## PI-MODEL-031: Agents handle content refusals privately
 
-Each time a provider refuses content in the conversation that Flywheel has not yet withheld, Flywheel withholds it from the model, tells the model and the person what it withheld and why, and continues. When Flywheel cannot find the refused content, it removes the latest tool calls and their results, tells the model not to run them again, and tries once more. If the provider still refuses, the run ends with the provider's error. Withheld or removed content stays withheld for every later request on every provider, and a resumed session that already holds refused content recovers the same way.
+Flywheel handles content refusals privately, including after restart. When a provider stops a reply, the agent keeps completed work and gets guidance to try a different permitted approach. For refused input, Flywheel withholds each identified part or, if unidentified, the latest tool calls and results once. They stay withheld on every provider. The agent never repeats the refused action. Only a stuck agent asks how to proceed and may suggest changing models. A child waits for its parent’s reply. The root chat uses Ask User. If the provider prevents even that reply, Flywheel reports the blocker once.
 
 ## PI-MODEL-032: The environment and the project select the auth profile
 

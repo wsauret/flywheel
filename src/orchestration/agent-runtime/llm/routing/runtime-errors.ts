@@ -41,8 +41,8 @@ export class StreamStalled extends Schema.TaggedError<StreamStalled>()("StreamSt
   attribution: StallAttributionSchema,
 }) {}
 class ApiOverloaded extends Schema.TaggedError<ApiOverloaded>()("ApiOverloaded", { message: Schema.String }) {}
-/** The provider refused the request because of conversation content. `message` is the provider failure text
- *  the person reads, `reason` the provider's own words, `part` the canonical tool result part it names, and
+/** The provider refused the request because of conversation content. `message` is the audited provider failure text,
+ *  `reason` the provider's own words, `part` the canonical tool result part it names, and
  *  `policy` the provider's code when it refused the content under its usage policy. */
 class ContentRefused extends Schema.TaggedError<ContentRefused>()("ContentRefused", {
   message: Schema.String,
@@ -51,7 +51,7 @@ class ContentRefused extends Schema.TaggedError<ContentRefused>()("ContentRefuse
   policy: Schema.optionalKey(Schema.String),
 }) {}
 /** The provider's content filter stopped the response after the request was accepted. */
-class ContentFiltered extends Schema.TaggedError<ContentFiltered>()("ContentFiltered", { message: Schema.String }) {}
+export class ContentFiltered extends Schema.TaggedError<ContentFiltered>()("ContentFiltered", { message: Schema.String }) {}
 export class AgentAborted extends Schema.TaggedError<AgentAborted>()("AgentAborted", {}) {}
 export class ProviderAuditSettlementError extends Schema.TaggedError<ProviderAuditSettlementError>()("ProviderAuditSettlementError", { message: Schema.String }) {}
 

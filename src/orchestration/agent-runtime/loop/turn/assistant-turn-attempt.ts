@@ -12,7 +12,7 @@ import { durationMs } from "../../../../infra/diagnostics/operation-log.js";
 import { probeLoopUnit } from "../../../../infra/diagnostics/event-loop-lag.js";
 import { summarizeProviderError, type ProviderErrorDiagnostic } from "../../../../infra/providers/llm/errors/provider-error-diagnostic.js";
 import { classifyApiError } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
-import { type AgentRuntimeError, ApiError, fromStreamError, ProviderAuditSettlementError, StreamStalled } from "../../llm/routing/runtime-errors.js";
+import { type AgentRuntimeError, ApiError, ContentFiltered, fromStreamError, ProviderAuditSettlementError, StreamStalled } from "../../llm/routing/runtime-errors.js";
 import { normalizeProviderAttemptFailure, ProviderAttemptFailure, type ProviderFailure } from "../../llm/stream/provider-failure.js";
 import { type AssistantMetadata, type LLMClient, type ProviderRequestAttribution, providerRequestAttribution, presentToolHistory, type ProviderStreamEvent, type RepetitionGuard, type ServingAttempt, type ServingCandidate, type StreamOptions } from "../../llm/types.js";
 import { type LlmStopReason, modelFamilyApi } from "../../../../infra/providers/llm/conversation/messages.js";
@@ -25,7 +25,7 @@ import type { ModelInteractionProfile } from "../../request/prompt/model-interac
 import type { PromptHistoryLowering, ProviderRequestIdentity } from "../../../session/runtime-facts/provider-request-audit-types.js";
 import { applyHistoryLowering, imageLimitCut, planHistoryLowering, type ProviderHistoryTarget } from "../../llm/history/provider-history.js";
 import type { PreparedRequestAttempt } from "../../request/request-tool-surface.js";
-import { type AssistantTurnResult, handleStreamEvent, settledTextOf, type TurnOutcome } from "./assistant-turn-result.js";
+import { type AssistantTurnResult, createResponseEvidence, handleStreamEvent, settledTextOf, type TurnOutcome } from "./assistant-turn-result.js";
 import { hasAssistantOutput } from "./assistant-output.js";
 import { createRequestStreamTelemetry } from "./stream-telemetry.js";
 import { isProviderResponseEvent, type PrefixHoldTicket } from "./prompt-prefix-hold.js";
@@ -172,6 +172,7 @@ type AttemptCandidate = Pick<ServingCandidate, "attempt" | "prepared" | "history
  *  history lowered for its target (`lowerProviderHistory`), and the audit records the lowered prompt with its edits. */
 export function createAssistantAttempt(candidate: AttemptCandidate, input: AssistantAttemptInput, prepared: PreparedRequestAttempt | undefined) {
   const result = initialResult();
+  const evidence = createResponseEvidence();
   const start = performance.now();
   let auditHandle: ProviderRequestAuditHandle | undefined;
   let streamTelemetry: ReturnType<typeof createRequestStreamTelemetry>;
@@ -210,11 +211,27 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
       }
       if (!hasAssistantOutput(result.assistantContent)) releaseIdentity();
       if (localFailure) throw localFailure.error;
+      // A terminal filter frame has no thrown provider failure for the walk to abandon.
+      if (!failure && result.outcome.kind === "stream_error" && result.outcome.responseRefusal) input.onStreamAbandoned?.("failed");
     })();
     return closure;
   };
   const releaseIdentity = (): void => {
     if (result.entryId !== undefined) input.releaseMessageId?.(result.entryId);
+  };
+  function settleRefusal(error: AgentRuntimeError): boolean {
+    if (error._tag !== "ContentFiltered" && error._tag !== "ContentRefused") return false;
+    const stoppedOutput = error._tag === "ContentFiltered" || (error.policy !== undefined && error.part === undefined && evidence.generatedOutput);
+    const toolName = evidence.interruptedToolName;
+    const responseRefusal = toolName !== undefined && candidate.prepared.tools.some((tool) => tool.name === toolName) ? { toolName } : {};
+    finalizeOutcome(result, { kind: "stream_error", error, ...(stoppedOutput ? { responseRefusal } : {}) }, { ...replayIdentity, ...requestEffort });
+    return true;
+  }
+  const settleFilteredFrame = () => {
+    if (result.terminalEvent?.stopReason !== "content_filter") return;
+    const error = new ContentFiltered({ message: result.terminalEvent.refusalDetail ?? "The provider's content filter stopped the response." });
+    result.terminalEvent = undefined;
+    settleRefusal(error);
   };
   const stream = async (settlementSignal?: AbortSignal): Promise<AssistantTurnResult> => {
     const signal = settlementSignal ? mergeAbortSignals(input.signal, settlementSignal) : input.signal;
@@ -291,6 +308,7 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
       // carry the same modelRequestId as its tool.input.completed fact.
       const stamped = attachModelRequestId(attributed, auditHandle?.requestId);
       const canonicalEvent = canonicalizeToolEvent(input, stamped);
+      evidence.observe(canonicalEvent);
       const publication = handleStreamEvent(canonicalEvent, result);
       // Synchronous unless the debug tier records the event through a writer that acknowledges later.
       const telemetryRecorded = streamTelemetry?.observeNormalized(canonicalEvent);
@@ -309,7 +327,7 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
     if (signal?.aborted) {
       endedUnanswered = true;
       finalizeOutcome(result, { kind: "aborted" }, { ...replayIdentity, ...requestEffort });
-    }
+    } else settleFilteredFrame();
     return result;
   } catch (err) {
     if (signal?.aborted && err === signal.reason) {
@@ -336,6 +354,7 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
     const typed = needsAttribution
       ? new StreamStalled({ message: streamError.message, attribution: { kind: "provider", provider: stalledProvider } })
       : attributedAuthFailure(streamError, failure, serving);
+    if (settleRefusal(typed)) return result;
     const recoverable = classifyRecoverable(typed);
     // The attempt records its own trip, because a turn can settle on the trip without the walk resampling it.
     if (failure?._tag === "DegenerateRepetitionFailure") {
@@ -509,11 +528,7 @@ function classifyRecoverable(typed: AgentRuntimeError): TurnOutcome | null {
     case "TransientDisconnect":
     case "StreamStalled":
     case "ApiOverloaded":
-    case "DegenerateRepetition":
-    case "ContentRefused": return { kind: "stream_error", error: typed };
-    // The filter stopped an accepted response: it settles as one, with the
-    // content streamed so far, and the loop's content-filter nudge continues it.
-    case "ContentFiltered": return { kind: "ok", stopReason: "content_filter" };
+    case "DegenerateRepetition": return { kind: "stream_error", error: typed };
     default: return null;
   }
 }
@@ -546,8 +561,8 @@ function outcomeStopReason(outcome: TurnOutcome): LlmStopReason {
     case "incomplete": return "error";
     case "aborted": return "aborted";
     case "context_overflow":
-    case "output_overflow":
-    case "stream_error": return "error";
+    case "output_overflow": return "error";
+    case "stream_error": return outcome.responseRefusal ? "content_filter" : "error";
   }
 }
 

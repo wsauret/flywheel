@@ -96,7 +96,7 @@ Tool calls display typed filesystem paths relative to the execution directory an
 
 ## PI-INTERACTION-148: Failures read as plain explanations
 
-Tool failures show concise plain-text explanations of what happened, not serialized error envelopes. A failed subagent row shows one short error explanation, followed in a quieter style by the provider's detail when it has one. It never tells the person to retry by sending a message.
+Tool failures show concise plain-text explanations, not serialized error envelopes. A failed subagent row gives one short explanation. It shows available provider detail in a quieter style except for content refusals. It never tells the person to retry by sending a message.
 
 ## PI-INTERACTION-149: A code-tool script reads as its tool calls
 
@@ -456,7 +456,7 @@ People can edit a session's tab title and longer description independently. Tab 
 
 ## PI-INTERACTION-042: An open session is always served
 
-A session open in a tab is always served. After a runtime restart it returns on its own, idle or waiting for model capacity, with interrupted work marked in the transcript. The person never sees it unserved or has to act to bring it back. If its runner cannot start, as when its auth profile is gone, the tab stays open. The transcript shows one failure notice until the next successful start. The next activation or message retries, and a message sent meanwhile stays in the conversation. Escape in an idle message prompt with no question does nothing.
+A session open in a tab is always served. After a runtime restart it returns on its own, continuing work that was running and preserving waits and deliberate interruptions. If its runner cannot start, as when its auth profile is gone, the tab stays open. The transcript shows one failure notice until the next successful start. The next activation or message retries, and a message sent meanwhile stays in the conversation. Escape in an idle message prompt with no question does nothing.
 
 ## PI-INTERACTION-043: A chat turn is interrupted, never stopped
 
@@ -466,9 +466,9 @@ A running chat turn has one way to stop, which is interrupt, and a chat offers n
 
 An interrupted session shows whether a person, its parent, the runtime, or an unexpected exit interrupted it. It reads Interrupted, Interrupted by the parent, Interrupted by the runtime, or Interrupted by an unexpected exit. Continued work reads Resumed, and no surface calls interrupted work paused.
 
-## PI-INTERACTION-102: An interrupted chat waits for the person
+## PI-INTERACTION-102: Running work resumes after an exit, deliberate interruptions wait
 
-An interrupted chat does not wake on its own. A notification from background work or a message from another session is recorded and starts no turn, and it lands when the person resumes or sends a message. A turn that a restart or an unexpected exit cut while it waited on background work or model capacity still waits, and the completion or the stated time wakes it. The person's latest decision wins, so an interrupt that arrives after Resume or a message cuts the turn it opens, and an earlier interrupt never cuts it.
+A deliberate interruption waits for the person. An interrupted chat stays idle and holds notifications and messages from other sessions until the person resumes or sends a message. The person's latest decision wins. When Flywheel exits, crashes, or restarts during work, the next runtime continues that work automatically, even without an open client. Questions, background waits, and capacity waits keep their wake conditions. If a chat or subagent crashes again before making progress, it waits for Resume.
 
 ## PI-INTERACTION-103: Resume continues an interrupted chat turn
 

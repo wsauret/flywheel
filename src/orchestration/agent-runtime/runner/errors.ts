@@ -1,6 +1,6 @@
-import { contentDeclinedCopy } from "../../../infra/providers/llm/errors/provider-error-copy.js"
 import type { AgentRuntimeError } from "../llm/routing/runtime-errors.js"
 import type { AgentFailureReason } from "../types.js"
+import { CONTENT_REFUSAL_MESSAGE } from "./failure-message.js"
 
 export function toFailureReason(error: AgentRuntimeError): AgentFailureReason {
   switch (error._tag) {
@@ -21,12 +21,8 @@ export function toFailureReason(error: AgentRuntimeError): AgentFailureReason {
     case "TransientDisconnect": return { kind: "transient_disconnect", message: error.message }
     case "StreamStalled": return { kind: "stream_stalled", message: error.message, attribution: error.attribution }
     case "ApiOverloaded": return { kind: "api_overloaded", message: error.message }
-    // A refusal that the repair inside the run could not clear meets the same
-    // content on every later run.
-    case "ContentRefused": return { kind: "api_error", message: error.message, ...(error.policy === undefined ? {} : { copy: contentDeclinedCopy(error.reason) }), recovery: { kind: "none" }, contentRefused: true }
-    // The assistant boundary settles a content filter as a response, so only a
-    // caller outside it meets this; a later run can be served.
-    case "ContentFiltered": return { kind: "api_error", message: error.message, recovery: { kind: "retry" } }
+    case "ContentRefused":
+    case "ContentFiltered": return { kind: "api_error", message: CONTENT_REFUSAL_MESSAGE, recovery: { kind: "none" }, contentRefused: true }
     case "AgentAborted": return { kind: "aborted" }
     case "ProviderAuditSettlementError": return { kind: "api_error", message: error.message, recovery: { kind: "retry" } }
     case "ThinkingStall": return { kind: "stream_stalled", message: error.message, attribution: { kind: "unattributed" } }

@@ -206,9 +206,14 @@ describe("OpenAI Responses terminal frames", () => {
   });
 
   it("API-key path: response.incomplete (content_filter) finalizes with stopReason content_filter", async () => {
+    const pending = { type: "function_call", id: "fc_pending", call_id: "call_pending", name: "read", arguments: '{"path":', status: "incomplete" };
+    const completed = { ...pending, id: "fc_done", call_id: "call_done", arguments: '{"path":"keep"}', status: "completed" };
     state.streamEvents = [
       { type: "response.created", response: { id: "resp_incomplete" } },
-      { type: "response.incomplete", response: incompleteResponse("content_filter") },
+      { type: "response.output_item.added", item: pending, output_index: 1 },
+      { type: "response.function_call_arguments.delta", delta: '{"path":', output_index: 1 },
+      { type: "response.output_item.done", item: pending, output_index: 1 },
+      { type: "response.incomplete", response: { ...incompleteResponse("content_filter"), output: [completed, pending] } },
     ];
     const client = await createOpenAIAdapter(API_KEY_AUTH, "gpt-5.4", REASONING_INFO);
 
@@ -218,6 +223,7 @@ describe("OpenAI Responses terminal frames", () => {
     const done = events.find((event) => event.kind === "done");
     expect(done).toMatchObject({ stopReason: "content_filter" });
     expect(events.some((event) => event.kind === "usage")).toBe(true);
+    expect(events.filter((event) => event.kind === "tool_use").map((event) => event.toolCall.id)).toEqual(["call_done"]);
   });
 
   it("ChatGPT SSE path: legacy response.done frame finalizes as a completed response", async () => {

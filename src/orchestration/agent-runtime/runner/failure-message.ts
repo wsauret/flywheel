@@ -21,6 +21,7 @@
 import {
   boundProviderDetail,
   classifyApiError,
+  contentDeclinedCopy,
   extractProviderErrorDetail,
   providerErrorProse,
   type ProviderErrorCopy,
@@ -28,6 +29,8 @@ import {
 import type { AgentFailureReason } from "../types.js";
 
 export type AgentFailureCopy = ProviderErrorCopy;
+
+export const CONTENT_REFUSAL_MESSAGE = "The provider blocked progress before the agent could finish.";
 
 export function describeAgentFailure(reason: AgentFailureReason): AgentFailureCopy {
   switch (reason.kind) {
@@ -43,8 +46,13 @@ export function describeAgentFailure(reason: AgentFailureReason): AgentFailureCo
         ...(sentence ? { guidance: sentence } : {}),
       }
     }
-    case "api_error":
+    case "api_error": {
+      if (reason.contentRefused) {
+        const { title, presentation, action } = contentDeclinedCopy();
+        return { title, presentation, message: CONTENT_REFUSAL_MESSAGE, ...(action === undefined ? {} : { action }) };
+      }
       return reason.copy ?? classifyApiError(reason.message);
+    }
     case "model_unavailable":
       if (reason.missing === "preferences") {
         return {

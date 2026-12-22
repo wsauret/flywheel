@@ -10,6 +10,8 @@ import { handleStreamEvent, settledTextOf, type AssistantTurnResult } from "../.
 import type { SettledTextOf } from "../../../../../../src/orchestration/agent-runtime/loop/turn/generation-measurement.js"
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { createAssistantAttempt, type AssistantAttemptInput } from "../../../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.js"
+import { ContentFilteredError, ContentRefusedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js"
+import { normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
 
 interface RecordingAudit {
   writer: ProviderRequestAuditWriter
@@ -275,6 +277,26 @@ describe("streamAssistantTurn telemetry", () => {
     await expect(attempt.close()).rejects.toThrow("the transport stopped")
     expect(responses).toEqual([expect.objectContaining({ outcome: "stream_error", transportContext: context })])
     expect(forwarded).not.toContain("transport_context")
+  })
+
+  test.each([
+    { error: undefined, tag: "ContentFiltered" },
+    { error: new ContentFilteredError("private policy detail"), tag: "ContentFiltered" },
+    { error: new ContentRefusedError("OpenAI", new Error("private policy detail"), { reason: "private policy detail", part: undefined, policy: "policy" }), tag: "ContentRefused" },
+  ])("keeps the raw $tag failure in the request audit after partial output", async ({ error, tag }) => {
+    const responses: Parameters<ProviderRequestAuditWriter["recordResponse"]>[1][] = []
+    const attempt = makeAttempt({
+      ...recordingAudit().writer,
+      recordResponse(_handle, response) { responses.push(response) },
+    }, async function* () {
+      yield { kind: "thinking_delta", text: "partial", blockKey: "thinking" }
+      if (error) throw normalizeProviderAttemptFailure(error)
+      yield { kind: "done", stopReason: "content_filter", refusalDetail: "private policy detail" }
+    })
+    await attempt.stream()
+    await attempt.close()
+
+    expect(responses).toMatchObject([{ outcome: "stream_error", error: { tag, message: expect.stringContaining("private policy detail") } }])
   })
 
   test("keeps a summary write failure local until close, preserving partial tools and response recording", async () => {

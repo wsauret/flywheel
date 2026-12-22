@@ -251,6 +251,7 @@ export async function createOpenAIAdapter(
             };
             const yieldReasoningItem = (item: { type?: string; id?: string }, outputIndex: number) => yieldOpenAIReasoningItem(item, capturedReasoningIds, (item.id ? streamedReasoningKeys.get(item.id) : undefined) ?? `${runId}:${outputIndex}`);
             const finishOutputItem = function* (item: import("openai/resources/responses/responses.js").ResponseOutputItem, outputIndex: number): Generator<ProviderStreamEvent> {
+              if (item.type === "function_call" && (item.status === "incomplete" || item.status === "in_progress")) return;
               const itemKey = typeof item.id === "string" && item.id ? `id:${item.id}` : `index:${outputIndex}`;
               if (terminalOutputItems.has(itemKey)) return;
               terminalOutputItems.add(itemKey);
@@ -419,11 +420,14 @@ export async function createOpenAIAdapter(
                 // to response.completed with status "incomplete" upstream); the shared
                 // handler branches on response.status, so both cases route through it.
                 case "response.completed":
-                case "response.incomplete":
+                case "response.incomplete": {
                   receivedCompleted = true;
                   yield* flushReasoning();
+                  const filtered = event.response.status === "incomplete" && event.response.incomplete_details?.reason === "content_filter";
                   for (let outputIndex = 0; outputIndex < (event.response.output?.length ?? 0); outputIndex++) {
                     const item = event.response.output?.[outputIndex];
+                    // Refolding a filtered response must not promote a draft to an executable call.
+                    if (filtered && ((item?.type === "function_call" && item.status !== "completed") || item?.type === "custom_tool_call")) continue;
                     if (item) yield* finishOutputItem(item, outputIndex);
                   }
                   yield* handleOpenAICompleted(event, yieldReasoningItem, model, (tier) => {
@@ -431,7 +435,7 @@ export async function createOpenAIAdapter(
                   });
                   // Backend WebSocket delta continuation: hand the response's output items + responseId to
                   // the next turn so it rides the connection with previous_response_id + delta input.
-                  if (wsCommitContinuation) {
+                  if (wsCommitContinuation && !filtered) {
                     // SAFETY: the WS continuation replays this turn's output as the next request's
                     // input; response.output (ResponseOutputItem[]) and the continuation's
                     // ResponseInput are wire-compatible SDK arrays for replay.
@@ -440,6 +444,7 @@ export async function createOpenAIAdapter(
                     wsCommitContinuation(finalResponse?.output, finalResponse?.id);
                   }
                   break;
+                }
 
                 case "response.failed": {
                   if (event.response?.usage) yield* handleOpenAIUsage(event.response);

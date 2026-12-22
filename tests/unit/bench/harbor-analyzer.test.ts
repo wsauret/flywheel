@@ -48,6 +48,7 @@ describe("Harbor tool outcome analyzer", () => {
     // A trial that Harbor cancels while a retry is still owed ends on a served response, which its exception scores.
     expect(await outcome({ toolCalls: false, reward: 0, stopReasons: ["content_filter"] })).toBe("ok");
     expect(await outcome({ toolCalls: false, reward: 0, stopReasons: ["end_turn", "content_filter", "content_filter"] })).toBe("ok");
+    expect(await outcome({ toolCalls: false, reward: 0, stopReasons: ["content_filter"], finalOutcome: "stream_error", finalError: { tag: "ContentRefused", message: "blocked during output" } })).not.toBe("refused");
     // A stop with a tool call runs its tools, so it ends no turn.
     expect(await outcome({ stopReasons: ["content_filter", "content_filter", "content_filter"] })).toBe("ok");
   });
@@ -55,6 +56,7 @@ describe("Harbor tool outcome analyzer", () => {
   test.each([
     ["the ChatGPT backend's policy refusal", { route: "openai", finalOutcome: "stream_error", finalError: { tag: "ContentRefused", message: "This content was flagged for possible cybersecurity risk." } }],
     ["the Anthropic content filter's stop that outlasted every retry", { route: "claude", stopReasons: ["content_filter", "content_filter", "content_filter"] }],
+    ["a filter that still stops the response after recovery", { route: "claude", stopReasons: ["content_filter", "content_filter", "content_filter"], finalOutcome: "stream_error", finalError: { tag: "ContentFiltered", message: "blocked during output" } }],
   ] as const satisfies readonly (readonly [string, EvidenceOptions])[])("finalizes a refusal before any tool call as a scored refusal: %s", async (_name, final) => {
     const refused = await evidence({ singleRequest: true, toolCalls: false, reward: 0, ...final });
     expect(await analyzeTrialStore(refused.storePath)).toMatchObject({ requestAuditComplete: true, executableToolInputs: {}, finalRequestOutcome: "refused" });

@@ -490,12 +490,11 @@ describe("tree -> output blocks re-projection", () => {
     ])
   })
 
-  it("renders a content-substitution decision as one system block whose message is its note", () => {
+  it("keeps recorded refusal repairs and recovery nudges out of the reopened transcript", () => {
     const decision = entry({ kind: "system", content: "The provider refused an image; it is withheld.", contentRepair: { kind: "withhold", toolUseId: "toolu_1", partIndex: 0, partKind: "image" } })
+    const nudge = entry({ kind: "user", origin: "system", content: "Continue with a different permitted approach." })
 
-    expect(project([decision])).toEqual([
-      { kind: "system", id: decision.id, message: "The provider refused an image; it is withheld.", timestamp: Date.parse(T0) },
-    ])
+    expect(project([decision, nudge])).toEqual([])
   })
 
   it("carries a review notice's skill mutations onto its system block", async () => {

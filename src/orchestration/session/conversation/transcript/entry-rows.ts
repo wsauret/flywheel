@@ -131,6 +131,7 @@ export function projectEntry(entry: ConversationEntry, awaitingResume: boolean):
       items.push({ kind: "result", message });
       return result(awaiting);
     case "system":
+      if ("contentRepair" in message) return result(awaiting);
       if (isPersonShellEntry(entry)) {
         const launch = decodePersonShellContent(message.content);
         if (Option.isSome(launch)) {

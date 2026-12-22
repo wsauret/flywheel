@@ -167,13 +167,13 @@ describe("streamAssistantTurn outcome tagging", () => {
     expect(result.outcome).toMatchObject({ kind: "stream_error", error: { _tag: "ApiOverloaded" } });
   });
 
-  test("a content filter error settles ok with stop reason content_filter and keeps the streamed content", async () => {
+  test("a content filter error settles as a stream failure and keeps the streamed content", async () => {
     const client = fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
       yield { kind: "text_delta", text: "partial", blockKey: "text" };
       throw normalizeProviderAttemptFailure(new ContentFilteredError("Output blocked by content filtering policy"));
     });
     const result = await runTurn(client, baseInput());
-    expect(result.outcome).toEqual({ kind: "ok", stopReason: "content_filter" });
+    expect(result.outcome).toMatchObject({ kind: "stream_error", error: { _tag: "ContentFiltered" } });
     expect(result.assistantMetadata?.stopReason).toBe("content_filter");
     expect(result.assistantContent).toEqual([expect.objectContaining({ type: "text", text: "partial" })]);
   });
