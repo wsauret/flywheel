@@ -1,0 +1,16 @@
+src/orchestration/app-service/projections/output/shipped-output.ts
+  h_4b47e9e4a8b456 84-88,288-289,293-294,305,359
+tests/unit/orchestration/app-service/output-projection-shipped.test.ts
+  h_4b47e9e4a8b456 2,204-205,251-252,267-268,359-360,379,394,399-441
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "63e84dd7c1e8508197fc24183987ef81f8019edf",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
