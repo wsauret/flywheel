@@ -434,9 +434,9 @@ A launch refuses a file that is invalid, asks for more than the chat has, or is 
 
 In Ask mode, the person approves the file as the question showed it, and an edit after the question needs a new approval. The run keeps the workflow it started with and resumes after the file is deleted or edited, or after a restart, continuing the same agents. Launching an edited file starts a new run.
 
-## PI-AGENT-113: Retired workflow forms still run or stay viewable
+## PI-AGENT-113: Retired workflow forms are refused or stay viewable
 
-A workflow file that names an agent's tools or marks an agent as one that only checks work still runs, and the person is told that those keys do nothing. A file in the grammar from before phases still runs as phases with a warning that the form is retired, and a run that the earlier form started resumes after an upgrade. Past runs of retired named workflows remain viewable, and Resume, Restart, and messages refuse them and name the retired workflow. A stored approval for a retired named workflow cannot approve a file.
+A workflow file that names an agent's tools or marks an agent as one that only checks work still runs, and the person is told that those keys do nothing. A file in a grammar from before phases is refused, and the refusal names the first key that the current grammar does not know. Past runs of retired named workflows remain viewable, and Resume, Restart, and messages refuse them and name the retired workflow. A stored approval for a retired named workflow cannot approve a file.
 
 ## PI-AGENT-114: Parallel agents share one stored prompt
 

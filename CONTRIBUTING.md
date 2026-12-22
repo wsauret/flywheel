@@ -12,7 +12,7 @@ Flywheel has one maintainer, who reviews issues and pull requests as time allows
 
 - **One source of truth per value.** Read a value from the code that owns it. Do not copy state into a second store or add a status field that shadows it.
 - **Handle only reachable states.** Add code only for a state that a person or an external producer (a provider, a subprocess, the file system) can cause. Do not add guards for states that only a test or a direct internal call can create.
-- **Durable user state outlives the binary.** A change to an on-disk format, a config key, a model or provider id, or a credential shape ships with a conversion from the previous shape, a dated removal comment, and a test that feeds the previous shape.
+- **Durable user state outlives the binary.** A change to an on-disk format, a config key, a model or provider id, or a credential shape ships with a conversion from the previous shape and a test that feeds that shape. Convert saved data once, in place, when Flywheel first opens it, instead of adding a second reader. A conversion is removed one month after the first release that no longer writes the old shape, and its comment names that release.
 - **Bun process launches state `windowsHide: true`.** macOS, Linux, and Windows are all first-class platforms. Do not weaken a platform test to make it pass.
 - **No other coding-agent harness names.** Repository code, comments, and documents do not name other coding-agent products. `AGENTS.md` section 1 lists the few exceptions.
 - **Commit headers follow the contract.** Refer to "Write commit messages to the contract" below.

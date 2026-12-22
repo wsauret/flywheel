@@ -308,6 +308,10 @@ Flywheel permanently erases the recorded conversation and work of a deleted chat
 
 In a project that is a checkout of Flywheel's own source, a deleted chat leaves every client, but its recorded conversation stays in the project's database, where the events search command can read it. Every Flywheel build follows this rule.
 
+## PI-INTERACTION-231: A chat in an unsupported old format is deleted
+
+Flywheel deletes a chat, with its subagents and workflows, when its saved format is older than Flywheel still supports.
+
 ## PI-INTERACTION-023: A chat can fork without changing its source
 
 Running the fork command in a chat copies its committed active conversation branch, as the chat reads it, and its current checkpoint into an independent paused chat. A tool call still running at the end of the branch stays out of the copy, so it never blocks the fork. The source stays unchanged. The copy gets a distinct derived title and opens as the current chat. In the terminal, the copy opens in a new tab.
