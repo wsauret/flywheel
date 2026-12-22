@@ -1,0 +1,50 @@
+bench/README.md
+  h_4b47e9e4a8b456 13-53,463,470
+bench/evals/.python-version
+  h_4b47e9e4a8b456 1
+bench/evals/pyproject.toml
+  h_4b47e9e4a8b456 1-53
+bench/evals/src/paired_evals/__init__.py
+  h_4b47e9e4a8b456 1-218
+bench/evals/src/paired_evals/cli.py
+  h_4b47e9e4a8b456 1-332
+bench/evals/src/paired_evals/compare.py
+  h_4b47e9e4a8b456 1-256
+bench/evals/src/paired_evals/execute.py
+  h_4b47e9e4a8b456 1-256
+bench/evals/src/paired_evals/fargate.py
+  h_4b47e9e4a8b456 1-704
+bench/evals/src/paired_evals/grading.py
+  h_4b47e9e4a8b456 1-154
+bench/evals/src/paired_evals/planning.py
+  h_4b47e9e4a8b456 1-245
+bench/evals/src/paired_evals/remote.py
+  h_4b47e9e4a8b456 1-105
+bench/evals/tests/fixture_suite.py
+  h_4b47e9e4a8b456 1-65
+bench/evals/tests/test_cli.py
+  h_4b47e9e4a8b456 1-260
+bench/evals/tests/test_fargate.py
+  h_4b47e9e4a8b456 1-629
+bench/evals/tests/test_remote.py
+  h_4b47e9e4a8b456 1-132
+bench/evals/uv.lock
+  h_4b47e9e4a8b456 1-2896
+knip.jsonc
+  h_4b47e9e4a8b456 5-6
+knip.production.jsonc
+  h_4b47e9e4a8b456 9-10
+package.json
+  h_4b47e9e4a8b456 116-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "58a0716c9c83ab676b7fecf6ceb02864983812a9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
