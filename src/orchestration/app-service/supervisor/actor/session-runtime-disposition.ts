@@ -1,3 +1,4 @@
+import { awaitsContinuation } from "../../../session/control/owed-work.js"
 import { isEmptyChat } from "../../../session/conversation-records/empty-chat.js"
 import type { ClosingDisposition, SessionRuntimeActorContext } from "./session-runtime-actor-types.js"
 
@@ -46,5 +47,7 @@ export async function finalizeDisposition(ctx: DispositionContext, sessionId: st
   if (prepared.kind === "none") return
   if (prepared.kind === "delete") throw new Error("Session deletion must run through the actor deletion tail")
   if (prepared.chatMetadata) await ctx.manager.updateChatMetadata(sessionId, prepared.chatMetadata)
-  await ctx.manager.updateLifecycleState(sessionId, "inactive")
+  // Work that the runtime owes its continuation stays active, which is what
+  // owes it (ARCH-SESSIONS-039).
+  if (!await awaitsContinuation(ctx.projectionReader, sessionId)) await ctx.manager.updateLifecycleState(sessionId, "inactive")
 }

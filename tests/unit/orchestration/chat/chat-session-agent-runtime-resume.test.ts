@@ -400,10 +400,10 @@ describe("chat session with agent runtime — interrupt + resume", () => {
   // as a successor or a Resume after a crash does. The hold runs no turn, so
   // the parent's last turn still waits for its Resume.
   for (const [label, end] of [
-    ["a planned replacement cut", interruptedTurnEnd("replacement")],
+    ["the runtime exit cut", interruptedTurnEnd("exit")],
     ["an unexpected exit ended", { reason: "crash" }],
   ] as const satisfies readonly (readonly [string, TurnEnd])[]) {
-    it(`a hold of a chat whose last turn ${label} waits for its Resume from its start: a planned replacement has nothing to cut, a message from another session meets it interrupted and folds into history, and Resume continues the turn that reads it`, async () => {
+    it(`a hold of a chat whose last turn ${label} waits for its Resume from its start: a stop has nothing to cut, a message from another session meets it interrupted and folds into history, and Resume continues the turn that reads it`, async () => {
       const { chat, calls, parks, parked, turnEnds } = await storedChat(async (tree) => {
         await tree.appendMessage({ kind: "user", content: "delegate the letter to a child", origin: "human" })
         await appendTurnEnd(tree, end)
@@ -418,10 +418,8 @@ describe("chat session with agent runtime — interrupt + resume", () => {
       expect(await chat.messageState()).toBe("interrupted")
       expect(parks).toEqual([true])
 
-      // A cut here would record the runtime's planned interrupt over the
-      // turn end, and a successor would resume the chat without the person.
+      // Attachment does not begin a second turn over the saved cut.
       expect(chat.holdsRunningTurn()).toBe(false)
-      expect(await chat.interruptForReplacement()).toBe(false)
       expect(await turnEnds()).toEqual([end])
 
       expect(await chat.deliverHeldMessage({ text: "which letter should I write?", producer: childQuestion, dispatchIds: ["msg:child:ask-1"] }, decideForChild)).toEqual({ status: "held", reason: "interrupted" })

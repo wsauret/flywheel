@@ -5,17 +5,14 @@ import type { FrontendMutation, RuntimeExecutorState, RuntimeQuery } from "../..
 import { ExecutorNotRunningError } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 import { workspaceDomainCursor } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
 import { moduleMutationAsker } from "../../../protocol/modules.js"
-import type { ExecutorWedgeWaiter, ProjectExecutorClient, ProjectExecutorStop, ProjectExecutorWaiter } from "./project-executor-client.js"
-import type { SuccessorRows } from "./project-executor-protocol.js"
+import type { OwnershipClosure } from "../../../infra/process-supervisor.js"
+import type { ExecutorWedgeWaiter, ProjectExecutorClient } from "./project-executor-client.js"
 import type { ProjectStateResult } from "../project-state/project-state-protocol.js"
-import type { ProjectRecovery } from "../project-state/project-state-operation.js"
-import type { ProjectStateSessionManager } from "../project-state/project-state-sessions.js"
 import type { ReplacementBlockerReason } from "./replacement-blockers.js"
 import type { RuntimeUiBus } from "../projections/runtime-ui-bus.js"
 import type { ExecutorWedgeProof } from "./executor-responsiveness.js"
 import type { BuildProof } from "../../update/build-fallback.js"
 import { ProjectExecutionChannelDetached, ProjectExecutionStopping } from "./project-execution-channel.js"
-import type { WorkflowInterruptSelection } from "../../session/control/messaging/workflow-addressing.js"
 
 /** A generation that lives this long has shown that the executor can stay up,
  *  so the early deaths before it stop counting toward the restart backoff. */
@@ -25,7 +22,7 @@ const MAX_RESTART_DELAY_MS = 30_000
 
 /** The wait before the next attempt after `failures` failures in a row: one
  *  second, doubling, up to thirty. An executor restart after early deaths
- *  and a replacement's continuation that failed wait by this one shape. */
+ *  and a project's wake that failed wait by this one shape. */
 export function restartBackoffMs(failures: number): number {
   return Math.min(FIRST_RESTART_DELAY_MS * 2 ** Math.max(failures - 1, 0), MAX_RESTART_DELAY_MS)
 }
@@ -85,8 +82,6 @@ interface ExecutorRecovery {
 export interface ProjectExecutorGeneration {
   readonly generation: number
   readonly owner: ProjectExecutorClient
-  /** Absent until the account records this generation before start. */
-  readonly witness?: ProjectRecovery
   /** The executor answered `ready`; until then it is still opening. */
   ready: boolean
   /** Resolves true once the generation reports ready, or false when it
@@ -95,22 +90,14 @@ export interface ProjectExecutorGeneration {
   /** Present from the moment the generation begins to end: the project is
    *  paused, and this recovers it. */
   recovery?: ExecutorRecovery
-  /** Sessions a person was interrupting when this generation ended;
-   *  their recovery records the person's interrupt.
-   *  Written once, before the end begins, so the recovery reads it whole. */
-  readonly interruptedSessionIds: Set<string>
-  readonly workflowInterrupts: Set<WorkflowInterruptSelection>
+  /** Resolves once a recovery of the ended generation succeeded, however
+   *  many attempts it took. */
+  readonly recovered: PromiseWithResolvers<void>
 }
 
-/** A workflow retains the resolved attempts and actor, not its id as a session interrupt. */
-export type ProjectGenerationWaiter = ProjectExecutorWaiter & { readonly workflowInterrupt?: WorkflowInterruptSelection }
-
-/** An in-flight interrupt belongs to the ended generation's recovery, not the successor's dispatch. */
-export class ProjectExecutorInterruptLost extends Error {
-  constructor(readonly recovered: Promise<void>) {
-    super("The executor ended while interrupting.")
-    this.name = "ProjectExecutorInterruptLost"
-  }
+/** A caller that waits for the serving generation to answer. */
+interface ProjectExecutorWaiter {
+  readonly kind: Extract<ExecutorWedgeWaiter, "interrupt" | "continuation">
 }
 
 /** Who asks a paused project for execution again, which schedules the
@@ -119,7 +106,7 @@ export class ProjectExecutorInterruptLost extends Error {
  *    or an answer to a question.
  *  - `surface`: a client's open tab that activates or reattaches its
  *    session, or reads its transcript, which only the executor serves.
- *  - `runtime`: a successor's continuation of the work a replacement cut.
+ *  - `runtime`: the account's wake for work that the project saved.
  *  Other work asks nothing: it joins a scheduled restart, is answered at
  *  once while none is scheduled, and never schedules one. While a planned
  *  replacement is requested, only a person's input schedules a restart,
@@ -155,23 +142,12 @@ export function readAskerOf(request: RuntimeQuery): ExecutionAsker | undefined {
 export interface ProjectExecutorGenerationsOptions {
   readonly reportFault?: import("./runtime-fault-reporting.js").RuntimeFaultReporter
   /** Starts executor generation `generation`. */
-  readonly spawn: (generation: number, prepareRecovery?: (executorPid: number | undefined) => Promise<string>) => ProjectExecutorClient
-  /** A served project records its witness before start and releases it
-   *  after the state Worker claims the generation or a planned handoff
-   *  takes over. A failure to release leaves the witness for the next start. */
-  readonly recovery?: {
-    readonly prepare: (executorPid: number | undefined) => Promise<ProjectRecovery>
-    readonly finish: (witness: ProjectRecovery, handedOff: boolean, recoveryOwed: boolean) => Promise<void>
-  }
+  readonly spawn: (generation: number) => ProjectExecutorClient
   /** Wires a ready generation into the project. The returned function
    *  unwires it when the generation begins to end. */
   readonly serve: (record: ProjectExecutorGeneration, runtime: Awaited<ProjectExecutorClient["ready"]>) => () => void
   /** The state Worker's write for one step of a generation's recovery. */
-  readonly execution: (operation:
-    | { readonly kind: "generation.close"; readonly generation: number }
-    | { readonly kind: "generation.recover"; readonly generation: number; readonly interruptedSessionIds: readonly string[]; readonly workflowInterrupts?: readonly WorkflowInterruptSelection[]; readonly recovery?: ProjectRecovery }) => Promise<ProjectStateResult>
-  /** Applies pending interrupts to a cleanly stopped executor's planned rows before releasing them. */
-  readonly interruptOwed?: ProjectStateSessionManager["interruptOwed"]
+  readonly execution: (operation: { readonly kind: "generation.close" | "generation.recover"; readonly generation: number }) => Promise<ProjectStateResult>
   /** Told when the execution coordinates clients hold become void: a new
    *  generation starts, or the current one begins to recover. */
   readonly onReset: () => void
@@ -181,12 +157,6 @@ export interface ProjectExecutorGenerationsOptions {
    *  proof, so the request waits on every generation for as long as it
    *  stands, with no registration to withdraw. */
   readonly replacementRequested: () => boolean
-  /** Records the stop's handoff rows and answers whether the successor opens
-   *  this project. Absent when no account handoff owns recovery. */
-  readonly handoffRecovery?: (rows: SuccessorRows) => Promise<boolean>
-  /** After all other writers settle, releases the sole serving holder atomically.
-   * False retains the holder and requires this generation's full recovery. */
-  readonly releaseForHandoff?: () => Promise<boolean>
   /** Where the executor state is published for every client. */
   readonly bus: Pick<RuntimeUiBus, "publish">
   /** The fallback of the build the executors run from, which each
@@ -223,14 +193,14 @@ export interface ProjectExecutorGenerationsOptions {
  *  project stays paused, holds nothing, and answers other work at once, and
  *  the ask waits for a person's input or the close. The successor opens the
  *  project.
- *  A recovery attempt that failed is run again by the next ask or
- *  by the close, never by a passive read; an attempt that failed because the
- *  closure was unsettled first asks for fresh proof.
+ *  A recovery attempt that failed is run again by the account's wake, the
+ *  next ask for execution, or the close, never by a passive read. A retry
+ *  after an unsettled closure first asks for fresh proof.
  *
  *  It alone ends a generation that still runs on the proof that it is
  *  wedged, and only while something waits for that generation to answer:
- *  its own start while it opens, a person's interrupt, a successor's
- *  continuation handoff, or a requested replacement. The cause comes from
+ *  its own start while it opens, a person's interrupt, the account's wake
+ *  for saved work, or a requested replacement. The cause comes from
  *  the generation's state: one still opening could not start, which counts
  *  as an early death like every failed start, and a ready one stopped
  *  answering. A silent generation that nothing waits on is only recorded by
@@ -263,14 +233,12 @@ export function createProjectExecutorGenerations(options: ProjectExecutorGenerat
   let waitRecordedFor: ProjectExecutorGeneration | undefined
   let recoveryFailure: ExecutorRecoveryError | undefined
   const backoffWaits = new Set<() => void>()
-  /** The registered waiters, each with the resolve of its wait. */
-  const waiters = new Set<{ readonly waiter: ProjectGenerationWaiter; readonly resolve: (settled: Promise<void>) => void }>()
+  const waiters = new Set<ProjectExecutorWaiter>()
   /** The generations the account ended on a wedge proof: an end that is the
    *  executor's own failure, though the account carried it out. */
   const wedgedEnds = new WeakSet<ProjectExecutorGeneration>()
   /** The close's stop of one generation, which that generation's recovery reads. */
-  let stopping: { readonly record: ProjectExecutorGeneration; readonly result: Promise<ProjectExecutorStop> } | undefined
-  let pendingHandoff: { readonly record: ProjectExecutorGeneration; readonly rows: SuccessorRows; readonly release: () => Promise<boolean> } | undefined
+  let stopping: { readonly record: ProjectExecutorGeneration; readonly result: Promise<OwnershipClosure> } | undefined
 
   const crashLooping = (): boolean => earlyDeaths >= NOTICE_AFTER_EARLY_DEATHS
   const state = (): RuntimeExecutorState => {
@@ -323,25 +291,6 @@ export function createProjectExecutorGenerations(options: ProjectExecutorGenerat
     })
   }
 
-  const finishRecovery = async (record: ProjectExecutorGeneration, handedOff: boolean, mayHaveSavedWork = false): Promise<void> => {
-    const { witness } = record
-    let recoveryOwed = false
-    if (!handedOff) {
-      const result = await options.execution({
-        kind: "generation.recover", generation: record.generation, interruptedSessionIds: [...record.interruptedSessionIds],
-        ...(record.workflowInterrupts.size > 0 ? { workflowInterrupts: [...record.workflowInterrupts] } : {}),
-        ...(witness ? { recovery: witness } : {}),
-      })
-      requireWritten("generation.recover", result)
-      recoveryOwed = mayHaveSavedWork || (result.kind === "ok" && result.recoveryOwed === true)
-    }
-    // A completed generation.recover cannot be repeated. A failed account
-    // cleanup leaves the witness intact, not a failed project write fence.
-    if (witness) await options.recovery?.finish(witness, handedOff, recoveryOwed).catch((error: unknown) => {
-      log.warn("executor recovery witness retained for the next service", { generation: record.generation, handoffId: witness.handoffId, error: errorMessage(error) })
-    })
-  }
-
   const attempt = async (record: ProjectExecutorGeneration, retry: boolean): Promise<void> => {
     const stop = stopping?.record === record ? await stopping.result : undefined
     // A retry after an unsettled closure asks the kernel again; the first
@@ -353,18 +302,7 @@ export function createProjectExecutorGenerations(options: ProjectExecutorGenerat
     const closed = await options.execution({ kind: "generation.close", generation: record.generation })
     // A retry finds the generation already closed by the attempt before it.
     if (closed.kind !== "refused" || closed.reason !== "closed-generation") requireWritten("generation.close", closed)
-    if (closing && stop?.settled && stop.successorRows !== undefined && options.releaseForHandoff !== undefined && await options.handoffRecovery?.(stop.successorRows)) {
-      const interruptOwed = options.interruptOwed
-      if (interruptOwed) {
-        for (const id of record.interruptedSessionIds) await interruptOwed(id)
-        for (const selection of record.workflowInterrupts) await interruptOwed(selection.workflowId, undefined, selection)
-      }
-      pendingHandoff = { record, rows: stop.successorRows, release: options.releaseForHandoff }
-      return
-    }
-    // A stop can commit its cuts before it fails to count or report them.
-    const mayHaveSavedWork = stop !== undefined && stop.successorRows?.continuations !== 0
-    await finishRecovery(record, false, mayHaveSavedWork)
+    requireWritten("generation.recover", await options.execution({ kind: "generation.recover", generation: record.generation }))
     // A stop that did not flush left its sessions to this recovery, which
     // repaired them; the record says so rather than calling it a clean stop.
     if (stop !== undefined && !stop.settled) log.error("executor stop did not settle; recovery repaired its generation", { generation: record.generation, reason: stop.reason })
@@ -387,18 +325,19 @@ export function createProjectExecutorGenerations(options: ProjectExecutorGenerat
     void recovery.attempt.then(
       () => {
         recovery.state = "recovered"
+        record.recovered.resolve()
         recoveryFailure = undefined
-        // Recovery that repaired interrupted sessions or succeeded on a retry
-        // is a state change; a clean stop's completion is routine.
-        const fields = { generation: record.generation, interruptedSessions: record.interruptedSessionIds.size, workflowInterrupts: record.workflowInterrupts.size, retry: prior !== undefined, durationMs: now() - recoveryStarted }
-        if (fields.interruptedSessions > 0 || fields.workflowInterrupts > 0 || fields.retry) log.info("executor generation recovered", fields)
+        // Recovery that succeeded on a retry is a state change; any other
+        // completion is routine.
+        const fields = { generation: record.generation, retry: prior !== undefined, durationMs: now() - recoveryStarted }
+        if (fields.retry) log.info("executor generation recovered", fields)
         else log.debug("executor generation recovered", fields)
       },
       (error: unknown) => {
         recovery.state = "failed"
         const failure = error instanceof ExecutorRecoveryError ? error : new ExecutorRecoveryError(undefined, errorMessage(error))
         recoveryFailure = failure
-        log.error("executor recovery failed; the next input runs it again", { generation: record.generation, reason: failure.reason, error: failure.detail })
+        log.error("executor recovery failed; the next recovery request runs it again", { generation: record.generation, reason: failure.reason, error: failure.detail })
       },
     ).finally(() => {
       publish()
@@ -415,46 +354,25 @@ export function createProjectExecutorGenerations(options: ProjectExecutorGenerat
     recover(record).catch(() => {})
   }
 
-  const captureInterrupts = (record: ProjectExecutorGeneration, waiting: Iterable<{ readonly waiter: ProjectGenerationWaiter }>): void => {
-    for (const { waiter } of waiting) {
-      if (waiter.kind !== "interrupt") continue
-      if (waiter.workflowInterrupt !== undefined) record.workflowInterrupts.add(waiter.workflowInterrupt)
-      else if (waiter.sessionId !== undefined) record.interruptedSessionIds.add(waiter.sessionId)
-    }
-  }
-
-  /** Ends `record` on a wedge proof when anything waits for it to answer,
-   *  once, and answers every registered waiter once that end and its
-   *  recovery have settled. A waiter stays registered until its signal
-   *  withdraws it, so it also waits on the generation a restart starts. */
+  /** Ends `record` on a wedge proof when anything waits for it to answer. */
   const endWedgedIfAwaited = (record: ProjectExecutorGeneration, proof: ExecutorWedgeProof): void => {
     if (record.recovery || closing) return
-    const counted = [...waiters]
     const waitedBy = [...new Set<ExecutorWedgeWaiter>([
       ...(record.ready ? [] : ["start" as const]),
-      ...counted.map(({ waiter }) => waiter.kind),
+      ...[...waiters].map(({ kind }) => kind),
       ...(options.replacementRequested() ? ["replacement" as const] : []),
     ])]
     if (waitedBy.length === 0) return
-    captureInterrupts(record, counted)
-    const cause = record.ready ? "stopped answering, so Flywheel ended it" : "could not start"
     wedgedEnds.add(record)
-    const end = record.owner.terminate(cause, { ...proof, waitedBy, interruptedSessionIds: [...record.interruptedSessionIds] })
-    const settled = Promise.allSettled([end, recover(record)]).then(() => {})
-    for (const { resolve } of counted) resolve(settled)
+    void record.owner.terminate(record.ready ? "stopped answering, so Flywheel ended it" : "could not start", { ...proof, waitedBy })
   }
 
   const acquire = (): ProjectExecutorGeneration => {
     options.onReset()
     const next = ++generation
-    let witness: ProjectRecovery | undefined
-    const recovery = options.recovery
-    const owner = options.spawn(next, recovery && (async (executorPid) => {
-      witness = await recovery.prepare(executorPid)
-      return witness.handoffId
-    }))
+    const owner = options.spawn(next)
     const started = Promise.withResolvers<boolean>()
-    const record: ProjectExecutorGeneration = { generation: next, owner, get witness() { return witness }, ready: false, started: started.promise, interruptedSessionIds: new Set(), workflowInterrupts: new Set() }
+    const record: ProjectExecutorGeneration = { generation: next, owner, ready: false, started: started.promise, recovered: Promise.withResolvers() }
     let readyAt: number | undefined
     let unserve: (() => void) | undefined
     void owner.ready.then((runtime) => {
@@ -478,9 +396,6 @@ export function createProjectExecutorGenerations(options: ProjectExecutorGenerat
     // Told before any caller awaiting readiness hears that it failed, so the
     // generation reads as paused from the first moment it serves nothing.
     owner.onEnding((cause, own) => {
-      // A spontaneous exit can cut an in-flight interrupt just as a wedge
-      // can. Its caller unregisters once the channel fails.
-      captureInterrupts(record, waiters)
       unserve?.()
       unserve = undefined
       // An end while the project closes is a stop the account asked for,
@@ -609,6 +524,16 @@ export function createProjectExecutorGenerations(options: ProjectExecutorGenerat
      *  scheduled, other work is refused in plain words that ask for nothing.
      *  A restart refuses only when a recovery fails, or at close. */
     serving,
+    /** Joins or retries an ended generation's repair without restarting it.
+     *  Answers whether the project remains paused for the wake to inspect. */
+    async repairPaused(): Promise<boolean> {
+      const record = current
+      if (closing) throw new Error(CLOSING_MESSAGE)
+      if (!record.recovery || restartScheduled) return false
+      await recover(record)
+      if (closing) throw new Error(CLOSING_MESSAGE)
+      return current === record && !restartScheduled
+    },
     /** Runs `call`, an idempotent withdrawal of something that the
      *  generation serving now shows, such as a hidden session, on that
      *  generation only. A call that a detached transport cut is sent again
@@ -617,59 +542,33 @@ export function createProjectExecutorGenerations(options: ProjectExecutorGenerat
      *  activate in it. A paused project shows nothing, so the call is
      *  complete at once. Other failures reject. */
     withdraw,
-    /** Registers `waiter` as waiting for the serving generation to answer,
-     *  until the signal withdraws it. It covers every generation that serves
-     *  while it waits: the live one, the one opening, and the one a scheduled
-     *  restart starts. Each of them proven wedged meanwhile is ended, and the
-     *  returned promise resolves once the first such end and its recovery
-     *  have settled, whatever their outcome: a recovery that failed is
-     *  published, not thrown to the waiter. It never resolves while nothing
-     *  is ended. */
-    endIfWedged(input: { readonly signal: AbortSignal; readonly waiter: ProjectGenerationWaiter }): Promise<void> {
-      const { promise, resolve } = Promise.withResolvers<void>()
-      if (input.signal.aborted) return promise
-      const entry = { waiter: input.waiter, resolve }
-      waiters.add(entry)
-      input.signal.addEventListener("abort", () => { waiters.delete(entry) }, { once: true })
-      return promise
+    /** Registers a caller that waits for the serving generation to answer,
+     *  until the returned release. It covers every generation that serves
+     *  meanwhile: the live one, the one opening, and the one a scheduled
+     *  restart starts. Each of them proven wedged is ended, which fails the
+     *  caller's call. */
+    awaitAnswer(kind: ProjectExecutorWaiter["kind"]): () => void {
+      const waiter: ProjectExecutorWaiter = { kind }
+      waiters.add(waiter)
+      return () => { waiters.delete(waiter) }
     },
     /** Stops and fences the current generation, waiting through its shutdown
-     *  bound. Recovers it now unless an eligible handoff awaits `finishClose`.
-     *  Resolves with the
-     *  successor rows the stop counted after a planned replacement's cut;
-     *  undefined when no stop answered, as for a generation that had already
-     *  ended. */
-    async close(): Promise<SuccessorRows | undefined> {
+     *  bound, and recovers it. */
+    async close(): Promise<void> {
       await faultReporting.dispose()
       closing = true
       closeBegun.resolve()
       cancelStable?.()
       for (const release of backoffWaits) release()
       const record = current
-      let stop: Promise<ProjectExecutorStop> | undefined
       if (!record.recovery) {
         // Recorded before the stop is asked for: a stop can begin the
         // generation's end, and so its recovery, before it returns.
-        const stopped = Promise.withResolvers<ProjectExecutorStop>()
+        const stopped = Promise.withResolvers<OwnershipClosure>()
         stopping = { record, result: stopped.promise }
-        stop = stopped.promise
         stopped.resolve(record.owner.stop())
       }
       await recover(record)
-      return (await stop)?.successorRows
-    },
-    /** Finalizes an eligible handoff after durable flush and before state disposal.
-     * Other close and crash paths already recovered in `close`. A failed pass
-     * remains pending so the shutdown owner's next attempt retries it. */
-    async finishClose(): Promise<void> {
-      if (!pendingHandoff) return
-      const { record, rows, release } = pendingHandoff
-      const handedOff = await release()
-      if (handedOff) {
-        log.info("executor recovery handed to replacement", { generation: record.generation, ...rows, interruptedSessions: record.interruptedSessionIds.size, reason: "exclusive recorded handoff releases project" })
-      }
-      await finishRecovery(record, handedOff, rows.continuations > 0)
-      pendingHandoff = undefined
     },
   }
 }

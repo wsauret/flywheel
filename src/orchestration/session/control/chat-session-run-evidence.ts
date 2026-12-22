@@ -5,7 +5,7 @@ import type { WorkflowView } from "../../../workflows/view/types.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { workflowCanceledText } from "../../../workflows/vm/recovery/workflow-completion.js"
 import { parseConversationTreeFact, type ConversationTreeFact } from "../conversation/conversation-facts.js"
-import { acceptedHandoffInBatch, chatTurnEndEvidenceOf, isAutomaticCut, isResumableTurnEnd, pendingTurnEndEntry, questionExchangeOf, restoreDecision, tailDecision, turnEndOfEntry, waitsAtRuntimeInterrupt, waitsForPerson, type ChatTurnEnd, type RestoredAgentWait, type TailDecider, type TurnEnd, type TurnEndEntry } from "../conversation/turn-end-record.js"
+import { acceptedHandoffInBatch, chatTurnEndEvidenceOf, isAutomaticCut, isResumableTurnEnd, isSkippedByWalk, owesContinuation, pendingTurnEndEntry, questionExchangeOf, restoreDecision, tailDecision, turnEndOfEntry, waitsForPerson, type ChatTurnEnd, type RestoredAgentWait, type TailDecider, type TurnEnd, type TurnEndEntry } from "../conversation/turn-end-record.js"
 import { isWorkflowResumeCandidate } from "../metadata/resumable.js"
 import { startedAgents, type StartedAgent } from "../../../workflows/vm/host/host-commit-controller.js"
 import { holdsInterruptedGuess, readToolExecution } from "../runtime-facts/tool-execution-projection.js"
@@ -186,19 +186,28 @@ function pendingTurnEndOfBatches(newestFirst: readonly (StoredFact | CorruptEven
   return complete ? { decided: true, end: undefined } : { decided: false }
 }
 
-/** Whether a conversation still waits where the runtime interrupted it,
- *  with no Resume since (`waitsAtRuntimeInterrupt`), read from the same
- *  tail. A conversation this release cannot read waits for nothing. */
-export async function readWaitsAtRuntimeInterrupt(reader: AsyncEventStateReadSurface, conversationId: string): Promise<boolean> {
+/** Whether the runtime still owes a conversation its continuation
+ *  (`owesContinuation`), read from the same tail. A conversation this release
+ *  cannot read is owed nothing. */
+export async function readOwesContinuation(reader: AsyncEventStateReadSurface, conversationId: string): Promise<boolean> {
   const tail = await readConversationTail(reader, conversationId)
-  return tail !== undefined && waitsAtRuntimeInterrupt(tail.entries)
+  return tail !== undefined && owesContinuation(tail.entries)
 }
 
-/** An attempt can still need its host before its first entry or after
- *  its accepted handoff, without ever having a model turn to cut. */
-export async function readWorkflowControlBoundary(reader: AsyncEventStateReadSurface, conversationId: string): Promise<boolean> {
+/** Whether a commit can change the conversation's continuation evidence.
+ *  Unreadable appends count because they can hide the turn end. */
+export function changesConversationContinuation(stored: StoredFact): boolean {
+  if (stored.type !== "chat.entries.appended") return false
+  const fact = parseTailBatch(stored)
+  return fact === undefined || (fact.type === "chat.entries.appended" && fact.payload.entries.some((entry) => !isSkippedByWalk(entry)))
+}
+
+/** Whether a workflow agent's attempt needs its host again after an exit:
+ *  its turn is owed its continuation, or the exit fell where no model turn
+ *  ran, before the attempt's first entry or after its accepted handoff. */
+export async function readAttemptNeedsHost(reader: AsyncEventStateReadSurface, conversationId: string): Promise<boolean> {
   const tail = await readConversationTail(reader, conversationId)
-  return tail !== undefined && (tail.entries.length === 0 || acceptedHandoffInBatch(tail.entries))
+  return tail !== undefined && (tail.entries.length === 0 || acceptedHandoffInBatch(tail.entries) || owesContinuation(tail.entries))
 }
 
 /** Whether a question can wait for the person at the end of a conversation

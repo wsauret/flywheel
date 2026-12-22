@@ -17,7 +17,7 @@ export async function createProjectExecutionRuntime(
     readonly accountPid: number
   },
 ): Promise<RuntimeComposition> {
-  return await assembleProjectRuntime({ ...options, settleInterruptRecovery: options.state.sessions.settleRecovery }, (scope, backgroundLane) =>
+  return await assembleProjectRuntime({ ...options, served: options.state.sessions }, (scope, backgroundLane) =>
     createProjectExecutionKernel(options.projectRoot, options.state, options.accountPid, scope, backgroundLane))
 }
 
@@ -51,5 +51,6 @@ async function createProjectExecutionKernel(
     // The state Worker's session manager writes the owner records, so they name the account.
     sessionOwnerPid: accountPid,
     stateReleaseResources: ["event-store-runtime"],
+    served: true,
   })
 }

@@ -274,7 +274,7 @@ describe("ConversationTreeWriter — retained operations", () => {
 
     const recovered = await attachingProcess(ctx);
     try {
-      await recovered.recordInterruptedTurn("crash", { ownerDead: true });
+      await recovered.recordInterruptedTurn({ ownerDead: true });
       const recorded = chatTurnEndOf(await recovered.getBranch());
       expect(recorded).toEqual({ end: { reason: "crash" }, recorded: true });
       expect(isResumableTurnEnd(recorded?.end)).toBe(true);

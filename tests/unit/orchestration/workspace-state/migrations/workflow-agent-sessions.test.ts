@@ -185,13 +185,13 @@ test("a workflow from before control facts converts to a degraded run and the wo
   const store = createSqliteEventStore(f.dbFile)
   try {
     const reader = asAsyncEventReadSurface(store)
-    // No generation can own execution history, so it stays with the workflow, and its recovery cells still convert.
+    // No generation can own execution history, so it stays with the workflow.
     expect(store.read({ positions: [usage.position] })).toEqual([usage])
-    expect(store.readInFlight("old", "session.planned_continuation")[0]?.payload).toEqual({ version: 3, target: { kind: "workflow", workflowId: "old" }, handoffId: "planned-handoff" })
     expect(await createWorkflowRunReader(reader).read("old")).toMatchObject({ label: "Renamed" })
     expect(recoverWorkflowControl(store.read({ aggregateId: "workflow:old" }))).toMatchObject({ executable: false, reasons: [{ kind: "missing_root" }] })
-    const recovery = await recoverProject({ directories: testDirectories(root), reader, writer: asAsyncEventWriter(store) }, "ownerless")
+    const recovery = await recoverProject({ directories: testDirectories(root), reader, writer: asAsyncEventWriter(store) })
     expect(recovery.degraded).toEqual([])
+    expect(store.readInFlight("old", "session.planned_continuation")).toEqual([])
   } finally { store.close() }
 })
 

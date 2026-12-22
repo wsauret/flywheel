@@ -18,8 +18,6 @@ test("owned admission precedes readiness and exposes the runtime proxy without o
   const retained = { kind: "model", model: "openai/gpt-5", effort: "medium" as const } satisfies RuntimeChatDefault
   const host = fixture({
     admission: admission.promise, chatDefault: retained, chatDefaultStarted: () => chatDefaultStarted.resolve(),
-    stopSuccessorRows: { continuations: 2, handovers: 1 }, executorPid: 84,
-    prepareRecovery: async (pid) => `generation-${pid}`,
   })
   const client = host.acquire()
   try {
@@ -31,7 +29,7 @@ test("owned admission precedes readiness and exposes the runtime proxy without o
   const runtime = await client.ready
   const order = host.observations.filter((item) => ["launch", "guardian", "state", "start"].includes(item))
   expect(order).toEqual(["launch", "guardian", "state", "start"])
-  expect(host.starts).toEqual([{ kind: "start", chatDefault: retained, recoveryHandoffId: "generation-84" }])
+  expect(host.starts).toEqual([{ kind: "start", chatDefault: retained }])
   // Every command the executor launches is held by its own container alone,
   // so the executor's end never ends a command it handed over.
   expect(host.launch()).toEqual({ cwd: "/project/sub", priority: "background", childrenBreakAway: true })
@@ -40,8 +38,7 @@ test("owned admission precedes readiness and exposes the runtime proxy without o
   await client.startChatDefault()
   await chatDefaultStarted.promise
   expect(host.observations).toContain("start_chat_default")
-  // A stop after a planned replacement's cut carries the successor rows the executor counted.
-  expect(await client.stop()).toEqual({ settled: true, successorRows: { continuations: 2, handovers: 1 } })
+  expect(await client.stop()).toEqual({ settled: true })
   expect(await client.closed).toMatchObject({ settled: true })
   expect(host.observations).toContain("guardian-close")
   expect(host.observations).not.toContain("worker-close")
@@ -368,17 +365,22 @@ test("an external kill names the signal and does not count as the executor's own
   expect(heard).toEqual([false])
 })
 
-test("a blockers read the executor could not do answers the latest list at once, a handoff it could not do fails with its reason, and the generation serves on", async () => {
-  const host = fixture({ blockersFailure: "session table busy", handoffFailure: "project executor is not ready" })
+test("a failed blockers read answers the latest list and a failed continuation can be retried on the same generation", async () => {
+  let attempts = 0
+  const host = fixture({ blockersFailure: "session table busy", savedWork: async () => {
+    if (++attempts === 1) throw new Error("saved work could not be read")
+    return { pending: 1, at: 2_000, next: 3_000 }
+  } })
   const client = host.acquire()
   await client.ready
   await host.lifecyclePeer()?.send({ kind: "blockers", blockers: [turnBlocker] })
-  const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
   // The test clock stands still, so no deadline can end these requests.
   expect(await client.blockers()).toEqual([turnBlocker])
-  for (const kind of ["interrupt_for_replacement", "continue_after_replacement"] as const) {
-    expect(await client.handoff(kind, "handoff-1").catch(reason)).toBe("project executor is not ready")
-  }
+  const refusal = await client.continueSavedWork().then(() => undefined, (error: unknown) => error)
+  expect(refusal).toBeInstanceOf(Error)
+  expect(String(refusal)).toContain("saved work could not be read")
+  expect(await client.continueSavedWork()).toEqual({ pending: 1, at: 2_000, next: 3_000 })
+  expect(host.savedWorkRequests).toEqual([1, 2])
   expect(host.observations).not.toContain("terminate")
   expect(await client.stop()).toEqual({ settled: true })
 })
@@ -418,13 +420,6 @@ test("typed runtime startup failure rejects readiness and joins ownership", asyn
   expect(host.observations).toContain("guardian-close")
   expect(host.observations).toContain("state-close")
   expect(host.observations).not.toContain("worker-close")
-})
-
-test("a failed recovery write ends the executor before it starts work", async () => {
-  const host = fixture({ prepareRecovery: async () => { throw new Error("witness failed") } })
-  await expect(host.acquire().ready).rejects.toThrow("witness failed")
-  expect(host.starts).toHaveLength(0)
-  expect(host.observations).toContain("guardian-close")
 })
 
 test("a start that keeps sending heartbeats is served however long it waits for ready, and nothing ends it", async () => {

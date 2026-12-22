@@ -22,7 +22,12 @@ beforeEach(() => { ctx = createSupervisorTestContext() })
 afterEach(async () => { await disposeSupervisorTestContext(ctx) })
 
 test.each(["answer", "cancel"] as const)("child completion leaves the mailbox available to %s a pending question", async (action) => {
-  const durability = createChatTurnDurability(async () => {}, () => {})
+  const durability = createChatTurnDurability({
+    endTurn: async () => {},
+    onFailure: () => {},
+    personCut: () => false,
+    writePersonInterrupt: () => { throw new Error("the test only drives turn settlement") },
+  })
   const waitingForDurability = createDeferred<void>()
   const order: string[] = []
   const ask = createAskUserController({

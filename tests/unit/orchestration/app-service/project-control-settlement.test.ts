@@ -90,7 +90,7 @@ async function fixture(privateOffset = 99, publicOffset = 0, preAttachment = fal
   const options: ProjectControlClientOptions = {
     executor, bus: publicBus, directories: { projectRoot: "/workspace" }, executionCwd: "/workspace", runtimeVersion: "test", runtimeBuildId: null,
     onExecutionReset(listener) { reset = listener; return () => { reset = undefined } },
-    chatDefault: () => ({ kind: "pending" }), setChatDefault(value) { adoptedDefaults.push(value.kind) }, onError(error) { throw error }, endIfWedged: unused, executorState: () => ({ kind: "serving" }),
+    chatDefault: () => ({ kind: "pending" }), setChatDefault(value) { adoptedDefaults.push(value.kind) }, onError(error) { throw error }, executorState: () => ({ kind: "serving" }),
     resolveWorkflowInterrupt: unused,
     updates: { status: () => { throw new Error("unexpected update read") }, setAutoInstall: unused, subscribe: () => () => {} },
     service: servingAccountService(),
@@ -98,7 +98,7 @@ async function fixture(privateOffset = 99, publicOffset = 0, preAttachment = fal
     awaitGenerationRecovery: async () => {}, authProfiles: { inspect() { throw new Error("unexpected auth") } },
     state: { ...asAsyncEventReadSurface(inMemoryEventReader([])), onStored: () => () => {}, writer: { append: unused }, sessions: {
       allocateId: () => "id", createChat: unused, listForIds: async () => ({ sessions: [], errors: [] }),
-      read: unused, updateLabel: unused, updateLifecycleState: unused, subscribe: () => () => {}, interruptOwed: unused,
+      read: unused, updateLabel: unused, updateLifecycleState: unused, subscribe: () => () => {}, interruptOwed: unused, closeOwed: unused,
     } },
     history: { start() {}, dispose: async () => {}, recall: unused, transcriptSearch: unused, findChats: unused, snapshot: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }), sessionSummaryImmediate: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }), waitForTotals: unused,
       sessionDetail: async () => ({ view: null }), moduleSnapshot: unused },

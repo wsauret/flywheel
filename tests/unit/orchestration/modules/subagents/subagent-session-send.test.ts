@@ -50,7 +50,7 @@ async function project(resume: (childSessionId: string) => Promise<{ readonly ou
     eventWriter: writer,
     manager: ctx.manager,
     sessionStore: ctx.sessionStore,
-    interruptSession: interruptLiveChild({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), writer, manager: ctx.manager, lanes: ctx.continuationLanes }),
+    interruptSession: interruptLiveChild(asAsyncEventReadSurface(ctx.store)),
     definitions: repoDefinitions(),
     onStored: () => () => {},
     publish: bus.publish,

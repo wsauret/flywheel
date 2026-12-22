@@ -18,10 +18,8 @@
  *     the registry is only touched afterwards;
  *  3. when the host closes for a planned replacement, hand every running
  *     managed command to the next build, so the next step ends none of them.
- *     A host closes for the replacement when the replacement's pause marked
- *     it through `handOverAtClose()`, or when it closes during its executor's
- *     stop for a heard handoff. Every other close, such as a person deleting
- *     a chat or a child that settles, ends its commands;
+ *     Every other close, such as a person deleting a chat or a child that
+ *     settles, ends its commands;
  *  4. terminate every tracked task and await it, so each one's notification is
  *     delivered or suppressed before close resolves; and
  *  5. drain each registered settle, in registration order.
@@ -78,10 +76,6 @@ export interface BackgroundExecutionOwner<R extends BackgroundWorkRegistry = Bac
   /** Registers owned work `close()` must drain after the registry. Throws once
    *  closed: nothing registered then would ever be drained. */
   addSettle(settle: () => Promise<void>): void;
-  /** Marks the close as a planned replacement's, before the replacement's
-   *  pause ends the host's work ahead of its executor's stop: the close then
-   *  hands every running command to the next build instead of ending it. */
-  handOverAtClose(): void;
   /** Adopts the commands a previous build handed to this host's conversation,
    *  once, and tries each row it left again until the host closes. Resolves
    *  after the first pass, at once for a host built without a command
@@ -115,7 +109,6 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
   let firstAdoption: Promise<void> | undefined;
   let adoption: Promise<number> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  let markedForReplacement = false;
 
   /** One adoption pass, which answers how many rows it left. */
   const adopt = (host: CommandHandoverHost, quiet: boolean): Promise<number> => {
@@ -145,7 +138,7 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     // Decided and started before any await: the handover reads the running
     // commands now, while each one that has not settled has also not
     // published.
-    const handingOver = handover !== undefined && (markedForReplacement || handover.authority.stopping()) ? shellRuntime.handOver(handover) : undefined;
+    const handingOver = handover !== undefined && handover.authority.handsOver() ? shellRuntime.handOver(handover) : undefined;
     // Every admitted dispatch is a fiber in this scope, so closing it awaits
     // each one's real settlement. Only then is the registry snapshot stable:
     // a dispatch that registers its task on its way out has already done so.
@@ -175,9 +168,6 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     addSettle(settle) {
       if (closing) throw new Error("background execution owner is closed; nothing can be registered after close()");
       settles.push(settle);
-    },
-    handOverAtClose() {
-      markedForReplacement = true;
     },
     adoptHandedOver() {
       if (handover === undefined || closing) return firstAdoption ?? Promise.resolve();

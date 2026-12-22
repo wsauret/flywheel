@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence.js"
-import { EventReaderService } from "../../../../src/infra/substrate/store/event-store-effect.js"
+import { EventReaderService, EventStoreWriterService } from "../../../../src/infra/substrate/store/event-store-effect.js"
+import type { AsyncEventStateReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { reconcileChildSessionCompletions } from "../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { redactMessage } from "../../../../src/orchestration/session/conversation/redact-message.js"
@@ -20,24 +21,34 @@ import { CONFIG_DEFAULTS } from "../../../../src/orchestration/config/schema/sch
 import { captureRuntimeConfigRequest } from "../../../../src/orchestration/config/request-config.js"
 import { readWorkflowControl } from "../../../../src/workflows/vm/recovery/recovery-fold.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
-import { cleanupProjectRoots, createCapabilities, createDeps, makeWorkflowDeps, until } from "./_workflow-controller-fixtures.js"
+import { cleanupProjectRoots, createCapabilities, createDeps, fixtureWorkflow, makeWorkflowDeps, seedWorkflowRequest, until } from "./_workflow-controller-fixtures.js"
 import { capabilityAccessFor } from "../../../../src/orchestration/agent-runtime/tools/types.js"
 import type { ProviderStreamEvent } from "../../../../src/orchestration/agent-runtime/llm/types.js"
 import { newTestRunner } from "../../../helpers/agent-runner"
 import { refusingLauncher } from "../../../helpers/launcher-fake"
 import { asModelClient } from "../agent-runtime/_model-client"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
+import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller.js"
+import { readOwedWork } from "../../../../src/orchestration/session/control/owed-work.js"
+import { HOSTED_WORKFLOW_IN_FLIGHT_KIND, isHostedWorkflow, putHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
+import { WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
 
 const contexts: ReturnType<typeof createSupervisorTestContext>[] = []
 const hosts: WorkflowHosts[] = []
 afterEach(async () => {
-  for (const host of hosts.splice(0)) await host.disposeAll(() => "runtime")
+  for (const host of hosts.splice(0)) await host.disposeAll("runtime")
   cleanupProjectRoots()
   for (const ctx of contexts.splice(0)) {
     await ctx.sessionStore.disposeAll()
     await disposeSupervisorTestContext(ctx)
   }
 })
+
+function servedHosts(ctx: ReturnType<typeof createSupervisorTestContext>, reader: AsyncEventStateReadSurface): WorkflowHosts {
+  const collection = createWorkflowHosts({ runtime: ctx.runtime, projectionReader: reader, writer: ctx.store, attachChildProjection: childSessionProjectionAttachment(ctx.sessionStore), served: true })
+  hosts.push(collection)
+  return collection
+}
 
 /** A launched run of `options.workflow` on `options.workflowDeps`, by default a zero-agent workflow over an empty list.
  *  `options.beforeStart` runs after publication, before the host starts the run. */
@@ -120,8 +131,7 @@ async function workflowRun(firstReport: "pending" | "fails" | "delayed", resumeS
   const reported = Promise.withResolvers<void>()
   const releaseReport = Promise.withResolvers<void>()
   let reports = 0
-  const workflowHosts = createWorkflowHosts({ runtime: ctx.runtime, projectionReader: resumeStartFailure ? projectionReader : reader, attachChildProjection: childSessionProjectionAttachment(ctx.sessionStore) })
-  hosts.push(workflowHosts)
+  const workflowHosts = servedHosts(ctx, resumeStartFailure ? projectionReader : reader)
   const lifecycle = createWorkflowLaunchLifecycle(createDeps({
     ...ctx, workflowHosts, projectRoot: ctx.baseDir, executionCwd: ctx.baseDir,
     eventReader: reader, projectionReader: reader, eventWriter: ctx.store,
@@ -177,7 +187,7 @@ describe("workflow durable completion ownership", () => {
       expect(run.ctx.store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toEqual([])
     } finally {
       run.continueRun()
-      await run.workflowHosts.disposeAll(() => "runtime")
+      await run.workflowHosts.disposeAll("runtime")
     }
   })
 
@@ -211,7 +221,7 @@ describe("workflow durable completion ownership", () => {
       expect(run.ctx.store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] })).toHaveLength(1)
       expect(run.ctx.store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toEqual([])
     } finally {
-      await run.workflowHosts.disposeAll(() => "runtime")
+      await run.workflowHosts.disposeAll("runtime")
     }
   })
 
@@ -236,18 +246,224 @@ describe("workflow durable completion ownership", () => {
       expect((await readWorkflowControl(run.reader, "child")).status).toBe("completed")
     } finally {
       run.releaseReport()
-      await run.workflowHosts.disposeAll(() => "runtime")
+      await run.workflowHosts.disposeAll("runtime")
     }
   })
 
-  it("joins replacement disposal without aborting a completed run that still waits for parent acknowledgement", async () => {
+  it("joins exit disposal without aborting a completed run that still waits for parent acknowledgement", async () => {
     const run = await workflowRun("pending")
     await run.reported
     expect(liveWorkflowControls(run.reader).map(control => control.workflowId)).toContain("child")
-    await run.workflowHosts.disposeAll(() => "replacement")
+    await run.workflowHosts.disposeAll("exit")
     expect(liveWorkflowControl(run.reader, "child")).toBeUndefined()
     expect(abortReasons(run)).toEqual([])
     expect((await readWorkflowControl(run.reader, "child")).status).toBe("completed")
+  })
+})
+
+describe("continuing a served workflow after exit", () => {
+  it.each(["no cut", "whole-run Interrupt", "Cancel"] as const)("%s decides whether the run continues with its existing retry limit", async (cut) => {
+    const workflow = loadedWorkflow({
+      id: "work", name: "Work",
+      phases: [{ phase: "work", brief: "Do the work.", writes: [], retry: { max: 2, stuck: false } }],
+    }, { layer: "session" })
+    const base = makeWorkflowDeps()
+    const attempts: string[] = []
+    let retryStreaming = false
+    const workflowDeps: WorkflowDeps = {
+      ...base,
+      createAgent(options) {
+        if (options.purpose.kind !== "workflow-agent") return base.createAgent(options)
+        attempts.push(options.purpose.workflowAttemptId)
+        const parkOnExit = attempts.length === 2
+        return newTestRunner({ ...options, runtimeSurfaces: { ...options.runtimeSurfaces, launcher: refusingLauncher }, agentRegistry: new Map(), agentsMd: "" }, async () => asModelClient({
+          accessProvider: "openai_api", modelFamily: "openai", model: "gpt-5.4", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
+          priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
+          async *streamWithTools({ signal }) {
+            yield { kind: "text_delta", text: "No handoff.", blockKey: "text" }
+            if (!parkOnExit) {
+              yield { kind: "done", stopReason: "end_turn" }
+              return
+            }
+            retryStreaming = true
+            await new Promise<void>((resolve) => {
+              if (signal?.aborted) resolve()
+              else signal?.addEventListener("abort", () => resolve(), { once: true })
+            })
+          },
+        }), undefined, base.captureProviderConnection)
+      },
+    }
+    const { ctx, reader, workflowHosts, lifecycle, reconcile } = await workflowRun("pending", false, "Work", { workflow, workflowDeps })
+    await until(() => retryStreaming, "the retry's model stream")
+    const [first, retry] = attempts
+    if (!first || !retry) throw new Error("The workflow did not start both attempts")
+    expect(retry).not.toBe(first)
+    const runner = workflowHosts.get("child")!
+    if (cut === "whole-run Interrupt") expect(await runner.interrupt("person")).toBe(true)
+    await runner.interruptForExit()
+    await workflowHosts.disposeAll("exit")
+
+    expect((await readWorkflowControl(reader, "child")).status).toBe("paused")
+    if (cut === "whole-run Interrupt") {
+      expect(await workflowRunReader(reader).readCut("child")).toMatchObject({ by: "person" })
+    } else {
+      expect(await readOwedWork(reader, "child")).toEqual({ kind: "workflow", workflowId: "child" })
+    }
+    if (cut === "Cancel") await lifecycle.stopLaunch("child", "person")
+    if (cut !== "no cut") {
+      expect(await readOwedWork(reader, "child")).toBeUndefined()
+      expect(attempts).toHaveLength(2)
+      return
+    }
+
+    const successorHosts = servedHosts(ctx, reader)
+    const successor = createWorkflowController(createDeps({
+      ...ctx, workflowHosts: successorHosts, projectRoot: ctx.baseDir, executionCwd: ctx.baseDir,
+      eventReader: reader, projectionReader: reader, eventWriter: ctx.store,
+      prepareWorkflowDeps: async () => workflowDeps,
+      reconcileChildSessionCompletions: reconcile,
+    }))
+    expect(await successor.resumeWorkflow("child", WHOLE_WORKFLOW, { wake: "exit" })).toEqual({ kind: "resumed", sessionId: "child" })
+    await until(() => !successorHosts.isRunning("child"), "the resumed retry's failure and host teardown")
+    expect((await readWorkflowControl(reader, "child")).status).toBe("failed")
+    expect(attempts).toEqual([first, retry, retry])
+    expect(ctx.store.read({ aggregateId: "workflow:child", types: ["attempt.retry_inserted"] })).toHaveLength(1)
+  })
+})
+
+describe("served workflow host ownership on state failure", () => {
+  it.each(["exit", "person", "earlier exit"] as const)("settles a preparation overtaken by %s without starting the run", async (cause) => {
+    const ctx = createSupervisorTestContext()
+    contexts.push(ctx)
+    const reader = ctx.runtime.runSync(EventReaderService)
+    const id = "preparing-workflow"
+    const deps = createDeps({ manager: ctx.manager, projectRoot: ctx.baseDir, eventReader: reader, projectionReader: reader, eventWriter: ctx.store })
+    await seedWorkflowRequest(deps, id, "Check a waiting preparation.")
+    const workflow = await fixtureWorkflow(deps)
+    const workflowDeps = makeWorkflowDeps()
+    const collection = servedHosts(ctx, reader)
+    const preparing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    if (cause === "earlier exit") await putHostedWorkflow(ctx.store, id)
+    const options = {
+      sessionId: id, workflow, description: "Check a waiting preparation.", startMode: "launch" as const,
+      projectRoot: ctx.baseDir, executionCwd: ctx.baseDir, manager: ctx.manager,
+      workflowDeps: { ...workflowDeps, definitionRevision: workflowDeps.definitions.captureRevision() },
+      async onPrepared() {
+        preparing.resolve()
+        await release.promise
+        if (cause === "earlier exit") throw new Error("Preparation refused")
+      },
+    }
+    const starting = collection.start(options)
+    let closing: Promise<void> | undefined
+    try {
+      await Promise.race([preparing.promise, starting.then(() => { throw new Error("Run started before preparation was held") })])
+      closing = cause === "earlier exit" ? undefined : collection.remove(id, cause)
+      release.resolve()
+      await expect(starting).rejects.toThrow(cause === "earlier exit" ? "Preparation refused" : "released during preparation")
+      await closing
+      expect(collection.allIds()).toEqual([])
+      expect(await readOwedWork(reader, id)).toEqual(cause === "person" ? undefined : { kind: "workflow", workflowId: id })
+      if (cause === "person") {
+        await collection.start({
+          ...options, startMode: "operator_resume", wake: "exit",
+          onPrepared: () => { throw new Error("A stale exit wake prepared a host") },
+        })
+        expect(await readOwedWork(reader, id)).toBeUndefined()
+      }
+    } finally {
+      release.resolve()
+      await Promise.allSettled([starting, closing])
+    }
+  })
+
+  it.each(["hosted read", "preparation drop", "settlement drop"] as const)("releases the host after a refused %s", async (failure) => {
+    const ctx = createSupervisorTestContext()
+    contexts.push(ctx)
+    const reader = ctx.runtime.runSync(EventReaderService)
+    const workflow = loadedWorkflow({
+      id: "empty-list", name: "Empty list",
+      input: { fields: { items: { type: "list", description: "Targets", max: 1, unique: "id", of: { type: "object", fields: { id: { type: "string", description: "Target" } } } } } },
+      phases: [{ phase: "work", over: "input.items", brief: "Do the work.", writes: [] }],
+    })
+    const deps = makeWorkflowDeps()
+    const definitionRevision = deps.definitions.captureRevision()
+    const prepared = await prepareWorkflowLaunch({
+      workflow, description: "No targets", deps, authProfileId: "default", projectRoot: ctx.baseDir, definitionRevision, input: { items: [] },
+    })
+    const parentSessionId = await ctx.manager.createChat({ name: "Parent" })
+    const parent = await ctx.manager.read(parentSessionId)
+    if (parent?.kind !== "chat") throw new Error("missing parent")
+    const id = await ctx.manager.publishWorkflow({
+      id: "child", ...prepared, summary: workflow.name, facts: prepared.workflowFacts,
+      launchedFrom: { parentSessionId, conversationId: parent.conversationId, toolUseId: "launch" },
+    })
+    const dropping = Promise.withResolvers<void>()
+    const refuseDrop = Promise.withResolvers<void>()
+    const error = new Error("state Worker refused the hosted cell request")
+    const writer = ctx.runtime.runSync(EventStoreWriterService)
+    let refusedRead = false
+    const collection = createWorkflowHosts({
+      runtime: ctx.runtime, served: true, attachChildProjection: childSessionProjectionAttachment(ctx.sessionStore),
+      projectionReader: {
+        ...reader,
+        async readInFlight(sessionId, kind) {
+          if (kind === HOSTED_WORKFLOW_IN_FLIGHT_KIND && failure === "hosted read" && !refusedRead) {
+            refusedRead = true
+            throw error
+          }
+          return reader.readInFlight(sessionId, kind)
+        },
+      },
+      writer: {
+        ...writer,
+        async dropInFlight(...args) {
+          if (failure === "hosted read") return writer.dropInFlight(...args)
+          dropping.resolve()
+          await refuseDrop.promise
+          throw error
+        },
+      },
+    })
+    const options = {
+      sessionId: id, workflow, description: prepared.description, startMode: "launch" as const,
+      projectRoot: ctx.baseDir, executionCwd: ctx.baseDir, manager: ctx.manager,
+      workflowDeps: { ...deps, definitionRevision },
+      onPrepared: () => { if (failure === "preparation drop") throw new Error("start refused") },
+    }
+    try {
+      const starting = collection.start(options)
+      if (failure === "hosted read") {
+        await expect(starting).rejects.toThrow(error)
+        expect(collection.allIds()).toEqual([])
+        expect(await isHostedWorkflow(reader, id)).toBe(false)
+        expect(await collection.start(options)).toBe(id)
+        return
+      }
+      if (failure === "preparation drop") {
+        await dropping.promise
+        const aborting = collection.abort(id, "person")
+        refuseDrop.resolve()
+        await expect(starting).rejects.toThrow(error)
+        expect(collection.allIds()).toEqual([])
+        expect(await aborting).toBe(true)
+      } else {
+        expect(await starting).toBe(id)
+        await dropping.promise
+        refuseDrop.resolve()
+        await Bun.sleep(0)
+        expect(collection.allIds()).toEqual([])
+      }
+      expect(await isHostedWorkflow(reader, id)).toBe(true)
+      await collection.disposeAll("runtime")
+    } finally {
+      refuseDrop.resolve()
+      // A failed assertion can leave a live runner or reveal a leaked
+      // reservation that has no runner and cannot be joined.
+      if (collection.isRunning(id)) await collection.disposeAll("runtime").catch(() => {})
+    }
   })
 })
 
@@ -281,7 +497,7 @@ describe("workflow agents and agent types", () => {
       expect(JSON.stringify(run.ctx.store.read({ aggregateId: "workflow:child" }).map(({ payload }) => payload))).toContain("agent type reviewer is turned off. Remove it from subagents.disabled_types in flywheel.toml to turn it on")
       expect(built).toBe(0)
     } finally {
-      await run.workflowHosts.disposeAll(() => "runtime")
+      await run.workflowHosts.disposeAll("runtime")
     }
   })
 })
@@ -320,7 +536,7 @@ describe("a workflow agent's learning", () => {
       expect(await run.tracking.done).toMatchObject({ status: "completed" })
     } finally {
       // Disposal joins every background job of the run, as a review that outlived its agent once was.
-      await run.workflowHosts.disposeAll(() => "runtime")
+      await run.workflowHosts.disposeAll("runtime")
     }
     expect(requests).toBe(11)
     expect(purposes).toEqual(["workflow-agent"])
@@ -360,7 +576,7 @@ async function agentRequests(config: Parameters<typeof captureRuntimeConfigReque
     await run.ended
     expect(await run.tracking.done).toMatchObject({ status: "completed" })
   } finally {
-    await run.workflowHosts.disposeAll(() => "runtime")
+    await run.workflowHosts.disposeAll("runtime")
   }
   return { requests, run }
 }
@@ -394,7 +610,7 @@ describe("workflow naming", () => {
       expect(await workflowRunReader(run.reader).read("child")).toMatchObject({ label: "Empty sweep", shortLabel: "Empty sweep", name: "Empty sweep" })
       expect(run.names).toEqual([])
     } finally {
-      await run.workflowHosts.disposeAll(() => "runtime")
+      await run.workflowHosts.disposeAll("runtime")
     }
   })
 
@@ -405,7 +621,7 @@ describe("workflow naming", () => {
       expect(await workflowRunReader(run.reader).read("child")).toMatchObject({ label: "No targets", name: "No targets" })
       expect(run.names[0]).toEqual({ label: "No targets", shortLabel: "No Targets" })
     } finally {
-      await run.workflowHosts.disposeAll(() => "runtime")
+      await run.workflowHosts.disposeAll("runtime")
     }
   })
 })

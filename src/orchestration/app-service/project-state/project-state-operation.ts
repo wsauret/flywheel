@@ -2,7 +2,6 @@ import type { EventStoreWriteItem, FactQuery, FoldEvidenceRequest } from "../../
 import type { SessionContentNodeRow, SessionContentReference } from "../../../infra/substrate/session-content.js"
 import type { ToolContentReference } from "../../../infra/substrate/runtime-facts/tool-content.js"
 import type { ProjectStateSessionCommand } from "./project-state-sessions.js"
-import type { WorkflowInterruptSelection } from "../../session/control/messaging/workflow-addressing.js"
 
 /** The operations a project state client asks of the state Worker, in their
  *  canonical in-memory shape. The request codec and the payload codec both
@@ -39,8 +38,6 @@ export type ProjectStateControlOperation =
   | { readonly kind: "facts.slice"; readonly query: FactQuery; readonly tolerant?: boolean; readonly maxRows: number; readonly maxBytes: number }
   | { readonly kind: "in-flight.read"; readonly sessionId: string; readonly kinds: readonly string[]; readonly keyPrefix?: string }
   | { readonly kind: "in-flight.sessions"; readonly inFlightKind: string }
-  /** Joins the background repairs that can publish continuations for this handoff. */
-  | { readonly kind: "recovery.ready"; readonly handoffId: string }
   | { readonly kind: "in-flight.profile"; readonly inFlightKind: string; readonly profileId: string }
   | { readonly kind: "aggregate.count"; readonly aggregateId: string }
   | { readonly kind: "aggregate.sequence"; readonly aggregateId: string }
@@ -70,21 +67,12 @@ export type ProjectStateControlOperation =
    *  (ARCH-SUBSTRATE-048); startup maintenance asks it of each candidate. */
   | { readonly kind: "history.correct"; readonly conversationId: string; readonly sessionId: string }
 
-/** Identifies one lost serving generation. The state owner compares
- *  stamped owner records before granting a continuation under this ID. */
-export interface ProjectRecovery {
-  readonly handoffId: string
-  readonly ownerStamps: readonly string[]
-}
-
 export type ProjectStateExecutionOperation =
   | { readonly kind: "generation.admit"; readonly projectId: string; readonly generation: number }
   | { readonly kind: "execution.operation"; readonly projectId: string; readonly generation: number; readonly operation: ProjectStateControlOperation }
   | { readonly kind: "generation.close"; readonly projectId: string; readonly generation: number }
-  /** `interruptedSessionIds` names the sessions a person was interrupting
-   *  when the account ended the generation to stop them; their recovery
-   *  records the person's interrupt instead of an unexpected exit. */
-  | { readonly kind: "generation.recover"; readonly projectId: string; readonly generation: number; readonly interruptedSessionIds?: readonly string[]; readonly workflowInterrupts?: readonly WorkflowInterruptSelection[]; readonly recovery?: ProjectRecovery }
+  /** Claims the repair of what a closed generation left. */
+  | { readonly kind: "generation.recover"; readonly projectId: string; readonly generation: number }
 
 export type ProjectStateOperation = ProjectStateControlOperation | ProjectStateExecutionOperation
 
@@ -109,6 +97,7 @@ export function sessionsWrittenBy(command: ProjectStateSessionCommand): readonly
     case "session.remove-role":
     case "session.admit-child-deletion":
     case "session.interrupt-owed":
+    case "session.close-owed":
       return [command.id]
     case "session.fork-chat":
     case "session.create-chat-from-context":
@@ -126,7 +115,7 @@ export function sessionsWrittenBy(command: ProjectStateSessionCommand): readonly
     case "session.create-chat":
     case "session.read-batch":
     case "session.finalize-child-deletion-target":
-    case "session.recover-stale":
+    case "session.recover-orphaned-runs":
     case "session.defer-recovery":
       return []
   }

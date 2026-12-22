@@ -104,7 +104,7 @@ function recoverDirtyTail(turns: number) {
     const executions = await createToolExecutionProjection(reader, ctx.sessionId).replay();
     const protectedToolUseIds = new Set<string>();
     await restoreRecordedReplies({ store: reader, sessionId: ctx.sessionId, conversationId: ctx.conversationId, tree, executions, protectedToolUseIds, openReplyWaits: new Set() });
-    await tree.recordInterruptedTurn("crash", { ownerDead: true, protectedToolUseIds });
+    await tree.recordInterruptedTurn({ ownerDead: true, protectedToolUseIds });
     const closedAgain = await persistDanglingToolResults(tree, protectedToolUseIds);
     return { ...counted(), protectedToolUseIds: [...protectedToolUseIds], closedAgain, tail: (await tree.getBranch()).slice(-2) };
   });

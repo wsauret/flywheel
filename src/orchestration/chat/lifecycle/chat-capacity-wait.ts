@@ -2,7 +2,7 @@ import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/
 import type { SessionNoticeOperation } from "../../../infra/substrate/events/session-notice.js"
 import { createUnattendedRecovery } from "../../agent-runtime/runner/unattended-recovery.js"
 import { capacityWaitAuthority } from "../../session/control/capacity-wait.js"
-import { capacityContinuations } from "../../session/control/planned-session-continuation.js"
+import { readCapacityWait } from "../../session/control/capacity-wait-cell.js"
 
 /** A chat's capacity wait (PI-MODEL-039): a turn whose every route is spent
  *  until a stated time waits for it and continues on its own, with its
@@ -25,7 +25,7 @@ export function createChatCapacityWait(input: {
     unattendedRun: input.unattended,
     agentName: "Chat",
     onNotice: input.onNotice,
-    capacity: capacityWaitAuthority(input.eventStore, { target: { kind: "chat", sessionId: input.sessionId } }),
+    capacity: capacityWaitAuthority(input.eventStore, input.sessionId),
   })
   return {
     ...recovery,
@@ -33,7 +33,7 @@ export function createChatCapacityWait(input: {
     /** Whether the chat's row owes a wait whose time lies ahead. A time
      *  that has passed is the executor's continuation's to continue. */
     async owesWaitAhead(): Promise<boolean> {
-      const [owed] = await capacityContinuations(input.eventStore, [input.sessionId])
+      const owed = await readCapacityWait(input.eventStore, input.sessionId)
       return owed !== undefined && owed.continuesAt > Date.now()
     },
   }

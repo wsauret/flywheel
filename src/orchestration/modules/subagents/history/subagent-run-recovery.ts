@@ -10,8 +10,8 @@ import type { SubagentRunEntry } from "./subagent-run-types.js"
 import { readReconciledBranch, tryOpenConversationTree } from "../../../session/conversation/tree/conversation-tree-handle.js"
 import { readToolExecutions } from "../../../session/runtime-facts/tool-execution-projection.js"
 import type { ToolExecutionStatus } from "../../../session/runtime-facts/tool-execution-types.js"
-// oxlint-disable-next-line import/no-cycle -- recovery inspects the kernel's planned authorization without owning it.
-import { readPlannedSessionContinuationAsync } from "../../../session/conversation/tree/planned-continuation-cell.js"
+import { readOwesContinuation } from "../../../session/control/chat-session-run-evidence.js"
+import { readCapacityWait } from "../../../session/control/capacity-wait-cell.js"
 import { returnUnreadHumanInput } from "../../../session/control/messaging/composer-returns.js"
 import { readUnreadMessages } from "../../../session/conversation/queued-user-inputs.js"
 
@@ -30,7 +30,7 @@ interface RecoveryGroup {
  * crash-paused and retain their binding for explicit resume. Historical inline
  * runs keep their terminal interruption repair and model-visible explanation. */
 export async function recoverStaleSubagentRuns(input: SessionHistoryRecoveryInput): Promise<StaleSubagentRecovery> {
-  if (!isSessionOwnerGone(input.sessionId, input.projectRoot)) return { interruptedCount: 0, recoveryMessageCount: 0 }
+  if (!(input.mayRecover?.() ?? isSessionOwnerGone(input.sessionId, input.projectRoot))) return { interruptedCount: 0, recoveryMessageCount: 0 }
 
   const initialRuns = await readSubagentRuns(input.projectionReader, input.sessionId)
   const latest = initialRuns.at(-1)
@@ -59,8 +59,11 @@ export async function recoverStaleSubagentRuns(input: SessionHistoryRecoveryInpu
       } finally { tree.dispose() }
     }
   }
-  const planned = await readPlannedSessionContinuationAsync(input.projectionReader, input.sessionId)
-  const openRuns = initialRuns.filter((run) => run.status === "created" && run.childRunId !== planned?.runId)
+  // The runtime continues an open run by itself: at the cut that repair
+  // recorded, or at the time its agent waits for.
+  const continues = latest?.status === "created" && latest.conversationId !== undefined
+    && (await readOwesContinuation(input.projectionReader, latest.conversationId) || await readCapacityWait(input.projectionReader, input.sessionId) !== undefined)
+  const openRuns = initialRuns.filter((run) => run.status === "created" && !(continues && run === latest))
   if (openRuns.length > 0) await interruptRuns(input, openRuns)
 
   const runs = openRuns.length > 0

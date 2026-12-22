@@ -2,24 +2,39 @@ import { afterAll, describe, expect, test } from "bun:test"
 
 import { SERVE_EXIT } from "../../../src/cli/account-service/serve-contract.js"
 import { declinedByPausedProject } from "../../../src/protocol/client/runtime/connection-failures.js"
+import type { RuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
 import { joinIsolatedAccountService } from "./_account-service.js"
 import { answerChoice, createReplacementHarness, launchWorkflow, openChat, sessionRow, sessionStatus, startHeldChat, systemRows, until } from "./_replacement-harness.js"
 import { TASKS, type TaskKey } from "./_replacement-provider.js"
 
-// The edges of a planned replacement's cut. The owner begins the stop once
-// every executor has answered its cut, so a test holds the cut open by
-// locking one project's store before the replacement: that project's cut
-// cannot write its continuation row, and the test acts while it waits.
+// The edges of a planned replacement. A test holds one back by locking one
+// project's store: an admitted call there cannot return, so the replacement
+// waits, or that project's stop cannot save its turn, so the stop waits.
 const harness = createReplacementHarness("replacement-edges")
-const { tmp, userDataRoot, provider, makeProject, setInstalledBuild, requestCutover, serviceListening, stopAccountService, startSuccessor, continuationRows, conversationEntryIds, handoffRows, executorOf, lockStore, handoverSessions, entriesCarrying } = harness
+const { tmp, userDataRoot, provider, makeProject, setInstalledBuild, requestCutover, serviceListening, stopAccountService, startSuccessor, owedWork, conversationEntryIds, executorOf, lockStore, handoverSessions, entriesCarrying } = harness
 
 afterAll(async () => {
   await harness.dispose()
 }, 60_000)
 
-/** Waits until the cut has interrupted `sessionId` and made the runtime's record durable. */
-async function interruptRecorded(projectRoot: string, sessionId: string): Promise<void> {
-  await until("the runtime's interrupt recorded", async () => conversationEntryIds(projectRoot, sessionId).some((id) => id.startsWith("itb-paused-runtime-")), Boolean)
+/** Runs `act` while a replacement is requested and waits for a call that
+ *  `client` had admitted in `projectRoot`, then lets the replacement drain. */
+async function whileReplacementWaits(projectRoot: string, client: RuntimeClient, act: () => Promise<void>): Promise<void> {
+  // The first chat creates the store.
+  expect(await client.dispatch({ type: "chat.open" })).toMatchObject({ ok: true })
+  const release = lockStore(projectRoot)
+  let call: Promise<unknown>
+  try {
+    call = client.dispatch({ type: "chat.open" })
+    setInstalledBuild(`build-${crypto.randomUUID()}`, "1.0.0")
+    expect(await requestCutover()).toBe("busy")
+    await act()
+  } finally {
+    release()
+  }
+  expect(await call).toMatchObject({ ok: true })
+  await until("service withdrawn", serviceListening, (listening) => !listening)
+  expect(await joinIsolatedAccountService(userDataRoot)).toBe(SERVE_EXIT.restart)
 }
 
 /** The replacement finishes: the cutover answer arrives, the service
@@ -77,44 +92,35 @@ test("executor loss without a client continues only the running chat and preserv
     expect(provider.trace("chat")).toMatchObject({ requests: 2, continued: 0, crashContinuations: 1, crashRecorded: 1 })
     expect(provider.trace("idle").requests).toBe(1)
     expect(provider.trace("first").requests).toBe(1)
-    expect(harness.allContinuationSessions(project)).toEqual([])
+    expect(await owedWork(project)).toEqual([])
   } finally {
     await viewer.dispose()
     await stopAccountService()
   }
 }, 180_000)
 
-describe("the edges of a planned replacement's cut", () => {
-  test("the successor continues late admissions across surfaces and projects but honors a person's interrupt after the cut", async () => {
+describe("the edges of a planned replacement", () => {
+  test("the successor continues work that was admitted while the replacement waited, across surfaces and projects, but honors a person's interrupt", async () => {
     const projectA = makeProject("project-a")
     const projectB = makeProject("project-b")
     const projectC = makeProject("project-c")
     const firstA = await harness.attach(projectA)
     const firstB = await harness.attach(projectB)
     let cutFirst: string
-    let interrupted: string
     let lateChat: string
     let lateWorkflow: string
     let lateOpen: string
     try {
       cutFirst = await startHeldChat(firstA.client, provider, "cutFirst")
-      interrupted = await startHeldChat(firstA.client, provider, "person")
-      await startHeldChat(firstB.client, provider, "holding")
-      setInstalledBuild("build-new", "1.0.0")
-      const release = lockStore(projectB)
-      const answer = requestCutover()
-      try {
-        // Project A's cut is done while project B's holds the handoff open.
-        await interruptRecorded(projectA, cutFirst)
-        // Surfaces attached now, as a replacement never blocks input: a
-        // second surface of project A, and one that opens project C, which
-        // the handoff did not name.
+      const interrupted = await startHeldChat(firstA.client, provider, "person")
+      await whileReplacementWaits(projectB, firstB.client, async () => {
+        // A replacement never blocks input: a second surface of project A,
+        // and one that opens project C.
         const second = await harness.attachWhileDraining(projectA)
         const opener = await harness.attachWhileDraining(projectC)
         try {
-          await interruptRecorded(projectA, interrupted)
           expect(await second.client.dispatch({ type: "chat.interrupt", sessionId: interrupted })).toMatchObject({ ok: true })
-          await until("the person's interrupt superseded the cut", () => systemRows(second.client, interrupted), (rows) => rows.includes("Interrupted"))
+          await until("the person's interrupt shows", () => systemRows(second.client, interrupted), (rows) => rows.includes("Interrupted"))
           lateChat = await startHeldChat(second.client, provider, "lateChat")
           lateWorkflow = await launchWorkflow(second.client, "lateWorkflow")
           await provider.entered("lateWorkflow")
@@ -123,31 +129,16 @@ describe("the edges of a planned replacement's cut", () => {
         } finally {
           await Promise.allSettled([second.dispose(), opener.dispose()])
         }
-      } finally {
-        release()
-      }
-      await retired(answer)
+      })
     } finally {
       await Promise.allSettled([firstA.dispose(), firstB.dispose()])
     }
-
-    // The stop ran the cut's own steps for the work admitted after the cut:
-    // each holds a row of the one handoff, and the project that opened
-    // joined the handoff row.
-    const [handoff, ...others] = handoffRows()
-    expect(others).toEqual([])
-    const handoffId = handoff?.handoffId
-    expect(continuationRows(projectA, [interrupted]).get(interrupted)).toEqual([])
-    expect(continuationRows(projectA, [lateChat, lateWorkflow])).toEqual(new Map([
-      [lateChat, [expect.objectContaining({ version: 3, target: { kind: "chat", sessionId: lateChat }, handoffId })]],
-      [lateWorkflow, [expect.objectContaining({ version: 3, target: { kind: "workflow", workflowId: lateWorkflow }, handoffId })]],
-    ]))
-    expect(continuationRows(projectC, [lateOpen]).get(lateOpen)).toEqual([expect.objectContaining({ version: 3, target: { kind: "chat", sessionId: lateOpen }, handoffId })])
-    expect(handoff?.projectRoots).toEqual(expect.arrayContaining([projectA, projectB, projectC]))
+    // The chat that launched the workflow waits for it, so it continues too.
+    expect(await owedWork(projectA)).toEqual(expect.arrayContaining([cutFirst, lateChat!, lateWorkflow!]))
+    expect(await owedWork(projectC)).toEqual([lateOpen!])
 
     await startSuccessor(tmp)
-    await continuedOnce(["cutFirst", "holding", "lateChat", "lateOpen", "lateWorkflow"])
-    await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
+    await continuedOnce(["cutFirst", "lateChat", "lateOpen", "lateWorkflow"])
     // The step continues in its own conversation, the held request and then
     // the continued one, and never starts again.
     expect(provider.trace("lateWorkflow").requests).toBe(2)
@@ -155,22 +146,15 @@ describe("the edges of a planned replacement's cut", () => {
     await stopAccountService()
   }, 240_000)
 
-  test("a background command that work admitted while the cut settles started survives the old service, and the successor adopts it and delivers its completion once", async () => {
+  test("a background command that work admitted while the replacement waited started survives the old service, and the successor adopts it and delivers its completion once", async () => {
     const projectG = makeProject("project-g")
     const projectH = makeProject("project-h")
     const firstG = await harness.attach(projectG)
     const firstH = await harness.attach(projectH)
-    let server: string
+    let server: string | undefined
     try {
-      const cutFirst = await startHeldChat(firstG.client, provider, "serverCutFirst")
-      await startHeldChat(firstH.client, provider, "serverHolding")
-      setInstalledBuild(`build-${crypto.randomUUID()}`, "1.0.0")
-      const release = lockStore(projectH)
-      const answer = requestCutover()
-      try {
-        await interruptRecorded(projectG, cutFirst)
-        // Work admitted while project H holds the handoff open starts a
-        // background command, which the stop hands over.
+      await startHeldChat(firstG.client, provider, "serverCutFirst")
+      await whileReplacementWaits(projectH, firstH.client, async () => {
         const second = await harness.attachWhileDraining(projectG)
         try {
           server = await openChat(second.client, "admittedServer")
@@ -179,20 +163,18 @@ describe("the edges of a planned replacement's cut", () => {
         } finally {
           await second.dispose()
         }
-      } finally {
-        release()
-      }
-      await retired(answer)
+      })
     } finally {
       await Promise.allSettled([firstG.dispose(), firstH.dispose()])
     }
+    if (server === undefined) throw new Error("the admitted chat did not open")
 
     const pid = provider.commandPid("admitted-server-1")
     expect(() => process.kill(pid, 0)).not.toThrow()
     expect(handoverSessions(projectG)).toEqual([server])
     provider.continueOnSuccessor("admittedServer")
     await startSuccessor(tmp)
-    await continuedOnce(["serverCutFirst", "serverHolding", "admittedServer"])
+    await continuedOnce(["serverCutFirst", "admittedServer"])
     await until("the handed-over command adopted", async () => handoverSessions(projectG), (sessions) => sessions.length === 0)
     expect(provider.commandPid("admitted-server-1")).toBe(pid)
     expect(() => process.kill(pid, 0)).not.toThrow()
@@ -202,30 +184,23 @@ describe("the edges of a planned replacement's cut", () => {
     expect(entriesCarrying(projectG, server, "fixture-command-finished")).toBe(1)
     expect(provider.commandLaunchCount("admitted-server-1")).toBe(1)
     expect(provider.trace("admittedServer").commandLaunches).toBe(1)
-    await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
     expect(handoverSessions(projectG)).toEqual([])
     await stopAccountService()
   }, 240_000)
 
-  test("a cut that has not settled at the cut limit does not hold the stop, and the successor resumes the turn", async () => {
+  test("a turn that cannot be saved yet does not hold the service's address, and the successor resumes it in silence", async () => {
     const project = makeProject("project-d")
     const first = await harness.attach(project)
     let chat: string
     try {
-      // The client starts its service at its first call, with a short cut limit.
-      process.env.FLYWHEEL_TEST_REPLACEMENT_CUT_LIMIT_MS = "1500"
-      try {
-        chat = await startHeldChat(first.client, provider, "cutLimit")
-      } finally {
-        delete process.env.FLYWHEEL_TEST_REPLACEMENT_CUT_LIMIT_MS
-      }
+      chat = await startHeldChat(first.client, provider, "cutLimit")
       setInstalledBuild(`build-${crypto.randomUUID()}`, "1.0.0")
       const release = lockStore(project)
       const answer = requestCutover()
       const began = Date.now()
       try {
-        // The cut cannot write its row, and the service stops anyway, well
-        // before the store's own lock retries would give the cut up.
+        // The stop cannot record the turn's end, and the service withdraws
+        // anyway, so a successor can bind its address.
         await until("service withdrawn", serviceListening, (listening) => !listening)
         expect(Date.now() - began).toBeLessThan(10_000)
       } finally {
@@ -235,14 +210,12 @@ describe("the edges of a planned replacement's cut", () => {
     } finally {
       await first.dispose()
     }
-
-    // The stop ended the turn as the planned cut, since the successor
-    // continues it: the one turn end is the planned record no surface shows.
-    expect(conversationEntryIds(project, chat).filter((id) => id.startsWith("itb-"))).toEqual([expect.stringMatching(/^itb-paused-runtime-planned-/)])
+    // The one turn end is the exit's record, which no surface shows.
+    expect(conversationEntryIds(project, chat).filter((id) => id.startsWith("itb-"))).toHaveLength(1)
+    expect(await owedWork(project)).toEqual([chat])
 
     await startSuccessor(tmp)
     await continuedOnce(["cutLimit"])
-    await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
     // The replacement is invisible: the transcript a client reads names no
     // interruption and no Resume.
     const viewer = await harness.attach(project)
@@ -254,34 +227,31 @@ describe("the edges of a planned replacement's cut", () => {
     await stopAccountService()
   }, 180_000)
 
-  test("an executor that dies after the cut and before its stop leaves its project in the row, and the successor resumes what the cut interrupted", async () => {
+  test("an executor that dies before its stop saved the turn leaves its project open, and the successor continues the turn after the unexpected exit", async () => {
     const projectE = makeProject("project-e")
-    const projectF = makeProject("project-f")
-    const firstE = await harness.attach(projectE)
-    const firstF = await harness.attach(projectF)
+    const first = await harness.attach(projectE)
+    let chat: string
     try {
-      const chat = await startHeldChat(firstE.client, provider, "cutKilled")
-      await startHeldChat(firstF.client, provider, "killHolding")
-      const executorE = await executorOf(projectE)
+      chat = await startHeldChat(first.client, provider, "cutKilled")
+      const executor = await executorOf(projectE)
       setInstalledBuild(`build-${crypto.randomUUID()}`, "1.0.0")
-      const release = lockStore(projectF)
+      const release = lockStore(projectE)
       const answer = requestCutover()
       try {
-        await interruptRecorded(projectE, chat)
-        process.kill(executorE, "SIGKILL")
+        await until("service withdrawn", serviceListening, (listening) => !listening)
+        process.kill(executor, "SIGKILL")
       } finally {
         release()
       }
       await retired(answer)
     } finally {
-      await Promise.allSettled([firstE.dispose(), firstF.dispose()])
+      await first.dispose()
     }
-
-    // No stop answered for project E, so it stays named.
-    expect(handoffRows()).toEqual([expect.objectContaining({ projectRoots: expect.arrayContaining([projectE]) })])
+    expect(harness.leftOpen(projectE)).toBe(true)
+    expect(await owedWork(projectE)).toEqual([chat])
     await startSuccessor(tmp)
-    await continuedOnce(["cutKilled", "killHolding"])
-    await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
+    await until("the turn continued", async () => provider.trace("cutKilled").requests, (count) => count === 2)
+    expect(provider.trace("cutKilled")).toMatchObject({ continued: 0, crashContinuations: 1, crashRecorded: 1 })
     await stopAccountService()
   }, 180_000)
 
@@ -332,10 +302,9 @@ describe("the edges of a planned replacement's cut", () => {
       await Promise.allSettled([firstI.dispose(), firstJ.dispose()])
     }
 
-    expect(continuationRows(projectI, [chat]).get(chat)).toEqual([expect.objectContaining({ version: 3, target: { kind: "chat", sessionId: chat } })])
+    expect(await owedWork(projectI)).toEqual([chat])
     await startSuccessor(tmp)
     await continuedOnce(["restarted"])
-    await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
     await stopAccountService()
   }, 180_000)
 })

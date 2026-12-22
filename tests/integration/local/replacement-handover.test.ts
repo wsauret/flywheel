@@ -14,7 +14,7 @@ import { COMMAND_DEADLINE_SECONDS, EDITED_CONTENT, EDITED_FILE } from "./_replac
 // end reaches it. Each case runs one chat whose held turn started one
 // background command in a project of its own.
 const harness = createReplacementHarness("replacement-handover")
-const { tmp, userDataRoot, provider, makeProject, setInstalledBuild, activateCurrentLink, requestCutover, serviceListening, stopAccountService, startSuccessor, replace, handoverSessions, entriesCarrying, handoffRows, executorOf, readStore, toolUseIdFor } = harness
+const { tmp, userDataRoot, provider, makeProject, setInstalledBuild, activateCurrentLink, requestCutover, serviceListening, stopAccountService, startSuccessor, replace, handoverSessions, entriesCarrying, leftOpen, executorOf, readStore, toolUseIdFor } = harness
 
 afterAll(async () => {
   await harness.dispose()
@@ -142,7 +142,6 @@ describe("a command the successor adopted", () => {
     // The completion the successor held at the adoption waits for the turn
     // the cut interrupted, which the successor then resumes once.
     expect(provider.trace("exitsEarly").continued).toBe(1)
-    await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
     await stopAccountService()
   }, 180_000)
 
@@ -172,8 +171,7 @@ describe("a command the successor adopted", () => {
     }
     const pid = provider.commandPid("killed-executor-1")
     expect(alive(pid)).toBe(true)
-    // The killed executor answered no stop, so its project stays in the handoff.
-    expect(handoffRows()).toEqual([expect.objectContaining({ projectRoots: expect.arrayContaining([project]) })])
+    expect(leftOpen(project)).toBe(true)
     await startSuccessor(tmp)
     await adopted(project)
     expect(provider.commandPid("killed-executor-1")).toBe(pid)

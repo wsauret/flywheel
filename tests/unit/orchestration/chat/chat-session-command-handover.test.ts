@@ -53,7 +53,6 @@ describe("a chat host built with a command handover", () => {
     const authority = handoverAuthority({
       reader: store,
       writer: asAsyncEventWriter(store),
-      heard: false,
       adopt: () => { events.push("adopt"); return { kind: "adopted", owned: container.owned } },
     })
     const calls: ConversationMessage[][] = []
@@ -178,7 +177,7 @@ describe("a chat host built with a command handover", () => {
     const conversationId = `conversation-${sessionId}`
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer })
     await tree.appendMessage({ kind: "user", content: "keep the dev server running", origin: "human" })
-    const cut = interruptedTurnEnd("replacement")
+    const cut = interruptedTurnEnd("exit")
     await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(cut.pausedBy, false), origin: "system" }, turnEndEntryId(cut, crypto.randomUUID()))
     tree.dispose()
     const parked = Promise.withResolvers<void>()

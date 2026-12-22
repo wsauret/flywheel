@@ -289,8 +289,8 @@ export function workflowRelativeDir(workflowId: string): string {
   return `${FLYWHEEL_DIR_NAME}/workflows/${requireSessionIdComponent(workflowId)}`;
 }
 
-export function ownerPidRelativePath(id: string, scope: "session" | "workflow" = "session"): string {
-  return `${scope === "session" ? sessionRelativeDir(id) : workflowRelativeDir(id)}/owner.pid`;
+export function ownerPidRelativePath(sessionId: string): string {
+  return `${sessionRelativeDir(sessionId)}/owner.pid`;
 }
 
 export function resolveSessionDir(sessionId: string, projectRoot: string): string {
@@ -360,6 +360,6 @@ export function ensureSessionDir(sessionId: string, projectRoot: string): void {
   ensureDirectoryUnder(projectRoot, sessionRelativeDir(sessionId));
 }
 
-export function resolveOwnerPidPath(id: string, projectRoot: string, scope: "session" | "workflow" = "session"): string {
-  return path.resolve(projectRoot, ownerPidRelativePath(id, scope));
+export function resolveOwnerPidPath(sessionId: string, projectRoot: string): string {
+  return path.resolve(projectRoot, ownerPidRelativePath(sessionId));
 }

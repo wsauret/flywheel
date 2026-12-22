@@ -20,7 +20,7 @@ import { parseWorkflowSessionFact, type WorkflowSessionFact } from "../../../wor
 import { bindWorkflowAgentModels } from "../../agent-runtime/request/roles/workflow-agent-models.js"
 import type { WorkflowAgentModels } from "../../agent-runtime/tools/definitions/workflow-launch.js"
 import type { SessionManager } from "../../session/manager.js"
-import type { RuntimeWorkflowInvocation, WorkflowLaunchBinding } from "../../session/control/children/child-session-publication.js"
+import type { RuntimeWorkflowInvocation, WorkflowLaunchBinding, WorkflowPublication } from "../../session/control/children/child-session-publication.js"
 import type { InFlightSwap } from "../../../infra/substrate/store/event-store-types.js"
 import type { WorkflowCapabilityBoundary } from "../../../workflows/run/run-facts.js"
 import type { RoleSettings } from "../../session/metadata/schemas.js"
@@ -274,7 +274,7 @@ function refuseUncitableAgents(
   }
 }
 
-interface PublishWorkflowInput {
+interface PublishWorkflowInput extends Pick<WorkflowPublication, "host"> {
   manager: SessionManager
   prepared: PreparedWorkflowLaunch
   launchedFrom: WorkflowLaunchBinding
@@ -290,6 +290,7 @@ export async function publishWorkflow(input: PublishWorkflowInput): Promise<stri
   const workflowId = input.workflowId ?? input.manager.allocateId()
   return input.manager.publishWorkflow({
     id: workflowId,
+    ...(input.host === undefined ? {} : { host: input.host }),
     description: input.prepared.description,
     workflowDefinitionId: input.prepared.workflowDefinitionId,
     authProfileId: input.prepared.authProfileId,

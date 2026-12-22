@@ -162,7 +162,7 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // the time, the delay, and the hold kind. It fires once per refused call,
   // never per check of the clock. No content.
   ["benchmark.judge.capacity_wait", { tier: "info" }],
-  // One record per change of a capacity wait's continuation authority: armed
+  // One record per change of a capacity wait: armed
   // before an agent waits, re-armed by the account after a restart, fired
   // when its time came and the account continued it, and withdrawn. Ids and
   // times only; it fires once per wait, not per check of the clock.

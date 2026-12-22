@@ -11,10 +11,9 @@ import type { FrontendOutputBlock, RuntimeClient } from "../../../src/protocol/r
 import type { FrontendAttempt } from "../../../src/protocol/session/workflow-view-protocol-types.js"
 import { CONTINUATION_MESSAGES } from "../../../src/orchestration/session/conversation/turn-end-record.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../src/orchestration/session/command-handover.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
 import { attachAccountProject, joinIsolatedAccountService, startIsolatedAccountService } from "./_account-service.js"
 import { writeFixtureAccountConfig } from "./_fixture-account.js"
-import { readStoreFile } from "./_replacement-harness.js"
+import { owedWork, readStoreFile } from "./_replacement-harness.js"
 import { toolResult } from "./_replacement-provider.js"
 import { isSessionTitleRequest } from "./_session-title-request.js"
 import { descendantProcesses } from "../../helpers/real-process-fixture.js"
@@ -335,12 +334,11 @@ async function attachColdProject() {
   return attached
 }
 
-/** How many sessions of the project hold a row a planned replacement left
- *  for its successor: a command to adopt or a turn to continue. */
-function successorRows(): number {
+/** How much a planned replacement left the project's next service: sessions
+ *  with a command to adopt, and work to continue. */
+async function successorWork(): Promise<number> {
   // The successor's processes open and close the store while this reads it.
-  return readStoreFile(resolveEventStoreDbFile(project), (reader) =>
-    reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND).length + reader.sessionsWithInFlight(PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND).length)
+  return readStoreFile(resolveEventStoreDbFile(project), (reader) => reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND).length) + (await owedWork(project)).length
 }
 
 /** Starts a shell command that waits for the test in a chat of its own, and
@@ -359,7 +357,7 @@ async function startHeldShell(client: RuntimeClient): Promise<void> {
 async function consumeHandover(provider: ReturnType<typeof startProvider>): Promise<void> {
   provider.releaseHeldTurn()
   await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
-  await until("the replacement's rows consumed", () => Promise.resolve(successorRows()), (rows) => rows === 0)
+  await until("the replacement's rows consumed", () => Promise.resolve(successorWork()), (rows) => rows === 0)
 }
 
 /** Kill the tree executor first, or just the account process to exercise
@@ -518,7 +516,7 @@ describe("chat interrupt and resume", () => {
       expect(recovered.admittedActions).not.toContain("chat.interrupt")
       const rows = await until("three exits in the transcript", () => systemRows(client, chat), (candidate) => candidate.filter((row) => row === "Interrupted by an unexpected exit").length === 3)
       expect(rows).not.toContain("Interrupted by the runtime")
-      expect(successorRows()).toBe(0)
+      expect(await successorWork()).toBe(0)
       expect(provider.chatRequests()).toBe(4)
 
       expect(await client.dispatch({ type: "chat.resume", sessionId: chat })).toMatchObject({ ok: true })

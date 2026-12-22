@@ -14,7 +14,7 @@ import type { ChatRunnerDeps } from "../../src/orchestration/chat/runner.js"
 import type { ChatRunner } from "../../src/orchestration/chat/runner-types.js"
 import { NO_MODULE_RUNTIMES } from "../../src/infra/definitions/modules/module-runtime.js"
 import { createSessionManager, type SessionManager } from "../../src/orchestration/session/manager.js"
-import { createContinuationLanes, type ContinuationLanes } from "../../src/orchestration/session/control/planned-session-continuation.js"
+import { createKeyedLanes, type KeyedLanes } from "../../src/infra/async/ordered-lane.js"
 import { createSessionStore } from "../../src/orchestration/session-store/store.js"
 import { createWorkflowHosts } from "../../src/orchestration/modules/workflows/host-collection.js"
 import { childSessionProjectionAttachment } from "../../src/orchestration/session-store/child-session-projection.js"
@@ -43,9 +43,9 @@ export interface SupervisorTestContext {
   readonly manager: SessionManager
   readonly sessionStore: SessionStore
   readonly workflowHosts: WorkflowHosts
-  /** The one set of continuation lanes of the executor under test, which
+  /** The one lane per session of the executor under test, which
    *  its supervisor, its subagents controls, and its continuation share. */
-  readonly continuationLanes: ContinuationLanes
+  readonly lanes: KeyedLanes
 }
 
 type SupervisorOverrides =
@@ -69,12 +69,12 @@ export function createSupervisorTestContext(baseDir = mkdtempSync(join(tmpdir(),
   const store = runtime.runSync(LocalEventStoreService)
   const projectionReader = runtime.runSync(EventReaderService)
   const sessionStore = createSessionStore(runtime, projectionReader)
-  const workflowHosts = createWorkflowHosts({ runtime, projectionReader, attachChildProjection: childSessionProjectionAttachment(sessionStore) })
-  return { baseDir, store, runtime, manager: createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store }), sessionStore, workflowHosts, continuationLanes: createContinuationLanes() }
+  const workflowHosts = createWorkflowHosts({ runtime, projectionReader, writer: runtime.runSync(EventStoreWriterService), served: false, attachChildProjection: childSessionProjectionAttachment(sessionStore) })
+  return { baseDir, store, runtime, manager: createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store }), sessionStore, workflowHosts, lanes: createKeyedLanes() }
 }
 
 export async function disposeSupervisorTestContext(ctx: SupervisorTestContext): Promise<void> {
-  await ctx.workflowHosts.disposeAll(() => "runtime")
+  await ctx.workflowHosts.disposeAll("runtime")
   await ctx.sessionStore.disposeAll()
   await ctx.runtime.dispose()
   rmSync(ctx.baseDir, { recursive: true, force: true })
@@ -111,12 +111,11 @@ export function supervisorConversationFixture(currentContext: () => SupervisorTe
  *  sweep reconciles nothing, no module work is retained, no stop of a bound
  *  child or kept command runs, no replacement is planned, a runner error is
  *  dropped, and a retired agent question's workflow resume refuses. */
-export function quietSupervisorCollaborators(): Pick<RuntimeSupervisorDeps, "retainedOperations" | "sessionStops" | "replacementHandoff" | "onReplacementStop" | "keeper" | "onRunnerError" | "resumeWorkflow" | "reconcileChildSessionCompletions"> {
+export function quietSupervisorCollaborators(): Pick<RuntimeSupervisorDeps, "retainedOperations" | "sessionStops" | "beginStop" | "keeper" | "onRunnerError" | "resumeWorkflow" | "reconcileChildSessionCompletions"> {
   return {
     retainedOperations: [],
     sessionStops: async () => undefined,
-    replacementHandoff: () => undefined,
-    onReplacementStop: () => {},
+    beginStop: () => false,
     keeper: { terminate: () => false, close: async () => {} },
     onRunnerError: () => {},
     resumeWorkflow: async () => { throw new Error("Supervisor test must inject resumeWorkflow") },
@@ -168,10 +167,10 @@ export function supervisorBaseDeps(
     runnerCapabilities: async () => capabilities,
     authProfileId: () => "default",
     lifecycle: {
-      settleSessionStore: async (causeOf) => { await ctx.workflowHosts.disposeAll(causeOf); await sessionStore.disposeAll(); await transcriptCache.dispose() },
+      settleSessionStore: async (cause) => { await ctx.workflowHosts.disposeAll(cause); await sessionStore.disposeAll(); await transcriptCache.dispose() },
       settleAuthAdmission: () => composition.authAdmission.dispose(),
     },
-    continuationLanes: ctx.continuationLanes,
+    lanes: ctx.lanes,
     // No client attaches to a supervisor under test unless the test says so.
     clientsHold: () => false,
     ...quietSupervisorCollaborators(),
@@ -276,8 +275,7 @@ export function mockRunner(sessionId: string, overrides: Partial<ChatRunner> = {
     cancelQuestion: () => {},
     holdsRunningTurn: () => false,
     prepareForShutdown: () => {},
-    interruptForReplacement: async () => false,
-    interruptPlannedCut: async () => "running",
+    interruptExitCut: async () => "running",
     hold: async () => NO_MODULE_RUNTIMES,
     capabilities: async () => () => true,
     seedDisplayBlocks: () => {},
@@ -300,8 +298,7 @@ export function mockWorkflowRunner(sessionId: string, overrides: Partial<Workflo
     readQueue: async () => { throw new Error("not read") },
     abort: async () => {},
     applyProjectionEvent: () => {},
-    interruptForReplacement: async () => false,
-    interruptPlannedCut: async () => "running",
+    interruptForExit: async () => {},
     stepModuleRuntimes: async () => undefined,
     stepBackgroundTasks: () => undefined,
     releaseForegroundBash: () => false,
@@ -330,7 +327,7 @@ export function createDeferred<T>() {
   return { promise, resolve: resolveFn, reject: rejectFn }
 }
 
-/** The resume commands a planned continuation dispatches. */
+/** The resume commands that continuation of saved work dispatches. */
 export type ResumeMutation = Extract<FrontendMutation, { readonly type: "chat.resume" | "subagent.resume" }>
 
 /** A runtime dispatch that answers both resume kinds with `answer`. */

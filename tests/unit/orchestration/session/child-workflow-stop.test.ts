@@ -14,6 +14,8 @@ import { reconcileChildSessionCompletions } from "../../../../src/orchestration/
 import { recordChildWorkflowStartFailure, recordChildWorkflowStop } from "../../../../src/orchestration/session/control/children/child-workflow-result.js"
 import { readToolExecution } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
 import { readChildCall, readChildStop, workflowSessionActions, workflowToolCall } from "../../../../src/orchestration/session/control/chat-session-run-evidence"
+import { putHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
+import { readOwedWork } from "../../../../src/orchestration/session/control/owed-work.js"
 import { workflowRunReader, workflowRunOwner } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications"
 import { WorkflowSessionFactSchema } from "../../../../src/workflows/vm/facts/session-facts"
@@ -107,6 +109,8 @@ function parentNotifications(store: LocalSqliteEventStore, writer: AsyncEventWri
 describe("a workflow Stop", () => {
   test("reads a durable Stop only from the parent's launching call, also after a restart", async () => {
     const { store, writer } = await setup()
+    await putHostedWorkflow(writer, "child")
+    expect(await readOwedWork(asAsyncEventReadSurface(store), "child")).toEqual({ kind: "workflow", workflowId: "child" })
     expect(await readChildStop(asAsyncEventReadSurface(store), LAUNCH)).toBeUndefined()
 
     expect(await stop(store, writer, "person")).toBe(true)
@@ -129,6 +133,8 @@ describe("a workflow Stop", () => {
 
     // Cold read: a fresh store over the same file, as after a restart.
     const reopened = openStore()
+    // An exit before Cancel cleaned up the hosted record must not revive the workflow.
+    expect(await readOwedWork(asAsyncEventReadSurface(reopened.store), "child")).toBeUndefined()
     expect(await readChildStop(asAsyncEventReadSurface(reopened.store), LAUNCH)).toBe("person")
     const call = await readChildCall(asAsyncEventReadSurface(reopened.store), LAUNCH)
     // A Cancel is final, so the row offers deletion only (PI-INTERACTION-115).

@@ -363,7 +363,7 @@ export function createWorkflowAgentInputs(input: {
           const deliberate = actor === "person" || actor === "agent"
           // Re-parking an unowned crash records an ordinary runtime pause, not a replacement cut.
           const parked = deliberate || capacity || (actor === "runtime" && !isAutomaticCut(end?.end))
-          const kept = wake === "planned" ? parked
+          const kept = wake === "exit" ? parked
             : "capacity" in wake ? deliberate || !wake.capacity.has(attempt.conversationId)
             : parked && !reaches(wake, agent)
           const restored = input.restore !== false && actor !== undefined && kept ? { by: actor, timestamp } : undefined
@@ -380,7 +380,7 @@ export function createWorkflowAgentInputs(input: {
         resumeFromParent() {
           if (slot.queue.isHandingOff) return false
           const cut = effective(slot)
-          if (!slot.agent || !cut || cut.by === "person" || cut.by === "replacement") return false
+          if (!slot.agent || !cut || cut.by === "person" || cut.by === "exit") return false
           authorize(slot)
           slot.queue.enqueueResume()
           input.onChange?.()

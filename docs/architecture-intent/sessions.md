@@ -93,13 +93,13 @@ One admission predicate decides both whether a parent may resume its child and w
 
 ## ARCH-SESSIONS-020: A child runs only under its direct parent's live runtime
 
-Every subagent run, including a Resume, a parent's message, and a planned-replacement continuation, runs in the shared runner host through its direct parent's live host. It borrows the parent's execution environment, child slots, and foreground command control but keeps its session identity, role, and profile. Without a matching live parent host, Resume refuses, and a child ends when its parent's host closes. An unsettled run without continuation authority becomes crash-interrupted and inactive. Its binding, saved task, capabilities, limits, conversation, and queued input supply resume authority.
+Every subagent run, including a Resume, a parent's message, and recovery after an exit, runs in the shared runner host through its direct parent's live host. It borrows the parent's execution environment, child slots, and foreground command control but keeps its session identity, role, and profile. Without a matching live parent host, Resume refuses, and a child ends when its parent's host closes. An unsettled run that does not continue becomes crash-interrupted and inactive. Resume reads its binding, saved task, capabilities, limits, conversation, and queued input.
 Because: The session actor, runner host, and durable run binding already own continuation and recovery.
 Not: A private host, adoption path, child-specific coordinator, or child process for a subagent.
 
 ## ARCH-SESSIONS-021: A new child run needs explicit Resume
 
-A new child run needs explicit Resume. Recovery continues the same unfinished run only with recorded continuation authority. Deliberate interruptions stay interrupted. Provider recovery remains inside the run.
+A new child run needs explicit Resume. Recovery continues the same unfinished run only when an exit cut its work. Deliberate interruptions stay interrupted. Provider recovery remains inside the run.
 
 ## ARCH-SESSIONS-022: Child completion is reconciled from durable authorities
 
@@ -161,11 +161,11 @@ A new turn-end reason or actor is spelled so that an older release reads it as t
 
 ## ARCH-SESSIONS-038: Attachment and passive reads never continue work
 
-Open tabs attach on open and reattach. Attachment and passive reads never start turns. Without a visible tab, only recorded continuation authority, a restored wait, or explicit input can continue work.
+Open tabs attach on open and reattach. Attachment and passive reads never start turns. Without a visible tab, only work that an exit cut, a restored wait, or explicit input can continue.
 
-## ARCH-SESSIONS-039: Continuation authority records authority, not progress
+## ARCH-SESSIONS-039: Saved execution state decides continuation
 
-Shutdown or proven owner loss authorizes continuation only for work that the exit cut. The successor consumes that authority once through the owning hosts, restoring parent hosts before children. A deliberate interrupt withdraws authority but keeps accepted input. Capacity waits retain their recorded times until continued or withdrawn. The account service wakes projects without a client. The conversation records progress.
+An active session and its recorded exit cut decide whether work continues, with no separate authority record. For a workflow run, the hosted record stands for active and the committed state decides whether it needs a host. An interrupt ends automatic continuation but keeps accepted input. Capacity waits keep their recorded times. One account wake owner asks the executor to continue saved work without a client. The executor continues parent hosts before their children.
 
 ## ARCH-SESSIONS-040: Session close is the ordinary-work boundary
 

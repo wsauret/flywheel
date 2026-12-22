@@ -5,123 +5,103 @@ import { createReplacementReport, type ReplacementBlocker, type ReplacementState
 
 const A: ReplacementBlocker = { projectRoot: "/a", projectLabel: "a", reason: "recovery" }
 const B: ReplacementBlocker = { projectRoot: "/b", projectLabel: "b", reason: "call" }
-
-/** What asks every case's replacement. */
 const NEWER: ReplacementTrigger = { kind: "newer build installed", ownBuild: "a".repeat(64), installedBuild: "b".repeat(64) }
+const DRAINING: ReplacementState = { kind: "draining" }
 
-/** The drain, under whichever handoff id the owner chose. */
-const DRAINING: ReplacementState = { kind: "draining", handoffId: expect.any(String) }
-
-function harness(options: { readonly handOff?: () => Promise<void> } = {}) {
-  // Two projects, each answering its own blockers; the owner sees one account-wide list.
+function harness() {
   const projects = new Map<string, ReplacementBlocker[]>([["/a", [A]], ["/b", [B]]])
   let reads = 0
   let retirements = 0
-  const handOffs: string[] = []
   const published: ReplacementState[] = []
   const owner = createReplacementOwner({
     blockers: async () => { reads += 1; return [...projects.values()].flat() },
-    handOff: async (handoffId) => { handOffs.push(handoffId); await options.handOff?.() },
     retire: () => { retirements += 1 },
     repollMs: 5,
   })
   owner.subscribe((state) => published.push(state))
-  return { owner, projects, published, handOffs: () => handOffs.length, handoffIds: handOffs, reads: () => reads, retirements: () => retirements }
+  return { owner, projects, published, reads: () => reads, retirements: () => retirements }
 }
 
 describe("replacement owner", () => {
-  test("a request publishes blocker changes and drains once when the last blocker clears", async () => {
+  test("a request publishes only delaying blocker changes and drains once when the last blocker clears", async () => {
     const { owner, projects, published, retirements } = harness()
-    expect(owner.state).toEqual({ kind: "none" })
-    expect(await owner.request(NEWER)).toBe("busy")
-    expect(owner.state).toEqual({ kind: "requested", blockers: [A, B] })
-    expect(published).toEqual([{ kind: "requested", blockers: [A, B] }])
+    try {
+      expect(owner.state).toEqual({ kind: "none" })
+      expect(await owner.request(NEWER)).toBe("busy")
+      expect(owner.state).toEqual({ kind: "requested", blockers: [A, B] })
+      expect(published).toEqual([{ kind: "requested", blockers: [A, B] }])
 
-    owner.refresh()
-    await Bun.sleep(1)
-    expect(published).toHaveLength(1)
+      owner.refresh()
+      await Bun.sleep(1)
+      expect(published).toHaveLength(1)
 
-    projects.set("/b", [])
-    owner.refresh()
-    await Bun.sleep(1)
-    expect(published).toHaveLength(2)
-    expect(owner.state).toEqual({ kind: "requested", blockers: [A] })
+      projects.set("/b", [{ projectRoot: "/b", projectLabel: "b", sessionId: "b-9", reason: "turn" }])
+      owner.refresh()
+      await Bun.sleep(1)
+      expect(published).toHaveLength(2)
+      expect(owner.state).toEqual({ kind: "requested", blockers: [A] })
 
-    projects.set("/a", [])
-    owner.refresh()
-    await Bun.sleep(1)
-    expect(owner.state).toEqual(DRAINING)
-    expect(published.at(-1)).toEqual(DRAINING)
-    expect(retirements()).toBe(1)
-    owner.refresh()
-    expect(await owner.request(NEWER)).toBe("retiring")
-    expect(owner.state).toEqual(DRAINING)
-    expect(retirements()).toBe(1)
-    owner.dispose()
+      projects.set("/a", [])
+      owner.refresh()
+      await Bun.sleep(1)
+      expect(owner.state).toEqual(DRAINING)
+      expect(published.at(-1)).toEqual(DRAINING)
+      expect(retirements()).toBe(1)
+      owner.refresh()
+      expect(await owner.request(NEWER)).toBe("retiring")
+      expect(owner.state).toEqual(DRAINING)
+      expect(retirements()).toBe(1)
+    } finally {
+      owner.dispose()
+    }
   })
 
   test("the repoll asks again on its own while requested and stops once the drain begins", async () => {
     const { owner, projects, reads, retirements } = harness()
-    await owner.request(NEWER)
-    const after = reads()
-    await Bun.sleep(12)
-    expect(reads()).toBeGreaterThan(after)
-    projects.clear()
-    await Bun.sleep(12)
-    expect(owner.state).toEqual(DRAINING)
-    const settled = reads()
-    await Bun.sleep(12)
-    expect(reads()).toBe(settled)
-    expect(retirements()).toBe(1)
-    owner.dispose()
+    try {
+      await owner.request(NEWER)
+      const after = reads()
+      await Bun.sleep(12)
+      expect(reads()).toBeGreaterThan(after)
+      projects.clear()
+      await Bun.sleep(12)
+      expect(owner.state).toEqual(DRAINING)
+      const settled = reads()
+      await Bun.sleep(12)
+      expect(reads()).toBe(settled)
+      expect(retirements()).toBe(1)
+    } finally {
+      owner.dispose()
+    }
   })
 
-  test("running turns, questions, children, and shell commands never delay: the drain begins with one handoff whose id the state carries, and the stop follows the cut", async () => {
-    const running: ReplacementBlocker[] = [
+  test("running turns, questions, children, and shell commands do not delay the drain or its answer before the stop", async () => {
+    const { owner, projects, published, retirements } = harness()
+    projects.set("/a", [
       { projectRoot: "/a", projectLabel: "a", sessionId: "a-1", reason: "turn" },
       { projectRoot: "/a", projectLabel: "a", sessionId: "a-2", reason: "question" },
+    ])
+    projects.set("/b", [
       { projectRoot: "/b", projectLabel: "b", sessionId: "b-1", reason: "subagent" },
       { projectRoot: "/b", projectLabel: "b", sessionId: "b-2", reason: "shell" },
-    ]
-    const order: string[] = []
-    const started = Promise.withResolvers<void>()
-    const handedOff = Promise.withResolvers<void>()
-    const { owner, projects, handOffs, handoffIds, published, retirements } = harness({ handOff: async () => { order.push("handoff"); started.resolve(); await handedOff.promise } })
-    projects.set("/a", running.slice(0, 2))
-    projects.set("/b", running.slice(2))
-    const answered = owner.request(NEWER, async () => { expect(retirements()).toBe(0); order.push("answered") })
-    await started.promise
-    // Once the handoff begins, every executor hears its id, and the service
-    // no longer makes way for anything else.
-    expect(handOffs()).toBe(1)
-    const [handoffId] = handoffIds
-    if (handoffId === undefined) throw new Error("no handoff began")
-    expect(published).toEqual([{ kind: "draining", handoffId }])
-    // A second request while the cut settles starts no other handoff.
-    expect(await owner.request(NEWER)).toBe("retiring")
-    expect(retirements()).toBe(0)
-    handedOff.resolve()
-    expect(await answered).toBe("retiring")
-    expect(order).toEqual(["handoff", "answered"])
-    expect(handOffs()).toBe(1)
-    expect(retirements()).toBe(1)
-    expect(published).toHaveLength(1)
-    owner.dispose()
-  })
-
-  test("only the delaying blockers are published, and a failed handoff still drains", async () => {
-    const turn: ReplacementBlocker = { projectRoot: "/b", projectLabel: "b", sessionId: "b-9", reason: "turn" }
-    const { owner, projects, handOffs, retirements } = harness({ handOff: async () => { throw new Error("executor went away") } })
-    projects.set("/b", [turn])
-    expect(await owner.request(NEWER)).toBe("busy")
-    expect(owner.state).toEqual({ kind: "requested", blockers: [A] })
-    projects.set("/a", [])
-    owner.refresh()
-    await Bun.sleep(1)
-    expect(handOffs()).toBe(1)
-    expect(owner.state).toEqual(DRAINING)
-    expect(retirements()).toBe(1)
-    owner.dispose()
+    ])
+    const begun = Promise.withResolvers<void>()
+    const flushed = Promise.withResolvers<void>()
+    const requested = owner.request(NEWER, async () => { begun.resolve(); await flushed.promise })
+    try {
+      await begun.promise
+      expect(published).toEqual([DRAINING])
+      expect(await owner.request(NEWER)).toBe("retiring")
+      expect(retirements()).toBe(0)
+      flushed.resolve()
+      expect(await requested).toBe("retiring")
+      expect(retirements()).toBe(1)
+      expect(published).toEqual([DRAINING])
+    } finally {
+      flushed.resolve()
+      await requested
+      owner.dispose()
+    }
   })
 
   test("a read that fails leaves the state as it was and the request answers busy", async () => {
@@ -129,57 +109,48 @@ describe("replacement owner", () => {
     let retirements = 0
     const owner = createReplacementOwner({
       blockers: async () => { if (fail) throw new Error("project did not answer"); return [] },
-      handOff: async () => {},
       retire: () => { retirements += 1 },
       repollMs: 5,
     })
-    expect(await owner.request(NEWER)).toBe("busy")
-    expect(owner.state).toEqual({ kind: "none" })
-    fail = false
-    expect(await owner.request(NEWER)).toBe("retiring")
-    expect(retirements).toBe(1)
-    owner.dispose()
+    try {
+      expect(await owner.request(NEWER)).toBe("busy")
+      expect(owner.state).toEqual({ kind: "none" })
+      fail = false
+      expect(await owner.request(NEWER)).toBe("retiring")
+      expect(retirements).toBe(1)
+    } finally {
+      owner.dispose()
+    }
   })
 
-  // A project folder deleted while the service holds it open fails every
-  // read of its store, so the owner hears its executor's answer, as the
-  // executor composes it, and every later install joins this request.
-  test("a project whose store cannot be read holds the request only while a call is in flight, then the drain begins", async () => {
+  // Deleting an open project makes its store unreadable, but its live executor
+  // can still report calls that must return before a replacement.
+  test("a project whose store cannot be read holds the request only while a call is in flight", async () => {
     const unreadable = async (): Promise<never> => { throw new Error("disk I/O error") }
     const admission = createMutationAdmission()
     const report = createReplacementReport({
-      projectRoot: "/work/gone", projectLabel: undefined, listActive: unreadable, listForIds: unreadable, runningChildren: () => [], runningWorkflows: () => [], keptSessions: () => [],
+      projectRoot: "/work/gone", projectLabel: undefined, listActive: unreadable, listForIds: unreadable,
+      runningChildren: () => [], runningWorkflows: () => [], keptSessions: () => [], continuing: () => false, onDraining: () => {},
       sessionStore: { allIds: () => [], get: () => undefined }, client: { query: unreadable, admission },
     })
-    let retirements = 0
-    const owner = createReplacementOwner({ blockers: () => report.blockers(), handOff: async () => {}, retire: () => { retirements += 1 }, repollMs: 5 })
+    const retired = Promise.withResolvers<void>()
+    const owner = createReplacementOwner({ blockers: () => report.blockers(), retire: retired.resolve, repollMs: 5 })
+    owner.subscribe((state) => { report.set(state) })
+    report.onChange(owner.refresh)
     const released = Promise.withResolvers<void>()
     const call = admission.admit(() => released.promise)
-    expect(await owner.request(NEWER)).toBe("busy")
-    expect(owner.state).toEqual({ kind: "requested", blockers: [{ projectRoot: "/work/gone", projectLabel: "gone", reason: "call" }] })
-
-    released.resolve()
-    await call
-    await Bun.sleep(20)
-    expect(owner.state).toEqual(DRAINING)
-    expect(retirements).toBe(1)
-    owner.dispose()
-    report.stop()
-  })
-
-  test("a cut that has not settled within the owner's limit stops holding the stop", async () => {
-    let retirements = 0
-    const owner = createReplacementOwner({
-      blockers: async () => [],
-      // A turn that never settles: its continuation authority is already
-      // durable, and the stop path shelves it as interrupted.
-      handOff: () => new Promise<void>(() => {}),
-      retire: () => { retirements += 1 },
-      cutLimitMs: 5,
-    })
-    expect(await owner.request(NEWER)).toBe("retiring")
-    expect(owner.state).toEqual(DRAINING)
-    expect(retirements).toBe(1)
-    owner.dispose()
+    try {
+      expect(await owner.request(NEWER)).toBe("busy")
+      expect(owner.state).toEqual({ kind: "requested", blockers: [{ projectRoot: "/work/gone", projectLabel: "gone", reason: "call" }] })
+      released.resolve()
+      await call
+      await retired.promise
+      expect(owner.state).toEqual(DRAINING)
+    } finally {
+      released.resolve()
+      await call
+      owner.dispose()
+      report.stop()
+    }
   })
 })

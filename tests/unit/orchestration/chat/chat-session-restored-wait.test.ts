@@ -13,7 +13,7 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { createSupervisorTestContext, disposeSupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import { publishTestSubagent } from "../session/_session-manager-fixtures.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
-import { authorizePlannedSessionContinuation } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock.js"
 import { prepareSessionFactAppend } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { buildSubagentPaused } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { registerTestChildRun } from "../../../helpers/live-child-run.js"
@@ -29,9 +29,9 @@ describe("a restored background wait", () => {
   // command, and the close killed that command, whose notice lands before
   // the reopen's hold (PI-INTERACTION-119). It waits for the person.
   it.each([
-    { label: "a completion", end: interruptedTurnEnd("replacement"), message: "The build completed while the runtime was down.", requests: 1 },
-    { label: "a completion after an authorized crash", end: { reason: "crash", recovery: true } as const, message: "The build completed while the runtime was down.", requests: 1 },
-    { label: "a Resume that already began", end: interruptedTurnEnd("replacement"), message: CONTINUATION_MESSAGES.resumed, requests: 0 },
+    { label: "a completion", end: interruptedTurnEnd("exit"), message: "The build completed while the runtime was down.", requests: 1 },
+    { label: "a completion after a recoverable crash", end: { reason: "crash", recovery: true } as const, message: "The build completed while the runtime was down.", requests: 1 },
+    { label: "a Resume that already began", end: interruptedTurnEnd("exit"), message: CONTINUATION_MESSAGES.resumed, requests: 0 },
     { label: "the notice of the command Close chat ended", end: interruptedTurnEnd("close"), message: "Background command ended by signal SIGTERM", requests: 0 },
   ])("reads $label committed during downtime without an unsolicited request or continuation", async ({ end, message, requests }) => {
     const projectRoot = temporary("chat-restored-completion-")
@@ -55,7 +55,8 @@ describe("a restored background wait", () => {
       if (requests > 0) {
         expect(JSON.stringify(calls[0])).toContain(message)
         expect(JSON.stringify(calls[0])).not.toContain("nothing_pending")
-        expect(JSON.stringify(calls[0])).not.toContain(CONTINUATION_MESSAGES.resumed)
+        expect(calls[0]?.filter((entry) => entry.kind === "user" && entry.content === CONTINUATION_MESSAGES.resumed))
+          .toHaveLength(end.reason === "paused" && end.planned ? 1 : 0)
         if (end.reason === "crash") {
           expect(JSON.stringify(calls[0])).toContain(CONTINUATION_MESSAGES.unexpected_exit)
           const tree = await tryOpenConversationTree({ sessionId: "chat-restored", conversationId: "conversation-restored", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
@@ -105,7 +106,7 @@ describe("a restored background wait", () => {
         await tree.appendMessage({ kind: "user", content: "Send the first answer.", origin: "human" })
         await tree.appendMessage({ kind: "assistant", content: [{ type: "text", text: "First answer." }] })
         await tree.appendMessage({ kind: "user", content: followUp, origin: "human" })
-        await appendTurnEnd(tree, interruptedTurnEnd("replacement"))
+        await appendTurnEnd(tree, interruptedTurnEnd("exit"))
       },
       overrides: {
         updateEntry: (patch) => {
@@ -127,7 +128,7 @@ describe("a restored background wait", () => {
     expect(calls).toHaveLength(1)
     const inputs = calls[0]!.flatMap(message => message.kind === "user" ? [message.content] : [])
     expect(inputs.filter(input => input === followUp)).toHaveLength(1)
-    expect(inputs).not.toContain(CONTINUATION_MESSAGES.resumed)
+    expect(inputs.filter(input => input === CONTINUATION_MESSAGES.resumed)).toHaveLength(1)
     expect(generatingSince).toBe(resumedAt)
     const finished = ctx.sessionStore.get(sessionId)!
     expect(entryActivity(finished)).toBe("idle")
@@ -146,17 +147,16 @@ describe("a restored background wait", () => {
       await publishTestSubagent(ctx.manager, ctx.baseDir, "child", parent, "parent-conversation")
       const childTree = await tryOpenConversationTree({ conversationId: "child-conversation", sessionId: "child", store: reader, writer })
       if (!childTree) throw new Error("missing child conversation")
-      await appendTurnEnd(childTree, interruptedTurnEnd("replacement"))
+      await appendTurnEnd(childTree, interruptedTurnEnd("exit"))
       childTree.dispose()
       await writer.append(prepareSessionFactAppend("child", buildSubagentPaused({ childRunId: "child-run", pausedBy: "runtime" })))
-      await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { sessionId: "child", kind: "subagent" }, runId: "child-run", handoffId: "handoff" } })
       const stored = await createStoredChatSession({
         sessionId: parent, conversationId: "parent-conversation", projectRoot: ctx.baseDir, reader, writer,
         seed: async (tree) => {
           await tree.appendMessage({ kind: "user", content: "wait for the child", origin: "human" })
           await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "wait-child", name: "process", input: { action: "wait", soft_timeout: 60 } }] })
           await tree.appendMessage({ kind: "toolResult", toolUseId: "wait-child", content: [{ type: "text", text: "Wait acknowledged." }] })
-          await appendTurnEnd(tree, interruptedTurnEnd("replacement"))
+          await appendTurnEnd(tree, interruptedTurnEnd("exit"))
         },
       })
       chat = stored.chat
@@ -184,22 +184,51 @@ describe("a restored background wait", () => {
     }
   })
 
-  // Exercise both deadline policies for explicit and default waits. The
-  // intervening history changes which wait survived, not the cut's authority.
-  const replacement = interruptedTurnEnd("replacement")
+  it("keeps the restored turn parked on a child the person interrupted", async () => {
+    await using cleanup = new AsyncDisposableStack()
+    const ctx = cleanup.adopt(createSupervisorTestContext(), disposeSupervisorTestContext)
+    const reader = asAsyncEventReadSurface(ctx.store)
+    const writer = asAsyncEventWriter(ctx.store)
+    const parent = await ctx.manager.createChat({ id: "parent", conversationId: "parent-conversation" })
+    await publishTestSubagent(ctx.manager, ctx.baseDir, "child", parent, "parent-conversation")
+    const tree = await tryOpenConversationTree({ conversationId: "child-conversation", sessionId: "child", store: reader, writer })
+    if (!tree) throw new Error("missing child conversation")
+    try {
+      await appendTurnEnd(tree, interruptedTurnEnd("person"))
+    } finally {
+      tree.dispose()
+    }
+    await writer.append(prepareSessionFactAppend("child", buildSubagentPaused({ childRunId: "child-run", pausedBy: "person" })))
+    await ctx.manager.updateLifecycleState("child", "inactive")
+
+    const { chat, calls, parked } = await createStoredChatSession({
+      sessionId: parent, conversationId: "parent-conversation", projectRoot: ctx.baseDir, reader, writer,
+      seed: seedWait(interruptedTurnEnd("exit")),
+    })
+    cleanup.defer(() => chat.dispose())
+    await chat.hold()
+    await parked(1)
+    expect(await chat.messageState()).toBe("waiting_on_work")
+    expect(calls).toHaveLength(0)
+    expect(chat.backgroundTasks.awaitedTaskCount()).toBe(1)
+    expect(await ctx.manager.read("child")).toMatchObject({ lifecycleState: "inactive" })
+  })
+
+  // The intervening history changes which wait survived, not how the turn ended.
+  const exit = interruptedTurnEnd("exit")
   const crash = { reason: "crash" } as const
   const recovery = { reason: "crash", recovery: true } as const
   it.each([
-    { kind: "process", end: replacement },
+    { kind: "process", end: exit },
     { kind: "process", end: crash },
     { kind: "process", end: recovery },
-    { kind: "reply", end: replacement },
+    { kind: "reply", end: exit },
     { kind: "reply", end: crash },
     { kind: "held_peer", end: crash },
-    { kind: "nudged", end: replacement },
+    { kind: "nudged", end: exit },
     { kind: "compacted", end: crash },
     { kind: "compact_parked", end: crash },
-    { kind: "woken", end: replacement },
+    { kind: "woken", end: exit },
     { kind: "woken", end: crash },
   ] as const)("parks a $kind wait after $end.reason without a request, then completion wakes it without Resume", async ({ end, kind }) => {
     const projectRoot = temporary("chat-restored-wait-")
@@ -267,7 +296,8 @@ describe("a restored background wait", () => {
       await parked(2)
       expect(calls).toHaveLength(1)
       expect(JSON.stringify(calls[0])).toContain(kind === "reply" ? "The child replied." : "build completed")
-      expect(JSON.stringify(calls[0])).not.toContain(CONTINUATION_MESSAGES.resumed)
+      expect(calls[0]?.filter((entry) => entry.kind === "user" && entry.content === CONTINUATION_MESSAGES.resumed))
+        .toHaveLength(end.reason === "paused" && "planned" in end ? 1 : 0)
       if ("recovery" in end) expect(JSON.stringify(calls[0])).toContain(CONTINUATION_MESSAGES.unexpected_exit)
     } finally {
       task.resolve({ status: "completed", content: "" })
@@ -285,7 +315,7 @@ describe("a restored background wait", () => {
     await after?.(tree)
   }
 
-  it.each([replacement, recovery])("lets the person interrupt and resume a restored wait after $reason while both commands still run", async (end) => {
+  it.each([exit, recovery])("lets the person interrupt and resume a restored wait after $reason while both commands still run", async (end) => {
     const projectRoot = temporary("chat-restored-interrupt-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
     let waiting: boolean | undefined
@@ -320,10 +350,10 @@ describe("a restored background wait", () => {
   })
 
   it.each([
-    { label: "a planned replacement's cut", end: interruptedTurnEnd("replacement"), continues: true },
-    { label: "an unexpected exit", end: { reason: "crash" } as const, continues: false },
+    { label: "an orderly exit cut", end: interruptedTurnEnd("exit"), continues: true },
+    { label: "a crash that does not continue automatically", end: { reason: "crash" } as const, continues: false },
     { label: "the runtime's ordinary interrupt", end: interruptedTurnEnd("runtime"), continues: false },
-  ])("whose work is gone after $label answers nothing pending only under a successor's authority, and otherwise parks until resumed work completes", async ({ end, continues }) => {
+  ])("whose work is gone after $label answers nothing pending only if the runtime continued the turn", async ({ end, continues }) => {
     const projectRoot = temporary("chat-restored-nothing-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
     const { chat, calls, parks, parked } = await createStoredChatSession({
@@ -360,9 +390,9 @@ describe("a restored background wait", () => {
   })
 
   it.each([
-    { label: "a planned replacement's cut", end: interruptedTurnEnd("replacement"), expires: true },
-    { label: "an unexpected exit", end: { reason: "crash" } as const, expires: false },
-  ])("whose deadline passed during downtime after $label expires only under a successor's authority, and otherwise waits for the work", async ({ end, expires }) => {
+    { label: "an orderly exit cut", end: interruptedTurnEnd("exit"), expires: true },
+    { label: "a crash that does not continue automatically", end: { reason: "crash" } as const, expires: false },
+  ])("whose deadline passed during downtime after $label expires only if the runtime continued the turn", async ({ end, expires }) => {
     const projectRoot = temporary("chat-restored-expired-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
     // The wait batch finished ten minutes ago, so its 60-second deadline
@@ -402,9 +432,9 @@ describe("a restored background wait", () => {
   })
 
   it.each([
-    { label: "a planned replacement's successor", end: interruptedTurnEnd("replacement"), continues: true },
+    { label: "the runtime after an orderly exit", end: interruptedTurnEnd("exit"), continues: true },
     { label: "a person after an unexpected exit", end: { reason: "crash" } as const, continues: false },
-  ])("cut in the middle of a waiting turn, the Resume of $label keeps the open wait only under continuation authority", async ({ end, continues }) => {
+  ])("cut in the middle of a waiting turn, the Resume of $label keeps the open wait only after an orderly exit", async ({ end, continues }) => {
     const projectRoot = temporary("chat-continued-wait-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
     const { chat, calls, parked } = await createStoredChatSession({
@@ -461,11 +491,7 @@ describe("a restored background wait", () => {
     }
   })
 
-  it.each([
-    { label: "no successor holds its continuation", authorized: false, kind: "process" },
-    { label: "a successor still holds its continuation", authorized: true, kind: "process" },
-    { label: "no successor holds its continuation", authorized: false, kind: "reply" },
-  ] as const)("cut by a planned replacement and then by an unexpected exit of its owner keeps its $kind deadline only when $label", async ({ authorized, kind }) => {
+  it.each(["process", "reply"] as const)("restores a $kind wait when the exit cut has not yet been continued", async (kind) => {
     const projectRoot = temporary("chat-restored-successor-exit-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
     const reader = asAsyncEventReadSurface(store)
@@ -482,38 +508,30 @@ describe("a restored background wait", () => {
       const tree = await tryOpenConversationTree({ sessionId, conversationId, store: reader, writer })
       if (!tree) throw new Error("the chat has no conversation tree")
       try {
-        await seedWait(interruptedTurnEnd("replacement"), undefined, kind)(tree)
+        await seedWait(interruptedTurnEnd("exit"), undefined, kind)(tree)
         if (kind === "reply") await holdReplyWait(writer, sessionId, { addresseeSessionId: "child", toolUseId: "wait-child", openedAtMs: Date.now() })
       } finally { tree.dispose() }
     } finally { setSystemTime() }
-    // A successor that took over the cut wait retired the row; the
-    // predecessor of a replacement still in progress holds it.
-    if (authorized) await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { sessionId, kind: "chat" }, handoffId: "handoff" } })
-    // The owner of the active chat is gone, and the next generation recovers it.
-    expect((await recoverProject({ directories: testDirectories(projectRoot), reader, writer }, "closed-generation")).sessionIds).toEqual([sessionId])
+    removeOwnerPid(sessionId, projectRoot)
+    const repair = await recoverProject({ directories: testDirectories(projectRoot), reader, writer }, true)
+    expect(repair).toEqual({ sessionIds: [sessionId], degraded: [] })
     const { chat, calls, parked, turnEnds } = await createStoredChatSession({ sessionId, conversationId, projectRoot, reader, writer, seed: async () => {} })
     const work = Promise.withResolvers<BackgroundWorkResult>()
     try {
-      expect(await turnEnds()).toEqual(authorized ? [interruptedTurnEnd("replacement")] : [interruptedTurnEnd("replacement"), { reason: "crash" }])
+      expect(await turnEnds()).toEqual([interruptedTurnEnd("exit")])
       chat.backgroundTasks.track({ done: work.promise, meta: { id: "child", type: "background_command", description: "child" }, ...(kind === "reply" ? { wait: true } : {}) })
       await chat.hold()
       await parked(1)
-      if (authorized) {
-        for (const deadline = Date.now() + 3000; calls.length === 0 && Date.now() < deadline;) await Bun.sleep(2)
-        expect(calls.length).toBeGreaterThan(0)
-        expect(JSON.stringify(calls[0])).toContain("wait_expired")
+      if (kind === "reply") {
+        expect((await readChatTurnEndEvidence(reader, conversationId, { restoreWait: true }))?.restoredWait)
+          .toEqual({ replyWaitIds: ["wait-child"] })
+        expect(await chat.messageState()).toBe("waiting_on_work")
+        expect(calls).toHaveLength(0)
         return
       }
-      // An expiry armed at zero would have fired by now.
-      await Bun.sleep(10)
-      expect(calls).toHaveLength(0)
-      expect(await chat.messageState()).toBe("waiting_on_work")
-      if (kind === "reply") return
-      work.resolve({ status: "completed", content: "the child finished" })
-      await parked(2)
+      for (const deadline = Date.now() + 3000; calls.length === 0 && Date.now() < deadline;) await Bun.sleep(2)
       expect(calls).toHaveLength(1)
-      expect(JSON.stringify(calls[0])).toContain("the child finished")
-      expect(JSON.stringify(calls[0])).not.toContain("wait_expired")
+      expect(JSON.stringify(calls[0])).toContain("wait_expired")
     } finally {
       work.resolve({ status: "completed", content: "the child finished" })
       await chat.dispose()
@@ -521,7 +539,7 @@ describe("a restored background wait", () => {
     }
   })
 
-  it("that an unexpected exit cut keeps no deadline under the successor of a later planned replacement", async () => {
+  it("keeps no deadline after a second stop if the first crash left none", async () => {
     const projectRoot = temporary("chat-restored-successor-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
     const reader = asAsyncEventReadSurface(store)
@@ -540,9 +558,9 @@ describe("a restored background wait", () => {
       first.chat.backgroundTasks.track({ done: work.promise, meta: { id: "child", type: "background_command", description: "child" }, hostClose: "detach" })
       await first.chat.hold()
       await first.parked(1)
-      expect(await first.chat.interruptForReplacement()).toBe(true)
-      expect(await first.turnEnds()).toEqual([{ reason: "crash" }, interruptedTurnEnd("replacement")])
+      first.chat.prepareForShutdown("exit")
       await first.chat.dispose()
+      expect(await first.turnEnds()).toEqual([{ reason: "crash" }, interruptedTurnEnd("exit")])
       second = await createStoredChatSession({
         sessionId: "chat-restored", conversationId: "conversation-restored", projectRoot, reader, writer, seed: async () => {},
       })

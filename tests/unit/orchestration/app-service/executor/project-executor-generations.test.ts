@@ -1,15 +1,7 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import type { ProjectStateResult } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import { fixture, servedAfter, settle, STABLE_LIFETIME_MS } from "../_executor-generations-fixture.js"
-import { closeFixtures, fixture as stateFixture } from "../_project-state-worker-fixture.js"
-import { claimProjectServing, projectServingPids } from "../../../../../src/orchestration/app-service/account/projects/project-serving-lane.js"
-import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
-import { createReplacementHandoffs } from "../../../../../src/orchestration/app-service/account/replacement-handoffs.js"
-import { openExistingContainedDirectory } from "../../../../../src/infra/platform/files/descriptor-directory.js"
-import { acquireLockSyncIn, releaseLockIn } from "../../../../../src/infra/process/locks/ownership-file-lock.js"
 import { executionAskerOf } from "../../../../../src/orchestration/app-service/executor/project-executor-generations.js"
-
-afterEach(closeFixtures)
 
 /** What became of one input: the generation that served it, or its refusal. */
 interface InputOutcome {
@@ -301,6 +293,30 @@ describe("executor generations", () => {
     expect(f.generations.state).toEqual({ kind: "serving" })
   })
 
+  test("the account wake can retry a failed recovery without starting an executor", async () => {
+    const attempts: number[] = []
+    const f = fixture({ execution: async ({ kind, generation }) => {
+      if (kind === "generation.recover") {
+        attempts.push(generation)
+        if (attempts.length === 1) return { kind: "failed", error: new Error("disk unavailable") }
+      }
+      return { kind: "ok" }
+    } })
+    try {
+      await f.generations.serving()
+      f.latest().die("stopped by signal SIGKILL")
+      await settle()
+      expect(f.generations.state.kind).toBe("recovery_failed")
+      expect(await f.generations.repairPaused()).toBe(true)
+      expect(attempts).toEqual([1, 1])
+      expect(f.generations.state.kind).toBe("serving")
+      expect(f.generations.restartScheduled).toBe(false)
+      expect(f.executors).toHaveLength(1)
+    } finally {
+      await f.generations.close()
+    }
+  })
+
   test("other work waits for a scheduled restart instead of being refused, and never schedules one", async () => {
     const f = fixture()
     f.latest().die("stopped by signal SIGKILL")
@@ -325,7 +341,7 @@ describe("executor generations", () => {
     await settle()
     f.latest().wedge(31_000)
     await settle()
-    expect(f.latest().ends()).toEqual([{ cause: "could not start", detail: { silentMs: 31_000, missedPeriods: 30, waitedBy: ["start"], interruptedSessionIds: [] } }])
+    expect(f.latest().ends()).toEqual([{ cause: "could not start", detail: { silentMs: 31_000, missedPeriods: 30, waitedBy: ["start"] } }])
     expect(f.writes).toEqual(["generation.close:1", "generation.recover:1"])
     const input = f.generations.serving("person")
     await f.clock.advance(999)
@@ -345,7 +361,7 @@ describe("executor generations", () => {
     requested = true
     f.latest().wedge(32_000)
     await settle()
-    expect(f.latest().ends()).toEqual([{ cause: "stopped answering, so Flywheel ended it", detail: { silentMs: 32_000, missedPeriods: 30, waitedBy: ["replacement"], interruptedSessionIds: [] } }])
+    expect(f.latest().ends()).toEqual([{ cause: "stopped answering, so Flywheel ended it", detail: { silentMs: 32_000, missedPeriods: 30, waitedBy: ["replacement"] } }])
     // The request covers the next generation with no registration of its own.
     expect(await servedAfter(f)).toBe(1_000)
     f.latest().wedge(31_000)
@@ -394,41 +410,39 @@ describe("executor generations", () => {
     expect(f.generations.replacementHold()).toBe("live")
   })
 
-  test("one proof while a person's interrupt and a requested replacement wait ends the generation once, and its recovery records the interrupt", async () => {
+  test("one proof ends the generation once when an interrupt and a replacement are both waiting", async () => {
     const f = fixture({ replacementRequested: () => true })
     await settle()
-    const ended = f.generations.endIfWedged({ signal: new AbortController().signal, waiter: { kind: "interrupt", sessionId: "one" } })
-    await settle()
-    expect(f.writes).toEqual([])
-    f.latest().wedge(31_000)
-    await ended
-    f.latest().wedge(32_000)
-    await settle()
-    expect(f.latest().ends()).toEqual([{ cause: "stopped answering, so Flywheel ended it", detail: { silentMs: 31_000, missedPeriods: 30, waitedBy: ["interrupt", "replacement"], interruptedSessionIds: ["one"] } }])
-    expect(f.writes).toEqual(["generation.close:1", "generation.recover:1:one"])
+    const release = f.generations.awaitAnswer("interrupt")
+    try {
+      f.latest().wedge(31_000)
+      f.latest().wedge(32_000)
+      await settle()
+      expect(f.latest().ends()).toEqual([{ cause: "stopped answering, so Flywheel ended it", detail: { silentMs: 31_000, missedPeriods: 30, waitedBy: ["interrupt", "replacement"] } }])
+      expect(f.writes).toEqual(["generation.close:1", "generation.recover:1"])
+    } finally {
+      release()
+    }
   })
 
-  test("a successor's continuation waits on every generation that serves while it lasts, and once withdrawn it holds nothing", async () => {
+  test("a continuation waits on every generation that serves until it releases its wait", async () => {
     const f = fixture({ readyAtOnce: false })
     await settle()
-    // The duty opens the project and hands off at once, so the continuation
-    // waits while the first generation still opens.
-    const withdraw = new AbortController()
-    let answered = 0
-    void f.generations.endIfWedged({ signal: withdraw.signal, waiter: { kind: "continuation" } }).then(() => { answered += 1 })
+    const release = f.generations.awaitAnswer("continuation")
     const serving = f.generations.serving("person")
-    f.latest().wedge(31_000)
-    await settle()
-    expect(f.latest().ends()).toEqual([{ cause: "could not start", detail: { silentMs: 31_000, missedPeriods: 30, waitedBy: ["start", "continuation"], interruptedSessionIds: [] } }])
-    expect(answered).toBe(1)
-    // The call goes on to the generation the restart starts, and still waits on it.
-    await f.clock.advance(1_000)
-    f.latest().ready()
-    expect((await serving).generation).toBe(2)
-    f.latest().wedge(32_000)
-    await settle()
-    expect(f.latest().ends()).toEqual([{ cause: "stopped answering, so Flywheel ended it", detail: { silentMs: 32_000, missedPeriods: 30, waitedBy: ["continuation"], interruptedSessionIds: [] } }])
-    withdraw.abort()
+    try {
+      f.latest().wedge(31_000)
+      await settle()
+      expect(f.latest().ends()).toEqual([{ cause: "could not start", detail: { silentMs: 31_000, missedPeriods: 30, waitedBy: ["start", "continuation"] } }])
+      await f.clock.advance(1_000)
+      f.latest().ready()
+      expect((await serving).generation).toBe(2)
+      f.latest().wedge(32_000)
+      await settle()
+      expect(f.latest().ends()).toEqual([{ cause: "stopped answering, so Flywheel ended it", detail: { silentMs: 32_000, missedPeriods: 30, waitedBy: ["continuation"] } }])
+    } finally {
+      release()
+    }
     const next = f.generations.serving("person")
     await f.clock.advance(2_000)
     f.latest().ready()
@@ -439,65 +453,25 @@ describe("executor generations", () => {
     expect(f.writes).toEqual(["generation.close:1", "generation.recover:1", "generation.close:2", "generation.recover:2"])
   })
 
-  test("an interrupt sent while a restart is scheduled escalates when the generation that restart starts is wedged", async () => {
+  test("a waiting interrupt ends the wedged generation started by a scheduled restart", async () => {
     const f = fixture()
-    f.latest().die("stopped by signal SIGKILL")
+    const first = f.latest()
+    first.die("stopped by signal SIGKILL")
     await settle()
     const input = f.generations.serving("person")
-    let ended = false
-    void f.generations.endIfWedged({ signal: new AbortController().signal, waiter: { kind: "interrupt", sessionId: "one" } }).then(() => { ended = true })
-    await f.clock.advance(1_000)
-    expect((await input).generation).toBe(2)
-    // The ended generation is not what the interrupt reaches; its silence proves nothing.
-    f.executors[0]!.wedge(31_000)
-    await settle()
-    expect(ended).toBe(false)
-    f.latest().wedge(31_000)
-    await settle()
-    expect(ended).toBe(true)
-    expect(f.latest().ends()).toMatchObject([{ cause: "stopped answering, so Flywheel ended it", detail: { waitedBy: ["interrupt"] } }])
-    expect(f.writes).toEqual(["generation.close:1", "generation.recover:1", "generation.close:2", "generation.recover:2:one"])
-  })
-
-  test("one proof while two interrupts wait marks both sessions, and an interrupt that waits after the end marks nothing", async () => {
-    const recovered = Promise.withResolvers<ProjectStateResult>()
-    const writes: string[] = []
-    const f = fixture({ execution: async (operation) => {
-      writes.push(`${operation.kind}:${operation.generation}${operation.kind === "generation.recover" ? `:${operation.interruptedSessionIds.join(",")}` : ""}`)
-      return operation.kind === "generation.recover" ? recovered.promise : { kind: "ok" }
-    } })
-    await settle()
-    const signal = new AbortController().signal
-    const ended = Promise.all([
-      f.generations.endIfWedged({ signal, waiter: { kind: "interrupt", sessionId: "one" } }),
-      f.generations.endIfWedged({ signal, waiter: { kind: "interrupt", sessionId: "two" } }),
-    ])
-    await settle()
-    f.latest().wedge(31_000)
-    await settle()
-    expect(writes).toEqual(["generation.close:1", "generation.recover:1:one,two"])
-    expect(f.latest().ends()).toMatchObject([{ detail: { waitedBy: ["interrupt"], interruptedSessionIds: ["one", "two"] } }])
-    // The generation has ended; a later interrupt finds no generation serving,
-    // so it ends nothing and names nothing; its own dispatch is answered by the end.
-    let late = false
-    void f.generations.endIfWedged({ signal, waiter: { kind: "interrupt", sessionId: "three" } }).then(() => { late = true })
-    recovered.resolve({ kind: "ok" })
-    await ended
-    await settle()
-    expect(late).toBe(false)
-    expect(writes).toEqual(["generation.close:1", "generation.recover:1:one,two"])
-    expect([...f.generations.current.interruptedSessionIds]).toEqual(["one", "two"])
-  })
-
-  test("an executor death while the person's interrupt is in flight excludes that session from automatic continuation", async () => {
-    const f = fixture()
-    await settle()
-    const withdraw = new AbortController()
-    void f.generations.endIfWedged({ signal: withdraw.signal, waiter: { kind: "interrupt", sessionId: "stopped" } })
-    f.latest().die("stopped by signal SIGKILL")
-    withdraw.abort()
-    await settle()
-    expect(f.writes).toEqual(["generation.close:1", "generation.recover:1:stopped"])
+    const release = f.generations.awaitAnswer("interrupt")
+    try {
+      await f.clock.advance(1_000)
+      expect((await input).generation).toBe(2)
+      first.wedge(31_000)
+      expect(first.ends()).toEqual([])
+      f.latest().wedge(31_000)
+      await settle()
+      expect(f.latest().ends()).toMatchObject([{ cause: "stopped answering, so Flywheel ended it", detail: { waitedBy: ["interrupt"] } }])
+      expect(f.writes).toEqual(["generation.close:1", "generation.recover:1", "generation.close:2", "generation.recover:2"])
+    } finally {
+      release()
+    }
   })
 
   test("a close waits for the stop and hands a stop that did not flush to the recovery that repairs it", async () => {
@@ -509,154 +483,42 @@ describe("executor generations", () => {
     expect(f.errors).toEqual([`executor stop did not settle; recovery repaired its generation ${JSON.stringify({ generation: 1, reason: "Executor did not flush gracefully: deadline exceeded" })}`])
   })
 
-  test("a wedge proof during close does not interrupt the stop or lose its successor counts", async () => {
-    // The executor beats until its stop closes its channels, so a stop that
-    // stalls is counted, and a replacement waits on this generation.
-    const answered = Promise.withResolvers<void>()
-    const f = fixture({
-      stopAnswer: answered.promise,
-      stopResult: { settled: true, successorRows: { continuations: 1, handovers: 1 } },
-      replacementRequested: () => true,
-    })
-    await settle()
+  test("a wedge proof during close cannot end the executor, and recovery waits for the stop to settle", async () => {
+    const stop = Promise.withResolvers<void>()
+    const f = fixture({ stopAnswer: stop.promise, replacementRequested: () => true })
+    await f.generations.serving("person")
     const closed = f.generations.close()
-    await settle()
-    f.latest().wedge(31_000)
-    await settle()
-    expect(f.latest().ends()).toEqual([])
-    answered.resolve()
-    expect(await closed).toEqual({ continuations: 1, handovers: 1 })
+    try {
+      await settle()
+      expect(f.latest().stops()).toBe(1)
+      f.latest().wedge(31_000)
+      await settle()
+      expect(f.latest().ends()).toEqual([])
+      expect(f.writes).toEqual([])
+    } finally {
+      stop.resolve()
+      await closed
+    }
+    expect(f.writes).toEqual(["generation.close:1", "generation.recover:1"])
+  })
+
+  test("a replacement close repairs the ended generation and retries a failed repair", async () => {
+    const writes: string[] = []
+    let attempts = 0
+    const f = fixture({ replacementRequested: () => true, execution: async ({ kind, generation }) => {
+      writes.push(`${kind}:${generation}`)
+      if (kind === "generation.close" && attempts > 0) return { kind: "refused", reason: "closed-generation" }
+      if (kind === "generation.recover" && ++attempts === 1) return { kind: "failed", error: new Error("disk full") }
+      return { kind: "ok" }
+    } })
+    await f.generations.serving("person")
+    await expect(f.generations.close()).rejects.toThrow("Flywheel could not restore this project's sessions.")
+    await f.generations.close()
     expect(f.latest().stops()).toBe(1)
-    expect(f.latest().ends()).toEqual([])
+    expect(writes).toEqual(["generation.close:1", "generation.recover:1", "generation.close:1", "generation.recover:1"])
   })
 
-  test("only a settled close whose recorded handoff keeps the project leaves recovery to its successor, behind the write fence", async () => {
-    for (const [retained, exclusive] of [[true, true], [true, false], [false, false]] as const) {
-      const rows = { continuations: 1, handovers: 0 }
-      const seen: unknown[] = []
-      const f = fixture({
-        stopResult: { settled: true, successorRows: rows },
-        handoffRecovery: async (value) => { seen.push(value); return retained },
-        releaseForHandoff: async () => {
-          expect(retained).toBe(true)
-          return exclusive
-        },
-      })
-      await settle()
-      await f.generations.close()
-      expect(f.writes).toEqual(retained ? ["generation.close:1"] : ["generation.close:1", "generation.recover:1"])
-      await f.generations.finishClose()
-      expect(seen).toEqual([rows])
-      expect(f.writes).toEqual(retained && exclusive ? ["generation.close:1"] : ["generation.close:1", "generation.recover:1"])
-      expect(f.records.filter(([, message]) => message === "executor recovery handed to replacement")).toHaveLength(retained && exclusive ? 1 : 0)
-    }
-  })
-
-  test("a consumed handoff and a successor crash during flush retain outgoing recovery and its claim", async () => {
-    const state = await stateFixture()
-    const root = state.directory
-    const registry = createAccountProjectRegistry({ userDataRoot: root })
-    const outgoing = await claimProjectServing(root, "dev")
-    const handoffs = createReplacementHandoffs({
-      lane: "dev", registry,
-      openProjects: () => new Map(),
-      open: async () => { throw new Error("unused") },
-      awakeForPhone: () => false,
-      holdAwakeForPhone: async () => {},
-    })
-    try {
-      await handoffs.handOff("consumed")
-      await handoffs.join(root)
-      const f = fixture({
-        stopResult: { settled: true, successorRows: { continuations: 1, handovers: 0 } },
-        handoffRecovery: (rows) => handoffs.recordProjectStopped(root, rows),
-        releaseForHandoff: () => outgoing.releaseForHandoff(() => handoffs.recoveryPending(root)),
-      })
-      await settle()
-      await f.generations.close()
-      expect(f.writes).toEqual(["generation.close:1"])
-      const successor = await claimProjectServing(root, "dev", 0)
-      expect(successor.exclusive).toBe(false)
-      const directory = openExistingContainedDirectory(root, [".flywheel"])!
-      const gate = acquireLockSyncIn(directory, "project-execution.lock")
-      const finished = f.generations.finishClose()
-      try {
-        await registry.retireReplacementHandoff("dev", "consumed")
-        successor()
-      } finally {
-        releaseLockIn(directory, gate)
-        directory.close()
-      }
-      await finished
-      expect(f.writes).toEqual(["generation.close:1", "generation.recover:1"])
-      expect(projectServingPids(root, "dev")).toEqual([process.pid])
-      expect(f.records.filter(([, message]) => message === "executor recovery handed to replacement")).toEqual([])
-    } finally {
-      outgoing()
-      handoffs.dispose()
-      await registry.dispose()
-    }
-  })
-
-  test("a handoff never skips recovery after an unflushed stop, a wedge, or an executor crash inside a live serve", async () => {
-    for (const end of ["unflushed", "wedge", "crash"] as const) {
-      let handoffs = 0
-      const f = fixture({
-        stopResult: { settled: false, reason: "not flushed", successorRows: { continuations: 1, handovers: 0 } },
-        replacementRequested: () => true,
-        handoffRecovery: async () => { handoffs += 1; return true },
-        releaseForHandoff: async () => { throw new Error("unexpected handoff release") },
-      })
-      await settle()
-      if (end === "wedge") {
-        const ended = f.generations.endIfWedged({ signal: new AbortController().signal, waiter: { kind: "interrupt", sessionId: "one" } })
-        f.latest().wedge(31_000)
-        await ended
-      } else if (end === "crash") {
-        f.latest().die("exited with code 1")
-        await settle()
-      }
-      await f.generations.close()
-      await f.generations.finishClose()
-      expect(handoffs).toBe(0)
-      expect(f.writes).toEqual(["generation.close:1", end === "wedge" ? "generation.recover:1:one" : "generation.recover:1"])
-    }
-  })
-
-  test("a successor registered before finalization keeps the full pass on the live state owner and retries failure before disposal", async () => {
-    const state = await stateFixture()
-    const outgoing = await claimProjectServing(state.directory, "dev")
-    const successor = await claimProjectServing(state.directory, "dev")
-    try {
-      const sessionId = await state.manager.createChat({ name: "outgoing live session", initialState: "active" })
-      let recoveries = 0
-      expect(await state.client.execution({ kind: "generation.admit", projectId: "p", generation: 1 })).toEqual({ kind: "ok" })
-      const f = fixture({
-        stopResult: { settled: true, successorRows: { continuations: 1, handovers: 0 } },
-        handoffRecovery: async () => true,
-        releaseForHandoff: () => outgoing.releaseForHandoff(() => true),
-        execution: (operation) => {
-          if (operation.kind === "generation.recover" && ++recoveries === 1) return Promise.resolve({ kind: "failed", error: new Error("disk full") })
-          return state.client.execution({ ...operation, projectId: "p" })
-        },
-      })
-      await settle()
-      await f.generations.close()
-      expect(await state.manager.read(sessionId)).toMatchObject({ lifecycleState: "active" })
-      await expect(f.generations.finishClose()).rejects.toThrow()
-      expect(projectServingPids(state.directory, "dev")).toHaveLength(2)
-      await f.generations.finishClose()
-      expect(recoveries).toBe(2)
-      expect(await state.client.sessions.read(sessionId)).toMatchObject({ lifecycleState: "inactive" })
-      expect(f.records.filter(([, message]) => message === "executor recovery handed to replacement")).toHaveLength(0)
-      await state.client.close()
-    } finally {
-      successor()
-      outgoing()
-    }
-  })
-
-  test("closing after a crash returns no successor counts and refuses input waiting out the backoff", async () => {
+  test("closing after a crash refuses input waiting out the backoff", async () => {
     const f = fixture()
     f.latest().die("stopped by signal SIGKILL")
     await settle()

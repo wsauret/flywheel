@@ -463,7 +463,7 @@ describe("worker conversation tree", () => {
     expect(resumedTexts).toEqual(["do the work", "halfway there", interruptedTurnMessage("person", true), CONTINUATION_MESSAGES.resumed])
   })
 
-  it.each(["person", "agent"] as const)("a planned successor keeps a restored %s park without recording an authorized continuation", async (by) => {
+  it.each(["person", "agent"] as const)("a successor after exit keeps a restored %s park without recording an authorized continuation", async (by) => {
     const conversationId = `conv-worker-restored-${by}`
     const tree = await memberTree(conversationId)
     await tree.appendMessage({ kind: "user", content: "do the work", origin: "system" })
@@ -471,7 +471,7 @@ describe("worker conversation tree", () => {
     await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(by, true), origin: "system" }, turnEndEntryId({ reason: "paused", pausedBy: by }, "restore"))
     const timestamp = Date.parse((await tree.getBranch()).at(-1)!.timestamp)
     await tree.dispose()
-    const inputs = createWorkflowAgentInputs({ sessionId, store: asAsyncEventReadSurface(store), wake: "planned" })
+    const inputs = createWorkflowAgentInputs({ sessionId, store: asAsyncEventReadSurface(store), wake: "exit" })
     const captured: CapturedRun[] = []
     let cuts = 0
     const factory: AgentFactory = (options) => ({

@@ -62,18 +62,19 @@ describe("executor lifecycle commands", () => {
       startChatDefault() { throw new Error("model catalog unreadable") },
       blockers: async () => { throw new Error("session table busy") },
       setReplacement() {},
-      interruptForReplacement: async () => [],
-      continueAfterReplacement: async () => [],
-      continueCapacityWaits: async () => ({ pending: 0, at: null, next: null }),
+      continueSavedWork: async () => { throw new Error("saved work unreadable") },
     }
     const executor = lifecycleFixture({ runtime: () => runtime })
     await executor.command({ kind: "blockers", id: 4 })
     await executor.command({ kind: "start_chat_default" })
     await executor.command({ kind: "not-a-command" })
+    await executor.command({ kind: "continue_saved_work", id: 5 })
+    await Bun.sleep(0)
     expect(executor.sent).toEqual([
       { kind: "command_failed", command: "blockers", id: 4, reason: "session table busy" },
       { kind: "command_failed", command: "start_chat_default", reason: "model catalog unreadable" },
       { kind: "command_failed", reason: "project executor lifecycle command is invalid" },
+      { kind: "command_failed", command: "continue_saved_work", id: 5, reason: "saved work unreadable" },
     ])
     expect(executor.ended).toEqual([])
   })
@@ -93,9 +94,7 @@ describe("executor lifecycle commands", () => {
         return new Promise<ReplacementBlocker[]>((resolve) => { computing.push(() => resolve(read)) })
       },
       setReplacement() {},
-      interruptForReplacement: async () => [],
-      continueAfterReplacement: async () => [],
-      continueCapacityWaits: async () => ({ pending: 0, at: null, next: null }),
+      continueSavedWork: async () => ({ pending: 0, at: null, next: null }),
     }
     const executor = lifecycleFixture({ runtime: () => runtime })
     executor.reportBlockers()
@@ -114,45 +113,36 @@ describe("executor lifecycle commands", () => {
     ])
   })
 
-  test("the drain's handoff in the replacement frame reaches the command handover authority, and each handoff answers its sessions", async () => {
+  test.each(["requested", "draining"] as const)("command handover at stop follows the replacement frame (%s)", async (kind) => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("executor-lifecycle-")))
-    // The report and the authority as the executor composes them: the
-    // authority reads the handoff the frame set.
+    const reader = asAsyncEventReadSurface(store)
+    const writer = asAsyncEventWriter(store)
+    const keeper = createCommandKeeper({ reader, writer, manager: { subscribe: () => () => {} } })
+    const handover = composeExecutorCommandHandover({
+      reader, projectionReader: reader, writer, launcher: { adoptOwned: async () => { throw new Error("nothing is adopted") }, spawnOwned: async () => { throw new Error("nothing is launched") } },
+      userDataRoot: "/home/a/.flywheel", keeper,
+    })
     const report = createReplacementReport({
       projectRoot: "/work/app", projectLabel: undefined, listActive: async () => ({ sessions: [], errors: [] }), listForIds: async () => ({ sessions: [], errors: [] }), runningChildren: () => [], runningWorkflows: () => [], keptSessions: () => [],
       sessionStore: { allIds: () => [], get: () => undefined },
       client: { query: async () => { throw new Error("no blockers are read") }, admission: createMutationAdmission() },
+      continuing: () => false, onDraining: handover.replacementBegan,
     })
-    const handover = composeExecutorCommandHandover({
-      reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), launcher: { adoptOwned: async () => { throw new Error("nothing is adopted") }, spawnOwned: async () => { throw new Error("nothing is launched") } },
-      userDataRoot: "/home/a/.flywheel", keeper: createCommandKeeper({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), manager: { subscribe: () => () => {} } }),
-    })
-    handover.hearThrough(report)
-    const { authority } = handover
     const runtime = {
       startChatDefault() {},
       blockers: async () => [],
       setReplacement: report.set,
-      interruptForReplacement: async () => ["cut-chat"],
-      continueAfterReplacement: async () => ["chat-1"],
-      continueCapacityWaits: async () => ({ pending: 0, at: null, next: null }),
+      continueSavedWork: async () => ({ pending: 0, at: null, next: null }),
     }
     const executor = lifecycleFixture({ runtime: () => runtime })
     try {
-      await executor.command({ kind: "replacement", state: { kind: "requested", blockers: [] } })
-      expect(authority.handoffId()).toBeUndefined()
-      await executor.command({ kind: "replacement", state: { kind: "draining", handoffId: "h1" } })
-      expect(authority.handoffId()).toBe("h1")
-
-      await executor.command({ kind: "interrupt_for_replacement", id: 1, handoffId: "h1" })
-      await executor.command({ kind: "continue_after_replacement", id: 2, handoffId: "h0" })
-      await Bun.sleep(1)
-      expect(executor.sent).toEqual([
-        { kind: "handoff", id: 1, sessionIds: ["cut-chat"] },
-        { kind: "handoff", id: 2, sessionIds: ["chat-1"] },
-      ])
+      await executor.command({ kind: "replacement", state: kind === "requested" ? { kind, blockers: [] } : { kind } })
+      expect(handover.authority.handsOver()).toBe(false)
+      expect(handover.beginStop()).toBe(kind === "draining")
+      expect(handover.authority.handsOver()).toBe(kind === "draining")
     } finally {
       report.stop()
+      await keeper.close()
       store.close()
     }
   })

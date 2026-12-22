@@ -1,13 +1,12 @@
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import { createConversationMessageEntries, createConversationMessageEntry, isChatInputEntry } from "./conversation-message-entry.js";
-import { hasInterruptedWork, interruptedTurnEntryId, interruptedWorkMessage, type InterruptedTurnReason } from "./interrupted-turn-summary.js";
+import { hasInterruptedWork, interruptedTurnEntryId, interruptedWorkMessage } from "./interrupted-turn-summary.js";
 import { acceptedHandoffInBatch, chatTurnEndOf, continuedSinceTurnEnd, crashedBeforeProgress, endsAtTurnEnd, isAutomaticCut, isSkippedByWalk, lastExchangeOf, questionExchangeOf, restoreDecision, tailDecision, type TailDecider } from "../turn-end-record.js";
-import type { ContinuationBoundary } from "./planned-continuation-cell.js";
 import { decodeQueuedUserInput, QUEUED_USER_INPUT_IN_FLIGHT_KIND, queuedInputDrops, queuedInputMessage, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../queued-user-inputs.js";
 import { decodeQueuedBackgroundNotification, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, queuedBackgroundNotificationDrops, queuedBackgroundNotificationMessage, type QueuedBackgroundNotification } from "../queued-background-notifications.js";
 import { replyWaitRetirements } from "../reply-wait-cells.js";
 import type { ConversationInputCapture, ConversationTreeStorage } from "./conversation-tree-storage.js";
-import { InFlightSwapConflictError, type EventStoreAppend, type GuardedEventStoreAppend, type InFlightSwap, type InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js";
+import { InFlightSwapConflictError, type EventStoreAppend, type GuardedEventStoreAppend, type InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js";
 import { runInTaskSlices, type TaskSliceScheduling } from "../../../../infra/process/task-scheduling.js";
 import { recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js";
 import { InvariantViolation } from "../../../../infra/guards/invariant.js";
@@ -331,24 +330,23 @@ export class ConversationTree {
    *  and is the one part a resuming turn can write better with the results in
    *  hand (ARCH-SUBSTRATE-037).
    *
-   *  `cutsRestoredWait` says that no successor holds the continuation of this
-   *  conversation's session, so the dead owner was the last to hold a wait
-   *  that a planned cut handed it. The exit is then recorded over that cut
+   *  `cutsRestoredWait` says that no start continues this conversation, so
+   *  the dead owner was the last to hold a wait
+   *  that an exit's cut handed it. The exit is then recorded over that cut
    *  too, and the wait that the next attach restores parks only
    *  (`RestoredAgentWait.parkOnly`). `holdsWait` names the reply waits that
    *  are still open, because the tail alone cannot classify a reply wait. */
-  async recordInterruptedTurn(reason: InterruptedTurnReason = "crash", options: {
-    readonly interruptedBy?: "agent";
+  async recordInterruptedTurn(options: {
     readonly ownerDead?: boolean;
     readonly cutsRestoredWait?: boolean;
     readonly holdsWait?: (toolUseId: string) => boolean;
     readonly ownsBackgroundNotification?: (key: string) => boolean;
     readonly ownsQueuedUserInput?: (key: string) => boolean;
     readonly protectedToolUseIds?: ReadonlySet<string>;
-    /** Only the fenced owner supplies this. A replacement may have
-     *  authorized work before it could record the cut. A workflow holds
-     *  one row for all its agents and owns its own restart budget. */
-    readonly recovery?: ((boundary: ContinuationBoundary) => InFlightSwap) | "workflow-agent";
+    /** The exit cut running work that the next start continues, so its
+     *  record says so. A chat or a subagent gets one automatic recovery per
+     *  model step; a workflow's agent has its run's own restart limits. */
+    readonly recovery?: "session" | "workflow-agent";
     readonly waitingOnWork?: boolean;
   } = {}): Promise<void> {
     const boundary = await this.storage.getInterruptionBoundary();
@@ -360,9 +358,12 @@ export class ConversationTree {
     if (options.ownerDead && acceptedHandoffInBatch(tail)) return;
     const question = questionExchangeOf(tail);
     const closing = question === undefined ? abandonedExchangeResults(tail, options.protectedToolUseIds) : [];
-    const recovery = options.recovery && reason === "crash" && !this.holdsUnreadableFact()
+    const recovery = options.recovery && !this.holdsUnreadableFact()
       && (options.recovery === "workflow-agent" || !crashedBeforeProgress(tail)) ? options.recovery : undefined;
-    const id = interruptedTurnEntryId(boundary, reason, recovery !== undefined, typeof recovery === "function" ? tail.at(-1)?.id : undefined, options.interruptedBy);
+    // A settled question whose answer the exit caught before the turn's next
+    // request is a turn cut in progress like any other.
+    const cutAnswer = recovery !== undefined && question === "settled";
+    const id = interruptedTurnEntryId(boundary, recovery !== undefined, recovery === undefined ? undefined : tail.at(-1)?.id);
     let record: ConversationMessage | undefined;
     if (!await this.storage.getEntry(id)) {
       // A result that recovery committed for a dead owner's turn answers its
@@ -382,9 +383,9 @@ export class ConversationTree {
       // An assistant with no results yet looks like a finished answer to
       // the turn-end reader. Closing its abandoned calls proves the cut.
       const unfinished = (turnEnd?.recorded === false && question === undefined) || (options.ownerDead === true && closing.length > 0);
-      // A planned cut of a background wait hands the wait to its successor.
-      // When that successor died with no successor of its own, its exit is
-      // what last cut the wait. A newest record of any other cut already
+      // The start after an exit restores a background wait that the exit cut.
+      // When no start continues that one, its own exit is what last cut the
+      // wait. A newest record of any other cut already
       // makes the wait park only, so it gets no second record.
       const cutWait = options.cutsRestoredWait === true && turnEnd?.backgroundWait === true && isAutomaticCut(turnEnd.end);
       // A Resume commits before the next answer. The display still reads
@@ -397,20 +398,17 @@ export class ConversationTree {
       // ends at a person's question, answered or not, is that question's
       // exchange: its turn was not interrupted.
       const unrecorded = hasInterruptedWork(work) && !endsAtTurnEnd(tail) && question === undefined;
-      if (unrecorded || unfinished || cutWait || continued || parked) record = { kind: "user", content: interruptedWorkMessage(work, reason, options.interruptedBy), origin: "system" };
+      if (unrecorded || unfinished || cutAnswer || cutWait || continued || parked) record = { kind: "user", content: interruptedWorkMessage(work), origin: "system" };
     }
     // A person's message after a cut supersedes it. Input accepted before
     // this exit must not look like that newer decision. Keep the original
     // order through the last such message, including intervening notices.
     const held = record && recovery ? await this.heldMessages() : undefined;
     if (closing.length > 0 || record) {
-      // No crash can leave a fresh cut without its continuation, or let a
-      // later repair authorize a pre-existing interruption.
       const writes: InFlightWrite[] = [];
       const messages: ConversationMessage[] = [...closing];
       const ids: (string | undefined)[] = closing.map(() => undefined);
       if (record) {
-        if (typeof recovery === "function") writes.push(recovery({ kind: "cut", conversationId: this.storage.getConversationId(), entryId: id }));
         const queued = held?.splice(0, held.findLastIndex((cell) => "target" in cell && cell.producer?.kind !== "session") + 1) ?? [];
         for (const cell of queued) {
           ids.push(cell.key);
@@ -436,7 +434,7 @@ export class ConversationTree {
     // whichever of a crash or a person's interrupt ended the process. Input
     // held behind a waiting question stays in its cell: the question's
     // result lands first, and its turn takes the input (ARCH-SESSIONS-050).
-    if (this.awaitsAnswer() || (options.ownerDead && question === "settled")) return;
+    if (this.awaitsAnswer() || (options.ownerDead && question === "settled" && !cutAnswer)) return;
     for (const cell of held ?? await this.heldMessages()) {
       if ("target" in cell) {
         if (options.ownsQueuedUserInput?.(cell.key)) continue;

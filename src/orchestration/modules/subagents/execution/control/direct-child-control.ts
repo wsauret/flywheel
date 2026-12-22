@@ -3,8 +3,8 @@ import { liveChildRun, whenLiveChildRun, type LiveChildControl } from "../../../
 import { readUnreadMessages, type QueuedUserInputCell } from "../../../../session/conversation/queued-user-inputs.js"
 import { readConversationBackgroundNotifications } from "../../../../session/conversation/queued-background-notifications.js"
 import { tryOpenConversationTree } from "../../../../session/conversation/tree/conversation-tree-handle.js"
-import { retirePlannedSessionContinuation } from "../../../../session/control/planned-session-continuation.js"
-import { readPlannedSessionContinuationAsync } from "../../../../session/conversation/tree/planned-continuation-cell.js"
+import { awaitsContinuation } from "../../../../session/control/owed-work.js"
+import { dropCapacityWait } from "../../../../session/control/capacity-wait-cell.js"
 import { isFinalSubagentRun } from "../../../../session/control/child-continuation.js"
 import { settleUnreadMessages, wakeAfterSettlement } from "../../../../session/control/messaging/session-input-delivery.js"
 import { readSubagentRuns } from "../../history/subagent-run-projection.js"
@@ -46,9 +46,8 @@ const CONTENDED_CANCEL = "This child's run changed during Stop. Cancellation was
  *  an interrupt or an unexpected exit left waiting has no work to cut: the
  *  Cancel records its completion here, and the parent's reconciliation
  *  gives the waiting call its one result. So does a created run that no
- *  process holds (`inactive`), such as one that a capacity wait or a
- *  planned replacement left owed across a restart; its continuation
- *  authority retires with the Cancel, so nothing continues it. A run that
+ *  process holds: an `inactive` one, or one that an exit left for the
+ *  runtime to continue; nothing continues a final run. A run that
  *  ended failed or partial keeps that result, which the parent's call
  *  already holds, and the Cancel records `subagent.canceled` over it. Both
  *  writes are guarded on the child's sequence, so that a concurrent Resume
@@ -91,8 +90,8 @@ export async function stopSubagentSession(input: SubagentEndInput & { readonly b
  *  always the person's: their own delete, or their auto-delete setting,
  *  which deletes only whole inactive chats, so every parent that reads such
  *  a result is deleted by the same plan. Nothing continues a deleted child,
- *  so a run that only a planned successor or another process would
- *  continue is stopped too. The ended run settles its unread messages
+ *  so a run that only the next start or another process would continue is
+ *  stopped too. The ended run settles its unread messages
  *  (ARCH-SESSIONS-031): the person's commit to its conversation, so the deleted history
  *  keeps what a person sent, and the parent's ride its `stopped` result. The
  *  parent is reconciled last, before the unlink, after which no
@@ -120,11 +119,11 @@ async function endSubagentRun(input: SubagentEndInput, owner: "person" | "agent"
   // that a later write already moved on.
   const expectedSeq = await input.projectionReader.aggregateSeq(`session:${input.childSessionId}`) + 1
   const run = (await readSubagentRuns(input.projectionReader, input.childSessionId)).at(-1)
-  const planned = owner !== "deletion" && run?.status === "created" ? await readPlannedSessionContinuationAsync(input.projectionReader, input.childSessionId) : null
-  const successorOwned = planned?.target.kind === "subagent" && planned.runId === run?.childRunId
+  // An exit left the run at rest, and the runtime has not continued it yet.
+  const continues = run?.status === "created" && await awaitsContinuation(input.projectionReader, input.childSessionId)
   // A deletion settles the run where it stands: nothing continues a
   // deleted child, so it does not wait for one to start.
-  if (owner !== "deletion" && run?.status === "created" && !successorOwned) {
+  if (owner !== "deletion" && run?.status === "created" && !continues) {
     if (await input.projectionReader.aggregateSeq(`session:${input.childSessionId}`) + 1 !== expectedSeq) {
       log.info("subagent stop decision", { sessionId: input.childSessionId, owner, decision: "contended", status: run.status })
       return "contended"
@@ -154,7 +153,7 @@ async function endSubagentRun(input: SubagentEndInput, owner: "person" | "agent"
   // completion takes one: a failed or partial run already holds its own,
   // which a deletion keeps.
   const ends = run !== undefined && (run.status === "paused" || run.status === "interrupted"
-    || (run.status === "created" && (owner === "deletion" || inactive)))
+    || (run.status === "created" && (owner === "deletion" || inactive || continues)))
   if (!run || !ends) {
     log.info("subagent stop decision", { sessionId: input.childSessionId, owner, decision: "nothing-waits", status: run?.status ?? "none" })
     return "nothing-waits"
@@ -185,9 +184,9 @@ async function endSubagentRun(input: SubagentEndInput, owner: "person" | "agent"
     commitHeld: async (person) => { if (conversationId) await commitHeld(input, conversationId, person) },
   })
   if (outcome.stored) {
-    // The final run retires the continuation that a capacity wait or a
-    // planned replacement owed it, so no wake or successor runs it again.
-    await retirePlannedSessionContinuation({ reader: input.projectionReader, writer: input.writer, sessionId: input.childSessionId })
+    // A final run owes no continuation. Its capacity wait goes with it, so no
+    // wake runs it again.
+    await dropCapacityWait(input.writer, input.childSessionId)
     await wakeAfterSettlement(input.projectionReader, input.childSessionId, outcome.returned)
   }
   const decision = outcome.stored ? "stored" : "contended"

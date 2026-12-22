@@ -36,11 +36,9 @@ export interface SessionActionEvidence {
   /** A workflow's launching call, read from its parent chat; absent when
    *  unread. */
   readonly childCall?: ChildCall
-  /** Whether a successor owes the session its continuation after a planned
-   *  replacement (`awaitsPlannedContinuation`). Such a session shows working
-   *  while nothing of it runs, and a person's interrupt of it records the
-   *  person's turn end over the planned cut, so its row admits the Interrupt
-   *  of its kind whatever its lifecycle (PI-REMOTE-012). */
+  /** Whether saved work continues after an exit cut or at its capacity
+   *  deadline. The row shows it as working and offers Interrupt, not Resume
+   *  (PI-INTERACTION-102). */
   readonly continuationOwed?: boolean
 }
 

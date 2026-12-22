@@ -3,16 +3,13 @@ import { writeFileSync } from "node:fs"
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile, resolveOwnerPidPath } from "../../../../../../src/infra/platform/files/paths.js"
 import { isStorageFailure } from "../../../../../../src/infra/platform/files/system-error.js"
-import { encodeHolderText, processHolders } from "../../../../../../src/infra/process/process-holder.js"
-import { openProjectState, owedAtRestart } from "../../../../../helpers/project-recovery.js"
-import { createSessionFactWriter, prepareSessionFactAppend } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { openProjectState, owedAtRestart, recoverProject } from "../../../../../helpers/project-recovery.js"
+import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { countStateRequests, type StateRequest } from "../../../../../helpers/state-requests.js"
 import { readChatTurnEnd, readChatTurnEndEvidence } from "../../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
-import { authorizePlannedSessionContinuation, plannedContinuationsFor, plannedContinuationWork } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, readPlannedSessionContinuationAsync } from "../../../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
-import { CONTINUATION_MESSAGES, turnEndEntryId } from "../../../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { turnEndEntryId } from "../../../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
-import { claimWorkflowOwner, indexedWorkflowOwners, releaseWorkflowOwner, removeOwnerPid, writeOwnerPid } from "../../../../../../src/orchestration/session/pid-lock.js"
+import { isSessionOwnedBy, removeOwnerPid, writeOwnerPid } from "../../../../../../src/orchestration/session/pid-lock.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { holdQueuedUserInput, QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/queued-user-inputs.js"
 import { writeCommandHandover } from "../../../../../../src/orchestration/session/command-handover.js"
@@ -22,33 +19,37 @@ import { appendBelowWriteGate } from "../../../../../helpers/legacy-conversation
 import { checkpointFinalizedToolResult } from "../../../../../../src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
 import { CHILD_SESSION_DELETION_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/control/children/child-session-deletion.js"
 import { publishTestWorkflow } from "../../../session/_session-manager-fixtures.js"
-import { cleanup, closeFixtures } from "./_project-state-recovery-fixture.js"
+import { closeFixtures } from "./_project-state-recovery-fixture.js"
 import { cutChat, laneFixture, launchSubagent, serveRecovery } from "./_project-state-recovery-lane-fixture.js"
-import { projectStateComposition } from "../../../../../../src/orchestration/app-service/project-state/worker/project-state-recovery.js"
 import { createSessionRecoveryGate } from "../../../../../../src/orchestration/app-service/project-state/worker/session-recovery-gate.js"
 import type { ProjectStateOperation } from "../../../../../../src/orchestration/app-service/project-state/project-state-operation.js"
 import { decodeProjectStateRequest, encodeProjectStateRequest } from "../../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import { enqueue } from "../../_project-state-worker-fixture.js"
+import { readOwedWork } from "../../../../../../src/orchestration/session/control/owed-work.js"
+import { CAPACITY_WAIT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/control/capacity-wait-cell.js"
 
 afterEach(closeFixtures)
 
 describe("project recovery behind the writer lane", () => {
-  test("a process start pauses a cut session without reading its history, and its next write lands after its crash record", async () => {
+  test("a process start claims without a write, and the session's next write follows its crash record", async () => {
     const state = laneFixture()
     const { store, reader, directories } = state
     const cut = await cutChat(state, "cut")
     const { gate, manager, claim } = openProjectState({ directories, reader, writer: store })
 
-    gate.owe((await claim("ownerless")).owed)
+    const before = store.currentPosition()
+    gate.owe((await claim(false)).owed)
     store.writerLane.admitWritesThrough(gate.admission)
 
     expect(gate.owed()).toEqual([cut.sessionId])
-    expect(await manager.read(cut.sessionId)).toMatchObject({ lifecycleState: "inactive" })
+    expect(store.currentPosition()).toBe(before)
+    expect(await manager.read(cut.sessionId)).toMatchObject({ lifecycleState: "active" })
     expect(await readChatTurnEnd(reader, cut.conversationId)).toMatchObject({ recorded: false })
 
     await manager.updateLabel(cut.sessionId, { label: "renamed" }, "user")
 
     expect(gate.owed()).toEqual([])
+    expect(await manager.read(cut.sessionId)).toMatchObject({ lifecycleState: "inactive" })
     expect(await readChatTurnEnd(reader, cut.conversationId)).toMatchObject({ end: { reason: "crash" }, recorded: true })
     const facts = await reader.readSlice({ sessionId: cut.sessionId })
     const positions = (type: string) => facts.facts.flatMap((fact) => !(fact instanceof Error) && fact.type === type ? [fact.position] : [])
@@ -61,16 +62,16 @@ describe("project recovery behind the writer lane", () => {
     const { store, reader, directories } = state
     const cut = await cutChat(state, "cut before recovery")
 
-    const first = await openProjectState({ directories, reader, writer: store }).claim("ownerless")
-    // The process ends here: the session is paused and its recovery is owed.
+    const first = await openProjectState({ directories, reader, writer: store }).claim(false)
+    // The first process exits before repair, leaving the original active session.
     const next = openProjectState({ directories, reader, writer: store })
-    const second = await next.claim("ownerless")
+    const second = await next.claim(false)
 
-    expect(first.owed).toEqual([{ sessionId: cut.sessionId, cause: "crash" }])
-    expect(second.owed).toEqual([{ sessionId: cut.sessionId, cause: "crash" }])
-    expect(await next.recover({ sessionId: cut.sessionId, cause: "crash" })).toBeNull()
+    expect(first.owed).toEqual([{ sessionId: cut.sessionId }])
+    expect(second.owed).toEqual([{ sessionId: cut.sessionId }])
+    expect(await next.recover({ sessionId: cut.sessionId })).toBeNull()
     expect(await readChatTurnEnd(reader, cut.conversationId)).toMatchObject({ end: { reason: "crash" }, recorded: true })
-    expect((await next.claim("ownerless")).owed).toEqual([])
+    expect((await next.claim(false)).owed).toEqual([])
   })
 
   test("a process start makes the same reads whatever the project's history", async () => {
@@ -89,7 +90,7 @@ describe("project recovery behind the writer lane", () => {
       }
       await cutChat(state, "cut")
       const counter = countStateRequests(reader)
-      const { owed } = await openProjectState({ directories: state.directories, reader: counter.reader, writer: store }).claim("ownerless")
+      const { owed } = await openProjectState({ directories: state.directories, reader: counter.reader, writer: store }).claim(false)
       expect(owed).toHaveLength(1)
       const requests = counter.take()
       expect(requests.filter(isActiveSessionFold)).toHaveLength(1)
@@ -98,97 +99,70 @@ describe("project recovery behind the writer lane", () => {
     expect(await claimReads(12)).toEqual(await claimReads(2))
   })
 
-  test("a witnessed project start does not read retained workflows", async () => {
+  test("a project start does not read completed workflows", async () => {
     const { directories, manager, reader, store } = laneFixture()
     const parentId = await manager.createChat({ name: "closed parent", initialState: "inactive" })
     const parent = await manager.read(parentId)
     if (parent?.kind !== "chat") throw new Error("expected chat")
     for (const id of ["retained-1", "retained-2"]) {
       await publishTestWorkflow(manager, { id, launchedFrom: { parentSessionId: parentId, conversationId: parent.conversationId, toolUseId: `${id}-call` } })
-      claimWorkflowOwner(directories.projectRoot, id)
       await store.append({ aggregateId: `workflow:${id}`, sessionId: id, type: "workflow.completed", version: 1, actor: "flywheel", timestamp: 1, payload: {} })
-      releaseWorkflowOwner(directories.projectRoot, id)
     }
-    expect(indexedWorkflowOwners(directories.projectRoot)).toEqual([])
     const counted = countStateRequests(reader)
-    const recovery = { handoffId: "exit", ownerStamps: [encodeHolderText(process.pid, processHolders.own())] }
-    const composition = projectStateComposition({ directories, executionCwd: directories.projectRoot, predecessorPids: [process.pid], recovery })
-    const owners = composition.open(composition.readSurface(counted.reader, store), store)
+    const owners = openProjectState({ directories, reader: counted.reader, writer: store })
 
-    expect((await owners.claim("ownerless")).owed).toEqual([])
+    expect((await owners.open(true)).owed).toEqual([])
     expect(counted.take().filter(({ query }) => query?.types?.includes("workflow.run.registered"))).toEqual([])
   })
 
-  test("a second exit during the claim keeps only the proven owner's unfinished conversation and its original wait deadline", async () => {
+  test.each([false, true])("startup continues a crash cut only if a service left the project open (%p)", async (continues) => {
     const state = laneFixture()
     const { store, reader, directories, manager } = state
-    const { projectRoot } = directories
-    const recovery = { handoffId: "exit", ownerStamps: [encodeHolderText(process.pid, processHolders.own())] }
-    const start = async (name: string) => {
-      const chat = await cutChat(state, name)
-      writeOwnerPid(chat.sessionId, projectRoot)
-      await store.append(prepareSessionFactAppend(chat.sessionId, {
-        type: "chat.turn.started", version: 1, actor: "flywheel", payload: { conversationId: chat.conversationId },
-      }))
-      const tree = await tryOpenConversationTree({ ...chat, store: reader, writer: store })
-      if (!tree) throw new Error("missing tree")
-      cleanup.push(() => tree.dispose())
-      return { ...chat, tree }
-    }
-    const waiting = await start("waiting")
-    await waiting.tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", name: "process", id: "wait", input: { action: "wait", soft_timeout: 180 } }] })
-    await waiting.tree.appendMessage({ kind: "toolResult", toolUseId: "wait", content: [{ type: "text", text: "Waiting." }] })
-    const finished = (await waiting.tree.getBranch()).at(-1)
-    if (!finished) throw new Error("missing result")
-    const answered = await start("answered")
-    await answered.tree.appendMessage({ kind: "assistant", content: "Finished." })
-    const stopped = await start("stopped")
-    await store.append(prepareSessionFactAppend(stopped.sessionId, {
-      type: "chat.turn.stopped", version: 1, actor: "flywheel", payload: { conversationId: stopped.conversationId, ending: { kind: "completed" } },
-    }))
-    const closed = await start("closed")
-    await manager.updateLifecycleState(closed.sessionId, "inactive")
-    const unstamped = await start("no owner")
-    removeOwnerPid(unstamped.sessionId, projectRoot)
-    const bare = await start("pid without identity")
-    writeFileSync(resolveOwnerPidPath(bare.sessionId, projectRoot), String(process.pid))
-    const older = await start("same pid, different process")
-    writeFileSync(resolveOwnerPidPath(older.sessionId, projectRoot), encodeHolderText(process.pid, { v: 1, start: "0" }))
-    const question = await start("waiting for answer")
-    await question.tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", name: "ask_user", id: "ask", input: {} }] })
-    await store.append({
-      aggregateId: `session:${question.sessionId}`, sessionId: question.sessionId, type: "agent_input.requested", version: 3, actor: "agent", timestamp: Date.now(),
-      payload: { interactionId: "ask", conversationId: question.conversationId, toolUseId: "ask", request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }] },
-    })
-    const stale = await start("already interrupted")
-    await stale.tree.appendMessage({ kind: "user", content: "Stopped", origin: "system" }, turnEndEntryId({ reason: "crash" }, "older"))
-    const repeated = await start("another crash before progress")
-    await repeated.tree.appendMessage({ kind: "user", content: "Stopped", origin: "system" }, turnEndEntryId({ reason: "crash", recovery: true }, "prior"))
-    await repeated.tree.appendMessage({ kind: "user", content: CONTINUATION_MESSAGES.unexpected_exit, origin: "system" })
-    const capacity = await start("capacity")
-    await authorizePlannedSessionContinuation({ reader, writer: store, continuation: { target: { kind: "chat", sessionId: capacity.sessionId }, continuesAt: 12345 } })
-    const planned = await start("planned")
-    await authorizePlannedSessionContinuation({ reader, writer: store, continuation: { target: { kind: "chat", sessionId: planned.sessionId }, handoffId: "update" } })
-    const composition = projectStateComposition({ directories, executionCwd: projectRoot, predecessorPids: [process.pid], recovery })
-    const first = composition.open(composition.readSurface(reader, store), store)
-    await first.claim("ownerless")
-    expect(await plannedContinuationsFor(reader, recovery.handoffId)).toEqual([])
-    const next = openProjectState({ directories, reader, writer: store })
-    next.gate.owe((await next.claim("ownerless")).owed)
-    store.writerLane.admitWritesThrough(next.gate.admission)
-    await next.gate.settle(next.gate.owed())
-    const retainedTurns = await plannedContinuationsFor(reader, recovery.handoffId)
-    expect(retainedTurns).toHaveLength(1)
-    expect(retainedTurns[0]).toMatchObject({ version: 3, handoffId: recovery.handoffId, target: { kind: "chat", sessionId: waiting.sessionId } })
-    expect((await readChatTurnEnd(reader, repeated.conversationId))?.end).toEqual({ reason: "crash" })
+    const chat = await cutChat(state, "unfinished turn")
+    expect(await recoverProject({ directories, reader, writer: store }, continues)).toEqual({ sessionIds: [chat.sessionId], degraded: [] })
+
+    expect((await readChatTurnEnd(reader, chat.conversationId))?.end).toEqual(continues ? { reason: "crash", recovery: true } : { reason: "crash" })
+    expect(await readOwedWork(reader, chat.sessionId)).toEqual(continues ? { kind: "chat", ...chat } : undefined)
+    expect(await manager.read(chat.sessionId)).toMatchObject({ lifecycleState: continues ? "active" : "inactive" })
+    expect(isSessionOwnedBy(chat.sessionId, directories.projectRoot, process.pid)).toBe(continues)
+    expect(await crashRecords(reader, chat.conversationId)).toHaveLength(1)
+  })
+
+  test("a restarted claim preserves the wait deadline and does not revive an older crash record", async () => {
+    const state = laneFixture()
+    const { store, reader, directories, manager } = state
+    const waiting = await cutChat(state, "waiting for process")
+    const old = await cutChat(state, "already interrupted by an earlier build")
+    const tree = await tryOpenConversationTree({ ...waiting, store: reader, writer: store })
+    if (!tree) throw new Error("missing waiting tree")
+    let deadlineMs: number
+    try {
+      const result = await tree.appendMessages([
+        { kind: "assistant", content: [{ type: "tool_use", name: "process", id: "wait", input: { action: "wait", soft_timeout: 180 } }] },
+        { kind: "toolResult", toolUseId: "wait", content: [{ type: "text", text: "Waiting." }] },
+      ])
+      if (result.kind !== "committed") throw result.cause
+      const finished = (await tree.getBranch()).at(-1)
+      if (!finished) throw new Error("missing result")
+      deadlineMs = Date.parse(finished.timestamp) + 180_000
+    } finally { tree.dispose() }
+    const oldTree = await tryOpenConversationTree({ ...old, store: reader, writer: store })
+    if (!oldTree) throw new Error("missing interrupted tree")
+    try {
+      await oldTree.appendMessage({ kind: "user", content: "Stopped", origin: "system" }, turnEndEntryId({ reason: "crash" }, "earlier"))
+    } finally { oldTree.dispose() }
+
+    const ports = { directories, reader, writer: store }
+    expect((await openProjectState(ports).open(true)).owed.map(({ sessionId }) => sessionId).toSorted()).toEqual([waiting.sessionId, old.sessionId].toSorted())
+    expect((await recoverProject(ports, true)).degraded).toEqual([])
+
+    expect(await readOwedWork(reader, waiting.sessionId)).toEqual({ kind: "chat", ...waiting })
     expect((await readChatTurnEndEvidence(reader, waiting.conversationId, { restoreWait: true }))?.restoredWait).toEqual({
-      expiry: { seconds: 180, deadlineMs: Date.parse(finished.timestamp) + 180_000 }, replyWaitIds: [], recovery: true,
+      expiry: { seconds: 180, deadlineMs }, replyWaitIds: [], recovery: true,
     })
-    expect(await readPlannedSessionContinuationAsync(reader, capacity.sessionId)).toMatchObject({ continuesAt: 12345 })
-    expect(await readPlannedSessionContinuationAsync(reader, planned.sessionId)).toMatchObject({ handoffId: "update" })
-    // Exit after authorization but before the planned interrupt committed.
-    expect(await plannedContinuationWork({ reader, projectionReader: next.projectionReader, manager }, planned.sessionId))
-      .toMatchObject({ conversationId: planned.conversationId })
+    expect(await readOwedWork(reader, old.sessionId)).toBeUndefined()
+    expect(await manager.read(old.sessionId)).toMatchObject({ lifecycleState: "inactive" })
+    expect(await crashRecords(reader, old.conversationId)).toHaveLength(1)
   })
 
   test("a lost launch reply recovers its recorded outcome and the full child notice once, before follow-up", async () => {
@@ -197,7 +171,7 @@ describe("project recovery behind the writer lane", () => {
     const parent = await cutChat(state, "parent")
     const child = await launchSubagent(state, parent, "review-child", "reply lost")
     const { gate, claim, projectionReader } = openProjectState({ directories, reader, writer: store })
-    gate.owe((await claim("ownerless")).owed)
+    gate.owe((await claim(false)).owed)
     store.writerLane.admitWritesThrough(gate.admission)
     const tree = await tryOpenConversationTree({ ...parent, store: projectionReader, writer: store })
     if (!tree) throw new Error("missing tree")
@@ -240,7 +214,7 @@ describe("project recovery behind the writer lane", () => {
         payload: { toolUseId, toolName: "bash", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
       })
       await writeCommandHandover({ reader, writer: store, row: {
-        handoffId: "handoff-5", sessionId, conversationId, toolUseId, processId: "bash-bg-00000001",
+        sessionId, conversationId, toolUseId, processId: "bash-bg-00000001",
         description: "build", logPath: "/p/cmd.log", recordPath: "/p/cmd.outcome.json", channel: "/serve/h-1.sock",
         token: "owned:1", pid: process.pid, startedAtMs: 1, kept: true,
       } })
@@ -263,57 +237,65 @@ describe("project recovery behind the writer lane", () => {
     } finally { tree.dispose() }
   })
 
-  for (const late of ["owner", "result"] as const) {
-    test(`a late ${late} supersedes an outstanding recovery claim`, async () => {
-      const state = laneFixture()
-      const { store, reader, directories } = state
-      const cut = await cutChat(state, "late evidence")
-      const tree = await tryOpenConversationTree({ ...cut, store: reader, writer: store })
-      if (!tree) throw new Error("missing tree")
-      const facts = createSessionFactWriter({ sessionId: cut.sessionId, writer: store })
-      try {
-        writeOwnerPid(cut.sessionId, directories.projectRoot)
-        await facts.record({ type: "chat.turn.started", version: 1, actor: "flywheel", payload: { conversationId: cut.conversationId } })
-        await tree.appendMessage({ kind: "user", content: "Stopped", origin: "system" }, turnEndEntryId({ reason: "crash", recovery: true }, "prior"))
-        await tree.appendMessage({ kind: "user", content: CONTINUATION_MESSAGES.unexpected_exit, origin: "system" })
-        const toolUseId = "late-call"
-        await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: toolUseId, name: "read", input: {} }] })
-        await facts.record({
-          type: "tool.input.completed", version: 1, actor: "agent",
-          payload: { toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
-        })
-        const counter = countStateRequests(reader)
-        const { gate, claim, projectionReader } = openProjectState({ directories, reader: counter.reader, writer: store })
-        gate.owe((await claim("closed-generation", [], { handoffId: "next-cut", ownerStamps: [encodeHolderText(process.pid, processHolders.own())] })).owed)
-        if (late === "owner") writeOwnerPid(cut.sessionId, directories.projectRoot)
-        else await checkpointFinalizedToolResult(facts, {
-          conversationId: cut.conversationId, toolUseId, toolName: "read", registrationOrdinal: 0, budgetExempt: true, turnBudgetChars: 16_000,
-          content: [{ type: "text", text: "Late result" }], outcome: "ok",
-        })
-        store.writerLane.admitWritesThrough(gate.admission)
-        await Promise.all([projectionReader.aggregateSeq(`session:${cut.sessionId}`), gate.settle([cut.sessionId])])
-        const replies = (await tree.getBranch()).flatMap((entry) => entry.kind === "message" && entry.message.kind === "toolResult" ? [entry.message] : [])
-        if (late === "owner") {
-          expect(replies).toEqual([])
-          expect(await resultsOf(reader, cut.sessionId, toolUseId)).toHaveLength(0)
-          expect(await crashRecords(reader, cut.conversationId)).toHaveLength(1)
-          expect(await readPlannedSessionContinuationAsync(reader, cut.sessionId)).toBeNull()
-        } else {
-          expect(replies).toEqual([{ kind: "toolResult", toolUseId, content: [{ type: "text", text: "Late result" }] }])
-          expect(await resultsOf(reader, cut.sessionId, toolUseId)).toHaveLength(1)
-          expect(await crashRecords(reader, cut.conversationId)).toHaveLength(2)
-          expect(await readPlannedSessionContinuationAsync(reader, cut.sessionId)).toMatchObject({ handoffId: "next-cut" })
-          expect(counter.take().filter(({ method, query }) => method === "readSlice" && query?.types?.includes("tool.execution_output.recorded")).map(({ query }) => query?.toolUseIds)).toEqual([[toolUseId]])
-        }
-      } finally { tree.dispose(); facts.dispose() }
-    })
-  }
+  test("repair rechecks the owner and leaves a session another process took after the claim untouched", async () => {
+    const state = laneFixture()
+    const { store, reader, directories, manager } = state
+    const cut = await cutChat(state, "late owner")
+    const { gate, open } = openProjectState({ directories, reader, writer: store })
+    gate.owe((await open(true)).owed)
+    expect(gate.owed()).toEqual([cut.sessionId])
+    await manager.updateLifecycleState(cut.sessionId, "active")
+    const path = resolveOwnerPidPath(cut.sessionId, directories.projectRoot)
+    writeFileSync(path, String(process.ppid))
+    expect(isSessionOwnedBy(cut.sessionId, directories.projectRoot, process.ppid)).toBe(true)
+    store.writerLane.admitWritesThrough(gate.admission)
+
+    await gate.settle([cut.sessionId])
+
+    expect(gate.owed()).toEqual([])
+    expect(await manager.read(cut.sessionId)).toMatchObject({ lifecycleState: "active" })
+    expect(await crashRecords(reader, cut.conversationId)).toEqual([])
+    expect(isSessionOwnedBy(cut.sessionId, directories.projectRoot, process.ppid)).toBe(true)
+  })
+
+  test("repair restores a result that landed after the claim without reissuing the tool", async () => {
+    const state = laneFixture()
+    const { store, reader, directories } = state
+    const cut = await cutChat(state, "late result")
+    const tree = await tryOpenConversationTree({ ...cut, store: reader, writer: store })
+    if (!tree) throw new Error("missing tree")
+    const facts = createSessionFactWriter({ sessionId: cut.sessionId, writer: store })
+    try {
+      const toolUseId = "late-call"
+      await facts.record({
+        type: "tool.input.completed", version: 1, actor: "agent",
+        payload: { toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+      })
+      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: toolUseId, name: "read", input: {} }] })
+      const counter = countStateRequests(reader)
+      const { gate, open } = openProjectState({ directories, reader: counter.reader, writer: store })
+      gate.owe((await open(true)).owed)
+      await checkpointFinalizedToolResult(facts, {
+        conversationId: cut.conversationId, toolUseId, toolName: "read", registrationOrdinal: 0, budgetExempt: true, turnBudgetChars: 16_000,
+        content: [{ type: "text", text: "Late result" }], outcome: "ok",
+      })
+      store.writerLane.admitWritesThrough(gate.admission)
+      await gate.settle([cut.sessionId])
+      const replies = (await tree.getBranch()).flatMap((entry) => entry.kind === "message" && entry.message.kind === "toolResult" ? [entry.message] : [])
+      expect(replies).toEqual([{ kind: "toolResult", toolUseId, content: [{ type: "text", text: "Late result" }] }])
+      expect(await resultsOf(reader, cut.sessionId, toolUseId)).toHaveLength(1)
+      expect(await crashRecords(reader, cut.conversationId)).toHaveLength(1)
+      expect(await readOwedWork(reader, cut.sessionId)).toEqual({ kind: "chat", ...cut })
+      expect(counter.take().filter(({ method, query }) => method === "readSlice" && query?.types?.includes("tool.execution_output.recorded")).map(({ query }) => query?.toolUseIds)).toEqual([[toolUseId]])
+    } finally { tree.dispose(); facts.dispose() }
+  })
 
   /** A cut chat that launched a subagent, whose child completed after the
    *  chat's owner died: its recovery publishes the child's completion. */
   async function cutSubagentParent(fixtureState: ReturnType<typeof laneFixture>) {
     const cut = await cutChat(fixtureState, "subagent parent")
-    await launchSubagent(fixtureState, cut, "subagent-child", "completes")
+    const child = await launchSubagent(fixtureState, cut, "subagent-child", "completes")
+    await fixtureState.manager.updateLifecycleState(child.sessionId, "inactive")
     return cut
   }
 
@@ -338,7 +320,7 @@ describe("project recovery behind the writer lane", () => {
       const cut = await cutSubagentParent(state)
       const counter = countStateRequests(asAsyncEventReadSurface(store))
       const { gate, projectionReader, manager, claim } = openProjectState({ directories, reader: counter.reader, writer: store })
-      gate.owe((await claim("ownerless")).owed)
+      gate.owe((await claim(false)).owed)
       store.writerLane.admitWritesThrough(gate.admission)
       expect(gate.owed()).toEqual([cut.sessionId])
       await gate.settle([cut.sessionId])
@@ -350,8 +332,8 @@ describe("project recovery behind the writer lane", () => {
       await manager.listActive()
       const started = foldsFromStart(counter.take())
       // A generation close claims again over the same reader.
-      await claim("closed-generation")
-      await claim("closed-generation")
+      await claim(true)
+      await claim(true)
       const refolded = [...foldsFromStart(counter.take()).keys()].filter((key) => started.has(key))
       return { started, refolded }
     }
@@ -394,7 +376,7 @@ describe("project recovery behind the writer lane", () => {
       const child = await launchSubagent(state, cut, "subagent-child", "completes")
       await leftActive(state, child.sessionId)
       const { gate, manager, claim } = openProjectState({ directories, reader, writer: store })
-      gate.owe((await claim("ownerless")).owed)
+      gate.owe((await claim(false)).owed)
       store.writerLane.admitWritesThrough(gate.admission)
       expect(gate.owed().toSorted()).toEqual([cut.sessionId, child.sessionId].toSorted())
 
@@ -429,7 +411,7 @@ describe("project recovery behind the writer lane", () => {
     await leftActive(state, parent.sessionId)
     await leftActive(state, child.sessionId)
     const { gate, claim } = openProjectState({ directories, reader, writer: store })
-    gate.owe((await claim("ownerless")).owed)
+    gate.owe((await claim(false)).owed)
     store.writerLane.admitWritesThrough(gate.admission)
     expect(gate.owed()).toHaveLength(3)
 
@@ -445,12 +427,9 @@ describe("project recovery behind the writer lane", () => {
   test("a fenced cut replaces a deferred idle repair and stays owed after a failed write", async () => {
     const state = laneFixture()
     const { directories, reader, store } = state
-    const { gate, claim, sessions, projectionReader, manager } = openProjectState({ directories, reader, writer: store })
+    const { gate, claim, sessions, manager } = openProjectState({ directories, reader, writer: store })
     const cut = await cutChat(state, "pending repair")
     writeOwnerPid(cut.sessionId, directories.projectRoot)
-    await store.append(prepareSessionFactAppend(cut.sessionId, {
-      type: "chat.turn.started", version: 1, actor: "flywheel", payload: { conversationId: cut.conversationId },
-    }))
     const tree = await tryOpenConversationTree({ ...cut, store: reader, writer: store })
     if (!tree) throw new Error("missing tree")
     try {
@@ -464,28 +443,28 @@ describe("project recovery behind the writer lane", () => {
       if (!writable && facts.some(({ aggregateId }) => aggregateId === `conversation:${cut.conversationId}`)) throw new Error("database is locked")
       return append(facts)
     })
-    const request = decodeProjectStateRequest(encodeProjectStateRequest({ id: 1, lane: "control", operation: { kind: "recovery.ready", handoffId: "cut" } }))
+    const request = decodeProjectStateRequest(encodeProjectStateRequest({ id: 1, lane: "control", operation: { kind: "session.control", command: { kind: "session.settle-recovery", ids: [cut.sessionId] } } }))
     if (!request) throw new Error("recovery readiness request did not decode")
-    const service = serveRecovery(state, gate, async (interrupted, recovery) => { gate.owe((await claim("closed-generation", interrupted, recovery)).owed) })
+    const service = serveRecovery(state, gate, async () => { gate.owe((await claim(true)).owed) })
     const cutGeneration = { projectId: "p", generation: 1 }
-    const ownerStamps = [encodeHolderText(process.pid, processHolders.own())]
     try {
       await sessions.request({ kind: "session.defer-recovery", id: cut.sessionId, conversationId: cut.conversationId, owner: "idle" })
       expect(await enqueue(service, "execution", { kind: "generation.admit", ...cutGeneration })).toEqual({ kind: "ok" })
       expect(await enqueue(service, "execution", { kind: "generation.close", ...cutGeneration })).toEqual({ kind: "ok" })
-      expect(await enqueue(service, "execution", { kind: "generation.recover", ...cutGeneration, recovery: { handoffId: "cut", ownerStamps } }))
-        .toEqual({ kind: "ok", recoveryOwed: true })
+      expect(await enqueue(service, "execution", { kind: "generation.recover", ...cutGeneration }))
+        .toEqual({ kind: "ok" })
       const attempt = await enqueue(service, request.lane, request.operation)
       if (attempt.kind !== "failed") throw new Error(`expected failed repair, got ${attempt.kind}`)
       expect(isStorageFailure(attempt.error)).toBe(true)
-      expect(await reader.readInFlight(cut.sessionId, "session.recovery_owed")).toMatchObject([{ payload: { handoffId: "cut" } }])
-      expect(await plannedContinuationsFor(reader, "cut")).toEqual([])
+      expect(gate.owed()).toEqual([cut.sessionId])
+      expect(await manager.read(cut.sessionId)).toMatchObject({ lifecycleState: "active" })
+      expect(await crashRecords(reader, cut.conversationId)).toEqual([])
       expect(await enqueue(service, "execution", { kind: "generation.admit", projectId: "p", generation: 2 })).toEqual({ kind: "ok" })
       writable = true
-      expect(await enqueue(service, request.lane, request.operation)).toEqual({ kind: "ok" })
+      expect(await enqueue(service, request.lane, request.operation)).toEqual({ kind: "session-result", result: { kind: "session.settle-recovery.result" } })
     } finally { await service.close() }
     expect(await crashRecords(reader, cut.conversationId)).toHaveLength(1)
-    expect(await plannedContinuationWork({ reader, projectionReader, manager }, cut.sessionId)).toMatchObject({ conversationId: cut.conversationId })
+    expect(await readOwedWork(reader, cut.sessionId)).toEqual({ kind: "chat", ...cut })
     expect(await reader.readInFlight(cut.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toEqual([])
     const repaired = await tryOpenConversationTree({ ...cut, store: reader, writer: store })
     if (!repaired) throw new Error("missing repaired conversation")
@@ -498,32 +477,33 @@ describe("project recovery behind the writer lane", () => {
     } finally { repaired.dispose() }
   })
 
-  test("a passive continuation query does not join all repairs ahead of foreground admission", async () => {
+  test("a passive capacity query does not join repairs ahead of foreground admission", async () => {
     const state = laneFixture()
-    const firstRepair = Promise.withResolvers<void>()
+    const releaseFirst = Promise.withResolvers<void>()
+    const order: string[] = []
     const gate = createSessionRecoveryGate(async ({ sessionId }) => {
-      if (sessionId === "first") await firstRepair.promise
-      if (sessionId === "third") throw new Error("database is locked")
+      if (sessionId === "first") await releaseFirst.promise
+      order.push(sessionId)
     })
-    gate.owe(["first", "second"].map((sessionId) => ({ sessionId, cause: "crash", handoffId: "cut" })))
-    gate.owe([{ sessionId: "third", cause: "crash", handoffId: "other-cut" }])
+    gate.owe([{ sessionId: "first" }, { sessionId: "second" }])
     const service = serveRecovery(state, gate)
     try {
-      const read = enqueue(service, "control", { kind: "in-flight.sessions", inFlightKind: PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND })
-      const foreground = enqueue(service, "execution", { kind: "generation.admit", projectId: "p", generation: 1 })
-      const ready = enqueue(service, "control", { kind: "recovery.ready", handoffId: "cut" })
-      firstRepair.resolve()
+      const read = enqueue(service, "control", { kind: "in-flight.sessions", inFlightKind: CAPACITY_WAIT_IN_FLIGHT_KIND }).then((result) => {
+        order.push("read")
+        return result
+      })
+      const foreground = enqueue(service, "execution", { kind: "generation.admit", projectId: "p", generation: 1 }).then((result) => {
+        order.push("admit")
+        return result
+      })
+      releaseFirst.resolve()
       expect(await read).toEqual({ kind: "session-ids", sessionIds: [] })
       expect(await foreground).toEqual({ kind: "ok" })
-      expect(gate.owed()).toEqual(["second", "third"])
-      expect(await ready).toEqual({ kind: "ok" })
-      expect(gate.owed()).toEqual(["third"])
-      expect(await enqueue(service, "execution", { kind: "generation.close", projectId: "p", generation: 1 })).toEqual({ kind: "ok" })
-      expect(await enqueue(service, "execution", { kind: "generation.recover", projectId: "p", generation: 1, recovery: { handoffId: "idle", ownerStamps: [] } })).toEqual({ kind: "ok" })
     } finally {
-      firstRepair.resolve()
+      releaseFirst.resolve()
       await service.close()
     }
+    expect(order).toEqual(["first", "read", "admit", "second"])
   })
 
   test("a failed repair stays owed and an unrelated repair can settle", async () => {
@@ -533,7 +513,7 @@ describe("project recovery behind the writer lane", () => {
       if (sessionId === "retry" && !canWrite) throw new Error("database is locked")
       repaired.push(sessionId)
     })
-    gate.owe(["retry", "sibling"].map((sessionId) => ({ sessionId, cause: "crash", handoffId: "cut" })))
+    gate.owe(["retry", "sibling"].map((sessionId) => ({ sessionId })))
 
     const failed = gate.settle(["retry"])
     const sibling = gate.settle(["sibling"])
@@ -559,7 +539,7 @@ describe("project recovery behind the writer lane", () => {
     })
     state.store.writerLane.admitWritesThrough(gate.admission)
     const owed = Array.from({ length: 8 }, (_, index) => `owed-${index}`)
-    gate.owe(owed.map((sessionId) => ({ sessionId, cause: "crash" })))
+    gate.owe(owed.map((sessionId) => ({ sessionId })))
     const service = serveRecovery(state, gate)
     const served = async (label: string, operation: ProjectStateOperation) => { order.push(`${label} ${(await enqueue(service, "execution", operation)).kind}`) }
     const write = (sessionId: string): ProjectStateOperation => ({ kind: "execution.operation", projectId: "p", generation: 1, operation: { kind: "append", item: { sessionId, events: [], inFlight: [{ op: "put", kind: "probe", key: "k", payload: {} }] } } })
@@ -591,12 +571,12 @@ describe("project recovery behind the writer lane", () => {
       }
       await publishTestWorkflow(state.manager, { id: "workflow-child", launchedFrom: { parentSessionId: parent.sessionId, conversationId: parent.conversationId, toolUseId: "workflow-call" } })
       const { gate, manager, claim } = openProjectState({ directories, reader, writer: store })
-      gate.owe((await claim("ownerless")).owed)
+      gate.owe((await claim(false)).owed)
       store.writerLane.admitWritesThrough(gate.admission)
       expect(gate.owed()).toEqual([owing === "the parent" ? parent.sessionId : child.sessionId])
       await manager.admitDeletion("workflow-child")
 
-      expect((await claim("closed-generation")).degraded).toEqual([])
+      expect((await claim(true)).degraded).toEqual([])
 
       expect(await reader.readInFlight("workflow-child", CHILD_SESSION_DELETION_IN_FLIGHT_KIND)).toEqual([])
       expect(gate.owed()).toEqual([])

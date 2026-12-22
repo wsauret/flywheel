@@ -1,18 +1,17 @@
 import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { durationMs } from "../../../infra/diagnostics/operation-log.js"
-import type { SessionManager } from "../manager.js"
 
-/** Reconciles stale-active sessions to a stationary posture after startup. Workflows remain inactive until the user resumes them.
+/** Settles the child runs that a process that is gone left open, some time after startup.
  *  One record when it settles: at the default level when it changed a
  *  session, and at DEBUG when it found nothing to do, which is every startup
  *  after a clean stop. */
-export function queueStartupRecovery(manager: Pick<SessionManager, "recoverStaleSessions">, logger: Pick<typeof Log.Default, "info" | "debug">): () => void {
+export function queueStartupRecovery(recover: () => Promise<number>, logger: Pick<typeof Log.Default, "info" | "debug">): () => void {
   const timer = setTimeout(() => {
     void (async () => {
       const started = performance.now()
       try {
-        const recovered = await manager.recoverStaleSessions()
+        const recovered = await recover()
         const fields = { recovered, durationMs: durationMs(started) }
         if (recovered > 0) logger.info("session startup recovery done", fields)
         else logger.debug("session startup recovery done", fields)

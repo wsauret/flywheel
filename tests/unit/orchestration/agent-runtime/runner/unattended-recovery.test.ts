@@ -194,7 +194,7 @@ describe("unattended recovery", () => {
     const reader = asAsyncEventReadSurface(ctx.store)
     const ledger = registerCapacityWaits(reader, { reader, writer: ctx.runtime.runSync(EventStoreWriterService), recordWake: () => new Promise(() => {}) })
     try {
-      const continuing = policy(fakeClock(), { capacity: capacityWaitAuthority(reader, { target: { kind: "workflow-agent", sessionId: "workflow" } }) })
+      const continuing = policy(fakeClock(), { capacity: capacityWaitAuthority(reader, "workflow") })
       const continuedRuns = [result(usageLimit), completed]
       const settled = await runWithResilience(async () => continuedRuns.shift()!, { recover: continuing.recover, settle: continuing.settle })
       expect(settled.terminal.kind).toBe("completed")

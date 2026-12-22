@@ -3,7 +3,7 @@ import type { WorkflowView } from "../../workflows/view/types.js"
 import type { WorkflowVmHostFailure } from "../../workflows/vm/host/host-types.js"
 import type { Runner } from "../agent-runtime/runner/runner-types.js"
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
-import type { ControlInterruption, PlannedCutInterrupt, WorkflowInterruption } from "../session/conversation/turn-end-record.js"
+import type { ControlInterruption, WorkflowInterruption } from "../session/conversation/turn-end-record.js"
 import type { ChildCut } from "../session/control/child-continuation.js"
 import type { BackgroundWorkTracking } from "../session/control/background-work/background-work.js"
 import type { WorkflowDeliveryAddress } from "../session/conversation/addressed-workflow-messages.js"
@@ -12,12 +12,12 @@ import type { WorkflowDeliveryAddress } from "../session/conversation/addressed-
  *  wake. A capacity continuation wakes only the agents of the conversations
  *  it names, whose capacity waits an earlier executor left (PI-MODEL-039);
  *  every other agent keeps the cut it ended with. */
-export type WorkflowWake = WorkflowDeliveryAddress | "planned" | { readonly capacity: ReadonlySet<string> }
+export type WorkflowWake = WorkflowDeliveryAddress | "exit" | { readonly capacity: ReadonlySet<string> }
 
 /** Whether the wake is an automatic continuation, which keeps every cut by a
  *  person or a parent agent, rather than a control that names its address. */
-export function automaticWake(wake: WorkflowWake | undefined): wake is "planned" | { readonly capacity: ReadonlySet<string> } {
-  return wake === "planned" || (typeof wake === "object" && "capacity" in wake)
+export function automaticWake(wake: WorkflowWake | undefined): wake is "exit" | { readonly capacity: ReadonlySet<string> } {
+  return wake === "exit" || (typeof wake === "object" && "capacity" in wake)
 }
 
 // Optional-field shape is deliberate: the result is a *single* return value
@@ -96,26 +96,16 @@ export interface WorkflowRunner extends Runner {
   run(): Promise<WorkflowResult>
   prepare(): Promise<WorkflowVmHostFailure | null>
   readQueue(): Promise<WorkflowView>
-  /** Ends the run in this runner: a Stop ends it for good, and a runtime
-   *  stop or a replacement leaves it to resume. `cause` names who ended it,
+  /** Ends the run in this runner: a Stop ends it for good, and a stop of the
+   *  runtime leaves it to resume. `cause` names who ended it,
    *  and the run records it as the reason of its abort, so a runtime pause
    *  never reads as a person's Stop. A completed run stays completed: the
    *  abort ends its wait for the parent's acknowledgement and records
    *  nothing. */
   abort(cause: WorkflowInterruption): Promise<void>
-  /** A planned replacement's cut: each running agent's worker is
-   *  interrupted by the runtime. A running shell command is never cut: the caller moves
-   *  held foreground commands to the background first, and the agent's owner
-   *  hands every running command over when it closes. True when it
-   *  interrupted a running turn. */
-  interruptForReplacement(): Promise<boolean>
-  /** An interrupt by `by` of the agent turn that a planned replacement's
-   *  cut ended, which a successor still owes: the agent's worker, which holds
-   *  the conversation, records the turn end that names `by` through its own
-   *  writer and shows it as `interrupt` does. Resolves once the record is durable, or, while the cut turn still
-   *  unwinds, once its one record will name the person; or at once with why
-   *  it recorded nothing (`PlannedCutInterrupt`). */
-  interruptPlannedCut(by: ControlInterruption, address?: WorkflowDeliveryAddress): Promise<PlannedCutInterrupt>
+  /** The runtime's cut of each running agent as it stops. It ends no
+   *  running shell command. Resolves once each cut agent has parked. */
+  interruptForExit(): Promise<void>
   /** Waits for a running or pending agent's host while the workflow runs; returns nothing for an inactive workflow or an agent it no longer runs. */
   stepModuleRuntimes(conversationId: string): Promise<ModuleRuntimes | undefined>
   /** The matching assembled agent's registry, absent after its host ends. */

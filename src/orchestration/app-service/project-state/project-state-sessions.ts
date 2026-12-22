@@ -21,7 +21,6 @@ import { fromStateError, StateErrorSchema, toStateError } from "./project-state-
 import { createMicrotaskBatch } from "../../../infra/async/microtask-batch.js"
 
 import type { DeferredRecovery } from "../../session/history/tool-exchange-recovery.js"
-import { WorkflowInterruptSelectionSchema, type WorkflowInterruptSelection } from "../../session/control/messaging/workflow-addressing.js"
 
 const Id = Schema.NonEmptyString
 const Natural = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -112,6 +111,7 @@ const WorkflowLaunchBindingSchema = Schema.Struct({
 })
 export const PublishWorkflowInputSchema = Schema.Struct({
   id: Id,
+  host: Schema.optionalKey(Schema.Literal("fresh-served")),
   description: Schema.String,
   summary: Schema.optionalKey(Schema.String),
   workflowDefinitionId: Schema.String,
@@ -231,7 +231,7 @@ export function projectStateSessionCommandSchema<W extends Schema.Top, S extends
   Schema.Struct({ kind: Schema.Literal("session.create-chat-from-context"), sourceSessionId: Schema.String, messages: Schema.Array(ImageReferenceAgentMessageSchema) }),
   Schema.Struct({ kind: Schema.Literal("session.read-batch"), reads: Schema.Array(SessionReadSchema) }),
   Schema.Struct({ kind: Schema.Literal("session.update-lifecycle"), id: Schema.String, lifecycleState: SessionLifecycleStateSchema }),
-  Schema.Struct({ kind: Schema.Literal("session.publish-activation"), id: Schema.String, facts: Schema.Array(append), guard: Schema.optionalKey(Schema.Struct({ expectedSeq: Natural, authority: InFlightSwapSchema })) }),
+  Schema.Struct({ kind: Schema.Literal("session.publish-activation"), id: Schema.String, facts: Schema.Array(append), expectedSeq: Natural }),
   Schema.Struct({ kind: Schema.Literal("session.update-label"), id: Schema.String, labels: Schema.Struct({ label: Schema.optionalKey(Schema.String), shortLabel: Schema.optionalKey(Schema.String) }), source: Schema.Literals(["user", "generated"]) }),
   Schema.Struct({ kind: Schema.Literal("session.update-chat-metadata"), id: Schema.String, patch: Schema.Struct({ providerConversationId: OptionalString, seedContext: OptionalString }) }),
   Schema.Struct({ kind: Schema.Literal("session.capture-roles"), id: Schema.String, roles: RoleAssignmentsSchema }),
@@ -244,10 +244,11 @@ export function projectStateSessionCommandSchema<W extends Schema.Top, S extends
   Schema.Struct({ kind: Schema.Literal("session.unlink-child"), parentId: Schema.String, childId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("session.admit-child-deletion"), id: Schema.String, inactiveBefore: Schema.optionalKey(Schema.Number) }),
   Schema.Struct({ kind: Schema.Literal("session.finalize-child-deletion-target"), target: ChildSessionDeletionTargetSchema }),
-  Schema.Struct({ kind: Schema.Literal("session.recover-stale") }),
+  Schema.Struct({ kind: Schema.Literal("session.recover-orphaned-runs") }),
   Schema.Struct({ kind: Schema.Literal("session.defer-recovery"), id: Id, conversationId: Id, owner: Schema.Literals(["idle", "gone"]) }),
   Schema.Struct({ kind: Schema.Literal("session.settle-recovery"), ids: Schema.Array(Id) }),
-  Schema.Struct({ kind: Schema.Literal("session.interrupt-owed"), id: Id, by: Schema.optionalKey(Schema.Literal("close")), workflowInterrupt: Schema.optionalKey(WorkflowInterruptSelectionSchema) }),
+  Schema.Struct({ kind: Schema.Literal("session.interrupt-owed"), id: Id, attemptIds: Schema.optionalKey(Schema.Array(Id)) }),
+  Schema.Struct({ kind: Schema.Literal("session.close-owed"), id: Id }),
   ])
 }
 const ProjectStateSessionCommandSchema = projectStateSessionCommandSchema(PublishWorkflowInputSchema, PublishSubagentInputSchema, EventStoreAppendSchema)
@@ -295,7 +296,8 @@ export const ProjectStateSessionResultSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("session.replace-roles.result"), value: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("session.update-role.result"), value: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("session.remove-role.result"), value: Schema.Boolean }),
-  Schema.Struct({ kind: Schema.Literal("session.recover-stale.result"), value: Natural }),
+  Schema.Struct({ kind: Schema.Literal("session.recover-orphaned-runs.result"), value: Natural }),
+  Schema.Struct({ kind: Schema.Literal("session.close-owed.result") }),
   Schema.Struct({ kind: Schema.Literal("session.defer-recovery.result") }),
   Schema.Struct({ kind: Schema.Literal("session.settle-recovery.result") }),
   Schema.Struct({ kind: Schema.Literal("session.interrupt-owed.result"), value: Schema.Boolean }),
@@ -327,19 +329,15 @@ export interface ProjectStateSessionsService {
 
 /** The session work the state Worker runs beside its session manager. */
 interface ProjectStateSessionWork {
-  /** Joins the deferred stale-session pass: it settles child runs an
-   *  earlier process left open, after the manager has settled the sessions
-   *  themselves. */
+  /** Settles the child runs that an earlier process left open. */
   readonly recoverOrphanedRuns?: () => Promise<number>
   readonly deferRecovery?: (id: string, owner: "idle" | "gone") => void
   /** Runs a capture that a runner start makes, of a role snapshot or an auth
    *  profile, beside a repair deferred to first use: no conversation history
    *  decides or changes what it writes (`SessionRecoveryGate.withoutRepair`). */
   readonly withoutRepair?: <T>(sessionIds: readonly string[], run: () => Promise<T>) => Promise<T>
-  /** A person's interrupt of a session that no executor holds, which a
-   *  successor may owe its continuation (`recordOwedPersonInterrupt`):
-   *  whether it recorded the person's turn end over the planned cut. */
   readonly interruptOwed?: ProjectStateSessionManager["interruptOwed"]
+  readonly closeOwed?: ProjectStateSessionManager["closeOwed"]
   /** Resolves the images that a command carries as references. Without it,
    *  a command that carries an image refuses. */
   readonly content?: Pick<AsyncEventStateReadSurface, "readSessionContentText">
@@ -347,11 +345,15 @@ interface ProjectStateSessionWork {
 
 /** A session manager and the session work the state Worker owns beside it. */
 export interface ProjectStateSessionManager extends SessionManager, DeferredRecovery {
-  /** Records, through the state Worker's conversation writer, a person's
-   *  interrupt of a session that no executor holds and a successor owes its
-   *  continuation, and retires the session's row. A close also withdraws
-   *  the chat's child runs. Answers whether it recorded an interruption. */
-  interruptOwed(sessionId: string, by?: "close", workflowInterrupt?: WorkflowInterruptSelection): Promise<boolean>
+  /** A person's interrupt of work at rest while no executor holds the
+   *  project (`interruptOwedWork`): of a session, or of a workflow run or
+   *  those of its attempts. Answers whether anything waited. */
+  interruptOwed(id: string, attemptIds?: readonly string[]): Promise<boolean>
+  /** Close chat's half of the same (`closeOwedWork`). */
+  closeOwed(sessionId: string): Promise<void>
+  /** Settles the child runs that an earlier process left open, and answers
+   *  how many. */
+  recoverOrphanedRuns(): Promise<number>
   /** Settles just these owners' deferred recovery before a dependent control action. */
   settleRecovery(sessionIds: readonly string[]): Promise<void>
 }
@@ -429,7 +431,7 @@ export function createProjectStateSessionsService(manager: SessionManager, work:
           return { kind: "session.read-batch.result", outcomes }
         }
         case "session.update-lifecycle": await manager.updateLifecycleState(command.id, command.lifecycleState); return { kind: "session.update-lifecycle.result" }
-        case "session.publish-activation": await manager.publishActivation(command.id, command.facts, command.guard); return { kind: "session.publish-activation.result" }
+        case "session.publish-activation": await manager.publishActivation(command.id, command.facts, command.expectedSeq); return { kind: "session.publish-activation.result" }
         case "session.update-label": return { kind: "session.update-label.result", value: await manager.updateLabel(command.id, command.labels, command.source) }
         case "session.update-chat-metadata": await manager.updateChatMetadata(command.id, command.patch); return { kind: "session.update-chat-metadata.result" }
         case "session.capture-roles": return { kind: "session.capture-roles.result", value: await withoutRepair([command.id], () => manager.captureRolesIfAbsent(command.id, command.roles)) }
@@ -449,10 +451,8 @@ export function createProjectStateSessionsService(manager: SessionManager, work:
         case "session.finalize-child-deletion-target": {
           return { kind: "session.finalize-child-deletion-target.result", value: await manager.finalizeDeletionTarget(command.target) }
         }
-        case "session.recover-stale": {
-          const sessions = await manager.recoverStaleSessions()
-          return { kind: "session.recover-stale.result", value: sessions + (await recoverOrphanedRuns?.() ?? 0) }
-        }
+        case "session.recover-orphaned-runs":
+          return { kind: "session.recover-orphaned-runs.result", value: await recoverOrphanedRuns?.() ?? 0 }
         case "session.defer-recovery": {
           if (!work.deferRecovery) throw new Error("This state Worker has no session recovery gate")
           work.deferRecovery(command.id, command.owner)
@@ -462,7 +462,12 @@ export function createProjectStateSessionsService(manager: SessionManager, work:
           return { kind: "session.settle-recovery.result" }
         case "session.interrupt-owed": {
           if (!work.interruptOwed) throw new Error("This state Worker records no person's interrupt of an owed session")
-          return { kind: "session.interrupt-owed.result", value: await work.interruptOwed(command.id, command.by, command.workflowInterrupt) }
+          return { kind: "session.interrupt-owed.result", value: await work.interruptOwed(command.id, command.attemptIds) }
+        }
+        case "session.close-owed": {
+          if (!work.closeOwed) throw new Error("This state Worker closes no owed session")
+          await work.closeOwed(command.id)
+          return { kind: "session.close-owed.result" }
         }
       }
     },
@@ -604,7 +609,7 @@ export function createProjectStateSessionManager(transport: ProjectStateSessions
       return result.value
     },
     updateLifecycleState: (id, lifecycleState) => done({ kind: "session.update-lifecycle", id, lifecycleState }, "session.update-lifecycle.result"),
-    publishActivation: (id, facts, guard) => done({ kind: "session.publish-activation", id, facts, ...(guard === undefined ? {} : { guard }) }, "session.publish-activation.result"),
+    publishActivation: (id, facts, expectedSeq) => done({ kind: "session.publish-activation", id, facts, expectedSeq }, "session.publish-activation.result"),
     updateLabel: (id, labels, source) => booleanValue({ kind: "session.update-label", id, labels, source }, "session.update-label.result"),
     updateChatMetadata: (id, patch) => done({ kind: "session.update-chat-metadata", id, patch }, "session.update-chat-metadata.result"),
     captureRolesIfAbsent: (id, roles) => booleanValue({ kind: "session.capture-roles", id, roles }, "session.capture-roles.result"),
@@ -625,14 +630,13 @@ export function createProjectStateSessionManager(transport: ProjectStateSessions
       if (result.kind !== "session.finalize-child-deletion-target.result") throw new Error(`Unexpected session result: ${result.kind}`)
       return result.value
     },
-    async recoverStaleSessions() {
-      const result = await request({ kind: "session.recover-stale" })
-      if (result.kind !== "session.recover-stale.result") throw new Error(`Unexpected session result: ${result.kind}`)
+    async recoverOrphanedRuns() {
+      const result = await request({ kind: "session.recover-orphaned-runs" })
+      if (result.kind !== "session.recover-orphaned-runs.result") throw new Error(`Unexpected session result: ${result.kind}`)
       return result.value
     },
-    interruptOwed: (id, by, workflowInterrupt) => booleanValue({
-      kind: "session.interrupt-owed", id, ...(by ? { by } : {}), ...(workflowInterrupt ? { workflowInterrupt } : {}),
-    }, "session.interrupt-owed.result"),
+    interruptOwed: (id, attemptIds) => booleanValue({ kind: "session.interrupt-owed", id, ...(attemptIds === undefined ? {} : { attemptIds: [...attemptIds] }) }, "session.interrupt-owed.result"),
+    closeOwed: (id) => done({ kind: "session.close-owed", id }, "session.close-owed.result"),
     settleRecovery: (ids) => done({ kind: "session.settle-recovery", ids }, "session.settle-recovery.result"),
     deferRecovery: (id, conversationId, owner) => done({ kind: "session.defer-recovery", id, conversationId, owner }, "session.defer-recovery.result"),
     subscribe(listener) {

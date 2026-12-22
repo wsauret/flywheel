@@ -4,7 +4,8 @@ import { createProjectControlClient } from "../../../../src/orchestration/app-se
 import { chatEntriesFacts } from "../../../../src/orchestration/session/conversation/conversation-facts.js"
 import type { ConversationEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types.js"
 import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId, type TurnInterruption } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
+import { buildSessionCreatedFact } from "../../../../src/orchestration/session/metadata/session-metadata-facts.js"
+import { buildSessionMetadataAppend } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { replyWaitLabel, WAITING_ON_PARENT } from "../../../../src/protocol/client/work/session-controls.js"
 import { FIXTURE_EXECUTION_CWD } from "../../../helpers/directories.js"
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
@@ -20,6 +21,10 @@ function detail(reader: EventStoreReadSurface, live: boolean) {
 }
 
 const timestamp = "2026-10-04T00:00:00.000Z"
+const activeChat: StoredFact = {
+  ...buildSessionMetadataAppend("chat-1", buildSessionCreatedFact({ kind: "chat", command: "chat", label: "Chat", lifecycleState: "active", executionCwd: FIXTURE_EXECUTION_CWD, conversationId: "conv-1", lastUpdated: timestamp })),
+  id: "created", position: 1, seq: 0,
+}
 
 /** One entry batch of chat-1's conversation at `position`. */
 function batch(position: number, entries: readonly ConversationEntry[]): StoredFact {
@@ -57,22 +62,18 @@ describe("session messaging in a session's detail", () => {
   })
 
   test("a status the history serves lists the reply waits the session stores, and shows the turn parked on them while a successor owes it", async () => {
-    // The stored wait of chat-1 on its parent, as between a planned
-    // replacement's cut and the successor's restore of the wait, or after a
-    // person's interrupt cut the wait.
+    // The stored wait survives the runtime's exit and a person's interrupt.
     const cell = { kind: "session.reply_wait", key: "parent:call-1", payload: { openedAtMs: 1 }, raw: JSON.stringify({ openedAtMs: 1 }) }
-    const continuation = { version: 2, sessionId: "chat-1", kind: "chat", handoffId: "handoff-1" }
     const cutBy = (by: TurnInterruption): EventStoreReadSurface => ({
-      ...inMemoryEventReader([batch(1, interruptedBy(by))]),
+      ...inMemoryEventReader([activeChat, batch(2, interruptedBy(by))]),
       readInFlight: (sessionId, kind) => {
         if (sessionId !== "chat-1") return []
         const kinds = typeof kind === "string" ? [kind] : kind
-        const planned = by === "replacement" && kinds.includes(PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND) ? [{ kind: PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, key: "chat-1", payload: continuation, raw: JSON.stringify(continuation) }] : []
-        return [...(kinds.includes(cell.kind) ? [cell] : []), ...planned]
+        return kinds.includes(cell.kind) ? [cell] : []
       },
     })
     const waits = [{ sessionId: "parent", name: "Design chat" }]
-    for (const by of ["replacement", "person"] as const) {
+    for (const by of ["exit", "person"] as const) {
       for (const live of [false, true]) {
         const history = detail(cutBy(by), live)
         try {
@@ -80,15 +81,15 @@ describe("session messaging in a session's detail", () => {
           expect(status?.replyWaits).toEqual(waits)
           // The turn the successor resumes reads as parked on its wait, so
           // its card names the wait; an interrupted waiter waits on nothing.
-          expect(replyWaitLabel(status, "parent")).toBe(by === "replacement" ? WAITING_ON_PARENT : undefined)
+          expect(replyWaitLabel(status, "parent")).toBe(by === "exit" ? WAITING_ON_PARENT : undefined)
         } finally {
           await history.dispose()
         }
       }
     }
-    const reader = cutBy("replacement")
+    const reader = cutBy("exit")
     // The project control serves the status of a session the executor does
-    // not hold from the history, as after a planned replacement.
+    // not hold from the history, as after an exit.
     const history = detail(reader, false)
     const f = fixture()
     f.metadata.set("chat-1", durableRow("chat-1", { lifecycleState: "active" }))

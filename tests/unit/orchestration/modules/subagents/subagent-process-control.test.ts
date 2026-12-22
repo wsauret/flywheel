@@ -1,12 +1,13 @@
-import { describe, expect, jest, test } from "bun:test"
+import { describe, expect, jest, spyOn, test } from "bun:test"
 import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
 import { bindRetainedOperationHost, composeRetainedOperationHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import type { AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
 import { createProcessTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/process.js"
 import { createChildSessionControl } from "../../../../../src/orchestration/session/control/messaging/child-session-control.js"
 import { liveChildRun, registerLiveWorkflowControl } from "../../../../../src/orchestration/session/control/live-session-control.js"
-import { authorizePlannedSessionContinuation, createContinuationLanes } from "../../../../../src/orchestration/session/control/planned-session-continuation.js"
-import { readPlannedSessionContinuationAsync } from "../../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
+import { awaitsContinuation } from "../../../../../src/orchestration/session/control/owed-work.js"
+import { putHostedWorkflow } from "../../../../../src/orchestration/session/control/hosted-workflow-cell.js"
+import { putCapacityWait } from "../../../../../src/orchestration/session/control/capacity-wait-cell.js"
 import { createSessionMessaging } from "../../../../../src/orchestration/session/control/messaging/session-messaging.js"
 import { workflowLaunchHost, type WorkflowLaunchHost } from "../../../../../src/orchestration/workflow-host/lifecycle/launch-operation-contract.js"
 import { interruptLiveChild } from "../../../../helpers/live-child-run.js"
@@ -99,8 +100,6 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
     },
   }
   const continuation = continuationService(harness, createAgent)
-  const lanes = createContinuationLanes()
-  const evidence = { reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, manager: harness.manager, lanes }
   const children = createChildSessionControl({
     manager: harness.manager, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, projectRoot: harness.projectRoot,
     modules: composeModuleServices([["subagents", continuation.service]]),
@@ -108,7 +107,7 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
     hosts: () => composeRetainedOperationHosts([bindRetainedOperationHost(workflowLaunchHost, host)]),
     interrupt: async (sessionId, address) => {
       addresses.push({ action: "interrupt", address })
-      return sessionId === workflow ? false : interruptLiveChild(evidence, "agent")(sessionId)
+      return sessionId === workflow ? false : interruptLiveChild(harness.reader, "agent")(sessionId)
     },
   })
   const context = (toolUseId: string) => makeToolContext({ sessionId: root.sessionId, conversationId: root.conversationId, toolUseId, backgroundTasks: harness.backgroundTasks })
@@ -116,7 +115,7 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
     root, subagent, workflow, other, children, context, workflowControls, continuation, addresses,
     /** Replaces the workflow host's Resume work, which then runs in the Resume's window. */
     holdResume: (work: (window: ResumeWindow) => Promise<ResumeAnswer>) => { resumeWork = work },
-    personInterrupt: interruptLiveChild(evidence, "person"),
+    personInterrupt: interruptLiveChild(harness.reader, "person"),
     process: createProcessTool(harness.backgroundTasks, children),
     messaging: createSessionMessaging({ manager: harness.manager, projectionReader: harness.reader, eventWriter: harness.writer }, children),
   }
@@ -476,12 +475,13 @@ describe("a parent's process control of its own children", () => {
     const harness = createHarness(heldRunner().createAgent)
     const { parentSessionId, childSessionId } = await createUnstartedChild(harness.manager, harness.projectRoot)
     try {
-      await authorizePlannedSessionContinuation({ reader: harness.reader, writer: harness.writer, continuation: { target: { kind: "subagent", sessionId: childSessionId }, runId: "run-1", continuesAt: Date.now() + 60_000 } })
+      await putCapacityWait(harness.writer, { sessionId: childSessionId, continuesAt: Date.now() + 60_000 })
+      expect(await awaitsContinuation(harness.reader, childSessionId)).toBe(true)
       expect(await stopSubagentSession({
         eventStore: harness.reader, projectionReader: harness.reader, writer: harness.writer, projectRoot: harness.projectRoot, childSessionId, parentSessionId, by: "agent", inactive: true,
       })).toEqual({ ok: true, status: "cancelled" })
       expect(runs(harness.store, childSessionId).at(-1)?.status).toBe("cancelled")
-      expect(await readPlannedSessionContinuationAsync(harness.reader, childSessionId)).toBeNull()
+      expect(await awaitsContinuation(harness.reader, childSessionId)).toBe(false)
     } finally {
       await harness.close()
     }
@@ -503,16 +503,17 @@ describe("a parent's process control of its own children", () => {
     }
   })
 
-  test("a Cancel of a workflow that no host runs retires the continuation that a planned replacement owed it", async () => {
+  test("a Cancel of an unhosted workflow prevents the runtime from continuing it after an exit", async () => {
     const runner = heldRunner()
     const harness = createHarness(runner.createAgent)
     const parent = await parentWithChildren(harness, runner.createAgent)
     try {
-      await authorizePlannedSessionContinuation({ reader: harness.reader, writer: harness.writer, continuation: { target: { kind: "workflow", workflowId: parent.workflow }, handoffId: "handoff" } })
+      await putHostedWorkflow(harness.writer, parent.workflow)
+      expect(await awaitsContinuation(harness.reader, parent.workflow)).toBe(true)
 
       const canceled = await parent.process.execute({ action: "stop", process_id: parent.workflow }, parent.context("stop"))
       expect(canceled.content).toContain("Canceled")
-      expect(await readPlannedSessionContinuationAsync(harness.reader, parent.workflow)).toBeNull()
+      expect(await awaitsContinuation(harness.reader, parent.workflow)).toBe(false)
     } finally {
       await parent.continuation.close()
       await harness.close()
@@ -526,15 +527,23 @@ describe("a parent's process control of its own children", () => {
     try {
       const middle = await harness.manager.read(parent.subagent)
       if (middle?.kind !== "subagent") throw new Error("Expected the child")
-      // A grandchild whose created run another process holds: its session is
-      // active, and no control of it runs here, so its Cancel refuses.
       const { childSessionId: grandchild } = await createUnstartedChild(harness.manager, harness.projectRoot, { sessionId: parent.subagent, conversationId: middle.conversationId })
-      await harness.manager.updateLifecycleState(grandchild, "active")
-      await authorizePlannedSessionContinuation({ reader: harness.reader, writer: harness.writer, continuation: { target: { kind: "subagent", sessionId: grandchild }, runId: "run-1", handoffId: "handoff" } })
+      await putCapacityWait(harness.writer, { sessionId: grandchild, continuesAt: Date.now() + 60_000 })
+      const roleChanges = ["gpt-6.1-sol", "claude-sonnet-4.6"]
+      const guarded = harness.writer.appendBatchGuarded
+      using _race = spyOn(harness.writer, "appendBatchGuarded").mockImplementation(async (facts) => {
+        if (facts.some(({ sessionId, type }) => sessionId === grandchild && type === "subagent.completed")) {
+          // A person's concurrent role change moves the sequence that each Stop read.
+          const model = roleChanges.shift()
+          if (model !== undefined) await harness.manager.updateRoleAssignment(grandchild, "chat", { model })
+        }
+        return guarded(facts)
+      })
 
       const canceled = await parent.process.execute({ action: "stop", process_id: parent.subagent }, parent.context("stop"))
       expect(canceled.outcome).toBe("error")
       expect(canceled.content).toContain(`its own children ${grandchild} did not cancel`)
+      expect(roleChanges).toEqual([])
       expect(runs(harness.store, parent.subagent).at(-1)).toMatchObject({ status: "cancelled" })
       expect(runs(harness.store, grandchild).at(-1)).toMatchObject({ status: "created" })
     } finally {

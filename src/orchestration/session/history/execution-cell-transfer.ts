@@ -5,7 +5,6 @@ import { decodeRecoverableCheckpoint, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND } fro
 import { QUEUED_USER_INPUT_IN_FLIGHT_KIND, decodeQueuedUserInputCell } from "../conversation/queued-user-inputs.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, decodeQueuedBackgroundNotification } from "../conversation/queued-background-notifications.js"
 import { decodeUsageSettlementCheckpoint, USAGE_SETTLEMENT_IN_FLIGHT_KIND } from "./usage-settlement.js"
-import { decodePlannedSessionContinuation, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../conversation/tree/planned-continuation-cell.js"
 
 /** Moves the ordered recovery cells whose family proves one conversation.
  * Damaged and unknown cells retain their exact bytes under the residual owner. */
@@ -22,11 +21,6 @@ export function transferExecutionCells(db: Database, source: string, conversatio
     let payload: unknown
     try { payload = JSON.parse(row.payload) } catch { continue }
     if (!isRecord(payload)) continue
-    if (row.kind === PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND) {
-      const continuation = decodePlannedSessionContinuation({ ...row, payload, raw: row.payload }, source)
-      if (continuation) db.query("update in_flight set payload = ? where rowid = ?").run(JSON.stringify(continuation), row.rowid)
-      continue
-    }
     let conversationId = payload.conversationId
     if (row.kind === USAGE_SETTLEMENT_IN_FLIGHT_KIND) {
       try {

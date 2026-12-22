@@ -369,7 +369,6 @@ export function fakeManager(overrides: Partial<FakeManager> = {}): FakeManager {
     unlinkChild: async () => {},
     admitDeletion: async (id) => ({ rootSessionId: id, targets: [] }),
     finalizeDeletionTarget: async () => [],
-    recoverStaleSessions: async () => 0,
     subscribe: (listener) => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
@@ -390,7 +389,6 @@ export function runtimeSupervisor(overrides: Partial<RuntimeSupervisor> = {}): R
     claimComposerReturns: async () => ({ ok: true, kind: "empty" }),
     ownedSessionIds: () => [],
     awaitAcceptedWork: async () => {},
-    replacementSuccessorRows: () => undefined,
     reconcileChildSessionCompletions: async () => ({ reconciledCount: 0, workflowAggregateReads: 0 }),
     openSessionRuntime: async () => "new-chat",
     adoptBlankChat: () => {},
@@ -419,7 +417,6 @@ export function runtimeSupervisor(overrides: Partial<RuntimeSupervisor> = {}): R
     requestChatContext: async () => true,
     recallQueuedMessage: async () => null,
     warmChatRunner: async () => {},
-    interruptForReplacement: async () => [],
     disposeAll: async () => {},
     runtimeState: () => null,
     ...overrides,

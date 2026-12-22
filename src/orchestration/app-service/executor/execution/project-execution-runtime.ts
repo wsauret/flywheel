@@ -16,13 +16,13 @@ import type { PersistentProcessClient } from "../../../../infra/supervision/pers
 import type { BridgedPersistentProcessClient } from "../../../../infra/supervision/persistent/persistent-process-bridge.js"
 import type { RuntimeChatDefault } from "../../../../protocol/runtime/app-service-types.js"
 import { createReplacementReport, type ReplacementBlocker, type ReplacementState } from "../replacement-blockers.js"
-import { continueAfterReplacement } from "./replacement-continuation.js"
-import { capacityContinuer, type CapacityContinuation } from "./capacity-wait-continuation.js"
+import { continueOwedWork } from "./owed-work-continuation.js"
+import { continueCapacityWaits } from "./capacity-wait-continuation.js"
+import { createSavedWorkContinuation, type SavedWorkContinuation } from "./saved-work-continuation.js"
 import { registerCapacityWaits } from "../../../session/control/capacity-wait.js"
-import { WHOLE_WORKFLOW } from "../../../session/conversation/addressed-workflow-messages.js"
-import { createContinuationLanes } from "../../../session/control/planned-session-continuation.js"
-import type { SuccessorRows } from "../project-executor-protocol.js"
-import { composeExecutorCommandHandover, sweepCommandHandovers } from "./executor-command-handover.js"
+import { createKeyedLanes } from "../../../../infra/async/ordered-lane.js"
+import type { ProjectStateSessionManager } from "../../project-state/project-state-sessions.js"
+import { adoptHandedOverCommands, composeExecutorCommandHandover } from "./executor-command-handover.js"
 import { queueStartupRecovery } from "../../../session/history/startup-recovery.js"
 import { reconcileChildSessionCompletions } from "../../../session/control/children/child-session-reconciliation.js"
 import { routeChildResultNotices } from "../../../session/control/children/child-reconciliation-fault.js"
@@ -94,10 +94,10 @@ import type { MutationEvidenceService } from "../../projections/changes/mutation
 const log = Log.create({ service: "runtime-composition" })
 
 export interface RuntimeCompositionOptions extends StartupDirectories {
-  readonly settleInterruptRecovery?: (sessionIds: readonly string[]) => Promise<void>
-  /** This serving generation's authority to carry running turns across an
-   *  ordinary stop. Never authorizes a shell command handover. */
-  readonly recoveryHandoffId?: string
+  /** The state Worker of the account service that serves this runtime. Its
+   *  repairs record what an exit cut, and the next start continues it.
+   *  Absent for a one-shot runtime, which continues nothing. */
+  readonly served?: Pick<ProjectStateSessionManager, "settleRecovery" | "recoverOrphanedRuns">
   /** Resolves an invocation completion port for its bound root only. */
   readonly rootChatCompletion?: RuntimeRunnerCapabilities["rootChatCompletion"]
   /** The account registry's label for this project, carried by every
@@ -152,24 +152,8 @@ export interface RuntimeComposition {
   /** Told, coalesced, when this project's blockers may have changed while a
    *  replacement is held. */
   onBlockersChanged(listener: () => void): () => void
-  /** A planned replacement's cut of this project: every running child, chat
-   *  turn, and agent of a workflow is interrupted by the runtime with continuation
-   *  authority for `handoffId`. Resolves with the sessions it interrupted. */
-  interruptForReplacement(handoffId: string): Promise<readonly string[]>
-  /** After this composition's stop, when a planned replacement's cut had
-   *  begun: the continuation and handover rows the handoff holds in the
-   *  project for the successor. */
-  replacementSuccessorRows(): SuccessorRows | undefined
-  /** The successor's half: attaches every chat the handoff handed a command
-   *  to, which adopts it, then resumes every session `handoffId` authorized.
-   *  Resolves with the sessions it resumed. */
-  continueAfterReplacement(handoffId: string): Promise<readonly string[]>
-  /** Once the executor has reported ready: adopts or settles every handed-over
-   *  command that remains in the project. Never rejects. */
-  adoptHandedOverCommands(): Promise<void>
-  /** Continues every due capacity wait no run of this executor holds
-   *  (`capacityContinuer`). Never rejects. */
-  continueCapacityWaits(): Promise<CapacityContinuation>
+  /** Continues everything that the project saved. */
+  readonly continueSavedWork: SavedWorkContinuation["run"]
   /** Drains the durable writers and stops no runner, for the executor's fatal
    *  path: the facts written before a fatal failure reach the store before
    *  the process exits. It is the same single settlement that the barrier's
@@ -314,8 +298,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // The ledger closes as the stop begins, so every wait the stop ends
   // continues in the next executor.
   const capacityWaits = scope.own("capacity-waits", registerCapacityWaits(eventReader, { reader: projectionReader, writer: eventWriter, ...(options.recordCapacityWake ? { recordWake: options.recordCapacityWake } : {}) }), (ledger) => { ledger.dispose() })
-  // The handoff this executor heard lives in the replacement report, which is
-  // composed after the app service, which needs the supervisor.
   const commandHandover = composeExecutorCommandHandover({ reader: eventReader, projectionReader, writer: eventWriter, launcher: options.launcher, userDataRoot, keeper })
   const streamingEditValidation = scope.own(
     "streaming-edit-validation", createStreamingEditValidationService(), (service) => service.dispose(),
@@ -516,7 +498,8 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     },
   })
   startupTrace("runtime workflow proxy created")
-  scope.own("startup-recovery", queueStartupRecovery(manager, log), (cancel) => { cancel() })
+  const { served } = options
+  if (served) scope.own("startup-recovery", queueStartupRecovery(served.recoverOrphanedRuns, log), (cancel) => { cancel() })
   let evidenceService: Promise<MutationEvidenceService> | undefined
   const mutationEvidence = () => {
     evidenceService ??= import("../../projections/changes/mutation-evidence-service.js").then(({ createMutationEvidenceService }) => createMutationEvidenceService({ reader: eventReader, manager, projectRoot }))
@@ -548,10 +531,9 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // of a startup that failed, knows nothing of the clients, so it keeps
   // every empty chat, as an executor whose service went away does.
   let clientsHold = true
-  // The one set of continuation lanes of this executor: the supervisor's
-  // cut and its Interrupt of every session, and the successor's resume each
-  // take their session's turn here.
-  const continuationLanes = createContinuationLanes()
+  // An Interrupt or a close of a session at rest and the runtime's
+  // continuation of it each take the session's turn here.
+  const lanes = createKeyedLanes()
   // The hosts that run module-owned work here: the workflow controller
   // commits launches that parents accepted, and stops launched workflows.
   const moduleHosts = composeRetainedOperationHosts([bindRetainedOperationHost(workflowLaunchHost, workflows)])
@@ -564,7 +546,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     authProfileId: authRuntime.newSessionProfileId,
     onRunnerError,
     resumeWorkflow: workflows.resumeWorkflow,
-    ...(options.settleInterruptRecovery ? { settleInterruptRecovery: options.settleInterruptRecovery } : {}),
     retainedOperations,
     sessionStops: bindSessionStops({ hosts: moduleHosts, modules: moduleServices.services, reader: eventReader, projectionReader, writer: eventWriter, projectRoot, read: manager.read, deliverNotification: attachedRunnerDelivery(sessionStore) }),
     reconcileChildSessionCompletions: (parentSessionId, sweep) => reconcileChildSessionCompletions({
@@ -574,13 +555,13 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
       writer: eventWriter,
       ...sweep,
     }),
-    lifecycle: { settleSessionStore: async (causeOf) => { await workflowHosts.disposeAll(causeOf); await scope.settle("session-store") }, settleAuthAdmission: () => scope.settle("auth-session-admission") },
-    replacementHandoff: commandHandover.authority.handoffId,
-    onReplacementStop: commandHandover.stopBegan,
+    lifecycle: { settleSessionStore: async (cause) => { await workflowHosts.disposeAll(cause); await scope.settle("session-store") }, settleAuthAdmission: () => scope.settle("auth-session-admission") },
+    ...(served === undefined ? {} : { served: true, settleRecovery: served.settleRecovery }),
+    beginStop: commandHandover.beginStop,
     keeper,
-    continuationLanes,
+    lanes,
     clientsHold: () => clientsHold,
-  }), (supervisor) => supervisor.disposeAll(options.recoveryHandoffId))
+  }), (supervisor) => supervisor.disposeAll())
   startupTrace("runtime supervisor created")
   const commandInvoke = createCommandInvokeService({
     catalog: commandCatalog, availability, moduleSelection, manager, sessionStore,
@@ -676,7 +657,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const currentTotals = (sessionId: string) => projections.summaries.current([sessionId])
   const chatSettlement = scope.own("settlement-wake", serveChatSettlement({ client, settlement: workSettlement, currentTotals, bus,
     turnEnding: (sessionId) => { const entry = sessionStore.get(sessionId); return entry?.kind === "chat" ? entry.runner?.lastTurnEnding : undefined },
-  }), (served) => { served.release() })
+  }), (settlement) => { settlement.release() })
   const { "stop-runners": runnerOwners = [], "close-client-streams": clientStreamOwners = [] } = client.shutdown.owners
 
   const ownershipOwners = completeProjectExecutionOwnership(scope, {
@@ -692,13 +673,22 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const durableStateOwner = requireOwner(ownershipOwners["flush-durable-state"] ?? [], "durable-state")
   const projectStateOwner = requireOwner(ownershipOwners["release-state"] ?? [], "project-state-generation")
 
+  const dispatch = createSettledRuntimeDispatch({ manager, sessionStore, eventReader, client, supervisor: runtimeSupervisor })
+  const continuing = { lanes, dispatch: client.dispatch, workflows, settled: projections.statusProjection.refresh }
+  const savedWork = createSavedWorkContinuation({
+    adoptCommands: (signal) => adoptHandedOverCommands({ authority: commandHandover.authority, keep: commandHandover.keep, manager, supervisor: runtimeSupervisor, signal }),
+    continueCutWork: async (stopped) => served === undefined ? 0 : await continueOwedWork({ ...continuing, reader: eventReader, writer: eventWriter, manager, settle: served.settleRecovery, supervisor: runtimeSupervisor, stopped }),
+    continueCapacityWaits: (signal) => continueCapacityWaits({ ...continuing, projectionReader, liveStore: eventReader, ledger: capacityWaits, signal }),
+    capacityTime: capacityWaits.wakeAt,
+  })
   const replacement = createReplacementReport({
     projectRoot, projectLabel: options.projectLabel, client, sessionStore, runningWorkflows: workflowHosts.allIds,
     listActive: () => manager.listActive(), listForIds: (sessionIds) => manager.listForIds(sessionIds), runningChildren: () => liveChildRuns(eventReader), keptSessions: keeper.sessions,
+    continuing: savedWork.running, onDraining: commandHandover.replacementBegan,
   })
-  commandHandover.hearThrough(replacement)
   const shutdown: RuntimeShutdownRequest = {
     closeAdmission: () => {
+      savedWork.stop()
       capacityWaits.close()
       replacement.stop()
       subscriptionUsage.closeAdmission()
@@ -722,7 +712,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     },
   }
 
-  const dispatch = createSettledRuntimeDispatch({ manager, sessionStore, eventReader, client, supervisor: runtimeSupervisor })
   return {
     bus,
     client: { ...client, dispatch, query: chatSettlement.query },
@@ -733,12 +722,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     blockers: replacement.blockers,
     setReplacement: replacement.set,
     onBlockersChanged: replacement.onChange,
-    // The cut can reach this executor before the `draining` state does.
-    interruptForReplacement: (handoffId) => { replacement.hear(handoffId); return runtimeSupervisor.interruptForReplacement(handoffId) },
-    replacementSuccessorRows: () => runtimeSupervisor.replacementSuccessorRows(),
-    continueAfterReplacement: (handoffId) => continueAfterReplacement({ reader: eventReader, projectionReader, writer: eventWriter, manager, supervisor: runtimeSupervisor, keep: commandHandover.keep, lanes: continuationLanes, dispatch: client.dispatch, resumePlannedWorkflow: (sessionId, authority) => workflows.resumeWorkflow(sessionId, WHOLE_WORKFLOW, { wake: "planned", ...(authority === undefined ? {} : { authority }) }), handoffId, settled: projections.statusProjection.refresh }),
-    adoptHandedOverCommands: () => sweepCommandHandovers({ ...commandHandover, manager, supervisor: runtimeSupervisor }),
-    continueCapacityWaits: capacityContinuer({ projectionReader, liveStore: eventReader, manager, ledger: capacityWaits, lanes: continuationLanes, dispatch: client.dispatch, workflows, settled: projections.statusProjection.refresh }),
+    continueSavedWork: savedWork.run,
     flushDurableState: () => durableStateOwner.settled(),
     releaseState: () => projectStateOwner.settled(),
     dispose: (stop) => {

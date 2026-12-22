@@ -8,7 +8,7 @@ import { ensureDurableChatSession, writePreReadinessTurn } from "../../../../src
 import { durableBranchHasUserMessage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { createChatRunnerLoader } from "../../../../src/orchestration/app-service/supervisor/chat-runner-loader.js"
-import { createContinuationLanes } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { createKeyedLanes } from "../../../../src/infra/async/ordered-lane.js"
 import { createDeferred, mockRunner, quietSupervisorCollaborators, testSessionAuthAdmission } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
 import { repoDefinitions } from "../../../helpers/project-definitions.js"
@@ -82,7 +82,7 @@ describe("runtime chat kernel readiness", () => {
       runnerCapabilities: () => capabilities.promise,
       authProfileId: () => "default",
       lifecycle: { settleSessionStore: async () => {}, settleAuthAdmission: async () => {} },
-      continuationLanes: createContinuationLanes(),
+      lanes: createKeyedLanes(), served: false,
       clientsHold: () => false,
     })
     try {

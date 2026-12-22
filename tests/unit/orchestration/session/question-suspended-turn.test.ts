@@ -126,7 +126,7 @@ describe.each<ResultLanding>(["loop", "checkpoint"])("a turn suspended on a ques
 
     expect(chatTurnEndOf(await tree.getBranch())).toBeUndefined();
     const resumed = await attachingProcess(ctx);
-    await resumed.recordInterruptedTurn("crash", { ownerDead: true });
+    await resumed.recordInterruptedTurn({ ownerDead: true });
     // The question still waits, so the message waits in its hold (ARCH-SESSIONS-050).
     const held: ConversationMessage[] = [];
     expect(await createConversationTreeWriter({ tree: resumed, holdBehindQuestion: async (message) => { held.push(message); } }).commitUserTurn(userMessage("one more thing"))).toBeNull();

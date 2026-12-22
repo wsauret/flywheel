@@ -60,7 +60,7 @@ export interface ProjectControlClientOptions extends ProjectInterruptOptions {
   readonly state: Pick<ProjectStateClient, "onStored" | "capturePosition" | "readPage" | "readSlice"> & {
     /** Records the person's read receipts (ARCH-SESSIONS-052). */
     readonly writer: Pick<ProjectStateClient["writer"], "append">
-    readonly sessions: Pick<ProjectStateClient["sessions"], "allocateId" | "createChat" | "listForIds" | "read" | "updateLabel" | "updateLifecycleState" | "subscribe" | "interruptOwed">
+    readonly sessions: Pick<ProjectStateClient["sessions"], "allocateId" | "createChat" | "listForIds" | "read" | "updateLabel" | "updateLifecycleState" | "subscribe" | "interruptOwed" | "closeOwed">
   }
   readonly executor: ProjectControlExecutor | Promise<ProjectControlExecutor>
   /** Invalidates private coordinates at generation close and replacement. */
@@ -669,27 +669,19 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       const row = await catalogRow(command.sessionId)
       return { ok: true, sessionId: command.sessionId, ...(row ? { sessionCatalogRow: row } : {}) }
     }
-    // An interrupt must not overtake the closed generation's claim. Check
-    // again after it settles: a restart may now own the session.
-    if (pausedWithoutRestart() && (command.type === "session.close" || command.type === "subagent.interrupt")) await options.awaitGenerationRecovery()
+    // A close must not overtake the closed generation's claim. Check again
+    // after it settles: a restart may now own the session.
+    if (pausedWithoutRestart() && command.type === "session.close") await options.awaitGenerationRecovery()
     if (pausedWithoutRestart() && (command.type === "session.close" || command.type === "session.discard_transient")) {
       if (command.type === "session.discard_transient") return { ok: true, sessionId: command.sessionId, sessionRemoved: false }
       if (await state.sessions.read(command.sessionId) === null) return { ok: true, sessionId: command.sessionId }
-      if (!command.atRest) await state.sessions.interruptOwed(command.sessionId, "close")
+      if (!command.atRest) await state.sessions.closeOwed(command.sessionId)
       await state.sessions.updateLifecycleState(command.sessionId, "inactive")
       const row = await catalogRow(command.sessionId)
       return { ok: true, sessionId: command.sessionId, ...(row ? { sessionCatalogRow: row } : {}) }
     }
-    if (command.type === "chat.interrupt" || command.type === "workflow.interrupt") {
-      return dispatchProjectInterrupt(options, command, dispatchToExecutor, (id) => awaitingRestart.get(id))
-    }
-    // A child's interrupt of a paused project with no restart scheduled
-    // follows the same rule as a chat's or a workflow's: it holds, and a
-    // child a successor owes its continuation takes the person's interrupt
-    // through the state Worker first, so no generation resumes it.
-    if (command.type === "subagent.interrupt" && pausedWithoutRestart()) {
-      await state.sessions.interruptOwed(command.sessionId)
-      return { ok: true }
+    if (command.type === "chat.interrupt" || command.type === "workflow.interrupt" || command.type === "subagent.interrupt") {
+      return dispatchProjectInterrupt(options, command, dispatchToExecutor, awaitingRestart.get(command.type === "workflow.interrupt" ? command.workflowId : command.sessionId))
     }
     // A tab's close takes its place in the session's lane, so an activation
     // asked for before it reaches the executor first and cannot cancel it.

@@ -5,7 +5,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { readWorkflowControlStatuses } from "../../../../workflows/vm/recovery/control-status.js"
 import type { WorkflowRunRecord } from "../../metadata/workflow-run-record.js"
-import { childCallOf, readPendingTurnEnd, readWaitsAtRuntimeInterrupt, workflowInteractionRefusal, workflowStopRefusal } from "../chat-session-run-evidence.js"
+import { childCallOf, readPendingTurnEnd, readOwesContinuation, workflowInteractionRefusal, workflowStopRefusal } from "../chat-session-run-evidence.js"
 import { workflowRunReader, workflowRunOwner } from "../../../module-contract/module-catalog.js"
 import { readChildSessionRunEvidence, type ChildSessionRunEvidence } from "../child-session-run-evidence.js"
 import { tryOpenConversationTree } from "../../conversation/tree/conversation-tree-handle.js"
@@ -23,7 +23,9 @@ import {
 } from "../../conversation/queued-user-inputs.js"
 import { conversationPersonMessage, holdPersonMessageOnce, recordPersonMessageReceipt, workflowPersonMessage, type PersonMessageRecord } from "./person-message-ledger.js"
 import { liveSessionControl, liveWorkflowControl, type LiveSessionControl } from "../live-session-control.js"
-import { readPlannedSessionContinuationAsync } from "../../conversation/tree/planned-continuation-cell.js"
+import { awaitsContinuation } from "../owed-work.js"
+import { readCapacityWait } from "../capacity-wait-cell.js"
+import { isHostedWorkflow } from "../hosted-workflow-cell.js"
 import { messageDisposition, type DeliveryOutcome, type RecipientState } from "../../message-disposition.js"
 import { endReplyWaitsByMessage, observeSessionChanged } from "./reply-waits.js"
 import type { ReplayedSession, SessionMetadataReader } from "../../metadata/schemas.js"
@@ -240,12 +242,11 @@ async function recipientState(
   switch (recipient.kind) {
     case "chat": return control ? "live" : "at_rest"
     case "subagent": {
-      const evidence = await readChildSessionRunEvidence(deps.projectionReader, sessionId)
-      const { run } = evidence
+      const { run } = await readChildSessionRunEvidence(deps.projectionReader, sessionId)
       if (!run || childRunEnded(run)) return "settled"
+      if (run.status === "created" && control?.child) return "live"
+      if (await awaitsContinuation(deps.projectionReader, sessionId)) return "exit_cut"
       if (run.status !== "created") return "interrupted"
-      if (control?.child) return "live"
-      if (evidence.continuationAuthorized) return "planned_cut"
       // A crash leaves the run created. An interrupt before its successor
       // starts has no live child to publish a pause, only its turn end.
       if (recipient.lifecycleState === "inactive" && (await readPendingTurnEnd(deps.projectionReader, recipient.conversationId))?.reason === "paused") return "interrupted"
@@ -257,16 +258,12 @@ async function recipientState(
       const attempt = await workflowRunReader(deps.projectionReader).readMemberAttempt(membership.workflowId, { attemptId: membership.attemptId, conversationId: recipient.conversationId })
       if (!attempt || attempt.conversationId !== recipient.conversationId || attempt.state._tag !== "running") return "settled"
       if (control) return "live"
-      const cut = await readPendingTurnEnd(deps.projectionReader, recipient.conversationId)
-      if (cut?.reason === "paused") return "interrupted"
-      if (recipient.lifecycleState !== "inactive") return "at_rest"
-      // The workflow owes the host, but only this attempt's current cut can owe its continuation.
-      if (cut?.reason === "crash" && cut.recovery) {
-        const continuation = await readPlannedSessionContinuationAsync(deps.projectionReader, membership.workflowId)
-        if (continuation?.target.kind === "workflow" && continuation.handoffId !== undefined
-          && await readWaitsAtRuntimeInterrupt(deps.projectionReader, recipient.conversationId)) return "planned_cut"
-      }
-      return "settled"
+      // The run owes its host, but only this attempt's own cut or capacity
+      // wait can owe the attempt its continuation.
+      if (await readCapacityWait(deps.projectionReader, sessionId) !== undefined
+        || (await isHostedWorkflow(deps.projectionReader, membership.workflowId) && await readOwesContinuation(deps.projectionReader, recipient.conversationId))) return "exit_cut"
+      if ((await readPendingTurnEnd(deps.projectionReader, recipient.conversationId))?.reason === "paused") return "interrupted"
+      return recipient.lifecycleState === "inactive" ? "settled" : "at_rest"
     }
     case "workflow": return "not_found"
   }

@@ -1,9 +1,7 @@
-import { randomUUID } from "node:crypto"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { SourceChange } from "../../../infra/update/distribution/source-snapshot.js"
 import type { BuildFallbackTrigger } from "../../update/build-fallback.js"
-import { PLANNED_CUT_LIMIT_MS } from "../../session/control/planned-session-continuation.js"
 import { delaysReplacement, sameBlockers, type ReplacementBlocker, type ReplacementState } from "../executor/replacement-blockers.js"
 
 const log = Log.create({ service: "replacement-owner" })
@@ -16,18 +14,11 @@ const REPOLL_MS = 5_000
 export interface ReplacementOwnerDeps {
   /** Every blocker across every open project, as they stand now. */
   readonly blockers: () => Promise<readonly ReplacementBlocker[]>
-  /** Records the handoff `handoffId` the successor consumes and interrupts
-   *  the running work of every open project under it. Called once, when
-   *  nothing delays the replacement, and its row is recorded before the
-   *  `draining` state that names the id is published. The stop begins once
-   *  it settles or the cut limit passes, and a handoff that fails is
-   *  reported and still stops. */
-  readonly handOff: (handoffId: string) => Promise<void>
-  /** Begins the service's stop path. Called once, when the cut settles or
-   *  its limit passes. */
+  /** Begins the service's stop path. Called once, when nothing delays the
+   *  replacement, after the `draining` state is published, so the stop of
+   *  every executor hands its running commands over. */
   readonly retire: () => void
   readonly repollMs?: number
-  readonly cutLimitMs?: number
 }
 
 /** What asked for a replacement, and so what the successor is, recorded once
@@ -59,24 +50,6 @@ export interface ReplacementOwner {
   dispose(): void
 }
 
-/** Settles once `cut` settles or `limitMs` passes, whichever is first, and
- *  never rejects: neither a failed nor an unsettled cut holds the stop. A
- *  turn whose cut has not settled by then already holds its continuation row
- *  and the cut's interrupt, so the stop proceeds without it and runs the
- *  cut's steps only for the work the cut has not reached. */
-async function boundedCut(cut: Promise<void>, limitMs: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const limit = new Promise<"limit">((resolve) => { timer = setTimeout(() => resolve("limit"), limitMs) })
-  try {
-    const outcome = await Promise.race([cut.then(() => "settled" as const), limit])
-    if (outcome === "limit") log.warn("the cut of the running work did not settle within its limit; the stop proceeds and cuts the work the cut has not reached", { limitMs })
-  } catch (error) {
-    log.warn("replacement handoff failed; the stop proceeds and unresumed work stays interrupted", { error: errorMessage(error) })
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 export function createReplacementOwner(deps: ReplacementOwnerDeps): ReplacementOwner {
   let state: ReplacementState = { kind: "none" }
   const listeners = new Set<(state: ReplacementState) => void>()
@@ -91,10 +64,6 @@ export function createReplacementOwner(deps: ReplacementOwnerDeps): ReplacementO
   let opening: Promise<void> | undefined
   let refreshing: Promise<void> | undefined
   let refreshAgain = false
-  // The one handoff of this request; every read that finds nothing delaying
-  // the replacement joins it, and only the first begins the stop.
-  let handingOff: Promise<void> | undefined
-  let retiring = false
   let repoll: ReturnType<typeof setTimeout> | undefined
   let disposed = false
 
@@ -127,25 +96,14 @@ export function createReplacementOwner(deps: ReplacementOwnerDeps): ReplacementO
   }
 
   /** Applies one fresh read to the request: when nothing delays the
-   *  replacement the drain begins with the handoff, and the stop follows the
-   *  cut; else the delaying list is published when it changed. */
+   *  replacement the drain and the stop begin; else the delaying list is published when it changed. */
   const apply = async (blockers: readonly ReplacementBlocker[], beforeRetire?: () => Promise<void>): Promise<void> => {
     const delaying = blockers.filter(delaysReplacement)
     if (delaying.length === 0) {
       clearRepoll()
-      if (!handingOff) {
-        const handoffId = randomUUID()
-        log.info("replacement drain begins", { handoffId, running: blockers.length })
-        // The handoff records its row before its first await, so an executor
-        // that hears the published id finds the row to join.
-        const cut = deps.handOff(handoffId)
-        publish({ kind: "draining", handoffId })
-        handingOff = boundedCut(cut, deps.cutLimitMs ?? PLANNED_CUT_LIMIT_MS)
-      }
-      await handingOff
-      if (retiring) return
-      retiring = true
-      log.info("replacement stop begins")
+      if (state.kind === "draining") return
+      log.info("replacement drain begins", { running: blockers.length })
+      publish({ kind: "draining" })
       try {
         await beforeRetire?.()
       } finally {

@@ -49,9 +49,8 @@ import { canonicalModelId } from "../../../../infra/providers/model-id.js";
 import { AssistantPrefillSessionContextError } from "../../../session/conversation/tree/conversation-tree-context.js";
 import { launchAssignmentBrief, recordedEntryBrief } from "../../../session/conversation/tree/brief-entry.js";
 import { readRecordedInheritedIntent } from "../../../session/conversation-records/conversation-checkpoint.js";
-import { readAuthorizedRestoredWait } from "../../../session/control/chat-session-run-evidence.js";
+import { readAuthorizedRestoredWait, readOwesContinuation } from "../../../session/control/chat-session-run-evidence.js";
 import { restoreChildWork } from "../../../session/control/children/restored-child-work.js";
-import { readPlannedSessionContinuationAsync } from "../../../session/conversation/tree/planned-continuation-cell.js";
 import { recallQueuedInput } from "../../../session/control/messaging/queued-input-recall.js";
 import { createUnattendedRecovery, endingCapacityWaitOnPersonMessage } from "../../../agent-runtime/runner/unattended-recovery.js";
 import { capacityWaitAuthority } from "../../../session/control/capacity-wait.js";
@@ -204,7 +203,7 @@ export function createChildExecution(options: {
     holdAlive: startStallKeepAlive,
     onNotice: (operation) => { published.emit("agent.notice.changed", { sessionId: childSessionId, data: { operation } }); },
     awaitAccessSettled: deps.awaitModelAccessSettled,
-    capacity: capacityWaitAuthority(published.eventStore, { target: { kind: "subagent", sessionId: childSessionId }, runId: childRunId }),
+    capacity: capacityWaitAuthority(published.eventStore, childSessionId),
   });
   const withStallKeepAlive = async <T>(work: () => Promise<T>): Promise<T> => {
     bumpStall();
@@ -277,13 +276,9 @@ export function createChildExecution(options: {
         runEnd.stop(by === "agent" ? "agent" : "user");
       },
       // A refused interrupt still waits for the settlement, so a caller that
-      // goes on, such as a replacement's stop, never outruns the completion.
+      // goes on, such as the runtime's stop, never outruns the completion.
       async interrupt(by) {
         const interrupted = runEnd.interrupt(by);
-        // The replacement's pause ends the child ahead of its executor's
-        // stop, so the child's close, after its aborted loop returns, hands
-        // its running commands to the next build.
-        if (interrupted && by === "replacement") childBackground.owner.handOverAtClose();
         await settled.promise.catch(() => {});
         return interrupted;
       },
@@ -422,15 +417,14 @@ export function createChildExecution(options: {
       }
       const selectedModel = resolveChildRole(agent, await published.resolveRoles(await deps.captureProviderConnection?.()), deps.briefScope);
       {
-        const handoff = continuation?.attempt.kind === "same_run"
-          ? (await readPlannedSessionContinuationAsync(published.projectionReader, childSessionId))?.handoffId : undefined;
+        const owed = continuation?.attempt.kind === "same_run" && await readOwesContinuation(published.projectionReader, childConversationId);
         const { restoredWait: parked, continuedWait, cut } = continuation
-          ? await readAuthorizedRestoredWait(published.projectionReader, childConversationId, handoff ? { chargeCrashRecovery: true } : undefined) : {};
-        const restoredWait = parked && !parked.recovery && handoff ? { ...parked, planned: true as const } : parked;
+          ? await readAuthorizedRestoredWait(published.projectionReader, childConversationId, owed ? { chargeCrashRecovery: true } : undefined) : {};
+        const restoredWait = parked && !parked.recovery && owed ? { ...parked, planned: true as const } : parked;
         // Unlike chat, a child starts directly from its saved context.
         // Mark the Resume before the first request, not on provider retry.
         if (!attempt.isRetry && continuation?.attempt.kind === "same_run" && (cut?.reason === "crash" || cut?.reason === "paused")) {
-          await childConversation.commitSystemTurn(handoff && cut.reason === "crash" && cut.recovery
+          await childConversation.commitSystemTurn(owed && cut.reason === "crash" && cut.recovery
             ? CONTINUATION_MESSAGES.unexpected_exit : CONTINUATION_MESSAGES.subagent_resumed);
         }
         let priorMessages;
@@ -599,7 +593,11 @@ export function createChildExecution(options: {
   });
 
   const settleParent = async (): Promise<void> => {
-    if (runEnd.current.kind === "paused") await deps.subagentSessions.deactivate(childSessionId);
+    // A child that the runtime's stop cut stays active, which is what owes it
+    // its continuation (ARCH-SESSIONS-039).
+    if (runEnd.current.kind === "paused") {
+      if (runEnd.current.by !== "exit") await deps.subagentSessions.deactivate(childSessionId);
+    }
     else reconcileParentCompletion(deps);
   };
   // The result budget is sized when the run settles: what the parent's
@@ -674,8 +672,8 @@ export function createChildExecution(options: {
       // the cut, before any held message: it states whether a running tool
       // call was cut, which it reads from the tail of the branch. The
       // resumed run then reads every held message after the record.
-      // A planned replacement's cut shows nothing: the card stays active and
-      // the successor resumes the child.
+      // An exit's cut shows nothing: the card stays active and the next start
+      // continues the child.
       await childConversation.commitTurnEnd(end.by);
       await commitHeldMessages(await readUnreadMessages(published.projectionReader, childSessionId));
       const turnEnd = interruptedTurnEnd(end.by);
@@ -686,9 +684,9 @@ export function createChildExecution(options: {
       await published.eventWriter.record(buildSubagentPaused({ childRunId, pausedBy: turnEnd.pausedBy === "agent" ? "person" : turnEnd.pausedBy }));
       if (isVisibleTurnEnd(turnEnd)) deps.onRenderEvent(createRuntimeEvent("agent.subagent.paused", { tool_use_id: toolUseId, paused_by: turnEnd.pausedBy }));
       // The parent's process record reads the run as interrupted, the word
-      // every surface uses, and never as failed (PI-AGENT-020). A planned
-      // replacement's cut names nobody, so the parent gets no notice: the
-      // successor resumes the child.
+      // every surface uses, and never as failed (PI-AGENT-020). An exit's
+      // cut names nobody, so the parent gets no notice: the next start
+      // continues the child.
       backgroundResult = { ...settledResult, status: "interrupted", ...(isVisibleTurnEnd(turnEnd) ? { interruptedBy: turnEnd.pausedBy } : {}) };
     } else {
       // A recorded handoff returns unread human input before idle recovery can adopt it.

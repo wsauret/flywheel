@@ -10,7 +10,7 @@ export const MODEL = "gpt-5"
 /** The opening of a runtime interrupt's record, whether or not it cut a tool call. */
 const RUNTIME_RECORD = interruptedTurnMessage("runtime", false)
 /** The opening of the record recovery writes for a turn whose process died. */
-const CRASH_RECORD = interruptedWorkMessage({ finishedTools: [], unconfirmedTools: [], paths: [] }, "crash").split(".")[0] ?? ""
+const CRASH_RECORD = interruptedWorkMessage({ finishedTools: [], unconfirmedTools: [], paths: [] }).split(".")[0] ?? ""
 
 /** The tasks the fixture provider tells apart, each by its text in a user
  *  turn. No task's text contains another's. A child's prompt is its own user

@@ -144,7 +144,7 @@ interface UnattendedRecovery {
  *  `cutWait`, at the run's cancellation, at a rejected end event, at a
  *  person's message (`continueNow`), or at a recheck of the
  *  executor's capacity ledger. */
-type WaitEnd = "ended" | "cut" | "replacement" | "aborted" | "rejected" | "message" | "recheck"
+type WaitEnd = "ended" | "cut" | "exit" | "aborted" | "rejected" | "message" | "recheck"
 
 /** What one wait does besides waiting for its time. */
 interface WaitPlan {
@@ -159,11 +159,11 @@ interface WaitPlan {
   readonly reset?: CapacityReset
 }
 
-/** A continuing run keeps the row armed. A planned cut leaves it to its successor. */
+/** A continuing run keeps the row armed. An exit of the runtime leaves it to the next start. */
 function withdrawalOf(end: WaitEnd): CapacityWaitWithdrawal | undefined {
   switch (end) {
     case "ended":
-    case "replacement":
+    case "exit":
     case "rejected":
     case "recheck": return undefined
     case "message": return "message"
@@ -260,7 +260,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
     if (current.cutBy !== undefined) {
       cutInterrupt = current.cutBy
       record("interrupted", failure, undefined, reset)
-      return current.cutBy === "replacement" ? "replacement" : "cut"
+      return current.cutBy === "exit" ? "exit" : "cut"
     }
     if (signal.aborted) return "aborted"
     if (current.message) return "message"
@@ -352,14 +352,14 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
       const withdrawal = withdrawalOf(end)
       if (withdrawal !== undefined) await awaitWithdrawal(deps.capacity?.withdraw(withdrawal))
     }
-    return end === "cut" || end === "replacement" ? null : {}
+    return end === "cut" || end === "exit" ? null : {}
   }
 
   async function accessWait(failure: AgentFailureReason, awaitAccessSettled: (signal: AbortSignal) => Promise<void>, signal: AbortSignal): Promise<NextRun | null> {
     record("wait", failure)
     const startedAt = now()
     const end = await wait(failure, signal, startedAt, startedAt + WAIT_LIMIT_MS, { until: awaitAccessSettled })
-    if (end === "aborted" || end === "cut" || end === "replacement") return null
+    if (end === "aborted" || end === "cut" || end === "exit") return null
     return await freshAttempt(failure, signal)
   }
 

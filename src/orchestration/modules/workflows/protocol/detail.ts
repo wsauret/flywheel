@@ -7,7 +7,7 @@ import { readWorkflowUsage } from "../../../workflow-host/member-totals.js"
 import { readChildCall, readWorkflowAgentTurnEnds, resumableAgentTurnEnd, workflowSessionActions, workflowInteractionRefusal, type WorkflowAgentTurnEnd } from "../../../session/control/chat-session-run-evidence.js"
 import type { ChatTurnEnd } from "../../../session/conversation/turn-end-record.js"
 import { workflowActionEvidence } from "../../../session/control/session-catalog-row.js"
-import { awaitsPlannedContinuation } from "../../../session/control/planned-session-continuation.js"
+import { awaitsContinuation } from "../../../session/control/owed-work.js"
 import { assessWorkflowRecovery } from "../../../workflow-host/recovery-commit.js"
 import { recordedExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
 import { createWorkflowRunReader } from "../runs/run-record.js"
@@ -71,7 +71,7 @@ export function createWorkflowDetailPartsReader(input: WorkflowDetailReaderInput
     const classification = await readWorkflowRecovery(input.reader, workflowId)
     const recovery = classification.plan.executable ? undefined : await assessWorkflowRecovery(input.reader, workflowId)
     const childCall = await readChildCall(input.reader, run.launchedFrom)
-    const continuationOwed = await awaitsPlannedContinuation({ reader: input.reader, projectionReader: input.reader, manager: input.manager }, workflowId)
+    const continuationOwed = await awaitsContinuation(input.reader, workflowId)
     const controlState = (await readWorkflowStatees([workflowId], input.reader)).statuses.get(workflowId)
     return {
       run, classification, restartable: recovery?.kind === "recoverable", childCall, continuationOwed, controlState,

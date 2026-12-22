@@ -4,8 +4,8 @@
 import type { OwnershipClosure } from "../../../../src/infra/process-supervisor.js"
 import type { RuntimeExecutorState } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeUiPatchInput } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
-import type { ProjectExecutorClient, ProjectExecutorStop } from "../../../../src/orchestration/app-service/executor/project-executor-client.js"
-import { createProjectExecutorGenerations, type ProjectExecutorGenerationsOptions } from "../../../../src/orchestration/app-service/executor/project-executor-generations.js"
+import type { ProjectExecutorClient } from "../../../../src/orchestration/app-service/executor/project-executor-client.js"
+import { createProjectExecutorGenerations } from "../../../../src/orchestration/app-service/executor/project-executor-generations.js"
 import type { RuntimeFaultReporter } from "../../../../src/orchestration/app-service/executor/runtime-fault-reporting.js"
 
 type ProjectExecutorGenerationEnd = Awaited<ProjectExecutorClient["closed"]>
@@ -52,7 +52,7 @@ export async function settle(): Promise<void> {
 
 /** How one fake generation answers: whether it is ready at once, when its
  *  stop answers, and what that stop reports. */
-interface FakeExecutorOptions { readonly stopResult?: ProjectExecutorStop; readonly stopAnswer?: Promise<void>; readonly readyAtOnce?: boolean }
+interface FakeExecutorOptions { readonly stopResult?: OwnershipClosure; readonly stopAnswer?: Promise<void>; readonly readyAtOnce?: boolean }
 
 /** One executor generation the test drives by hand: it becomes ready when
  *  told, and it begins to end, then settles its closure, when told. */
@@ -90,8 +90,7 @@ function fakeExecutor(options: FakeExecutorOptions = {}) {
     blockers: async () => [],
     setReplacement: async () => {},
     onBlockersChanged: () => () => {},
-    handoff: async () => [],
-    continueCapacityWaits: async () => ({ pending: 0, at: null, next: null }),
+    continueSavedWork: async () => ({ pending: 0, at: null, next: null }),
     onWedged(listener) {
       wedgeListeners.add(listener)
       return () => { wedgeListeners.delete(listener) }
@@ -144,7 +143,7 @@ function fakeExecutor(options: FakeExecutorOptions = {}) {
 
 /** The generations of one project over fake executors, a hand-moved clock,
  *  and the records, publications, writes, and build proofs they make. */
-export function fixture(options: FakeExecutorOptions & { readonly reportFault?: RuntimeFaultReporter; readonly execution?: Execution; readonly replacementRequested?: () => boolean; readonly handoffRecovery?: (rows: NonNullable<ProjectExecutorStop["successorRows"]>) => Promise<boolean>; readonly releaseForHandoff?: () => Promise<boolean>; readonly recovery?: ProjectExecutorGenerationsOptions["recovery"] } = {}) {
+export function fixture(options: FakeExecutorOptions & { readonly reportFault?: RuntimeFaultReporter; readonly execution?: Execution; readonly replacementRequested?: () => boolean } = {}) {
   const clock = manualClock()
   const executors: ReturnType<typeof fakeExecutor>[] = []
   const published: RuntimeExecutorState[] = []
@@ -156,20 +155,16 @@ export function fixture(options: FakeExecutorOptions & { readonly reportFault?: 
   let changes = 0
   const generations = createProjectExecutorGenerations({
     ...(options.reportFault === undefined ? {} : { reportFault: options.reportFault }),
-    recovery: options.recovery,
-    spawn: (_, prepareRecovery) => {
+    spawn: () => {
       const executor = fakeExecutor(options)
       executors.push(executor)
-      if (prepareRecovery) return { ...executor.owner, ready: prepareRecovery(process.ppid).then(() => executor.owner.ready) }
       return executor.owner
     },
     serve: () => () => {},
-    execution: options.execution ?? (async (operation) => { writes.push(`${operation.kind}:${operation.generation}${operation.kind === "generation.recover" && operation.interruptedSessionIds.length ? `:${operation.interruptedSessionIds.join(",")}` : ""}`); return { kind: "ok" } }),
+    execution: options.execution ?? (async (operation) => { writes.push(`${operation.kind}:${operation.generation}`); return { kind: "ok" } }),
     onReset: () => {},
     changed: () => { changes += 1 },
     replacementRequested: options.replacementRequested ?? (() => false),
-    handoffRecovery: options.handoffRecovery,
-    releaseForHandoff: options.releaseForHandoff,
     bus: {
       publish(input: RuntimeUiPatchInput) {
         if (input.payload.kind === "executor.changed") published.push(input.payload.executor)

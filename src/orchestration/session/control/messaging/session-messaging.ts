@@ -6,7 +6,7 @@ import { queuedUserInputKey } from "../../conversation/queued-user-inputs.js"
 import { liveSessionControls, liveWorkflowControls } from "../live-session-control.js"
 import { listState, messageDisposition, type DeliveryOutcome, type SessionListState } from "../../message-disposition.js"
 import { workflowRunReader } from "../../../module-contract/module-catalog.js"
-import { readPlannedSessionContinuationAsync } from "../../conversation/tree/planned-continuation-cell.js"
+import { awaitsContinuation } from "../owed-work.js"
 import { observeSessionChanged, observeSessionResumed, observeSessionYield, openReplyWait, restoreReplyWaits, sessionNameOf, waitsReach, type ReplyWaitDeps, type ReplyWaitRecipientState, type ReplyWaitTasks, type SessionYield } from "./reply-waits.js"
 import { readPendingTurnEnd } from "../chat-session-run-evidence.js"
 import { subagentRunCut } from "../child-continuation.js"
@@ -166,9 +166,8 @@ function admitsWait(outcome: DeliveryOutcome): boolean {
   return outcome.status === "delivered" || (outcome.status === "held" && outcome.reason === "interrupted")
 }
 
-/** The state a wait reads of its addressee. A session that a planned
- *  replacement cut reads as cut, whatever its live state says while this
- *  executor stops, because its successor resumes it. */
+/** The state a wait reads of its addressee, including who cut an
+ *  interrupted turn or child run. */
 async function addresseeState(deps: SessionInputDeliveryDeps, sessionId: string): Promise<ReplyWaitRecipientState> {
   const session = await deps.manager.read(sessionId)
   const state = await readRecipientState(deps, sessionId, session)
@@ -187,7 +186,7 @@ async function addresseeState(deps: SessionInputDeliveryDeps, sessionId: string)
     }
   }
   if (state !== "at_rest") return state
-  return await readPlannedSessionContinuationAsync(deps.projectionReader, sessionId) ? "planned_cut" : state
+  return await awaitsContinuation(deps.projectionReader, sessionId) ? "exit_cut" : state
 }
 
 /** The session at the top of `sessionId`'s parent chain, as its identity

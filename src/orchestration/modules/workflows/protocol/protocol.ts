@@ -17,7 +17,6 @@ import { composeWorkflowDetail, createWorkflowDetailPartsReader, createWorkflowD
 import { createStartedAgentStates } from "../../../workflow-host/started-agent-states.js"
 import { createWorkflowRunReader } from "../runs/run-record.js"
 import { advanceWorkflowMemberTotals } from "../../../workflow-host/member-totals.js"
-import { onPlannedContinuationRetired } from "../../../session/control/planned-session-continuation.js"
 import { BUDGET_FACT_TYPES } from "../../../session/runtime-facts/budget-projection.js"
 import { composeModuleServices, moduleServiceHandle } from "../../../../infra/definitions/modules/module-service.js"
 import type { ModuleWorkflowRuns } from "../../../module-contract/module-seams.js"
@@ -31,7 +30,7 @@ const workflowProtocolService = moduleServiceHandle<{
   readonly auth: WorkflowProtocolInputs["auth"]
   readonly authStatus: WorkflowProtocolInputs["authStatus"]
   readonly isRunning: (workflowId: string) => boolean
-  readonly onHostChanged: (listener: () => void) => () => void
+  readonly onHostChanged: (listener: (workflowId: string) => void) => () => void
   readonly onAuthChanged: (listener: () => void) => () => void
   readonly interrupt: (workflowId: string, address: import("../../../session/conversation/addressed-workflow-messages.js").WorkflowDeliveryAddress) => Promise<boolean>
   readonly cancel: (parentSessionId: string, toolUseId: string) => Promise<void>
@@ -174,13 +173,11 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
       .catch((error: unknown) => recordBackgroundFailure(log, "invalidate workflow usage", { workflows: held.size }, error))
   })
   const offAgents = agents.onChange((moved) => changed([...moved].filter(observed), ["agents"]))
-  // A retired continuation row commits nothing, so a refused resume moves
-  // only whether the run is owed, which the record reads.
-  const offRetired = onPlannedContinuationRetired(services.projectionReader, (id) => changed([id], ["record"]))
   const everyDetail = () => [...held.keys(), ...querying.keys()]
   const offAuth = port.onAuthChanged(() => changed(everyDetail(), ["auth"]))
-  // A host that starts or stops moves only whether the clock runs.
-  const offHosts = port.onHostChanged(() => changed(everyDetail(), ["duration"]))
+  // A host that starts or stops moves whether the clock runs and whether
+  // the run is owed its continuation, which the record reads.
+  const offHosts = port.onHostChanged((id) => { if (observed(id)) changed([id], ["duration", "record"]) })
   const ok = { ok: true as const }
   const sent = (result: Awaited<ReturnType<typeof port.controller.sendWorkflow>>) =>
     result.kind === "delivered" || result.kind === "retained"
@@ -288,7 +285,7 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
         return sent(await port.controller.sendWorkflow(membership.workflowId, input, { attemptId: attempt?.id ?? membership.attemptId }))
       },
     },
-    dispose() { disposed = true; offFacts(); offAgents(); offRetired(); offAuth(); offHosts(); held.clear(); heldByParent.clear(); viewProjection.dispose(); liveProjection.dispose(); agents.dispose() },
+    dispose() { disposed = true; offFacts(); offAgents(); offAuth(); offHosts(); held.clear(); heldByParent.clear(); viewProjection.dispose(); liveProjection.dispose(); agents.dispose() },
   }
 }
 

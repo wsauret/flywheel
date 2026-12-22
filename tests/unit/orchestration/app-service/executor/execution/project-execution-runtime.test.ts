@@ -9,11 +9,12 @@ import { EventReaderService } from "../../../../../../src/infra/substrate/store/
 import { createConversationTreeProjection } from "../../../../../../src/orchestration/session/conversation/conversation-projection.js"
 import { installedChildSessionHistory } from "../../../../../../src/orchestration/session/control/module-session-operations.js"
 import { createProjectExecutionRuntime } from "../../../../../../src/orchestration/app-service/executor/execution/project-execution-composition.js"
+import type { SavedWorkResult } from "../../../../../../src/orchestration/app-service/executor/execution/saved-work-continuation.js"
 import * as runtimeChatKernel from "../../../../../../src/orchestration/app-service/supervisor/runtime-chat-kernel.js"
 import type { RuntimeChatKernel } from "../../../../../../src/orchestration/app-service/supervisor/runtime-chat-kernel.js"
 import { createRuntimeSupervisor } from "../../../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { createChatRunnerLoader } from "../../../../../../src/orchestration/app-service/supervisor/chat-runner-loader.js"
-import { createContinuationLanes } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { createKeyedLanes } from "../../../../../../src/infra/async/ordered-lane.js"
 import { durableBranchHasUserMessage } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { mockRunner, quietSupervisorCollaborators, testSessionAuthAdmission } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { createSessionViewLoader } from "../../../../../../src/orchestration/app-service/projections/session-view.js"
@@ -215,7 +216,7 @@ test("remote kernel uses the existing supervisor and chat runner delivery path",
     }),
     authProfileId: () => "default",
     lifecycle: { settleSessionStore: async () => {}, settleAuthAdmission: async () => {} },
-    continuationLanes: createContinuationLanes(),
+    lanes: createKeyedLanes(),
     clientsHold: () => false,
   })
   try {
@@ -286,17 +287,32 @@ test("a settled child releases the conversation tree its writer held in the exec
   }
 }, WORKER_BOOT_TEST_TIMEOUT_MS)
 
-test("the cut's handoff is heard at the cut, so the stop that follows is the planned replacement's even before the account's state names it", async () => {
+test("a running continuation keeps the project open until its work settles", async () => {
   const f = fixture()
   const persistent = createPersistentProcessManager()
-  const composition = await composeExecution(f, persistent)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let composition: Awaited<ReturnType<typeof composeExecution>> | undefined
+  let continuing: Promise<SavedWorkResult> | undefined
+  using _heldRecovery = spyOn(f.state.sessions, "settleRecovery").mockImplementation(async () => {
+    entered.resolve()
+    await release.promise
+  })
   try {
-    expect(await composition.interruptForReplacement("handoff-cut")).toEqual([])
-    expect(await composition.dispose({ clientsHold: true })).toMatchObject({ kind: "settled" })
-    // A stop that heard no handoff counts nothing; this one counts the handoff's rows.
-    expect(composition.replacementSuccessorRows()).toEqual({ continuations: 0, handovers: 0 })
+    await f.state.sessions.createChat({ initialState: "active" })
+    composition = await composeExecution(f, persistent)
+    expect(await composition.blockers()).toEqual([])
+    continuing = composition.continueSavedWork()
+    await entered.promise
+    expect(await composition.blockers()).toEqual([{ projectRoot: f.paths.projectRoot, projectLabel: "project", reason: "turn" }])
+    release.resolve()
+    expect(await continuing).toEqual({ pending: 0, at: null, next: null })
+    expect(await composition.blockers()).toEqual([])
   } finally {
+    release.resolve()
+    await continuing?.catch(() => {})
+    await composition?.dispose({ clientsHold: false })
     persistent.releaseAll()
     await f.close()
   }
-})
+}, WORKER_BOOT_TEST_TIMEOUT_MS)

@@ -428,7 +428,7 @@ describe("project state client", () => {
 
   test("a deferred page that asks for fold evidence carries the evidence of its scope and no content", async () => {
     // The commit window holds facts but no evidence, so the page must come from the state Worker.
-    const { client, store, service } = await fixture(undefined, undefined, false, [], { commitWindow: true })
+    const { client, store, service } = await fixture(undefined, undefined, false, false, { commitWindow: true })
     const extracted = extractContent("child result ".repeat(256))
     if (extracted.kind !== "reference") throw new Error("missing reference")
     const result = store.append({

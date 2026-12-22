@@ -24,11 +24,9 @@ function openStore() {
   return { store, writer: asAsyncEventWriter(store) }
 }
 
-/** A version 1 row exactly as a version 1 predecessor writes it. A later
- *  release must still read these bytes. */
+/** The fields a successor needs to adopt a version 1 command. */
 const ROW_V1: CommandHandoverRow = {
   version: 1,
-  handoffId: "handoff-1",
   sessionId: "chat",
   conversationId: "chat-conversation",
   processId: "bash-bg-1a2b3c4d",
@@ -58,7 +56,7 @@ describe("command handover row", () => {
   test("a version 1 row that names the home of the private copy its command runs in decodes with it, and one whose copy home is empty is unreadable", async () => {
     const { store } = openStore()
     const edits = { ...ROW_V1, processId: "bash-bg-5e6f7a8b", privateCopyHome: "/p/.flywheel/sessions/chat/scratch/edits/1" }
-    store.putInFlight("chat", COMMAND_HANDOVER_IN_FLIGHT_KIND, edits.processId, edits)
+    store.putInFlight("chat", COMMAND_HANDOVER_IN_FLIGHT_KIND, edits.processId, { ...edits, handoffId: "legacy-handoff" })
     store.putInFlight("chat", COMMAND_HANDOVER_IN_FLIGHT_KIND, "bash-bg-empty", { ...edits, processId: "bash-bg-empty", privateCopyHome: "" })
 
     const { value, warnings } = await capturedWarnings(() => commandHandoversOfAsync(asAsyncEventReadSurface(store), "chat", "chat-conversation"))

@@ -83,7 +83,10 @@ export interface ModuleWorkflowRuns {
   hosts(input: {
     readonly runtime: import("../../infra/substrate/store/event-store-effect.js").EventStoreRuntime
     readonly projectionReader: AsyncEventStateReadSurface
+    readonly writer: AsyncEventWriter
     readonly attachChildProjection: AttachChildSessionProjection
+    /** An account service serves this runtime, so its next start continues the runs that an exit cuts. */
+    readonly served: boolean
   }): import("../workflow-host/host-collection.js").WorkflowHosts
   create(reader: AsyncEventStateReadSurface): WorkflowRunReader
   settings(reader: AsyncEventReadSurface): Pick<WorkflowRunReader, "read">
@@ -401,6 +404,8 @@ export interface SessionHistoryRecoveryInput extends SessionStorePorts {
   readonly sessionId: string
   readonly fallbackConversationId?: string
   readonly protectedToolUseIds?: ReadonlySet<string>
+  /** The state Worker's ownership check also recognizes a generation it just closed. */
+  readonly mayRecover?: () => boolean
 }
 /** How a module's durable session history reads. The installed catalog supplies it, so a disabled module's history
  *  reads the same. */
@@ -620,6 +625,8 @@ export interface ModuleChildSessionHistory {
   }): EventStoreAppend
   loadRuns(events: readonly StoredFact[]): readonly ChildSessionRun[]
   readRuns(reader: AsyncEventStateReadSurface, sessionId: string): Promise<readonly ChildSessionRun[]>
+  /** Records a resumable stop of the child's latest created run. */
+  preparePaused(sessionId: string, childRunId: string, by: PausedBy): EventStoreAppend
   /** The runs of each named child of `parentSessionId`, from one held fold
    *  of the parent's children: every run of a child that maps to undefined,
    *  and only the runs that the new facts of the others name. */
@@ -636,14 +643,6 @@ export interface ModuleChildSessionHistory {
     readonly isError: boolean
     readonly content: string
     readonly durationMs: number
-  }): EventStoreAppend
-  /** `maxTurns` is the turn budget that the continued run runs with, which
-   *  the fact records when it is given (PI-AGENT-139). */
-  prepareResumed(sessionId: string, input: {
-    readonly childRunId: string
-    readonly authorizationId: string
-    readonly continuation: number
-    readonly maxTurns?: TurnBudget
   }): EventStoreAppend
   createAuthority(input: SessionStorePorts & {
     readonly manager: Pick<SessionManager, "allocateId" | "publishSubagent" | "read" | "publishActivation">
@@ -705,46 +704,6 @@ export interface RetainedOperationCell {
   readonly raw: string
 }
 
-/** Durable identity of deterministic work that a planned replacement carries
- * through the session continuation authority. The module remains responsible
- * for proving whether the accepted cell or its published child still waits,
- * and names the kind of session the work publishes. */
-export interface RetainedOperationContinuation {
-  readonly kind: string
-  readonly key: string
-  readonly ownerSessionId: string
-  readonly target: RetainedOperationContinuationTarget
-  readonly bindingId: string
-}
-
-export type RetainedOperationContinuationTarget =
-  | { readonly kind: "workflow"; readonly workflowId: string }
-  | { readonly kind: "chat" | "subagent"; readonly sessionId: string }
-
-interface RetainedOperationContinuationInput {
-  readonly reader: AsyncEventStateReadSurface
-  readonly manager: Pick<SessionManager, "read"> & Partial<Pick<SessionManager, "updateLifecycleState">>
-}
-
-interface ModuleRetainedOperationContinuation {
-  readonly kind: string
-  /** Finds accepted work at its pre-publication cell or its post-publication
-   * initialized child safe point. */
-  pending(input: RetainedOperationContinuationInput & {
-    readonly sessionId: string
-    readonly conversationId: string
-  }): Promise<readonly RetainedOperationContinuation[]>
-  /** Proves the work still waits and names the ordinary Resume target. */
-  resolve(input: RetainedOperationContinuationInput & {
-    readonly operation: RetainedOperationContinuation
-  }): Promise<RetainedOperationContinuationTarget | null>
-  /** Withdraws only automatic continuation. Accepted work stays resumable. */
-  withdraw(input: RetainedOperationContinuationInput & {
-    readonly operation: RetainedOperationContinuation
-    readonly writer: AsyncEventWriter
-  }): Promise<void>
-}
-
 export interface ModuleRetainedOperationAuthority {
   readonly kind: string
   accept(input: {
@@ -764,7 +723,6 @@ export interface ModuleRetainedOperationAuthority {
  *  and the authorities a supervisor holds come from one installed list. */
 export interface ModuleRetainedOperationContribution {
   readonly kind: string
-  readonly continuation?: ModuleRetainedOperationContinuation
   /** Reads accepted work without consuming it or creating execution authority. */
   pending(reader: AsyncEventStateReadSurface, sessionId: string, conversationId: string): Promise<boolean>
   /** Reading cells uses only the reader. A commit reads its host from `hosts`

@@ -11,7 +11,6 @@ import { asAsyncEventReadSurface, type InFlightRecord, type StoredFact } from ".
 import { accountEventStoreDbFile } from "../../../infra/platform/files/paths.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
 import { createRuntimeEventStore } from "../../../infra/substrate/store/sqlite-event-store.js"
-import { decodeHolderText } from "../../../infra/process/process-holder.js"
 import { parseAccountProjectFact } from "./account-project-facts.js"
 import type { ProfileStateStore } from "../executor/execution/module-service-host.js"
 
@@ -22,32 +21,15 @@ const CAPACITY_WAKE_IN_FLIGHT_KIND = "account.capacity_wake"
 
 const log = Log.create({ service: "account-project-registry" })
 
-/** What a service leaves its successor (ARCH-RUNTIME-032): the projects
- *  the successor serves again, each of which may hold work to continue or
- *  had a surface attached at the cut, and the process that must stop
- *  serving them before any of them opens again. It never lists sessions;
- *  each project's continuation rows are the one list of what to resume.
- *  In-flight state, not history: written before the replacement interrupts,
- *  naming every open project, joined by each project that serves during the
- *  drain, narrowed at each project's stop to the projects with work to
- *  continue or a surface attached at the cut, rewritten without each
- *  project the successor has continued, retired once it names none, and
- *  absent after an unexpected exit unless a cut was in progress.
- *  A generation witness instead names one project from before execution
- *  until recovery rules out work or the successor continues it.
- *  `phoneAwakeRoots` names the projects the
- *  phone held awake at the cut that handed commands over, which the
- *  successor holds awake the same way. */
-export type ReplacementHandoff = {
-  readonly version: 2 | 3
+/** What a build before 2026-12-21 left its successor at a planned
+ *  replacement: the projects that the successor opens again, and those that
+ *  the phone held awake. Its predecessor rewrites it until it has closed
+ *  each project. Remove after 2027-06-21. */
+export interface ReleasedHandoff {
   readonly handoffId: string
-  readonly requestedAt: number
   readonly predecessorPid: number
   readonly projectRoots: readonly string[]
   readonly phoneAwakeRoots: readonly string[]
-  /** Only a generation witness carries the exact owner.pid records. A
-   *  planned handoff never authorizes a crash claim. */
-  readonly ownerStamps?: readonly string[]
 }
 
 interface AccountProject {
@@ -69,17 +51,13 @@ export interface AccountProjectRegistry {
   dispose(): Promise<void>
 }
 
-/** The account store's handoff rows, which only the serving process reads
- *  and writes; account modules see the project registry alone. */
-export interface ReplacementHandoffStore {
-  /** The handoffs a predecessor serving `lane` left, oldest first. A row of
-   *  a shape this release cannot read is reported and left in place. */
-  replacementHandoffs(lane: ServeLane): readonly ReplacementHandoff[]
-  /** Refreshes one row after the predecessor that could write it has released the project. */
-  replacementHandoff(lane: ServeLane, handoffId: string): ReplacementHandoff | undefined
-  /** Records, or rewrites, one handoff of `lane`. */
-  recordReplacementHandoff(lane: ServeLane, handoff: Omit<ReplacementHandoff, "version">): Promise<void>
-  retireReplacementHandoff(lane: ServeLane, handoffId: string): Promise<void>
+/** The handoff rows of builds before 2026-12-21, which nothing writes any
+ *  more. Remove after 2027-06-21. */
+export interface ReleasedHandoffStore {
+  /** The rows of `lane`. One that this release cannot read is reported and
+   *  left in place. */
+  releasedHandoffs(lane: ServeLane): readonly ReleasedHandoff[]
+  retireReleasedHandoff(lane: ServeLane, handoffId: string): Promise<void>
 }
 
 /** The time the account opens a project to continue its capacity waits
@@ -115,7 +93,7 @@ interface RegistryState {
 }
 
 /** Owns the account-scoped project fact writer and its cross-process replay projection. */
-export function createAccountProjectRegistry(options: AccountProjectRegistryOptions): AccountProjectRegistry & ReplacementHandoffStore & CapacityWakeStore {
+export function createAccountProjectRegistry(options: AccountProjectRegistryOptions): AccountProjectRegistry & ReleasedHandoffStore & CapacityWakeStore {
   const store = createRuntimeEventStore(accountEventStoreDbFile(options.userDataRoot))
   const reader = asAsyncEventReadSurface(store)
   const now = options.now ?? Date.now
@@ -242,18 +220,14 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
       watchers.add(listener)
       return () => { watchers.delete(listener) }
     },
-    replacementHandoffs(lane) {
-      return store.readInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND).flatMap((row) => readReplacementHandoff(lane, row) ?? [])
+    releasedHandoffs(lane) {
+      return store.readInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND).flatMap((row) => {
+        const handoff = decodeReleasedHandoff(row)
+        if (handoff === undefined) log.warn("replacement handoff row has a shape this release cannot read; it is left in place", { lane, key: row.key, version: String(row.payload.version) })
+        return handoff ?? []
+      })
     },
-    replacementHandoff(lane, handoffId) {
-      const row = store.readInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND, handoffId).find((candidate) => candidate.key === handoffId)
-      return row && readReplacementHandoff(lane, row)
-    },
-    async recordReplacementHandoff(lane, handoff) {
-      const stored: ReplacementHandoff = { ...handoff, version: handoff.ownerStamps === undefined ? 2 : 3, projectRoots: [...handoff.projectRoots], phoneAwakeRoots: [...handoff.phoneAwakeRoots] }
-      await store.putInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND, handoff.handoffId, stored)
-    },
-    async retireReplacementHandoff(lane, handoffId) {
+    async retireReleasedHandoff(lane, handoffId) {
       await store.dropInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND, handoffId)
     },
     capacityWakes(lane) {
@@ -297,54 +271,31 @@ function reduceRegistration(state: RegistryState, event: StoredFact): RegistrySt
   return { registrations }
 }
 
-/** Each lane keeps its own handoffs and capacity wakes: a successor
- *  consumes only what a predecessor of its own lane left. */
+/** Each lane keeps its own capacity wakes: a service reads only what a
+ *  service of its own lane left. */
 function handoffScope(lane: ServeLane): string {
   return `serve:${lane}`
 }
 
-function readReplacementHandoff(lane: ServeLane, row: InFlightRecord): ReplacementHandoff | undefined {
-  const handoff = decodeReplacementHandoff(row.key, row.payload)
-  if (handoff) return handoff
-  log.warn("replacement handoff row has a shape this release cannot read; it is left in place", { lane, key: row.key, version: String(row.payload.version) })
-  return undefined
-}
-
-/** Reads one stored handoff; undefined for a shape this release does not know.
- *
- *  Remove the version 1 conversion after 2026-12-25. A version 1 row, which
- *  a build before the command handover wrote, names no project held awake
- *  for the phone. A handoff row lives only from a predecessor's cut to its
- *  successor's continuation, so by then no store still carries one.
- *  Version 2 stays the planned handoff format. Version 3 names only
- *  one executor generation and never converts an older row to a witness. */
-function decodeReplacementHandoff(key: string, value: { readonly [key: string]: unknown }): ReplacementHandoff | undefined {
-  const keys = Object.keys(value).sort().join(",")
-  const expected = value.version === 1
+/** Only a recognized release shape can be converted and retired (ARCH-RUNTIME-034). */
+function decodeReleasedHandoff({ key, payload }: InFlightRecord): ReleasedHandoff | undefined {
+  const { version, handoffId, predecessorPid, requestedAt } = payload
+  if (version !== 1 && version !== 2) return undefined
+  const expectedKeys = version === 1
     ? "handoffId,predecessorPid,projectRoots,requestedAt,version"
-    : value.version === 3
-      ? "handoffId,ownerStamps,phoneAwakeRoots,predecessorPid,projectRoots,requestedAt,version"
-      : "handoffId,phoneAwakeRoots,predecessorPid,projectRoots,requestedAt,version"
+    : "handoffId,phoneAwakeRoots,predecessorPid,projectRoots,requestedAt,version"
   if (
-    keys !== expected
-    || (value.version !== 1 && value.version !== 2 && value.version !== 3)
-    || value.handoffId !== key
-    || typeof value.handoffId !== "string"
-    || typeof value.requestedAt !== "number"
-    || typeof value.predecessorPid !== "number"
-    || !Number.isSafeInteger(value.predecessorPid)
-    || value.predecessorPid <= 0
+    Object.keys(payload).sort().join(",") !== expectedKeys
+    || handoffId !== key
+    || typeof requestedAt !== "number"
+    || typeof predecessorPid !== "number"
+    || !Number.isSafeInteger(predecessorPid)
+    || predecessorPid <= 0
   ) return undefined
-  const projectRoots = projectRootList(value.projectRoots)
-  const phoneAwakeRoots = value.version === 1 ? [] : projectRootList(value.phoneAwakeRoots)
+  const projectRoots = projectRootList(payload.projectRoots)
+  const phoneAwakeRoots = version === 1 ? [] : projectRootList(payload.phoneAwakeRoots)
   if (projectRoots === undefined || phoneAwakeRoots === undefined) return undefined
-  const row = { handoffId: value.handoffId, requestedAt: value.requestedAt, predecessorPid: value.predecessorPid, projectRoots, phoneAwakeRoots }
-  if (value.version !== 3) return { version: 2, ...row }
-  const stamps = value.ownerStamps
-  if (!Array.isArray(stamps) || stamps.length > 2 || projectRoots.length !== 1 || phoneAwakeRoots.length !== 0 || !key) return undefined
-  const ownerStamps = stamps.filter((stamp): stamp is string => typeof stamp === "string" && decodeHolderText(stamp)?.kind === "identified")
-  if (ownerStamps.length !== stamps.length || (ownerStamps[0] !== undefined && decodeHolderText(ownerStamps[0])?.pid !== row.predecessorPid)) return undefined
-  return { version: 3, ...row, ownerStamps }
+  return { handoffId, predecessorPid, projectRoots, phoneAwakeRoots }
 }
 
 function projectRootList(value: unknown): string[] | undefined {

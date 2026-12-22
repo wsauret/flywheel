@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url"
 import { DebugLog, resolveDebugLogDirectory } from "../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import type { CapacityContinuation } from "./execution/capacity-wait-continuation.js"
+import type { SavedWorkResult } from "./execution/saved-work-continuation.js"
 import { createExecutorLifecycleRequests } from "./executor-lifecycle-requests.js"
 import { isStorageFailure } from "../../../infra/platform/files/system-error.js"
 import { Log } from "../../../infra/diagnostics/log.js"
@@ -44,7 +44,6 @@ import {
   encodeProjectExecutorInitialization,
   type ProjectExecutorInitialization,
   type ProjectExecutorEndpointKind,
-  type SuccessorRows,
 } from "./project-executor-protocol.js"
 
 /** How much of the executor's most recent output an unexpected exit logs. */
@@ -92,21 +91,10 @@ const CRASH_SIGNALS: ReadonlySet<string> = new Set(["SIGSEGV", "SIGBUS", "SIGILL
  *  fields of the record that states the cause, never in the cause. */
 type ProjectExecutorGenerationEnd = OwnershipClosure & { readonly cause: string }
 
-/** How a stop the account asked for ended: the ownership closure, and,
- *  after a planned replacement's cut, the rows the handoff holds in the
- *  project for the successor. A stop that did not answer counts nothing. */
-export type ProjectExecutorStop = OwnershipClosure & { readonly successorRows?: SuccessorRows }
-
-/** What registers to wait for the serving generation to answer: a person's
- *  interrupt of a session, or a successor's continuation handoff. */
-export type ProjectExecutorWaiter =
-  | { readonly kind: "interrupt"; readonly sessionId?: string }
-  | { readonly kind: "continuation" }
-
 /** What waited for an executor to answer when the account ended it as
- *  wedged: a registered waiter, or, without a registration, the
- *  generation's own start or a requested replacement. */
-export type ExecutorWedgeWaiter = ProjectExecutorWaiter["kind"] | "start" | "replacement"
+ *  wedged: a person's interrupt, the account's wake for saved work, the
+ *  generation's own start, or a requested replacement. */
+export type ExecutorWedgeWaiter = "interrupt" | "continuation" | "start" | "replacement"
 
 /** Structured detail for the log record of a generation's end: what a
  *  person never reads in the cause. */
@@ -121,8 +109,6 @@ interface ProjectExecutorEndDetail {
   readonly missedPeriods?: number
   /** What waited for the executor to answer when the account ended it. */
   readonly waitedBy?: readonly ExecutorWedgeWaiter[]
-  /** The sessions whose interrupt waited on the end; their recovery records it. */
-  readonly interruptedSessionIds?: readonly string[]
   /** The process guardian whose exit ended the generation, as the kernel
    *  reported it. Its code, signal, and channel are the guardian's, never the
    *  executor's. */
@@ -147,19 +133,15 @@ export interface ProjectExecutorClient {
   /** Told when the executor reports, unasked, that its blockers changed, and
    *  when an answer that came after its read missed changed the latest list. */
   onBlockersChanged(listener: () => void): () => void
-  /** Sends one half of a planned replacement's handoff and resolves with the
-   *  sessions the executor interrupted or resumed. It waits as long as the
-   *  work takes, and rejects when the executor reports a failure or the
-   *  generation ends first. */
-  handoff(kind: "interrupt_for_replacement" | "continue_after_replacement", handoffId: string): Promise<readonly string[]>
-  /** Asks the executor to continue every due capacity wait no run of it
-   *  holds (`CapacityContinuation`). Rejects as `handoff` does. */
-  continueCapacityWaits(): Promise<CapacityContinuation>
+  /** Asks the executor to continue what the project saved. It waits as long as the work takes, and
+   *  rejects when the executor reports a failure or the generation ends
+   *  first. */
+  continueSavedWork(): Promise<SavedWorkResult>
   /** Asks the executor to flush and stop, telling it whether a client holds
    *  the project now, and waits up to the stop deadline, measured from the
    *  call, for the request and the answer together. Resolves unsettled when
    *  the executor did not flush, whatever the ownership closure that followed. */
-  stop(): Promise<ProjectExecutorStop>
+  stop(): Promise<OwnershipClosure>
   /** Ends the generation for the stated cause. Does not depend on executor
    *  JavaScript making progress. */
   terminate(cause: string, detail?: ProjectExecutorEndDetail): Promise<ProjectExecutorGenerationEnd>
@@ -211,8 +193,6 @@ class ProjectExecutorStartupError extends Error {
  * Startup failure closes all admitted transports and settles the guardian and container before rejection. */
 export function createProjectExecutorClient(input: {
   readonly admit: () => Promise<void>
-  /** Record the serving generation before start. A failed write refuses startup. */
-  readonly prepareRecovery?: (executorPid: number | undefined) => Promise<string>
   readonly projectId: string
   readonly projectLabel: string
   readonly generation: number
@@ -295,15 +275,15 @@ export function createProjectExecutorClient(input: {
   void failure.promise.catch(() => {})
   const ready = Promise.withResolvers<void>()
   const listening = Promise.withResolvers<void>()
-  const stopped = Promise.withResolvers<SuccessorRows | undefined>()
+  const stopped = Promise.withResolvers<void>()
   void stopped.promise.catch(() => {})
   // Settles once the executor process is gone. The exit ends the generation
   // only while it is active, and Stop clears active first, so Stop watches
   // this itself: an executor that dies in the instant Stop is sent answers
   // nothing and reattaches nothing, and waiting for either only holds the
   // account's shutdown open. So the exit rejects, unless it is the end of the
-  // Stop that waits for its answer, which it then answers with no rows.
-  const exited = Promise.withResolvers<undefined>()
+  // Stop that waits for its answer, which it then answers.
+  const exited = Promise.withResolvers<void>()
   void exited.promise.catch(() => {})
   let chatDefaultStart: Promise<void> | undefined
   let blockersRequestId = 0
@@ -359,7 +339,7 @@ export function createProjectExecutorClient(input: {
   const startupFinished = Promise.withResolvers<void>()
   const checkOpen = (): void => { if (closing) throw new Error("project executor terminated during startup") }
   /** The step the start waits on now, for the slow-start record. */
-  let step: "launch" | "channels" | "admission" | "guardian" | "first heartbeat" | "recovery handoff" | "ready" = "launch"
+  let step: "launch" | "channels" | "admission" | "guardian" | "first heartbeat" | "ready" = "launch"
   // One record for each generation, cleared at ready or at the end: a start
   // that keeps sending heartbeats is served however long it takes, and this
   // is the evidence of where it waits.
@@ -503,7 +483,7 @@ export function createProjectExecutorClient(input: {
     }
     if (frame.kind === "stopped") {
       answersStop = true
-      stopped.resolve(frame.successorRows)
+      stopped.resolve()
     }
     if (frame.kind === "blockers") {
       const previous = latestBlockers
@@ -516,8 +496,7 @@ export function createProjectExecutorClient(input: {
     if (frame.kind === "processor_claims") processorAdmission.claim(frame.claims)
     requests.hear(frame, (message) => channels.lifecycle.send(message))
     // One command the executor could not do; the generation keeps serving.
-    // A handoff that waits under that command's id hears why, and a blockers
-    // read answers the latest list, as a read that missed its bound does.
+    // A blockers read answers the latest list, as a read that missed its bound does.
     if (frame.kind === "command_failed") {
       log.warn("executor lifecycle command failed", { command: frame.command, id: frame.id, reason: frame.reason })
       if (frame.id !== undefined && frame.command === "blockers" && frame.id === blockersRead?.id) blockersRead.reply.resolve(latestBlockers)
@@ -652,7 +631,7 @@ export function createProjectExecutorClient(input: {
       bridge?.peerExited()
       failure.reject(new Error(`project executor exited ${status}`))
       if (endsStopBy === undefined) exited.reject(new Error(`project executor exited ${status}`))
-      else exited.resolve(undefined)
+      else exited.resolve()
       if (unasked) void terminate(exit.signal === null ? `exited with code ${exit.code}` : `stopped by signal ${exit.signal}`, exit.signal === null ? { code: exit.code } : { signal: exit.signal }, false, own)
       if (requested) return
       try {
@@ -727,14 +706,8 @@ export function createProjectExecutorClient(input: {
       stopLoginShellPath()
       stopLoginShellPathResend()
     })
-    step = "recovery handoff"
-    const recoveryHandoffId = await input.prepareRecovery?.(executorPid)
-    checkOpen()
     step = "ready"
-    await Promise.race([channelSet.lifecycle.send({
-      kind: "start", chatDefault: input.chatDefault(),
-      ...(recoveryHandoffId === undefined ? {} : { recoveryHandoffId }),
-    }), failure.promise])
+    await Promise.race([channelSet.lifecycle.send({ kind: "start", chatDefault: input.chatDefault() }), failure.promise])
     await Promise.race([ready.promise, failure.promise])
     checkOpen()
     active = true
@@ -806,15 +779,10 @@ export function createProjectExecutorClient(input: {
         blockersChanged.add(listener)
         return () => { blockersChanged.delete(listener) }
       },
-      async handoff(kind, handoffId) {
+      async continueSavedWork() {
         await runtimeReady
         if (!active || !lifecycle) throw new Error("project executor is not ready")
-        return await requests.handoff(lifecycle.send.bind(lifecycle), kind, handoffId, failure.promise)
-      },
-      async continueCapacityWaits() {
-        await runtimeReady
-        if (!active || !lifecycle) throw new Error("project executor is not ready")
-        return await requests.continueCapacityWaits(lifecycle.send.bind(lifecycle), failure.promise)
+        return await requests.continueSavedWork(lifecycle.send.bind(lifecycle), failure.promise)
       },
       async stop() {
         if (!active || !lifecycle) {
@@ -828,21 +796,19 @@ export function createProjectExecutorClient(input: {
         // generations owner ends no stopping generation on a wedge proof:
         // only this deadline ends a stop.
         const request = lifecycle
-        let successorRows: SuccessorRows | undefined
         try {
           // One deadline from the start of the stop covers the request and
           // the answer: a request that waits on a detached channel spends the
           // same budget, so the account's stop never outlasts it.
-          successorRows = await deadline((async () => {
+          await deadline((async () => {
             await Promise.race([request.send({ kind: "stop", clientsHold: input.clientsHold() }), exited.promise])
-            return await Promise.race([stopped.promise, exited.promise])
+            await Promise.race([stopped.promise, exited.promise])
           })(), stopDeadlineMs)
         } catch (error) {
           const end = await terminate("did not finish saving its work when it was stopped", { error: errorMessage(error), ...responsiveness.silence() })
           return { settled: false, reason: `Executor did not flush gracefully: ${String(error)}${end.settled ? "" : `; ${end.reason}`}` }
         }
-        const closure = ownership(await terminate("was stopped", {}, true))
-        return successorRows === undefined ? closure : { ...closure, successorRows }
+        return ownership(await terminate("was stopped", {}, true))
       },
   }
 }

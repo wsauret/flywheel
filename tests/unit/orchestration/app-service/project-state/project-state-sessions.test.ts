@@ -2,6 +2,16 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { createProjectStateSessionManager, createProjectStateSessionsService, type ProjectStateSessionCommand } from "../../../../../src/orchestration/app-service/project-state/project-state-sessions.js"
 import { createSessionManager, ParentPublicationContendedError, type SessionManager, type SessionMetadataChange } from "../../../../../src/orchestration/session/manager.js"
 import { cleanupTmpRoot, makeDeps, makeTmpDir } from "../../session/_session-manager-fixtures.js"
+import { closeFixtures, fixture } from "../_project-state-worker-fixture.js"
+import { createProjectExecutionState } from "../../../../../src/orchestration/app-service/project-state/project-execution-state.js"
+import { createWorkflowHosts } from "../../../../../src/orchestration/modules/workflows/host-collection.js"
+import { HOSTED_WORKFLOW_IN_FLIGHT_KIND, isHostedWorkflow } from "../../../../../src/orchestration/session/control/hosted-workflow-cell.js"
+import { WHOLE_WORKFLOW } from "../../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
+import { readOwedWork } from "../../../../../src/orchestration/session/control/owed-work.js"
+import { readToolExecution } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
+import { contentEvidence } from "../../../../../src/infra/substrate/runtime-facts/content-evidence.js"
+import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { cleanupProjectRoots, createDeps, fixtureSource, launchingController, modelLaunch } from "../../workflow-host/_workflow-controller-fixtures.js"
 
 const roles = { worker: { model: "claude-sonnet-4.5", effort: "high" } }
 const assignment = roles.worker
@@ -26,7 +36,7 @@ function fakeManager(rows: Awaited<ReturnType<SessionManager["listMetadata"]>> =
     async listForIds(ids) { record("listForIds", ids); return rows },
     async read(id) { record("read", id); return null },
     async updateLifecycleState(id, state) { record("updateLifecycleState", id, state) },
-    async publishActivation(id, facts) { record("publishActivation", id, facts) },
+    async publishActivation(id, facts, expectedSeq) { record("publishActivation", id, facts, expectedSeq) },
     async updateLabel(id, labels, source) { record("updateLabel", id, labels, source); return true },
     async updateChatMetadata(id, patch) { record("updateChatMetadata", id, patch) },
     async captureRolesIfAbsent(id, value) { record("captureRolesIfAbsent", id, value); return true },
@@ -45,7 +55,6 @@ function fakeManager(rows: Awaited<ReturnType<SessionManager["listMetadata"]>> =
       record("finalizeDeletionTarget", target)
       return [returnedNotice]
     },
-    async recoverStaleSessions() { record("recoverStaleSessions"); return 2 },
     subscribe(listener) { subscriber = listener; return () => { subscriber = undefined } },
   }
   return { manager, calls, emit: (change: SessionMetadataChange) => subscriber?.(change) }
@@ -65,6 +74,81 @@ function connected(manager: SessionManager, work: Parameters<typeof createProjec
 afterEach(() => cleanupTmpRoot())
 
 describe("project state session boundary", () => {
+  test.each(["exit", "person", "refusal", "headless"] as const)("publishes and settles a model launch's hosted duty on %s", async (outcome) => {
+    await using cleanup = new AsyncDisposableStack()
+    cleanup.defer(closeFixtures)
+    const { client, directory, store } = await fixture()
+    const state = await createProjectExecutionState(client)
+    cleanup.defer(() => state.eventStoreRuntime.dispose())
+    const reachedAuth = Promise.withResolvers<string>()
+    const releaseAuth = Promise.withResolvers<void>()
+    const startFailed = Promise.withResolvers<void>()
+    const served = outcome !== "headless"
+    const hosts = createWorkflowHosts({
+      runtime: state.eventStoreRuntime, projectionReader: client, writer: state.eventWriter, served,
+      attachChildProjection: async () => { throw new Error("Unexpected workflow attempt") },
+    })
+    cleanup.defer(() => hosts.disposeAll("runtime"))
+    cleanup.defer(cleanupProjectRoots)
+    const deps = createDeps({
+      projectRoot: directory, manager: state.sessionManager, workflowHosts: hosts,
+      eventReader: client, projectionReader: client, eventWriter: state.eventWriter,
+      onRunnerError: () => { startFailed.resolve() },
+    })
+    deps.authAdmission.admitWorkflow = async (id) => {
+      reachedAuth.resolve(id)
+      await releaseAuth.promise
+      throw new Error("Model sign-in refused")
+    }
+    const controller = launchingController(deps)
+    const origin = await modelLaunch(deps)
+    const source = fixtureSource(deps)
+    const input = { source, description: "Register a workflow" }
+    const evidence = contentEvidence(JSON.stringify(input))
+    await state.eventWriter.append(prepareSessionFactAppend(origin.chatSessionId, {
+      type: "tool.input.completed", version: 1, actor: "agent",
+      payload: {
+        toolUseId: origin.toolUseId, toolName: "workflow", input,
+        inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview,
+        executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request",
+      },
+    }))
+    let hostedAtRegistration: boolean | undefined
+    const unsubscribe = store.onStored((events) => {
+      const registration = events.find((event) => event.type === "workflow.run.registered")
+      if (registration) hostedAtRegistration = store.readInFlight(registration.sessionId, HOSTED_WORKFLOW_IN_FLIGHT_KIND).length > 0
+    })
+    cleanup.defer(unsubscribe)
+    const launch = controller.startWorkflow({ ...input, origin })
+    let closing: Promise<void> | undefined
+    try {
+      const id = await Promise.race([reachedAuth.promise, launch.then(() => { throw new Error("Launch ended before workflow sign-in") })])
+      expect(hostedAtRegistration).toBe(served)
+      expect(await readOwedWork(client, id)).toEqual(served ? { kind: "workflow", workflowId: id } : undefined)
+      if (served) expect(await controller.resumeWorkflow(id, WHOLE_WORKFLOW, { wake: "exit" })).toEqual({ kind: "already_running", sessionId: id })
+      if (outcome === "exit") closing = hosts.disposeAll("exit")
+      if (outcome === "person") {
+        await controller.stopLaunch(id, "person")
+        closing = hosts.whenClosed(id)
+      }
+      releaseAuth.resolve()
+      const result = await launch
+      await closing
+      if ("error" in result) throw new Error(result.error)
+      expect(result.workflowId).toBe(id)
+      expect(hosts.allIds()).toEqual([])
+      expect(await isHostedWorkflow(client, id)).toBe(outcome === "exit")
+      expect(await readOwedWork(client, id)).toEqual(outcome === "exit" ? { kind: "workflow", workflowId: id } : undefined)
+      if (outcome === "refusal" || outcome === "headless") await startFailed.promise
+      if (outcome === "person") await expect(result.done).resolves.toMatchObject({ status: "stopped" })
+      const tool = await readToolExecution(client, origin.chatSessionId, origin.toolUseId)
+      expect(tool?.resultOutcome).toBe(({ exit: undefined, person: "stopped", refusal: "error", headless: "error" } as const)[outcome])
+    } finally {
+      releaseAuth.resolve()
+      await Promise.allSettled([launch, closing])
+    }
+  })
+
   test("rejects malformed commands before invoking the manager", async () => {
     const fake = fakeManager()
     const service = createProjectStateSessionsService(fake.manager)
@@ -140,6 +224,7 @@ describe("project state session boundary", () => {
   test("forwards manager commands, including workflow launch identity, with exact parameters and results", async () => {
     const fake = fakeManager()
     const { client } = connected(fake.manager, {
+      async recoverOrphanedRuns() { fake.calls.push(["recoverOrphanedRuns"]); return 2 },
       async interruptOwed(sessionId) { fake.calls.push(["interruptOwed", sessionId]); return true },
     })
     const workflow = {
@@ -172,9 +257,8 @@ describe("project state session boundary", () => {
       actor: "flywheel",
       sessionId: "c",
       payload: { continuation: 1 },
-      inFlight: [{ op: "clear" as const, kind: "session.planned_continuation" }],
     }]
-    await client.publishActivation("c", activationFacts)
+    await client.publishActivation("c", activationFacts, 2)
     expect(await client.updateLabel("c", { label: "Long", shortLabel: "Short" }, "user")).toBe(true)
     await client.updateChatMetadata("c", { providerConversationId: "provider" })
     expect(await client.captureRolesIfAbsent("c", roles)).toBe(true)
@@ -190,7 +274,7 @@ describe("project state session boundary", () => {
     if (!deletionTarget) throw new Error("expected deletion root")
     // The notices the delete held reach the executor, which runs the senders.
     expect(await client.finalizeDeletionTarget(deletionTarget)).toEqual([returnedNotice])
-    expect(await client.recoverStaleSessions()).toBe(2)
+    expect(await client.recoverOrphanedRuns()).toBe(2)
     expect(await client.interruptOwed("owed")).toBe(true)
 
     expect(fake.calls).toEqual([
@@ -201,7 +285,7 @@ describe("project state session boundary", () => {
       ["forkChat", "source"], ["createChatFromContext", "source", capturedContext],
       ["read", "c"],
       ["updateLifecycleState", "c", "active"],
-      ["publishActivation", "c", activationFacts],
+      ["publishActivation", "c", activationFacts, 2],
       ["updateLabel", "c", { label: "Long", shortLabel: "Short" }, "user"],
       ["updateChatMetadata", "c", { providerConversationId: "provider" }],
       ["captureRolesIfAbsent", "c", roles], ["captureAuthProfileIfAbsent", "c", "profile-a"],
@@ -209,7 +293,7 @@ describe("project state session boundary", () => {
       ["replaceRoleSnapshot", "c", roles, {}], ["updateRoleAssignment", "c", "worker", assignment],
       ["removeRoleAssignment", "c", "worker"], ["unlinkChild", "parent", "child"], ["admitDeletion", "c"],
       ["finalizeDeletionTarget", { kind: "root", rootSessionId: "c", sessionId: "c" }],
-      ["recoverStaleSessions"], ["interruptOwed", "owed"],
+      ["recoverOrphanedRuns"], ["interruptOwed", "owed"],
     ])
   })
 

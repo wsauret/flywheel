@@ -184,7 +184,7 @@ describe("runtime invocation publication", () => {
     expect(turnEnd).toEqual({ end: { reason: "settled" }, recorded: true });
     expect(chatSessionActions("chat", "inactive", turnEnd)).toEqual(["session.delete"]);
     // Ownerless recovery over a parent whose owner died finds no turn to record.
-    await tree.recordInterruptedTurn("crash", { ownerDead: true });
+    await tree.recordInterruptedTurn({ ownerDead: true });
     expect((await tree.getBranch()).map((entry) => entry.id)).toEqual(["u1", "a1", anchorId]);
     tree.dispose();
   });

@@ -4,8 +4,10 @@ import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/fi
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { buildSubagentPaused } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
+import { readChildSessionRunEvidence, subagentSessionActions } from "../../../../../../src/orchestration/session/control/child-session-run-evidence.js"
 import { restoreChildWork } from "../../../../../../src/orchestration/session/control/children/restored-child-work.js"
-import { recordWorkflowControlInterrupt } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { interruptOwedWork } from "../../../../../../src/orchestration/session/control/owed-work.js"
+import { workflowRunOwner } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
 import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
@@ -28,9 +30,16 @@ test("a restored parent waits on each child that a person interrupted until it r
       if (!tree) throw new Error(`${id} has no conversation`)
       try {
         await tree.appendMessage({ kind: "user", content: "Investigate.", origin: "human" })
-        const end = interruptedTurnEnd(by)
+        const end = interruptedTurnEnd(by === "person" ? "exit" : by)
         await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(end.pausedBy, false), origin: "system" }, turnEndEntryId(end, "cut"))
       } finally { tree.dispose() }
+      if (by === "person") {
+        expect(await interruptOwedWork({ id, reader, writer, manager, by })).toBe(true)
+        const lifecycle = (await manager.read(id))?.lifecycleState
+        expect(lifecycle).toBe("inactive")
+        expect(subagentSessionActions("inactive", await readChildSessionRunEvidence(reader, id))).toEqual(["session.send", "subagent.resume", "background.terminate", "session.delete"])
+        return
+      }
       // The run saves the parent agent's interrupt as a person's.
       await writer.append(prepareSessionFactAppend(id, buildSubagentPaused({ childRunId: `${id}-run`, pausedBy: by === "agent" ? "person" : by })))
     }
@@ -42,7 +51,7 @@ test("a restored parent waits on each child that a person interrupted until it r
     await interrupt("earlier-child", "person")
     for (const [id, by] of [["person-flow", "person"], ["agent-flow", "agent"]] as const) {
       await publishTestWorkflow(manager, { id, launchedFrom: { parentSessionId: "parent", conversationId: "parent-conversation", toolUseId: `${id}-tool` } })
-      await recordWorkflowControlInterrupt({ projectionReader: reader, writer, workflowId: id, by })
+      await writer.append(workflowRunOwner().cut(id, { by, timestamp: Date.now() }))
     }
 
     const notices: string[] = []

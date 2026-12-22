@@ -188,11 +188,10 @@ export interface SessionRuntimeActor {
   joinOrderedWork(): Promise<void>
   /** Whether the chat is an empty chat, which a close removes. */
   shouldTombstone(): Promise<boolean>
-  /** Apply `disposition` (for a close, tombstone a blank transient,
-   *  otherwise keep the session inactive) for a settled actor. `disposeAll` drives it after
-   *  batch-marking every actor closing and awaiting their startups; the store
-   *  entries and actor map are then torn down in bulk. The tombstone-or-deactivate
-   *  decision lives here, so the supervisor loop no longer hand-rolls a copy. */
+  /** End the runner of a settled actor before writing its session outcome.
+   *  A close removes a blank transient. Other sessions remain active only
+   *  if they will continue. The supervisor calls this after marking all
+   *  actors closing and awaiting their startups. */
   closeSettled(disposition: ClosingDisposition): Promise<void>
   runtimeState(): Extract<SessionRuntimeView, { kind: "starting" | "failed" }> | null
 }

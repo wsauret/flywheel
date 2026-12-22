@@ -222,7 +222,7 @@ describe("recursive child session deletion", () => {
     await manager.adoptWorkflow({ workflowId: "adopted", launchedFrom: { parentSessionId: "adopter", conversationId: "adopter-conversation", toolUseId: "new-tool" } })
     store.putInFlight("old", "session.subagent_recursive_deletion", "old", { version: 1, rootSessionId: "old", edges: [] })
     const ports = { projectRoot, reader: deps.projectionReader, projectionReader: deps.projectionReader, writer, read: manager.read, finalizeDeletionTarget: manager.finalizeDeletionTarget }
-    await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, "closed-generation")
+    await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, true)
     expect(await manager.read("old")).toBeNull()
     expect(await workflowRunReader(deps.projectionReader).read("adopted")).not.toBeNull()
     const plan = await manager.admitDeletion("adopter")
@@ -263,7 +263,7 @@ describe("recursive child session deletion", () => {
       edges: [],
     })
 
-    await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, "closed-generation")
+    await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, true)
     expect(store.readInFlight("deleted-root", "session.subagent_recursive_deletion")).toEqual([])
     expect(store.read({ aggregateId: "session:deleted-root", types: ["session.deleted"] })).toHaveLength(1)
     store.close()
@@ -323,7 +323,7 @@ describe("recursive child session deletion", () => {
     const { manager } = state
     const deleted: string[] = []
     const unsubscribe = manager.subscribe((change) => { if (change.kind === "deleted") deleted.push(change.sessionId) })
-    const recovered = await recoverOwedSessions(state, "closed-generation")
+    const recovered = await recoverOwedSessions(state, true)
 
     expect(recovered.degraded).toEqual([])
     expect(deleted).toEqual([member, root])
@@ -379,7 +379,7 @@ describe("recursive child session deletion", () => {
     const warn = spyOn(Log.create({ service: "project-state-recovery" }), "warn").mockImplementation(() => {})
 
     try {
-      const recovered = await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, "closed-generation")
+      const recovered = await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, true)
 
       const error = "Session a-unreadable has a recursive deletion operation of unknown version 9"
       expect(recovered.degraded).toEqual([{ sessionId: "a-unreadable", error }])
@@ -389,7 +389,7 @@ describe("recursive child session deletion", () => {
     } finally { warn.mockRestore() }
     expect(store.readInFlight("a-unreadable", "session.subagent_recursive_deletion")).toHaveLength(1)
     expect(await manager.read("a-unreadable")).not.toBeNull()
-    expect(await manager.read("child")).not.toBeNull()
+    expect(await manager.read("child")).toMatchObject({ lifecycleState: "inactive" })
     expect(store.readInFlight("b-deleted", "session.subagent_recursive_deletion")).toEqual([])
     expect(store.read({ aggregateId: "session:b-deleted", types: ["session.deleted"] })).toHaveLength(1)
     // The unreadable deletion holds every launch below its root, at any
@@ -417,7 +417,7 @@ describe("recursive child session deletion", () => {
     await manager.unlinkChild(origin, "b-child")
     await manager.admitDeletion("b-child")
 
-    const recovered = await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, "closed-generation")
+    const recovered = await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, true)
 
     expect(recovered.degraded).toEqual([])
     expect(await manager.read(origin)).toBeNull()

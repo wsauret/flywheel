@@ -277,7 +277,7 @@ export function createCommandKeeper(input: {
       // A replacement's stop hands each kept command to the next build as its
       // owner closes. Any other stop ends it first, so its end retires its
       // row with its completion, as any end does.
-      if (authority?.stopping() !== true) await Promise.all(held.map(endHeld))
+      if (authority?.handsOver() !== true) await Promise.all(held.map(endHeld))
       await Promise.all(held.map(({ owner }) => owner.close()))
       await Promise.allSettled(writes)
       conversations.clear()

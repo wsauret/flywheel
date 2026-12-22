@@ -7,7 +7,7 @@ import type { AnyBlock, ConnectionState, WatchCommandSeed } from "../../infra/su
 import type { RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js"
 import { createChatControls } from "./controls.js"
 import type { ChatRunner } from "./runner-types.js"
-import type { ControlInterruption, PlannedCutInterrupt, RuntimeInterruption } from "../session/conversation/turn-end-record.js"
+import type { RuntimeInterruption } from "../session/conversation/turn-end-record.js"
 import { ChatSessionState, type ChatCallbacks, type ChatSessionDeps } from "./types.js"
 import { createChatRunnerLifecycle } from "./lifecycle/runner-lifecycle.js"
 import { TITLE_GENERATION_ROLE_ID } from "../config/roles.js"
@@ -96,8 +96,9 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
       // flush, so it lands after every result the turn committed; the
       // successor resumes from it.
       const record = deps.treeWriter.commitTurnEnd(by)
-        .then(() => undefined, (err) => deps.onTreeFailure(err))
-      interruptionSettlement = interruptionSettlement.then(() => record)
+      const settled = record.then(() => undefined, (err) => deps.onTreeFailure(err))
+      interruptionSettlement = interruptionSettlement.then(() => settled)
+      return record
     },
     supersedeInterruptedTurn: () => {
       // The durable turn end is the one authority on whether the last turn
@@ -171,26 +172,16 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
   }
 
   /** A turn that waits on a person's answer is the person's to continue,
-   *  not running work a planned replacement carries: every stop keeps its
+   *  not running work that the next start continues: every stop keeps its
    *  question open, and the next runtime shows it unanswered. */
   function holdsRunningTurn(): boolean {
     return !askUser.hasPendingQuestions() && controls.holdsRunningTurn()
   }
 
-  /** A planned replacement's cut of the running turn. False when no turn
-   *  runs, it waits on a question, or a person already interrupted it. */
-  function interruptForReplacementCut(): boolean {
-    return holdsRunningTurn() && controls.interruptForRuntime("replacement")
-  }
-
-  /** The runtime's stop of this runner. A stop that a planned replacement
-   *  owns (`replacement`) ends a running turn as the cut ends it, with the
-   *  planned record, which no surface shows. Any other stop, and a runner
-   *  with no turn to cut, takes the stop below, which records `by`. */
+  /** The runtime's stop of this runner. A running turn ends as `by` records
+   *  it. A pending question survives the stop for the person to answer after
+   *  the restart. */
   function prepareForShutdown(by: RuntimeInterruption): void {
-    if (by === "replacement" && interruptForReplacementCut()) return
-    // A pending question survives the stop for the person to answer after
-    // the restart.
     const suspendedNow = askUser.suspendAll()
     suspendedOnQuestion ||= suspendedNow
     if (suspendedOnQuestion) {
@@ -207,26 +198,6 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
     // has answered, has nothing to interrupt and shelves queued input as
     // before, recording nothing.
     if (!controls.interruptForRuntime(by)) controls.abort()
-  }
-
-  /** A planned replacement interrupts running work and settles its durable record. */
-  async function interruptForReplacement(): Promise<boolean> {
-    const interrupted = interruptForReplacementCut()
-    // Only a turn this cut ended settles; a turn a person interrupted stays
-    // parked in its slot, waiting for them, and is not waited for.
-    if (interrupted) {
-      await lifecycle.settle()
-      await interruptionSettlement
-    }
-    return interrupted
-  }
-
-  /** An interrupt of the turn the planned cut ended; resolves once its turn
-   *  end is durable, or at once when it recorded none. */
-  async function interruptPlannedCut(by: ControlInterruption): Promise<PlannedCutInterrupt> {
-    const answer = controls.interruptPlannedCut(by)
-    if (answer === "recorded") await interruptionSettlement
-    return answer
   }
 
   async function end(): Promise<void> {
@@ -254,6 +225,9 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
     sessionId,
     awaitTurnSettlement: () => inSession(() => lifecycle.settle()),
     get pendingTurnSettlement() { return lifecycle.pendingTurnSettlement },
+    get pendingPersonInterrupt() {
+      return lifecycle.turnCut?.kind === "interrupted" ? lifecycle.awaitLogicalTurnDurability() : undefined
+    },
     get lastTurnEnding() { return lifecycle.lastTurnEnding },
     applyProjectionEvent: (event) => inSession(() => {
       session.applyProjectionEvent(event)
@@ -316,8 +290,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
     },
     holdsRunningTurn,
     prepareForShutdown: (by) => inSession(() => prepareForShutdown(by)),
-    interruptForReplacement: () => inSession(interruptForReplacement),
-    interruptPlannedCut: (by) => inSession(() => interruptPlannedCut(by)),
+    interruptExitCut: (by) => inSession(() => controls.interruptExitCut(by)),
     dispose,
     compact: () => inSession(compact),
     refreshDeps: () => inSession(async () => {

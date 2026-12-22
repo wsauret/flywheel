@@ -8,6 +8,7 @@ import type { WorkflowSessionFact } from "../../../../workflows/vm/facts/session
 import { workflowAggregateId } from "../../../../workflows/run/run-facts.js"
 import type { WorkflowCapabilityBoundary } from "../../../../workflows/run/run-facts.js"
 import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
+import { hostedWorkflowPut } from "../hosted-workflow-cell.js"
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
 import { chatInputContent, type ChatInputLike } from "../../../../infra/substrate/events/chat-input.js"
 import { tryOpenConversationTree } from "../../conversation/tree/conversation-tree-handle.js"
@@ -41,6 +42,9 @@ export interface WorkflowLaunchBinding extends SessionLaunchedFrom {
 
 /** Complete workflow creation material passed through the state-worker boundary. */
 export interface WorkflowPublication {
+  /** A served host reserved this fresh run before publication. Its duty
+   *  starts in the registration transaction, not in a subsequent write. */
+  readonly host?: "fresh-served"
   readonly id: string
   readonly description: string
   /** The short title the launch gave. Registration stores it as the run's
@@ -306,7 +310,10 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
         actor: fact.actor,
         sessionId: input.id,
         payload: fact.payload,
-        ...(index === 0 ? { expectedSeq: 0 } : {}),
+        ...(index === 0 ? {
+          expectedSeq: 0,
+          ...(input.host === "fresh-served" ? { inFlight: [hostedWorkflowPut] } : {}),
+        } : {}),
       }))
     await ports.appendWorkflow(input.id, parentId, async () => [
         ...childEvents,

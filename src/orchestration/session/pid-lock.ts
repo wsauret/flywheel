@@ -1,11 +1,9 @@
-import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js";
-import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js";
 import { errorDetail, errorMessage } from "../../infra/diagnostics/error-message.js";
 import { errnoCode } from "../../infra/platform/files/system-error.js";
 import { Log } from "../../infra/diagnostics/log.js";
-import { ownerPidRelativePath, requireSessionIdComponent, resolveOwnerPidPath, workflowRelativeDir } from "../../infra/platform/files/paths.js";
+import { ownerPidRelativePath, resolveOwnerPidPath } from "../../infra/platform/files/paths.js";
 import { decodeHolderText, encodeHolderText, processHolders } from "../../infra/process/process-holder.js";
-import { directoryComponents, ensureDirectoryUnder, readFileUnder, removeFileUnder, writeFileUnder } from "../../infra/platform/files/write-file-under.js";
+import { readFileUnder, removeFileUnder, writeFileUnder } from "../../infra/platform/files/write-file-under.js";
 
 const log = Log.create({ service: "session-pid-lock" });
 
@@ -29,21 +27,21 @@ const warnedUnknown = new Set<string>();
  *  below the project root and follows no link, so a replaced `sessions`,
  *  session-id, or `owner.pid` entry cannot move this write, read, or removal out
  *  of the project. The absolute path is only ever a diagnostic. */
-export function writeOwnerPid(sessionId: string, projectRoot: string, scope: "session" | "workflow" = "session"): void {
-  writeFileUnder(projectRoot, ownerPidRelativePath(sessionId, scope), encodeHolderText(process.pid, processHolders.own()));
+export function writeOwnerPid(sessionId: string, projectRoot: string): void {
+  writeFileUnder(projectRoot, ownerPidRelativePath(sessionId), encodeHolderText(process.pid, processHolders.own()));
 }
 
-export function removeOwnerPid(sessionId: string, projectRoot: string, scope: "session" | "workflow" = "session"): void {
+export function removeOwnerPid(sessionId: string, projectRoot: string): void {
   try {
-    removeFileUnder(projectRoot, ownerPidRelativePath(sessionId, scope));
+    removeFileUnder(projectRoot, ownerPidRelativePath(sessionId));
   } catch (err) {
-    const pidPath = resolveOwnerPidPath(sessionId, projectRoot, scope);
+    const pidPath = resolveOwnerPidPath(sessionId, projectRoot);
     log.debug("owner pid lock removal skipped", { sessionId, pidPath, error: errorMessage(err), errorDetail: errorDetail(err) });
   }
 }
 
 /** Whether the process that owned a session is proven gone. It is the one
- *  answer that lets a recovery act on the session: pause it, finish its
+ *  answer that lets a recovery act on the session: set it inactive, finish its
  *  in-flight cells, or record the turn it left unfinished.
  *
  *  A missing record is gone, because a closed session has none. Content that
@@ -54,13 +52,12 @@ export function removeOwnerPid(sessionId: string, projectRoot: string, scope: "s
  *  identity version this build does not know keep the session as it is, and
  *  the next read asks again. Acting under a live owner would record its
  *  in-flight turn twice. A bare pid that an earlier build wrote is kept while
- *  that pid runs, unless the project's replacement claim fenced that
- *  predecessor and handed its recovery to this service. */
-export function isSessionOwnerGone(sessionId: string, projectRoot: string, scope: "session" | "workflow" = "session", predecessorPids: readonly number[] = []): boolean {
-  const pidPath = resolveOwnerPidPath(sessionId, projectRoot, scope);
+ *  that pid runs. */
+export function isSessionOwnerGone(sessionId: string, projectRoot: string): boolean {
+  const pidPath = resolveOwnerPidPath(sessionId, projectRoot);
   let bytes: Buffer | undefined;
   try {
-    bytes = readFileUnder(projectRoot, ownerPidRelativePath(sessionId, scope), { maxBytes: MAX_PID_BYTES });
+    bytes = readFileUnder(projectRoot, ownerPidRelativePath(sessionId), { maxBytes: MAX_PID_BYTES });
   } catch (err) {
     warnUnknownOnce({ sessionId, pidPath, code: errnoCode(err), reason: errorMessage(err) });
     return false;
@@ -72,9 +69,6 @@ export function isSessionOwnerGone(sessionId: string, projectRoot: string, scope
     log.info("owner pid lock contains invalid pid", { sessionId, pidPath, bytes: bytes.length });
     return true;
   }
-  // The caller proves these predecessors released the project, or is recovering
-  // this pid's previous image before the new image admits session work.
-  if (predecessorPids.includes(holder.pid)) return true;
   const state = processHolders.state(holder);
   if (state.kind === "unknown") warnUnknownOnce({ sessionId, pidPath, pid: holder.pid, reason: state.reason });
   return state.kind === "gone";
@@ -82,26 +76,19 @@ export function isSessionOwnerGone(sessionId: string, projectRoot: string, scope
 
 /** A missing or unreadable lock proves no ownership, even when it permits
  *  passive history repair. */
-function ownerRecord(sessionId: string, projectRoot: string, scope: "session" | "workflow"): string | undefined {
+function ownerRecord(sessionId: string, projectRoot: string): string | undefined {
   try {
-    return readFileUnder(projectRoot, ownerPidRelativePath(sessionId, scope), { maxBytes: MAX_PID_BYTES })?.toString("utf-8");
+    return readFileUnder(projectRoot, ownerPidRelativePath(sessionId), { maxBytes: MAX_PID_BYTES })?.toString("utf-8");
   } catch {
     return undefined;
   }
-}
-
-/** Only the full identity of a fenced serving process authorizes continuation.
- *  A bare pid may have been reused. */
-export function ownedByGeneration(sessionId: string, projectRoot: string, scope: "session" | "workflow", ownerStamps: readonly string[]): boolean {
-  const record = ownerRecord(sessionId, projectRoot, scope);
-  return record !== undefined && ownerStamps.includes(record) && decodeHolderText(record)?.kind === "identified";
 }
 
 /** Whether the live process `ownerPid` holds the session's owner record: the
  *  record names that pid and, when it names an identity, the identity of the
  *  process that runs at that pid now. A record that cannot be read is not its. */
 export function isSessionOwnedBy(sessionId: string, projectRoot: string, ownerPid: number): boolean {
-  const record = ownerRecord(sessionId, projectRoot, "session");
+  const record = ownerRecord(sessionId, projectRoot);
   const holder = record === undefined ? undefined : decodeHolderText(record);
   if (holder?.pid !== ownerPid) return false;
   return processHolders.state(holder).kind === "alive";
@@ -122,40 +109,4 @@ function warnUnknownOnce(owner: UnknownOwner): void {
   if (warnedUnknown.has(owner.pidPath)) return;
   warnedUnknown.add(owner.pidPath);
   log.warn("session owner could not be proven gone, so recovery leaves the session as it is", { ...owner });
-}
-
-const ownersDirectory = `${FLYWHEEL_DIR_NAME}/workflow-owners`
-const ownerSuffix = ".owner"
-const indexEntry = (workflowId: string): string => `${ownersDirectory}/${requireSessionIdComponent(workflowId)}${ownerSuffix}`
-
-/** Records a discoverable owner before workflow preflight can start work. The
- * index holds only names, and a name without a matching owner stamp proves
- * nothing. Earlier builds have no account witness that can authorize a cut. */
-export function claimWorkflowOwner(projectRoot: string, workflowId: string): void {
-  ensureDirectoryUnder(projectRoot, workflowRelativeDir(workflowId))
-  writeFileUnder(projectRoot, indexEntry(workflowId), "")
-  writeOwnerPid(workflowId, projectRoot, "workflow")
-}
-
-/** Releases a settled or durably claimed workflow. Remove the proof before
- * its index entry so a crash in cleanup cannot authorize another cut. */
-export function releaseWorkflowOwner(projectRoot: string, workflowId: string): void {
-  removeOwnerPid(workflowId, projectRoot, "workflow")
-  try {
-    removeFileUnder(projectRoot, indexEntry(workflowId))
-  } catch (error) {
-    log.warn("workflow owner index entry could not be removed", { workflowId, errorKind: error instanceof Error ? error.name : typeof error })
-  }
-}
-
-/** Returns candidate owners without traversing the historical workflows. The
- * caller must check the actual owner stamp before authorizing recovery. */
-export function indexedWorkflowOwners(projectRoot: string): readonly string[] {
-  const directory = openExistingContainedDirectory(projectRoot, directoryComponents(ownersDirectory))
-  if (!directory) return []
-  try {
-    return directory.entryNames().filter((name) => name.endsWith(ownerSuffix)).map((name) => name.slice(0, -ownerSuffix.length))
-  } finally {
-    directory.close()
-  }
 }

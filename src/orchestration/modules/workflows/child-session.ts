@@ -8,7 +8,8 @@ import { isFinalWorkflow, readChildCall } from "../../session/control/chat-sessi
 import { liveWorkflowControl } from "../../session/control/live-session-control.js"
 import { readWorkflowControlStatuses } from "../../../workflows/vm/recovery/control-status.js"
 import { workflowMembershipReader } from "../../session/metadata/workflow-membership.js"
-import { retirePlannedSessionContinuation } from "../../session/control/planned-session-continuation.js"
+import { dropCapacityWait } from "../../session/control/capacity-wait-cell.js"
+import { dropHostedWorkflow } from "../../session/control/hosted-workflow-cell.js"
 
 function launchHost({ hosts }: WorkflowWorkTarget): WorkflowLaunchHost {
   const host = hosts.get(workflowLaunchHost)
@@ -41,17 +42,16 @@ export const workflowWorkControl: ModuleWorkControl<WorkflowWorkTarget> = {
   restoreTracking: (input) => launchHost(input).restoreLaunchTracking(input.workflowId, input.tasks),
   // The Cancel answers canceled only when the launching call holds a
   // durable Cancel, this one's or an earlier one's (ARCH-SESSIONS-016). A
-  // canceled workflow owes no continuation, so the rows that a planned
-  // replacement left for it and that capacity waits left for its agents
-  // retire, also when no host holds the run, and no wake runs it again.
+  // canceled workflow owes no continuation, so its hosted cell
+  // and the capacity waits of its agents go, also when no host holds the
+  // run, and nothing runs it again.
   async stop(input) {
     await launchHost(input).stopLaunch(input.workflowId, input.by)
     const call = await readChildCall(input.projectionReader, input.run.launchedFrom)
     if (call?.stoppedBy) {
       const members = await workflowMembershipReader(input.projectionReader).list(input.workflowId)
-      for (const sessionId of [input.workflowId, ...members.map((member) => member.sessionId)]) {
-        await retirePlannedSessionContinuation({ reader: input.projectionReader, writer: input.writer, sessionId })
-      }
+      await dropHostedWorkflow(input.writer, input.workflowId)
+      for (const { sessionId } of members) await dropCapacityWait(input.writer, sessionId)
       return { ok: true, status: call.stoppedBy === "agent" ? "cancelled" : "stopped" }
     }
     if ((await readWorkflowControlStatuses(input.projectionReader, [input.workflowId])).get(input.workflowId) === "completed") {

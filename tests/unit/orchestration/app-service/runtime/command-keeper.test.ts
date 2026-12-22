@@ -47,7 +47,7 @@ describe("the executor's keeper of handed-over commands", () => {
    *  its log and whose supervisor kept its record, a keeper over it whose
    *  adoptions answer as `adopt` says, one running container by default, and
    *  the session deletions a test announces. */
-  async function kept(options: { readonly stopping?: () => boolean; readonly adopt?: () => AdoptionAnswer; readonly row?: Partial<CommandHandoverRow>; readonly writeOutput?: AsyncEventWriter["append"] } = {}) {
+  async function kept(options: { readonly handsOver?: () => boolean; readonly adopt?: () => AdoptionAnswer; readonly row?: Partial<CommandHandoverRow>; readonly writeOutput?: AsyncEventWriter["append"] } = {}) {
     const dir = temporaryDirectory("fw-command-keeper-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
     const reader = asAsyncEventReadSurface(store)
@@ -59,7 +59,7 @@ describe("the executor's keeper of handed-over commands", () => {
     const keeper: CommandKeeper = createCommandKeeper({ reader, writer: keeperWriter, manager: { subscribe: (listener) => { deletions.add(listener); return () => { deletions.delete(listener) } } } })
     const authority = handoverAuthority({
       reader: store, writer,
-      stopping: options.stopping ?? (() => false),
+      handsOver: options.handsOver ?? (() => false),
       adopt: options.adopt ?? (() => ({ kind: "adopted", owned: container.owned })),
       takeKept: (stored, receiveOutput) => keeper.take(stored, receiveOutput),
     })
@@ -469,7 +469,7 @@ describe("the executor's keeper of handed-over commands", () => {
   })
 
   test("a planned replacement's stop hands the kept command to the next build, whose row names no keeper, and a take after the close began gives nothing", async () => {
-    const fixture = await kept({ stopping: () => true })
+    const fixture = await kept({ handsOver: () => true })
     await fixture.keep()
     const [stored] = await commandHandoversOfAsync(fixture.authority.reader, STEP.sessionId, STEP.conversationId)
     if (!stored) throw new Error("no row")
@@ -484,7 +484,7 @@ describe("the executor's keeper of handed-over commands", () => {
   })
 
   test("any other stop ends the kept command, and its end retires its row with the one completion", async () => {
-    const fixture = await kept({ stopping: () => false })
+    const fixture = await kept({ handsOver: () => false })
     await fixture.keep()
 
     await fixture.keeper.close()

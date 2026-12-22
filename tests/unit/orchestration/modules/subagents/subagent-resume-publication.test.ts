@@ -2,11 +2,15 @@ import { describe, expect, test } from "bun:test"
 import { liveChildRuns, liveChildRun } from "../../../../../src/orchestration/session/control/live-session-control.js"
 import type { AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
-import { subagentChildHarnesses, createRoot, waitForSettled, childIds, runs, continuationService, continuationParentHost, heldRunner } from "./_subagent-child-fixtures.js"
+import { subagentChildHarnesses, createRoot, createUnstartedChild, waitForSettled, childIds, runs, continuationService, continuationParentHost, heldRunner } from "./_subagent-child-fixtures.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { roleCapture } from "../../../../helpers/role-capture.js"
 import { parseProjectionFact } from "../../../../../src/infra/substrate/projection/event-projection.js"
 import { parseSubagentRunFact } from "../../../../../src/orchestration/modules/subagents/facts.js"
+import { buildSubagentPaused, buildSubagentPrompted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
+import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { tryOpenConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
+import { createConversationTreeWriter } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-writer.js"
 const createHarness = subagentChildHarnesses()
 
 describe("explicit child Resume", () => {
@@ -89,4 +93,41 @@ describe("explicit child Resume", () => {
     }
   })
 
+})
+
+test("activates a child again after an exit before progress without publishing a second Resume of the same cut", async () => {
+  const harness = createHarness(heldRunner().createAgent)
+  try {
+    const child = await createUnstartedChild(harness.manager, harness.projectRoot)
+    const tree = await tryOpenConversationTree({
+      sessionId: child.childSessionId, conversationId: child.childConversationId, store: harness.reader, writer: harness.writer,
+    })
+    if (!tree) throw new Error("Missing child conversation")
+    try {
+      await createConversationTreeWriter({ tree }).commitTurnEnd("exit")
+    } finally {
+      tree.dispose()
+    }
+    await harness.writer.append(prepareSessionFactAppend(child.childSessionId, buildSubagentPaused({ childRunId: "run-1", pausedBy: "runtime" })))
+
+    // The first activation reached the store, but the executor left before it could commit any new conversation entries.
+    for (const parentToolUseId of ["first-activation", "next-activation"]) {
+      const prepared = await harness.authority.prepareResume(child)
+      if (!prepared.ok) throw new Error(prepared.error)
+      expect(prepared.attempt.kind).toBe("same_run")
+      const execution = await harness.authority.publishResume({
+        ...child, parentToolUseId, description: prepared.run.description, executionCwd: prepared.run.executionCwd,
+        authProfileId: "test", initialRoles: {}, maxTurns: prepared.run.maxTurns, expectedSeq: prepared.attempt.expectedSeq,
+        promptFact: prepareSessionFactAppend(child.childSessionId, buildSubagentPrompted({
+          childRunId: prepared.run.childRunId, prompt: prepared.run.prompt, task: prepared.run.task, toolNames: prepared.run.promptToolNames,
+        })),
+      })
+      await execution.settle()
+      expect(await harness.manager.read(child.childSessionId)).toMatchObject({ lifecycleState: "active" })
+      expect(harness.store.read({ aggregateId: `session:${child.childSessionId}`, types: ["subagent.resumed"] })).toHaveLength(1)
+      expect(runs(harness.store, child.childSessionId)).toEqual([expect.objectContaining({ childRunId: "run-1", continuationCount: 1 })])
+    }
+  } finally {
+    await harness.close()
+  }
 })
