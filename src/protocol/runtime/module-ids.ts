@@ -57,6 +57,7 @@ export const MODULE_IDS = [
   "remote",
   "side-question",
   "skills",
+  "spotlight",
   "subagents",
   "subscription-usage",
   "web",

@@ -142,6 +142,17 @@ export function toolCallIdentity(context: ToolContext): ToolCallIdentity {
   };
 }
 
+/** The id of the `sequence`th call that a script makes inside the call `parentToolUseId`. Provider ids hold no `#`. */
+export function nestedToolUseId(parentToolUseId: string, sequence: number): string {
+  return `${parentToolUseId}#${sequence}`;
+}
+
+/** Whether a script made this call, so the script, not an agent, reads its result. `parentToolUseId` alone does not
+ *  tell: every call of a subagent carries the dispatch that the subagent runs under. */
+export function isNestedToolCall(context: Pick<ToolContext, "toolUseId" | "parentToolUseId">): boolean {
+  return context.parentToolUseId !== undefined && context.toolUseId?.startsWith(`${context.parentToolUseId}#`) === true;
+}
+
 /**
  * Runtime contract for a tool: input schema, prompt fields, execution
  * semantics, and execute handler. Display metadata lives in

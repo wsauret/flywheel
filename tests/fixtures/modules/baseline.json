@@ -1549,6 +1549,7 @@
         "provider-supergrok",
         "reclaim-storage",
         "side-question",
+        "spotlight",
         "workflows"
       ],
       "warnings": []
@@ -1605,6 +1606,7 @@
       "remote",
       "side-question",
       "skills",
+      "spotlight",
       "subagents",
       "subscription-usage",
       "web",

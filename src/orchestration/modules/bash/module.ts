@@ -4,7 +4,7 @@ import type { KernelToolDeps } from "../../agent-runtime/tools/kernel-tool-deps.
 import type { ToolDeclaration } from "../../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
 import { backgroundShellModuleRequirements } from "../../module-contract/module-requirements.js"
-import { moduleDisabledReason } from "../../../protocol/runtime/module-ids.js"
+import { canonicalModuleIds, moduleDisabledReason } from "../../../protocol/runtime/module-ids.js"
 import { bashProtocol } from "../../../protocol/modules/bash.js"
 import { moduleProtocol } from "../../app-service/module-protocol-host.js"
 import { bashHost, createBashHost, createBashProtocol } from "./protocol.js"
@@ -12,6 +12,13 @@ import { bashHost, createBashHost, createBashProtocol } from "./protocol.js"
 function holdMs(kernel: KernelToolDeps): number | undefined {
   const seconds = kernel.foregroundBashHoldSeconds
   return seconds === undefined ? undefined : seconds * 1_000
+}
+
+/** The line ranker that this agent's own selection holds now, so a module that a person turns off ranks nothing from
+ *  the next request, also in a chat tree that keeps the module selection of its start. */
+function lineRanker(kernel: KernelToolDeps) {
+  return kernel.moduleSnapshot.contributions.flatMap((entry) =>
+    entry.domain === "lineRankers" && canonicalModuleIds([entry.module]).every((id) => kernel.capabilities.available(id)) ? [entry.value.create(async () => (await kernel.captureProviderConnection?.())?.connection)] : [])[0]
 }
 
 const bash = {
@@ -49,6 +56,7 @@ const bash = {
         const turnedOff = advertisesBackground && !backgroundCommands ? { turnedOff: backgroundOff } : {}
         const { shell, foregroundBashHold } = kernel
         if (!shell || !foregroundBashHold) return { ...turnedOff, unusable: { tool: advertisedBashTool(advertisement), reason: "no session shell runtime available" } }
+        const rankLines = lineRanker(kernel)
         return {
           ...turnedOff,
           tool: createBashDefinition({
@@ -59,6 +67,7 @@ const bash = {
             ...(backgroundCommands ? {} : { backgroundRefusal: moduleDisabledReason(backgroundOff) }),
             persistentProcesses: backgroundCommands && kernel.persistentProcesses === true,
             readOnly: kernel.readOnly === true,
+            ...(rankLines ? { rankLines } : {}),
             ...(kernel.enforcedShellWriteGuard ? { enforcedWriteGuard: kernel.enforcedShellWriteGuard } : {}),
           }),
         }

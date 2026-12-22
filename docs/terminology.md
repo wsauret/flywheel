@@ -171,6 +171,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **capability**: an admission grant that scopes what a context may do (capability access, capability grant). This is the word's only meaning. The guardian's byte token is the guardian token; service ports are ports.
 - **gate**: a seam that can refuse an operation, always qualified (module gate, concurrency gate). Locks are not gates.
 - **hook**: an owner-typed module seam callback (observer and gate are the two hook kinds). Solid reactive helpers are not hooks in type names; `use-*` files export reactive accessors and `create-*` files export factories.
+- **line ranker**: the module contribution that scores each line of one shell command's output by how well it matches what the agent looks for. The shell chooses the kept lines from the scores (ARCH-TOOLS-072). Contribution domain `lineRankers`, TypeScript stem `LineRanker`.
 - **MCP server**: an external tool provider. The manager's port types are ports, not capabilities.
 
 ### Observability

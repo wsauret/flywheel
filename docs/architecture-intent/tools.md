@@ -322,3 +322,8 @@ A supervisor's natural-exit termination decision names each process that it ends
 
 A web call can hold several operations. Its result keeps each operation that worked and names each one that failed, with the reason. The call fails only when all of its operations failed. This rule is the same for every retrieval provider.
 Because: One missing page otherwise discards the searches and pages that the same call already paid for.
+
+## ARCH-TOOLS-072: A line ranker scores lines and the shell keeps the cut
+
+A module can contribute one line ranker. The shell calls it once for a settled foreground command, only when its own generic rule would cut output that an agent reads. The ranker receives secret-masked text and returns one score for each line, or nothing. The shell chooses the lines within its own byte room, marks each omission, and hands over the full output (ARCH-TOOLS-040). Without scores, the shell's own rule applies.
+Not: A module that rewrites a tool result.

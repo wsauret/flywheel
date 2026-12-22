@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 
 import { createStreamingSanitizer } from "../../../../../../../src/infra/substrate/output/control-characters.js";
-import { createShellOutputAccumulator, readBackgroundProcessOutput, readBoundedSpoolTail, readSpoolGrowth, shellObservation } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.js";
+import { createShellOutputAccumulator, rankForegroundLines, readBackgroundProcessOutput, readBoundedSpoolTail, readSpoolGrowth, shellObservation } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.js";
+
+import type { LineRanker } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.js";
 
 const CHUNK_BYTES = 64 * 1024;
 
@@ -232,5 +234,40 @@ describe("background Bash spool scan", () => {
     const exactly200 = settle(`${short.join("\n")}\n${"y".repeat(1_100_000)}\n`);
     expect(exactly200).toMatchObject({ kind: "bounded", tail: "", gap: { unit: "lines", count: 1 } });
     expect(shellObservation("cat", exactly200, false).text).toBe([...short, "[... 1 line omitted ...]"].join("\n"));
+  });
+});
+
+describe("rankForegroundLines", () => {
+  const filler = Array.from({ length: 600 }, (_, index) => `line ${index}`.padEnd(99, "."));
+  const ask = async (text: string, overrides: Partial<Parameters<typeof rankForegroundLines>[0]> = {}) => {
+    const requests: Parameters<LineRanker>[0][] = [];
+    const ranking = await rankForegroundLines({
+      rankLines: async (request) => { requests.push(request); return request.lines.map(() => 0.5); },
+      command: "make", summary: undefined, foreground: { kind: "complete", text }, rawOutput: false, sessionKey: "session", signal: undefined, ...overrides,
+    });
+    return { ranking, requests };
+  };
+
+  it("sends every line once, with recognized credentials masked in the lines and the command", async () => {
+    const secret = `ghp_${"a1".repeat(18)}`;
+    const text = [...filler.slice(0, 300), `token ${secret}`, ...filler.slice(300)].join("\n") + "\n";
+    const { ranking, requests } = await ask(text, { command: `curl -H ${secret}`, summary: "Find the token" });
+    expect(ranking).toEqual({ scores: Array.from({ length: 601 }, () => 0.5), against: "summary" });
+    expect(requests).toEqual([{ command: "curl -H [redacted secret]", summary: "Find the token", lines: [...filler.slice(0, 300), "token [redacted secret]", ...filler.slice(300)], sessionKey: "session" }]);
+  });
+
+  it("asks nothing when a mask joins lines, when only whitespace was printed, or when the output is not cut", async () => {
+    const key = ["-----BEGIN PRIVATE KEY-----", "MIIabc", "-----END PRIVATE KEY-----"];
+    const file = { path: "/scratch/x.log", bytes: 1, sha256: "x" };
+    for (const { requests, ranking } of [
+      await ask([...filler, ...key].join("\n")),
+      await ask("\n".repeat(40_000)),
+      await ask(filler.slice(0, 200).join("\n")),
+      await ask(filler.join("\n"), { rawOutput: true }),
+      await ask("", { foreground: { kind: "bounded", head: filler.join("\n"), tail: "", gap: { unit: "lines", count: 9 }, file } }),
+    ]) {
+      expect(requests).toEqual([]);
+      expect(ranking).toBeUndefined();
+    }
   });
 });

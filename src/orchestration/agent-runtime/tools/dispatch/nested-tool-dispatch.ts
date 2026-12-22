@@ -20,7 +20,7 @@ import { describeInputRepair } from "../input/coerce-input.js";
 import type { ExecutionWhitelist } from "./tool-policy.js";
 import { ensureAdmissionPrepared, executePreparedTool, prepareToolCall, preparedToolAdmission, withInputRepairNotice, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "./tool-dispatch.js";
 import type { ToolConcurrencyGate } from "./tool-concurrency-gate.js";
-import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolDispatchContext, ToolResult } from "../types.js";
+import { nestedToolUseId, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolDispatchContext, type ToolResult } from "../types.js";
 import type { ToolCall } from "../../llm/types.js";
 import { writeToolLifecycleDiagnostic } from "./tool-lifecycle-diagnostics.js";
 import { limitOutput } from "../results/truncation.js";
@@ -200,7 +200,7 @@ export function createNestedToolDispatchBatch(options: {
     sequence += 1;
     const input = asRecord(typeof rawInput === "string" ? readJsonValue(rawInput)?.value : rawInput);
     const call: ToolCall = {
-      id: `${options.parentToolUseId}#${sequence}`,
+      id: nestedToolUseId(options.parentToolUseId, sequence),
       name,
       input: input ?? {},
       ...(input ? {} : { inputParseError: `Tool '${name}' received an input that is not an object.` }),

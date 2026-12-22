@@ -121,6 +121,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
     contributions: { tools: ["skill"], promptRosters: ["skills"], definitions: ["skills"], settings: ["skills"] },
     settlesAfterAdmission: ["skills"],
   },
+  spotlight: { contributions: { settings: ["spotlight"] } },
   "subscription-usage": { contributions: { settings: ["subscription-usage", "subscription-usage-alert-thresholds"], commands: ["usage"] } },
   subagents: { contributions: { tools: ["subagent"], definitions: ["subagents"], settings: ["subagents"] }, settlesAfterAdmission: ["subagents"] },
   web: { contributions: { tools: ["web"], promptRosters: ["web"], settings: ["web"] }, settlesAfterAdmission: ["web"] },

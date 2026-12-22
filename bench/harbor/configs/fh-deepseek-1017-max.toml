@@ -59,6 +59,7 @@ disabled_modules = [
   "provider-supergrok",
   "remote",
   "side-question",
+  "spotlight",
   "web",
   "web-chatgpt",
   "web-exa",
