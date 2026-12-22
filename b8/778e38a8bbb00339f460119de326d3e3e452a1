@@ -1,0 +1,65 @@
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 10,78
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 15,177
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 7,23,297
+src/orchestration/session/control/background-work/background-work-processes.ts
+  h_4b47e9e4a8b456 19-20,42-43,48,94,124-125,129,155
+src/orchestration/agent-runtime/tools/bash/execution/processor-claims.ts
+  h_4b47e9e4a8b456 28
+tests/unit/orchestration/agent-runtime/tools/bash/execution/running-command-check.test.ts
+  h_4b47e9e4a8b456 5-9,17-21,23,26-27,29,35,39,41-45,47,49-50,55,57-74
+tests/unit/orchestration/session/conversation-block-projection.test.ts
+  h_4b47e9e4a8b456 301,316,323
+tests/unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.ts
+  h_4b47e9e4a8b456 8-9,192-218
+src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.ts
+  h_4b47e9e4a8b456 12,27,37-40,357-359,396,401,405,415-442,444-447
+tests/unit/orchestration/session/control/background-work/background-task-registry.test.ts
+  h_4b47e9e4a8b456 390,426
+tests/unit/orchestration/agent-runtime/tools/sessions/process.test.ts
+  h_4b47e9e4a8b456 132
+tests/unit/orchestration/agent-runtime/context/loop-finite-wait.test.ts
+  h_4b47e9e4a8b456 204,266,326-327,448,457,474,491,502,514
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 257-258
+src/orchestration/session/conversation/transcript/conversation-block-projection.ts
+  h_4b47e9e4a8b456 691
+src/orchestration/agent-runtime/tools/bash/execution/running-command-check.ts
+  h_4b47e9e4a8b456 2-6,11-19,21,23,25-26,33,35-39,43-46,48-49,52-56,60,65,70,75-82,84-88,91-93
+  h_4b47e9e4a8b456 83
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 351,355,357,359
+  h_4b47e9e4a8b456 352-354,356,358
+src/orchestration/session/control/background-work/background-work-types.ts
+  h_4b47e9e4a8b456 80-82
+src/orchestration/agent-runtime/loop/agent-loop-input-consumer.ts
+  h_4b47e9e4a8b456 6,41,125,142-143,145-148,158-160,227
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 217
+  h_4b47e9e4a8b456 20
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 445,584,595
+src/infra/substrate/output/projector/output-tool-projector.ts
+  h_4b47e9e4a8b456 24,287,290,298
+tests/unit/orchestration/agent-runtime/loop/agent-loop-input-consumer.test.ts
+  h_4b47e9e4a8b456 8,11,19-23,106,109,113-114,123
+tests/unit/orchestration/agent-runtime/tools/sessions/recall/recall-tool.test.ts
+  h_4b47e9e4a8b456 29-35
+src/orchestration/agent-runtime/tools/sessions/recall.ts
+  h_4b47e9e4a8b456 1,59-60,65,68
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 330-335
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b8778e38a8bbb00339f460119de326d3e3e452a1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
