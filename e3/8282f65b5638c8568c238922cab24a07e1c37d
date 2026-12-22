@@ -1,0 +1,112 @@
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 55,57-58
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 599
+scripts/check-intent-corpora.ts
+  h_4b47e9e4a8b456 232-233
+src/infra/substrate/output/notify/delivery-confirmation.ts
+  h_4b47e9e4a8b456 3
+src/orchestration/agent-runtime/compaction/historical-tool-masks.ts
+  h_4b47e9e4a8b456 1,4,6-7,9-20,23-28,32-38,40-44,47-52,54-55,57,59-61,63
+src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/websocket.ts
+  h_4b47e9e4a8b456 64
+src/orchestration/agent-runtime/llm/history/tool-history-projection.ts
+  h_4b47e9e4a8b456 15-16,44,63,75-85,94-98
+src/orchestration/agent-runtime/llm/image-ids.ts
+  h_4b47e9e4a8b456 71
+src/orchestration/agent-runtime/loop/agent-loop-compaction-state.ts
+  h_4b47e9e4a8b456 180
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 424,439,673
+src/orchestration/agent-runtime/loop/budget-exhaust.ts
+  h_4b47e9e4a8b456 42
+src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.ts
+  h_4b47e9e4a8b456 13,132-154,156
+src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.ts
+  h_4b47e9e4a8b456 16,25,244-245
+src/orchestration/agent-runtime/loop/turn/request-preparation.ts
+  h_4b47e9e4a8b456 19,72,88,163,167,183
+src/orchestration/agent-runtime/request/active-request-context.ts
+  h_4b47e9e4a8b456 61,68,70-71,85,88,90-91,109,120,147,159
+src/orchestration/agent-runtime/tools/dispatch/short-form.ts
+  h_4b47e9e4a8b456 20
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 431
+src/orchestration/modules/development/cli/cache-report.ts
+  h_4b47e9e4a8b456 8,116,125,208-209
+src/orchestration/session/diagnostics/cache-report-analysis.ts
+  h_4b47e9e4a8b456 3-4,133
+src/orchestration/session/runtime-facts/provider-request-audit-types.ts
+  h_4b47e9e4a8b456 257,264
+tests/integration/orchestration/modules/provider-claude-agent-sdk/_agent-host.ts
+  h_4b47e9e4a8b456 63,102
+tests/integration/orchestration/modules/provider-claude-agent-sdk/agent-host.test.ts
+  h_4b47e9e4a8b456 302,313-319
+tests/integration/providers/antigravity-subscription-real.test.ts
+  h_4b47e9e4a8b456 132
+tests/integration/providers/claude-sdk-subscription-real.test.ts
+  h_4b47e9e4a8b456 100
+tests/release/scenarios/executor-responsiveness.ts
+  h_4b47e9e4a8b456 188
+tests/unit/orchestration/agent-runtime/_login-wait-fixture.ts
+  h_4b47e9e4a8b456 52
+tests/unit/orchestration/agent-runtime/attempt-settlement-regressions.test.ts
+  h_4b47e9e4a8b456 23
+tests/unit/orchestration/agent-runtime/context/loop-live-model.test.ts
+  h_4b47e9e4a8b456 10-11,14-18,45-48,53-55,67,73,75-81,85
+tests/unit/orchestration/agent-runtime/context/loop-outgoing-context.test.ts
+  h_4b47e9e4a8b456 9,23-65,109,131,133,138,185-200,240-282,284-295,318,323-326,328,353-356,363
+tests/unit/orchestration/agent-runtime/context/loop-token-counter.test.ts
+  h_4b47e9e4a8b456 33,54-59
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/chatgpt-backend/websocket.test.ts
+  h_4b47e9e4a8b456 232,396
+tests/unit/orchestration/agent-runtime/llm/history/image-limit.test.ts
+  h_4b47e9e4a8b456 123,159
+tests/unit/orchestration/agent-runtime/llm/history/tool-history-projection.test.ts
+  h_4b47e9e4a8b456 66-67,76-79
+tests/unit/orchestration/agent-runtime/llm/image-ids.test.ts
+  h_4b47e9e4a8b456 37,46
+tests/unit/orchestration/agent-runtime/llm/openrouter-affordability.test.ts
+  h_4b47e9e4a8b456 107
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-audit.test.ts
+  h_4b47e9e4a8b456 79
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-failover.test.ts
+  h_4b47e9e4a8b456 128
+tests/unit/orchestration/agent-runtime/llm/routing/provider-availability-coordination.test.ts
+  h_4b47e9e4a8b456 246
+tests/unit/orchestration/agent-runtime/loop/budget-exhaust.test.ts
+  h_4b47e9e4a8b456 11,85,124,145-146,148,151,170,208,210,231,291,357,437,477,524
+tests/unit/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.test.ts
+  h_4b47e9e4a8b456 13-15,94-95,102-107,122-133,135,142,150-157,159,169-215
+tests/unit/orchestration/agent-runtime/loop/turn/assistant-turn-stream-evidence-gate.test.ts
+  h_4b47e9e4a8b456 16
+tests/unit/orchestration/agent-runtime/loop/turn/assistant-turn-stream-outcomes.test.ts
+  h_4b47e9e4a8b456 24
+tests/unit/orchestration/agent-runtime/loop/turn/assistant-turn-stream-request-entries.test.ts
+  h_4b47e9e4a8b456 3,13,41,47,70
+tests/unit/orchestration/agent-runtime/loop/turn/assistant-turn-stream-request-evidence.test.ts
+  h_4b47e9e4a8b456 93,151
+tests/unit/orchestration/agent-runtime/loop/turn/assistant-turn-stream-request.test.ts
+  h_4b47e9e4a8b456 13,59,91,104,119,121,373
+tests/unit/orchestration/agent-runtime/loop/turn/assistant-turn-stream-telemetry.test.ts
+  h_4b47e9e4a8b456 435
+tests/unit/orchestration/agent-runtime/loop/turn/assistant-turn-stream.test.ts
+  h_4b47e9e4a8b456 22,78,425,457
+tests/unit/orchestration/agent-runtime/loop/turn/prompt-prefix-hold.test.ts
+  h_4b47e9e4a8b456 190
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-request-audit.test.ts
+  h_4b47e9e4a8b456 205
+tests/unit/orchestration/session/live-usage-settlement.test.ts
+  h_4b47e9e4a8b456 60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e38282f65b5638c8568c238922cab24a07e1c37d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
