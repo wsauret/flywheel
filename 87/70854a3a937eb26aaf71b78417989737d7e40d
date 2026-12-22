@@ -1,0 +1,32 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 21-24
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 198,240,280
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/build-review-loop.workflow.yaml
+  h_4b47e9e4a8b456 17-27,87-94,101,105-106,113-121,132,134-135,137-147,149,151-154,160,162-172,195-202,205-206,209
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/implement-briefs.md
+  h_4b47e9e4a8b456 21-22,26,28,58
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/reducers.md
+  h_4b47e9e4a8b456 17,21,27,29,34-35
+src/workflows/reducers/group.ts
+  h_4b47e9e4a8b456 1-105
+src/workflows/reducers/registry.ts
+  h_4b47e9e4a8b456 7,16
+tests/integration/orchestration/workflow-authoring-examples.test.ts
+  h_4b47e9e4a8b456 21-22,131-133,168-192,254,267,270-273,277,279-280,282-319,321-324,372,389,394-417,419-424,438-451
+tests/unit/workflows/reducers/registry.test.ts
+  h_4b47e9e4a8b456 209,212,216,488-557,600-603
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 76,96,99-100,102-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8770854a3a937eb26aaf71b78417989737d7e40d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
