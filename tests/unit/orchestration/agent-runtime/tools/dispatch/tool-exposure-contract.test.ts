@@ -30,7 +30,7 @@ function plan(kernel: Partial<KernelToolDeps> = {}, runtimes: RuntimeEntries = [
 const expected = {
   core: ["apply_patch", "bash", "edit", "list", "read", "search", "write"],
   ambient: ["change_directory", "handoff", "list_sessions", "message_session", "models", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
-  "opt-in": ["artifact", "computer", "definition_overrides", "memory", "recall", "skill_manage", "ask_user", "code", "subagent", "web", "workflow"],
+  "opt-in": ["artifact", "computer", "definition_overrides", "generate_image", "memory", "recall", "skill_manage", "ask_user", "code", "subagent", "web", "workflow"],
 } as const;
 const categories = ["core", "ambient", "opt-in"] as const;
 const defaultCore = ["bash", "edit", "list", "read", "search", "write"];
@@ -57,6 +57,7 @@ const sessions = unusedSessionMessaging();
 const missingSurfaceReasons = {
   artifact: "this runner holds no launch authority for the Claude engine",
   computer: "this runner has no desktop launch authority or module policy",
+  generate_image: "no image generation runtime available",
   checkpoint_read: "no owning conversation checkpoint available",
   checkpoint_replace: "no owning conversation checkpoint available",
   checkpoint_decide: "no owning conversation checkpoint available",
@@ -101,6 +102,7 @@ const normalRunnerContracts: readonly RunnerContract[] = [
       ...missingSurfaceReasons,
       artifact: "not in selected allowlist",
       computer: "not in selected allowlist",
+      generate_image: "not in selected allowlist",
       definition_overrides: "not in selected allowlist",
       memory: "not in selected allowlist",
       recall: "not in selected allowlist",
@@ -118,6 +120,7 @@ const normalRunnerContracts: readonly RunnerContract[] = [
       ...missingSurfaceReasons,
       artifact: "not in selected allowlist",
       computer: "not in selected allowlist",
+      generate_image: "not in selected allowlist",
       recall: "not in selected allowlist",
       ask_user: "not in selected allowlist",
       subagent: "not in selected allowlist",

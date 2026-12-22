@@ -119,7 +119,7 @@ describe("child session viewer", () => {
     expect(render.captureCharFrame()).not.toContain("Message agent")
   })
 
-  it("sends Model and effort to the agent whose view is in front, and to the chat once no agent view is", async () => {
+  it("sends Effort to the agent whose view is in front, and to the chat once no agent view is", async () => {
     const [active, setActive] = createSignal(true)
     const openChatModel = mock(() => {})
     const onOpenModel = mock((_agentName: string) => {})

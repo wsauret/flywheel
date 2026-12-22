@@ -2,6 +2,7 @@ import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { parseProviderRequestAuditFact, PROVIDER_REQUEST_DIAGNOSTIC_TYPES, type ProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
 import { hashAgentPrompt, hashSystemPrompt, hashToolSurface } from "./provider-request-audit-hash.js"
 import type {
+  ImageRequestAuditInput,
   ProviderRequestAuditRequestInput,
   ProviderRequestIdentity,
   ProviderRequestAuditResponseInput,
@@ -166,6 +167,11 @@ export async function recordProviderRequest(
   for (const fact of facts) audit.observe?.(fact)
   Object.assign(dedup, built.dedupAdvance)
   return built.requestId
+}
+
+/** Records one image request before external I/O. */
+export async function recordImageRequest(audit: ProviderRequestAuditContext, input: ImageRequestAuditInput): Promise<void> {
+  await record(audit, { type: "model.image.requested", version: 1, actor: "flywheel", payload: input })
 }
 
 /** Records that the provider adapter invoked its external I/O operation. */

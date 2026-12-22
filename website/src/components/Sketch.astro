@@ -1,0 +1,16 @@
+---
+interface Props {
+  /* The base name of the two files that `scripts/prepare-sketch.ts` wrote to `public/art/`. */
+  name: string;
+  alt: string;
+  width: number;
+  height: number;
+  class?: string;
+}
+
+const { name, alt, width, height, class: className } = Astro.props;
+---
+
+<div class:list={["sketch", className]} data-plan={`/art/${name}.plan.webp`}>
+  <img src={`/art/${name}.webp`} alt={alt} width={width} height={height} loading="lazy" decoding="async" />
+</div>

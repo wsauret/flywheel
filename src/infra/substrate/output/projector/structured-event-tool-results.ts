@@ -2,8 +2,9 @@ import { Option, Result, Schema } from "effect";
 import { redactSecrets } from "../../../redact-secrets.js";
 import { AgentFailureDisplaySchema, TOOL_PREVIEW_LINE_LIMIT, type AgentFailureDisplay, type ToolEntry } from "../../events/output-blocks.js";
 import { isDeliveryConfirmationText } from "../notify/delivery-confirmation.js";
-import type { LlmToolOutputPart } from "../../../providers/llm/tool-output-part-schema.js";
+import { resultImages, type LlmToolOutputPart } from "../../../providers/llm/tool-output-part-schema.js";
 import { contractReadRow, getToolDisplay, resolveToolRowPresentation } from "../tools/tool-display-registry.js";
+import { imageRowFields } from "../tools/row-images.js";
 import { ordinaryToolRow } from "../tools/invocation-body.js";
 import type { ToolDisplay } from "../tools/types.js";
 import { sanitizeExternalText } from "../control-characters.js";
@@ -167,7 +168,6 @@ function extractResultText(content: LlmToolOutputPart[] | undefined): string | u
     // rendering it inside a tool body attributes it to the wrong speaker.
     if (part.type === "text" && isDeliveryConfirmationText(part.text)) continue;
     if (part.type === "text") lines.push(part.text);
-    else lines.push(`[image: ${part.mediaType}]`);
   }
   return lines.length > 0 ? lines.join("\n") : undefined;
 }
@@ -335,6 +335,8 @@ export function resolveTrackedToolResult(
   if (targetName !== undefined && tracked.kind === "standalone" && tracked.input) {
     presentResult(builder, tracked, toolUseId, resolveToolRowPresentation(tracked.toolName, tracked.input, executionCwd, { targetDescription: targetName }));
   }
+  const images = resultImages(rawContent);
+  if (images.length > 0) presentResult(builder, tracked, toolUseId, imageRowFields(images));
   if (outcome === "ok" && resultReadContract(details)) presentResult(builder, tracked, toolUseId, contractReadRow(tracked.toolName));
 }
 

@@ -10,7 +10,7 @@ import type { CommittedTree } from "../session/conversation/conversation-project
 import type { HandoffRejection, HandoffToolSchema } from "./tools/sessions/handoff-tool-schema.js";
 import type { InputSource, LogicalTurnStartedContext, TurnEndedContext, TurnParkedContext } from "../../infra/substrate/events/agent-loop-events.js";
 import type { ProviderRequestAuditWriter } from "./llm/provider-request-audit.js";
-import type { UsageSettlement } from "../session/history/usage-settlement.js";
+import type { UsageSettlementContext } from "./request/usage/attempt-settlement.js";
 import type { BackgroundExecutionOwner } from "./background-execution/background-execution-owner.js";
 import type { AfterToolCallHook } from "./loop/tool-calls/agent-loop-tools.js";
 import type { CacheRetention, ServingAttempt, StreamEvent, TurnModelClient } from "./llm/types.js";
@@ -305,14 +305,7 @@ export interface AgentLoopOptions {
     retire(requestId: string): void;
   };
   sessionEventWriter?: SessionFactWriter;
-  usageSettlement?: {
-    readonly settlement: UsageSettlement;
-    readonly profileId: string;
-    readonly budgetStreamId: string;
-    readonly identity: Parameters<UsageSettlement["begin"]>[0]["identity"];
-    readonly workflowAttemptId?: string;
-    readonly parentToolUseId?: string;
-  };
+  usageSettlement?: UsageSettlementContext;
   /** The shared runtime event store; tools writing non-session aggregates
    *  funnel through its single writer lane instead of opening a connection. */
   sessionEventStore?: AsyncEventStateReadSurface;

@@ -10,6 +10,8 @@ interface Request {
   attribution?: { model: string; reasoningEffort: string | null }
   generation?: GenerationMeasurement
   usageMeasured?: true
+  /** A request to an image model streams no tokens, so it is no request that these statistics lack a speed for. */
+  image?: true
 }
 /** One session's compact request evidence, as `reduceGenerationEvidence` folds it. */
 export interface GenerationEvidence {
@@ -19,7 +21,7 @@ export interface GenerationEvidence {
 }
 
 /** The facts that `reduceGenerationEvidence` folds. */
-export const GENERATION_EVIDENCE_FACT_TYPES = ["model.requested", "model.stream.summary.recorded", "model.usage.measured"] as const
+export const GENERATION_EVIDENCE_FACT_TYPES = ["model.requested", "model.image.requested", "model.stream.summary.recorded", "model.usage.measured"] as const
 
 export const initialGenerationEvidence = (): GenerationEvidence => ({ requests: {}, usageWithoutAttempt: false })
 
@@ -96,6 +98,7 @@ export function reduceGenerationEvidence(state: GenerationEvidence, event: Store
     return state
   }
   const fact = readProviderRequestAuditFact(event)
+  if (fact.type === "model.image.requested") state.requests[fact.payload.requestId] = { ...state.requests[fact.payload.requestId], image: true }
   if (fact.type === "model.requested") {
     const { requestId, model, reasoningEffort } = fact.payload
     state.requests[requestId] = { ...state.requests[requestId], attribution: { model, reasoningEffort: reasoningEffort ?? null } }
@@ -107,7 +110,7 @@ export function generationStatistics(state: GenerationEvidence): GenerationStati
   const values: GenerationStatistics[] = []
   for (const request of Object.values(state.requests)) {
     // Attribution alone can describe an in-flight request; only settled evidence contributes coverage.
-    if (!request.generation && !request.usageMeasured) continue
+    if (request.image || (!request.generation && !request.usageMeasured)) continue
     const measured = request.generation?.kind === "recorded" && request.generation.durationMs > 0
     const generation = request.generation
     const totals: Totals = generation?.kind === "recorded"

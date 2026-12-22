@@ -76,6 +76,7 @@
       "name": "flywheel-website",
       "devDependencies": {
         "astro": "^7.4.4",
+        "sharp": "^0.35.3",
         "typescript": "^7.0.2",
         "wrangler": "^4.157.0",
       },

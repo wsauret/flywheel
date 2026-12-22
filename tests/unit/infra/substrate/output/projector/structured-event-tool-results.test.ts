@@ -75,6 +75,20 @@ describe("resolveTrackedToolResult", () => {
     expect(toolBlock(builder).presentation).toEqual({ name: "Message to", detail: "Plan the release" });
   });
 
+  // PI-INTERACTION-223: clients read the bytes from the stored result, and a place that shows only text reads the names.
+  it("states the images of a result on its row by count and name, without their bytes or a line in the body", () => {
+    const builder = new StructuredOutputBuilder();
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "read-1", name: "read", presentation: { name: "Read", detail: "shot.png" }, timestamp: 1, status: "pending" });
+    resolveTrackedToolResult(builder, { kind: "standalone", toolName: "read", streamsInput: false }, "read-1", "ok", [
+      { type: "image", mediaType: "image/png", data: "aGk=", source: "shots/left.png" },
+      { type: "image", mediaType: "image/jpeg", data: "Ynll" },
+      { type: "text", text: "(640x480)" },
+    ]);
+    const block = toolBlock(builder);
+    expect(block).toMatchObject({ status: "completed", content: "(640x480)", imageCount: 2, imageText: "[image: shots/left.png]\n[image: image/jpeg]" });
+    expect(JSON.stringify(block)).not.toMatch(/aGk=|Ynll/);
+  });
+
   // PI-AGENT-131: the result, never the empty input, says that a call read its tool's contract.
   it("presents a call as a read of its tool's contract only when its ok result states it", () => {
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: tool result details, which the resolver receives as unknown

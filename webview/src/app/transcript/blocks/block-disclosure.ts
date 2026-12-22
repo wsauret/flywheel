@@ -11,7 +11,8 @@ interface BlockDisclosureState {
 }
 
 /** A reader's choices survive a reload. Without a choice a finished turn
- *  starts open, a growing group shows all calls and a tool starts closed. */
+ *  starts open, a growing group shows all calls, a generated picture shows and any other
+ *  tool starts closed. */
 export interface BlockDisclosure {
   state(sessionId: string, blockId: string): Accessor<BlockDisclosureState>
   /** Pass undefined to restore the default and omit the key on reload. */

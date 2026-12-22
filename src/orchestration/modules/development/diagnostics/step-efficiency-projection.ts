@@ -121,7 +121,8 @@ function applyProviderResponses(
 ): void {
   for (const request of providerRequests) {
     const response = request.response
-    if (!response || !inInterval(request.respondedAt, interval)) continue
+    // A picture is no step of an agent's work with its model, and the call that waits for it counts its time.
+    if (request.image !== undefined || !response || !inInterval(request.respondedAt, interval)) continue
     const entry = entryForRequest(entries, request.requestId, attemptForRequest)
     if (!entry) continue
     const parentToolUseId = request.usage?.parentToolUseId ?? request.prompt?.parentToolUseId

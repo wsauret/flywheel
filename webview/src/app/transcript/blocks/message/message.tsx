@@ -89,7 +89,7 @@ export function UserMessage(props: {
 }
 
 /** The previews of the images of a message, in attachment order; a click opens one in the viewer. */
-export function MessageImagePreviews(props: { images: HydratedOutputBlockBody["images"]; onImageLoad?: (() => void) | undefined }) {
+function MessageImagePreviews(props: { images: HydratedOutputBlockBody["images"]; onImageLoad?: (() => void) | undefined }) {
   const [viewing, setViewing] = createSignal<{ image: NonNullable<HydratedOutputBlockBody["images"]>[number]; label: string }>()
   return <>
     <Show when={props.images?.length}>

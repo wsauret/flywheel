@@ -24,7 +24,7 @@ import { enforceTurnBudget } from "../../tools/results/truncation.js";
 import { turnBudgetChars } from "../../compaction/compaction-policy.js";
 import { openToolExchangeSuffix } from "../../../session/conversation/tree/conversation-tree-context.js";
 import { recoveredToolResultEntryId } from "../../../session/conversation/indexes/recovered-result-ids.js";
-import { decodeLegacyFinalizedToolResultCheckpoint, decodeRecoverableCheckpoint, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, FinalizedToolResultCheckpointSchema, StoredImageFinalizedToolResultCheckpointSchema, type FinalizedToolResultCheckpoint, type RecoverableCheckpoint } from "../../../session/history/finalized-tool-result-checkpoint-schema.js";
+import { decodeLegacyFinalizedToolResultCheckpoint, decodeRecoverableCheckpoint, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, finalizedToolResultCheckpointKey, FinalizedToolResultCheckpointSchema, StoredImageFinalizedToolResultCheckpointSchema, type FinalizedToolResultCheckpoint, type RecoverableCheckpoint } from "../../../session/history/finalized-tool-result-checkpoint-schema.js";
 import { planStoredImages, readStoredContent, readStoredImages } from "../../../../infra/substrate/stored-images.js";
 import { buildSessionContent, stageSessionContentBatches, type SessionContentNodeRow } from "../../../../infra/substrate/session-content.js";
 import type { ToolStateReference } from "../../../../infra/substrate/session-content-schema.js";
@@ -86,7 +86,7 @@ export async function checkpointFinalizedToolResult(
   const parsed = checkpoint.content.some((part) => part.type === "image")
     ? decodeStoredImageCheckpoint({ ...checkpoint, version: 3, content: await storeImages(writer, checkpoint.content) })
     : decodeCheckpoint({ ...checkpoint, version: 2 });
-  const key = checkpointKey(parsed.conversationId, parsed.toolUseId);
+  const key = finalizedToolResultCheckpointKey(parsed.conversationId, parsed.toolUseId);
   const raw = JSON.stringify(parsed);
   await writer.putInFlight(FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, key, parsed);
   return { key, raw };
@@ -407,8 +407,4 @@ export function finalizedToolResultCheckpointSwaps(
     key: call.checkpoint.key,
     expectedRaw: call.checkpoint.raw,
   }] : []);
-}
-
-function checkpointKey(conversationId: string, toolUseId: string): string {
-  return `${conversationId}:${toolUseId}`;
 }

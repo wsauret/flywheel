@@ -84,7 +84,7 @@ export async function readExecutionEvidence(projectRoot: string, rootSessionId: 
 function requestEvidence(entry: ProviderRequestAuditEntry, measured: ReadonlySet<string>): RequestEvidence {
   // Current attempts use their UUID as requestId before usage exists. Historical
   // audits establish an attemptId only through model.usage.recorded v3.
-  const attemptId = entry.usage?.attemptId ?? (entry.auditVersion === 5 || entry.auditVersion === 6 ? entry.requestId : undefined);
+  const attemptId = entry.usage?.attemptId ?? (entry.image !== undefined || entry.auditVersion === 5 || entry.auditVersion === 6 ? entry.requestId : undefined);
   const candidate = entry.request?.accessProviderCandidate;
   return {
     requestId: entry.requestId,
@@ -98,7 +98,7 @@ function requestEvidence(entry: ProviderRequestAuditEntry, measured: ReadonlySet
     durationMs: entry.response?.durationMs,
     dispatchState: entry.dispatchState ?? "unknown",
     completionState: entry.completionState ?? "unknown",
-    purpose: entry.prompt?.requestPurpose === "compaction" ? "compaction" : "normal",
+    purpose: entry.image !== undefined ? "image" : entry.prompt?.requestPurpose === "compaction" ? "compaction" : "normal",
     model: entry.request?.model,
     accessProvider: entry.request?.accessProvider,
     accessProviderCandidate: candidate === undefined ? undefined : candidate.kind === "subscription"

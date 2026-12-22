@@ -18,6 +18,7 @@ import type { AgentOptions, RunnableAgentOptions } from "../../../../../src/orch
 import type { RuntimeToolInput } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import type { FirstPartyModuleComposition } from "../../../../../src/orchestration/module-contract/module-catalog.js"
+import { noAccountRequests } from "../../../../helpers/account-requests.js"
 import { unusedSessionMessaging } from "../../../../helpers/child-session-control.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { testDirectories } from "../../../../helpers/directories.js"
@@ -76,7 +77,7 @@ async function treeAgent(root: string, sessionId: string, purpose: AgentOptions[
     },
     captureProviderConnection: async () => { throw new Error("unused in this test") },
     runtimeSurfaces: {
-      launcher: refusingLauncher,
+      accountRequests: noAccountRequests, launcher: refusingLauncher,
       background,
       foregroundBashHold: createForegroundBashHoldController(() => {}),
       ...(held.shellWriteGuard ? { enforcedShellWriteGuard: async () => held.shellWriteGuard?.() ?? true } : {}),
@@ -235,8 +236,8 @@ describe("the module capture of a chat tree's shared host", () => {
     }
     const unattended = { available: () => true, admit: async () => { throw new Error("unused in this test") }, unattended: true as const }
     for (const [root, capabilityAccess, expected] of [
-      ["root-attended-forms", undefined, ["computer", "definition_overrides", "memory", "message_session", "skill_manage", "subagent", "web"]],
-      ["root-unattended-forms", unattended, ["computer", "definition_overrides", "list", "memory", "message_session", "search", "skill_manage", "subagent", "web"]],
+      ["root-attended-forms", undefined, ["computer", "definition_overrides", "generate_image", "memory", "message_session", "skill_manage", "subagent", "web"]],
+      ["root-unattended-forms", unattended, ["computer", "definition_overrides", "generate_image", "list", "memory", "message_session", "search", "skill_manage", "subagent", "web"]],
     ] as const) {
       const agents = await Promise.all(BELOW_ROOT.map((purpose, index) =>
         treeAgent(root, `agent-${index}`, purpose, () => ALL, capabilityAccess ? { capabilityAccess } : {})))
