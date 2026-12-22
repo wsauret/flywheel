@@ -16,9 +16,9 @@ import {
   parseRecallTime,
   recallUntilExclusive,
   RECALL_LIST_PAGE_SIZE,
-  RECALL_PAGE_SIZE,
   RECALL_RANGE_DEFAULT_COUNT,
   RECALL_READ_DEFAULT_LIMIT,
+  recallSearchPageSize,
   type RecallChat,
   type RecallHit,
   type RecallInput,
@@ -57,7 +57,7 @@ export async function projectRecall(deps: ProjectRecallDeps, input: RecallInput,
   const scoped = await readScopedEntries(deps.store, target.conversationId, "lineage", upperPosition, { foreign: true })
   const conversation = { sessionId: target.id, ...(target.name === undefined ? {} : { title: target.name }) }
   if (operation.kind === "recent") return { ...recentResult(scoped), conversation }
-  if (input.from !== undefined) return { ...rangeResult(scoped, input.from, input.count ?? RECALL_RANGE_DEFAULT_COUNT, input.limit), conversation }
+  if (input.from !== undefined) return { ...rangeResult(scoped, input.from, input.count ?? RECALL_RANGE_DEFAULT_COUNT, input.limit ?? RECALL_READ_DEFAULT_LIMIT), conversation }
   return { ...expandResult(scoped, input.expand ?? [], input.offset ?? 0, input.limit ?? RECALL_READ_DEFAULT_LIMIT), conversation }
 }
 
@@ -74,7 +74,8 @@ async function searchChats(deps: ProjectRecallDeps, chats: readonly TranscriptSe
   const filter = await searchRowFilter(db, deps.store, input, { match, conversationIds, upperPosition }, PROJECT_DEFAULT_ROLES)
   const folds = new Map<string, ScopedEntries>()
   const admitted: { readonly row: RankedRecallRow; readonly scoped: ScopedEntries; readonly index: number }[] = []
-  let skip = (Math.max(1, input.page ?? 1) - 1) * RECALL_PAGE_SIZE
+  const pageSize = recallSearchPageSize(input.limit)
+  let skip = (Math.max(1, input.page ?? 1) - 1) * pageSize
   for (const row of rankedRecallRows(db, { ...filter, match, conversationIds, upperPosition })) {
     let scoped = folds.get(row.conversationId)
     if (scoped === undefined) {
@@ -88,9 +89,9 @@ async function searchChats(deps: ProjectRecallDeps, chats: readonly TranscriptSe
       continue
     }
     admitted.push({ row, scoped, index })
-    if (admitted.length > RECALL_PAGE_SIZE) break
+    if (admitted.length > pageSize) break
   }
-  const hits = admitted.slice(0, RECALL_PAGE_SIZE).map(({ row, scoped, index }): RecallHit => {
+  const hits = admitted.slice(0, pageSize).map(({ row, scoped, index }): RecallHit => {
     // SAFETY: the ranked rows come only from the conversations of `byConversation`.
     const chat = byConversation.get(row.conversationId)!
     const timestamp = scoped.entriesById[row.entryId]?.timestamp
@@ -104,7 +105,7 @@ async function searchChats(deps: ProjectRecallDeps, chats: readonly TranscriptSe
       ...(timestamp === undefined ? {} : { timestamp }),
     }
   })
-  return { hits, hasMore: admitted.length > RECALL_PAGE_SIZE }
+  return { hits, hasMore: admitted.length > pageSize }
 }
 
 /** The root chats that were active between `since` and `until`, newest activity first; with a query, the chats with
