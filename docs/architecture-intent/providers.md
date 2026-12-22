@@ -128,7 +128,7 @@ Not: A provider-wide catalog or credential cache that reads across profiles.
 
 ## ARCH-PROVIDERS-008: Profile identity is immutable and its name is metadata
 
-A profile's identifier is immutable, and its mutable display name lives in profile metadata. A rename replaces only that metadata, so bindings, markers, environment references, credentials, and catalog evidence never move.
+A profile's identifier is immutable and lowercase, and its mutable display name, spelled as the person typed it, lives in profile metadata. Text becomes an identifier once, where it enters the program. A profile directory keeps the spelling that an earlier release gave it, because the Claude engine names its keychain item after the exact path. A rename replaces only that metadata, so bindings, markers, environment references, credentials, and catalog evidence never move.
 
 ## ARCH-PROVIDERS-009: One profile owner resolves the effective profile
 

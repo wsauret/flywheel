@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { AuthProfileIdSchema } from "../../../infra/platform/auth-profile-id-schema.js"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { CanonicalDirectorySchema, RoleAssignmentEntryV1Schema, RoleAssignmentsV1Schema, RoleAssignmentEntrySchema, RoleAssignmentsSchema, HistoricalRoleAssignmentSnapshotSchema, ReplayedSessionSchema, SalvagedSessionSchema, SessionSchema, recoverRoleAssignmentSnapshot, type ReplayedSession, type RoleSettingEntry, type RoleSettings, type SalvagedSession, type Session } from "./schemas.js"
 import { normalizeRoleAssignments } from "../../config/retired-config-names.js"
@@ -26,7 +27,7 @@ const SessionAuthProfileSelectedSchema = defineFact({
   type: "session.auth.profile.selected",
   version: 1,
   actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ authProfileId: Schema.NonEmptyString }),
+  payload: Schema.Struct({ authProfileId: AuthProfileIdSchema }),
 })
 
 const SessionLabelUpdatedSchema = defineFact({

@@ -36,7 +36,7 @@ describe("headless auth snapshot", () => {
     const { directory, path } = fixture(JSON.stringify(bundle))
     try {
       const consumed = consumeHeadlessAuthSnapshot(path, PROVIDERS)
-      expect(consumed).toEqual(bundle)
+      expect(consumed).toEqual({ ...bundle, profile: "work" })
       expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow("A snapshot works for one run only")
       const snapshot = await captureHeadlessSnapshotConnection(consumed, directory, PROVIDERS)
       expect(snapshot.connection.oauthPersistence).toBe("access-only")

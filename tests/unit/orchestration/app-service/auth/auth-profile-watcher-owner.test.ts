@@ -16,12 +16,12 @@ import { seedWorkflowRuns } from "../../workflow-host/_workflow-host-fixtures.js
 const temporary = temporaryDirectories()
 
 const DEFAULTS: AuthProfileResolution = {
-  id: "Personal",
-  persistedId: "Personal",
+  id: "personal",
+  persistedId: "personal",
   displayName: "Personal",
   source: "sticky",
-  directory: "/scratch/auth/Personal",
-  availableProfiles: [{ id: "Personal", displayName: "Personal" }],
+  directory: "/scratch/auth/personal",
+  availableProfiles: [{ id: "personal", displayName: "Personal" }],
   projectBinding: undefined,
   retirements: {},
 }
@@ -165,7 +165,7 @@ describe("auth owner subscription", () => {
    *  reader, and every workflow reconciliation resolves its run. */
   const subscribe = async (workflows: number) => {
     const dir = temporary("flywheel-auth-owner-runs-")
-    const { store, base, manager } = await seedWorkflowRuns(dir, Array.from({ length: workflows }, () => "Personal"))
+    const { store, base, manager } = await seedWorkflowRuns(dir, Array.from({ length: workflows }, () => "personal"))
     const { reader, take } = countStateRequests(base)
     const runs = createWorkflowRunReader(reader)
     let lists = 0

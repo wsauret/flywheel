@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { AuthProfileIdSchema } from "../../../platform/auth-profile-id-schema.js";
 
 const NonNegativeInteger = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const NonNegativeFinite = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0));
@@ -8,7 +9,7 @@ const Uuid = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5
 const UsageAttemptFields = {
   attemptId: Uuid,
   occurredAt: Schema.String,
-  profileId: Schema.NonEmptyString,
+  profileId: AuthProfileIdSchema,
   attribution: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("candidate"), providerId: Schema.NonEmptyString, instanceId: Schema.optional(Schema.NonEmptyString) }),
     Schema.Struct({ kind: Schema.Literal("unattributed") }),

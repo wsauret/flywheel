@@ -194,6 +194,31 @@ describe("usage authority", () => {
     reopened.dispose();
   });
 
+  test("counts the usage that an earlier release recorded under a mixed-case profile id, and settles its replay once", () => {
+    const { root, store } = authority();
+    const prior = entry({ profileId: "work" });
+    store.append(entry());
+    store.dispose();
+    const file = subscriptionUsageAuthorityDbFile(root);
+    const db = new Database(file);
+    const recorded = { attempt: entry().attemptId, json: JSON.stringify({ ...JSON.parse(db.query<{ entry_json: string }, []>("select entry_json from usage_ledger").get()!.entry_json), profileId: "Work" }) };
+    db.query("update usage_ledger set profile_id = 'Work', entry_json = ? where attempt_id = ?").run(recorded.json, recorded.attempt);
+    db.exec("update usage_ledger_hourly_v2 set profile_id = 'Work'; update subscription_usage_authority set profile_id = 'Work'");
+    db.close();
+
+    const range = { startMs: Date.parse("2025-01-01T00:00:00.000Z"), endMs: Date.parse("2025-02-01T00:00:00.000Z") };
+    for (let open = 0; open < 2; open += 1) {
+      const reopened = createUsageAuthority({ profileDir: root, profileId: "work", now: () => Date.parse("2025-01-20T00:00:00.000Z") });
+      expect(reopened.profileId).toBe("work");
+      expect(reopened.append(prior)).toEqual({ kind: "duplicate" });
+      expect(reopened.append(entry({ profileId: "work", attemptId: "00000000-0000-4000-8000-000000000003" }))).toEqual({ kind: open === 0 ? "appended" : "duplicate" });
+      expect(reopened.rangeEntries(range).groups).toEqual([expect.objectContaining({ attempts: 2, estimatedUsd: 0.5 })]);
+      expect(reopened.hourlySpend(range).groups).toEqual([expect.objectContaining({ attempts: 2, estimatedUsd: 0.5 })]);
+      reopened.dispose();
+    }
+    expect(() => createUsageAuthority({ profileDir: root, profileId: "personal" })).toThrow("does not match the active profile");
+  });
+
   test("runs the subscription migration once when opening the composed authority", () => {
     const migration = spyOn(subscriptionUsageMigration, "migrateSubscriptionUsageAuthority");
     const root = mkdtempSync(join(tmpdir(), "usage-authority-single-migration-"));
@@ -221,19 +246,19 @@ describe("usage authority", () => {
     migrated.close();
   });
 
-  test("migrates intermediate v3 ledger rows and removes the dead in-flight table", () => {
+  test.each(["default", "Work"])("migrates the intermediate v3 ledger rows of profile %s and removes the dead in-flight table", (recordedId) => {
     const root = mkdtempSync(join(tmpdir(), "usage-authority-v3-"));
     roots.push(root);
     const file = subscriptionUsageAuthorityDbFile(root);
     const db = new Database(file, { create: true });
-    const priorEntry = entry();
+    const priorEntry = entry({ profileId: recordedId });
     const { currency: _currency, coverage: _coverage, ...v3Entry } = priorEntry;
-    db.exec("create table subscription_usage_authority (id integer primary key, protocol_version integer not null, profile_id text not null, revision integer not null, tracking_start text not null); insert into subscription_usage_authority values (0, 3, 'default', 1, '2025-01-01T00:00:00.000Z'); create table usage_in_flight (attempt_id text primary key, owner text not null, lease_expires_at_ms integer not null)");
+    db.exec(`create table subscription_usage_authority (id integer primary key, protocol_version integer not null, profile_id text not null, revision integer not null, tracking_start text not null); insert into subscription_usage_authority values (0, 3, '${recordedId}', 1, '2025-01-01T00:00:00.000Z'); create table usage_in_flight (attempt_id text primary key, owner text not null, lease_expires_at_ms integer not null)`);
     db.exec(`create table usage_ledger (attempt_id text primary key, occurred_at_ms integer not null, profile_id text not null, classification text not null, input_tokens integer not null, output_tokens integer not null, cache_read_tokens integer not null, cache_write_tokens integer not null, reasoning_tokens integer not null, estimated_usd real, entry_json text not null)`);
     db.query("insert into usage_ledger values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(priorEntry.attemptId, Date.parse(priorEntry.occurredAt), priorEntry.profileId, priorEntry.classification, priorEntry.tokens.input, priorEntry.tokens.output, priorEntry.tokens.cacheRead, priorEntry.tokens.cacheWrite, priorEntry.tokens.reasoning, priorEntry.price.kind === "priced" ? priorEntry.price.estimatedUsd : null, JSON.stringify(v3Entry));
     db.close();
 
-    const store = createUsageAuthority({ profileDir: root, profileId: "default", now: () => Date.parse("2025-01-20T00:00:00.000Z") });
+    const store = createUsageAuthority({ profileDir: root, profileId: recordedId.toLowerCase(), now: () => Date.parse("2025-01-20T00:00:00.000Z") });
     expect(store.append(priorEntry)).toEqual({ kind: "duplicate" });
     const incarnation = store.incarnation();
     expect(incarnation).toMatch(/^[0-9a-f-]{36}$/);
@@ -245,7 +270,7 @@ describe("usage authority", () => {
     expect(migrated.query<{ name: string }, []>("select name from sqlite_master where type = 'table' and name = 'usage_in_flight'").get()).toBeNull();
     expect(JSON.parse(migrated.query<{ entry_json: string }, []>("select entry_json from usage_ledger").get()?.entry_json ?? "{}")).toMatchObject({ currency: "USD" });
     migrated.close();
-    const reopened = createUsageAuthority({ profileDir: root, profileId: "default" });
+    const reopened = createUsageAuthority({ profileDir: root, profileId: recordedId.toLowerCase() });
     expect(reopened.incarnation()).toBe(incarnation);
     reopened.dispose();
   });

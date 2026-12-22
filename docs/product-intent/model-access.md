@@ -354,7 +354,7 @@ Flywheel handles content refusals privately, including after restart. When a pro
 
 ## PI-MODEL-032: The environment and the project select the auth profile
 
-Flywheel uses the auth profile that the auth profile environment setting names, by exact ID or else by a unique case-insensitive display name. Otherwise it uses the current project's bound profile, then the last profile chosen for new chats, then Default. A profile named by the environment applies to that process only and never changes a saved choice. While the environment names the profile, that process cannot switch to another profile or delete the named one. A project's profile binding is private to the person's account and is never stored in the project.
+Flywheel uses the auth profile that the auth profile environment setting names, by exact ID, else by unique display name, else by ID, the last two in any letter case. Otherwise it uses the current project's bound profile, then the last profile chosen for new chats, then Default. A profile named by the environment applies to that process only and never changes a saved choice. While the environment names the profile, that process cannot switch to another profile or delete the named one. A project's profile binding is private to the person's account and is never stored in the project.
 
 ## PI-MODEL-100: Available models opens the account's model list
 

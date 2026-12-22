@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { CLIENT_IDENTITY_PATTERN } from "../runtime/client-identity.js"
 import { RuntimeClientDiagnosticSchema } from "../runtime/runtime-client-diagnostics.js"
 import { RuntimeCursorIdentitySchema } from "./runtime-cursor-schemas.js"
+import { AuthProfileIdSchema } from "../../infra/platform/auth-profile-id-schema.js"
 import { ChatInputObjectSchema } from "../../infra/substrate/events/chat-input-schema.js"
 import { BackgroundWorkRowSchema, SessionBackgroundWorkQuerySchema, SessionBackgroundWorkResultSchema } from "../session/background-index-protocol-types.js"
 import { ChatSettlementQuerySchema, ChatSettlementResultSchema, SettlementPatchPayloadSchema } from "../session/chat-settlement-protocol-types.js"
@@ -319,7 +320,7 @@ type FrontendMutationEncoded =
   | { type: "auth.login.complete"; operationId: string; input: string }
 
 const SubscriptionSpendConsentMutationBaseSchema = {
-  profileId: Schema.NonEmptyString,
+  profileId: AuthProfileIdSchema,
   usageGeneration: NonNegativeInt,
   authorityIncarnation: Schema.NonEmptyString,
   authorityRevision: NonNegativeInt,
@@ -357,22 +358,22 @@ export const FrontendMutationSchema: Schema.Codec<FrontendMutation, FrontendMuta
   Schema.Struct({ type: Schema.Literal("session.rename"), sessionId: Schema.String, title: Schema.optionalKey(Schema.String), shortTitle: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ type: Schema.Literal("question.answer"), sessionId: Schema.String, toolUseId: Schema.String, answers: Schema.Record(Schema.String, AgentInputAnswerSchema) }),
   Schema.Struct({ type: Schema.Literal("question.cancel"), sessionId: Schema.String, toolUseId: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("auth.refresh"), profileId: Schema.String, operationId: Schema.NonEmptyString }),
-  Schema.Struct({ type: Schema.Literal("auth.catalog.refresh"), scope: Schema.Union([RuntimeAuthStatusScopeSchema, Schema.Struct({ kind: Schema.Literal("profile"), profileId: Schema.NonEmptyString })]) }),
-  Schema.Struct({ type: Schema.Literal("auth.login"), providerId: Schema.String, apiKey: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)), instanceId: Schema.optionalKey(Schema.String), loginQuestionId: Schema.optionalKey(Schema.NonEmptyString), profileId: Schema.optionalKey(Schema.NonEmptyString), openBrowser: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ type: Schema.Literal("auth.refresh"), profileId: AuthProfileIdSchema, operationId: Schema.NonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("auth.catalog.refresh"), scope: Schema.Union([RuntimeAuthStatusScopeSchema, Schema.Struct({ kind: Schema.Literal("profile"), profileId: AuthProfileIdSchema })]) }),
+  Schema.Struct({ type: Schema.Literal("auth.login"), providerId: Schema.String, apiKey: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)), instanceId: Schema.optionalKey(Schema.String), loginQuestionId: Schema.optionalKey(Schema.NonEmptyString), profileId: Schema.optionalKey(AuthProfileIdSchema), openBrowser: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.Struct({ type: Schema.Literal("auth.login.answer"), providerId: Schema.String, operationId: Schema.NonEmptyString, answer: Schema.String }),
   Schema.Struct({ type: Schema.Literal("auth.login.complete"), operationId: Schema.NonEmptyString, input: Schema.RedactedFromValue(Schema.NonEmptyString) }),
   Schema.Struct({ type: Schema.Literal("auth.login.cancel"), loginQuestionId: Schema.optionalKey(Schema.NonEmptyString), operationId: Schema.optionalKey(Schema.NonEmptyString) }),
   Schema.Struct({ type: Schema.Literal("auth.login.decline"), providerId: Schema.String, loginQuestionId: Schema.NonEmptyString }),
-  Schema.Struct({ type: Schema.Literal("auth.account.disconnect"), providerId: Schema.String, instanceId: Schema.optionalKey(Schema.String), profileId: Schema.optionalKey(Schema.NonEmptyString) }),
-  Schema.Struct({ type: Schema.Literal("auth.account.rename"), providerId: Schema.String, instanceId: Schema.String, label: Schema.optionalKey(Schema.String), profileId: Schema.optionalKey(Schema.NonEmptyString) }),
+  Schema.Struct({ type: Schema.Literal("auth.account.disconnect"), providerId: Schema.String, instanceId: Schema.optionalKey(Schema.String), profileId: Schema.optionalKey(AuthProfileIdSchema) }),
+  Schema.Struct({ type: Schema.Literal("auth.account.rename"), providerId: Schema.String, instanceId: Schema.String, label: Schema.optionalKey(Schema.String), profileId: Schema.optionalKey(AuthProfileIdSchema) }),
   Schema.Struct({ type: Schema.Literal("auth.local.add"), address: Schema.String, id: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ type: Schema.Literal("auth.local.remove"), id: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("auth.profile.select"), scope: RuntimeAuthProfileWriteScopeSchema, id: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("auth.profile.select"), scope: RuntimeAuthProfileWriteScopeSchema, id: AuthProfileIdSchema }),
   Schema.Struct({ type: Schema.Literal("auth.profile.create"), scope: RuntimeAuthProfileWriteScopeSchema, displayName: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("auth.profile.rename"), scope: RuntimeAuthProfileDefaultScopeSchema, id: Schema.String, displayName: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("auth.profile.delete"), scope: RuntimeAuthProfileDefaultScopeSchema, id: Schema.String, successorId: Schema.NullOr(Schema.String) }),
-  Schema.Struct({ type: Schema.Literal("auth.profile.bind_current_project"), scope: RuntimeAuthProfileDefaultScopeSchema, id: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("auth.profile.rename"), scope: RuntimeAuthProfileDefaultScopeSchema, id: AuthProfileIdSchema, displayName: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("auth.profile.delete"), scope: RuntimeAuthProfileDefaultScopeSchema, id: AuthProfileIdSchema, successorId: Schema.NullOr(AuthProfileIdSchema) }),
+  Schema.Struct({ type: Schema.Literal("auth.profile.bind_current_project"), scope: RuntimeAuthProfileDefaultScopeSchema, id: AuthProfileIdSchema }),
   Schema.Struct({ type: Schema.Literal("auth.profile.unbind_current_project"), scope: RuntimeAuthProfileDefaultScopeSchema }),
   RuntimeConfigMutationSchema,
   Schema.Struct({ type: Schema.Literal("settings.set_module"), moduleId: BinaryModuleIdSchema, expected: Schema.Boolean, enabled: Schema.Boolean }),

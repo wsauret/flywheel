@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { SQLiteError } from "bun:sqlite";
 import { errorMessage } from "../../../diagnostics/error-message.js";
+import { AuthProfileIdSchema } from "../../../platform/auth-profile-id-schema.js";
 import type { SubscriptionAccountIdentity } from "../../auth/subscription/subscription-account-identity.js";
 import { SubscriptionUsageMetricSchema, SubscriptionUsageResetCreditsSchema, SubscriptionUsageSpendSourceSchema, type SubscriptionUsageResetCredits, type SubscriptionUsageSpendSource } from "./subscription-usage.js";
 
@@ -349,7 +350,7 @@ function decodeResetCredits(value: string, at: string) {
 
 export function decodeMetadata(value: unknown): RawMetadata {
   try {
-    return Schema.decodeUnknownSync(Schema.Struct({ protocol_version: PositiveInteger, profile_id: Schema.NonEmptyString, revision: NonNegativeInteger }), { onExcessProperty: "error" })(value);
+    return Schema.decodeUnknownSync(Schema.Struct({ protocol_version: PositiveInteger, profile_id: AuthProfileIdSchema, revision: NonNegativeInteger }), { onExcessProperty: "error" })(value);
   } catch (error) {
     throw new SubscriptionUsageCorruptError("authority metadata", errorMessage(error));
   }

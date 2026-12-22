@@ -39,6 +39,29 @@ describe("subscription spend consent store", () => {
     access.close();
   });
 
+  test("keeps the decisions that an earlier release recorded under a mixed-case profile id", async () => {
+    const root = temporaryDirectory("subscription-consent-mixed-case-");
+    const access = await new AuthProfileStore(root).create("work", "Work");
+    const store = createSubscriptionSpendConsentStore({ profileId: "work", access, currentAccounts: accountsNow("account-a").currentAccounts });
+    const account = createSubscriptionAccountIdentity("chatgpt", "instance-a", "account-a");
+    const prepaid = createSubscriptionSpendEnvelope("work", account, "prepaid");
+    const automatic = createSubscriptionSpendEnvelope("work", account, "automatic");
+    const initial = await store.read([prepaid]);
+    await store.save({ expectedIncarnation: initial.incarnation, expectedRevision: 0, envelopes: [prepaid], reviewedEnvelopeIds: [prepaid.id], acceptedEnvelopeIds: [prepaid.id] });
+    const file = "subscription-spend-consent-v1.sqlite";
+    const db = Database.deserialize(Buffer.from(access.readFile(file, 1024 * 1024)!.toString("utf8"), "base64"));
+    db.exec("update authority set profile_id = 'Work'");
+    db.query("update decisions set envelope_id = ?").run(createSubscriptionSpendEnvelope("Work", account, "prepaid").id);
+    access.writeFile(file, Buffer.from(db.serialize()).toString("base64"));
+    db.close();
+
+    const read = await store.read([prepaid, automatic]);
+    expect(read).toMatchObject({ profileId: "work", incarnation: initial.incarnation, revision: 1, envelopes: [{ status: "accepted" }, { status: "unreviewed" }] });
+    await store.save({ expectedIncarnation: read.incarnation, expectedRevision: 1, envelopes: [prepaid, automatic], reviewedEnvelopeIds: [automatic.id], acceptedEnvelopeIds: [] });
+    expect((await store.read([prepaid, automatic])).envelopes.map(({ status }) => status)).toEqual(["accepted", "declined"]);
+    access.close();
+  });
+
   test("preserves decisions for temporarily absent unchanged envelopes", async () => {
     const root = temporaryDirectory("subscription-consent-retained-");
     const access = await new AuthProfileStore(root).create("work", "Work");

@@ -23,9 +23,10 @@ import { openTerminalRelayClient } from "../terminal/terminal-device-store.js"
 import { createProjectFrom, pairedMachineAwake, presenceSettled } from "../terminal/terminal-remote.js"
 import { clonesFromGitHub, signInToGitHub } from "./machine-github-sign-in.js"
 import { flywheelFiles, receiveSetupFiles, sendSetupFiles } from "./machine-files.js"
+import { selectedAuthProfile } from "../../../auth/auth-profile-manager.js"
 import { environmentFiles, inspectMachineProject, localClone, machineHome, machineProject, requestedRepositoryName, type MachineProject } from "./machine-repository.js"
 import { installRepositoryTools, repositoryToolsCommand } from "./machine-repository-tools.js"
-import { authProfiles, namedProfile, profileSendDependencies, sendNamedProfile, type NamedProfile } from "./profile-send.js"
+import { authProfiles, profileSendDependencies, sendNamedProfile, type NamedProfile } from "./profile-send.js"
 import { MACHINE_SETUP_USAGE } from "./usage.js"
 
 /** The relay client as setup uses it: the machine picker, which it ends. */
@@ -144,7 +145,7 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
   let named: NamedProfile | undefined
   if (request.profile !== undefined) {
     const profiles = await deps.profiles()
-    named = namedProfile(profiles, request.profile)
+    named = selectedAuthProfile(profiles, request.profile)
     if (named === undefined) {
       deps.error(`This computer has no auth profile named ${request.profile}.${profiles.length === 0 ? "" : ` Its profiles are ${profiles.map(({ displayName }) => displayName).join(", ")}.`}`)
       return 1
@@ -582,7 +583,7 @@ async function chooseProfile(deps: SetupSteps): Promise<NamedProfile | undefined
   for (;;) {
     const answer = await deps.prompt(`Auth profile to send: ${profiles.map(({ displayName }) => displayName).join(", ")} (Enter: skip) `)
     if (answer === "") return undefined
-    const profile = namedProfile(profiles, answer)
+    const profile = selectedAuthProfile(profiles, answer)
     if (profile !== undefined) return profile
     deps.print(`This computer has no auth profile named ${answer}.`)
   }

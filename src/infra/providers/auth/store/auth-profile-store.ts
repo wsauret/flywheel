@@ -9,7 +9,7 @@ import { lockedJsonRevision } from "./locked-json-store.js";
 import { AUTH_STORE_FILE } from "./auth-store-types.js";
 import { AUTH_PROFILE_RETIREMENTS_FILE, readAuthProfileRetirements, retireAuthProfile, type AuthProfileRetirements } from "./auth-profile-retirements.js";
 import { ensurePrivateRootDirectory } from "../../../platform/files/private-path.js";
-import { isAuthProfileDisplayName, requireAuthProfileDisplayName, requireAuthProfileName } from "../../../platform/files/paths.js";
+import { authProfileDirectories, isAuthProfileDisplayName, requireAuthProfileDisplayName, requireAuthProfileId } from "../../../platform/files/paths.js";
 import { heldDirectoryDerivation, leaseDirectoryWatch, noteDirectoryChange, type DirectoryWatchLease } from "../../../platform/files/watched-directory-values.js";
 
 const AUTH_DIRECTORY = "auth";
@@ -126,9 +126,9 @@ export class AuthProfileAccess {
 /** Admit an existing profile directory without creating a missing component. */
 export function openExistingAuthProfileDirectory(directory: string): AuthProfileAccess {
   const resolved = resolve(directory);
-  const id = requireAuthProfileName(basename(resolved));
+  const id = requireAuthProfileId(basename(resolved));
   const parentPath = dirname(resolved);
-  const profile = openExistingContainedDirectory(parentPath, [id], { noFollowBase: true, privateDirectories: true });
+  const profile = openExistingContainedDirectory(parentPath, [basename(resolved)], { noFollowBase: true, privateDirectories: true });
   if (profile === undefined) throw new AuthProfileDirectoryNotFoundError(resolved);
   const parent = openExistingContainedDirectory(dirname(parentPath), [basename(parentPath)], { noFollowBase: true });
   if (parent === undefined) {
@@ -307,7 +307,7 @@ export class AuthProfileStore {
       return {
         profiles: this.#list(auth),
         retirements: readAuthProfileRetirements(auth),
-        stickyProfile: bytes === undefined ? undefined : requireAuthProfileName(bytes.toString("utf8")),
+        stickyProfile: bytes === undefined ? undefined : requireAuthProfileId(bytes.toString("utf8")),
       };
     } finally {
       auth.close();
@@ -341,7 +341,7 @@ export class AuthProfileStore {
   }
 
   async writeStickyProfile(id: string): Promise<void> {
-    requireAuthProfileName(id);
+    requireAuthProfileId(id);
     const auth = this.#openAuth(true);
     if (auth === undefined) throw new Error("created auth directory is absent");
     try {
@@ -356,14 +356,13 @@ export class AuthProfileStore {
     const profiles = auth.openExistingChild(PROFILES_DIRECTORY);
     if (profiles === undefined) return [];
     try {
-      return profiles.directoryEntryNames()
-        .filter((entry) => entry !== PROFILE_LOCKS_DIRECTORY && !Object.hasOwn(retired, entry))
-        .map((entry) => {
-          const id = requireAuthProfileName(entry);
-          const profile = profiles.openExistingChild(id);
+      return [...authProfileDirectories(profiles.directoryEntryNames().filter((name) => name !== PROFILE_LOCKS_DIRECTORY))]
+        .filter(([id]) => !Object.hasOwn(retired, id))
+        .map(([id, name]) => {
+          const profile = profiles.openExistingChild(name);
           if (profile === undefined) throw new Error(`auth profile does not exist: ${id}`);
           try {
-            return readProfileDescriptor(profile, id);
+            return readProfileDescriptor(profile, id, name);
           } finally {
             profile.close();
           }
@@ -440,21 +439,22 @@ export class AuthProfileStore {
    *  can yield between mutations of one operation while `inspect` reads. */
   #operation(auth: ContainedDirectory): AuthProfileOperation {
     const profiles = () => auth.openChild(PROFILES_DIRECTORY, { privateDirectories: true });
-    const authDirectory = (id: string): string => resolve(this.#catalogPath, PROFILES_DIRECTORY, id);
+    const authDirectory = (name: string): string => resolve(this.#catalogPath, PROFILES_DIRECTORY, name);
+    const directoryName = (directory: ContainedDirectory, id: string): string => authProfileDirectories(directory.directoryEntryNames()).get(id) ?? id;
     const changed = (name?: string): void => { noteDirectoryChange(this.#catalogPath, name); };
     return {
       list: () => this.#list(auth),
       retirements: () => readAuthProfileRetirements(auth),
-      retire: (id, successorId) => {
-        requireAuthProfileName(id);
-        requireAuthProfileName(successorId);
+      retire: (reference, successor) => {
+        const id = requireAuthProfileId(reference);
+        const successorId = requireAuthProfileId(successor);
         const live = this.#list(auth);
         const source = findLogicalAuthProfile(live, readAuthProfileRetirements(auth), id);
         if (id === successorId || source === undefined || !live.some((profile) => profile.id === successorId)) throw new Error("profile transfer requires distinct live source and destination");
         try { retireAuthProfile(auth, id, successorId); } finally { changed(AUTH_PROFILE_RETIREMENTS_FILE); }
       },
-      discardUnpublished: async (id) => {
-        requireAuthProfileName(id);
+      discardUnpublished: async (reference) => {
+        const id = requireAuthProfileId(reference);
         const directory = profiles();
         const locks = this.#profileLocks(auth);
         const hold = await acquireLockIn(locks, profileLockName(id));
@@ -475,20 +475,21 @@ export class AuthProfileStore {
           directory.close();
         }
       },
-      open: (id) => {
-        requireAuthProfileName(id);
+      open: (reference) => {
+        const id = requireAuthProfileId(reference);
         if (Object.hasOwn(readAuthProfileRetirements(auth), id)) return undefined;
         const directory = profiles();
-        const profile = directory.openExistingChild(id);
+        const name = directoryName(directory, id);
+        const profile = directory.openExistingChild(name);
         directory.close();
-        return profile === undefined ? undefined : new AuthProfileAccess(profile, this.#profileLocks(auth), id, authDirectory(id));
+        return profile === undefined ? undefined : new AuthProfileAccess(profile, this.#profileLocks(auth), id, authDirectory(name));
       },
-      create: (id, displayName) => {
-        requireAuthProfileName(id);
+      create: (reference, displayName) => {
+        const id = requireAuthProfileId(reference);
         if (Object.hasOwn(readAuthProfileRetirements(auth), id)) throw new Error(`auth profile id is retired: ${id}`);
         if (displayName !== undefined) requireAuthProfileDisplayName(displayName);
         const directory = profiles();
-        const existing = directory.openExistingChild(id);
+        const existing = directory.openExistingChild(directoryName(directory, id));
         if (existing !== undefined) {
           existing.close();
           directory.close();
@@ -506,10 +507,11 @@ export class AuthProfileStore {
           throw error;
         }
       },
-      delete: async (id, preRemove) => {
-        requireAuthProfileName(id);
+      delete: async (reference, preRemove) => {
+        const id = requireAuthProfileId(reference);
         const directory = profiles();
-        const profile = directory.openExistingChild(id);
+        const name = directoryName(directory, id);
+        const profile = directory.openExistingChild(name);
         if (profile === undefined) {
           directory.close();
           if (Object.hasOwn(readAuthProfileRetirements(auth), id)) return;
@@ -521,10 +523,10 @@ export class AuthProfileStore {
         try {
           const removed = await preRemove?.(id);
           try {
-            directory.removeTree(id);
+            directory.removeTree(name);
           } finally {
             changed();
-            noteDirectoryChange(authDirectory(id));
+            noteDirectoryChange(authDirectory(name));
             removed?.();
           }
         } finally {
@@ -533,17 +535,18 @@ export class AuthProfileStore {
           directory.close();
         }
       },
-      rename: (id, displayName) => {
-        requireAuthProfileName(id);
+      rename: (reference, displayName) => {
+        const id = requireAuthProfileId(reference);
         requireAuthProfileDisplayName(displayName);
         const directory = profiles();
         try {
-          const profile = directory.openExistingChild(id);
+          const name = directoryName(directory, id);
+          const profile = directory.openExistingChild(name);
           if (profile === undefined) throw new Error(`auth profile does not exist: ${id}`);
           try {
             writeProfileMetadata(profile, displayName);
           } finally {
-            changed(`${PROFILES_DIRECTORY}/${id}/${PROFILE_FILE}`);
+            changed(`${PROFILES_DIRECTORY}/${name}/${PROFILE_FILE}`);
             profile.close();
           }
         } finally {
@@ -552,11 +555,10 @@ export class AuthProfileStore {
       },
       readStickyProfile: () => {
         const bytes = auth.readFile(STICKY_FILE, MAX_MARKER_BYTES);
-        return bytes === undefined ? undefined : requireAuthProfileName(bytes.toString("utf8"));
+        return bytes === undefined ? undefined : requireAuthProfileId(bytes.toString("utf8"));
       },
       writeStickyProfile: (id) => {
-        requireAuthProfileName(id);
-        const failure = auth.writeFile(STICKY_FILE, id);
+        const failure = auth.writeFile(STICKY_FILE, requireAuthProfileId(id));
         changed(STICKY_FILE);
         if (failure !== undefined) throw failure;
       },
@@ -647,9 +649,11 @@ function publishedIdentity(file: string): string {
   }
 }
 
-function readProfileDescriptor(profile: ContainedDirectory, id: string): AuthProfileDescriptor {
+/** A profile with no metadata of its own shows the spelling of its directory, which is what the person typed. */
+function readProfileDescriptor(profile: ContainedDirectory, id: string, directoryName: string): AuthProfileDescriptor {
+  const unnamed = { id, displayName: directoryName === DEFAULT_PROFILE ? "Default" : directoryName };
   const bytes = profile.readFile(PROFILE_FILE, MAX_PROFILE_BYTES);
-  if (bytes === undefined) return { id, displayName: defaultDisplayName(id) };
+  if (bytes === undefined) return unnamed;
   try {
     const metadata: unknown = JSON.parse(bytes.toString("utf8"));
     if (typeof metadata === "object" && metadata !== null && Object.keys(metadata).length === 1 && "displayName" in metadata && typeof metadata.displayName === "string" && isAuthProfileDisplayName(metadata.displayName)) {
@@ -658,16 +662,12 @@ function readProfileDescriptor(profile: ContainedDirectory, id: string): AuthPro
   } catch {
     // Invalid metadata must not put terminal control characters on a display surface.
   }
-  return { id, displayName: defaultDisplayName(id) };
+  return unnamed;
 }
 
 function writeProfileMetadata(profile: ContainedDirectory, displayName: string): void {
   const failure = profile.writeFile(PROFILE_FILE, JSON.stringify({ displayName }));
   if (failure !== undefined) throw failure;
-}
-
-function defaultDisplayName(id: string): string {
-  return id === DEFAULT_PROFILE ? "Default" : id;
 }
 
 function decodeLegacyManifest(bytes: Buffer): true {

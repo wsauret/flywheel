@@ -9,7 +9,7 @@ import { replaceCredentialInstance } from "../../../../infra/providers/auth/stor
 import type { AuthProfileAccess } from "../../../../infra/providers/auth/store/auth-profile-store.js"
 import { captureProviderConnection, captureSubscriptionCredentials, oauthCredentialDto, resolveAuthContextFromStore, runtimeCredential, type ProviderConnection, type ProviderModelAccessSnapshot } from "../../../../infra/providers/auth/auth-context.js"
 import type { KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
-import { requireAuthProfileName } from "../../../../infra/platform/files/paths.js"
+import { requireAuthProfileId } from "../../../../infra/platform/files/paths.js"
 import { withKeylessLineages, type AccessProviderDefinition, type ExternalTokenLogin } from "../../../../infra/providers/llm/access/access-provider.js"
 import { readSavedProviderModels } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -326,7 +326,7 @@ export function decodeHeadlessAuthSnapshot(content: string, providers: readonly 
       if (tokenLoginOf(providers, providerId) === undefined) throw new Error("no enabled provider takes this token login")
       return [providerId, logins.map(({ access }) => Redacted.make(access))]
     }))
-    const profile = requireAuthProfileName(snapshot.profile)
+    const profile = requireAuthProfileId(snapshot.profile)
     requireOneAccountPerSubscription(snapshot.credentials)
     return {
       profile, credentials: snapshot.credentials,
@@ -401,7 +401,7 @@ function lifetimeRefusal(token: OAuthToken, minimumMs: number, reason: string): 
  *  that has an empty line, or that names one token twice, because one token is one account. */
 export async function writeHeadlessAuthSnapshot(options: { readonly userDataRoot: string; readonly projectRoot: string; readonly selector: string; readonly output: string; readonly resolveKey: KeyResolver; readonly providers: readonly AccessProviderDefinition[]; readonly minValidSeconds?: number; readonly asProfile?: string; readonly providerIds?: readonly string[]; readonly environment?: { readonly [name: string]: string | undefined } }): Promise<string> {
   requireSnapshotStage(options.output)
-  if (options.asProfile !== undefined) requireAuthProfileName(options.asProfile)
+  if (options.asProfile !== undefined) requireAuthProfileId(options.asProfile)
   const installed = installedCredentialProviderIds()
   const unknown = options.providerIds?.find((providerId) => !installed.includes(providerId))
   if (unknown !== undefined) throw new SnapshotRefusal(`Headless auth snapshot refused: no installed provider declares the credential provider id ${unknown}.`)

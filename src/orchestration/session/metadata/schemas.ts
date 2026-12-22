@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { isAbsolute, resolve } from "node:path";
+import { AuthProfileIdSchema } from "../../../infra/platform/auth-profile-id-schema.js";
 import { ProviderRequestOptionsSchema } from "../../../infra/providers/llm/access/provider-options.js";
 import { normalizeRoleAssignments } from "../../config/retired-config-names.js";
 import { parseBriefRoleId } from "../../../protocol/auth/brief-role-id.js";
@@ -121,7 +122,7 @@ const baseFields = {
   label: Schema.String,
   shortLabel: Schema.optionalKey(Schema.String),
   lastUpdated: Schema.String,
-  authProfileId: Schema.optionalKey(NonEmptyString),
+  authProfileId: Schema.optionalKey(AuthProfileIdSchema),
   lifecycleState: SessionLifecycleStateSchema,
   /** Directory this session's tools execute in. Session metadata is the only
    *  execution-directory authority: a reader takes this value as written and

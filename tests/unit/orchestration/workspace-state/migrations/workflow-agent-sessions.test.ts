@@ -121,7 +121,7 @@ test("workspace conversion publishes generation sessions, preserves history, and
     expect(moved.map(({ sessionId: _owner, ...fact }) => fact)).toEqual(original.map(({ sessionId: _owner, ...fact }) => fact))
     expect(moved[0]?.sessionId).toBe(members[0]?.sessionId)
     const runs = createWorkflowRunReader(reader)
-    expect(await runs.read("old")).toMatchObject({ label: "Renamed", userNamed: true, authProfileId: "Personal" })
+    expect(await runs.read("old")).toMatchObject({ label: "Renamed", userNamed: true, authProfileId: "personal" })
     expect(await runs.readCreationRequest("old")).toBe("Original request")
     expect(recoverSessionMetadata(store, "parent")?.childSessionIds).toEqual(members.map(({ sessionId }) => sessionId))
   } finally { store.close() }
@@ -158,7 +158,7 @@ test("workspace conversion retains a request-less workflow beside a healthy sibl
     const reader = asAsyncEventReadSurface(store)
     const runs = createWorkflowRunReader(reader)
     expect(store.read({ types: ["workflow.run.registered"] })).toHaveLength(2)
-    expect(await runs.read("old")).toMatchObject({ label: "Renamed", userNamed: true, authProfileId: "Personal" })
+    expect(await runs.read("old")).toMatchObject({ label: "Renamed", userNamed: true, authProfileId: "personal" })
     expect(await runs.readCreationRequest("old")).toBeNull()
     expect(await runs.readRequest("old")).toBeNull()
     expect(await workflowMembershipReader(reader).list("old")).toHaveLength(2)

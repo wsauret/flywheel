@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
+import { authProfileId } from "../../../platform/auth-profile-id.js";
 import type { AuthProfileAccess } from "../store/auth-profile-store.js";
 import { subscriptionAccountIdentityKey, type SubscriptionAccountIdentity } from "./subscription-account-identity.js";
 import { createSubscriptionSpendEnvelope, isCanonicalSubscriptionSpendEnvelope, type SubscriptionSpendDecision, type SubscriptionSpendEnvelope, type SubscriptionSpendEnvelopeState } from "./subscription-spend-consent.js";
@@ -116,9 +117,25 @@ interface SubscriptionAccountSlot {
 
 function deserializeAuthority(bytes: Buffer): Database {
   try {
-    return Database.deserialize(Buffer.from(bytes.toString("utf8"), "base64"));
+    const db = Database.deserialize(Buffer.from(bytes.toString("utf8"), "base64"));
+    renameMixedCaseProfile(db);
+    return db;
   } catch {
     throw new SubscriptionSpendConsentCorruptError("subscription spend consent authority is malformed");
+  }
+}
+
+/** An earlier release recorded the profile as the person typed it, and each decision's id is a digest that includes it.
+ *  This changes the open copy only, and the next save stores it. Remove after 2027-06-22. */
+function renameMixedCaseProfile(db: Database): void {
+  const recorded = db.query<{ profile_id: string }, []>("select profile_id from authority").get()?.profile_id;
+  if (recorded === undefined || authProfileId(recorded) === recorded) return;
+  const profileId = authProfileId(recorded);
+  db.query("update authority set profile_id = ?").run(profileId);
+  for (const row of db.query<StoredDecision & { readonly envelope_id: string }, []>("select envelope_id, provider_id, instance_id, subject_digest, mode, decision from decisions").all()) {
+    if (row.mode !== "prepaid" && row.mode !== "automatic") continue;
+    const envelope = createSubscriptionSpendEnvelope(profileId, { providerId: row.provider_id, instanceId: row.instance_id, subjectDigest: row.subject_digest }, row.mode);
+    db.query("update decisions set envelope_id = ? where envelope_id = ?").run(envelope.id, row.envelope_id);
   }
 }
 

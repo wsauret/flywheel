@@ -70,12 +70,47 @@ describe("AuthProfileManager", () => {
 
   });
 
+  test.each([
+    ["sticky", {}, "Work", ""],
+    ["project", {}, undefined, "Work"],
+    ["environment", { FLYWHEEL_AUTH_PROFILE: "Work" }, undefined, ""],
+  ] as const)("resolves a %s selection recorded in another case to the one lowercase id", async (source, env, sticky, bound) => {
+    for (const directory of ["Work", "work"]) {
+      const root = temporaryDirectory("auth-profile-manager-case-");
+      const projectRoot = join(root, "project");
+      mkdirSync(join(root, "auth", "profiles", directory), { recursive: true, mode: 0o700 });
+      writeFileSync(join(root, "auth", "profiles", directory, "profile.json"), JSON.stringify({ displayName: "Day job" }));
+      if (sticky !== undefined) writeFileSync(join(root, "auth", ".active-profile"), sticky);
+      if (bound !== "") writeFileSync(join(root, "flywheel.toml"), `[auth.project_profiles]\n"${projectRoot}" = "${bound}"\n`);
+      const manager = new AuthProfileManager({ userDataRoot: root, projectRoot, env });
+
+      expect(await manager.resolve()).toMatchObject({ id: "work", displayName: "Day job", source, directory: join(root, "auth", "profiles", directory) });
+      expect(manager.inspect().directory).toBe(join(root, "auth", "profiles", directory));
+      if (source !== "project") continue;
+      expect((await manager.unbind()).ok).toBe(true);
+      expect(manager.inspect().projectBinding).toBeUndefined();
+    }
+  });
+
+  test("allocates no id that a renamed mixed-case profile or its settings already hold", async () => {
+    const root = temporaryDirectory("auth-profile-manager-case-create-");
+    mkdirSync(join(root, "auth", "profiles", "Work"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(root, "flywheel.toml"), "[profiles.Personal]\nallow_training_routes = true\n");
+    const manager = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: {} });
+    await manager.rename("Work", "Day job");
+
+    expect(await manager.create("Work")).toBe("work-2");
+    expect(await manager.create("Personal")).toBe("personal-2");
+    // The name that the person sees wins over the id of a profile that they renamed.
+    expect(new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: { FLYWHEEL_AUTH_PROFILE: "Work" } }).inspect().id).toBe("work-2");
+  });
+
   test("keeps invalid environment selectors on the existing missing-profile error path", async () => {
     const root = temporaryDirectory("auth-profile-manager-env-missing-");
     const manager = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: { FLYWHEEL_AUTH_PROFILE: "Missing Profile" } });
 
-    expect(await manager.resolve()).toMatchObject({ id: "Missing Profile", displayName: "Missing Profile", source: "environment" });
-    await expect(manager.acquireAccess({ createDefault: true })).rejects.toThrow("auth profile does not exist: Missing Profile");
+    expect(await manager.resolve()).toMatchObject({ id: "missing profile", displayName: "Missing Profile", source: "environment" });
+    await expect(manager.acquireAccess({ createDefault: true })).rejects.toThrow("auth profile does not exist: missing profile");
   });
 
   test("materializes the implicit default that an environment selector names by its display name", async () => {

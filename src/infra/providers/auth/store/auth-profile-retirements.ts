@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { ContainedDirectory } from "../../../platform/files/descriptor-directory/descriptor-directory-contract.js";
-import { requireAuthProfileName } from "../../../platform/files/paths.js";
+import { requireAuthProfileId } from "../../../platform/files/paths.js";
 
 export const AUTH_PROFILE_RETIREMENTS_FILE = ".profile-retirements.json";
 const MAX_RETIREMENTS_BYTES = 1024 * 1024;
@@ -30,12 +30,13 @@ export function readAuthProfileRetirements(auth: ContainedDirectory): AuthProfil
     const successors = value.successors;
     if (typeof successors !== "object" || successors === null || Array.isArray(successors)) throw new Error("invalid successors");
     const canonical: AuthProfileSuccessors = Object.create(null);
-    for (const [id, successor] of Object.entries(successors)) {
-      requireAuthProfileName(id);
+    for (const [retired, successor] of Object.entries(successors)) {
       if (typeof successor !== "string") throw new Error("invalid successor");
-      requireAuthProfileName(successor);
       if (Object.hasOwn(successors, successor)) throw new Error("successors must be live one-hop ids");
-      canonical[id] = successor;
+      const id = requireAuthProfileId(retired);
+      const successorId = requireAuthProfileId(successor);
+      // On a disk that keeps case, an earlier release could retire `Work` to a separate `work`, which is live.
+      if (id !== successorId) canonical[id] = successorId;
     }
     return Object.freeze(canonical);
   } catch (cause) {

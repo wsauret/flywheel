@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { Log } from "../../../diagnostics/log.js";
+import { authProfileId } from "../../../platform/auth-profile-id.js";
 import { applySqliteDurabilityPragmas } from "../../../platform/files/sqlite-durability.js";
 import { subscriptionUsageAuthorityDbFile } from "../../../platform/files/paths.js";
 import { createSubscriptionUsageStore, type SubscriptionUsageAccount, type SubscriptionUsageStore } from "./subscription-usage-store.js";
@@ -118,7 +119,7 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
   if (options.profileDir === undefined && options.dbFile === undefined) throw new Error("Usage authority requires profileDir or dbFile");
   const profileDir = options.profileDir === undefined ? path.dirname(options.dbFile ?? "") : path.resolve(options.profileDir);
   const dbFile = options.dbFile ?? subscriptionUsageAuthorityDbFile(profileDir);
-  const profileId = options.profileId ?? profileDir;
+  const profileId = authProfileId(options.profileId ?? profileDir);
   const now = options.now ?? Date.now;
 
   const { db, metadata } = (() => {
@@ -131,14 +132,16 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
       opened.transaction(() => {
         const authority = opened.query<{ name: string }, []>("select name from sqlite_master where type = 'table' and name = 'subscription_usage_authority'").get();
         let previousVersion: number | undefined;
+        let ledgerProfileId = profileId;
         if (authority === null) {
           opened.exec("create table subscription_usage_authority (id integer primary key check(id = 0), protocol_version integer not null, profile_id text not null, revision integer not null check(revision >= 0), tracking_start text not null, incarnation text not null check(length(incarnation) > 0))");
           opened.query("insert into subscription_usage_authority values (0, $version, $profile, 0, $trackingStart, $incarnation)").run({ $version: USAGE_AUTHORITY_PROTOCOL_VERSION, $profile: profileId, $trackingStart: capturedTrackingStart, $incarnation: randomUUID() });
         } else {
           const columns = opened.query<{ name: string }, []>("pragma table_info(subscription_usage_authority)").all();
           const existing = opened.query<{ protocol_version: number; profile_id: string }, []>("select protocol_version, profile_id from subscription_usage_authority where id = 0").get();
-          if (existing === null || existing.profile_id !== profileId || ![2, 3, 4, 5, 6, USAGE_AUTHORITY_PROTOCOL_VERSION].includes(existing.protocol_version)) throw new Error("Usage authority metadata does not match the active profile");
+          if (existing === null || ![2, 3, 4, 5, 6, USAGE_AUTHORITY_PROTOCOL_VERSION].includes(existing.protocol_version)) throw new Error("Usage authority metadata does not match the active profile");
           previousVersion = existing.protocol_version;
+          ledgerProfileId = existing.profile_id;
           if (!columns.some(({ name }) => name === "tracking_start") || !columns.some(({ name }) => name === "incarnation")) {
             const prior = opened.query<{ id: number; profile_id: string; revision: number; tracking_start?: string; incarnation?: string }, []>("select * from subscription_usage_authority where id = 0").get();
             if (prior === null) throw new Error("Usage authority metadata is malformed");
@@ -150,7 +153,7 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
         migrateSubscriptionUsageAuthority(opened, profileId);
         for (const retired of RETIRED_USAGE_LEDGER_HOURLY) opened.exec(`drop trigger if exists ${retired}_insert; drop table if exists ${retired}`);
         opened.exec(CREATE_USAGE_LEDGER);
-        ensureCanonicalLedger(opened, previousVersion);
+        ensureCanonicalLedger(opened, ledgerProfileId, previousVersion);
         if (opened.query("select 1 from sqlite_master where type = 'table' and name = ?").get(USAGE_LEDGER_HOURLY) === null) {
           opened.exec(CREATE_USAGE_LEDGER_HOURLY);
           opened.exec(CREATE_USAGE_LEDGER_HOURLY_BACKLOG);
@@ -168,7 +171,7 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
         if (required.some((name) => !names.has(name))) throw new Error("Usage authority schema migration did not settle");
       }).immediate();
       opened.exec("pragma busy_timeout = 100");
-      const current = opened.query<{ revision: number; tracking_start: string; incarnation: string }, []>("select revision, tracking_start, incarnation from subscription_usage_authority where id = 0").get();
+      const current = opened.query<{ profile_id: string; tracking_start: string; incarnation: string }, []>("select profile_id, tracking_start, incarnation from subscription_usage_authority where id = 0").get();
       if (current === null || typeof current.tracking_start !== "string" || typeof current.incarnation !== "string") throw new Error("Usage authority metadata is malformed");
       return { db: opened, metadata: current };
       } catch (error) {
@@ -179,6 +182,9 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
       throw new Error(`${error instanceof Error ? error.message : String(error)}; Usage authority failed while acquiring the database`, { cause: error });
     }
   })();
+  // A ledger that an earlier release began spells the profile as its directory does, in every row. The rows keep that
+  // spelling, so an open rewrites none of them (3 s on a 355k-row ledger) and an older build can still read the file.
+  const ledgerProfileId = metadata.profile_id;
   const observations = createSubscriptionUsageStore({ ...options, database: db });
   let disposed = false;
   const handle = (): Database => { if (disposed) throw new Error("Usage authority is disposed"); return db; };
@@ -223,7 +229,7 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
       if (existing.entry_json === json || currentLedgerEntryJson(existing.entry_json) === json) return { kind: "duplicate" };
       throw new UsageEntryConflictError(entry.attemptId);
     }
-    opened.query(INSERT_USAGE_LEDGER_ROW).run(usageLedgerRow(entry));
+    opened.query(INSERT_USAGE_LEDGER_ROW).run(usageLedgerRow(entry, ledgerProfileId));
     opened.query("update subscription_usage_authority set revision = revision + 1 where id = 0").run();
     return { kind: "appended" };
   }
@@ -236,11 +242,11 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
     append: (entry) => handle().transaction(() => appendTo(handle(), entry)).immediate(),
     rangeEntries(input) {
       const bounds = usageRangeBounds(input.startMs, input.endMs);
-      return { start: bounds.start, end: bounds.end, groups: ledgerGroups(handle(), profileId, bounds, "").map(ledgerGroup) };
+      return { start: bounds.start, end: bounds.end, groups: ledgerGroups(handle(), ledgerProfileId, bounds, "").map(ledgerGroup) };
     },
     hourlySpend(input) {
       const bounds = usageRangeBounds(input.startMs, input.endMs);
-      return { start: bounds.start, end: bounds.end, groups: ledgerGroups(handle(), profileId, bounds, "hour_start_ms").map((row) => ({ hourStartMs: row.hour_start_ms, ...ledgerGroup(row) })) };
+      return { start: bounds.start, end: bounds.end, groups: ledgerGroups(handle(), ledgerProfileId, bounds, "hour_start_ms").map((row) => ({ hourStartMs: row.hour_start_ms, ...ledgerGroup(row) })) };
     },
     accountsQuotaAccounting(input) {
       if (!Number.isSafeInteger(input.asOf) || input.asOf < 0) throw new Error("Quota accounting asOf must be a non-negative safe integer");
@@ -266,7 +272,7 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
               continue;
             }
             const { startMs, endMs } = metric.timing;
-            const total = opened.query<LedgerCoverageRow & { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; included_usd: number; price_unavailable: number }, [string, string, string, number, number]>(`select count(*) attempts, coalesce(sum(${LEDGER_FLAGS.unmeasured}),0) unmeasured_attempts, coalesce(sum(${LEDGER_FLAGS.partial}),0) partial_attempts, coalesce(sum(${LEDGER_FLAGS.cacheReadUnreported}),0) cache_read_unreported_attempts, coalesce(sum(input_tokens),0) input_tokens, coalesce(sum(output_tokens),0) output_tokens, coalesce(sum(cache_read_tokens),0) cache_read_tokens, coalesce(sum(cache_write_tokens),0) cache_write_tokens, coalesce(sum(reasoning_tokens),0) reasoning_tokens, coalesce(sum(estimated_usd),0) included_usd, coalesce(max(${LEDGER_FLAGS.priceUnavailable}),0) price_unavailable from usage_ledger where profile_id = ? and attribution_kind = 'candidate' and provider_id = ? and instance_id = ? and spend_mode = 'included' and classification = 'subscription_equivalent' and occurred_at_ms >= ? and occurred_at_ms < ?`).get(profileId, account.providerId, account.instanceId, startMs, endMs);
+            const total = opened.query<LedgerCoverageRow & { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; included_usd: number; price_unavailable: number }, [string, string, string, number, number]>(`select count(*) attempts, coalesce(sum(${LEDGER_FLAGS.unmeasured}),0) unmeasured_attempts, coalesce(sum(${LEDGER_FLAGS.partial}),0) partial_attempts, coalesce(sum(${LEDGER_FLAGS.cacheReadUnreported}),0) cache_read_unreported_attempts, coalesce(sum(input_tokens),0) input_tokens, coalesce(sum(output_tokens),0) output_tokens, coalesce(sum(cache_read_tokens),0) cache_read_tokens, coalesce(sum(cache_write_tokens),0) cache_write_tokens, coalesce(sum(reasoning_tokens),0) reasoning_tokens, coalesce(sum(estimated_usd),0) included_usd, coalesce(max(${LEDGER_FLAGS.priceUnavailable}),0) price_unavailable from usage_ledger where profile_id = ? and attribution_kind = 'candidate' and provider_id = ? and instance_id = ? and spend_mode = 'included' and classification = 'subscription_equivalent' and occurred_at_ms >= ? and occurred_at_ms < ?`).get(ledgerProfileId, account.providerId, account.instanceId, startMs, endMs);
             if (total === null) return { sourceId: account.sourceId, quotaAccounting: { state: "ledger-unavailable" as const } };
             windows.push({ state: "available", metricKey: metric.metricKey, startMs, endMs, trackingStartMs, partial: trackingStartMs > startMs, ...ledgerCoverage(total), inputTokens: total.input_tokens, outputTokens: total.output_tokens, cacheReadTokens: total.cache_read_tokens, cacheWriteTokens: total.cache_write_tokens, reasoningTokens: total.reasoning_tokens, includedValueUsd: total.included_usd, priceUnavailable: total.price_unavailable === 1 });
           }

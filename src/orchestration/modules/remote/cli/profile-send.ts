@@ -92,13 +92,6 @@ export async function authProfiles(directories: StartupDirectories): Promise<rea
   return profile.availableProfiles.map(({ id, displayName }) => ({ id, displayName }))
 }
 
-/** The profile of `profiles` that `selector` names, as `flywheel remote
- *  profile send` reads its profile argument: the profile with that id, else
- *  the one whose display name it is without regard to case. */
-export function namedProfile(profiles: readonly NamedProfile[], selector: string): NamedProfile | undefined {
-  return profiles.find(({ id }) => id === selector) ?? profiles.find(({ displayName }) => displayName.toLowerCase() === selector.toLowerCase())
-}
-
 /** Attaches to the project `selection` names, waking it when it is asleep,
  *  and sends `profile` there. Ends `client`. */
 async function sendThrough(client: RelayClient, selection: RemoteSelection, profile: SentProfile, deps: ProfileSendDependencies): Promise<number> {

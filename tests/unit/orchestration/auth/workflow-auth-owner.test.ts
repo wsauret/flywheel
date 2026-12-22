@@ -11,12 +11,12 @@ import { commitWorkflowEvent, seedWorkflowRuns } from "../workflow-host/_workflo
 const temporary = temporaryDirectories()
 
 const DEFAULTS: AuthProfileResolution = {
-  id: "Personal",
-  persistedId: "Personal",
+  id: "personal",
+  persistedId: "personal",
   displayName: "Personal",
   source: "sticky",
-  directory: "/scratch/auth/Personal",
-  availableProfiles: [{ id: "Personal", displayName: "Personal" }],
+  directory: "/scratch/auth/personal",
+  availableProfiles: [{ id: "personal", displayName: "Personal" }],
   projectBinding: undefined,
   retirements: {},
 }
@@ -38,10 +38,14 @@ describe("workflow auth owner", () => {
         onSelected: async () => {},
       })
       expect((await owner.list()).map(({ workflowId }) => workflowId)).toEqual(["wf-0", "wf-1"])
+      // The run recorded `Personal`, as an earlier release did. It reads as the one lowercase id and is not rewritten.
+      const settled = await base.aggregateSeq("workflow:wf-1")
+      expect(await owner.snapshot("wf-1")).toMatchObject({ id: "personal", persistedId: "personal", displayName: "Personal" })
+      expect(await base.aggregateSeq("workflow:wf-1")).toBe(settled)
       expect(await owner.list()).toHaveLength(2)
-      expect(warn.mock.calls).toEqual([["workflow auth profile does not exist", { workflowId: "wf-2", profileId: "Gone" }]])
-      await expect(owner.snapshot("wf-2")).rejects.toThrow("auth profile does not exist: Gone")
-      expect((await reader.read("wf-2"))?.authProfileId).toBe("Gone")
+      expect(warn.mock.calls).toEqual([["workflow auth profile does not exist", { workflowId: "wf-2", profileId: "gone" }]])
+      await expect(owner.snapshot("wf-2")).rejects.toThrow("auth profile does not exist: gone")
+      expect((await reader.read("wf-2"))?.authProfileId).toBe("gone")
     } finally {
       warn.mockRestore()
       store.close()
@@ -66,7 +70,7 @@ describe("workflow auth owner", () => {
           userDataRoot: "/scratch",
           onSelected: async () => {},
         })
-        expect((await owner.list()).map(({ profile }) => profile.id)).toEqual(Array.from({ length: workflows }, () => "Personal"))
+        expect((await owner.list()).map(({ profile }) => profile.id)).toEqual(Array.from({ length: workflows }, () => "personal"))
         take()
         inspections = 0
         expect(await owner.list()).toHaveLength(workflows)
@@ -93,15 +97,15 @@ describe("workflow auth owner", () => {
         onSelected: async () => {},
       })
       expect((await owner.list()).map(({ workflowId }) => workflowId)).toEqual(["wf-0", "wf-1"])
-      expect((await owner.resident("wf-0"))?.id).toBe("Personal")
+      expect((await owner.resident("wf-0"))?.id).toBe("personal")
 
       await commitWorkflowEvent({ manager, projectionReader: base }, "wf-0", workflow, { type: "ATTEMPT_SUCCEEDED", outcome: { attemptId: "a", conversationId: "conv-0", handoff: { summary: "done" }, reassessment: null } })
       expect((await owner.list()).map(({ workflowId }) => workflowId)).toEqual(["wf-1"])
       expect(await owner.resident("wf-0")).toBeUndefined()
-      expect((await owner.resident("wf-1"))?.id).toBe("Personal")
+      expect((await owner.resident("wf-1"))?.id).toBe("personal")
       expect(await owner.resident("wf-missing")).toBeUndefined()
       // The run stays readable history.
-      expect((await owner.snapshot("wf-0")).id).toBe("Personal")
+      expect((await owner.snapshot("wf-0")).id).toBe("personal")
     } finally {
       store.close()
     }

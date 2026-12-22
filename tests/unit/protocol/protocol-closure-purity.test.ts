@@ -120,6 +120,9 @@ describe("protocol package closure", () => {
         "infra/guards/exact-struct.ts",
         "infra/guards/invariant.ts",
         "infra/guards/record.ts",
+        // The lowercase rule of a profile id and its codec use Effect Schema only.
+        "infra/platform/auth-profile-id-schema.ts",
+        "infra/platform/auth-profile-id.ts",
         "infra/providers/canonical-name.ts",
         "infra/providers/llm/access/provider-options.ts",
         "infra/providers/llm/models/reasoning-effort.ts",

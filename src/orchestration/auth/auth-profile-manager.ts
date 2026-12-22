@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { AuthProfileStore, findLogicalAuthProfile, type AuthProfileAccess, type AuthProfileDescriptor, type AuthProfileInspection, type AuthProfileOperation, type AuthProfilePreRemove } from "../../infra/providers/auth/store/auth-profile-store.js";
 import type { AuthProfileRetirements } from "../../infra/providers/auth/store/auth-profile-retirements.js";
-import { authDir, globalConfigFile, requireAuthProfileDisplayName, requireAuthProfileName } from "../../infra/platform/files/paths.js";
+import { authProfileId } from "../../infra/platform/auth-profile-id.js";
+import { authDir, globalConfigFile, requireAuthProfileDisplayName, requireAuthProfileId } from "../../infra/platform/files/paths.js";
 import { readConfigFile } from "../config/config-file.js";
 import { loadConfig, readCanonicalConfigFile } from "../config/loader.js";
 import { profileModuleSectionKeys } from "../config/schema/config-section.js";
@@ -134,8 +135,8 @@ export class AuthProfileManager {
     });
   }
 
-  async select(id: string): Promise<void> {
-    requireAuthProfileName(id);
+  async select(reference: string): Promise<void> {
+    const id = requireAuthProfileId(reference);
     if (this.#environmentSelector !== undefined) throw new Error("cannot switch the environment-selected auth profile");
     await this.#store.withOperation((operation) => {
       if (!operation.list().some((profile) => profile.id === id)) throw new Error(`auth profile does not exist: ${id}`);
@@ -143,8 +144,8 @@ export class AuthProfileManager {
     });
   }
 
-  async bind(id: string): Promise<ConfigWriteResult> {
-    requireAuthProfileName(id);
+  async bind(reference: string): Promise<ConfigWriteResult> {
+    const id = requireAuthProfileId(reference);
     return this.#store.withOperation((operation) => {
       if (!operation.list().some((profile) => profile.id === id)) throw new Error(`auth profile does not exist: ${id}`);
       return setAuthProjectProfile(this.#projectRoot, id, this.#projectBinding(), this.#configLocation());
@@ -155,14 +156,13 @@ export class AuthProfileManager {
     return this.#store.withOperation(() => removeAuthProjectProfile(this.#projectRoot, this.#projectBinding(), this.#configLocation()));
   }
 
-  async rename(id: string, displayName: string): Promise<void> {
-    requireAuthProfileName(id);
+  async rename(reference: string, displayName: string): Promise<void> {
+    const id = requireAuthProfileId(reference);
     requireAuthProfileDisplayName(displayName);
     await this.#store.withOperation((operation) => {
       const profiles = operation.list();
       if (!profiles.some((profile) => profile.id === id)) throw new Error(`auth profile does not exist: ${id}`);
-      const environmentId = this.#environmentSelector === undefined ? undefined : resolveEnvironmentProfile(operation.retirements()[this.#environmentSelector] ?? this.#environmentSelector, profiles).id;
-      if (environmentId === id) throw new Error("cannot rename the environment-selected auth profile");
+      if (this.#environmentSelector !== undefined && resolveEnvironmentProfile(this.#environmentSelector, profiles, operation.retirements()).id === id) throw new Error("cannot rename the environment-selected auth profile");
       assertUniqueDisplayName(profiles, displayName, id);
       operation.rename(id, displayName);
     });
@@ -176,8 +176,9 @@ export class AuthProfileManager {
   /** Confirm an exact successor id, or null for a fresh Default only when no survivor exists.
    * Publish a durable transfer, then clean config, sticky selection and the source tree.
    * Repeating a retired id resumes cleanup using its recorded successor, never a new selection. */
-  async delete(id: string, preRemove: AuthProfilePreRemove | undefined, successorId: string | null): Promise<AuthProfileDeletionResult> {
-    requireAuthProfileName(id);
+  async delete(reference: string, preRemove: AuthProfilePreRemove | undefined, successor: string | null): Promise<AuthProfileDeletionResult> {
+    const id = requireAuthProfileId(reference);
+    const successorId = successor === null ? null : requireAuthProfileId(successor);
     return this.#store.withOperation(async (operation) => {
       let destination = operation.retirements()[id];
       let createdDefault = false;
@@ -214,13 +215,13 @@ export class AuthProfileManager {
     });
   }
 
-  #deletionPreview(id: string, operation: AuthProfileOperation): AuthProfileDeletionPreview {
-    requireAuthProfileName(id);
+  #deletionPreview(reference: string, operation: AuthProfileOperation): AuthProfileDeletionPreview {
+    const id = requireAuthProfileId(reference);
     const profiles = operation.list();
     const source = findLogicalAuthProfile(profiles, operation.retirements(), id);
     if (source === undefined) throw new Error(`auth profile does not exist: ${id}`);
     const candidatesForEnvironment = profiles.some((profile) => profile.id === source.id) ? profiles : [source, ...profiles];
-    if (this.#environmentSelector !== undefined && resolveEnvironmentProfile(operation.retirements()[this.#environmentSelector] ?? this.#environmentSelector, candidatesForEnvironment).id === id) throw new Error("cannot delete the environment-selected auth profile; unset FLYWHEEL_AUTH_PROFILE and try again");
+    if (this.#environmentSelector !== undefined && resolveEnvironmentProfile(this.#environmentSelector, candidatesForEnvironment, operation.retirements()).id === id) throw new Error("cannot delete the environment-selected auth profile; unset FLYWHEEL_AUTH_PROFILE and try again");
     const candidates = profiles.filter((profile) => profile.id !== id);
     const successor = candidates[0];
     return successor === undefined ? { kind: "fresh-default", source }
@@ -233,7 +234,7 @@ export class AuthProfileManager {
     const config = readCanonicalConfigFile(this.#configPath ?? globalConfigFile(this.#userDataRoot), this.#userDataRoot);
     const parsed = config === undefined ? undefined : Bun.TOML.parse(config);
     const sections = isRecord(parsed) ? [parsed, ...Array.from(profileModuleSectionKeys(), (key) => parsed[key])] : [];
-    const configuredIds = sections.flatMap((section) => isRecord(section) && isRecord(section.profiles) ? Object.keys(section.profiles) : []);
+    const configuredIds = sections.flatMap((section) => isRecord(section) && isRecord(section.profiles) ? Object.keys(section.profiles).map(authProfileId) : []);
     return [...operation.list().map((profile) => profile.id), ...Object.keys(operation.retirements()), ...configuredIds];
   }
 
@@ -248,7 +249,7 @@ export class AuthProfileManager {
     const sticky = inspection.stickyProfile === undefined ? undefined : canonical(inspection.stickyProfile);
     const persistedId = projectBinding ?? sticky ?? canonical(DEFAULT_PROFILE);
     const selected = this.#environmentSelector !== undefined
-      ? { ...resolveEnvironmentProfile(canonical(this.#environmentSelector), resolutionProfiles), source: "environment" as const }
+      ? { ...resolveEnvironmentProfile(this.#environmentSelector, resolutionProfiles, inspection.retirements), source: "environment" as const }
       : projectBinding !== undefined
         ? { id: projectBinding, displayName: displayNameOf(resolutionProfiles, projectBinding), source: "project" as const }
         : sticky !== undefined
@@ -284,11 +285,18 @@ export class AuthProfileManager {
   }
 }
 
-function resolveEnvironmentProfile(selector: string, profiles: readonly AuthProfileDescriptor[]): Pick<AuthProfileDescriptor, "id" | "displayName"> {
-  const exact = profiles.find((profile) => profile.id === selector);
-  if (exact !== undefined) return exact;
-  const matches = profiles.filter((profile) => profile.displayName.toLowerCase() === selector.toLowerCase());
-  return matches.length === 1 ? matches[0] ?? { id: selector, displayName: selector } : { id: selector, displayName: selector };
+/** The profile that a person's `selector` names: the one with exactly that id, else the one that shows that name in any
+ *  case, else the one whose id the selector spells. The shown name comes before another spelling of an id, because a
+ *  profile keeps its id when the person gives its name to another profile. */
+export function selectedAuthProfile(profiles: readonly AuthProfileDescriptor[], selector: string): AuthProfileDescriptor | undefined {
+  const id = authProfileId(selector);
+  const named = profiles.filter((profile) => profile.displayName.toLowerCase() === selector.toLowerCase());
+  return profiles.find((profile) => profile.id === selector) ?? (named.length === 1 ? named[0] : undefined) ?? profiles.find((profile) => profile.id === id);
+}
+
+function resolveEnvironmentProfile(selector: string, profiles: readonly AuthProfileDescriptor[], retirements: AuthProfileRetirements): AuthProfileDescriptor {
+  const id = authProfileId(selector);
+  return selectedAuthProfile(profiles, retirements[selector] ?? selector) ?? profiles.find((profile) => profile.id === retirements[id]) ?? { id, displayName: selector };
 }
 
 function displayNameOf(profiles: readonly AuthProfileDescriptor[], id: string): string {
@@ -303,9 +311,9 @@ function assertUniqueDisplayName(profiles: readonly AuthProfileDescriptor[], dis
 function availableProfileId(reservedIds: readonly string[], displayName: string): string {
   const slug = displayName.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
   const ids = new Set(reservedIds);
-  if (slug !== "" && !ids.has(slug)) return requireAuthProfileName(slug);
+  if (slug !== "" && !ids.has(slug)) return requireAuthProfileId(slug);
   for (let suffix = 2; ; suffix += 1) {
     const candidate = `${slug}-${suffix}`;
-    if (!ids.has(candidate)) return requireAuthProfileName(candidate);
+    if (!ids.has(candidate)) return requireAuthProfileId(candidate);
   }
 }

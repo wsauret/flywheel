@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { errorMessage } from "../../../diagnostics/error-message.js";
+import { authProfileId } from "../../../platform/auth-profile-id.js";
 import {
   CREATE_ALERTS,
   CREATE_ALERTS_PENDING_INDEX,
@@ -146,7 +147,7 @@ export function migrateSubscriptionUsageAuthority(opened: Database, profileId: s
   opened.exec(CREATE_USAGE_RESET_IN_FLIGHT);
   opened.query("insert or ignore into subscription_usage_authority (id, protocol_version, profile_id, revision) values (0, $version, $profile, 0)").run({ $version: USAGE_AUTHORITY_PROTOCOL_VERSION, $profile: profileId });
   const metadata = opened.query<{ protocol_version: number; profile_id: string }, []>("select protocol_version, profile_id from subscription_usage_authority where id = 0").get();
-  if (metadata === null || metadata.profile_id !== profileId || ![2, 3, 4, 5, 6, USAGE_AUTHORITY_PROTOCOL_VERSION].includes(metadata.protocol_version)) throw new Error("Usage authority metadata does not match the active profile");
+  if (metadata === null || authProfileId(metadata.profile_id) !== profileId || ![2, 3, 4, 5, 6, USAGE_AUTHORITY_PROTOCOL_VERSION].includes(metadata.protocol_version)) throw new Error("Usage authority metadata does not match the active profile");
   addColumn(opened, "subscription_usage_snapshots", "label", "label text");
   addColumn(opened, "subscription_usage_snapshots", "plan", "plan text");
   addColumn(opened, "subscription_usage_snapshots", "tier", "tier text");

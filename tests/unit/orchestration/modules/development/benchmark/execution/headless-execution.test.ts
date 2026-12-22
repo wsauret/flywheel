@@ -23,7 +23,7 @@ import { providerRequestFacts } from "../../../../session/_provider-request-audi
 
 const temporary = temporaryDirectories();
 const plan: RuntimeSessionModelPlanResult = {
-  sessionId: "root", profile: { persistedId: "Personal", effectiveId: "Personal" },
+  sessionId: "root", profile: { persistedId: "personal", effectiveId: "personal" },
   assignments: [{ slot: { kind: "role", roleId: "chat" }, label: "Chat", model: "claude-sonnet-5.5", effort: "medium", modelSource: "explicit", matchesInheritedPair: false }],
   plans: [{ kind: "available", model: "claude-sonnet-5.5", candidates: [
     { kind: "singleton", providerId: "first", spendMode: "direct_api", wireModelId: "wire-one" },
@@ -31,7 +31,7 @@ const plan: RuntimeSessionModelPlanResult = {
   ] }],
 };
 const usage = (id: string) => ({
-  attemptId: id, occurredAt: "2026-10-13T00:00:00.000Z", profileId: "Personal",
+  attemptId: id, occurredAt: "2026-10-13T00:00:00.000Z", profileId: "personal",
   attribution: { kind: "candidate", providerId: "second" }, spendMode: "direct_api",
   credentialLineage: "10000000-0000-4000-8000-000000000001", model: "actual-model",
   tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
@@ -394,14 +394,14 @@ test("prepares once, resumes after an inherited role edit, retains each cell's c
   });
   try {
     const run = async () => { throw new Error("Unexpected command"); };
-    const resolved = await resolveCampaignSubject({ revision: "revision" }, { model: "claude-sonnet-5-5", effort: "medium", authProfile: "Personal" }, run);
+    const resolved = await resolveCampaignSubject({ revision: "revision" }, { model: "claude-sonnet-5-5", effort: "medium", authProfile: "personal" }, run);
     const prepared = await resolved.prepare("/scratch/source");
     const directory = temporary("role-resume-");
     let settings: string | undefined;
     const manifest = (identity: string): ChatCampaign => ({
-      kind: "chat-ab", version: 2, name: "roles", model: "claude-sonnet-5-5", effort: "medium", authProfile: "Personal",
+      kind: "chat-ab", version: 2, name: "roles", model: "claude-sonnet-5-5", effort: "medium", authProfile: "personal",
       answers: "approve-root-workflow-launch", infrastructureIdentity: hash, repeats: 2, createdAt: "now",
-      treatments: [{ ...prepared.record("a", identity), arm: { id: "baseline", identity: null, invokeSkill: null }, model: "claude-sonnet-5-5", effort: "medium", authProfile: "Personal" }],
+      treatments: [{ ...prepared.record("a", identity), arm: { id: "baseline", identity: null, invokeSkill: null }, model: "claude-sonnet-5-5", effort: "medium", authProfile: "personal" }],
       tasks: [{ id: "task", stratum: "bug", contentIdentity: hash, timeoutMs: 1000 }],
     });
     for (const [repeat, model] of ["step-model", "changed"].entries()) {
@@ -422,11 +422,11 @@ test("prepares once, resumes after an inherited role edit, retains each cell's c
       await store.append(campaignHeadlessOutcome(directory, attempt, [result], 0, { grade: null, report: null, diff: null }));
     }
     expect(prepare).toHaveBeenCalledTimes(1);
-    const pinned = await (await resolveCampaignSubject({ revision: "revision" }, { model: "claude-sonnet-5-5", effort: "medium", authProfile: "Personal", roles: { explorer: { model: "pinned" } } }, run)).prepare("/scratch/pinned");
+    const pinned = await (await resolveCampaignSubject({ revision: "revision" }, { model: "claude-sonnet-5-5", effort: "medium", authProfile: "personal", roles: { explorer: { model: "pinned" } } }, run)).prepare("/scratch/pinned");
     const fixture = subject();
     const pinnedIdentity = await pinned.preflight({ launcher: fixture.input.launcher, projectRoot: fixture.input.projectRoot, artifactDir: fixture.artifactDir, env: fixture.input.env, wrapCommand: (command) => command });
     expect(pinnedIdentity).not.toBe(settings);
-    const disabled = await (await resolveCampaignSubject({ revision: "revision", disabledTools: ["subagent"] }, { model: "claude-sonnet-5-5", effort: "medium", authProfile: "Personal" }, run)).prepare("/scratch/disabled");
+    const disabled = await (await resolveCampaignSubject({ revision: "revision", disabledTools: ["subagent"] }, { model: "claude-sonnet-5-5", effort: "medium", authProfile: "personal" }, run)).prepare("/scratch/disabled");
     expect(disabled.record("disabled", hash)).toMatchObject({ disabledTools: ["subagent"] });
     const preflight = subject();
     const preflightIdentity = await disabled.preflight({ launcher: preflight.input.launcher, projectRoot: preflight.input.projectRoot, artifactDir: preflight.artifactDir, env: preflight.input.env, wrapCommand: command => command });
@@ -436,7 +436,7 @@ test("prepares once, resumes after an inherited role edit, retains each cell's c
     // The cell cannot read the login keychain: the export keeps the profile's providers and makes the token an engine account.
     const snapshot = preflight.launches[0]!.command.at(-1)!;
     expect(preflight.launches[0]).toEqual({
-      command: [process.execPath, "--conditions=browser", join("/scratch/source", "scripts", "source-cli.ts"), "headless", "snapshot-auth", "--auth-profile", "Personal", "--provider", "chatgpt", "--provider", "claude_agent_sdk", "--output", snapshot],
+      command: [process.execPath, "--conditions=browser", join("/scratch/source", "scripts", "source-cli.ts"), "headless", "snapshot-auth", "--auth-profile", "personal", "--provider", "chatgpt", "--provider", "claude_agent_sdk", "--output", snapshot],
       env: { HOME: "/scratch/home", CLAUDE_CODE_OAUTH_TOKEN: "synthetic-setup-token" },
     });
     expect(preflight.launches.slice(1).map(launch => launch.env)).toEqual([{ HOME: "/scratch/home" }, { HOME: "/scratch/home" }]);
@@ -474,7 +474,7 @@ test("delivers a challenge as a resumed prompt that answers the open design ques
   const authExport = spyOn(claudeSetupToken, "cellAuthExport").mockResolvedValue(undefined);
   try {
     const run = async () => { throw new Error("Unexpected command"); };
-    const prepared = await (await resolveCampaignSubject({ revision: "revision" }, { model: "claude-sonnet-5-5", effort: "medium", authProfile: "Personal" }, run)).prepare("/scratch/source");
+    const prepared = await (await resolveCampaignSubject({ revision: "revision" }, { model: "claude-sonnet-5-5", effort: "medium", authProfile: "personal" }, run)).prepare("/scratch/source");
     const fixture = subject({ runs: [
       { forms: [launchQuestion("launch"), designQuestion("design")] },
       { reask: designQuestion("design"), forms: [designQuestion("revised"), designQuestion("again")] },
@@ -554,7 +554,7 @@ test.each([
 });
 
 test.each([
-  { profile: { persistedId: "Personal", effectiveId: "Other" } },
+  { profile: { persistedId: "personal", effectiveId: "Other" } },
   { assignments: [{ ...plan.assignments[0], model: "other" }] },
   { assignments: [{ ...plan.assignments[0], effort: "high" }] },
   { plans: [{ kind: "unavailable", model: "claude-sonnet-5.5", reason: "offering absent", missing: "offering" }] },

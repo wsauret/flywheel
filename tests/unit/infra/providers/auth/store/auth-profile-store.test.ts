@@ -50,6 +50,45 @@ describe("AuthProfileStore", () => {
     await store.delete("a");
     expect(existsSync(authDir(root, "c"))).toBe(true);
   });
+  // The Claude engine names its macOS keychain item after the exact path of a profile's directory, so these read the
+  // directory listing: a disk that ignores case would open a wrong spelling too.
+  test("gives a directory that an earlier release named in mixed case a lowercase id and keeps its spelling in every path", async () => {
+    const root = temporaryDirectory("auth-profile-mixed-case-");
+    const profiles = join(root, "auth", "profiles");
+    const store = new AuthProfileStore(root);
+    (await store.create("personal", "Personal")).close();
+    mkdirSync(join(profiles, "Work"), { mode: 0o700 });
+
+    expect(await store.list()).toEqual([{ id: "personal", displayName: "Personal" }, { id: "work", displayName: "Work" }]);
+    expect(authDir(root, "work")).toBe(join(profiles, "Work"));
+    for (const id of ["work", "WORK"]) {
+      const access = await store.open(id);
+      expect(access?.authDirectory).toBe(join(profiles, "Work"));
+      access?.close();
+    }
+    await expect(store.create("work")).rejects.toThrow("already exists");
+
+    await store.rename("work", "Day job");
+    expect(await store.list()).toContainEqual({ id: "work", displayName: "Day job" });
+    await store.writeStickyProfile("Work");
+    expect(store.inspect().stickyProfile).toBe("work");
+    expect(readdirSync(profiles).filter((name) => name !== "profile-locks").sort()).toEqual(["Work", "personal"]);
+
+    await store.withOperation((operation) => { operation.retire("work", "personal"); });
+    expect(store.inspect()).toMatchObject({ profiles: [{ id: "personal" }], retirements: { work: "personal" } });
+    await store.delete("work");
+    expect(readdirSync(profiles)).not.toContain("Work");
+  });
+
+  test("reads a ledger that an earlier release wrote in mixed case, and keeps a profile that took over its other spelling", async () => {
+    const root = temporaryDirectory("auth-profile-ledger-mixed-case-");
+    const store = new AuthProfileStore(root);
+    (await store.create("work")).close();
+    writeFileSync(join(root, "auth", ".profile-retirements.json"), '{"version":1,"successors":{"Work":"work","Old":"work"}}');
+    expect(store.inspect()).toMatchObject({ profiles: [{ id: "work" }], retirements: { old: "work" } });
+    expect(store.inspect().retirements).not.toHaveProperty("work");
+  });
+
   test("keeps profile ids and credentials stable across a display rename alongside legacy profiles", async () => {
     const root = temporaryDirectory("auth-profile-store-");
     const store = new AuthProfileStore(root);

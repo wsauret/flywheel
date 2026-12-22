@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { AuthProfileIdSchema } from "../../infra/platform/auth-profile-id-schema.js"
 import { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js"
 import { parseReleaseVersion } from "../../infra/update/version-order.js"
 import type {
@@ -68,9 +69,9 @@ const profileSettingMutationSchema = Schema.Union([
 ])
 export const RuntimeConfigMutationSchema: Schema.Codec<RuntimeConfigMutation> = Schema.Union([
   Schema.Struct({ type: Schema.Literal("config.mutate"), target: Schema.optionalKey(Schema.Struct({ kind: Schema.Literal("workspace") })), setting: workspaceSettingMutationSchema }),
-  Schema.Struct({ type: Schema.Literal("config.mutate"), target: Schema.Struct({ kind: Schema.Literal("profile"), profileId: Schema.NonEmptyString }), setting: profileSettingMutationSchema }),
+  Schema.Struct({ type: Schema.Literal("config.mutate"), target: Schema.Struct({ kind: Schema.Literal("profile"), profileId: AuthProfileIdSchema }), setting: profileSettingMutationSchema }),
   Schema.Struct({ type: Schema.Literal("config.mutate"), target: Schema.Struct({ kind: Schema.Literal("project") }), setting: Schema.Union([configSettingMutationSchema("showBuild", Schema.Boolean), configSettingMutationSchema("autoDeleteSessionDays", NonNegativeInt)]) }),
-  Schema.Struct({ type: Schema.Literal("config.reset"), profileId: Schema.NonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("config.reset"), profileId: AuthProfileIdSchema }),
 ])
 export const RuntimeConfigMutationResultSchema: Schema.Codec<RuntimeConfigMutationResult> = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("stale"), message: Schema.Literal("The configuration changed before this update. Try again.") }), Schema.Struct({ kind: Schema.Literal("lock-failed"), message: Schema.Literal("The configuration is busy. Try again.") }),

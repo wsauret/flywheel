@@ -72,18 +72,8 @@ export function patchRetiredConfigKeys(source: string): string {
   if (!isRecord(parsed)) throw new Error("flywheel.toml must contain a TOML table");
   let next = source;
   const profiles = isRecord(parsed.profiles) ? Object.entries(parsed.profiles) : [];
-  const tables = profiles.map(([profileId, profile]) => ({ path: ["profiles", profileId, "roles"], roles: isRecord(profile) ? profile.roles : undefined }));
-  for (const { path, roles } of tables) {
-    if (!isRecord(roles)) continue;
-    const named = new Set(Object.keys(roles));
-    for (const roleId of Object.keys(roles)) {
-      const current = canonicalRoleId(roleId);
-      if (current === roleId) continue;
-      next = named.has(current)
-        ? removeSemanticSubtree(next, [...path, roleId])
-        : renameSemanticTable(next, [...path, roleId], quoteTomlKey(current));
-      named.add(current);
-    }
+  for (const [profileId, profile] of profiles) {
+    if (isRecord(profile) && isRecord(profile.roles)) next = renameTables(next, ["profiles", profileId, "roles"], Object.keys(profile.roles), canonicalRoleId);
   }
   const settings: SemanticKeyRewrite[] = ["workflow", "queue"].flatMap((section) => {
     const table = parsed[section];
@@ -91,6 +81,19 @@ export function patchRetiredConfigKeys(source: string): string {
     return [{ path: [section, "max_steps"], ...("max_attempts" in table ? {} : { replacement: "max_attempts" }) }];
   });
   return rewriteSemanticAssignmentKeys(next, settings);
+}
+
+/** Gives each table of `names` under `path` its `current` name. A table that already has the current name keeps it, and
+ *  the other spelling goes. */
+export function renameTables(source: string, path: readonly string[], names: readonly string[], current: (name: string) => string): string {
+  const named = new Set(names);
+  return names.reduce((text, name) => {
+    const target = current(name);
+    if (target === name) return text;
+    if (named.has(target)) return removeSemanticSubtree(text, [...path, name]);
+    named.add(target);
+    return renameSemanticTable(text, [...path, name], quoteTomlKey(target));
+  }, source);
 }
 
 function isRecord(value: unknown): value is { [key: string]: unknown } {

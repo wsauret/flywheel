@@ -13,7 +13,7 @@ import { configPath as displayConfigPath, configReference, configReferenceEntry,
 import { applyEnvOverrides } from "./env.js";
 import { configRoleRetention } from "./roles.js";
 import { canonicalRoleId, retiredBriefSeatWorkflow } from "./retired-config-names.js";
-import { hasRetiredConfigTables, retireConfigTables } from "./retired-config-tables.js";
+import { canonicalizeProfileIds, hasRetiredConfigTables, retireConfigTables } from "./retired-config-tables.js";
 import { type FlywheelConfig, installedConfigSchema } from "./schema/schema.js";
 import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, projectSettingIdOfKey, type PersistedSettingId, type ProjectSettingId } from "./schema/setting-definitions.js";
 
@@ -76,7 +76,7 @@ export function decodeCanonicalConfigText(
   const warnings: string[] = [];
   const diagnostics: ConfigDiagnostic[] = [];
   const guide = configurationReferenceFile(userDataRoot);
-  let raw = parseTomlText(text, guide, diagnosticPath);
+  let raw = parseTomlText(canonicalizeProfileIds(text), guide, diagnosticPath);
   // The file's retired role spellings yield to the environment's current
   // ones only after both name the same seat.
   canonicalizeRoleKeys(raw);

@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { AuthProfileIdSchema } from "../../infra/platform/auth-profile-id-schema.js"
 import { defineFact, factTypes } from "../../infra/substrate/facts/event-registry.js"
 import { RoleAssignmentSnapshotSchema } from "../../infra/providers/role-settings.js"
 
@@ -35,7 +36,7 @@ export const WorkflowRunSettingsSchema = Schema.Struct({
   createdAt: Schema.String,
   lastUpdated: Schema.String,
   executionCwd: Schema.optionalKey(Schema.String),
-  authProfileId: Schema.optionalKey(Schema.NonEmptyString),
+  authProfileId: Schema.optionalKey(AuthProfileIdSchema),
   roleAssignments: RoleAssignmentSnapshotSchema,
   /** Immutable source scope for indivisible historical accounting and damaged units. */
   historicalResidualAggregateId: Schema.optionalKey(Schema.NonEmptyString),
