@@ -1,0 +1,106 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 131
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 357
+docs/terminology.md
+  h_4b47e9e4a8b456 95
+scripts/uat/harness.ts
+  h_4b47e9e4a8b456 12,149-150
+src/cli/commands/auth.ts
+  h_4b47e9e4a8b456 182
+src/infra/platform/auth-profile-id-schema.ts
+  h_4b47e9e4a8b456 1-8
+src/infra/platform/auth-profile-id.ts
+  h_4b47e9e4a8b456 1-6
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 7,9,15,89-90,92,101-132
+src/infra/providers/auth/store/auth-profile-retirements.ts
+  h_4b47e9e4a8b456 3,33,36-39
+src/infra/providers/auth/store/auth-profile-store.ts
+  h_4b47e9e4a8b456 12,129,131,310,344,359-362,365,442-443,448-450,456-457,478-479,482-483,485,487-488,492,510-511,513-514,526,529,538-539,543-544,549,558,561,652-654,656,665
+src/infra/providers/auth/subscription/subscription-spend-consent-store.ts
+  h_4b47e9e4a8b456 3,120-122,128-141
+src/infra/providers/llm/usage/subscription-usage-store-codec.ts
+  h_4b47e9e4a8b456 4,353
+src/infra/providers/llm/usage/subscription-usage-store-migration.ts
+  h_4b47e9e4a8b456 4,150
+src/infra/providers/llm/usage/subscription-usage-store.ts
+  h_4b47e9e4a8b456 7,147
+src/infra/providers/llm/usage/usage-authority-migration.ts
+  h_4b47e9e4a8b456 2,4,22-25,28,45-48,51,78,80,92,112,121
+src/infra/providers/llm/usage/usage-authority.ts
+  h_4b47e9e4a8b456 7,122,135,142,144,156,174,185-187,232,245,249,275
+src/infra/providers/llm/usage/usage-entry.ts
+  h_4b47e9e4a8b456 2,12
+src/orchestration/app-service/auth/headless/benchmark-auth-file.ts
+  h_4b47e9e4a8b456 12,329,404
+src/orchestration/auth/auth-profile-manager.ts
+  h_4b47e9e4a8b456 4-5,138-139,147-148,159-160,165,179-181,218-219,224,237,252,288-299,314,317
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 16,79
+src/orchestration/config/retired-config-names.ts
+  h_4b47e9e4a8b456 75-76,86-98
+src/orchestration/config/retired-config-tables.ts
+  h_4b47e9e4a8b456 3,6-7,9,14-19,23-24,32-58,65-67,69,91-93,122-123
+src/orchestration/modules/development/benchmark/execution/headless-execution.ts
+  h_4b47e9e4a8b456 5,305
+src/orchestration/modules/remote/cli/machine-setup.ts
+  h_4b47e9e4a8b456 26,29,148,586
+src/orchestration/session/metadata/schemas.ts
+  h_4b47e9e4a8b456 3,125
+src/orchestration/session/metadata/session-metadata-facts.ts
+  h_4b47e9e4a8b456 2,30
+src/protocol/auth/provider-model-preference-protocol-schemas.ts
+  h_4b47e9e4a8b456 2,49,54,62,68,74,81
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 5,323,361-363,368-369,372,374-376
+src/protocol/settings/runtime-config-protocol-schemas.ts
+  h_4b47e9e4a8b456 2,72,74
+src/workflows/run/run-facts.ts
+  h_4b47e9e4a8b456 2,39
+tests/unit/infra/platform/files/paths.test.ts
+  h_4b47e9e4a8b456 3,29-33
+tests/unit/infra/providers/auth/store/auth-profile-store.test.ts
+  h_4b47e9e4a8b456 53-91
+tests/unit/infra/providers/auth/subscription/subscription-spend-consent-store.test.ts
+  h_4b47e9e4a8b456 42-64
+tests/unit/infra/usage-authority.test.ts
+  h_4b47e9e4a8b456 197-221,249,254,256,261,273
+tests/unit/orchestration/app-service/auth/auth-profile-watcher-owner.test.ts
+  h_4b47e9e4a8b456 19-20,23-24,168
+tests/unit/orchestration/app-service/auth/headless/benchmark-auth-file.test.ts
+  h_4b47e9e4a8b456 39
+tests/unit/orchestration/auth/auth-profile-manager.test.ts
+  h_4b47e9e4a8b456 73-107,112-113
+tests/unit/orchestration/auth/session-auth-profile.test.ts
+  h_4b47e9e4a8b456 161-180
+tests/unit/orchestration/auth/workflow-auth-owner.test.ts
+  h_4b47e9e4a8b456 14-15,18-19,41-44,46-48,73,100,105,108
+tests/unit/orchestration/chat/runner-profile-admission-filesystem.test.ts
+  h_4b47e9e4a8b456 81,83,89
+tests/unit/orchestration/config/profile-id-spelling.test.ts
+  h_4b47e9e4a8b456 1-49
+tests/unit/orchestration/config/retired-workflow-seats.test.ts
+  h_4b47e9e4a8b456 15,19,24,27,30,33,57-58,67,70,73,76,79,82,85,88,91,94,97,100,105-106,108,110-116,121,125,128,131,134,137,140,143,146,149,152,155,160-170,172-181,186-187,193,197,216,221,223,228,232,236-237
+tests/unit/orchestration/modules/development/benchmark/execution/headless-execution.test.ts
+  h_4b47e9e4a8b456 26,34,397,402,404,425,429,439,477,557
+tests/unit/orchestration/modules/development/claude-sdk/setup.test.ts
+  h_4b47e9e4a8b456 73-75,79,85,89
+tests/unit/orchestration/workspace-state/migrations/workflow-agent-sessions.test.ts
+  h_4b47e9e4a8b456 124,161
+tests/unit/protocol/auth/auth-profile-id-protocol.test.ts
+  h_4b47e9e4a8b456 1-14
+tests/unit/protocol/protocol-closure-purity.test.ts
+  h_4b47e9e4a8b456 123-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c25f176745a1c373b285362c087a76b5a54292d5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
