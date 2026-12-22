@@ -1,0 +1,16 @@
+src/orchestration/modules/image-generation/definitions/skills/image-generation/SKILL.md
+  h_4b47e9e4a8b456 2
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "50b2370bcecb27cce5dd9785dbf48a278df8f7ef",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
