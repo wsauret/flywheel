@@ -327,7 +327,7 @@ describe("model modal operation identity", () => {
       await flush()
       expect(harness.modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "probe › api", direct: true })
       expect(harness.modelModal.modelModalState().scopeToggleAvailable).toBe(false)
-      expect(modalTitle(harness.modelModal.modelModalState())).toBe("Model and effort: probe › api")
+      expect(modalTitle(harness.modelModal.modelModalState())).toBe("Effort: probe › api")
       expect(harness.slots[0]).not.toContainEqual(roleSlot("brief.parent.at.parent"))
       expect(contextLine({ ...harness.modelModal.modelModalState(), view: { kind: "assignments" } })).toBe("Changes apply to this subagent only.")
       harness.modal.input({ name: "g", ctrl: true })
@@ -540,7 +540,7 @@ describe("model modal operation identity", () => {
     })
   })
 
-  test("Model and effort seats the settings root; saving dismisses the whole stack", async () => {
+  test("Effort seats the settings root; saving dismisses the whole stack", async () => {
     await withHarness(async (harness) => {
       void harness.modelModal.openActiveModelPicker()
       await flush()

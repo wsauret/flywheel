@@ -661,6 +661,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const { "stop-runners": runnerOwners = [], "close-client-streams": clientStreamOwners = [] } = client.shutdown.owners
 
   const ownershipOwners = completeProjectExecutionOwnership(scope, {
+    served: served !== undefined,
     hasAttributionService: Boolean(gitAiAttributionService),
     stateReleaseResources: kernel.stateReleaseResources,
   })
