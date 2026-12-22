@@ -6,7 +6,7 @@ import { asAsyncEventWriter } from "../../../../../src/infra/substrate/store/eve
 import type { AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types"
 import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modules/module-runtime"
 import { registerCapacityWaits } from "../../../../../src/orchestration/session/control/capacity-wait"
-import { authorizePlannedSessionContinuation, capacityContinuations } from "../../../../../src/orchestration/session/control/planned-session-continuation"
+import { putCapacityWait, readCapacityWaits } from "../../../../../src/orchestration/session/control/capacity-wait-cell"
 import { exhaustedProvidersCopy, type CapacityHold } from "../../../../../src/infra/providers/llm/errors/provider-error-copy"
 import { createChatInvocationCompletion } from "../../../../../src/orchestration/chat/runner-completion"
 import { temporaryDirectories } from "../../../../helpers/directories"
@@ -34,8 +34,8 @@ function capacityLifecycle(prefix: string, options: { readonly unattended?: true
   })
   const turnEnds: string[] = []
   made.deps.treeWriter.commitTurnEnd = async (by) => { turnEnds.push(String(by)); return { kind: "user", content: "interrupted", origin: "system" } }
-  const rows = () => capacityContinuations(made.deps.infra.eventStore)
-  const owe = (continuesAt: number) => authorizePlannedSessionContinuation({ reader: made.deps.infra.eventStore, writer: asAsyncEventWriter(store), continuation: { target: { kind: "chat", sessionId: made.deps.sessionId }, continuesAt } })
+  const rows = () => readCapacityWaits(made.deps.infra.eventStore)
+  const owe = (continuesAt: number) => putCapacityWait(asAsyncEventWriter(store), { sessionId: made.deps.sessionId, continuesAt })
   const dispose = async () => {
     made.state.end()
     made.resolvers.at(-1)?.({ servedRequests: 0, durationMs: 0, terminal: { kind: "completed" } })

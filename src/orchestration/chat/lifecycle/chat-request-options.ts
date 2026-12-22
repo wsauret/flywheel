@@ -84,13 +84,14 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
       readonly providerSessionKey: string | undefined
       readonly priorMessages: readonly ConversationMessage[]
       readonly isLive: () => boolean
+      readonly recordInterruption: () => Promise<ConversationMessage>
       readonly onAssistantMessage: (message: Extract<ConversationMessage, { kind: "assistant" }>) => void
     }): Extract<AgentConversation, { kind: "durable-tree" }> {
       const { treeWriter } = deps
       return {
         ...tree(run.providerSessionKey),
         priorMessages: run.priorMessages,
-        recordInterruption: () => treeWriter.commitTurnEnd("person"),
+        recordInterruption: run.recordInterruption,
         reserveMessageId: treeWriter.reserveMessageId,
         releaseMessageId: treeWriter.releaseMessageId,
         append: (message, entryId) => {

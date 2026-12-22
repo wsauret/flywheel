@@ -155,7 +155,11 @@ function createControls(interruptResult: boolean, turnState: ChatPorts["turnStat
       get turnRunning() { return turnState === "active" && interruptResult && cut === undefined },
       get turnCut() { return cut },
       cutTurn(by) { if (turnState === "active") cut = isRuntimeInterruption(by) ? { kind: "aborted", by } : { kind: "interrupted", by } },
-      interruptGeneration() { calls.push("runnerInterrupt"); return interruptResult },
+      interruptGeneration() {
+        calls.push("runnerInterrupt")
+        if (interruptResult) cut = { kind: "interrupted", by: "person" }
+        return interruptResult
+      },
       abortRunningTurn() { calls.push("runnerAbortRunningTurn"); return interruptResult },
       resumeCommitted(options) { calls.push(`resumeCommitted:${options?.explicit === true ? "explicit" : "wake"}`); return resumeResult },
       abortGeneration() { calls.push("runnerAbort") },
@@ -182,7 +186,7 @@ describe("createChatControls", () => {
     expect(controls.holdsRunningTurn()).toBe(true)
     expect(controls.interrupt()).toBe(true)
     expect(controls.holdsRunningTurn()).toBe(false)
-    expect(controls.interruptForRuntime("replacement")).toBe(false)
+    expect(controls.interruptForRuntime("exit")).toBe(false)
     controls.abort()
 
     expect(calls).toEqual([

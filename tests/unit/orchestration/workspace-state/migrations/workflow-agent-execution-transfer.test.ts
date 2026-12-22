@@ -34,7 +34,8 @@ test("conversion transfers linked execution units and held input without alterin
   f.store.append({ aggregateId: "session:old", sessionId: "old", type: "model.usage.measured", version: 3, actor: "provider", timestamp: 5,
     payload: JSON.parse('{"totalCostUsd":0.15,"billedCostUsd":0.15,"inputTokens":20,"outputTokens":8,"cacheReadTokens":0,"cacheCreateTokens":0,"reasoningTokens":0,"budgetStreamId":"shared"}') })
   f.store.putInFlight("old", "chat.queued_user_input", "held-human", JSON.parse('{"conversationId":"generation-one","text":"still pending","origin":"human"}'))
-  f.store.putInFlight("old", "session.planned_continuation", "old", JSON.parse('{"version":2,"sessionId":"old","kind":"workflow","handoffId":"planned-handoff"}'))
+  const legacyContinuation = { version: 2, sessionId: "old", kind: "workflow", handoffId: "planned-handoff" }
+  f.store.putInFlight("old", "session.planned_continuation", "old", legacyContinuation)
   f.store.putInFlight("old", "usage.settlement", "wire-attempt", JSON.parse('{"state":"pending","attemptId":"wire-attempt","requestId":"request-one","profileId":"Personal","budgetStreamId":"usage-stream","identity":{"providerSessionKey":"provider-key","conversationId":"generation-one"},"turn":1}'))
   f.store.putInFlight("old", "session.command_handover", "process-one", JSON.parse('{"version":1,"handoffId":"handoff-one","sessionId":"old","conversationId":"generation-one","processId":"process-one","pid":123,"description":"kept command","logPath":"/scratch/log","recordPath":"/scratch/record","channel":"channel","token":"fixture-token","startedAtMs":1,"deadlineAtMs":1000,"kept":true}'))
   f.store.putInFlight("old", "session.reply_wait", "parent:parent-question", JSON.parse('{"openedAtMs":1,"readKey":"msg:old:parent-question"}'))
@@ -85,7 +86,7 @@ test("conversion transfers linked execution units and held input without alterin
     expect(db.query("select id, payload, position from event where type in ('agent_input.requested', 'agent_input.answered') order by position").all()).toEqual(raw)
     expect(f.store.readInFlight(member.sessionId, "chat.queued_user_input").find(row => row.key === "held-human")).toMatchObject({ payload: { text: "still pending" } })
     expect(f.store.readInFlight("old", "chat.queued_user_input")).toEqual([])
-    expect(f.store.readInFlight("old", "session.planned_continuation")[0]?.payload).toEqual({ version: 3, target: { kind: "workflow", workflowId: "old" }, handoffId: "planned-handoff" })
+    expect(f.store.readInFlight("old", "session.planned_continuation")[0]?.payload).toEqual(legacyContinuation)
     expect(f.store.readInFlight(member.sessionId, "usage.settlement")[0]?.payload).toMatchObject({ attemptId: "wire-attempt", profileId: "Personal", budgetStreamId: "usage-stream" })
     expect(f.store.readInFlight(member.sessionId, "session.command_handover")[0]?.payload).toMatchObject({ sessionId: member.sessionId, processId: "process-one", logPath: "/scratch/log", kept: true })
     expect(f.store.readInFlight(member.sessionId, "session.reply_wait")).toMatchObject([{ key: "parent:parent-question", payload: { readKey: "msg:old:parent-question" } }])

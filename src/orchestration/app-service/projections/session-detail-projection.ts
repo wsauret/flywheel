@@ -31,7 +31,8 @@ import type { SessionSummaryIndex } from "../../session/metadata/catalog/session
 import { durableCatalogRowFromSession, parentIdentity, projectSessionCatalogRow, replaceCatalogTotals, type SessionActionEvidence } from "../../session/control/session-catalog-row.js"
 import { readChildSessionRunEvidence, workflowMemberActive } from "../../session/control/child-session-run-evidence.js"
 import { readChatTurnEnd } from "../../session/control/chat-session-run-evidence.js"
-import { awaitsPlannedContinuation, capacityContinuations } from "../../session/control/planned-session-continuation.js"
+import { awaitsContinuation } from "../../session/control/owed-work.js"
+import { readCapacityWait } from "../../session/control/capacity-wait-cell.js"
 import { capacityWaitNotice } from "../../session/control/capacity-wait.js"
 import { hasPendingRetainedOperation } from "../../session/control/module-session-operations.js"
 import { keptCommandsOf } from "../../session/command-handover.js"
@@ -94,11 +95,9 @@ interface SessionDetailProjectionDeps extends Omit<SessionDetailReaderDeps, "sou
 export function createSessionDetailReader(deps: SessionDetailReaderDeps): (sessionId: string) => Promise<RuntimeSessionDetailResult> {
   const reads: EvidenceReads = { reader: deps.reader, projectionReader: deps.projectionReader }
   async function sessionDetail(sessionId: string): Promise<RuntimeSessionDetailResult> {
-    // A detail shows what the status stream shows: a session a successor
-    // will continue after a planned replacement shows working, never at
-    // rest, and offers its Interrupt, including after the service that cut
-    // it has released it and before the successor resumes it.
-    const continuationOwed = await awaitsPlannedContinuation({ reader: deps.reader, projectionReader: deps.projectionReader, manager: deps.manager }, sessionId)
+    // The detail and status stream both show work that will continue after
+    // an exit cut or a capacity wait as working, with Interrupt.
+    const continuationOwed = await awaitsContinuation(deps.projectionReader, sessionId)
     const view = await projectedDetail(sessionId, continuationOwed)
     if (view === null) return { view: null }
     const turn = await presentedTurn(view.status, async () => continuationOwed)
@@ -284,7 +283,7 @@ interface EvidenceReads {
  *  current agent, beside whether a successor owes it its continuation. Only the
  *  detail read serves it, so only it pays for it. */
 async function sessionActionEvidence({ reader, projectionReader }: EvidenceReads, sessionId: string, kind: ReplayedSession["kind"], conversationId: string | undefined, continuationOwed: boolean, metadata: ReplayedSession, running = false): Promise<SessionActionEvidence> {
-  const [wait] = running ? [] : await capacityContinuations(projectionReader, [sessionId])
+  const wait = running ? undefined : await readCapacityWait(projectionReader, sessionId)
   const capacityNotice = wait === undefined ? undefined : capacityWaitNotice({ sessionId, agentName: kind === "chat" ? "Chat" : metadata.label || metadata.name || sessionId, atMs: wait.continuesAt, now: Date.now(), ...(wait.unserved === undefined ? {} : { unserved: wait.unserved }) })
   const owed = { ...(continuationOwed ? { continuationOwed } : {}), ...(capacityNotice ? { capacityNotice } : {}) }
   if (kind === "subagent") return { childRun: await readChildSessionRunEvidence(projectionReader, sessionId), ...owed }

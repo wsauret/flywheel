@@ -50,7 +50,6 @@ const refusingSessionManager: SessionManager = {
   unlinkChild: refuse("sessionManager.unlinkChild"),
   admitDeletion: refuse("sessionManager.admitDeletion"),
   finalizeDeletionTarget: refuse("sessionManager.finalizeDeletionTarget"),
-  recoverStaleSessions: refuse("sessionManager.recoverStaleSessions"),
   subscribe: refuse("sessionManager.subscribe"),
 }
 

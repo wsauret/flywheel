@@ -167,7 +167,7 @@ test("an end records its reason when Flywheel decides it, so a closure that neve
     const host = fixture({ admission: new Promise<void>(() => {}) })
     const client = host.acquire()
     await Bun.sleep(20)
-    void client.terminate("could not start", { silentMs: 31_000, missedPeriods: 30, waitedBy: ["start", "replacement"], interruptedSessionIds: [] })
+    void client.terminate("could not start", { silentMs: 31_000, missedPeriods: 30, waitedBy: ["start", "replacement"] })
     await Log.closeGlobal()
 
     expect(recordsAbout(defaultLevelRecords(dir), "executor generation end")).toEqual([
@@ -473,12 +473,12 @@ test("an executor Flywheel ended through terminate names that end's cause and de
     const host = fixture({ executorPid: executor.executorPid, projectRoot: executor.projectRoot })
     const client = host.acquire()
     await client.ready
-    await client.terminate("stopped answering, so Flywheel ended it", { silentMs: 31_000, missedPeriods: 30, waitedBy: ["interrupt"], interruptedSessionIds: ["session-a"] })
+    await client.terminate("stopped answering, so Flywheel ended it", { silentMs: 31_000, missedPeriods: 30, waitedBy: ["interrupt"] })
 
     const [exit] = await exitRecords(executor.dir)
     expect(exit).toMatchObject({
       code: 0, executorPid: executor.executorPid, supervisorPid: 42,
-      termination: { senderPid: process.pid, container: 42, reason: "stopped answering, so Flywheel ended it", detail: { silentMs: 31_000, missedPeriods: 30, waitedBy: ["interrupt"], interruptedSessionIds: ["session-a"] } },
+      termination: { senderPid: process.pid, container: 42, reason: "stopped answering, so Flywheel ended it", detail: { silentMs: 31_000, missedPeriods: 30, waitedBy: ["interrupt"] } },
       logFiles: [markedName(executor.executorLog)],
     })
   } finally {

@@ -10,7 +10,6 @@ import type { CommandHandoverRow } from "../../../../src/orchestration/session/c
 
 export type AdoptionAnswer = Awaited<ReturnType<LauncherScope["adoptOwned"]>>
 
-export const HANDOFF = "handoff-1"
 export const USER_DATA_ROOT = "/home/a/.flywheel"
 
 /** A command container a host drives: it exits when terminated, and it
@@ -41,17 +40,15 @@ export function fakeContainer(events: string[], handover?: "handed_over" | "exit
 }
 
 /** One executor's authority over a real store, whose launcher answers an
- *  adoption as `adopt` says and launches through `spawnOwned`, which has
- *  heard `HANDOFF` unless `heard` is false, whose stop for it has begun only
- *  when `stopping` says so, and whose keeper gives a host what `takeKept`
+ *  adoption as `adopt` says and launches through `spawnOwned`, which is
+ *  stopping for a replacement when `handsOver` says so, and whose keeper gives a host what `takeKept`
  *  says. A launcher that answers an adoption of a supervisor that is gone and
  *  left no record and launches nothing, and a keeper that holds nothing, are
  *  the defaults. */
 export function handoverAuthority(input: {
   readonly reader: EventStoreReadSurface
   readonly writer: AsyncEventWriter
-  readonly heard?: boolean
-  readonly stopping?: boolean | (() => boolean)
+  readonly handsOver?: boolean | (() => boolean)
   readonly adopt?: (command: HandedOverCommand) => AdoptionAnswer | Promise<AdoptionAnswer>
   readonly spawnOwned?: LauncherScope["spawnOwned"]
   readonly takeKept?: CommandHandoverAuthority["takeKept"]
@@ -67,8 +64,7 @@ export function handoverAuthority(input: {
     },
     userDataRoot: USER_DATA_ROOT,
     lane: "dev",
-    handoffId: () => (input.heard === false ? undefined : HANDOFF),
-    stopping: () => typeof input.stopping === "function" ? input.stopping() : input.stopping === true,
+    handsOver: () => typeof input.handsOver === "function" ? input.handsOver() : input.handsOver === true,
     takeKept: input.takeKept ?? (async () => undefined),
   }
 }
@@ -78,7 +74,6 @@ export function handoverAuthority(input: {
 export function handedOverRow(dir: string, owner: { readonly sessionId: string; readonly conversationId: string }, overrides: Partial<CommandHandoverRow> = {}): CommandHandoverRow {
   return {
     version: 1,
-    handoffId: HANDOFF,
     ...owner,
     processId: "bash-bg-previous",
     toolUseId: "toolu_previous",

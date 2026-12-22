@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { carriedTurnEndRecord, chatTurnEndEvidenceOf, chatTurnEndOf, crashedBeforeProgress, cutRunningToolCall, endsAtTurnEnd, interruptedTurnEnd, interruptedTurnMessage, isResumableTurnEnd, isVisibleTurnEnd, turnEndEntryId, turnEndOfEntry, questionExchangeOf, DEFAULT_WAIT_SECONDS, waitsAtRuntimeInterrupt, waitsForPerson, type TurnEndEntry, CONTINUATION_MESSAGES } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { carriedTurnEndRecord, chatTurnEndEvidenceOf, chatTurnEndOf, crashedBeforeProgress, cutRunningToolCall, endsAtTurnEnd, interruptedTurnEnd, interruptedTurnMessage, isResumableTurnEnd, isVisibleTurnEnd, turnEndEntryId, turnEndOfEntry, questionExchangeOf, DEFAULT_WAIT_SECONDS, waitsForPerson, type TurnEndEntry, CONTINUATION_MESSAGES } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { toolResultMessages } from "../../../../src/orchestration/agent-runtime/loop/turn/agent-state.js"
 import { TOOL_OUTCOME_VALUES } from "../../../../src/infra/substrate/runtime-facts/tool-outcome.js"
 import { SILENT_REPLY_NUDGE } from "../../../../src/orchestration/agent-runtime/loop/reply-nudge.js"
@@ -44,8 +44,8 @@ describe("turn-end records", () => {
     expect(isVisibleTurnEnd(settled)).toBe(true)
   })
 
-  test("a planned replacement's cut is the runtime's resumable interrupt, marked planned and invisible, under the prefix older releases read", () => {
-    const planned = interruptedTurnEnd("replacement")
+  test("a served runtime stop's cut is the runtime's resumable interrupt, marked planned and invisible, under the prefix older releases read", () => {
+    const planned = interruptedTurnEnd("exit")
     expect(planned).toEqual({ reason: "paused", pausedBy: "runtime", planned: true })
     const id = turnEndEntryId(planned, "k")
     expect(id).toBe("itb-paused-runtime-planned-k")
@@ -55,9 +55,9 @@ describe("turn-end records", () => {
     expect(isVisibleTurnEnd(interruptedTurnEnd("runtime"))).toBe(true)
   })
 
-  test("planned replacements do not reset an unanswered automatic recovery", () => {
+  test("served runtime stops do not reset an unanswered automatic recovery", () => {
     const recovery = message("user", { origin: "system", content: CONTINUATION_MESSAGES.unexpected_exit })
-    const planned = message("user", { id: turnEndEntryId(interruptedTurnEnd("replacement"), "planned"), origin: "system" })
+    const planned = message("user", { id: turnEndEntryId(interruptedTurnEnd("exit"), "planned"), origin: "system" })
     const crash = message("user", { id: turnEndEntryId({ reason: "crash" }, "second"), origin: "system" })
     const completion = message("user", { origin: "system", content: "The background build completed." })
     expect(crashedBeforeProgress([recovery, planned, crash])).toBe(true)
@@ -269,11 +269,6 @@ describe("the turn end a branch tail reads", () => {
     expect(chatTurnEndOf([user(), toolUse("ask_user"), settled()])).toBeUndefined()
     // A cut call older than it is still the cut the interrupt record names.
     expect(cutRunningToolCall([toolUse(), result("search", true), settled()])).toBe(true)
-    // A Resume that continued the runtime's interrupt before it still counts.
-    const runtimeInterrupt = message("user", { id: turnEndEntryId({ reason: "paused", pausedBy: "runtime" }, "r"), origin: "system" })
-    const resumed = message("user", { origin: "system", content: CONTINUATION_MESSAGES.resumed })
-    expect(waitsAtRuntimeInterrupt([user(), runtimeInterrupt, resumed, settled()])).toBe(false)
-    expect(waitsAtRuntimeInterrupt([user(), runtimeInterrupt, settled()])).toBe(true)
     // When nothing older waits, the newest settled record is the turn end.
     expect(chatTurnEndOf([user(), message("assistant"), settled(), settled()])).toEqual(settledEnd)
     expect(chatTurnEndOf([settled()])).toEqual(settledEnd)
@@ -296,7 +291,7 @@ describe("the turn end a branch tail reads", () => {
     expect(turnEndOfEntry(copy)).toEqual(crash)
     expect(chatTurnEndOf([record, ...checkpoint, { kind: "compaction", id: "c1" }, copy, message("user", { origin: "system", content: "A fresh context window has started" })])).toEqual({ end: crash, recorded: true })
     // A planned cut keeps its reason; a legacy Escape marker carries as a person's interrupt.
-    const planned = interruptedTurnEnd("replacement")
+    const planned = interruptedTurnEnd("exit")
     expect(turnEndOfEntry({ kind: "message", id: carriedTurnEndRecord([message("user", { id: turnEndEntryId(planned, "p"), origin: "system" })])!.id, message: { kind: "user" } })).toEqual(planned)
     expect(turnEndOfEntry({ kind: "message", id: carriedTurnEndRecord([message("system", { displayOnly: true, content: LEGACY_USER_INTERRUPT_CONTENT })])!.id, message: { kind: "user" } })).toEqual({ reason: "paused", pausedBy: "person" })
     // Nothing waits behind a record that is not resumable, a person's
@@ -319,7 +314,7 @@ describe("the turn end a branch tail reads", () => {
     const moduleNotice = () => timed(message("user", { origin: "system", content: "<skill_recommendation>notice</skill_recommendation>" }))
     const fromSession = (sessionId: string) => timed({ kind: "message", id: `s-${sessionId}-${at}`, message: { kind: "user", content: "A message.", producer: { kind: "session", sessionId, hop: 0, envelope: { relation: "other" } } } })
     const cut = (end: Parameters<typeof turnEndEntryId>[0]) => timed(message("user", { id: turnEndEntryId(end, `cut-${at}`), origin: "system" }))
-    const planned = interruptedTurnEnd("replacement")
+    const planned = interruptedTurnEnd("exit")
     const processWait = (id: string, seconds: number) => ({ id, name: "process", input: { action: "wait", soft_timeout: seconds } })
     const waited = (id = "wait-1", seconds = 3600) => [calls(processWait(id, seconds)), result(id)]
     const expiryOf = (tail: readonly Timed[], holdsWait?: (id: string) => boolean) => chatTurnEndEvidenceOf(tail, holdsWait)?.restoredWait?.expiry

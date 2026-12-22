@@ -11,11 +11,12 @@ import * as executionComposition from "../../../../src/orchestration/app-service
 import type { RuntimeComposition } from "../../../../src/orchestration/app-service/executor/execution/project-execution-runtime.js"
 import type { ProjectExecutorCommand } from "../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
 import { runProjectExecutorMain } from "../../../../src/orchestration/app-service/executor/execution/project-executor-main.js"
+import * as servingLane from "../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
 
 const ENDPOINT_KINDS = ["control", "state", "output", "lifecycle"] as const
 const CREDENTIAL = Buffer.alloc(32, 7).toString("base64url")
 
-type StartedRuntime = Pick<RuntimeComposition, "flushDurableState" | "onBlockersChanged" | "adoptHandedOverCommands" | "continueCapacityWaits" | "dispose" | "replacementSuccessorRows">
+type StartedRuntime = Pick<RuntimeComposition, "flushDurableState" | "onBlockersChanged" | "dispose">
   & { readonly client: Pick<RuntimeComposition["client"], "subscribe"> }
 
 const cleanup: (() => void)[] = []
@@ -47,6 +48,7 @@ function executor(order: string[], flushDurableState: () => Promise<void>) {
   spyOn(crashPolicy, "installCrashPolicy").mockImplementation((options) => { fatal = options.fatal })
   spyOn(crashPolicy, "recordFatal").mockImplementation((_log, kind) => { order.push(`record ${kind}`) })
   spyOn(executorStopSignals, "listenForExecutorStopSignals").mockReturnValue({ serve() {} })
+  spyOn(servingLane, "registerProjectExecutor").mockResolvedValue(() => {})
   spyOn(processWatchdog, "createProcessWatchdog").mockReturnValue({ arm() {}, async dispose() {} })
   spyOn(internalProcessChannel, "connectInternalProcessChannel").mockImplementation(async (input) => {
     const pair = new MessageChannel()
@@ -67,10 +69,7 @@ function executor(order: string[], flushDurableState: () => Promise<void>) {
     flushDurableState,
     client: { subscribe: () => () => {} },
     onBlockersChanged: () => () => {},
-    adoptHandedOverCommands: async () => {},
-    continueCapacityWaits: async () => ({ pending: 0, at: null, next: null }),
     dispose: async () => ({ kind: "settled" }),
-    replacementSuccessorRows: () => undefined,
   }
   // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: a whole runtime composition opens the project store and boots its Workers, and the executor reads only the members above
   spyOn(executionComposition, "createProjectExecutionRuntime").mockResolvedValue(runtime as RuntimeComposition)

@@ -20,7 +20,7 @@ import { CREATED_WORKTREES_IN_FLIGHT_KIND } from "../../../../../src/orchestrati
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications"
 import type { PrivateCopy } from "../../../../../src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types"
 import { temporaryDirectories } from "../../../../helpers/directories"
-import { fakeContainer, HANDOFF, handedOverRow, handoverAuthority, USER_DATA_ROOT, type AdoptionAnswer } from "../_command-handover-fixtures"
+import { fakeContainer, handedOverRow, handoverAuthority, USER_DATA_ROOT, type AdoptionAnswer } from "../_command-handover-fixtures"
 import { makeMockOps } from "../tools/bash/_bash-fixtures"
 import type { OwnedCommandRunner } from "../../../../../src/infra/owned-command"
 
@@ -225,9 +225,8 @@ const OWNER = { sessionId: SESSION, conversationId: CONVERSATION }
 /** An owner of the chat conversation with a real store, whose launcher answers
  *  an adoption as `adopt` says, and which records the steps a close takes and
  *  every completion it delivers for a command found ended at its adoption.
- *  Its executor is in its stop for a heard handoff unless the input says
- *  otherwise. */
-function handoverOwner(input: { readonly heard?: boolean; readonly stopping?: boolean; readonly adopt?: (command: HandedOverCommand) => AdoptionAnswer | Promise<AdoptionAnswer> } = {}) {
+ *  Its executor is stopping for a replacement unless the input says otherwise. */
+function handoverOwner(input: { readonly handsOver?: boolean; readonly adopt?: (command: HandedOverCommand) => AdoptionAnswer | Promise<AdoptionAnswer> } = {}) {
   const dir = temporary("owner-command-handover-")
   const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
   const events: string[] = []
@@ -243,7 +242,7 @@ function handoverOwner(input: { readonly heard?: boolean; readonly stopping?: bo
       return await base.swapInFlightBatch(sessionId, swaps)
     },
   }
-  const authority = handoverAuthority({ reader: store, writer, stopping: true, ...input })
+  const authority = handoverAuthority({ reader: store, writer, handsOver: true, ...input })
   const notifications: Array<{ readonly text: string; readonly key: string | undefined }> = []
   const delivered: CommandCompletion[] = []
   const records: BackgroundCommandRecord[] = []
@@ -309,7 +308,7 @@ async function until(label: string, accept: () => boolean): Promise<void> {
 
 describe("BackgroundExecutionOwner command handover", () => {
   it.each(["close", "exited", "handed_over"] as const)("handles a person's command on owner teardown (%s) without a completion for the agent", async (mode) => {
-    const fixture = handoverOwner({ stopping: mode !== "close" })
+    const fixture = handoverOwner({ handsOver: mode !== "close" })
     const container = fakeContainer(fixture.events, mode === "close" ? undefined : mode)
     const toolUseId = newPersonShellId()
     try {
@@ -341,7 +340,7 @@ describe("BackgroundExecutionOwner command handover", () => {
     }
   })
 
-  it("hands a running command over at a close in its executor's stop for a heard handoff: row, handover word, then detach, all before terminateAll", async () => {
+  it("hands over a running command during a replacement stop before terminating remaining work", async () => {
     const fixture = handoverOwner()
     const container = fakeContainer(fixture.events, "handed_over")
     const processId = await launch(fixture, container.owned, 600)
@@ -352,7 +351,7 @@ describe("BackgroundExecutionOwner command handover", () => {
     expect(fixture.events).toEqual([`put ${COMMAND_HANDOVER_IN_FLIGHT_KIND}`, `handOver ${channel}`, "detach", "terminateAll"])
     const [stored] = await commandHandoversOfAsync(asAsyncEventReadSurface(fixture.store), SESSION, CONVERSATION)
     expect(stored?.row).toMatchObject({
-      version: 1, handoffId: HANDOFF, processId, toolUseId: "toolu_1", description: "bun run dev",
+      version: 1, processId, toolUseId: "toolu_1", description: "bun run dev",
       channel, token: container.owned.token, pid: container.owned.pid,
       recordPath: expect.stringMatching(/flywheel-agent-bg-[0-9a-f]+\.outcome\.json$/),
     })
@@ -361,38 +360,14 @@ describe("BackgroundExecutionOwner command handover", () => {
     fixture.store.close()
   })
 
-  it("ends every running command at a close with no heard handoff, as before", async () => {
-    const fixture = handoverOwner({ heard: false })
+  it("ends every running command during an ordinary close", async () => {
+    const fixture = handoverOwner({ handsOver: false })
     await launch(fixture, fakeContainer(fixture.events, "handed_over").owned)
 
     await fixture.owner.close()
 
     expect(fixture.events).toEqual(["terminateAll", "terminate"])
     expect(await commandHandoversOfAsync(asAsyncEventReadSurface(fixture.store), SESSION, CONVERSATION)).toEqual([])
-    fixture.store.close()
-  })
-
-  it("ends every running command at a close after a heard handoff that neither the executor's stop nor the replacement's pause made", async () => {
-    // A person deletes the chat, or a child settles, while the replacement drains.
-    const fixture = handoverOwner({ stopping: false })
-    await launch(fixture, fakeContainer(fixture.events, "handed_over").owned)
-
-    await fixture.owner.close()
-
-    expect(fixture.events).toEqual(["terminateAll", "terminate"])
-    expect(await commandHandoversOfAsync(asAsyncEventReadSurface(fixture.store), SESSION, CONVERSATION)).toEqual([])
-    fixture.store.close()
-  })
-
-  it("hands a running command over at a close the replacement's pause marked, before the executor's stop", async () => {
-    const fixture = handoverOwner({ stopping: false })
-    const container = fakeContainer(fixture.events, "handed_over")
-    await launch(fixture, container.owned)
-
-    fixture.owner.handOverAtClose()
-    await fixture.owner.close()
-
-    expect(fixture.events).toEqual([`put ${COMMAND_HANDOVER_IN_FLIGHT_KIND}`, `handOver ${handoverChannelAddress({ userDataRoot: USER_DATA_ROOT, lane: "dev", token: container.owned.token })}`, "detach", "terminateAll"])
     fixture.store.close()
   })
 

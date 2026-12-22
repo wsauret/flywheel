@@ -17,7 +17,7 @@ import { reconcileChildSessionCompletions } from "../../../../src/orchestration/
 import { readChildCall } from "../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
-import { createContinuationLanes } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { createKeyedLanes } from "../../../../src/infra/async/ordered-lane.js"
 import { createConversationTreeProjection } from "../../../../src/orchestration/session/conversation/conversation-projection.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { loadToolExecutionTimelineFromEvents } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
@@ -190,9 +190,9 @@ function createSupervisor(
   const harness: RunnerHarness = { starts: runnerStarts, turns: { value: 0 } }
   const projectionReader = cycle.runtime.runSync(EventReaderService)
   const sessionStore = createSessionStore(cycle.runtime, projectionReader)
-  const workflowHosts = createWorkflowHosts({ runtime: cycle.runtime, projectionReader, attachChildProjection: childSessionProjectionAttachment(sessionStore) })
+  const workflowHosts = createWorkflowHosts({ runtime: cycle.runtime, projectionReader, writer: cycle.store, served: true, attachChildProjection: childSessionProjectionAttachment(sessionStore) })
   const supervisor = createRuntimeSupervisor({
-    ...supervisorBaseDeps({ ...cycle, sessionStore, workflowHosts, baseDir, continuationLanes: createContinuationLanes() }, sessionStore, {
+    ...supervisorBaseDeps({ ...cycle, sessionStore, workflowHosts, baseDir, lanes: createKeyedLanes() }, sessionStore, {
       createRunner: async (deps) => {
         runnerStarts.value += 1
         if (realRunner) return createChatRunner(deps)
@@ -221,7 +221,7 @@ function createSupervisor(
  *  runs it after an executor generation closes. It claims every session
  *  left active, and none of them degrades. */
 async function recoverClosedGeneration(cycle: ReturnType<typeof openStore>, baseDir: string): Promise<void> {
-  const recovered = await recoverProject({ directories: testDirectories(baseDir), reader: asAsyncEventReadSurface(cycle.store), writer: cycle.store }, "closed-generation")
+  const recovered = await recoverProject({ directories: testDirectories(baseDir), reader: asAsyncEventReadSurface(cycle.store), writer: cycle.store }, true)
   expect(recovered.degraded).toEqual([])
 }
 
@@ -524,8 +524,8 @@ describe("fresh-store chat workflow completion recovery", () => {
     const paused = await recordLaunch(cycle.store, cycle.manager, parentSessionId, "paused-child", "paused")
     const reader = asAsyncEventReadSurface(cycle.store)
 
-    for (const scope of ["closed-generation", "ownerless", "ownerless"] as const) {
-      const recovered = await recoverProject({ directories: testDirectories(baseDir), reader, writer: cycle.store }, scope)
+    for (const continues of [true, false, false]) {
+      const recovered = await recoverProject({ directories: testDirectories(baseDir), reader, writer: cycle.store }, continues)
       expect(recovered).toEqual({ sessionIds: [], degraded: [] })
     }
     const launchCalls = loadToolExecutionTimelineFromEvents(cycle.store.read({ aggregateId: `session:${parentSessionId}` }))

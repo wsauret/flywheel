@@ -42,9 +42,9 @@ export async function handleChatMutation(mutation: ChatMutation, deps: ChatMutat
   try {
     switch (mutation.type) {
       case "chat.interrupt":
-        // An interrupt that finds no runner met a session whose runner was
-        // lost under an open tab. The tab keeps its runner (ARCH-SESSIONS-038), so the
-        // session is reattached here, idle, and the person is told nothing.
+        // The supervisor waits for a live cut's save point before it
+        // answers. If the runner was lost under an open tab, reattach it
+        // without starting a turn (ARCH-SESSIONS-038).
         if (!await deps.supervisor.interruptSession(mutation.sessionId, "person")) void deps.supervisor.activateSession(mutation.sessionId, { shown: true }).catch(() => {})
         return { ok: true, sessionId: mutation.sessionId }
       case "bash.detach":

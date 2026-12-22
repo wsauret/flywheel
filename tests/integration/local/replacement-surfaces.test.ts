@@ -3,7 +3,7 @@ import * as fs from "node:fs"
 
 import { SERVE_EXIT } from "../../../src/cli/account-service/serve-contract.js"
 import { projectWebPort, projectWebTokenPath } from "../../../src/infra/platform/files/paths.js"
-import { projectServingPids } from "../../../src/orchestration/app-service/account/projects/project-serving-lane.js"
+import { projectServingPids } from "../../../src/orchestration/app-service/runtime/project-serving-lane.js"
 import { createIsolatedAccountRuntimeAttach, joinIsolatedAccountService } from "./_account-service.js"
 import { createReplacementHarness, LANE, until } from "./_replacement-harness.js"
 
@@ -12,7 +12,7 @@ import { createReplacementHarness, LANE, until } from "./_replacement-harness.js
 // project again on its own; a browser page redials only its project's own
 // address, so that project must be served again without it asking.
 const harness = createReplacementHarness("replacement-surfaces")
-const { tmp, base, makeProject, setInstalledBuild, requestCutover, serviceListening, startSuccessor, stopAccountService, handoffRows } = harness
+const { tmp, base, makeProject, setInstalledBuild, requestCutover, serviceListening, startSuccessor, stopAccountService, leftOpen } = harness
 
 afterAll(async () => {
   await harness.dispose()
@@ -65,15 +65,16 @@ describe("a surface attached to an idle project across a replacement", () => {
     await until("service withdrawn", serviceListening, (listening) => !listening)
     expect(await joinIsolatedAccountService(base.userDataRoot)).toBe(SERVE_EXIT.restart)
     await closed
+    expect(leftOpen(project)).toBe(true)
     await startSuccessor(tmp)
 
     const again = await pageReattaches(project)
-    await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
     // The successor holds the project only while a surface does: once the
     // page leaves, the project closes after its idle grace.
     expect(projectServingPids(project, LANE)).not.toEqual([])
     again.close()
     await until("the project closes once the page leaves", async () => projectServingPids(project, LANE).length, (count) => count === 0)
+    await until("nothing is left for a later service", async () => leftOpen(project), (left) => !left)
     await stopAccountService()
   }, 180_000)
 })

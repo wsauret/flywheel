@@ -144,7 +144,7 @@ describe("subagent.paused", () => {
     expect(running).toMatchObject({ status: "active" })
   })
 
-  test("a planned replacement's cut, which the child's own turn end records, keeps the parent's card active", async () => {
+  test("an exit cut in the child's own conversation keeps the parent's card active", async () => {
     const linked: StoredFact = {
       id: "p-1", position: 1, seq: 0, aggregateId: `session:${PARENT}`, sessionId: PARENT, timestamp: 999, actor: "flywheel",
       type: "session.child.linked", version: 1,
@@ -152,15 +152,15 @@ describe("subagent.paused", () => {
     }
     const [createdFact, pausedFact] = stored([created(), buildSubagentPaused({ childRunId: "run-1", pausedBy: "runtime" })])
     const timestamp = "2026-09-25T00:00:00.000Z"
-    const plannedTurnEnd: StoredFact = {
+    const exitTurnEnd: StoredFact = {
       id: "c-1", position: 3, seq: 0, aggregateId: "conversation:child-conversation", sessionId: CHILD, timestamp: 1001, actor: "flywheel",
       type: "chat.entries.appended", version: 1,
       payload: { conversationId: "child-conversation", entries: [
         { kind: "message", id: "u-1", parentId: null, timestamp, message: { kind: "user", content: "investigate" } },
-        { kind: "message", id: turnEndEntryId(interruptedTurnEnd("replacement"), "k"), parentId: "u-1", timestamp, message: { kind: "user", content: interruptedTurnMessage("runtime", true), origin: "system" } },
+        { kind: "message", id: turnEndEntryId(interruptedTurnEnd("exit"), "k"), parentId: "u-1", timestamp, message: { kind: "user", content: interruptedTurnMessage("exit", true), origin: "system" } },
       ] },
     }
-    const facts: StoredFact[] = [linked, { ...createdFact!, position: 2 }, plannedTurnEnd, { ...pausedFact!, position: 4 }]
+    const facts: StoredFact[] = [linked, { ...createdFact!, position: 2 }, exitTurnEnd, { ...pausedFact!, position: 4 }]
     const reader = createSubagentToolSummaryReader(asAsyncEventReadSurface(inMemoryEventReader(facts)), PARENT)
     const summary = (await reader.replay()).summaries.get("tool-1")
     expect(summary).toMatchObject({ status: "active" })
@@ -171,7 +171,7 @@ describe("subagent.paused", () => {
       id: "c-2", position: 5, seq: 1, aggregateId: "conversation:child-conversation", sessionId: CHILD, timestamp: 1002, actor: "flywheel",
       type: "chat.entries.appended", version: 1,
       payload: { conversationId: "child-conversation", entries: [
-        { kind: "message", id: turnEndEntryId(interruptedTurnEnd("person"), "k2"), parentId: turnEndEntryId(interruptedTurnEnd("replacement"), "k"), timestamp, message: { kind: "user", content: interruptedTurnMessage("person", false), origin: "system" } },
+        { kind: "message", id: turnEndEntryId(interruptedTurnEnd("person"), "k2"), parentId: turnEndEntryId(interruptedTurnEnd("exit"), "k"), timestamp, message: { kind: "user", content: interruptedTurnMessage("person", false), origin: "system" } },
       ] },
     }
     facts.push(personTurnEnd)

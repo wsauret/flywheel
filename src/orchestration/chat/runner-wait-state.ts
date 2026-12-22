@@ -13,7 +13,7 @@ const log = Log.create({ service: "chat" })
  *  parks for them; their message or Resume continues the same turn.
  *  `aborted`: the runtime's stop ended its run, which never runs again;
  *  `by` names the last turn end recorded over it, the runtime's own or a
- *  person's that queued behind it (`ChatControls.interruptPlannedCut`). */
+ *  person's that queued behind it (`ChatControls.interruptExitCut`). */
 export type TurnCut =
   | { readonly kind: "interrupted"; readonly by: ControlInterruption }
   | { readonly kind: "aborted"; readonly by: TurnInterruption }

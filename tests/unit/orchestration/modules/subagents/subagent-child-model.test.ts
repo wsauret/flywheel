@@ -4,7 +4,6 @@ import type { AgentOptions, AgentRunResult } from "../../../../../src/orchestrat
 import { effectiveRoleAssignments } from "../../../../../src/orchestration/config/models/session-role-resolver.js"
 import { createSessionRoleResolver } from "../../../../../src/orchestration/agent-runtime/request/roles/session-roles.js"
 import { reconcileChildSessionCompletions } from "../../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
-import { interruptChildForReplacement } from "../../../../../src/orchestration/session/control/planned-session-continuation.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { subagentChildHarnesses } from "./_subagent-child-fixtures.js"
 import { loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
@@ -64,8 +63,7 @@ test("child role revisions switch the next admitted model, survive resume and re
 
     const running = liveChildRuns(harness.reader)
     expect(running).toHaveLength(1)
-    for (const control of running) await interruptChildForReplacement({ projectionReader: asAsyncEventReadSurface(harness.store), writer: harness.writer, control, handoffId: "handoff-test" })
-    await harness.manager.updateLifecycleState(child, "inactive")
+    for (const control of running) await control.child.interrupt("exit")
     nextAttempt = Promise.withResolvers<void>()
     const resumed = await tool.processResume(child, { ...context, toolUseId: "resume-tool" })
     expect(resumed).toMatchObject({ outcome: "ok" })

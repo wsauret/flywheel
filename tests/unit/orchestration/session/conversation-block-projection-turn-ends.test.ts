@@ -21,8 +21,8 @@ describe("turn-end records in the transcript", () => {
   const crashRecord = () => entry({ kind: "user", content: "The process running this turn exited before the turn finished. Its reply was lost.", origin: "system" }, { id: turnEndEntryId({ reason: "crash" }, `c${seq}`) })
   const pausedRecord = (pausedBy: "person" | "runtime") => entry({ kind: "user", content: interruptedTurnMessage(pausedBy, true), origin: "system" }, { id: turnEndEntryId({ reason: "paused", pausedBy }, `p${seq}`) })
 
-  it("hides a planned replacement's cut and the Resume that continues it", () => {
-    const plannedRecord = entry({ kind: "user", content: interruptedTurnMessage("runtime", true), origin: "system" }, { id: turnEndEntryId(interruptedTurnEnd("replacement"), `r${seq}`) })
+  it("hides a served runtime stop's cut and the Resume that continues it", () => {
+    const plannedRecord = entry({ kind: "user", content: interruptedTurnMessage("runtime", true), origin: "system" }, { id: turnEndEntryId(interruptedTurnEnd("exit"), `r${seq}`) })
     const blocks = project([entry({ kind: "user", content: "fix it" }), plannedRecord, entry({ kind: "user", content: CONTINUATION_MESSAGES.resumed, origin: "system" }), entry({ kind: "assistant", content: "Continuing." })])
     expect(blocks.map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage", "text"])
   })

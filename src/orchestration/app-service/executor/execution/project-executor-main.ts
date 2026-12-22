@@ -16,6 +16,8 @@ import { ensureProcessMemorySampler } from "../../../../infra/process/kernel/pro
 import { heldProjectionCounts } from "../../../../infra/substrate/projection/projection-registry.js"
 import { serveProjectExecutionChannel } from "../project-execution-channel.js"
 import { connectProjectNotifyChannel } from "../project-notify-channel.js"
+import { registerProjectExecutor } from "../../runtime/project-serving-lane.js"
+import { serveLaneFor } from "../../../../infra/platform/cli-subprocess.js"
 import { createProjectExecutionRuntime } from "./project-execution-composition.js"
 import type { RuntimeComposition } from "./project-execution-runtime.js"
 import { serveProjectExecutorLifecycle } from "./project-executor-lifecycle.js"
@@ -85,6 +87,9 @@ export async function runProjectExecutorMain(): Promise<void> {
     watchdog ??= createProcessWatchdog({ parentPid: 0, containerPid: supervisorPid, hardExitMs: RUNTIME_SHUTDOWN_HANDSHAKE_TIMEOUT_MS })
     return watchdog
   }
+  // Held until this process is done, so no later service opens the project
+  // while a command or a turn of this executor can still run.
+  const releaseProject = await registerProjectExecutor(init.directories.projectRoot, serveLaneFor(process.execPath), init.accountPid)
   const endpoints = new Map<ProjectExecutorEndpointKind, ReattachableProcessEndpoint<unknown, unknown>>()
   const memorySampler = startReleaseMemorySampler({ role: "project-executor" })
   ensureProcessMemorySampler(heldProjectionCounts)
@@ -194,8 +199,7 @@ export async function runProjectExecutorMain(): Promise<void> {
             persistentProcesses.close()
             const closure = await launcher.close()
             if (!closure.settled) throw new Error(closure.reason)
-            const successorRows = runtime?.replacementSuccessorRows()
-            await conclude({ kind: "stopped", ...(successorRows === undefined ? {} : { successorRows }) })
+            await conclude({ kind: "stopped" })
           } catch (error) {
             await conclude({ kind: "failed", reason: errorMessage(error) }).catch(() => {})
             throw error
@@ -216,13 +220,13 @@ export async function runProjectExecutorMain(): Promise<void> {
       lifecycle, log, processor: sharedProcessorClaims(),
       end: (reason) => channels.close(reason),
       handlers: {
-        async start(chatDefault, recoveryHandoffId) {
+        async start(chatDefault) {
           if (stopping) throw new Error("project executor is stopping")
           starting = (async () => {
             runtime = await createProjectExecutionRuntime({
               ...init.directories, projectLabel: init.projectLabel, workerUrl: init.workerUrl, state, accountPid: init.accountPid, launcher,
               persistentProcesses, allowPersistentProcesses: init.allowPersistentProcesses,
-              notify, interactive: true, chatDefault, recordCapacityWake, recoveryHandoffId,
+              notify, interactive: true, chatDefault, recordCapacityWake,
             })
             // A report without an id tells the account that the list
             // changed. The account keeps the list as the latest one, and a
@@ -237,15 +241,6 @@ export async function runProjectExecutorMain(): Promise<void> {
           if (stopping) return
           await lifecycle.send({ kind: "ready" })
           shutdownWatchdog()
-          // Off the path to ready: every command a previous build handed to
-          // this project that no host has adopted is adopted or settled.
-          void runtime?.adoptHandedOverCommands()
-          // Off the path to ready: every capacity wait an earlier generation
-          // left continues through its owning host, and the account learns
-          // the time the project owes a wake now.
-          void runtime?.continueCapacityWaits()
-            .then(({ at }) => recordCapacityWake(at))
-            .catch((error: unknown) => { log.warn("the project's capacity waits could not be continued at start", { error: errorMessage(error) }) })
         },
         stop: (clientsHold) => {
           asked = true
@@ -277,5 +272,6 @@ export async function runProjectExecutorMain(): Promise<void> {
     for (const endpoint of endpoints.values()) endpoint.close()
     await Promise.all([...endpoints.values()].map((endpoint) => endpoint.closed))
     await watchdog?.dispose()
+    releaseProject()
   }
 }

@@ -83,7 +83,7 @@ async function fixtureWorkflowRun(root: string, streamWithTools: (options: Strea
       attemptId = (await attempts()).at(-1)!.id
     }
     await commitWorkflowEvent(deps, "session", selectedWorkflow, { type: "ATTEMPT_STARTED", attemptId, conversationId: "reentered-step" })
-    await commitWorkflowEvent(deps, "session", selectedWorkflow, { type: "ABORT", reason: "replacement" })
+    await commitWorkflowEvent(deps, "session", selectedWorkflow, { type: "ABORT", reason: "Workflow paused until the runtime starts again" })
   }
   const shown: string[] = []
   const injected: unknown[] = []
@@ -604,49 +604,4 @@ describe("workflow interruption ownership", () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
-
-  it.each(["has parked at rest", "still unwinds"] as const)("a person's interrupt of the step a planned replacement's cut ended, while the cut step %s, is recorded through the step's own writer as the last turn end, and the step shows it", async (moment) => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-worker-planned-cut-interrupt-"))
-    const requested = Promise.withResolvers<void>()
-    const aborted = Promise.withResolvers<void>()
-    const unwind = Promise.withResolvers<void>()
-    // The step's request streams until the cut aborts it, and its stream then
-    // ends only once `unwind` resolves, as a provider stream takes time to end.
-    const { runtime, store, runner, shown } = await fixtureWorkflowRun(root, async function* (options) {
-      requested.resolve()
-      yield { kind: "text_delta", text: "working", blockKey: "text" }
-      await new Promise<void>((resolve) => {
-        if (options.signal?.aborted) resolve()
-        options.signal?.addEventListener("abort", () => resolve(), { once: true })
-      })
-      aborted.resolve()
-      await unwind.promise
-    })
-    try {
-      const running = runner.run()
-      await requested.promise
-      const cut = runner.interruptForReplacement()
-      await aborted.promise
-      if (moment === "has parked at rest") {
-        unwind.resolve()
-        expect(await cut).toBe(true)
-        expect(resumableAgentTurnEnd(await readWorkflowAgentTurnEnds(store, "session"))?.end).toEqual({ reason: "paused", pausedBy: "runtime", planned: true })
-      }
-
-      expect(await runner.interruptPlannedCut("person")).toBe("recorded")
-      unwind.resolve()
-      expect(await cut).toBe(true)
-
-      expect(resumableAgentTurnEnd(await readWorkflowAgentTurnEnds(store, "session"))?.end).toEqual({ reason: "paused", pausedBy: "person" })
-      expect(shown).toEqual(["Interrupted"])
-      await runner.abort("runtime")
-      await running.catch(() => undefined)
-    } finally {
-      unwind.resolve()
-      await runner.dispose()
-      await runtime.dispose()
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
 })

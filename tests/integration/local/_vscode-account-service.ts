@@ -67,7 +67,6 @@ const directories = selectStartupDirectories({ env: process.env, cwd: process.cw
 // The account log, where `flywheel serve` writes its diagnostics.
 await Log.init({ dir: directories.accountHome })
 const installedBuildFile = process.env.FLYWHEEL_TEST_INSTALLED_BUILD_FILE
-const cutLimit = process.env.FLYWHEEL_TEST_REPLACEMENT_CUT_LIMIT_MS
 const launcher = await createCliLauncher()
 const persistentProcessManager = createPersistentProcessManager()
 
@@ -79,7 +78,6 @@ try {
   // The exit code is the service's answer to its manager, as `flywheel serve` gives it.
   process.exitCode = await runServe([], directories, launcher, persistentProcessManager, false, {
     startHub: startIsolatedHub,
-    ...(cutLimit === undefined ? {} : { replacementCutLimitMs: Number(cutLimit) }),
     // The build the file names at start is the one this service executes; a
     // later write to the file is an install that activates a newer build.
     ...(installedBuildFile === undefined ? {} : (() => {

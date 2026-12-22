@@ -8,12 +8,11 @@ import { serveLaneFor } from "../../../src/infra/platform/cli-subprocess.js"
 import { accountServeRecordPath, accountServeSocketPath, accountServeTokenPath, resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
 import { loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../src/orchestration/session/command-handover.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
 import { createAccountAttachResponseReader, encodeAccountAttach } from "../../../src/protocol/runtime/account-attach.js"
 import type { FrontendOutputBlock, RuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
 import { writeFixtureAccountConfig } from "./_fixture-account.js"
 import { attachAccountProject, joinIsolatedAccountService, startIsolatedAccountService } from "./_account-service.js"
-import { readStoreFile } from "./_replacement-harness.js"
+import { owedWork, readStoreFile } from "./_replacement-harness.js"
 import { isSessionTitleRequest } from "./_session-title-request.js"
 import { descendantProcesses } from "../../helpers/real-process-fixture.js"
 import { socketTemporaryRoot } from "../../helpers/directories.js"
@@ -276,11 +275,10 @@ async function stopAccountService(): Promise<void> {
   fs.rmSync(accountServeRecordPath(userDataRoot, LANE), { force: true })
 }
 
-/** How many sessions of the project hold a row a planned replacement left
- *  for its successor: a command to adopt or a turn to continue. */
-function successorRows(): number {
-  return readStoreFile(resolveEventStoreDbFile(project), (reader) =>
-    reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND).length + reader.sessionsWithInFlight(PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND).length)
+/** How much a planned replacement left the project's next service: sessions
+ *  with a command to adopt, and work to continue. */
+async function successorWork(): Promise<number> {
+  return readStoreFile(resolveEventStoreDbFile(project), (reader) => reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND).length) + (await owedWork(project)).length
 }
 
 /** Lets the handed-over shell command end, and starts the next service as
@@ -290,7 +288,7 @@ function successorRows(): number {
 async function consumeHandover(provider: ReturnType<typeof startProvider>): Promise<void> {
   provider.releaseHeldTurn()
   await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
-  await until("the replacement's rows consumed", () => Promise.resolve(successorRows()), (rows) => rows === 0)
+  await until("the replacement's rows consumed", () => Promise.resolve(successorWork()), (rows) => rows === 0)
 }
 
 /** Ends the account service the way a crash or `kill -9` does: no signal

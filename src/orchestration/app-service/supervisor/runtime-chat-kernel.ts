@@ -88,7 +88,7 @@ export async function createRuntimeChatKernel(
   })
   return assembleRuntimeChatKernel(directories.projectRoot, scope, backgroundLane, {
     runtime, eventReader, projectionReader, eventStore, eventWriter, manager, sessionOwnerPid: process.pid,
-    stateReleaseResources: ["event-store-runtime", "workspace-state-generation"],
+    stateReleaseResources: ["event-store-runtime", "workspace-state-generation"], served: false,
   })
 }
 
@@ -97,7 +97,10 @@ export async function assembleRuntimeChatKernel(
   projectRoot: string,
   scope: RuntimeOwnership,
   backgroundLane: RuntimeBackgroundLane,
-  state: Pick<RuntimeChatKernel, "runtime" | "eventReader" | "projectionReader" | "eventStore" | "eventWriter" | "manager" | "sessionOwnerPid" | "stateReleaseResources">,
+  state: Pick<RuntimeChatKernel, "runtime" | "eventReader" | "projectionReader" | "eventStore" | "eventWriter" | "manager" | "sessionOwnerPid" | "stateReleaseResources"> & {
+    /** An account service serves this runtime, so its next start continues the work that an exit cuts. */
+    readonly served: boolean
+  },
 ): Promise<RuntimeChatKernel> {
   const { runtime, eventReader, projectionReader, eventStore, eventWriter, manager } = state
   const sessionStore = scope.own(
@@ -106,8 +109,8 @@ export async function assembleRuntimeChatKernel(
     (store) => store.disposeAll(),
   )
   const workflowHosts = scope.own("workflow-hosts", workflowRunOwner().hosts({
-    runtime, projectionReader, attachChildProjection: childSessionProjectionAttachment(sessionStore),
-  }), (hosts) => hosts.disposeAll(() => "runtime"))
+    runtime, projectionReader, writer: eventWriter, attachChildProjection: childSessionProjectionAttachment(sessionStore), served: state.served,
+  }), (hosts) => hosts.disposeAll("runtime"))
   const keeper = createCommandKeeper({ reader: eventReader, writer: eventWriter, manager })
   const bus = scope.own("runtime-ui-bus", createRuntimeUiBus(), (owned) => owned.clear())
   const transcriptCache = scope.own(

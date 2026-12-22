@@ -139,11 +139,10 @@ function logText(projectRoot: string): string {
   return readdirSync(dir).map((name) => readFileSync(join(dir, name), "utf8")).join("")
 }
 
-/** The state Worker's deferred stale-session pass over a new composition:
- *  how many sessions it paused and child runs it settled. */
-async function recoverStale(input: ProjectStateInput): Promise<number> {
-  const result = await openProjectState(input).sessions.request({ kind: "session.recover-stale" })
-  if (result.kind !== "session.recover-stale.result") throw new Error(`unexpected session result: ${result.kind}`)
+/** The state Worker's deferred orphan scan over a new composition. Returns how many child runs it settled. */
+async function recoverOrphans(input: ProjectStateInput): Promise<number> {
+  const result = await openProjectState(input).sessions.request({ kind: "session.recover-orphaned-runs" })
+  if (result.kind !== "session.recover-orphaned-runs.result") throw new Error(`unexpected session result: ${result.kind}`)
   return result.value
 }
 
@@ -152,7 +151,7 @@ describe("durable subagent child recovery", () => {
     const { projectRoot, store, reader, writer, manager } = await publishRunningChild()
     removeOwnerPid("child", projectRoot)
 
-    await recoverProject({ directories: testDirectories(projectRoot), reader, writer }, "closed-generation")
+    await recoverProject({ directories: testDirectories(projectRoot), reader, writer })
 
     const run = loadSubagentRunsFromEvents(store.read({ aggregateId: "session:child", types: SUBAGENT_RUN_FACT_TYPES })).at(-1)
     expect(run).toMatchObject({
@@ -173,22 +172,22 @@ describe("durable subagent child recovery", () => {
     removeOwnerPid("child", projectRoot)
     // An earlier build deactivated the child without settling its run.
     await manager.updateLifecycleState("child", "inactive")
-    await recoverProject({ directories: testDirectories(projectRoot), reader, writer }, "ownerless")
+    await recoverProject({ directories: testDirectories(projectRoot), reader, writer })
     expect(loadSubagentRunsFromEvents(store.read({ aggregateId: "session:child", types: SUBAGENT_RUN_FACT_TYPES })).at(-1)).toMatchObject({ status: "created" })
 
-    expect(await recoverStale({ directories: testDirectories(projectRoot), reader, writer })).toBe(1)
+    expect(await recoverOrphans({ directories: testDirectories(projectRoot), reader, writer })).toBe(1)
     expect(loadSubagentRunsFromEvents(store.read({ aggregateId: "session:child", types: SUBAGENT_RUN_FACT_TYPES })).at(-1)).toMatchObject({
       childRunId: "run", status: "interrupted", interruptionReason: "runtime_restarted",
     })
     const counter = countStateRequests(reader)
-    expect(await recoverStale({ directories: testDirectories(projectRoot), reader: counter.reader, writer })).toBe(0)
+    expect(await recoverOrphans({ directories: testDirectories(projectRoot), reader: counter.reader, writer })).toBe(0)
     expect(counter.take().filter(({ query }) => query?.types?.includes("child_run.created")).flatMap(({ query }) => query?.aggregateIds ?? [])).toEqual(["session:unreadable"])
     await writer.append(prepareSessionFactAppend("child", buildSubagentResumed({
       childRunId: "run",
       authorizationId: "explicit:parent-tool",
       continuation: 1,
     })))
-    expect(await recoverStale({ directories: testDirectories(projectRoot), reader, writer })).toBe(1)
+    expect(await recoverOrphans({ directories: testDirectories(projectRoot), reader, writer })).toBe(1)
     expect(loadSubagentRunsFromEvents(store.read({ aggregateId: "session:child", types: SUBAGENT_RUN_FACT_TYPES })).at(-1)).toMatchObject({
       childRunId: "run", status: "interrupted", interruptionReason: "runtime_restarted", continuationCount: 1,
     })
@@ -197,13 +196,13 @@ describe("durable subagent child recovery", () => {
 
   test("leaves an open run alone while its owner is alive, and settles it after the pass pauses its session", async () => {
     const { projectRoot, store, reader, writer, manager } = await publishRunningChild()
-    expect(await recoverStale({ directories: testDirectories(projectRoot), reader, writer })).toBe(0)
+    expect(await recoverOrphans({ directories: testDirectories(projectRoot), reader, writer })).toBe(0)
     expect(loadSubagentRunsFromEvents(store.read({ aggregateId: "session:child", types: SUBAGENT_RUN_FACT_TYPES })).at(-1)).toMatchObject({ status: "created" })
     removeOwnerPid("child", projectRoot)
     expect(await manager.read("child")).toMatchObject({ lifecycleState: "active" })
     // An active session's run is never settled while the session is active:
     // the pass pauses the session first, then settles its run.
-    expect(await recoverStale({ directories: testDirectories(projectRoot), reader, writer })).toBe(2)
+    expect((await recoverProject({ directories: testDirectories(projectRoot), reader, writer })).sessionIds).toEqual(["child"])
     expect(await manager.read("child")).toMatchObject({ lifecycleState: "inactive" })
     expect(loadSubagentRunsFromEvents(store.read({ aggregateId: "session:child", types: SUBAGENT_RUN_FACT_TYPES })).at(-1)).toMatchObject({ status: "interrupted" })
     store.close()
@@ -217,7 +216,7 @@ describe("durable subagent child recovery", () => {
     await manager.updateLifecycleState("child", "inactive")
     const ports = { directories: testDirectories(projectRoot), reader, writer }
 
-    expect(await recoverStale(ports)).toBe(1)
+    expect(await recoverOrphans(ports)).toBe(1)
     const [first, ...others] = summaries(projectRoot)
     expect(others).toEqual([])
     expect(first).toMatchObject({
@@ -236,7 +235,7 @@ describe("durable subagent child recovery", () => {
       },
     })
 
-    expect(await recoverStale(ports)).toBe(0)
+    expect(await recoverOrphans(ports)).toBe(0)
     const repeated = summaries(projectRoot)
     expect(repeated).toHaveLength(1)
     expect(repeated[0]?.payload).toMatchObject({ digest: first?.payload.digest, firstSeen: first?.payload.firstSeen, repeatScans: 1 })
@@ -253,13 +252,13 @@ describe("durable subagent child recovery", () => {
     const { projectRoot, store, reader, writer } = await publishRunningChild({ logged: true })
     for (const sessionId of ["u1", "u2", "u3"]) appendUnreadableRun(store, sessionId)
     const ports = { directories: testDirectories(projectRoot), reader, writer }
-    await recoverStale(ports)
+    await recoverOrphans(ports)
     const [original] = summaries(projectRoot)
 
     // Only an unsampled identity changes: the counts and the example stay.
     store.deleteAggregate("session:u3")
     appendUnreadableRun(store, "u4")
-    await recoverStale(ports)
+    await recoverOrphans(ports)
     const changed = summaries(projectRoot)
     expect(changed.map(({ payload }) => [payload.digest, payload.repeatScans, payload.failedSessions])).toEqual([
       [original?.payload.digest, 0, 3],
@@ -267,15 +266,15 @@ describe("durable subagent child recovery", () => {
     ])
 
     for (const sessionId of ["u1", "u2", "u4"]) store.deleteAggregate(`session:${sessionId}`)
-    await recoverStale(ports)
-    await recoverStale(ports)
+    await recoverOrphans(ports)
+    await recoverOrphans(ports)
     expect(summaries(projectRoot)).toHaveLength(2)
     const cleared = summaries(projectRoot, "recover orphaned child run failures cleared")
     expect(cleared).toHaveLength(1)
     expect(cleared[0]).toMatchObject({ type: "log.info", payload: { digest: changed[1]?.payload.digest, repeatScans: 0 } })
 
     appendUnreadableRun(store, "u5")
-    await recoverStale(ports)
+    await recoverOrphans(ports)
     const recurred = summaries(projectRoot)
     expect(recurred).toHaveLength(3)
     expect(recurred.at(-1)).toMatchObject({ sessionId: "u5", payload: { repeatScans: 0, failedSessions: 1 } })
@@ -294,7 +293,7 @@ describe("durable subagent child recovery", () => {
     })
     {
       using _decoder = failWith(new TypeError(PAYLOAD_MARKER))
-      await recoverStale(ports)
+      await recoverOrphans(ports)
     }
     expect(summaries(projectRoot)).toEqual([expect.objectContaining({
       type: "log.warn",
@@ -304,7 +303,7 @@ describe("durable subagent child recovery", () => {
     const before = logText(projectRoot)
     for (const error of [new StateRequestNotServedError("refused"), new DOMException("stopped", "AbortError")]) {
       using _decoder = failWith(error)
-      await expect(recoverStale(ports)).rejects.toThrow()
+      await expect(recoverOrphans(ports)).rejects.toThrow()
     }
     expect(summaries(projectRoot)).toHaveLength(1)
     expect(logText(projectRoot)).toContain(before.split("\n").find((line) => line.includes(SUMMARY_MESSAGE)) ?? "missing")
@@ -322,7 +321,7 @@ describe("durable subagent child recovery", () => {
     Log.create({ service: "test" }).info("the sink holds its file open")
     chmodSync(logDir, 0o500)
     try {
-      expect(await recoverStale({ directories: testDirectories(projectRoot), reader, writer })).toBe(1)
+      expect(await recoverOrphans({ directories: testDirectories(projectRoot), reader, writer })).toBe(1)
     } finally {
       chmodSync(logDir, 0o700)
     }

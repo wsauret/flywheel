@@ -1,6 +1,6 @@
 import { describe, expect, test, spyOn } from "bun:test"
 import { temporaryDirectories } from "../../../helpers/directories.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
@@ -25,8 +25,8 @@ import { recordRuntimeEvent } from "../session/_budget-store-fixtures.js"
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
-import { authorizePlannedSessionContinuation, retirePlannedSessionContinuation } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
+import { putHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
+import { interruptOwedWork } from "../../../../src/orchestration/session/control/owed-work.js"
 
 const tmp = temporaryDirectories()
 function loaded(view: FrontendWorkflowView | null): LoadedWorkflowView {
@@ -52,14 +52,16 @@ function registerRetainedRun(store: LocalSqliteEventStore, workflowId: string) {
 describe("workflow-scoped view projection", () => {
   test("held detail publishes member and auxiliary usage without a control transition", async () => {
     const f = await setup()
+    const counter = countStateRequests(f.reader)
     const patches: RuntimeUiPatchInput[] = []
     const sequencer = createRuntimeUiPatchSequencer()
     const detailReads: string[] = []
+    let hostChanged: (id: string) => void = () => {}
     const protocol = createWorkflowsProtocol({
-      projectionReader: f.reader, eventStore: f.reader, eventWriter: asAsyncEventWriter(f.store), manager: f.manager,
+      projectionReader: counter.reader, eventStore: f.reader, eventWriter: asAsyncEventWriter(f.store), manager: f.manager,
       sessionStore: { onChange: () => () => {}, get: () => undefined, remove: async () => {} },
       modules: composeModuleServices([["workflows", {
-        projectRoot: f.root, onAuthChanged: () => () => {}, onHostChanged: () => () => {}, isRunning: () => false,
+        projectRoot: f.root, onAuthChanged: () => () => {}, onHostChanged: (listener: (id: string) => void) => { hostChanged = listener; return () => {} }, isRunning: () => false,
         auth: { snapshot: async (id: string) => { detailReads.push(id); return {} } }, authStatus: { view: () => null },
       }]]),
       onStored: f.store.onStored, snapshotPosition: sequencer.snapshotPosition,
@@ -73,6 +75,7 @@ describe("workflow-scoped view projection", () => {
       const heldDetails = new Set<unknown>()
       for (const workflowId of [id, "unchanged"]) heldDetails.add((await protocol.serve.workflowDetail({ type: "workflowDetail", workflowId })).view)
       const visits: number[] = []
+      const hostRequests: number[] = []
       for (const owner of [{ kind: "session" as const, sessionId: member }, { kind: "workflow" as const, workflowId: id }]) {
         if (owner.kind === "workflow") {
           for (let index = 2; index < 20; index++) {
@@ -81,6 +84,13 @@ describe("workflow-scoped view projection", () => {
           }
           await Bun.sleep(0)
         }
+        counter.take()
+        hostChanged(id)
+        await Bun.sleep(0)
+        hostRequests.push(counter.take().length)
+        hostChanged("unobserved")
+        await Bun.sleep(0)
+        expect(counter.take()).toHaveLength(0)
         detailReads.length = 0
         const writer = createSessionFactWriter({ owner, writer: asAsyncEventWriter(f.store) })
         writers.push(writer)
@@ -106,6 +116,9 @@ describe("workflow-scoped view projection", () => {
         // A usage move reads the totals alone, and no other input of any detail.
         expect(detailReads).toEqual([])
       }
+      const [firstHostRequests = 0] = hostRequests
+      expect(firstHostRequests).toBeGreaterThan(0)
+      expect(hostRequests).toEqual([firstHostRequests, firstHostRequests])
       expect(visits).toEqual([0, 0])
       const details = patches.flatMap(patch => patch.payload.kind === "workflow_detail.changed" && patch.payload.view ? [patch.payload.view] : [])
       expect(details.map(detail => detail.totals.totalCost)).toEqual([1.5, 3])
@@ -176,14 +189,14 @@ describe("workflow-scoped view projection", () => {
     let authRevision = 0
     let failAuth = false
     let authChanged = () => {}
-    let hostChanged = () => {}
+    let hostChanged: (id: string) => void = () => {}
     const protocol = createWorkflowsProtocol({
       projectionReader: f.reader, eventStore: f.reader, eventWriter: asAsyncEventWriter(f.store), manager: f.manager,
       sessionStore: { onChange: () => () => {}, get: () => undefined, remove: async () => {} },
       modules: composeModuleServices([["workflows", {
         projectRoot: f.root, isRunning: () => false,
         onAuthChanged: (listener: () => void) => { authChanged = listener; return () => {} },
-        onHostChanged: (listener: () => void) => { hostChanged = listener; return () => {} },
+        onHostChanged: (listener: (id: string) => void) => { hostChanged = listener; return () => {} },
         auth: { snapshot: async () => { if (failAuth) { failAuth = false; throw new Error("The auth store is not readable.") } return { authRevision } } },
         authStatus: { view: (snapshot: { readonly authRevision: number }) => snapshot },
       }]]),
@@ -204,39 +217,35 @@ describe("workflow-scoped view projection", () => {
       for (let tick = 0; tick < 20 && warn.mock.calls.length === 0; tick++) await Bun.sleep(1)
       expect(warn).toHaveBeenCalledTimes(1)
       // A host change moves only the duration, but the failed read left every part stale.
-      hostChanged()
+      hostChanged(id)
       for (let tick = 0; tick < 200 && details.length === 0; tick++) await Bun.sleep(1)
       expect(details).toHaveLength(1)
       expect(details[0]).toMatchObject({ auth: { authRevision: 1 } })
     } finally { warn.mockRestore(); protocol.dispose(); f.store.close() }
   })
-  test.each(["after", "during"] as const)("a detail that reads a run as owed publishes it at rest once a refused resume retires the row %s its first read, though the retirement commits no fact", async (when) => {
+  test.each(["after", "during"] as const)("a detail that reads a run as owed publishes its interrupt %s the first read", async (when) => {
     const f = await setup()
     const writer = asAsyncEventWriter(f.store)
     const sequencer = createRuntimeUiPatchSequencer()
     const details: WorkflowDetail[] = []
-    // Holds the next read of continuation rows after it read them, until the
-    // test releases it.
-    let hold: { readonly reached: () => void; readonly release: Promise<void> } | undefined
-    const reader: AsyncEventStateReadSurface = {
-      ...f.reader,
-      async readInFlight(sessionId, kind, keyPrefix) {
-        const rows = await f.reader.readInFlight(sessionId, kind, keyPrefix)
-        const held = hold
-        if (held && kind === PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND) {
-          hold = undefined
-          held.reached()
-          await held.release
-        }
-        return rows
-      },
-    }
+    // Auth is the final input, after the first detail has already read the
+    // workflow's saved state.
+    const readingAuth = Promise.withResolvers<void>()
+    const releaseAuth = Promise.withResolvers<void>()
+    let holdAuth = when === "during"
     const protocol = createWorkflowsProtocol({
-      projectionReader: reader, eventStore: reader, eventWriter: writer, manager: f.manager,
+      projectionReader: f.reader, eventStore: f.reader, eventWriter: writer, manager: f.manager,
       sessionStore: { onChange: () => () => {}, get: () => undefined, remove: async () => {} },
       modules: composeModuleServices([["workflows", {
         projectRoot: f.root, onAuthChanged: () => () => {}, onHostChanged: () => () => {}, isRunning: () => false,
-        auth: { snapshot: async () => ({}) }, authStatus: { view: () => null },
+        auth: { snapshot: async () => {
+          if (holdAuth) {
+            holdAuth = false
+            readingAuth.resolve()
+            await releaseAuth.promise
+          }
+          return {}
+        } }, authStatus: { view: () => null },
       }]]),
       onStored: f.store.onStored, snapshotPosition: sequencer.snapshotPosition,
       publish: (patch: RuntimeUiPatchInput) => {
@@ -246,24 +255,18 @@ describe("workflow-scoped view projection", () => {
     })
     try {
       const id = await publishTestWorkflow(f.manager, { id: "owed" })
-      await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { kind: "workflow", workflowId: id }, handoffId: "handoff" } })
-      if (when === "after") {
-        expect((await protocol.serve.workflowDetail({ type: "workflowDetail", workflowId: id })).view?.continuationOwed).toBe(true)
-        await retirePlannedSessionContinuation({ reader, writer, sessionId: id })
-      } else {
-        let release = () => {}
-        const reached = new Promise<void>((resolve) => { hold = { reached: resolve, release: new Promise((done) => { release = done }) } })
-        const first = protocol.serve.workflowDetail({ type: "workflowDetail", workflowId: id })
-        await reached
-        await retirePlannedSessionContinuation({ reader, writer, sessionId: id })
-        release()
-        expect((await first).view?.continuationOwed).toBe(true)
-      }
+      await putHostedWorkflow(writer, id)
+      const first = protocol.serve.workflowDetail({ type: "workflowDetail", workflowId: id })
+      if (when === "during") await readingAuth.promise
+      else await first
+      expect(await interruptOwedWork({ reader: f.reader, writer, manager: f.manager, id, by: "person" })).toBe(true)
+      releaseAuth.resolve()
+      expect((await first).view?.continuationOwed).toBe(true)
       for (let tick = 0; tick < 200 && details.length === 0; tick++) await Bun.sleep(1)
       expect(details).toHaveLength(1)
       expect(details[0]).not.toHaveProperty("continuationOwed")
       expect(details[0]?.admittedActions).toContain("workflow.resume")
-    } finally { protocol.dispose(); f.store.close() }
+    } finally { releaseAuth.resolve(); protocol.dispose(); f.store.close() }
   })
   test("pending agents have no invented session; started members publish their real conversation address", async () => {
     const f = await setup()

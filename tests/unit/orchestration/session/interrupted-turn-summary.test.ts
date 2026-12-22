@@ -110,11 +110,11 @@ describe("interrupted turn summary", () => {
     })
   })
 
-  test("a person's interrupt that ended the process reads as the person's, and its record is the person's interrupt", () => {
-    const message = interruptedWorkMessage({ finishedTools: ["edit"], unconfirmedTools: [], paths: [] }, "interrupted")
-    expect(message).toContain("The user interrupted this turn")
-    expect(message).not.toContain("exited before the turn finished")
-    expect(turnEndOfEntry({ kind: "message", id: interruptedTurnEntryId(42, "interrupted"), message: { kind: "user", origin: "system", content: message } })).toEqual({ reason: "paused", pausedBy: "person" })
+  test("an unexpected exit's record describes the crash, not a person's interrupt", () => {
+    const message = interruptedWorkMessage({ finishedTools: ["edit"], unconfirmedTools: [], paths: [] })
+    expect(message).toContain("exited before the turn finished")
+    expect(message).not.toContain("The user interrupted this turn")
+    expect(turnEndOfEntry({ kind: "message", id: interruptedTurnEntryId(42), message: { kind: "user", origin: "system", content: message } })).toEqual({ reason: "crash" })
   })
 
   test("gives one interruption one entry id, and two interruptions different ones", () => {
@@ -169,7 +169,7 @@ describe("interrupted turn summary", () => {
     // pages back past all of them to the record and stops there.
     const entries: TurnEndEntry[] = Array.from({ length: 5 }, (_, index) => ({
       kind: "message",
-      id: index === 1 ? interruptedTurnEntryId(42, "interrupted") : `entry-${index}`,
+      id: index === 1 ? "itb-paused-person-k" : `entry-${index}`,
       parentId: index === 0 ? null : `entry-${index - 1}`,
       timestamp: new Date(index + 1).toISOString(),
       message: { kind: "user", ...(index === 0 ? {} : { origin: "system" as const }), content: `message ${index}` },

@@ -17,7 +17,7 @@ import type { DurableSessionCatalog } from "./metadata/catalog/session-catalog-t
 import { buildDurableSessionMetadataCatalog } from "./metadata/catalog/session-catalog-read.js"
 import { readCurrentExecutionCwd, readExecutionDirectoryMoves, recordedExecutionCwd } from "./metadata/session-execution-directory.js"
 import type { SessionMetadataReader, RoleSettingEntry as RoleAssignmentEntry, RoleSettings as RoleAssignments, RoleAssignmentSnapshot, Session } from "./metadata/schemas.js"
-import { isSessionOwnerGone, writeOwnerPid } from "./pid-lock.js"
+import { writeOwnerPid } from "./pid-lock.js"
 import { createConversationTree } from "./conversation/tree/conversation-tree-handle.js"
 import { ConversationTreeStorage } from "./conversation/tree/conversation-tree-storage.js"
 import { forkConversationTree } from "./conversation/tree/conversation-tree-fork.js"
@@ -29,7 +29,7 @@ import { readConversationCheckpoint } from "./conversation-records/conversation-
 import { readConversationPromptBaseline } from "./conversation-records/conversation-prompt-baseline.js"
 import { buildSessionForkedFact } from "./metadata/session-fork-facts.js"
 import { contextUtilizationFromProjection, createBudgetProjection } from "./runtime-facts/budget-projection.js"
-import { createSessionLifecyclePublication, type SessionActivationGuard } from "./publication/session-lifecycle-publication.js"
+import { createSessionLifecyclePublication } from "./publication/session-lifecycle-publication.js"
 import { listActiveSessionCandidateIds } from "./metadata/session-metadata-projection.js"
 import type { SessionLifecycleState } from "./metadata/types.js"
 import {
@@ -109,10 +109,10 @@ export interface SessionManager extends SessionMetadataReader {
   listForIds(ids: readonly string[]): Promise<DurableSessionCatalog>
   updateLifecycleState(id: string, newState: SessionLifecycleState): Promise<void>
   /** Publishes run-start facts and active lifecycle as one sequence-guarded
-   * commit, then installs the process-local active-owner marker. A first fact
-   * that carries `expectedSeq` sets the guard: the sequence the caller read
-   * before it decided to activate. */
-  publishActivation(id: string, facts: readonly GuardedEventStoreAppend[], guard?: SessionActivationGuard): Promise<void>
+   * commit, then installs the process-local active-owner marker.
+   * `expectedSeq` is the sequence of the first of them, from the read that the
+   * caller decided the activation by. */
+  publishActivation(id: string, facts: readonly EventStoreAppend[], expectedSeq: number): Promise<void>
   /** Returns whether the label write was accepted (see SessionMetadataStore.updateLabel). */
   updateLabel(id: string, labels: { label?: string; shortLabel?: string }, source: SessionLabelSource): Promise<boolean>
   updateChatMetadata(id: string, patch: { providerConversationId?: string; seedContext?: string }): Promise<void>
@@ -137,12 +137,6 @@ export interface SessionManager extends SessionMetadataReader {
    * where no session runs, so the caller hands them to the live senders
    * (`wakeAfterSettlement`). */
   finalizeDeletionTarget(target: ChildSessionDeletionTarget): Promise<readonly ReturnedNotice[]>
-  /** Finds active sessions without a live owner PID. Each such session, a blank chat and a workflow
-   *  included, becomes inactive, so the user resumes it explicitly and a tab
-   *  that still shows it attaches it again. Returns the number transitioned,
-   *  leaves live/non-active sessions untouched, and rejects on
-   *  the first failed recovery operation. */
-  recoverStaleSessions(): Promise<number>
   subscribe(listener: (change: SessionMetadataChange) => void): () => void
 }
 
@@ -159,7 +153,10 @@ export async function recordGeneratedSessionName(manager: Pick<SessionManager, "
   }
 }
 
-export function createSessionManager(deps: SessionManagerDeps): SessionManager {
+export function createSessionManager(deps: SessionManagerDeps): SessionManager & {
+  /** Whether an admitted deletion holds a session and prevents its activation. */
+  isPendingDeletion(id: string): Promise<boolean>
+} {
   const { projectRoot } = deps
   const projectionReader = "store" in deps ? deps.projectionReader ?? asAsyncEventReadSurface(deps.store) : deps.projectionReader
   const writer = "store" in deps ? deps.writer ?? asAsyncEventWriter(deps.store) : deps.writer
@@ -582,10 +579,10 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager {
     })
   }
 
-  async function publishActivation(id: string, facts: readonly GuardedEventStoreAppend[], guard?: SessionActivationGuard): Promise<void> {
+  async function publishActivation(id: string, facts: readonly EventStoreAppend[], expectedSeq: number): Promise<void> {
     return serializeStructuralMutation(async () => {
       if (await childDeletion.blocksLaunch(id)) throw new Error(`Session ${id} is pending deletion`)
-      await lifecycle.publishActivation(id, facts, guard)
+      await lifecycle.publishActivation(id, facts, expectedSeq)
     })
   }
 
@@ -595,23 +592,6 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager {
 
   async function finalizeDeletionTarget(target: ChildSessionDeletionTarget): Promise<readonly ReturnedNotice[]> {
     return serializeStructuralMutation(() => childDeletion.finalize(target))
-  }
-
-  async function recoverStaleSessions(): Promise<number> {
-    let recovered = 0
-    for (const session of (await listActive()).sessions) {
-      // The owner record names the service process that served the session,
-      // not a client, so an owner that is gone says nothing about whether a
-      // tab still shows the session: a client attaches again with its own
-      // backoff, which can outlast this pass. An empty chat is therefore
-      // paused like any other session and never removed here; the next stop
-      // that finds no hold on its project removes it (PI-INTERACTION-075).
-      if (!isSessionOwnerGone(session.id, projectRoot)) continue
-      await updateLifecycleState(session.id, "inactive")
-      log.info("recovered stale session", { sessionId: session.id, to: "inactive" })
-      recovered++
-    }
-    return recovered
   }
 
   return {
@@ -640,8 +620,8 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager {
     removeRoleAssignment,
     unlinkChild,
     admitDeletion,
+    isPendingDeletion: childDeletion.blocksLaunch,
     finalizeDeletionTarget,
-    recoverStaleSessions,
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

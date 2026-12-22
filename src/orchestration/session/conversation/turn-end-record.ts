@@ -184,19 +184,19 @@ export function endsOpenWait(input: OpenWaitInput, replyWaitIds: readonly string
  *  never hydrates. */
 /** The committed wait batch and any input committed before the new loop attached.
  *  `parkOnly` is a property of the restored chain: an exit with no
- *  successor cut the wait after its batch, so no continuation authority
- *  covers it, even under a later planned replacement's successor. The loop
+ *  successor cut the wait after its batch, so the runtime does not continue
+ *  it, even after a later restart. The loop
  *  then parks the turn on its work with no expiry and never starts a request
  *  itself: the completion of work that runs or that registers later, a
- *  message, or the person's Resume wakes the turn. A chain of authorized
- *  cuts keeps the original deadline and the nothing-pending notice.
+ *  message, or the person's Resume wakes the turn. A chain of cuts that
+ *  continued keeps the original deadline and the nothing-pending notice.
  *  `expiry` is the duration that the wait call asked for and its original
  *  deadline, absent for a reply wait, which has none, and `replyWaitIds`
  *  names the reply waits that the wait holds (`OpenWait`). `requestOwed`
  *  says that input committed after the wait that no request answered, so
  *  the loop runs that request instead of parking first. `woken` says that
  *  such input ended the wait (`endsOpenWait`), so the loop opens no wait.
- *  `recovery` charges an authorized crash continuation when the restored
+ *  `recovery` charges a crash continuation when the restored
  *  wait first requests the model, not when it parks. */
 export interface RestoredAgentWait {
   readonly expiry?: WaitExpiry
@@ -205,7 +205,7 @@ export interface RestoredAgentWait {
   readonly woken?: true
   readonly parkOnly?: true
   readonly recovery?: true
-  /** An authorized planned handoff that is not a crash allowance. */
+  /** An orderly exit cut that does not charge the crash allowance. */
   readonly planned?: true
 }
 
@@ -226,7 +226,7 @@ export interface TurnEndEntry {
  *    The saved name predates the interrupt vocabulary and stays for durable
  *    compatibility.
  *  - `crash`: the process running it exited. A successor can continue it
- *    automatically only with the recovery marker and matching authority.
+ *    automatically only when repair marked this cut for continuation.
  *  - `discarded`: history only; an earlier build wrote it when a stop dropped
  *    a turn that waited on a question. No current writer produces it.
  *  - `settled`: the runtime answered the exchange itself, so no model answer
@@ -254,20 +254,20 @@ export type TurnEnd =
   | { readonly reason: "crash"; readonly recovery?: true }
   | { readonly reason: "discarded" | "settled" }
 
-/** Who interrupted a turn. `replacement` is the runtime's planned cut before
- *  a successor continues the same work: it is saved as the runtime's
+/** Who interrupted a turn. `exit` is the runtime's own cut as it stops, before
+ *  its next start continues the same work: it is saved as the runtime's
  *  interrupt, marked planned, and no surface shows it or its Resume.
  *  `close` is the runtime's cut when a person closes the chat: it is saved
  *  as the runtime's interrupt, marked closed, and waits for the person even
  *  when the turn waited on background work, because the close ended that
  *  work (PI-INTERACTION-119). */
-export type TurnInterruption = PausedBy | "replacement" | "close"
+export type TurnInterruption = PausedBy | "exit" | "close"
 
-/** How the runtime ends a running turn when it stops: `runtime` for an
- *  ordinary stop, whose interrupt every surface shows with its Resume,
- *  `close` for Close chat's stop, shown the same way, or `replacement` for
- *  a turn that a planned replacement's successor continues, which no
- *  surface shows. */
+/** How the runtime ends a running turn: `exit` for the stop of a served
+ *  runtime, whose next start continues the turn, so no surface shows it;
+ *  `runtime` for work that no start continues, such as a one-shot run's,
+ *  which every surface shows with its Resume; or `close` for Close chat's
+ *  stop, shown the same way. */
 export type RuntimeInterruption = Exclude<TurnInterruption, "person" | "agent">
 
 /** Who can end a workflow's run. Close chat ends only its chat's own work,
@@ -283,39 +283,36 @@ export type ControlInterruption = Exclude<PausedBy, "runtime">
  *  turn asks this, never whether a person did, so an agent's interrupt
  *  decides as a person's does. */
 export function isRuntimeInterruption(by: TurnInterruption): by is RuntimeInterruption {
-  return by === "runtime" || by === "replacement" || by === "close"
+  return by === "runtime" || by === "exit" || by === "close"
 }
 
-/** A live runner's answer to a person's interrupt of the turn a planned
- *  replacement's cut ended, a chat's or a workflow's, whose agent or
- *  follow-up turn holds the conversation:
- *  - `recorded`: the runner recorded the person's turn end over the cut and
- *    showed it. For a cut turn that still unwinds, a chat queues the record
- *    behind that turn's own, and a workflow's turn records one turn end that
- *    names the person; either lands when the turn ends.
+/** A live runner's answer to an interrupt of the turn that an exit cut and
+ *  that the runtime has not continued yet:
+ *  - `recorded`: the runner recorded the interrupter's turn end over the cut
+ *    and showed it.
  *  - `running`: a turn of the runner runs that no one cut, which the
  *    ordinary interrupt cuts.
  *  - `ended`: the runner has ended, as a stop ends it, and records nothing
  *    more; the caller records the person's turn end through the
  *    conversation's writer, as it does when no runner is live. */
-export type PlannedCutInterrupt = "recorded" | "running" | "ended"
+export type ExitCutInterrupt = "recorded" | "running" | "ended"
 
 /** The turn end an interruption records. */
 export function interruptedTurnEnd(by: TurnInterruption): Extract<TurnEnd, { reason: "paused" }> {
-  return by === "replacement" ? { reason: "paused", pausedBy: "runtime", planned: true }
+  return by === "exit" ? { reason: "paused", pausedBy: "runtime", planned: true }
     : by === "close" ? { reason: "paused", pausedBy: "runtime", closed: true }
     : { reason: "paused", pausedBy: by }
 }
 
-/** Whether a planned replacement's cut recorded this turn end. Its
- *  successor holds the authority to continue the turn. */
+/** Whether the runtime's stop recorded this turn end. Its next start
+ *  continues the turn. */
 function isPlannedCut(end: TurnEnd | undefined): boolean {
   return end?.reason === "paused" && end.planned === true
 }
 
-/** Whether the runtime cut a turn with a successor to restore its wait.
- * A crash stays visible, unlike a planned cut. Neither record by itself
- * authorizes a Resume. */
+/** Whether an exit of the runtime cut the turn and the next start continues
+ *  it: a stop, or a crash that repair marked. A crash stays visible, unlike
+ *  a stop's cut. The record alone authorizes nothing (`owesContinuation`). */
 export function isAutomaticCut(end: TurnEnd | undefined): boolean {
   return isPlannedCut(end) || (end?.reason === "crash" && end.recovery === true)
 }
@@ -419,7 +416,7 @@ export type TailDecider<Entry extends TurnEndEntry = TurnEndEntry> = (chunk: rea
 
 /** Whether no older entry can change what the tail readers answer: newest
  *  first, the tail reaches an entry at which `chatTurnEndOf`,
- *  `questionExchangeOf`, and `waitsAtRuntimeInterrupt` all stop. Labels,
+ *  `questionExchangeOf`, and `owesContinuation` all stop. Labels,
  *  notices, settled records, produced input, and tool results let those
  *  walks go on to older entries, so they decide nothing alone. A record that
  *  the runtime or an unexpected exit wrote decides only with the last model
@@ -593,13 +590,12 @@ function restoredWaitReadsOlder(tail: readonly TurnEndEntry[]): boolean {
     || (decision !== undefined && continuedWaitOf(tail, decision) === "older")
 }
 
-/** The open wait of a running turn that a planned replacement cut, which
+/** The open wait of a running turn that an exit cut, which
  *  the successor's Resume continues (`RestoredAgentWait`): the cut came
  *  between the turn's requests, not at its park, so the turn reads as
  *  interrupted, and the wait that its earlier wait call opened still holds
- *  by the live loop's rule (`openWaitBefore`). A chain with an unowned
- *  exit has no continuation authority, and a person's
- *  Resume ends the wait. */
+ *  by the live loop's rule (`openWaitBefore`). An exit without a successor
+ *  breaks the chain, and a person's Resume ends the wait. */
 function continuedWaitOf<Entry extends TurnEndEntry>(tail: readonly Entry[], decision: ChatTurnEndDecision<Entry>, holdsWait?: (id: string) => boolean): ReturnType<typeof openWaitBefore<Entry>> {
   if (decision.wait !== undefined || !isAutomaticCut(decision.turnEnd.end)) return "none"
   const open = openWaitBefore(tail, tail.length, holdsWait)
@@ -612,8 +608,7 @@ type StoredInput = NonNullable<TurnEndEntry["message"]>
 /** Replays the live wait and message policies over the turn's last wait.
  * Runtime cuts do not move its finish time or extend its deadline. The wait
  * parks only (`RestoredAgentWait.parkOnly`) when any cut since that batch was
- * an exit without a successor: no continuation authority covers
- * that chain, even under the successor of a later planned replacement. A new
+ * an exit without a successor, even if the runtime later restarts. A new
  * wait batch starts a new chain. A turn that ended in text still waits on
  * the open wait of an earlier wait call (`openWaitBefore`); without one, it
  * waits the runtime's default duration from that text. A compaction, such as
@@ -1071,22 +1066,21 @@ export function waitsForPerson(turnEnd: ChatTurnEnd | undefined): boolean {
 }
 
 /** Whether a person sees the last turn as interrupted: it waits for the
- *  person (`waitsForPerson`), and no planned replacement cut it
- *  (`isVisibleTurnEnd`). A planned replacement's successor continues its
- *  turn, so that agent still runs, as an agent does whose runtime cut came
- *  while it waited on background work (PI-REMOTE-012). */
+ *  person (`waitsForPerson`), and the cut is visible (`isVisibleTurnEnd`).
+ *  An orderly exit cut stays hidden; a crash record remains visible even
+ *  when the runtime will continue the work (PI-INTERACTION-102). */
 export function holdsForPerson(turnEnd: ChatTurnEnd | undefined): boolean {
   return isVisibleTurnEnd(turnEnd?.end) && waitsForPerson(turnEnd)
 }
 
-/** A handoff row applies only at a runtime cut, never at Close chat, an
- *  old crash, or a cut already continued. The display reader deliberately
- *  sees the cut through a Resume; dispatch must not. */
-export function waitsAtRuntimeInterrupt(tail: readonly TurnEndEntry[]): boolean {
+/** Whether the runtime still owes this conversation its continuation: an exit
+ *  of the runtime cut its last turn, and nothing continued it since. A cut
+ *  that a person or a parent agent made, an ordinary runtime interrupt, and
+ *  an exit that repeats before any progress owe nothing. The display reader
+ *  deliberately sees a cut through its Resume; this rule does not. */
+export function owesContinuation(tail: readonly TurnEndEntry[]): boolean {
   const cut = chatTurnEndOf(tail)
-  const end = cut?.recorded ? cut.end : undefined
-  return end !== undefined && (end.reason === "crash" ? end.recovery === true : end.reason === "paused" && end.pausedBy === "runtime" && !end.closed)
-    && !continuedSinceTurnEnd(tail)
+  return cut?.recorded === true && isAutomaticCut(cut.end) && !continuedSinceTurnEnd(tail)
 }
 
 /** A committed Resume is the start of another request, even without an

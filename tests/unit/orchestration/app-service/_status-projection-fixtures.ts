@@ -1,5 +1,8 @@
+import type { StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { RuntimeUiPatch, RuntimeUiPatchInput } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import { createRuntimeUiPatchSequencer } from "../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
+import type { OpenReplyWaitView } from "../../../../src/orchestration/session/control/messaging/reply-waits.js"
 import { outputCursor } from "../../../../src/protocol/transcript/output-protocol-types.js"
 import type { SessionEntry, SessionStoreReader } from "../../../../src/orchestration/session-store/types.js"
 import type { ChatSessionEntry } from "../../../helpers/session-entries.js"
@@ -17,7 +20,46 @@ export async function until(what: string, condition: () => boolean, limit = 500)
 }
 
 /** A runtime whose sessions no successor owes a continuation. */
-export const NOTHING_OWED = { awaitsContinuation: async () => false, recordedActiveMs: async () => 0, onStored: () => () => {}, handedOver: { commands: async () => [], liveCommands: () => undefined, onChange: () => () => {} }, replyWaits: { addressees: async () => [], onChange: () => () => {}, onSessionsChanged: () => () => {} }, processorHolds: { heldToolCallIds: () => [], onHoldsChanged: () => () => {} } }
+export const NOTHING_OWED = { awaitsContinuation: async () => false, recordedActiveMs: async () => 0, onStored: () => () => {}, handedOver: { commands: async () => [], liveCommands: () => undefined, onChange: () => () => {} }, replyWaits: { addressees: async () => [], onChange: () => () => {} }, processorHolds: { heldToolCallIds: () => [], onHoldsChanged: () => () => {} } }
+
+/** Drives continuation and handover signals and counts continuation reads. */
+export function owing(
+  owed: ReadonlySet<string>,
+  handedOver = new Map<string, StatusView["activeBackgroundCommands"]>(),
+  storedWaits = new Map<string, readonly OpenReplyWaitView[]>(),
+) {
+  const stored = new Set<(facts: readonly StoredFact[]) => void>()
+  const keptListeners = new Set<(sessionId: string) => void>()
+  let reads = 0
+  return {
+    deps: {
+      ...NOTHING_OWED,
+      awaitsContinuation: async (sessionId: string) => { reads += 1; return owed.has(sessionId) },
+      recordedActiveMs: async () => 4_000,
+      onStored(listener: (facts: readonly StoredFact[]) => void) {
+        stored.add(listener)
+        return () => { stored.delete(listener) }
+      },
+      handedOver: {
+        commands: async (sessionId: string) => handedOver.get(sessionId) ?? [],
+        liveCommands: (sessionId: string) => handedOver.get(sessionId),
+        onChange(listener: (sessionId: string) => void) {
+          keptListeners.add(listener)
+          return () => { keptListeners.delete(listener) }
+        },
+      },
+      replyWaits: { ...NOTHING_OWED.replyWaits, addressees: async (sessionId: string) => storedWaits.get(sessionId) ?? [] },
+    },
+    handedOverChanged(sessionId: string): void {
+      for (const listener of keptListeners) listener(sessionId)
+    },
+    reads: () => reads,
+    store(sessionId: string): void {
+      const fact: StoredFact = { id: `fact-${sessionId}`, position: 1, seq: 0, aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, actor: "flywheel", type: "chat.entries.appended", version: 1, payload: {} }
+      for (const listener of stored) listener([fact])
+    },
+  }
+}
 
 export function entry(overrides: Partial<ChatSessionEntry> = {}): ChatSessionEntry {
   return {

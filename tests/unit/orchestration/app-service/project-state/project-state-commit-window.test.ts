@@ -27,7 +27,7 @@ describe("commit window", () => {
   /** A client with its window, anchored as the executor's startup capture
    *  anchors it, after `history` facts it never heard. */
   async function windowed(history: readonly EventStoreAppend[] = []) {
-    const state = await fixture(undefined, undefined, false, [], { commitWindow: true })
+    const state = await fixture(undefined, undefined, false, false, { commitWindow: true })
     if (history.length > 0) state.store.appendBatch(history)
     await state.client.capturePosition()
     const enqueue = spyOn(state.service, "enqueue")

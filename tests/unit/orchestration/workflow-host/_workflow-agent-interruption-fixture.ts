@@ -7,7 +7,7 @@ import type { ChatInputLike } from "../../../../src/infra/substrate/events/chat-
 import { EventReaderService, EventStoreLive, EventStoreService, LocalEventStoreService } from "../../../../src/infra/substrate/store/event-store-effect"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { liveWorkflowControl } from "../../../../src/orchestration/session/control/live-session-control"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/tree/planned-continuation-cell"
+import { CAPACITY_WAIT_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/control/capacity-wait-cell"
 import { registerCapacityWaits } from "../../../../src/orchestration/session/control/capacity-wait"
 import { deliverSessionInput } from "../../../../src/orchestration/session/control/messaging/session-input-delivery"
 import { createWorkflowRunner } from "../../../../src/orchestration/workflow-host/execution/runner"
@@ -25,7 +25,6 @@ import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 import type { TurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { appendTurnEnd } from "../chat/_chat-session-agent-runtime-fixtures"
-import type { InFlightSwap } from "../../../../src/infra/substrate/store/event-store-types.js"
 
 /** The first agent can fail without a handoff or wait for model capacity while its sibling runs. */
 export async function fixture(queuedSuccessor = false, opening?: "before" | "assembling", messageAtPublication = false, firstFailure?: "no handoff" | { capacityAt: number }) {
@@ -62,7 +61,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
     reader: store,
     writer: { ...store, async putInFlight(...args) {
       await store.putInFlight(...args)
-      if (args[1] === PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND) capacityArmed.resolve()
+      if (args[1] === CAPACITY_WAIT_IN_FLIGHT_KIND) capacityArmed.resolve()
     } },
   }) : undefined
   const failed: string[] = []
@@ -80,10 +79,9 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   let earlyMessage = messageAtPublication
   // Runs while a member opens, before its input reads the attempt's durable turn end.
   let onAttach: ((memberSessionId: string) => Promise<void>) | undefined
-  const makeRunner = (wake?: WorkflowWake, startMode: "launch" | "operator_resume" = "launch", continuationAuthority?: InFlightSwap) => createWorkflowRunner({
+  const makeRunner = (wake?: WorkflowWake, startMode: "launch" | "operator_resume" = "launch") => createWorkflowRunner({
     sessionId: "session", workflow: definition, startMode, wake, description: "task", projectRoot: root, executionCwd: root,
     runtime, projectionReader: store,
-    ...(continuationAuthority === undefined ? {} : { continuationAuthority }),
     manager,
     attachChildProjection: async ({ sessionId }) => {
       if (earlyMessage) {
@@ -184,7 +182,6 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   return {
     failed, opened, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
     capacityAttempt,
-    closeCapacity: () => ledger?.close(),
     control: liveWorkflowControl(runtime.runSync(EventReaderService), "session")!,
     async pair() {
       const queue = await runner.readQueue()
@@ -202,13 +199,15 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
     deactivateMember: (sessionId: string) => manager.updateLifecycleState(sessionId, "inactive"),
     setHandBackEnabled(enabled: boolean) { handBackEnabled = enabled },
     onAttach(hook: (memberSessionId: string) => Promise<void>) { onAttach = hook },
-    async restart(wake: WorkflowWake, runtimeAttempts: readonly string[] = [], beforeRestart?: () => Promise<void | InFlightSwap>) {
-      await runner.abort("runtime")
+    async restart(wake: WorkflowWake, runtimeAttempts: readonly string[] = [], beforeRestart?: () => Promise<void>) {
+      ledger?.close()
+      await runner.interruptForExit()
+      await runner.abort("exit")
       await running
       await runner.dispose()
-      const authority = await beforeRestart?.()
+      await beforeRestart?.()
       for (const id of attempts) { parks.set(id, Promise.withResolvers<void>()); resumed.set(id, Promise.withResolvers<string>()) }
-      runner = makeRunner(wake, "operator_resume", authority || undefined)
+      runner = makeRunner(wake, "operator_resume")
       expect(await runner.prepare()).toBeNull()
       running = runner.run()
       const reopened = await Promise.all(attempts.map((id) => Promise.race([

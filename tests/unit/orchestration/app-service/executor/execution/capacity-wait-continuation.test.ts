@@ -1,29 +1,27 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 
 import { EventStoreWriterService } from "../../../../../../src/infra/substrate/store/event-store-effect.js"
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
-import { capacityContinuer } from "../../../../../../src/orchestration/app-service/executor/execution/capacity-wait-continuation.js"
+import { continueCapacityWaits } from "../../../../../../src/orchestration/app-service/executor/execution/capacity-wait-continuation.js"
 import { capacityWaitAuthority, registerCapacityWaits } from "../../../../../../src/orchestration/session/control/capacity-wait.js"
-import { authorizePlannedSessionContinuation } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
-import { readPlannedSessionContinuationAsync, type PlannedContinuationTarget } from "../../../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
+import { putCapacityWait, readCapacityWait } from "../../../../../../src/orchestration/session/control/capacity-wait-cell.js"
+import { workflowMembershipReader } from "../../../../../../src/orchestration/session/metadata/workflow-membership.js"
+import { buildWorkflowControlInitializedFact } from "../../../../../../src/workflows/control-facts/family.js"
+import { buildContextInputSeededFact } from "../../../../../../src/workflows/context-bundle/context-facts.js"
+import { composeWorkflowCompanions } from "../../../../../../src/workflows/vm/control/companions.js"
+import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../../../src/workflows/vm/control/transition.js"
+import { readyAttempt } from "../../../../../../src/workflows/vm/graph/frontier.js"
+import { replayWorkflowControl } from "../../../../../../src/workflows/vm/recovery/fact-fold.js"
+import { flattenWorkflowView } from "../../../../../../src/workflows/vm/view/view-flatten.js"
+import { queueFactsForState } from "../../../../../../src/workflows/view/view-diff.js"
+import { workflowParentBinding } from "../../../../../helpers/workflow-parent.js"
+import { phaseBindings, phaseControl } from "../../../../workflows/vm/_tree-fixtures.js"
+import { publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, resumeDispatch, type SupervisorTestContext } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 
 /** A continue time that has come. */
 const AT = Date.parse("2026-10-28T02:00:00.000Z")
-
-/** The sessions of a fixture project by id, as the continuation reads them. */
-function sessions(rows: ReadonlyMap<string, { readonly kind: "chat" } | { readonly kind: "workflow-agent"; readonly workflowId: string } | { readonly kind: "subagent"; readonly parent: string }>) {
-  return {
-    read: async (id: string) => {
-      const row = rows.get(id)
-      if (!row) return null
-      if (row.kind === "workflow-agent") return { kind: row.kind, conversationId: `${id}-conversation`, workflowMembership: { workflowId: row.workflowId } }
-      if (row.kind === "subagent") return { kind: row.kind, launchedFrom: { parentSessionId: row.parent } }
-      return row
-    },
-  }
-}
 
 describe("capacity waits", () => {
   let ctx: SupervisorTestContext
@@ -32,9 +30,45 @@ describe("capacity waits", () => {
 
   const reader = () => asAsyncEventReadSurface(ctx.store)
   const writer = () => ctx.runtime.runSync(EventStoreWriterService)
-  const row = (sessionId: string) => readPlannedSessionContinuationAsync(reader(), sessionId)
-  const owe = (target: PlannedContinuationTarget, extra: { readonly runId?: string; readonly continuesAt?: number } = {}) =>
-    authorizePlannedSessionContinuation({ reader: reader(), writer: writer(), continuation: { target, continuesAt: AT, ...extra } })
+  const row = (sessionId: string) => readCapacityWait(reader(), sessionId)
+  const owe = (sessionId: string, continuesAt = AT) => putCapacityWait(writer(), { sessionId, continuesAt })
+
+  async function parallelAgents(workflowId: string) {
+    const control = phaseControl(true)
+    const resolvedAgents = phaseBindings(true)
+    const queue = queueFactsForState(null, flattenWorkflowView(control, resolvedAgents))
+    await ctx.manager.publishWorkflow({
+      id: workflowId, description: "Parallel work", workflowDefinitionId: "side-by-side", initialRoles: {},
+      launchedFrom: await workflowParentBinding(ctx.manager, { workflowDefinitionId: "side-by-side" }),
+      facts: [buildContextInputSeededFact("side-by-side", "Work"), buildWorkflowControlInitializedFact({ ...control, aggregateSeq: queue.length + 1 }), ...queue],
+    })
+    const aggregateId = `workflow:${workflowId}`
+    const current = () => replayWorkflowControl(ctx.store.read({ aggregateId }))
+    async function commit(event: Parameters<typeof transitionDecodedWorkflow>[1]) {
+      const before = current()
+      const timestamp = Date.now()
+      const { command } = composeWorkflowCompanions(transitionDecodedWorkflow(replayDecodedWorkflow(before), event), {
+        queue: flattenWorkflowView(before, resolvedAgents), resolvedAgents, timestamp, addenda: [],
+      })
+      if (command.kind !== "commit") throw new Error("Expected workflow commit")
+      const { facts, expectedSeq } = command.proposal
+      const committed = await ctx.manager.commitWorkflow({ workflowId, events: facts.map((fact, index) => ({
+        ...fact, aggregateId, sessionId: workflowId, timestamp, ...(index === 0 ? { expectedSeq } : {}),
+      })) })
+      if (committed.kind !== "stored") throw new Error("Workflow commit conflicted")
+    }
+    await commit({ type: "START" })
+    for (const conversationId of ["agent-a-conversation", "agent-b-conversation"]) {
+      const attempt = readyAttempt(current())
+      if (!attempt) throw new Error("missing parallel attempt")
+      await commit({ type: "ATTEMPT_STARTED", attemptId: attempt.id, conversationId })
+    }
+    const members = await workflowMembershipReader(reader()).list(workflowId)
+    const a = members.find(({ conversationId }) => conversationId === "agent-a-conversation")
+    const b = members.find(({ conversationId }) => conversationId === "agent-b-conversation")
+    if (!a || !b) throw new Error("missing parallel agents")
+    return [a.sessionId, b.sessionId] as const
+  }
 
   test("tell the account the earliest owed time before the row is written, write no row when the account refuses it, and leave every row an executor's stop ends for the next executor", async () => {
     const steps: string[] = []
@@ -46,22 +80,22 @@ describe("capacity waits", () => {
         if (refuse) throw new Error("the account store refused the wake")
       },
     })
-    const chat = capacityWaitAuthority(reader(), { target: { kind: "chat", sessionId: "chat-1" } })
-    const agent = capacityWaitAuthority(reader(), { target: { kind: "workflow-agent", sessionId: "agent-1" } })
+    const chat = capacityWaitAuthority(reader(), "chat-1")
+    const agent = capacityWaitAuthority(reader(), "agent-1")
     await chat?.arm(AT + 60_000)
     await agent?.arm(AT)
     expect(await row("chat-1")).toMatchObject({ continuesAt: AT + 60_000 })
-    expect(await row("agent-1")).toMatchObject({ target: { kind: "workflow-agent", sessionId: "agent-1" }, continuesAt: AT })
+    expect(await row("agent-1")).toEqual({ sessionId: "agent-1", continuesAt: AT })
     expect(await waits.wakeAt()).toBe(AT)
     await agent?.withdraw("continued")
     await Bun.sleep(0)
-    expect(await row("agent-1")).toBeNull()
+    expect(await row("agent-1")).toBeUndefined()
     expect(steps).toEqual(["wake 60000 row absent", "wake 0 row present", "wake 60000 row present"])
 
     await chat?.withdraw("message")
     refuse = true
     await expect(chat?.arm(AT) ?? Promise.resolve()).rejects.toThrow("the account store refused the wake")
-    expect(await row("chat-1")).toBeNull()
+    expect(await row("chat-1")).toBeUndefined()
     expect(await waits.wakeAt()).toBeNull()
 
     refuse = false
@@ -74,11 +108,11 @@ describe("capacity waits", () => {
 
   test("record the model a wait waits for and why, and on a recheck end only the waits whose model can serve now, every wait when a setting changed, and a wait that names no model (PI-MODEL-039, PI-MODEL-063)", async () => {
     const waits = registerCapacityWaits(reader(), { reader: reader(), writer: writer() })
-    const opus = capacityWaitAuthority(reader(), { target: { kind: "chat", sessionId: "chat-1" } })
+    const opus = capacityWaitAuthority(reader(), "chat-1")
     await opus?.arm(AT, { model: "claude-opus-5.5", reason: "spent" })
     expect(await row("chat-1")).toMatchObject({ continuesAt: AT, unserved: { model: "claude-opus-5.5", reason: "spent" } })
     const ended: string[] = []
-    const waiter = (sessionId: string, model?: string) => capacityWaitAuthority(reader(), { target: { kind: "workflow-agent", sessionId } })
+    const waiter = (sessionId: string, model?: string) => capacityWaitAuthority(reader(), sessionId)
       ?.whileWaiting({ ...(model === undefined ? {} : { model }), recheck: () => { ended.push(sessionId) } })
     const releases = [waiter("served", "gpt-6-luna"), waiter("spent", "claude-opus-5.5"), waiter("unnamed")]
     const asked: string[] = []
@@ -93,7 +127,7 @@ describe("capacity waits", () => {
     waits.dispose()
   })
 
-  const waiter = (ended: string[], sessionId: string, model?: string) => capacityWaitAuthority(reader(), { target: { kind: "workflow-agent", sessionId } })
+  const waiter = (ended: string[], sessionId: string, model?: string) => capacityWaitAuthority(reader(), sessionId)
     ?.whileWaiting({ ...(model === undefined ? {} : { model }), recheck: () => { ended.push(sessionId) } })
 
   test("end a wait as soon as its model serves again: watch only while a wait runs, check a new wait once as it registers, and after each change end the waits whose model now serves, and no wait whose check fails or that names no model (PI-MODEL-039)", async () => {
@@ -197,25 +231,17 @@ describe("capacity waits", () => {
     expect(costs).toEqual([[6, 6, 6], [6, 6, 6]])
   })
 
-  test("leave a planned replacement's row of the session as it is", async () => {
-    registerCapacityWaits(reader(), { reader: reader(), writer: writer() })
-    await authorizePlannedSessionContinuation({ reader: reader(), writer: writer(), continuation: { target: { kind: "chat", sessionId: "chat-1" }, handoffId: "handoff" } })
-    const wait = capacityWaitAuthority(reader(), { target: { kind: "chat", sessionId: "chat-1" } })
-    await wait?.arm(AT)
-    expect(await row("chat-1")).toMatchObject({ handoffId: "handoff" })
-  })
-
   test("read the project's rows once, so a change to one wait costs the same however many waits the project holds", async () => {
     const costs: number[] = []
     for (const waiting of [3, 30]) {
       await disposeSupervisorTestContext(ctx)
       ctx = createSupervisorTestContext()
-      for (let index = 0; index < waiting; index += 1) await owe({ kind: "chat", sessionId: `chat-${index}` })
+      for (let index = 0; index < waiting; index += 1) await owe(`chat-${index}`)
       const counter = countStateRequests(reader())
       const waits = registerCapacityWaits(reader(), { reader: counter.reader, writer: writer(), recordWake: async () => {} })
       await waits.wakeAt()
       counter.take()
-      const wait = capacityWaitAuthority(reader(), { target: { kind: "chat", sessionId: "new" } })
+      const wait = capacityWaitAuthority(reader(), "new")
       await wait?.arm(AT + 1)
       await wait?.withdraw("continued")
       expect(await waits.wakeAt()).toBe(AT)
@@ -226,33 +252,29 @@ describe("capacity waits", () => {
 
   test("continue each owed wait through its owning host: a chat by its Resume, the waiting agents of a workflow by one resume that names them, and a child after its parent's host; a wait whose time has not come is left for the account's wake at its time", async () => {
     const waits = registerCapacityWaits(reader(), { reader: reader(), writer: writer() })
-    await owe({ kind: "chat", sessionId: "chat-ok" })
-    await owe({ kind: "chat", sessionId: "chat-refused" })
-    await owe({ kind: "chat", sessionId: "chat-failed" })
-    await owe({ kind: "workflow-agent", sessionId: "agent-a" })
-    await owe({ kind: "workflow-agent", sessionId: "agent-b" })
-    await owe({ kind: "subagent", sessionId: "child-of-agent" }, { runId: "run-1" })
-    await owe({ kind: "subagent", sessionId: "grandchild" }, { runId: "run-2" })
-    await owe({ kind: "subagent", sessionId: "child-of-stopped" }, { runId: "run-3" })
+    for (const id of ["chat-ok", "chat-refused", "chat-failed", "chat-later", "chat-latest", "chat-live"]) {
+      await ctx.manager.createChat({ id, conversationId: `${id}-conversation` })
+    }
+    const [agentA, agentB] = await parallelAgents("workflow-1")
+    const workflow = await publishTestWorkflow(ctx.manager, { id: "workflow-2" })
+    const workflowAgent = await startTestWorkflowMember(ctx.manager, ctx.store, workflow)
+    const stopped = await publishTestWorkflow(ctx.manager, { id: "workflow-stopped" })
+    const stoppedAgent = await startTestWorkflowMember(ctx.manager, ctx.store, stopped)
+    await publishTestSubagent(ctx.manager, ctx.baseDir, "child-of-agent", workflowAgent, "workflow-2-conversation")
+    await publishTestSubagent(ctx.manager, ctx.baseDir, "child-of-stopped", stoppedAgent, "workflow-stopped-conversation")
+    await publishTestSubagent(ctx.manager, ctx.baseDir, "middle", "chat-ok")
+    await publishTestSubagent(ctx.manager, ctx.baseDir, "grandchild", "middle")
+    for (const id of ["chat-ok", "chat-refused", "chat-failed", agentA, agentB, "child-of-agent", "grandchild", "child-of-stopped"]) await owe(id)
     const later = Date.now() + 3_600_000
-    await owe({ kind: "chat", sessionId: "chat-later" }, { continuesAt: later })
-    await owe({ kind: "chat", sessionId: "chat-latest" }, { continuesAt: later + 60_000 })
-    const live = capacityWaitAuthority(reader(), { target: { kind: "chat", sessionId: "chat-live" } })
+    await owe("chat-later", later)
+    await owe("chat-latest", later + 60_000)
+    const live = capacityWaitAuthority(reader(), "chat-live")
     await live?.arm(AT)
 
     const steps: string[] = []
-    const continued = await capacityContinuer({
-      projectionReader: reader(), liveStore: reader(), ledger: waits, lanes: ctx.continuationLanes,
-      manager: sessions(new Map([
-        ["chat-ok", { kind: "chat" }], ["chat-later", { kind: "chat" }], ["chat-latest", { kind: "chat" }], ["chat-refused", { kind: "chat" }], ["chat-failed", { kind: "chat" }],
-        ["agent-a", { kind: "workflow-agent", workflowId: "workflow-1" }], ["agent-b", { kind: "workflow-agent", workflowId: "workflow-1" }],
-        ["agent-parent", { kind: "workflow-agent", workflowId: "workflow-2" }],
-        ["child-of-agent", { kind: "subagent", parent: "agent-parent" }],
-        ["middle", { kind: "subagent", parent: "chat-ok" }],
-        ["grandchild", { kind: "subagent", parent: "middle" }],
-        ["stopped-parent", { kind: "workflow-agent", workflowId: "workflow-stopped" }],
-        ["child-of-stopped", { kind: "subagent", parent: "stopped-parent" }],
-      ] as const)),
+    const continued = await continueCapacityWaits({
+      signal: new AbortController().signal,
+      projectionReader: reader(), liveStore: reader(), ledger: waits, lanes: ctx.lanes,
       dispatch: resumeDispatch(async (mutation) => {
         const sessionId = mutation.sessionId
         steps.push(`${mutation.type} ${sessionId}`)
@@ -267,20 +289,20 @@ describe("capacity waits", () => {
         },
       },
       settled: () => {},
-    })()
+    })
 
     expect(steps.sort()).toEqual([
       "chat.resume chat-failed", "chat.resume chat-ok", "chat.resume chat-refused",
       "subagent.resume child-of-agent", "subagent.resume grandchild", "subagent.resume middle",
       "workflow workflow-1 agent-a-conversation agent-b-conversation",
-      "workflow workflow-2 agent-parent-conversation",
-      "workflow workflow-stopped stopped-parent-conversation",
+      "workflow workflow-2 workflow-2-conversation",
+      "workflow workflow-stopped workflow-stopped-conversation",
     ])
     expect(continued).toMatchObject({ pending: 2, next: later })
     // A continuation that started keeps its row for its run, which withdraws it as it ends.
-    for (const id of ["chat-ok", "agent-a", "agent-b", "child-of-agent", "grandchild"]) expect(waits.held(id)).toBe(true)
+    for (const id of ["chat-ok", agentA, agentB, "child-of-agent", "grandchild"]) expect(waits.held(id)).toBe(true)
     expect(await row("chat-ok")).toMatchObject({ continuesAt: AT })
-    expect(await row("chat-refused")).toBeNull()
+    expect(await row("chat-refused")).toBeUndefined()
     expect((await row("chat-later"))?.continuesAt).toBe(later)
     expect(waits.held("chat-later")).toBe(false)
     expect((await row("chat-failed"))?.continuesAt).toBe(AT)
@@ -291,28 +313,29 @@ describe("capacity waits", () => {
 
   test("keep owed an agent a live workflow did not continue and an agent whose session could not be read, and continue no wait a person withdrew before its lane opened", async () => {
     const waits = registerCapacityWaits(reader(), { reader: reader(), writer: writer() })
-    await owe({ kind: "workflow-agent", sessionId: "agent-a" })
-    await owe({ kind: "workflow-agent", sessionId: "agent-b" })
-    await owe({ kind: "workflow-agent", sessionId: "agent-unread" })
-    await owe({ kind: "chat", sessionId: "chat-withdrawn" })
-    // A person's interrupt of the chat holds its lane while it withdraws the wait.
+    const [agentA, agentB] = await parallelAgents("workflow-1")
+    const unread = await startTestWorkflowMember(ctx.manager, ctx.store, await publishTestWorkflow(ctx.manager))
+    const chat = await ctx.manager.createChat({ id: "chat-withdrawn" })
+    for (const id of [agentA, agentB, unread, chat]) await owe(id)
+    const store = reader()
+    const readPage = store.readPage
     const interrupt = Promise.withResolvers<void>()
-    const interrupting = ctx.continuationLanes.run("chat-withdrawn", () => interrupt.promise)
-
+    const interrupting = ctx.lanes.run(chat, async () => {
+      await interrupt.promise
+      await waits.retire(chat, "message")
+    })
+    using _unreadMetadata = spyOn(store, "readPage").mockImplementation(async (scope, ...args) => {
+      if (scope.aggregateId === `session:${unread}`) {
+        // The continuation read the waits already, but has not taken the chat's lane.
+        interrupt.resolve()
+        throw new Error("the session store is busy")
+      }
+      return readPage(scope, ...args)
+    })
     const steps: string[] = []
-    const continuing = capacityContinuer({
-      projectionReader: reader(), liveStore: reader(), ledger: waits, lanes: ctx.continuationLanes,
-      manager: {
-        read: async (id) => {
-          if (id === "agent-unread") {
-            // The continuation read the rows already: the person's interrupt withdraws the chat's wait, then leaves the lane.
-            await waits.retire("chat-withdrawn", "message")
-            interrupt.resolve()
-            throw new Error("the session store is busy")
-          }
-          return sessions(new Map([["agent-a", { kind: "workflow-agent", workflowId: "workflow-1" }], ["agent-b", { kind: "workflow-agent", workflowId: "workflow-1" }], ["chat-withdrawn", { kind: "chat" }]] as const)).read(id)
-        },
-      },
+    const continuing = continueCapacityWaits({
+      signal: new AbortController().signal,
+      projectionReader: store, liveStore: store, ledger: waits, lanes: ctx.lanes,
       dispatch: resumeDispatch(async (mutation) => {
         steps.push(`${mutation.type} ${mutation.sessionId}`)
         return { ok: true }
@@ -322,16 +345,62 @@ describe("capacity waits", () => {
         resumeWorkflow: async (workflowId) => ({ kind: "resumed", sessionId: workflowId, continued: new Set(["agent-a-conversation"]) }),
       },
       settled: () => {},
-    })()
+    })
     await interrupting
 
     expect(await continuing).toMatchObject({ pending: 2, next: null })
     expect(steps).toEqual([])
-    expect(waits.held("agent-a")).toBe(true)
-    for (const id of ["agent-b", "agent-unread"]) {
+    expect(waits.held(agentA)).toBe(true)
+    for (const id of [agentB, unread]) {
       expect(waits.held(id)).toBe(false)
       expect((await row(id))?.continuesAt).toBe(AT)
     }
-    expect(await row("chat-withdrawn")).toBeNull()
+    expect(await row("chat-withdrawn")).toBeUndefined()
+  })
+
+  test("leaves a due workflow wait recorded when shutdown closes admission before its lane opens", async () => {
+    const workflow = await publishTestWorkflow(ctx.manager)
+    const agent = await startTestWorkflowMember(ctx.manager, ctx.store, workflow)
+    await owe(agent)
+    const store = reader()
+    const waits = registerCapacityWaits(store, { reader: store, writer: writer() })
+    const stop = new AbortController()
+    const queued = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const holding = ctx.lanes.run(agent, () => release.promise)
+    const resumed: string[] = []
+    const continuing = continueCapacityWaits({
+      projectionReader: store, liveStore: store, ledger: waits, signal: stop.signal,
+      lanes: {
+        run: (id, task) => {
+          const next = ctx.lanes.run(id, task)
+          queued.resolve()
+          return next
+        },
+      },
+      dispatch: resumeDispatch(async () => { throw new Error("Expected workflow resume") }),
+      workflows: {
+        resumeWorkflow: async (id) => {
+          resumed.push(id)
+          return { kind: "unavailable", message: "The workflow must wait for the next executor" }
+        },
+      },
+      settled: () => {},
+    })
+    const finished = Promise.allSettled([continuing])
+    try {
+      await Promise.race([queued.promise, finished])
+      stop.abort()
+      waits.close()
+    } finally {
+      release.resolve()
+      await holding
+      await finished
+      waits.dispose()
+    }
+
+    expect(resumed).toEqual([])
+    expect(await row(agent)).toMatchObject({ continuesAt: AT })
+    expect(waits.held(agent)).toBe(false)
   })
 })

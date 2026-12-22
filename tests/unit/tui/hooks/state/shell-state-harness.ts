@@ -99,8 +99,7 @@ export function createMockChatRunner(sessionId: string): ChatRunner {
     hold: async () => NO_MODULE_RUNTIMES,
     capabilities: async () => () => true,
     holdsRunningTurn: () => false,
-    interruptForReplacement: async () => false,
-    interruptPlannedCut: async () => "ended",
+    interruptExitCut: async () => "ended",
     releaseForegroundBash: () => false,
     transferForegroundForReplacement: async () => {},
     adoptHandedOver: async () => {},
@@ -192,7 +191,6 @@ export function managerStub(sessionStore: SessionStore, overrides: Partial<Sessi
     unlinkChild: async () => {},
     admitDeletion: async (id) => ({ rootSessionId: id, targets: [] }),
     finalizeDeletionTarget: async () => [],
-    recoverStaleSessions: async () => 0,
     subscribe: () => () => {},
     ...overrides,
   }

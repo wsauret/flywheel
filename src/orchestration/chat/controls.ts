@@ -2,7 +2,8 @@ import type { EventBusDrainResult, Unsubscribe } from "../../infra/substrate/eve
 import { Log } from "../../infra/diagnostics/log.js"
 import { chatInputText, normalizeChatInput, type ChatInput, type ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import { interruptedLabel, RESUMED_LABEL } from "../../infra/substrate/output/run-labels.js"
-import { isRuntimeInterruption, type ControlInterruption, type PlannedCutInterrupt, type RuntimeInterruption, type TurnInterruption } from "../session/conversation/turn-end-record.js"
+import type { ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js"
+import { isRuntimeInterruption, type ControlInterruption, type ExitCutInterrupt, type RuntimeInterruption, type TurnInterruption } from "../session/conversation/turn-end-record.js"
 import type { ConversationTreeWriterController } from "./tree-writer.js"
 import type { ChatCallbacks, ChatSessionState } from "./types.js"
 import type { ChatPorts } from "./host-ports.js"
@@ -32,8 +33,8 @@ interface ChatControls {
    *  be retired, which leaves the message queued. */
   recallQueuedMessage(): Promise<ChatInput | null>
   /** A person's interrupt: cuts the running turn and any running tool call,
-   *  keeps what it committed, and hands the turn to the person. The parked
-   *  loop records the turn end; Resume continues it. */
+   *  keeps what it committed, and hands the turn to the person. The turn
+   *  records the cut as it parks or ends; Resume continues it. */
   interrupt(): boolean
   /** Whether the runtime's interrupt would cut a turn now: a turn runs,
    *  parked on a question or on background work included, and no one has
@@ -41,17 +42,17 @@ interface ChatControls {
   holdsRunningTurn(): boolean
   /** The runtime's stop: cuts the running turn through the teardown abort
    *  and records it as interrupted by `by`, so a Resume continues it. A
-   *  planned replacement's cut shows nothing. Queued input stays queued. */
+   *  served exit's cut shows nothing. Queued input stays queued. */
   interruptForRuntime(by: RuntimeInterruption): boolean
-  /** A person's interrupt of the turn a planned replacement's cut ended,
+  /** A person's interrupt of the turn an exit cut ended,
    *  which a successor still owes: nothing runs to cut, so it records the
    *  person's turn end over the cut and shows it as `interrupt` does. A
    *  turn the runtime cut that still unwinds takes it too: its record is
    *  queued already, and the person's queues behind it, so the person's is
    *  the last turn end. A turn that runs and that no one cut answers
-   *  `running`, and once the session has ended it records nothing
-   *  (`PlannedCutInterrupt`). */
-  interruptPlannedCut(by: ControlInterruption): PlannedCutInterrupt
+   *  `running`, and once the session has ended it records nothing.
+   *  At rest, a refused write rejects the request. */
+  interruptExitCut(by: ControlInterruption): Promise<ExitCutInterrupt>
   /** Continues an interrupted or unexpectedly exited turn from where it
    *  stopped with no new message: the person's Resume and any later
    *  automatic continuation both end here. `announce` is false after a cut
@@ -72,9 +73,10 @@ interface ChatControlsInput {
   drainEvents: () => Promise<EventBusDrainResult>
   /** Durable record of an interrupt that no parked loop records: the
    *  runtime's stop, appended behind the cut turn's last save point, or a
-   *  person's interrupt of a turn the planned cut already ended.
-   *  Fire-and-forget; the owner handles its failures. */
-  recordInterruption: (by: TurnInterruption) => void
+   *  person's interrupt of a turn the exit cut already ended. The session
+   *  tracks shutdown settlement and reports failures; the request awaits
+   *  the write itself. */
+  recordInterruption: (by: TurnInterruption) => Promise<ConversationMessage> | void
   /** A person's new message is about to supersede whatever turn ended last.
    *  When that turn was interrupted, its standing typed-decision approvals
    *  are voided: a confirmation granted for work the person then left must
@@ -104,23 +106,24 @@ export function createChatControls(controlsInput: ChatControlsInput): ChatContro
     log.info("chat interrupted by the runtime", { by })
     lifecycle.cutTurn(by)
     session.endTurn("paused")
-    if (by !== "replacement") session.pushSystemMessage(interruptedLabel("runtime"), Date.now())
-    recordInterruption(by)
+    if (by !== "exit") session.pushSystemMessage(interruptedLabel("runtime"), Date.now())
+    void recordInterruption(by)
     session.flush()
     return true
   }
 
-  function interruptPlannedCut(by: ControlInterruption): PlannedCutInterrupt {
+  async function interruptExitCut(by: ControlInterruption): Promise<ExitCutInterrupt> {
     if (state.ended) return "ended"
     // A turn the runtime cut can take a while to unwind; its record is
     // queued already, so this one queues behind it and is the last.
     const cut = lifecycle.turnCut
     const cutByRuntime = cut?.kind === "aborted" && isRuntimeInterruption(cut.by)
-    if (lifecycle.turnState !== "idle" && !cutByRuntime) return "running"
-    log.info("chat interrupted after the runtime's planned cut", { by, turnUnwinding: lifecycle.turnState !== "idle" })
+    const turnUnwinding = lifecycle.turnState !== "idle"
+    if (turnUnwinding && !cutByRuntime) return "running"
     lifecycle.cutTurn(by)
+    await recordInterruption(by)
+    log.info("chat interrupted after an exit's cut", { by, turnUnwinding })
     session.pushSystemMessage(interruptedLabel(by), Date.now())
-    recordInterruption(by)
     session.flush()
     return "recorded"
   }
@@ -138,14 +141,13 @@ export function createChatControls(controlsInput: ChatControlsInput): ChatContro
     log.info("chat interrupted by user")
     const interruptedRunner = lifecycle.interruptGeneration()
     if (!interruptedRunner) return false
-    lifecycle.cutTurn("person")
 
     session.endTurn("paused")
 
     // Show the "Interrupted" row BEFORE flipping queued user blocks
     // pending→delivered, so the transcript reads naturally: the queued
     // ticket, then the interruption, then the now-unqueued message that the
-    // interrupt sent. The durable record is the parked loop's to write.
+    // interrupt sent. The turn lands the durable record at settlement.
     session.pushSystemMessage(interruptedLabel("person"), Date.now())
 
     // Flip queued user blocks pending→delivered. A message typed while the
@@ -318,5 +320,5 @@ export function createChatControls(controlsInput: ChatControlsInput): ChatContro
     return true
   }
 
-  return { send, deliverCommitted, requestWithContext, interrupt, holdsRunningTurn, interruptForRuntime, interruptPlannedCut, resume, abort, end, recallQueuedMessage: () => lifecycle.recallQueuedUserInput() }
+  return { send, deliverCommitted, requestWithContext, interrupt, holdsRunningTurn, interruptForRuntime, interruptExitCut, resume, abort, end, recallQueuedMessage: () => lifecycle.recallQueuedUserInput() }
 }

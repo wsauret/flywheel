@@ -12,7 +12,7 @@ import { toolResult } from "./_replacement-provider.js"
  *  proven by the replacement-blockers unit tests, and what the replacement
  *  does to each owner kind by replacement-continuation.test.ts. */
 const harness = createReplacementHarness("replacement-hold")
-const { tmp, userDataRoot, provider, makeProject, setInstalledBuild, requestCutover, serviceListening, stopAccountService, startSuccessor, handoverSessions, entriesCarrying, handoffRows, toolUseIdFor } = harness
+const { tmp, userDataRoot, provider, makeProject, setInstalledBuild, requestCutover, serviceListening, stopAccountService, startSuccessor, handoverSessions, entriesCarrying, toolUseIdFor } = harness
 
 /** How long a client of the new build may take to answer in the busy
  *  project: an ordinary attach, with no wait for the command. */
@@ -92,7 +92,6 @@ describe("a replacement across two projects while a command runs", () => {
       await until("the command's completion delivered", async () => provider.trace("shell").completedCommand, (count) => count > 0)
       expect(entriesCarrying(projectB, shell, "fixture-command-finished")).toBe(1)
       expect(provider.commandLaunchCount("shell-1")).toBe(1)
-      await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
     } finally {
       await second.dispose()
     }

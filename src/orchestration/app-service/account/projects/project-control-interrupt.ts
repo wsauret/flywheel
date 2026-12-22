@@ -1,86 +1,99 @@
 import type { FrontendMutation, MutationResult } from "../../../../protocol/runtime/app-service-types.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import type { resolveWorkflowInterrupt, WorkflowInterruptSelection } from "../../../session/control/messaging/workflow-addressing.js"
+import type { resolveWorkflowInterrupt } from "../../../session/control/messaging/workflow-addressing.js"
 import { ProjectExecutionChannelDetached } from "../../executor/project-execution-channel.js"
-import { ProjectExecutorInterruptLost, type ProjectGenerationWaiter } from "../../executor/project-executor-generations.js"
 import type { ProjectStateSessionManager } from "../../project-state/project-state-sessions.js"
+import type { OrderedLane } from "../../../../infra/async/ordered-lane.js"
 
-type Interrupt = Extract<FrontendMutation, { type: "chat.interrupt" | "workflow.interrupt" }>
+export const PROJECT_CLOSING = "This project is closing."
+
+export type ProjectInterrupt = Extract<FrontendMutation, { type: "chat.interrupt" | "workflow.interrupt" | "subagent.interrupt" }>
 
 export interface ProjectInterruptOptions {
   readonly state: { readonly sessions: Pick<ProjectStateSessionManager, "interruptOwed"> }
-  /** A paused project can record a durable interrupt without opening an executor. */
+  /** The project's executor ended, and none that a restart starts is ready. */
   readonly executionPaused?: () => boolean
   readonly restartScheduled?: () => boolean
+  readonly executionClosing?: () => boolean
+  /** Takes a state-only write in the same lane as executor admission. */
+  readonly orderInterrupt?: OrderedLane["run"]
   readonly awaitGenerationRecovery: () => Promise<void>
-  /** Watches a wedged generation until its recovery has settled or the caller withdraws. */
-  readonly endIfWedged: (input: { readonly signal: AbortSignal; readonly waiter: ProjectGenerationWaiter }) => Promise<void>
-  /** Freezes the selected attempts against committed control before dispatch. */
+  /** The same promise for an ended generation until another generation takes over.
+   *  Resolves when repair succeeds, however many attempts it takes. */
+  readonly generationRecovered?: () => Promise<void>
+  /** Registers the interrupt as waiting for the serving generation, so one
+   *  proven wedged is ended. Returns its release. */
+  readonly awaitAnswer?: () => () => void
+  /** The attempts of a workflow that an interrupt reaches, from committed control. */
   readonly resolveWorkflowInterrupt: (workflowId: string, targets?: readonly string[]) => ReturnType<typeof resolveWorkflowInterrupt>
 }
 
-/** A person's interrupt follows its selected work through a closed generation. */
+/** A person's interrupt, which holds until it is applied. The serving
+ *  executor cuts running work. When it ends before it answers, the interrupt
+ *  goes to the executor that follows, or, while the project is paused, the
+ *  state Worker ends the work that would continue. A recovery that fails is
+ *  the caller's answer, and the interrupt still applies once it succeeds. */
 export async function dispatchProjectInterrupt(
   options: ProjectInterruptOptions,
-  command: Interrupt,
-  dispatchToExecutor: (command: Interrupt) => Promise<MutationResult<Interrupt>>,
-  restartFor: (sessionId: string) => Promise<void> | undefined,
-): Promise<MutationResult<Interrupt>> {
+  command: ProjectInterrupt,
+  dispatchToExecutor: (command: ProjectInterrupt) => Promise<MutationResult<ProjectInterrupt>>,
+  /** Input of the same session that waits for a restart, which goes first. */
+  after: Promise<void> | undefined,
+): Promise<MutationResult<ProjectInterrupt>> {
   const { state } = options
-  const pausedWithoutRestart = () => options.executionPaused?.() && !options.restartScheduled?.()
-  const workId = command.type === "workflow.interrupt" ? command.workflowId : command.sessionId
-  const interrupted: MutationResult<typeof command> = command.type === "workflow.interrupt" ? { kind: "interrupt", interrupted: true } : { ok: true, sessionId: command.sessionId }
-  const withdraw = new AbortController()
-  try {
-    let selection: WorkflowInterruptSelection | undefined
-    if (command.type === "workflow.interrupt") {
-      const resolved = await options.resolveWorkflowInterrupt(workId, command.targets)
-      if (!resolved.ok) return { kind: "interrupt", interrupted: false, reason: resolved.refusal }
-      selection = resolved.selection
+  const workflow = command.type === "workflow.interrupt"
+  const recoveryFailed = Promise.withResolvers<never>()
+  const paused = () => options.executionPaused?.() && !options.restartScheduled?.()
+
+  /** Resolves the targets before taking a turn with executor admission. */
+  const interruptAtRest = async (sentBefore: boolean): Promise<MutationResult<ProjectInterrupt> | undefined> => {
+    const recovered = options.generationRecovered?.()
+    options.awaitGenerationRecovery().catch((error: unknown) => { recoveryFailed.reject(error) })
+    await recovered
+    const reached = workflow ? await options.resolveWorkflowInterrupt(command.workflowId, command.targets) : undefined
+    const write = async (): Promise<MutationResult<ProjectInterrupt> | undefined> => {
+      if (options.executionClosing?.()) throw new Error(PROJECT_CLOSING)
+      if (!paused() || options.generationRecovered?.() !== recovered) return undefined
+      if (!workflow) {
+        await state.sessions.interruptOwed(command.sessionId)
+        return command.type === "chat.interrupt" ? { ok: true, sessionId: command.sessionId } : { ok: true }
+      }
+      if (reached?.ok === false) return { kind: "interrupt", interrupted: false, reason: reached.refusal }
+      const recorded = await state.sessions.interruptOwed(command.workflowId, reached?.attemptIds)
+      // The executor that ended can have recorded the interrupt before it answered.
+      return { kind: "interrupt", interrupted: recorded || sentBefore }
     }
-    const interruptOwed = () => selection === undefined
-      ? state.sessions.interruptOwed(workId)
-      : state.sessions.interruptOwed(workId, undefined, selection)
-    const applyEndedInterrupt = async (): Promise<MutationResult<typeof command>> => {
-      await options.awaitGenerationRecovery()
-      if (options.executionPaused?.()) await interruptOwed()
-      return interrupted
-    }
-    let ended: Promise<MutationResult<typeof command>> | undefined
-    const cutByEnd = () => {
-      ended ??= applyEndedInterrupt()
-      return ended
-    }
-    // A detached channel can reconnect to the same executor. Only its
-    // confirmed end switches this exact interrupt to durable recovery.
-    const cooperative = async (): Promise<MutationResult<typeof command>> => {
-      for (;;) {
-        try {
-          return await dispatchToExecutor(command)
-        } catch (error) {
-          if (error instanceof ProjectExecutorInterruptLost) {
-            await error.recovered
-            return interrupted
-          }
-          if (options.executionPaused?.()) return cutByEnd()
-          if (!(error instanceof ProjectExecutionChannelDetached)) throw error
-        }
+    return await (options.orderInterrupt?.(write) ?? write())
+  }
+
+  const apply = async (): Promise<MutationResult<ProjectInterrupt>> => {
+    await after
+    let sent = false
+    for (;;) {
+      if (options.executionClosing?.()) throw new Error(PROJECT_CLOSING)
+      if (paused()) {
+        const result = await interruptAtRest(sent)
+        if (result !== undefined) return result
+        continue
+      }
+      try {
+        return await dispatchToExecutor(command)
+      } catch (error) {
+        // A detached channel can reconnect to the same executor.
+        if (options.executionClosing?.() || (!options.executionPaused?.() && !(error instanceof ProjectExecutionChannelDetached))) throw error
+        sent = true
       }
     }
-    // Arm before waiting for input queued on a generation that may wedge.
-    const waiter = selection === undefined ? { kind: "interrupt" as const, sessionId: workId } : { kind: "interrupt" as const, workflowInterrupt: selection }
-    const escalation = options.endIfWedged({ signal: withdraw.signal, waiter }).then(cutByEnd)
-    const chain = restartFor(workId)
-    if (chain !== undefined && await Promise.race([chain.then(() => false), escalation.then(() => true)])) return interrupted
-    if (pausedWithoutRestart()) await options.awaitGenerationRecovery()
-    if (pausedWithoutRestart()) {
-      const recorded = await interruptOwed()
-      return command.type === "workflow.interrupt" ? { kind: "interrupt", interrupted: recorded } : interrupted
-    }
-    return await Promise.race([cooperative(), escalation])
+  }
+
+  const release = options.awaitAnswer?.()
+  const applied = apply()
+  applied.finally(release).catch(() => {})
+  try {
+    return await Promise.race([applied, recoveryFailed.promise])
   } catch (error) {
     // A refusal is the caller's answer, never a project alert.
     const reason = errorMessage(error)
-    return command.type === "workflow.interrupt" ? { kind: "interrupt", interrupted: false, ...(reason ? { reason } : {}) } : { ok: false, error: reason }
-  } finally { withdraw.abort() }
+    return workflow ? { kind: "interrupt", interrupted: false, ...(reason ? { reason } : {}) } : { ok: false, error: reason }
+  }
 }

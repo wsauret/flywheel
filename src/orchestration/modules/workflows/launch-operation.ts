@@ -3,18 +3,12 @@ import { WorkflowLaunchAgentModelsSchema } from "../../../infra/definitions/work
 import type { InFlightRecord } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
-import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
-import { workflowRecoveryBasis } from "../../../workflows/vm/recovery/recovery.js"
-import { readToolExecution } from "../../session/runtime-facts/tool-execution-projection.js"
 import { turnEndEntryId } from "../../session/conversation/turn-end-record.js"
-import { workflowRunReader } from "../../module-contract/module-catalog.js"
-import { retirePlannedSessionContinuation } from "../../session/control/planned-session-continuation.js"
 import { WORKFLOW_LAUNCH_OPERATION_KIND, workflowLaunchHost, type WorkflowLaunchOperation } from "../../workflow-host/lifecycle/launch-operation-contract.js"
 import type {
   HeldRetainedOperation,
   ModuleRetainedOperationContribution,
   RetainedOperationCell,
-  RetainedOperationContinuation,
 } from "../../module-contract/module-seams.js"
 
 const log = Log.create({ service: "workflow-launch-operation" })
@@ -127,16 +121,6 @@ function ownOperation(row: InFlightRecord, sessionId: string, conversationId: st
   return typeof cell === "string" ? undefined : cell
 }
 
-function continuation(operation: WorkflowLaunchOperation): RetainedOperationContinuation {
-  return {
-    kind: WORKFLOW_LAUNCH_OPERATION_KIND,
-    key: operation.operationId,
-    ownerSessionId: operation.parentSessionId,
-    target: { kind: "workflow", workflowId: operation.childSessionId },
-    bindingId: operation.toolUseId,
-  }
-}
-
 /** Retained named launches still settle after an upgrade. Remove after 2027-04-30. */
 export const workflowLaunchRetainedOperation = {
   kind: WORKFLOW_LAUNCH_OPERATION_KIND,
@@ -146,47 +130,6 @@ export const workflowLaunchRetainedOperation = {
   async pending(reader, sessionId, conversationId) {
     return (await reader.readInFlight(sessionId, WORKFLOW_LAUNCH_OPERATION_KIND))
       .some((row) => readCell(row, sessionId, conversationId) !== "foreign")
-  },
-  continuation: {
-    kind: WORKFLOW_LAUNCH_OPERATION_KIND,
-    async pending({ reader, manager, sessionId, conversationId }) {
-      const retained = (await reader.readInFlight(sessionId, WORKFLOW_LAUNCH_OPERATION_KIND)).flatMap((row) => {
-        const operation = ownOperation(row, sessionId, conversationId)
-        return operation ? [continuation(operation)] : []
-      })
-      const parent = await manager.read(sessionId)
-      if (parent?.kind !== "chat" || parent.conversationId !== conversationId) return retained
-      const published = (await Promise.all((await workflowRunReader(reader).listForParent(sessionId)).map(async ({ workflowId, run }): Promise<RetainedOperationContinuation | null> => {
-        if (
-          !await hasRuntimeLaunchBinding(reader, sessionId, run.launchedFrom.toolUseId)
-          || !await initializedWorkflow(reader, workflowId)
-        ) return null
-        return {
-          kind: WORKFLOW_LAUNCH_OPERATION_KIND,
-          key: `published:${workflowId}`,
-          ownerSessionId: sessionId,
-          target: { kind: "workflow", workflowId },
-          bindingId: run.launchedFrom.toolUseId,
-        }
-      }))).filter((operation) => operation !== null)
-      return [...retained, ...published]
-    },
-    async resolve({ reader, manager, operation }) {
-      if (operation.kind !== WORKFLOW_LAUNCH_OPERATION_KIND || operation.target.kind !== "workflow") return null
-      const owner = await manager.read(operation.ownerSessionId)
-      if (owner?.kind === "chat") {
-        const row = (await reader.readInFlight(operation.ownerSessionId, WORKFLOW_LAUNCH_OPERATION_KIND))
-          .find((candidate) => candidate.key === operation.key)
-        const retained = row ? ownOperation(row, operation.ownerSessionId, owner.conversationId) : undefined
-        if (retained?.childSessionId === operation.target.workflowId && retained.toolUseId === operation.bindingId) {
-          return { sessionId: operation.ownerSessionId, kind: "chat" as const }
-        }
-      }
-      return await publishedTarget(reader, manager, operation)
-    },
-    async withdraw({ reader, writer, manager, operation }) {
-      if (operation.target.kind === "workflow" && await publishedTarget(reader, manager, operation)) await retirePlannedSessionContinuation({ reader, writer, sessionId: operation.target.workflowId })
-    },
   },
   bind: ({ reader, writer, hosts }) => {
     /** The commit reads its host only when it runs, so reading cells never
@@ -235,41 +178,3 @@ export const workflowLaunchRetainedOperation = {
     }
   },
 } as const satisfies ModuleRetainedOperationContribution
-
-async function publishedTarget(
-  reader: Parameters<NonNullable<ModuleRetainedOperationContribution["continuation"]>["resolve"]>[0]["reader"],
-  manager: Parameters<NonNullable<ModuleRetainedOperationContribution["continuation"]>["resolve"]>[0]["manager"],
-  operation: RetainedOperationContinuation,
-) {
-  if (operation.target.kind !== "workflow") return null
-  const child = await workflowRunReader(reader).read(operation.target.workflowId)
-  if (
-    !child || child.launchedFrom.parentSessionId !== operation.ownerSessionId
-    || child.launchedFrom.toolUseId !== operation.bindingId
-    || !await hasRuntimeLaunchBinding(reader, operation.ownerSessionId, operation.bindingId)
-    || !await initializedWorkflow(reader, operation.target.workflowId)
-  ) return null
-  return operation.target
-}
-
-async function hasRuntimeLaunchBinding(
-  reader: Parameters<NonNullable<ModuleRetainedOperationContribution["continuation"]>["resolve"]>[0]["reader"],
-  parentSessionId: string,
-  bindingId: string,
-): Promise<boolean> {
-  return (await readToolExecution(reader, parentSessionId, bindingId))?.runtimeOrigin?.operation.kind === "launch"
-}
-
-async function initializedWorkflow(
-  reader: Parameters<NonNullable<ModuleRetainedOperationContribution["continuation"]>["resolve"]>[0]["reader"],
-  sessionId: string,
-): Promise<boolean> {
-  const queue = await loadQueueSnapshotFromReader(reader, sessionId)
-  const { facts } = await reader.readSlice({ aggregateId: `workflow:${sessionId}` })
-  const control = workflowRecoveryBasis(facts)
-  return control?.status === "ready"
-    && control.attempts.every((attempt) => attempt.state._tag === "pending" && attempt.conversationId === null)
-    && queue?.status === "idle"
-    && queue.followUpConversationId === undefined
-    && queue.attempts.every((attempt) => attempt.status === "pending" && attempt.lastConversationId === undefined)
-}

@@ -82,22 +82,18 @@ describe("output projection child cards", () => {
 
   // A workflow card states its run's time from whether its agents run and
   // from its workflow's control, so it follows both while its parent idles.
-  // A refused resume retires the continuation row and commits nothing, so
-  // the card of a run that read as owed follows the retirement itself. A
-  // card below the runtime view, which a client read from history, follows
+  // A card below the runtime view, which a client read from history, follows
   // its workflow as a card of the view does: it projects again from the copy
   // the client holds, so no refresh reads the history, however long it is.
   test.each([
     ["view", "agent"],
     ["history", "workflow"],
-    ["view", "continuation"],
   ] as const)("a workflow card in the %s follows a change of its %s", async (placement, source) => {
     const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const s = sink()
     let projections = 0
     let duration = 0
     let stored: (events: readonly StoredFact[]) => void = () => {}
-    let retired: (sessionId: string) => void = () => {}
     const card: AnyBlock = { kind: "tool", id: "launch", name: "workflow", presentation: { name: "Workflow", detail: "Run" }, status: "pending", timestamp: 1 }
     const workflowCard = (seconds: number): AnyBlock => ({ kind: "agentGroup", containerKind: "workflow", id: card.id, toolUseId: card.id, label: "Run", description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: "flywheel://workflow/wf", duration: seconds * 1000 })
     // The base of a card of the view is the builder's launch row; the base
@@ -115,7 +111,6 @@ describe("output projection child cards", () => {
       sessionStore: store,
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
-      onContinuationRetired: (listener) => { retired = listener; return () => {} },
       projector: (sessionId) => (block) => projectBlock(sessionId, block),
     })
     try {
@@ -139,8 +134,6 @@ describe("output projection child cards", () => {
       if (source === "agent") {
         store.updateChatEntry("agent", { runnerState: "streaming", streamingStartedAt: 5 })
         await projection.flush("agent")
-      } else if (source === "continuation") {
-        retired("wf")
       } else {
         stored([{ id: "event-1", position: 1, seq: 1, aggregateId: "workflow:wf", sessionId: "wf", actor: "flywheel", type: "workflow.control.committed", version: 1, timestamp: 1, payload: {} }])
       }

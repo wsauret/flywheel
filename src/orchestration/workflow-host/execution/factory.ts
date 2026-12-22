@@ -1,8 +1,8 @@
 import { createEmit, type EventBus, type EmitFn } from "../../../infra/substrate/events/event-bus.js"
 import { personaRoleIds } from "../../../workflows/definitions/definition-registry.js"
-import type { ControlInterruption, PlannedCutInterrupt, TurnInterruption } from "../../session/conversation/turn-end-record.js"
+import type { TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
-import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightSwap } from "../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import type { SessionManager } from "../../session/manager.js"
 import { createSessionMessaging } from "../../session/control/messaging/session-messaging.js"
 import { installedChildSessionHistory } from "../../session/control/module-session-operations.js"
@@ -49,7 +49,6 @@ interface CreateWorkflowHostInput {
   workflow: WorkflowDefinition
   description: string
   startMode: WorkflowVmStartMode
-  continuationAuthority?: InFlightSwap
   /** Set on the start of an explicit Resume (`WorkflowStartOptions.explicitResume`). */
   explicitResume?: { readonly turnBudget?: TurnBudget }
   /** Canonical directory that owns this project's durable state. */
@@ -82,10 +81,6 @@ interface CreateWorkflowHostResult {
   interruptWorkers: (by: TurnInterruption, attemptIds?: readonly string[]) => readonly string[]
   awaitWorkerParks(attemptIds: readonly string[]): Promise<void>
   continueMemberMessages(): Promise<void>
-  /** A person's interrupt of the agents the runtime's cut ended, through the
-   *  workers that hold the agents' conversations; `ended` when none
-   *  does. */
-  interruptPlannedCut: (by: ControlInterruption, attemptIds?: readonly string[]) => Promise<PlannedCutInterrupt>
   /** Waits for an admitted agent's host, bounded by the caller's live workflow. */
   workerModules: (conversationId: string, signal: AbortSignal) => Promise<ModuleRuntimes | undefined>
   workerBackgroundTasks: (conversationId: string) => BackgroundWorkTracking | undefined
@@ -227,7 +222,6 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     unavailableToolReason: (term) => disabledToolReason(term, moduleSelection) ?? `${term} is not one of the tools of its persona`,
     earlierCheckpoint: (conversationId, capabilities) => memberConversationCheckpoint(input.projectionReader, sessionId, conversationId, capabilities),
   })
-  let continuationAuthority = input.continuationAuthority
   const host = createWorkflowVmHost({
     startMode: input.startMode,
     ...(input.explicitResume === undefined ? {} : { explicitResume: input.explicitResume }),
@@ -244,16 +238,7 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     sessionId,
     reader: input.projectionReader,
     writer: input.eventWriter,
-    async commitBatch(events) {
-      const [first, ...rest] = events
-      if (!continuationAuthority || !first) return input.manager.commitWorkflow({ workflowId: sessionId, events })
-      const result = await input.manager.commitWorkflow({
-        workflowId: sessionId,
-        events: [{ ...first, inFlight: [...first.inFlight ?? [], continuationAuthority] }, ...rest],
-      })
-      if (result.kind === "stored") continuationAuthority = undefined
-      return result
-    },
+    commitBatch: (events) => input.manager.commitWorkflow({ workflowId: sessionId, events }),
     queueStore: infra.queueStore,
     contextStore: infra.contextStore,
     definitionRevision: revision,
@@ -299,7 +284,6 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     interruptWorkers: (by, attemptIds) => workerCallback?.interruptWorkers(by, attemptIds) ?? [],
     awaitWorkerParks: async (attemptIds) => { await workerCallback?.awaitWorkerParks(attemptIds) },
     continueMemberMessages: async () => { await workerCallback?.continueMemberMessages() },
-    interruptPlannedCut: (by, attemptIds) => workerCallback?.interruptPlannedCut(by, attemptIds) ?? Promise.resolve("ended"),
     workerModules: (conversationId, signal) => getWorkerCallback().workerModules(conversationId, signal),
     workerBackgroundTasks: (conversationId) => getWorkerCallback().workerBackgroundTasks(conversationId),
     terminateBackgroundWork: (toolUseId) => { workerCallback?.terminateBackgroundWork(toolUseId) },

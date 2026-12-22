@@ -223,7 +223,7 @@ describe("subagent pause", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(dir));
     const events: string[] = [];
     const container = fakeContainer(events, "handed_over");
-    const run = heldDispatch({ commandHandover: handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) }) });
+    const run = heldDispatch({ commandHandover: handoverAuthority({ reader: store, writer: asAsyncEventWriter(store), handsOver: true }) });
     try {
       await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
       const background = await run.background;
@@ -235,7 +235,7 @@ describe("subagent pause", () => {
         executionOutputThrottleMs: 5, foreground: false, rawOutput: false,
       });
 
-      await run.control().child.interrupt("replacement");
+      await run.control().child.interrupt("exit");
 
       expect(events).toEqual([expect.stringMatching(/^handOver /)]);
       expect((await allCommandHandoversAsync(asAsyncEventReadSurface(store))).map((stored) => ({ sessionId: stored.row.sessionId, conversationId: stored.row.conversationId, toolUseId: stored.row.toolUseId })))
@@ -257,7 +257,7 @@ describe("subagent pause", () => {
     const container = fakeContainer([]);
     const row = handedOverRow(dir, { sessionId: "child", conversationId: "child-conversation" });
     store.putInFlight("child", COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, row);
-    const run = heldDispatch({ commandHandover: handoverAuthority({ reader: store, writer: asAsyncEventWriter(store), heard: false, adopt: () => ({ kind: "adopted", owned: container.owned }) }) });
+    const run = heldDispatch({ commandHandover: handoverAuthority({ reader: store, writer: asAsyncEventWriter(store), adopt: () => ({ kind: "adopted", owned: container.owned }) }) });
 
     await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
     await run.background;
@@ -276,7 +276,7 @@ describe("subagent pause", () => {
     run.runner().runtimeSurfaces?.handoff?.onContent({ summary: "the result" });
     run.finish({ kind: "completed" });
     await settlement.closing;
-    const interrupted = run.control().child.interrupt("replacement");
+    const interrupted = run.control().child.interrupt("exit");
     settlement.release();
     const answer = await interrupted;
     expectCompletedAs(run, "completed");

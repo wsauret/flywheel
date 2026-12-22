@@ -8,7 +8,7 @@ import type { ConnectionState } from "../../../infra/substrate/events/output-blo
 import type { TurnParkedContext } from "../../../infra/substrate/events/agent-loop-events.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js"
-import type { ControlInterruption, PlannedCutInterrupt, TurnInterruption } from "../../session/conversation/turn-end-record.js"
+import type { TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
 import { resolveSessionDir, sessionScratchRelativeDir } from "../../../infra/platform/files/paths.js"
 import type { AttemptRow } from "../../../workflows/view/types.js"
@@ -53,7 +53,7 @@ import type { WorkflowAgentInput, WorkflowAgentInputs } from "./agent-inputs.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { startedAgents } from "../../../workflows/vm/host/host-commit-controller.js"
 import { restoreChildWork } from "../../session/control/children/restored-child-work.js"
-import { readPlannedSessionContinuationAsync } from "../../session/conversation/tree/planned-continuation-cell.js"
+import { readCapacityWait } from "../../session/control/capacity-wait-cell.js"
 import { createWorkflowTurnInterruptions, type WorkflowTurnInterruptions } from "./turn-interruptions.js"
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
 import { briefEntryId, recordedEntryBrief } from "../../session/conversation/tree/brief-entry.js"
@@ -182,11 +182,6 @@ interface WorkerCallbackControls {
   interruptWorkers(by: TurnInterruption, attemptIds?: readonly string[]): readonly string[]
   awaitWorkerParks(attemptIds: readonly string[]): Promise<void>
   continueMemberMessages(): Promise<void>
-  /** A person's interrupt of the agents the runtime's cut ended, recorded
-   *  through each agent's own writer (`WorkflowTurnInterruptions`):
-   *  `recorded` when it recorded one, `running` when no cut ended a turn,
-   *  and `ended` while no worker holds an agent's conversation. */
-  interruptPlannedCut(by: ControlInterruption, attemptIds?: readonly string[]): Promise<PlannedCutInterrupt>
   /** Waits for an admitted agent's assembly or settlement; the caller cancels if the workflow ends first. */
   workerModules(conversationId: string, signal: AbortSignal): Promise<ModuleRuntimes | undefined>
   workerBackgroundTasks(conversationId: string): BackgroundWorkTracking | undefined
@@ -342,7 +337,7 @@ export function createWorkerCallback(
       awaitAccessSettled: opts.awaitModelAccessSettled,
       // Each agent holds a row of its own session, and a continuation
       // resumes only the agents that hold one.
-      capacity: capacityWaitAuthority(eventStore, { target: { kind: "workflow-agent", sessionId } }),
+      capacity: capacityWaitAuthority(eventStore, sessionId),
     })
     const observers = createWorkflowLoopObservers({
       // An agent has message_session exactly when its host has session messaging.
@@ -420,7 +415,6 @@ export function createWorkerCallback(
     }
     const onTurnResumed = (): void => {
       slot.parkAcknowledgement = undefined
-      slot.interruptions.resumed()
       agentInput.resumed()
       busBridge.lifecycle.onTurnResumed()
     }
@@ -557,10 +551,7 @@ export function createWorkerCallback(
       if (failures.length > 1) throw new AggregateError(failures, "worker tree finalization failed")
     }
 
-    const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions({
-      emit: emitAgent, sessionId, currentInterruption: agentInput.interruptionToRecord,
-      overrideInterruption: (by) => { agentInput.interrupt(by) },
-    }), background, recovery, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
+    const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions(agentInput.interruptionToRecord), background, recovery, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
     try {
     // The brief renders for the check of the agent's first request, which its
     // run's own tool plan answers. A fresh brief commits before the live view
@@ -586,7 +577,7 @@ export function createWorkerCallback(
     const initialQueue = await loadQueueSnapshotFromReader(opts.projectionReader, workflowId)
     // The workflow has one handoff, but each capacity wait belongs to
     // its own member. Reopening a sibling must not spend this member's wait.
-    const capacity = !fresh && (await readPlannedSessionContinuationAsync(opts.projectionReader, sessionId))?.continuesAt !== undefined
+    const capacity = !fresh && await readCapacityWait(opts.projectionReader, sessionId) !== undefined
     agentInput.initialize(startedAgents(initialQueue).find(({ attemptId }) => attemptId === attempt.id)?.agent, initialEnd?.turnEnd, initialEnd?.timestamp, capacity)
     slots.set(attempt.id, slot)
     const unregister = registerLiveSessionControl(eventStore, {
@@ -616,14 +607,8 @@ export function createWorkerCallback(
     emitAgent("agent.logical_turn.started", { sessionId, data: { origin: "system", reason: "new_input" } })
     emitAgent("agent.run.started", { sessionId, data: { stepIndex: 0, toolUseIds } })
 
-    // From here until it ends, the worker holds the agent's conversation: a
-    // person's interrupt of the turn the runtime's cut ended is recorded
-    // through this writer. A parked worker has flushed its turn, so the save
-    // point makes only the held turn ends durable.
-    const releaseConversation = slot.interruptions.hold({
-      commitTurnEnd: (by) => treeWriter.commitTurnEnd(by),
-      settleTurnEnds: () => treeWriter.flushSavePoint(),
-    })
+    // From here until it ends, the worker holds the agent's conversation.
+    const releaseConversation = slot.interruptions.hold((by) => treeWriter.commitTurnEnd(by))
     try {
       if (agentInput.cut !== undefined) await privateInputs.continueHeld()
       // A re-entered agent adopts the commands a previous build handed to its
@@ -635,7 +620,7 @@ export function createWorkerCallback(
         onContextCreated: (context) => { slot.runner = context },
         onContextStarted: () => {
           const opening = agentInput.takeOpeningInterrupt()
-          if (opening) slot.interruptions.interrupt(opening.by, () => slot.runner?.interruptGeneration?.() ?? false)
+          if (opening) slot.runner?.interruptGeneration?.()
         },
         message: userPrompt,
         resilience: {
@@ -721,14 +706,8 @@ export function createWorkerCallback(
     if (!slot.input.interrupt(by)) return false
     slot.parkAcknowledgement ??= Promise.withResolvers<void>()
     if (slot.recovery.cutWait(by)) return true
-    if (slot.interruptions.interrupt(by, () => slot.runner?.interruptGeneration?.() ?? false)) slot.input.takeOpeningInterrupt()
+    if (slot.runner?.interruptGeneration?.()) slot.input.takeOpeningInterrupt()
     return true
-  }
-
-  async function interruptPlannedCut(by: ControlInterruption, attemptIds?: readonly string[]): Promise<PlannedCutInterrupt> {
-    const results = await Promise.all([...slots].filter(([id]) => attemptIds === undefined || attemptIds.includes(id)).map(([, slot]) =>
-      slot.input.cut?.by === "person" || (slot.input.cut?.by === "agent" && by === "agent") ? "recorded" : slot.interruptions.interruptPlannedCut(by)))
-    return results.includes("recorded") ? "recorded" : results.includes("running") ? "running" : "ended"
   }
 
   return {
@@ -739,7 +718,6 @@ export function createWorkerCallback(
     interruptWorkers: (by, attemptIds) => [...slots].flatMap(([attemptId, slot]) => (attemptIds === undefined || attemptIds.includes(attemptId)) && interruptSlot(slot, by) ? [attemptId] : []),
     awaitWorkerParks: async (attemptIds) => { await Promise.all(attemptIds.map(id => slots.get(id)?.parkAcknowledgement?.promise)) },
     continueMemberMessages: async () => { await Promise.all([...slots.values()].map(slot => slot.continueHeldInput())) },
-    interruptPlannedCut,
     workerModules: async (conversationId, signal) => {
       const modules = [...slots.values()].find((slot) => slot.conversationId === conversationId)?.modules
       if (modules || signal.aborted) return modules

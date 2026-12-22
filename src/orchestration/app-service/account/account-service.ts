@@ -1,4 +1,5 @@
 import { runAccountShutdownBarrier } from "../runtime/runtime-shutdown.js"
+import type { ProjectServingClaim } from "../runtime/project-serving-lane.js"
 import type { StartupReached } from "../../../protocol/runtime/startup-steps.js"
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-message.js"
@@ -7,8 +8,11 @@ import { durationMs } from "../../../infra/diagnostics/operation-log.js"
 
 const log = Log.create({ service: "account-service" })
 
+/** The claim of a composition that shares its projects with no other process. */
+const UNCLAIMED: ProjectServingClaim = { release() {}, continues: false, leave() {} }
+
 /** Who asked for a project to open, which its open record names. */
-type ProjectOpenRequester = "client attach" | "browser" | "device wake" | "repository clone" | "replacement continuation" | "capacity wake" | "storage reclaim"
+type ProjectOpenRequester = "client attach" | "browser" | "device wake" | "repository clone" | "saved work" | "storage reclaim"
 /** What runs after a close while the project's slot still holds it closed. */
 interface CloseFollowUp {
   readonly step: StartupReached
@@ -26,17 +30,12 @@ interface AccountProjectRuntime {
 
 export interface AccountServiceOptions<Runtime extends AccountProjectRuntime> {
   readonly canonicalizeProjectRoot: (projectRoot: string) => string
-  /** Claims the project for this service before it opens and returns the
-   *  release, which runs when the project's slot is gone. A claim may wait
-   *  for a previous owner to let go; one that rejects refuses the open with
-   *  its message. */
-  readonly claimProject?: (canonicalProjectRoot: string) => Promise<(() => void) & { readonly exclusive?: boolean; readonly releaseForHandoff?: (eligible: () => boolean) => Promise<boolean> }>
-  /** The third argument proves that the project claim waited for every predecessor to release. */
-  readonly openProject: (canonicalProjectRoot: string, onStartupStep: (reached: StartupReached) => void, exclusiveClaim: boolean, ownership: {
-    /** Transfers the runtime to the slot before fallible startup, including a close that joins the open. */
-    readonly own: (runtime: Runtime) => void
-    readonly releaseForHandoff?: (eligible: () => boolean) => Promise<boolean>
-  }) => Promise<Runtime>
+  /** Claims the project for this service before it opens. Its release runs
+   *  when the project's slot is gone. A claim may wait for a previous owner
+   *  to let go; one that rejects refuses the open with its message. */
+  readonly claimProject?: (canonicalProjectRoot: string) => Promise<ProjectServingClaim>
+  /** `own` transfers the runtime to the slot before fallible startup, including a close that joins the open. */
+  readonly openProject: (canonicalProjectRoot: string, onStartupStep: (reached: StartupReached) => void, claim: ProjectServingClaim, own: (runtime: Runtime) => void) => Promise<Runtime>
   readonly recordTrustedAttach: (canonicalProjectRoot: string) => Promise<void>
   readonly flushWriters?: () => Promise<void>
   readonly closeSharedResources?: () => Promise<void>
@@ -90,7 +89,7 @@ type OwnedProjectSlot<Runtime> = Exclude<ProjectSlot<Runtime>, { state: "opening
 /** Owns account admission and one project-runtime state machine per canonical root. */
 export function createAccountService<Runtime extends AccountProjectRuntime>(options: AccountServiceOptions<Runtime>): AccountService<Runtime> {
   const projects = new Map<string, OwnedProjectSlot<Runtime>>()
-  const claims = new Map<string, () => void>()
+  const claims = new Map<string, ProjectServingClaim>()
   const listeners = new Set<(projectRoot: string, project: ProjectSlot<Runtime> | undefined) => void>()
   let admission: "starting" | "open" | "closed" = "starting"
   // Settles when admission leaves `starting`, either way; each open that
@@ -110,17 +109,20 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
     hub?.stop()
     hub = undefined
   }
-  const transition = (root: string, slot: OwnedProjectSlot<Runtime> | undefined): void => {
+  const transition = (root: string, slot: OwnedProjectSlot<Runtime> | undefined): { readonly error: unknown } | undefined => {
     if (slot === undefined) projects.delete(root)
     else projects.set(root, slot)
+    let releaseFailure: { readonly error: unknown } | undefined
     // The claim lives exactly as long as the slot holds a runtime or is about
     // to: a closed project and a failed open that kept nothing release it.
     if (slot === undefined || (slot.state === "failed" && slot.runtime === undefined)) {
-      claims.get(root)?.()
+      const claim = claims.get(root)
       claims.delete(root)
+      try { claim?.release() } catch (error) { releaseFailure = { error } }
     }
     for (const listener of listeners) listener(root, slot)
     DebugLog.record({ type: "runtime.account_project.lifecycle", payload: { projectRoot: root, state: slot?.state ?? "closed" } })
+    return releaseFailure
   }
 
   const awaitOpening = (slot: OpeningProjectSlot<Runtime>, onStartupStep?: (reached: StartupReached) => void): Promise<Runtime> => {
@@ -152,18 +154,19 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
     const waiting = awaitOpening(slot, onStartupStep)
     void (async (): Promise<void> => {
       try {
-        const pendingClaim = options.claimProject?.(root)
-        const claim = pendingClaim ? await pendingClaim : undefined
-        claims.set(root, claim ?? (() => {}))
+        const claim = await options.claimProject?.(root) ?? UNCLAIMED
+        claims.set(root, claim)
+        let opened = false
+        // Rollback closes the state Worker too. That close must not replace
+        // what the earlier service left, because this open did not complete.
+        const openingClaim: ProjectServingClaim = { ...claim, leave(open) { if (opened) claim.leave(open) } }
         const runtime = await options.openProject(root, (reached) => {
           slot.reached = reached
           for (const listener of slot.stepListeners) listener(reached)
-        }, claim?.exclusive === true, {
-          own: (owned) => { slot.runtime = owned },
-          releaseForHandoff: claim?.releaseForHandoff,
-        })
+        }, openingClaim, (owned) => { slot.runtime = owned })
         slot.runtime = runtime
         await options.recordTrustedAttach(root)
+        opened = true
         const latest = projects.get(root)
         if (latest?.state === "opening" && latest.opening === opening) {
           transition(root, { state: "open", runtime })
@@ -173,22 +176,23 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
         openingCompletion.resolve(runtime)
       } catch (error) {
         log.error("project open failed", { projectRoot: root, requester, durationMs: durationMs(started), error: errorMessage(error), errorDetail: errorDetail(error) })
-        let releaseError: unknown
+        const releaseErrors: unknown[] = []
         if (slot.runtime) {
           try {
             await slot.runtime.dispose()
             slot.runtime = undefined
           } catch (cause) {
-            releaseError = cause
+            releaseErrors.push(cause)
           }
         }
         const latest = projects.get(root)
         if (latest?.state === "opening" && latest.opening === opening) {
-          transition(root, { state: "failed", error, ...(slot.runtime === undefined ? {} : { runtime: slot.runtime }) })
+          const release = transition(root, { state: "failed", error, ...(slot.runtime === undefined ? {} : { runtime: slot.runtime }) })
+          if (release) releaseErrors.push(release.error)
         }
-        openingCompletion.reject(releaseError === undefined
+        openingCompletion.reject(releaseErrors.length === 0
           ? error
-          : new AggregateError([error, releaseError], "Project open and rollback release failed", { cause: error }))
+          : new AggregateError([error, ...releaseErrors], "Project open and rollback release failed", { cause: error }))
       } finally {
         slot.stepListeners.clear()
         slot.reached = undefined
@@ -237,23 +241,31 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
     const closing = closingCompletion.promise
     void source
       .then(async (runtime) => {
-        if (!runtime) return
-        retainedRuntime = runtime
-        await runtime.dispose()
-        log.info("project closed", { projectRoot: root, reason, durationMs: durationMs(started) })
-      })
-      .then(async () => {
+        if (runtime) {
+          retainedRuntime = runtime
+          await runtime.dispose()
+          retainedRuntime = undefined
+        }
         // The slot, and with it the serving claim, stays until `after`
         // settles, so neither another lane nor an open starts before it ends.
         if (after) await after.run()
         const latest = projects.get(root)
-        if (latest?.state === "closing" && latest.closing === closing) transition(root, undefined)
+        if (latest?.state === "closing" && latest.closing === closing) {
+          const release = transition(root, undefined)
+          if (release) throw release.error
+        }
+        if (runtime) log.info("project closed", { projectRoot: root, reason, durationMs: durationMs(started) })
         closingCompletion.resolve()
-      }, (error) => {
+      })
+      .catch((error: unknown) => {
         log.error("project close failed", { projectRoot: root, reason, durationMs: durationMs(started), error: errorMessage(error), errorDetail: errorDetail(error) })
         const latest = projects.get(root)
         if (latest?.state === "closing" && latest.closing === closing) {
-          transition(root, { state: "failed", error, ...(retainedRuntime === undefined ? {} : { runtime: retainedRuntime }) })
+          const release = transition(root, { state: "failed", error, ...(retainedRuntime === undefined ? {} : { runtime: retainedRuntime }) })
+          if (release) {
+            closingCompletion.reject(new AggregateError([error, release.error], "Project close and claim release failed", { cause: error }))
+            return
+          }
         }
         closingCompletion.reject(error)
       })

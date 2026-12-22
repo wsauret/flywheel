@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test"
+import { mkdirSync, rmdirSync, unlinkSync } from "node:fs"
+import { join } from "node:path"
 
 import { createAccountService } from "../../../../../src/orchestration/app-service/account/account-service.js"
+import { claimProjectServing, projectServingPids } from "../../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
 import type { StartupReached } from "../../../../../src/protocol/runtime/startup-steps.js"
+import { temporaryDirectories } from "../../../../helpers/directories.js"
 
 interface Runtime {
   readonly root: string
@@ -9,13 +13,14 @@ interface Runtime {
 }
 
 const deferred = <T>() => Promise.withResolvers<T>()
+const directory = temporaryDirectories()
 
 describe("AccountService", () => {
   test("waits for admission before publishing a slot or claiming a project and keeps the hub until disposal", async () => {
     const events: string[] = []
     const service = createAccountService<Runtime>({
       canonicalizeProjectRoot: (root) => root,
-      claimProject: async (root) => { events.push(`claim ${root}`); return () => {} },
+      claimProject: async (root) => { events.push(`claim ${root}`); return { continues: false, release() {}, leave() {} } },
       openProject: async (root) => { events.push(`open ${root}`); return { root, dispose: async () => {} } },
       recordTrustedAttach: async () => {},
       startHub: () => ({ stop: () => { events.push("stop hub") } }),
@@ -39,7 +44,7 @@ describe("AccountService", () => {
     let claims = 0
     const service = createAccountService<Runtime>({
       canonicalizeProjectRoot: (root) => root,
-      claimProject: async () => { claims += 1; return () => {} },
+      claimProject: async () => { claims += 1; return { continues: false, release() {}, leave() {} } },
       openProject: async (root) => ({ root, dispose: async () => {} }),
       recordTrustedAttach: async () => {},
     })
@@ -59,15 +64,23 @@ describe("AccountService", () => {
     const firstPhases: StartupReached[] = []
     const secondPhases: StartupReached[] = []
     let report!: (reached: StartupReached) => void
+    let entered = deferred<void>()
     let opened = 0
     const service = createAccountService<Runtime>({
       canonicalizeProjectRoot: () => "/canonical/project",
-      openProject: async (root, onStartupPhase) => { opened += 1; report = onStartupPhase; return opening.promise.then(() => ({ root, dispose: async () => {} })) },
+      openProject: async (root, onStartupPhase) => {
+        opened += 1
+        report = onStartupPhase
+        entered.resolve()
+        await opening.promise
+        return { root, dispose: async () => {} }
+      },
       recordTrustedAttach: async () => {},
     })
     service.openAdmission()
 
     const first = service.open("/alias-a", "client attach", (phase) => firstPhases.push(phase))
+    await entered.promise
     report({ step: "workspace-state" })
     const second = service.open("/alias-b", "client attach", (phase) => secondPhases.push(phase))
     const migration: StartupReached = { step: "stored-facts", pass: { label: "memory facts", step: 1, total: 2 } }
@@ -83,9 +96,11 @@ describe("AccountService", () => {
     await service.open("/alias-c", "client attach", (phase) => late.push(phase))
     expect(late).toEqual([])
     await service.close("/alias-a")
+    entered = deferred<void>()
     const reopenedPhases: StartupReached[] = []
     const reopened = service.open("/alias-a", "client attach", (phase) => reopenedPhases.push(phase))
     expect(reopenedPhases).toEqual([])
+    await entered.promise
     report({ step: "event-store" })
     await reopened
     expect(reopenedPhases).toEqual([{ step: "event-store" }])
@@ -100,7 +115,7 @@ describe("AccountService", () => {
     const work = deferred<string>()
     const service = createAccountService<Runtime>({
       canonicalizeProjectRoot: (root) => root,
-      claimProject: async () => { events.push("claim"); return () => { events.push("release") } },
+      claimProject: async () => { events.push("claim"); return { continues: false, release() { events.push("release") }, leave() {} } },
       openProject: async (root) => ({ root, dispose: async () => {
         events.push("dispose")
         disposing.resolve()
@@ -148,6 +163,34 @@ describe("AccountService", () => {
     await expect(service.closeFor("/broken", "storage reclaim", { step: "storage-reclaim" }, async () => { ran = true })).rejects.toThrow("dispose failed")
     expect(ran).toBe(false)
     expect(service.state("/broken")).toBe("failed")
+  })
+
+  test("a marker removal failure rejects the close and releases the disposed project", async () => {
+    const root = directory("fw-close-marker-")
+    const marker = join(root, ".flywheel", "project-serving.open")
+    let disposals = 0
+    const service = createAccountService<Runtime>({
+      canonicalizeProjectRoot: (project) => project,
+      claimProject: (project) => claimProjectServing(project, "installed"),
+      openProject: async (project, _step, claim) => ({ root: project, dispose: async () => {
+        disposals += 1
+        claim.leave(undefined)
+      } }),
+      recordTrustedAttach: async () => {},
+    })
+    service.openAdmission()
+    await service.open(root)
+    unlinkSync(marker)
+    mkdirSync(marker)
+    try {
+      await expect(service.close(root)).rejects.toThrow()
+      expect(service.state(root)).toBeUndefined()
+      expect(projectServingPids(root, "installed")).toEqual([])
+    } finally {
+      rmdirSync(marker)
+      await service.dispose()
+    }
+    expect(disposals).toBe(1)
   })
 
   test("records only a completed trusted attach and rolls back publication failure", async () => {

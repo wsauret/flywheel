@@ -13,9 +13,9 @@ import { buildSubagentCompleted, buildSubagentResumed } from "../history/subagen
 import { buildSessionMetadataAppend } from "../../../session/metadata/catalog/session-metadata-store.js"
 import { liveChildRun, registerLiveSessionControl } from "../../../session/control/live-session-control.js"
 import { settleUnreadMessages, wakeAfterSettlement } from "../../../session/control/messaging/session-input-delivery.js"
-// oxlint-disable-next-line import/no-cycle -- planned continuation is a kernel authorization consumed by the module run owner.
-import { preparePlannedSessionContinuationConsumption } from "../../../session/control/planned-session-continuation.js"
-import { readPlannedSessionContinuationAsync } from "../../../session/conversation/tree/planned-continuation-cell.js"
+import { awaitsContinuation } from "../../../session/control/owed-work.js"
+import { readConversationTail } from "../../../session/control/chat-session-run-evidence.js"
+import { pendingTurnEndEntry } from "../../../session/conversation/turn-end-record.js"
 import type { AttachChildSessionProjection, ChildSessionAuthority, SessionStorePorts } from "../../../module-contract/module-seams.js"
 
 const log = Log.create({ service: "subagent-session-authority" })
@@ -161,13 +161,11 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
         return { ok: false as const, error: "Subagent is still running" }
       }
       const run = (await readSubagentRuns(input.projectionReader, request.childSessionId)).at(-1)
-      const planned = run?.status === "created"
-        ? await readPlannedSessionContinuationAsync(input.projectionReader, request.childSessionId)
-        : null
-      // Activation precedes projection attachment and live-control registration.
-      // The durable active lifecycle owns that opening window.
-      if (run?.status === "created" && child.lifecycleState === "active"
-        && !(planned?.target.kind === "subagent" && planned.runId === run.childRunId)) {
+      // Activation precedes projection attachment and live-control registration,
+      // and an ended run settles before its session rests. The durable active
+      // lifecycle owns both windows, except for a child at rest that the
+      // runtime continues.
+      if (child.lifecycleState === "active" && !await awaitsContinuation(input.projectionReader, request.childSessionId)) {
         return { ok: false as const, error: "Subagent is already starting or running" }
       }
       // Read under the guard that the activation appends against, so a
@@ -226,7 +224,7 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
       ) throw new Error("Subagent new attempt binding no longer matches the direct child")
       const expectedSeq = publication.runBinding.expectedSeq ?? await input.projectionReader.aggregateSeq(`session:${publication.childSessionId}`) + 1
       publication.commit?.()
-      await input.manager.publishActivation(publication.childSessionId, [{ ...publication.runBinding, expectedSeq }, publication.promptFact])
+      await input.manager.publishActivation(publication.childSessionId, [publication.runBinding, publication.promptFact], expectedSeq)
       return openPublishedExecution(publication, String(publication.runBinding.payload.childRunId), expectedSeq + 3)
     },
     async publishResume(publication) {
@@ -241,45 +239,27 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
       const expectedSeq = publication.expectedSeq
       const run = (await readSubagentRuns(input.projectionReader, publication.childSessionId)).at(-1)
       if (!run) throw new Error("Subagent recorded execution context is incomplete")
-      const planned = await readPlannedSessionContinuationAsync(input.projectionReader, publication.childSessionId)
-      let activationFacts = 1
-      if (planned?.target.kind === "subagent" && planned.runId) {
-        const resumed = await preparePlannedSessionContinuationConsumption({
-          reader: input.projectionReader,
-          sessionId: publication.childSessionId,
-          runId: planned.runId,
-          maxTurns: publication.maxTurns,
-        })
-        if (!resumed) throw new Error("Planned subagent continuation authorization changed before start")
-        // An exit after activation, before the first conversation commit,
-        // can reopen the same run at the same cut, not credit another Resume.
-        const [latest] = planned.handoffId && run.status === "created"
-          ? await input.projectionReader.readLatestByAggregateAndTypes(`session:${publication.childSessionId}`, [resumed.type])
-          : []
-        const reopening = latest?.payload.childRunId === run.childRunId && latest.payload.authorizationId === resumed.payload.authorizationId
-        publication.commit?.()
-        if (reopening) {
-          activationFacts = 0
-          await input.manager.publishActivation(publication.childSessionId, [], { expectedSeq, authority: resumed.inFlight[0] })
-        } else {
-          await input.manager.publishActivation(publication.childSessionId, [{ ...resumed, expectedSeq }])
-        }
-      } else {
-        if (!(run.status === "created" || run.status === "paused" || run.status === "interrupted")) {
-          throw new Error("Paused subagent run changed before resume")
-        }
-        publication.commit?.()
-        await input.manager.publishActivation(publication.childSessionId, [{
-          ...prepareSessionFactAppend(publication.childSessionId, buildSubagentResumed({
-            childRunId: run.childRunId,
-            authorizationId: `explicit:${publication.parentToolUseId}`,
-            continuation: (run.continuationCount ?? 0) + 1,
-            maxTurns: publication.maxTurns,
-          })),
-          expectedSeq,
-        }])
+      if (run.status !== "created" && run.status !== "paused" && run.status !== "interrupted") {
+        throw new Error("Paused subagent run changed before resume")
       }
-      return openPublishedExecution(publication, run.childRunId, expectedSeq + activationFacts + 1)
+      const tail = await readConversationTail(input.projectionReader, publication.childConversationId)
+      const cut = pendingTurnEndEntry(tail?.entries ?? [])
+      const authorizationId = cut === undefined ? `explicit:${publication.parentToolUseId}` : `cut:${cut.id}`
+      // An exit after the activation and before the run's first conversation
+      // commit reopens the same run at the same cut. It is not another Resume.
+      const [latest] = run.status === "created"
+        ? await input.projectionReader.readLatestByAggregateAndTypes(`session:${publication.childSessionId}`, ["subagent.resumed"]) : []
+      const facts = latest?.payload.childRunId === run.childRunId && latest.payload.authorizationId === authorizationId ? [] : [
+        prepareSessionFactAppend(publication.childSessionId, buildSubagentResumed({
+          childRunId: run.childRunId,
+          authorizationId,
+          continuation: (run.continuationCount ?? 0) + 1,
+          maxTurns: publication.maxTurns,
+        })),
+      ]
+      publication.commit?.()
+      await input.manager.publishActivation(publication.childSessionId, facts, expectedSeq)
+      return openPublishedExecution(publication, run.childRunId, expectedSeq + facts.length + 1)
     },
     async publish(publication) {
       await input.manager.publishSubagent({

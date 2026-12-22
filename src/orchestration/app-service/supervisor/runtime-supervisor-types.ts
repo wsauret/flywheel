@@ -1,5 +1,4 @@
 import type { WorkflowController } from "../../workflow-host/lifecycle/controller.js"
-import type { SuccessorRows } from "../executor/project-executor-protocol.js"
 import type { CommandKeeper } from "../runtime/command-keeper.js"
 import type { ChildSessionReconciliation, ChildSessionReconciliationOptions } from "../../session/control/children/child-session-reconciliation.js"
 import type { ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
@@ -31,7 +30,7 @@ import type { TranscriptProjectionCache } from "../projections/output/transcript
 import type { ChatRunnerLoader } from "./chat-runner-loader.js"
 import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
 import type { ControlInterruption, WorkflowInterruption } from "../../session/conversation/turn-end-record.js"
-import type { ContinuationLanes } from "../../session/control/planned-session-continuation.js"
+import type { KeyedLanes } from "../../../infra/async/ordered-lane.js"
 import type { ModuleRetainedOperationAuthority, RetainedOperationAcceptance } from "../../module-contract/module-seams.js"
 import type { SessionStops } from "../../session/control/module-session-operations.js"
 import type { WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
@@ -97,9 +96,8 @@ export interface RuntimeSupervisorDeps {
   readonly authProfileId: () => string
   /** Stable settlements owned by the composition ledger. */
   readonly lifecycle: {
-    /** Aborts every workflow run with the interruption `causeOf` names for
-     *  it, then settles the session store. */
-    settleSessionStore(causeOf: (sessionId: string) => WorkflowInterruption): Promise<void>
+    /** Aborts every workflow run with `cause`, then settles the session store. */
+    settleSessionStore(cause: WorkflowInterruption): Promise<void>
     settleAuthAdmission(): Promise<void>
   }
   readonly onRunnerError: (id: string, message: string) => void
@@ -114,17 +112,16 @@ export interface RuntimeSupervisorDeps {
     options?: ChildSessionReconciliationOptions,
   ) => Promise<ChildSessionReconciliation>
   readonly sessionViewLoader: SessionViewLoader
-  /** The handoff of the account's planned replacement, once its cut has
-   *  begun: the account's one replacement state, as this executor last
-   *  heard it. The stop reads it and runs the cut's steps for what the cut
-   *  has not reached. Undefined before the account begins a cut. */
-  readonly replacementHandoff: () => string | undefined
-  /** The executor's one set of continuation lanes, shared with every other
-   *  owner of a step that decides a session's planned continuation, so the
-   *  cut's steps and a person's interrupt of a session take turns. */
-  readonly continuationLanes: ContinuationLanes
-  /** For an Interrupt at rest, settles the named claims before it reads authority. */
-  readonly settleInterruptRecovery?: (sessionIds: readonly string[]) => Promise<void>
+  /** An account service serves this runtime, so its next start continues the
+   *  work that a stop cuts. Absent for a one-shot runtime. */
+  readonly served?: boolean
+  /** The executor's one lane per session, where the runtime's continuation of
+   *  a session at rest and an Interrupt or a close of it take turns
+   *  (ARCH-SESSIONS-018). */
+  readonly lanes: KeyedLanes
+  /** Finishes the repair that an exit left the named sessions, which records
+   *  the cut that an Interrupt at rest reads. */
+  readonly settleRecovery?: (sessionIds: readonly string[]) => Promise<void>
   /** Whether a client holds the project as this supervisor stops, as the
    *  account's stop request says. Each tab such a client shows attaches its
    *  session again, so the stop keeps every empty chat for it. A stop that no
@@ -132,14 +129,14 @@ export interface RuntimeSupervisorDeps {
    *  each one open here, as the close of its tab does, and each paused one
    *  (PI-INTERACTION-075, ARCH-RUNTIME-024). */
   readonly clientsHold: () => boolean
-  /** Told once, when the stop begins after the executor heard a handoff and
-   *  before the stop's first step: every host that closes from then on
-   *  closes for the replacement, and hands its running commands over. */
-  readonly onReplacementStop: () => void
+  /** Told once, when the stop begins. It answers whether a planned
+   *  replacement asked for the stop: every host that closes from then on then
+   *  hands its running commands over. */
+  readonly beginStop: () => boolean
   /** The executor's keeper of handed-over commands no session host holds.
    *  Stop reaches a kept command through it, and the stop closes it once
    *  every host has closed with its runner, so at a planned replacement its
-   *  commands are handed over and counted with the rest. */
+   *  commands are handed over with the rest. */
   readonly keeper: Pick<CommandKeeper, "terminate" | "close">
   /** Override the grace a lifecycle command waits for an in-flight startup to
    *  settle before tearing down. Defaults to the production constant; tests set it
@@ -220,11 +217,11 @@ export interface RuntimeSupervisor {
   dismissNotice(sessionId: string, scope: string): boolean
   /** The one Interrupt of a session, a chat, a workflow, or a subagent, by
    *  a person or by the child's parent agent: a running turn, step, or run
-   *  is cut before this returns its promise, and a session that a successor
-   *  owes its continuation records the turn end that names `by` over the
-   *  planned cut. A chat has no parent, so only a person interrupts it.
-   *  Workflow addresses select only reached attempts and preserve sibling
-   *  successor work. Answers whether anything was interrupted. */
+   *  is cut before this returns its promise, and work at rest that the
+   *  runtime would continue records the turn end that names `by` over the
+   *  exit's cut. A chat has no parent, so only a person interrupts it.
+   *  Workflow addresses select only reached attempts and leave the others to
+   *  continue. Answers whether anything was interrupted. */
   interruptSession(sessionId: string, by: ControlInterruption, address?: WorkflowDeliveryAddress): Promise<boolean>
   /** Continues a chat's interrupted or unexpectedly exited turn with no new message. */
   resumeChat(sessionId: string): Promise<ResumeChatOutcome>
@@ -246,18 +243,8 @@ export interface RuntimeSupervisor {
   ownedSessionIds(): readonly string[]
   /** Join the admitted tails and startup of the actors of `sessionIds` without closing admission. */
   awaitAcceptedWork(sessionIds: readonly string[]): Promise<void>
-  /** A planned replacement's cut: interrupts every running child, chat turn,
-   *  and agent of a workflow by the runtime, each with continuation authority for
-   *  `handoffId`, and returns the sessions it interrupted. */
-  interruptForReplacement(handoffId: string): Promise<readonly string[]>
-  /** After a stop with a successor: how many rows
-   *  its handoff holds in this project for the successor, the continuation
-   *  rows of the sessions it resumes and the handover rows of the commands
-   *  it adopts. Undefined before the stop, and after a stop that followed no
-   *  cut. */
-  replacementSuccessorRows(): SuccessorRows | undefined
-  /** Stops the served turns, carrying them under the replacement's handoff
-   *  or, for an ordinary exit, the serving generation's recovery handoff. */
-  disposeAll(recoveryHandoffId?: string): Promise<void>
+  /** Stops everything this supervisor runs, and saves each running turn of a
+   *  served runtime for its next start. */
+  disposeAll(): Promise<void>
 }
 

@@ -101,7 +101,7 @@ export function releaseHarnessRuntimeOptions(
  *  has one Worker budget for that clock and shares it with every other test,
  *  so a test supplies a clock of its own. The serve command also hands over
  *  the state Worker it started before this module loaded. */
-export interface ServeSeams extends Pick<AccountServiceRuntimeOptions, "startHub" | "createUpdates" | "replacementCutLimitMs" | "clientAssets" | "stateStandby"> {
+export interface ServeSeams extends Pick<AccountServiceRuntimeOptions, "startHub" | "createUpdates" | "clientAssets" | "stateStandby"> {
   readonly drainWatchdog?: () => ProcessWatchdog
   readonly serveLifetime?: () => ServeLifetime
   /** The residency decision, in place of the one this lane's service makes. */
@@ -441,11 +441,8 @@ export async function runServe(
     // Work left by an exit or a planned replacement resumes after the
     // service listens, off the attach path: a client that attaches meanwhile
     // is served at once and sees each session continue. Each project retries
-    // on its own; only a handoff that cannot be read stops them, and its rows
-    // stay for the next start.
-    void runtime.continueReplacements().catch((error: unknown) => {
-      log.warn("the previous service's handoff could not be read; its work continues at the next start", { error: errorMessage(error) })
-    })
+    // on its own.
+    void runtime.openLeftProjects()
     // A dev service removes the snapshots of its checkout that no process
     // runs from any more, off the attach path.
     void source.sweepOthers()

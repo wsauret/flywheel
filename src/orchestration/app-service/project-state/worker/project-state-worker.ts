@@ -16,7 +16,6 @@ import { prepareWorkspaceState, type WorkspaceStatePreparation } from "../../../
 import type { SessionMetadataChange } from "../../../session/manager.js"
 import type { ProjectStateSessionsService } from "../project-state-sessions.js"
 import { projectStateComposition } from "./project-state-recovery.js"
-import { createProjectRecoveryTasks } from "./project-recovery-tasks.js"
 import { recoveryOwnersOf } from "./session-recovery-gate.js"
 import { createHistoryCorrection, registerHistoryCorrection, type HistoryCorrection } from "../../../session/conversation/tree/conversation-history-correction-pass.js"
 import {
@@ -42,10 +41,10 @@ import {
   type ProjectStateSettlement,
   type ProjectStateWorkerInit,
 } from "../project-state-protocol.js"
-import { sessionsWrittenBy, type ProjectRecovery, type ProjectStateControlOperation, type ProjectStateOperation } from "../project-state-operation.js"
+import { sessionsWrittenBy, type ProjectStateControlOperation, type ProjectStateOperation } from "../project-state-operation.js"
 import type { WorkerSelf } from "../../../../infra/process/workers/bun-worker-rpc.js"
 import { retainedOperationKinds } from "../../../session/control/module-session-operations.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../session/conversation/tree/planned-continuation-cell.js"
+import { CAPACITY_WAIT_IN_FLIGHT_KIND } from "../../../session/control/capacity-wait-cell.js"
 import { projectStateFactReferences, readProjectStateContent } from "./project-state-content.js"
 import { createMutationEvidenceRecovery } from "../../../session/history/mutation-evidence-recovery.js"
 
@@ -183,12 +182,11 @@ type GenerationRecovery = Extract<ProjectStateOperation, { kind: "generation.rec
 
 export interface ProjectStateServicePorts {
   readonly reader: EventStoreReadSurface
-  /** Claims what the closed generation left, recording a person's interrupt
-   *  for the sessions named and an unexpected exit for the rest. The claimed
-   *  sessions owe recovery from then on. */
-  recover(interruptedSessionIds: readonly string[], recovery?: ProjectRecovery, workflowInterrupts?: GenerationRecovery["workflowInterrupts"]): Promise<void>
+  /** Claims what the closed generation left. The claimed sessions owe
+   *  recovery from then on. */
+  recover(): Promise<void>
   /** The sessions that still owe recovery. */
-  owedRecoveries(only?: { readonly handoffId: string }): readonly string[]
+  owedRecoveries(): readonly string[]
   /** Recovers each named session that still owes recovery. */
   settleRecovery(sessionIds: readonly string[]): Promise<void>
   appendWriteItem(item: EventStoreWriteItem): Promise<GuardedAppendResult>
@@ -236,7 +234,7 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
     first: (_, { error }) => log.error("commit notification failed", { error }),
     repeated: (_, repeats) => log.error("commit notification failed repeatedly", { count: repeats.count, windowMs: repeats.windowMs }),
   })
-  const admissionKinds = new Set([PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, ...retainedOperationKinds()])
+  const admissionKinds = new Set([CAPACITY_WAIT_IN_FLIGHT_KIND, ...retainedOperationKinds()])
   async function appendAndPublishAdmission(item: EventStoreWriteItem): Promise<ProjectStateSettlement> {
     const result = await ports.appendWriteItem(item)
     if (result.kind === "stored") {
@@ -300,15 +298,23 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
     return { result, head }
   }
   const scheduler = createProjectStateScheduler(async (operation) => acknowledge(await serve(operation)))
-  const recoveryTasks = createProjectRecoveryTasks(ports, (run) => scheduler.schedule("execution", run))
+  const repairing = new Set<string>()
+  /** Repairs each owed session in its own turn, so foreground work runs
+   *  between two repairs. */
+  function scheduleRepairs(): void {
+    for (const sessionId of ports.owedRecoveries()) {
+      if (repairing.has(sessionId)) continue
+      repairing.add(sessionId)
+      void scheduler.schedule("execution", () => ports.settleRecovery([sessionId])).finally(() => { repairing.delete(sessionId) })
+    }
+  }
   async function recoverGeneration(operation: GenerationRecovery): Promise<ProjectStateResult> {
     if (pendingRecovery.get(operation.projectId) !== operation.generation) return { kind: "refused", reason: "stale-generation" }
     try {
-      await ports.recover(operation.interruptedSessionIds ?? [], operation.recovery, operation.workflowInterrupts)
+      await ports.recover()
       pendingRecovery.delete(operation.projectId)
-      const recoveryOwed = operation.recovery && ports.owedRecoveries({ handoffId: operation.recovery.handoffId }).length > 0
-      recoveryTasks.schedule()
-      return recoveryOwed ? { kind: "ok", recoveryOwed: true } : { kind: "ok" }
+      scheduleRepairs()
+      return { kind: "ok" }
     } catch (error) {
       // A full disk or a held lock is a failed write, not unreadable
       // history: the person must free the disk or the lock, not repair data.
@@ -338,8 +344,6 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
           return { kind: "in-flight", records: await recovery.reader.readInFlight(operation.sessionId, operation.kinds, operation.keyPrefix) }
         case "in-flight.sessions":
           return { kind: "session-ids", sessionIds: reader.sessionsWithInFlight(operation.inFlightKind) }
-        case "recovery.ready":
-          return { kind: "refused", reason: "invalid" }
         case "in-flight.profile":
           return { kind: "in-flight.profile", keys: reader.inFlightProfileKeys(operation.inFlightKind, operation.profileId) }
         case "aggregate.count":
@@ -426,19 +430,11 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
       return { kind: "failed", error: error instanceof Error ? error : new Error(errorMessage(error)) }
     }
   }
-  recoveryTasks.schedule()
+  scheduleRepairs()
   let closing: Promise<void> | undefined
-  async function recoveryReady(handoffId: string): Promise<ProjectStateServed> {
-    if (closing) return { result: { kind: "failed", error: new Error("project state scheduler closed") } }
-    return acknowledge(await recoveryTasks.ready(handoffId))
-  }
   return {
     enqueue(lane: ProjectStateLane, operation: ProjectStateOperation, admission: ProjectStateAdmission, onServed?: QueueEntry["onServed"]) {
-      if (lane !== "control" || operation.kind !== "recovery.ready") return scheduler.enqueue(lane, operation, admission, onServed)
-      const requestedAt = performance.now()
-      return recoveryReady(operation.handoffId).catch((error: unknown): ProjectStateServed => ({
-        result: { kind: "failed", error: error instanceof Error ? error : new Error(errorMessage(error)) },
-      })).finally(() => onServed?.({ queueWaitMs: 0, serviceMs: durationMs(requestedAt) }))
+      return scheduler.enqueue(lane, operation, admission, onServed)
     },
     close(): Promise<void> {
       closing ??= scheduler.close().then(async () => {
@@ -532,7 +528,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
     prepared = prepareWorkspaceState(init.directories, report, "project-state")
     phase = "event store runtime"
     report({ step: "event-store" })
-    const composition = projectStateComposition({ directories: init.directories, dbFile: prepared.dbFile, executionCwd: init.executionCwd, predecessorPids: init.predecessorPids, recovery: init.recovery })
+    const composition = projectStateComposition({ directories: init.directories, dbFile: prepared.dbFile, executionCwd: init.executionCwd })
     runtime = ManagedRuntime.make(EventStoreLive(prepared.dbFile, composition.readSurface))
     // This Worker owns the primary connection, so it serves executors from
     // the synchronous store and hands its own owners the async view of it.
@@ -551,7 +547,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
     report({ step: "sessions" })
     const ownedRuntime = runtime
     const ownedPreparation = prepared
-    const owners = composition.open(projectionReader, writer)
+    const owners = composition.compose(projectionReader, writer)
     const { gate } = owners
     // This Worker is the store's state authority, so it owns the history
     // correction that its own fork and every client's turn context wait for.
@@ -559,16 +555,16 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
     registerHistoryCorrection(projectionReader, historyCorrection)
     // A process that opens the store claims what the last process left before
     // anything else writes: a session still marked active whose owner is gone
-    // was cut by an unclean exit. The claim reads no history. Each claimed
+    // was left by an exit. The claim reads no history. Each claimed
     // session recovers before its next write and in the background after
     // clients connect, so no start waits for a recovery (ARCH-SUBSTRATE-032).
     phase = "abandoned session recovery"
     report({ step: "interrupted-sessions" })
-    gate.owe((await owners.claim("ownerless")).owed)
+    gate.owe((await owners.open(init.continues)).owed)
     writerLane.admitWritesThrough(gate.admission)
     return createProjectStateService({
       reader,
-      recover: owners.recoverClosedGeneration,
+      recover: async () => { gate.owe((await owners.claim(true)).owed) },
       owedRecoveries: gate.owed,
       settleRecovery: gate.settle,
       appendWriteItem: (item) => gate.append(item, writerLane.appendWriteItem),

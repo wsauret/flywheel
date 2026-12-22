@@ -198,7 +198,7 @@ describe("the background index owner", () => {
     const reader = asAsyncEventReadSurface(fixture.store)
     const writer = asAsyncEventWriter(fixture.store)
     const stored = await writeCommandHandover({ reader, writer, row: {
-      handoffId: "handoff", sessionId: "chat", conversationId: "conversation-chat", processId: "bash-2", toolUseId: "toolu_server",
+      sessionId: "chat", conversationId: "conversation-chat", processId: "bash-2", toolUseId: "toolu_server",
       description: "bun run dev", logPath: "log", recordPath: "record", channel: "channel", token: "token", pid: 1, startedAtMs: 300,
     } })
     expect(await markCommandKept(reader, writer, stored)).toBeDefined()

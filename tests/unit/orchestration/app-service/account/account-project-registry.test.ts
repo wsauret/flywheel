@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { Log } from "../../../../../src/infra/diagnostics/log"
 import { canonicalPathWithMissingTail } from "../../../../../src/infra/platform/files/canonical-path"
 import { asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types"
 import { accountEventStoreDbFile, resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
@@ -97,24 +98,32 @@ describe("account project registry", () => {
     await expect(registry(userDataRoot).list()).rejects.toThrow("Missing key")
   })
 
-  it("keeps each lane's replacement handoffs apart, reads them back, retires them, and leaves a row of an unknown version in place", async () => {
-    const { userDataRoot, firstProject, secondProject } = fixture()
+  it.each([
+    ["unknown version", { version: 99 }],
+    ["unrecognized field", { extra: true }],
+    ["mismatched ID", { handoffId: "other" }],
+    ["missing phone roots", { phoneAwakeRoots: undefined }],
+    ["invalid timestamp", { requestedAt: "yesterday" }],
+    ["invalid predecessor", { predecessorPid: 0 }],
+  ] as const)("warns and preserves a handoff with %s", async (_label, change) => {
+    const { userDataRoot, firstProject } = fixture()
     const accounts = registry(userDataRoot)
-    const handoff = { handoffId: "h1", requestedAt: 5, predecessorPid: 4242, projectRoots: [firstProject, secondProject], phoneAwakeRoots: [secondProject] }
-    await accounts.recordReplacementHandoff("installed", handoff)
-    expect(accounts.replacementHandoffs("installed")).toEqual([{ version: 2, ...handoff }])
-    expect(accounts.replacementHandoffs("dev")).toEqual([])
-    // The second project closed before the handoff.
-    await accounts.recordReplacementHandoff("installed", { ...handoff, projectRoots: [firstProject], phoneAwakeRoots: [] })
-    expect(accounts.replacementHandoffs("installed")).toEqual([{ version: 2, ...handoff, projectRoots: [firstProject], phoneAwakeRoots: [] }])
-    await accounts.retireReplacementHandoff("installed", "h1")
-    expect(accounts.replacementHandoffs("installed")).toEqual([])
-
     const store = createSqliteEventStore(accountEventStoreDbFile(userDataRoot))
-    store.putInFlight("serve:installed", "account.replacement_handoff", "h3", { version: 3, handoffId: "h3", requestedAt: 6, predecessorPid: 1, projectRoots: [], phoneAwakeRoots: [], sessions: [] })
-    expect(accounts.replacementHandoffs("installed")).toEqual([])
-    expect(store.readInFlight("serve:installed", "account.replacement_handoff")).toHaveLength(1)
-    store.close()
+    using warn = spyOn(Log.create({ service: "account-project-registry" }), "warn")
+    try {
+      await store.putInFlight("serve:installed", "account.replacement_handoff", "h2", {
+        version: 2, handoffId: "h2", requestedAt: 5, predecessorPid: 4242,
+        projectRoots: [firstProject], phoneAwakeRoots: [], ...change,
+      })
+      const storedRows = store.readInFlight("serve:installed", "account.replacement_handoff")
+      expect(storedRows).toHaveLength(1)
+
+      expect(accounts.releasedHandoffs("installed")).toEqual([])
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(store.readInFlight("serve:installed", "account.replacement_handoff")).toEqual(storedRows)
+    } finally {
+      store.close()
+    }
   })
 
   // A version 1 row is what a build before the command handover leaves its
@@ -123,11 +132,14 @@ describe("account project registry", () => {
     const { userDataRoot, firstProject } = fixture()
     const accounts = registry(userDataRoot)
     const store = createSqliteEventStore(accountEventStoreDbFile(userDataRoot))
-    store.putInFlight("serve:installed", "account.replacement_handoff", "h1", { version: 1, handoffId: "h1", requestedAt: 5, predecessorPid: 4242, projectRoots: [firstProject] })
-    store.close()
+    try {
+      await store.putInFlight("serve:installed", "account.replacement_handoff", "h1", { version: 1, handoffId: "h1", requestedAt: 5, predecessorPid: 4242, projectRoots: [firstProject] })
+    } finally {
+      store.close()
+    }
 
-    expect(accounts.replacementHandoffs("installed")).toEqual([
-      { version: 2, handoffId: "h1", requestedAt: 5, predecessorPid: 4242, projectRoots: [firstProject], phoneAwakeRoots: [] },
+    expect(accounts.releasedHandoffs("installed")).toEqual([
+      { handoffId: "h1", predecessorPid: 4242, projectRoots: [firstProject], phoneAwakeRoots: [] },
     ])
   })
 })

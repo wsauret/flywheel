@@ -11,6 +11,8 @@ import { createSessionManager, type SessionMetadataChange } from "../../../../sr
 import { readStoredSession } from "./_session-metadata-test-helpers";
 import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock";
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer";
+import { recoverProject } from "../../../helpers/project-recovery.js";
+import { testDirectories } from "../../../helpers/directories.js";
 import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDeps, makeDepsWithStore, makeTmpDir, publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures";
 
 afterEach(() => {
@@ -151,11 +153,11 @@ describe("SessionManager deletion finalization", () => {
 });
 
 // ---------------------------------------------------------------------------
-// recoverStaleSessions()
+// Lifecycle repair
 // ---------------------------------------------------------------------------
 
-describe("SessionManager.recoverStaleSessions()", () => {
-  it("pauses a stale chat and workflow member in one pass and logs only session ids", async () => {
+describe("lifecycle repair on project open", () => {
+  it("deactivates a stale chat and workflow member that will not continue and logs only session ids", async () => {
     const baseDir = makeTmpDir();
     const { deps, store } = makeDepsWithStore(baseDir);
     const mgr = createSessionManager(deps);
@@ -173,42 +175,42 @@ describe("SessionManager.recoverStaleSessions()", () => {
     removeOwnerPid(workId, baseDir);
     const records: DebugLogRecordInput[] = [];
     await Log.init({ forward: (record) => { records.push(record); } });
-    let recovered: number;
+    let recovered: Awaited<ReturnType<typeof recoverProject>>;
     try {
-      recovered = await mgr.recoverStaleSessions();
+      recovered = await recoverProject({ directories: testDirectories(baseDir), reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) });
     } finally {
       await Log.closeGlobal();
     }
-    expect(recovered).toBe(2);
+    expect(recovered.sessionIds.sort()).toEqual([id, workId].sort());
+    expect(recovered.degraded).toEqual([]);
     expect((await readStoredSession(workId, baseDir))?.lifecycleState).toBe("inactive");
 
     const after = await readStoredSession(id, baseDir);
     expect(after!.lifecycleState).toBe("inactive");
     // The session name is a title the person or the model wrote, so the
     // record names the session by id only.
-    expect(records).toContainEqual({ type: "log.info", sessionId: id, payload: { service: "session.manager", message: "recovered stale session", to: "inactive" } });
+    expect(records).toContainEqual(expect.objectContaining({ type: "log.info", sessionId: id, payload: expect.objectContaining({ service: "project-state-recovery", message: "owed session recovered" }) }));
     expect(JSON.stringify(records)).not.toContain("Chat Session");
   });
 
   it("pauses a blank chat only once after its owner dies and leaves orphan directories alone", async () => {
     const baseDir = makeTmpDir();
-    const mgr = createSessionManager(makeDeps(baseDir));
+    const { deps, store } = makeDepsWithStore(baseDir);
+    const mgr = createSessionManager(deps);
+    const recover = () => recoverProject({ directories: testDirectories(baseDir), reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) }, true);
     const sessionsDir = path.join(baseDir, ".flywheel", "sessions");
     const orphanDir = path.join(sessionsDir, "orphan");
     fs.mkdirSync(path.join(orphanDir, "handoffs"), { recursive: true });
 
     const validId = await mgr.createChat({ name: "New Chat" });
-    expect(await mgr.recoverStaleSessions()).toBe(0);
     expect((await readStoredSession(validId, baseDir))!.lifecycleState).toBe("active");
 
     removeOwnerPid(validId, baseDir); // simulate crashed process
 
-    const recovered = await mgr.recoverStaleSessions();
-
-    expect(recovered).toBe(1);
+    expect(await recover()).toEqual({ sessionIds: [validId], degraded: [] });
     expect((await readStoredSession(validId, baseDir))!.lifecycleState).toBe("inactive");
 
-    expect(await mgr.recoverStaleSessions()).toBe(0);
+    expect(await recover()).toEqual({ sessionIds: [], degraded: [] });
     expect((await readStoredSession(validId, baseDir))!.lifecycleState).toBe("inactive");
     expect(fs.existsSync(orphanDir)).toBe(true);
   });

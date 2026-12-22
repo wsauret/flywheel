@@ -28,6 +28,7 @@ import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/work
 import { readWorkflowStatees } from "../../../workflows/view/view-store.js"
 import { readBackgroundCommands } from "../../session/runtime-facts/background-index-projection.js"
 import { childCallOf } from "../../session/control/chat-session-run-evidence.js"
+import { awaitsContinuation } from "../../session/control/owed-work.js"
 import { readChildSessionRunEvidence, type ChildSessionRunEvidence } from "../../session/control/child-session-run-evidence.js"
 import { keptCommandsOf } from "../../session/command-handover.js"
 import { installedChildSessionHistory } from "../../session/control/module-session-operations.js"
@@ -160,11 +161,11 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
    *  the wait between a run and its resume is not counted. */
   async function subagentOutcome(childId: string, lifecycleState: SessionLifecycleState): Promise<ChildOutcome> {
     return await childReads.read(childId, async () => {
-      const status = subagentStatus(lifecycleState, await readChildSessionRunEvidence(deps.reader, childId))
+      const status = subagentStatus(lifecycleState, await readChildSessionRunEvidence(deps.reader, childId), await awaitsContinuation(deps.reader, childId))
       if (!FINISHED.has(status)) return { status }
       const durations = (await installedChildSessionHistory().readRuns(deps.reader, childId)).flatMap((run) => run.durationMs === undefined ? [] : [run.durationMs])
       return durations.length === 0 ? { status } : { status, durationMs: Math.round(durations.reduce((total, duration) => total + duration, 0)) }
-    }, { status: subagentStatus(lifecycleState, { continuationAuthorized: false }) })
+    }, { status: subagentStatus(lifecycleState, {}, false) })
   }
 
   /** A workflow's progress from its queue, which its held projection keeps.
@@ -460,14 +461,15 @@ function commandRow(sessionId: string, record: BackgroundCommandRecord, held: bo
 }
 
 /** The status of a subagent from its newest run. A run that a person or the
- *  runtime cut, or one that no runner holds and no successor continues,
- *  reads as interrupted: it reads nothing until it resumes. */
-function subagentStatus(lifecycleState: SessionLifecycleState, evidence: ChildSessionRunEvidence): BackgroundWorkStatus {
+ *  runtime cut, or one that no runner holds, reads as interrupted: it reads
+ *  nothing until it resumes. One that the runtime will continue
+ *  (`awaitsContinuation`) reads as running. */
+function subagentStatus(lifecycleState: SessionLifecycleState, evidence: ChildSessionRunEvidence, continues: boolean): BackgroundWorkStatus {
   const status = evidence.run?.status
   switch (status) {
     case "completed": case "partial": case "failed": case "stopped": case "cancelled": return status
-    case "paused": case "interrupted": return "interrupted"
-    case "created": case undefined: return lifecycleState === "active" || evidence.continuationAuthorized ? "running" : "interrupted"
+    case "paused": case "interrupted": return continues ? "running" : "interrupted"
+    case "created": case undefined: return lifecycleState === "active" || continues ? "running" : "interrupted"
   }
 }
 

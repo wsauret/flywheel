@@ -270,7 +270,7 @@ describe("bash tool: a session's mutating commands reuse its private copy", () =
       await runMutation(root, () => {}, {}, s.context);
       const records = await appliedRecords(async () => {
         await runManagedMutation(root, cwd => fs.writeFileSync(path.join(cwd, "a.txt"), "mine\n"), { background: true }, container, { ...s.context, toolUseId: "bash-2" });
-        await s.runtime.handOver({ authority: handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) }), sessionId: "session-1", conversationId: "conversation-1", holder: "conversation", deliver: async () => {} });
+        await s.runtime.handOver({ authority: handoverAuthority({ reader: store, writer: asAsyncEventWriter(store), handsOver: true }), sessionId: "session-1", conversationId: "conversation-1", holder: "conversation", deliver: async () => {} });
       });
 
       expect(records).toEqual([expect.objectContaining({ toolUseId: "bash-2", status: "completed", copy: "refreshed", fate: "discarded", retire: "handover" })]);

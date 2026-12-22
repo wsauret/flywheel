@@ -135,23 +135,23 @@ describe("a chat turn parked on a question", () => {
     session = null
   })
 
-  it("that a person already interrupted is left parked for the person: the replacement neither waits on it nor records over it", async () => {
-    const log: string[] = []
-    session = await askingChat(log)
-    expect(session.interrupt()).toBe(true)
-    // A cut that waited on the parked turn would never settle, and the test would time out.
-    expect(await session.interruptForReplacement()).toBe(false)
-    expect(log).not.toContain("turn-end:replacement")
-  })
-
-  it.each(["replacement", "runtime"] as const)("keeps its question through a stop as %s, for the person to answer after the restart", async (by) => {
+  it("keeps a person's interrupt through an exit without recording over it", async () => {
     const log: string[] = []
     const blocks = captureBlocks()
     session = await askingChat(log, blocks.updateEntry)
-    if (by === "replacement") {
-      expect(session.holdsRunningTurn()).toBe(false)
-      expect(await session.interruptForReplacement()).toBe(false)
-    }
+    expect(session.interrupt()).toBe(true)
+    session.prepareForShutdown("exit")
+    await session.dispose()
+    session = null
+    expect(log).not.toContain("turn-end:exit")
+    expect(blocks.blocks()).toContainEqual(expect.objectContaining({ kind: "system", message: "Interrupted" }))
+  })
+
+  it.each(["exit", "runtime"] as const)("keeps its question through a stop as %s, for the person to answer after the restart", async (by) => {
+    const log: string[] = []
+    const blocks = captureBlocks()
+    session = await askingChat(log, blocks.updateEntry)
+    expect(session.holdsRunningTurn()).toBe(false)
     session.prepareForShutdown(by)
     await session.dispose()
     session = null
@@ -187,13 +187,15 @@ describe("a chat whose silent reply drew the reply nudge", () => {
 
   // The turn's logical end is reported before the nudge's request, so only
   // the runner can say that the turn still runs.
-  it("holds its running turn while the nudge's request streams, and a planned replacement's cut ends that turn as the planned cut", async () => {
+  it("holds its running turn while the nudge streams, then records the exit cut", async () => {
     const log: string[] = []
     session = await nudgingChat(log)
     expect(session.holdsRunningTurn()).toBe(true)
-    expect(await session.interruptForReplacement()).toBe(true)
-    expect(log.filter((entry) => entry.startsWith("turn-end:"))).toEqual(["turn-end:replacement"])
+    session.prepareForShutdown("exit")
+    await session.dispose()
     expect(session.holdsRunningTurn()).toBe(false)
+    session = null
+    expect(log.filter((entry) => entry.startsWith("turn-end:"))).toEqual(["turn-end:exit"])
   })
 })
 
@@ -204,52 +206,22 @@ describe("a streaming chat turn", () => {
     session = null
   })
 
-  it("that the planned cut ended takes a person's interrupt over the cut, recorded and shown as theirs; while it runs, only the ordinary interrupt applies", async () => {
-    const log: string[] = []
-    const blocks = captureBlocks()
-    session = await streamingChat(log, blocks.updateEntry)
-    expect(await session.interruptPlannedCut("person")).toBe("running")
-    expect(await session.interruptForReplacement()).toBe(true)
-
-    expect(await session.interruptPlannedCut("person")).toBe("recorded")
-    expect(log.filter((entry) => entry.startsWith("turn-end:"))).toEqual(["turn-end:replacement", "turn-end:person"])
-    expect(blocks.blocks()).toContainEqual(expect.objectContaining({ kind: "system", message: "Interrupted" }))
-  })
-
-  it("that the planned cut ended answers a person's interrupt with ended once a stop has ended its runner, and records nothing, so its caller records the person's turn end", async () => {
-    const log: string[] = []
-    const runner = await streamingChat(log, captureBlocks().updateEntry)
-    expect(await runner.interruptForReplacement()).toBe(true)
-
-    await runner.dispose()
-
-    expect(await runner.interruptPlannedCut("person")).toBe("ended")
-    expect(log.filter((entry) => entry.startsWith("turn-end:"))).toEqual(["turn-end:replacement"])
-  })
-
-  it("that the planned cut ended leaves a command turn that starts after it running and uncut: the stop's planned cut ends that turn with its own record", async () => {
+  it("defers an interrupt at rest to the ordinary interrupt while running and to the state owner after disposal", async () => {
     const log: string[] = []
     session = await streamingChat(log, captureBlocks().updateEntry)
-    expect(await session.interruptForReplacement()).toBe(true)
-
-    expect(session.requestWithContext("/command", "request-only context")).toBe(true)
-    const deadline = Date.now() + 2_000
-    while (!log.includes("unexpected-request") && Date.now() < deadline) await Bun.sleep(5)
-    expect(log).toContain("unexpected-request")
-    expect(session.holdsRunningTurn()).toBe(true)
-    expect(await session.interruptPlannedCut("person")).toBe("running")
-
-    session.prepareForShutdown("replacement")
+    expect(await session.interruptExitCut("person")).toBe("running")
+    session.prepareForShutdown("exit")
     await session.dispose()
+    expect(await session.interruptExitCut("person")).toBe("ended")
     session = null
-    expect(log.filter((entry) => entry.startsWith("turn-end:"))).toEqual(["turn-end:replacement", "turn-end:replacement"])
+    expect(log.filter((entry) => entry.startsWith("turn-end:"))).toEqual(["turn-end:exit"])
   })
 
   const stops: { by: RuntimeInterruption; turnEnds: string[]; shown: string[] }[] = [
-    { by: "replacement", turnEnds: ["turn-end:replacement"], shown: [] },
+    { by: "exit", turnEnds: ["turn-end:exit"], shown: [] },
     { by: "runtime", turnEnds: ["turn-end:runtime"], shown: ["Interrupted by the runtime"] },
   ]
-  it.each(stops)("that a stop ends as $by records that turn end and shows the interruptions $shown: a stop a planned replacement owns shows none", async ({ by, turnEnds, shown }) => {
+  it.each(stops)("records a stop as $by and displays only $shown", async ({ by, turnEnds, shown }) => {
     const log: string[] = []
     const blocks = captureBlocks()
     session = await streamingChat(log, blocks.updateEntry)

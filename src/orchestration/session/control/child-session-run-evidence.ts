@@ -4,7 +4,6 @@ import { installedChildSessionHistory } from "./module-session-operations.js"
 import type { ChildSessionRun } from "../../module-contract/module-seams.js"
 import { workflowRunReader } from "../../module-contract/module-catalog.js"
 import type { ReplayedSession } from "../metadata/schemas.js"
-import { readPlannedSessionContinuationAsync } from "../conversation/tree/planned-continuation-cell.js"
 import type { SessionLifecycleState } from "../metadata/types.js"
 import { isFinalSubagentRun } from "./child-continuation.js"
 
@@ -14,17 +13,12 @@ import { isFinalSubagentRun } from "./child-continuation.js"
 export interface ChildSessionRunEvidence {
   /** The child's current run; absent for a child that has recorded none. */
   readonly run?: Pick<ChildSessionRun, "status" | "interruptionReason">
-  /** Whether a planned continuation row authorizes the run to continue. */
-  readonly continuationAuthorized: boolean
 }
 
 export async function readChildSessionRunEvidence(reader: AsyncEventStateReadSurface, sessionId: string): Promise<ChildSessionRunEvidence> {
   const history = installedChildSessionHistory()
   const run = (await history.readRuns(reader, sessionId)).at(-1)
-  return {
-    ...(run ? { run: { status: run.status, ...(run.interruptionReason ? { interruptionReason: run.interruptionReason } : {}) } } : {}),
-    continuationAuthorized: await readPlannedSessionContinuationAsync(reader, sessionId) !== null,
-  }
+  return run ? { run: { status: run.status, ...(run.interruptionReason ? { interruptionReason: run.interruptionReason } : {}) } } : {}
 }
 
 /** A workflow agent accepts input only for the running attempt it serves now. */
@@ -44,21 +38,18 @@ export function subagentFinalRefusal(status: ChildRunStatus | undefined): string
 
 export const SUBAGENT_CANCELED_REFUSAL = "This subagent was canceled and is final. It cannot resume."
 
-/** A running child admits Interrupt and Cancel. Every inactive child that
- *  is not final admits explicit Resume and Cancel, also one whose
- *  continuation a successor or a capacity wait owes, because a Cancel
- *  retires that continuation; a final child admits neither (PI-AGENT-072,
- *  PI-INTERACTION-095, ARCH-SESSIONS-016). */
+/** A running child or one that continues on its own admits Interrupt and
+ *  Cancel, not Resume. A stopped child admits Resume and Cancel unless
+ *  it is final (PI-AGENT-072, PI-INTERACTION-095, ARCH-SESSIONS-016). */
 export function subagentSessionActions(lifecycleState: SessionLifecycleState, evidence?: ChildSessionRunEvidence, continuationOwed = false): readonly SubagentSessionAction[] {
   const run = evidence?.run
-  if (run?.status === "created" && lifecycleState === "active") {
+  if (continuationOwed || (run?.status === "created" && lifecycleState === "active")) {
     return ["session.send", "subagent.interrupt", "background.terminate", "session.delete"]
   }
   const waiting = run?.status === "paused" || (run?.status === "interrupted" && run.interruptionReason === "runtime_restarted")
   const resumable = waiting || (run !== undefined && !isFinalSubagentRun(run.status) && lifecycleState === "inactive")
   return [
-    ...(continuationOwed ? ["subagent.interrupt" as const] : []),
-    ...(resumable && (waiting || evidence?.continuationAuthorized) ? ["session.send" as const] : []),
+    ...(resumable && waiting ? ["session.send" as const] : []),
     ...(resumable ? ["subagent.resume" as const] : []),
     ...(resumable ? ["background.terminate" as const] : []),
     "session.delete",

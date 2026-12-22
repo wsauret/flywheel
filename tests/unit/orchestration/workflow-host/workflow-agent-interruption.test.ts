@@ -127,7 +127,7 @@ test("a person's Resume that lands before a re-entered agent reads its durable c
       // An agent that opens interrupted parks instead, which also ends the restart's wait.
       void f.parks.get(first)!.promise.then(() => f.resumed.get(first)!.resolve("parked"))
     })
-    await f.restart("planned", [first])
+    await f.restart("exit", [first])
     expect(answer).toEqual({ kind: "continued" })
     expect(f.counts.get(first)).toBe(2)
     expect(await f.runner.cut(a)).toBeUndefined()
@@ -240,7 +240,7 @@ test("a queued target refuses Interrupt without changing the running agents' aut
   } finally { await f.dispose() }
 })
 
-test.each(["before", "assembling", "running"] as const)("a whole person Interrupt %s generation survives a planned restart without cutting queued successors", async (when) => {
+test.each(["before", "assembling", "running"] as const)("a whole person Interrupt %s generation survives an exit and restart without cutting queued successors", async (when) => {
   const f = await fixture(true, when === "running" ? undefined : when)
   try {
     const a = await f.address("a")
@@ -248,8 +248,7 @@ test.each(["before", "assembling", "running"] as const)("a whole person Interrup
     const c = await f.address("c")
     if (when === "running") expect(await f.runner.interrupt("person")).toBe(true)
     await Promise.all([...f.parks.values()].map(({ promise }) => promise))
-    await f.runner.interruptForReplacement()
-    await f.restart("planned")
+    await f.restart("exit")
     expect([...f.counts.values()]).toEqual(when === "running" ? [1, 1] : [])
     expect(await f.runner.cut(a)).toEqual({ kind: "interrupt", by: "person" })
     expect(await f.runner.cut(b)).toEqual({ kind: "interrupt", by: "person" })

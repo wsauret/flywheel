@@ -5,10 +5,11 @@ import { coalesceRepeats } from "../../../../infra/diagnostics/repeat-coalescer.
 import type { RuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import { recordCapacityWait, type CapacityWaitLedger } from "../../../session/control/capacity-wait.js"
 import { liveSessionControl } from "../../../session/control/live-session-control.js"
-import { capacityContinuations, type CapacityWaitRow, type ContinuationLanes } from "../../../session/control/planned-session-continuation.js"
-import { continuationTargetId, readPlannedSessionContinuationAsync } from "../../../session/conversation/tree/planned-continuation-cell.js"
+import { readCapacityWait, readCapacityWaits, type CapacityWait } from "../../../session/control/capacity-wait-cell.js"
+import type { KeyedLanes } from "../../../../infra/async/ordered-lane.js"
+import { readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
 import type { WorkflowController } from "../../../workflow-host/lifecycle/controller.js"
-import { resumeMutation } from "./replacement-continuation.js"
+import { refusalOf, resumeMutation } from "./owed-work-continuation.js"
 import { WHOLE_WORKFLOW } from "../../../session/conversation/addressed-workflow-messages.js"
 
 const log = Log.create({ service: "capacity-wait-continuation" })
@@ -28,13 +29,14 @@ const workflowFailures = failures("a capacity wait's workflow could not be resum
 
 interface CapacityWaitContinuationInput {
   readonly projectionReader: AsyncEventStateReadSurface
+  /** The executor closes admission before it drains its runners. */
+  readonly signal: AbortSignal
   /** The store every live agent registers its control with. */
   readonly liveStore: AsyncEventStateReadSurface
-  readonly manager: { read(sessionId: string): Promise<ContinuationSession | null> }
-  readonly ledger: Pick<CapacityWaitLedger, "held" | "hold" | "retire" | "wakeAt">
-  /** The executor's continuation lanes, where each resume takes turns with
-   *  a person's interrupt of its session. */
-  readonly lanes: ContinuationLanes
+  readonly ledger: Pick<CapacityWaitLedger, "held" | "hold" | "retire">
+  /** The executor's one lane per session, where each continuation takes
+   *  turns with a person's interrupt of its session. */
+  readonly lanes: KeyedLanes
   readonly dispatch: RuntimeClient["dispatch"]
   /** The workflows, whose resume with a capacity wake continues only the
    *  agents of the conversations it names and keeps every other agent's cut. */
@@ -43,13 +45,6 @@ interface CapacityWaitContinuationInput {
    *  surface shows follows it. */
   readonly settled: (sessionId: string) => void
 }
-
-/** What the continuation reads of a session: its kind, and the workflow and
- *  conversation of an agent, or the parent of a child. */
-type ContinuationSession =
-  | { readonly kind: "chat" | "workflow" }
-  | { readonly kind: "workflow-agent"; readonly conversationId: string; readonly workflowMembership: { readonly workflowId: string } }
-  | { readonly kind: "subagent"; readonly launchedFrom: { readonly parentSessionId: string } }
 
 /** How one continuation ended: the session's run continues and owns its
  *  row, the continuation was refused for good and the row is retired, or it
@@ -76,17 +71,18 @@ type Continued = "continued" | "refused" | "pending"
  *  Resolves with the number of due rows still owed by a continuation that
  *  could not start, which the account's wake tries again, and the earliest
  *  time of a row left for later, at which the account wakes the project
- *  next. Never rejects. */
-async function continueCapacityWaits(input: CapacityWaitContinuationInput): Promise<{ readonly pending: number; readonly next: number | null }> {
-  let unheld: readonly CapacityWaitRow[]
+ *  next. Rejects when shutdown closes admission. */
+export async function continueCapacityWaits(input: CapacityWaitContinuationInput): Promise<{ readonly pending: number; readonly next: number | null }> {
+  const { signal } = input
+  let unheld: readonly CapacityWait[]
   try {
-    unheld = (await capacityContinuations(input.projectionReader)).filter((continuation) => !input.ledger.held(continuationTargetId(continuation.target)))
+    unheld = (await readCapacityWaits(input.projectionReader)).filter(({ sessionId }) => !input.ledger.held(sessionId))
   } catch (error) {
     log.warn("the capacity waits of the project could not be read; they stay for the next attempt", { error: errorMessage(error) })
     return { pending: 1, next: null }
   }
   const now = Date.now()
-  const owed = unheld.filter((continuation) => continuation.continuesAt <= now)
+  const owed = unheld.filter(({ continuesAt }) => continuesAt <= now)
   const later = unheld.flatMap(({ continuesAt }) => continuesAt > now ? [continuesAt] : [])
   const next = later.length === 0 ? null : Math.min(...later)
   const hosts = new Map<string, Promise<boolean>>()
@@ -97,25 +93,25 @@ async function continueCapacityWaits(input: CapacityWaitContinuationInput): Prom
   // The workflow and conversation of each waiting agent, or "unread" when
   // its session could not be read now, which leaves its row owed.
   const agents = new Map<string, { readonly workflowId: string; readonly conversationId: string } | "unread">()
-  for (const continuation of owed) {
-    const { target } = continuation
-    if (target.kind !== "workflow-agent") continue
-    let agent: ContinuationSession | null
+  for (const { sessionId } of owed) {
+    signal.throwIfAborted()
+    let session: Awaited<ReturnType<typeof readSessionMetadata>>
     try {
-      agent = await input.manager.read(target.sessionId)
+      session = await readSessionMetadata(input.projectionReader, sessionId)
     } catch (error) {
-      continuationFailures.observe(target.sessionId, errorMessage(error))
-      agents.set(target.sessionId, "unread")
+      continuationFailures.observe(sessionId, errorMessage(error))
+      agents.set(sessionId, "unread")
       continue
     }
-    if (agent?.kind !== "workflow-agent") continue
-    const workflowId = agent.workflowMembership.workflowId
-    agents.set(target.sessionId, { workflowId, conversationId: agent.conversationId })
+    if (session?.kind !== "workflow-agent") continue
+    const { workflowId } = session.workflowMembership
+    agents.set(sessionId, { workflowId, conversationId: session.conversationId })
     const set = waitingAgents.get(workflowId) ?? new Set()
-    set.add(agent.conversationId)
+    set.add(session.conversationId)
     waitingAgents.set(workflowId, set)
   }
   const resumeWorkflow = async (workflowId: string, conversationId: string): Promise<Continued> => {
+    signal.throwIfAborted()
     const waiting = waitingAgents.get(workflowId) ?? new Set()
     waiting.add(conversationId)
     waitingAgents.set(workflowId, waiting)
@@ -139,101 +135,73 @@ async function continueCapacityWaits(input: CapacityWaitContinuationInput): Prom
     workflows.set(workflowId, running)
     return (await running)(conversationId)
   }
+  const resumeSession = async (session: Parameters<typeof resumeMutation>[0]): Promise<boolean> => {
+    signal.throwIfAborted()
+    return refusalOf(await input.dispatch(resumeMutation(session))) === undefined
+  }
   /** Whether the host of `sessionId` runs, after restoring it when it does not. */
   const ensureHost = (sessionId: string): Promise<boolean> => {
     const known = hosts.get(sessionId)
     if (known) return known
     const restored = (async () => {
-      const session = await input.manager.read(sessionId)
+      const session = await readSessionMetadata(input.projectionReader, sessionId)
       if (!session) return false
       if (session.kind === "chat") return true
       if (liveSessionControl(input.liveStore, sessionId)) return true
       if (session.kind === "workflow-agent") return await resumeWorkflow(session.workflowMembership.workflowId, session.conversationId) === "continued"
       if (session.kind !== "subagent" || !await ensureHost(session.launchedFrom.parentSessionId)) return false
-      return resultOk(await input.dispatch(resumeMutation({ kind: "subagent", sessionId })))
+      return await resumeSession({ kind: "subagent", sessionId })
     })().then((hosted) => {
       hostFailures.end(sessionId)
       return hosted
     }, (error: unknown) => {
+      signal.throwIfAborted()
       hostFailures.observe(sessionId, errorMessage(error))
       return false
     })
     hosts.set(sessionId, restored)
     return restored
   }
-  const continueOne = async (continuation: CapacityWaitRow): Promise<Continued> => {
-    const { target } = continuation
-    if (target.kind === "workflow") return "refused"
-    if (target.kind === "workflow-agent") {
-      // Only a session that is gone or is no agent of a workflow refuses.
-      const agent = agents.get(target.sessionId)
-      if (agent === "unread") return "pending"
-      return agent === undefined ? "refused" : await resumeWorkflow(agent.workflowId, agent.conversationId)
-    }
-    if (target.kind === "subagent") {
-      const child = await input.manager.read(target.sessionId)
-      if (child?.kind !== "subagent") return "refused"
-      if (!await ensureHost(child.launchedFrom.parentSessionId)) return "pending"
+  const continueOne = async (sessionId: string): Promise<Continued> => {
+    const agent = agents.get(sessionId)
+    if (agent === "unread") return "pending"
+    if (agent !== undefined) return await resumeWorkflow(agent.workflowId, agent.conversationId)
+    const session = await readSessionMetadata(input.projectionReader, sessionId)
+    if (session?.kind !== "chat" && session?.kind !== "subagent") return "refused"
+    if (session.kind === "subagent") {
+      if (!await ensureHost(session.launchedFrom.parentSessionId)) return "pending"
       // The child may be the host of a waiting grandchild, which resumed it.
-      if (liveSessionControl(input.liveStore, target.sessionId)) return "continued"
+      if (liveSessionControl(input.liveStore, sessionId)) return "continued"
     }
-    return resultOk(await input.dispatch(resumeMutation(target))) ? "continued" : "refused"
+    return await resumeSession({ kind: session.kind, sessionId }) ? "continued" : "refused"
   }
 
   let pending = 0
-  for (const continuation of owed) {
-    const sessionId = continuationTargetId(continuation.target)
+  for (const { sessionId, continuesAt } of owed) {
     let outcome: Continued | "withdrawn" = "pending"
     try {
-      outcome = await input.lanes.resume(sessionId, async (mayDispatch) => {
+      outcome = await input.lanes.run(sessionId, async () => {
+        signal.throwIfAborted()
         // The row is read again in the lane: a person's message, interrupt,
         // or Stop that came first withdrew the wait, and a run that waits
         // again holds its own row, so neither is continued here.
-        const current = await readPlannedSessionContinuationAsync(input.projectionReader, sessionId)
-        if (current?.handoffId !== undefined || current?.continuesAt !== continuation.continuesAt || input.ledger.held(sessionId) || !mayDispatch()) return "withdrawn"
-        return await continueOne(continuation)
+        const current = await readCapacityWait(input.projectionReader, sessionId)
+        return current?.continuesAt !== continuesAt || input.ledger.held(sessionId) ? "withdrawn" : await continueOne(sessionId)
       })
       if (outcome !== "pending") continuationFailures.end(sessionId)
     } catch (error) {
+      signal.throwIfAborted()
       continuationFailures.observe(sessionId, errorMessage(error))
     }
     // One record per wait: its run takes the row over once, a refusal
     // records its withdrawal, and a continuation still pending records
     // nothing, since the account's wake tries it again.
     if (outcome === "continued") {
-      recordCapacityWait("fired", { sessionId, continuesAt: continuation.continuesAt })
+      recordCapacityWait("fired", { sessionId, continuesAt })
       input.ledger.hold(sessionId)
     } else if (outcome === "refused") await input.ledger.retire(sessionId, "refused")
     else if (outcome === "pending") pending += 1
     input.settled(sessionId)
   }
   return { pending, next }
-}
-
-/** What one continuation of an executor's capacity waits left: how many due
- *  waits are still owed by a continuation that could not start, the
- *  project's earliest owed time (`at`), which the account store holds, so a
- *  restart of the account or an end of this executor continues every row,
- *  and the earliest time of a row this continuation left for later
- *  (`next`), which the account wakes the project at once `at` passed. */
-export interface CapacityContinuation {
-  readonly pending: number
-  readonly at: number | null
-  readonly next: number | null
-}
-
-/** The executor's continuation of its capacity waits: one at a time, so a
- *  wake that arrives during the start's continuation finds the waits it
- *  started held. */
-export function capacityContinuer(input: CapacityWaitContinuationInput): () => Promise<CapacityContinuation> {
-  let running: Promise<unknown> = Promise.resolve()
-  return () => {
-    const continued = running.then(async () => ({ ...await continueCapacityWaits(input), at: await input.ledger.wakeAt() }))
-    running = continued.catch(() => {})
-    return continued
-  }
-}
-
-function resultOk(result: unknown): boolean {
-  return typeof result === "object" && result !== null && "ok" in result && result.ok === true
 }

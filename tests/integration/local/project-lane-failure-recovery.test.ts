@@ -11,6 +11,7 @@ import { createSessionFactWriter } from "../../../src/orchestration/session/pers
 import { tryOpenConversationTree } from "../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { checkpointFinalizedToolResult } from "../../../src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
 import { createProjectControlRuntime, type ProjectControlRuntime, type ProjectControlRuntimeOptions } from "../../../src/orchestration/app-service/account/projects/project-control-runtime.js"
+import { createProjectWakes } from "../../../src/orchestration/app-service/account/projects/project-wakes.js"
 import { createMaintenanceQueue } from "../../../src/orchestration/app-service/background/runtime-maintenance-owner.js"
 import { createLoginShellPath } from "../../../src/infra/environment/login-shell-path.js"
 import { createProcessorGovernor } from "../../../src/orchestration/app-service/executor/processor-governor.js"
@@ -153,6 +154,7 @@ async function withLaneRuntime(
     readonly listen: NonNullable<ProjectControlRuntimeOptions["listen"]>
     readonly replacement?: ProjectControlRuntimeOptions["replacement"]
     readonly prepare?: (directories: LaneDirectories) => Promise<void>
+    readonly automaticWake?: boolean
   },
   use: (lane: { readonly runtime: ProjectControlRuntime; readonly root: string; readonly ends: () => Promise<{ readonly [key: string]: unknown }[]> }) => Promise<void>,
 ): Promise<void> {
@@ -168,6 +170,11 @@ async function withLaneRuntime(
     const launcher = await createCliLauncher()
     const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
     const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome })
+    const opened = Promise.withResolvers<ProjectControlRuntime>()
+    const wakes = options.automaticWake ? createProjectWakes({
+      lane: "installed", store: registry,
+      wake: async (_projectRoot, capacityAt) => (await opened.promise).continueSavedWork(capacityAt),
+    }) : undefined
     try {
       const runtime = await createProjectControlRuntime({
         directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
@@ -181,15 +188,23 @@ async function withLaneRuntime(
         clientsHold: () => false,
         sessionHolds: { holdProject: () => undefined, projectIdleGraceMs: undefined },
         listen: options.listen,
+        ...(wakes ? { wakes: {
+          wake: () => wakes.wake(root),
+          report: (at) => wakes.report(root, at),
+          rearm: () => wakes.rearm(root),
+        } } : {}),
         ...(options.replacement === undefined ? {} : { replacement: options.replacement }),
       })
+      opened.resolve(runtime)
       try {
         await use({ runtime, root, ends: log.ends })
       } finally {
+        wakes?.dispose()
         expect(await runtime.dispose()).toEqual({ kind: "settled" })
         await background.dispose()
       }
     } finally {
+      wakes?.dispose()
       await registry.dispose()
       await launcher.dispose()
       await log.close()
@@ -229,10 +244,11 @@ test("hard Stop joins the real executor, recovers on the Worker, and replaces on
     if (!opened.ok || !opened.sessionId) throw new Error("Missing chat")
     expect((await withDeadline(runtime.client.dispatch({ type: "chat.interrupt", sessionId: opened.sessionId }), 15_000)).ok).toBe(true)
     expect(closedEndpoints).toBe(4)
-    // The recovery records the person's interrupt of the session that waited.
     expect(await ends()).toEqual([expect.objectContaining({
-      generation: 1, cause: "stopped answering, so Flywheel ended it", waitedBy: ["interrupt"], interruptedSessionIds: [opened.sessionId],
+      generation: 1, cause: "stopped answering, so Flywheel ended it", waitedBy: ["interrupt"],
     })])
+    // The recovered turn ends as the person's interrupt, so nothing continues it.
+    expect((await runtime.client.query({ type: "sessionDetail", sessionId: opened.sessionId })).view?.row.admittedActions).toContain("chat.resume")
     expect(await runtime.blockers()).toEqual([])
     const selecting = runtime.client.dispatch({ type: "session.activate", sessionId: opened.sessionId })
     // The input waits out the restart backoff after one early death, below
@@ -262,12 +278,13 @@ test("hard Stop joins the real executor, recovers on the Worker, and replaces on
   expect(closedEndpoints).toBe(8)
 }, 60_000)
 
-test("a failed recovery holds nothing against a replacement, and the next explicit input recovers and restarts", async () => {
+test.each([false, true])("a failed recovery retries on the next explicit input or unattended wake (automatic: %s)", async (automaticWake) => {
   // The first generation's channels report a closure that could not be
   // proven, so its recovery fails as unsettled until a fresh proof.
   let unproven = true
   let starts = 0
   await withLaneRuntime("lane-unsettled-", {
+    automaticWake,
     listen: (options) => listenInternalProcessChannel({
       ...options,
       onConnection(endpoint) {
@@ -281,11 +298,24 @@ test("a failed recovery holds nothing against a replacement, and the next explic
     }),
   }, async ({ runtime }) => {
     await withDeadline(runtime.client.query({ type: "commandUsageSnapshot" }), 30_000)
-    const opened = await runtime.client.dispatch({ type: "chat.open", initialMessage: "stop this executor" })
-    if (!opened.ok || !opened.sessionId) throw new Error("Missing running chat")
-    // The end of the turn is unproven, so the interrupt says so and stays owed.
-    expect(await withDeadline(runtime.client.dispatch({ type: "chat.interrupt", sessionId: opened.sessionId }), 15_000)).toEqual({ ok: false, error: expect.stringContaining("some commands it started did not stop") })
-    unproven = false
+    const opened = automaticWake ? undefined : await runtime.client.dispatch({ type: "chat.open", initialMessage: "stop this executor" })
+    if (opened && (!opened.ok || !opened.sessionId)) throw new Error("Missing running chat")
+    const repaired = Promise.withResolvers<void>()
+    const unsubscribe = automaticWake ? runtime.client.subscribe((event) => {
+      if (event.type === "patch" && event.patch.payload.kind === "executor.changed" && event.patch.payload.executor.kind === "serving") repaired.resolve()
+    }) : undefined
+    try {
+      // The interrupt reports the unproven closure and stays owed.
+      expect(await withDeadline(runtime.client.dispatch({ type: "chat.interrupt", sessionId: opened?.sessionId ?? "absent" }), 15_000)).toEqual({ ok: false, error: expect.stringContaining("some commands it started did not stop") })
+      unproven = false
+      if (!opened?.sessionId) {
+        // The account retries the failed repair, but an idle project needs no new executor.
+        await withDeadline(repaired.promise, 15_000)
+        expect(await runtime.blockers()).toEqual([])
+        expect(starts).toBe(1)
+        return
+      }
+    } finally { unsubscribe?.() }
     expect((await runtime.client.query({ type: "snapshot" })).executor).toEqual({ kind: "recovery_failed", cause: "some commands it started did not stop" })
     // A failed recovery with no restart scheduled holds nothing live.
     expect(await runtime.blockers()).toEqual([])
@@ -368,7 +398,7 @@ test("a pending question can be answered after its executor exits", async () => 
 test("while a replacement is requested, the account ends an executor proven wedged, so the project stops holding it", async () => {
   let closedEndpoints = 0
   await withLaneRuntime("lane-replacement-", {
-    replacement: { state: () => ({ kind: "requested", blockers: [] }), changed: () => {}, joinHandoff: async () => {}, stopped: async () => false },
+    replacement: { state: () => ({ kind: "requested", blockers: [] }), changed: () => {} },
     // No blockers list the executor reports ever arrives, so every read of
     // it misses, and no heartbeat arrives after it reports ready.
     listen: (options) => listenInternalProcessChannel({
@@ -400,7 +430,7 @@ test("while a replacement is requested, the account ends an executor proven wedg
   })
 }, 60_000)
 
-test("a successor's continuation that a wedged executor never answers fails once the account ends that executor", async () => {
+test("a continuation of saved work that a wedged executor never answers fails once the account ends that executor", async () => {
   await withLaneRuntime("lane-continuation-", {
     // The continuation never reaches the executor, and no heartbeat arrives
     // after it reports ready.
@@ -408,14 +438,14 @@ test("a successor's continuation that a wedged executor never answers fails once
       ...options,
       onConnection(endpoint) {
         options.onConnection(silenceHeartbeatsAfter({ ...endpoint, async send(message) {
-          if (frameKind(message) !== "continue_after_replacement") await endpoint.send(message)
+          if (frameKind(message) !== "continue_saved_work") await endpoint.send(message)
         } }, "ready"))
       },
     }),
   }, async ({ runtime, ends }) => {
     await withDeadline(runtime.client.query({ type: "commandUsageSnapshot" }), 30_000)
-    // The failed attempt is what makes the continuation duty try again.
-    expect(await withDeadline(runtime.handoff("continue_after_replacement", "handoff"), 15_000).catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining("project executor terminated"))
+    // The failed attempt is what makes the account's wake try again.
+    expect(await withDeadline(runtime.continueSavedWork(), 15_000).catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining("project executor terminated"))
     expect(await ends()).toEqual([expect.objectContaining({ generation: 1, cause: "stopped answering, so Flywheel ended it", waitedBy: ["continuation"] })])
   })
 }, 60_000)

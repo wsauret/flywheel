@@ -1,6 +1,6 @@
 import type { ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js"
 import { historyCorrected } from "../session/conversation/tree/conversation-history-correction-pass.js"
-import { carriedTurnEndRecord, contextResetRecordId, type TurnInterruption } from "../session/conversation/turn-end-record.js"
+import { carriedTurnEndRecord, contextResetRecordId, isRuntimeInterruption, type TurnInterruption } from "../session/conversation/turn-end-record.js"
 import { redactMessage } from "../session/conversation/redact-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../infra/substrate/store/event-store-types.js"
 import type { ChatInputLike } from "../../infra/substrate/events/chat-input.js"
@@ -22,6 +22,7 @@ import type { RecordCompaction } from "../agent-runtime/agent-loop-types.js"
 import { recoverFinalizedToolResultCheckpoints } from "../agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
 import type { HeldRetainedOperation } from "../module-contract/module-seams.js"
 import { noteBackgroundNotificationHeld } from "../session/control/messaging/reply-waits.js"
+import { capacityWaitRetirement } from "../session/control/capacity-wait-cell.js"
 import { readQuestionMayWait } from "../session/control/chat-session-run-evidence.js"
 import type { HeldMessage } from "./turn-mailbox.js"
 
@@ -150,10 +151,9 @@ export interface ConversationTreeWriterController {
    *  was cut only when one of those results is marked interrupted. It is
    *  model-visible so every later request, live or after a restart, knows
    *  what stopped the turn; the returned message is that record, for a live
-   *  loop to hold the same history the tree does. A planned replacement's cut
-   *  is saved as the runtime's interrupt, marked planned. Every caller (chat,
-   *  agent of a workflow, subagent) records through here, so none
-   *  decides the text itself. */
+   *  loop to hold the same history the tree does. An orderly exit's cut
+   *  stays hidden and keeps the capacity wait. A person or parent agent's
+   *  cut retires the wait with the record. */
   commitTurnEnd(by: TurnInterruption): Promise<ConversationMessage>
   beginTurn(): void
   /** The turn owner's declaration that the turn is over: the last save-point
@@ -440,7 +440,7 @@ export function createConversationTreeWriterController(
     // An attached writer takes the record in the caller's tick, so a record
     // asked for while the turn runs is queued when this call returns.
     const { writer } = resolved ?? await ensureResolved()
-    return writer.commitTurnEnd(by)
+    return writer.commitTurnEnd(by, isRuntimeInterruption(by) ? undefined : [capacityWaitRetirement])
   }
 
   function beginTurn(): void {

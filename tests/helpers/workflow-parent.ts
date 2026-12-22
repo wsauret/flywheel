@@ -81,7 +81,7 @@ export async function expectSettledLaunchParent(input: {
   // parent is left as a process that died holding it would leave it.
   if (parent.lifecycleState === "inactive") await input.manager.updateLifecycleState(input.parentSessionId, "active")
   removeOwnerPid(input.parentSessionId, input.directories.projectRoot)
-  const recovered = await recoverProject({ directories: input.directories, reader: input.reader, writer: input.writer }, "ownerless")
+  const recovered = await recoverProject({ directories: input.directories, reader: input.reader, writer: input.writer })
   expect(recovered.sessionIds).toContain(input.parentSessionId)
   expect(await input.reader.aggregateSeq(conversation)).toBe(sequence)
   return records

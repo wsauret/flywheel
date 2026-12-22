@@ -22,9 +22,10 @@ export function fixture(executor: ProjectControlClientOptions["executor"] = neve
   const reader = asAsyncEventReadSurface(inMemoryEventReader(facts))
   const creates: Parameters<ProjectControlClientOptions["state"]["sessions"]["createChat"]>[0][] = []
   const failures: unknown[] = []
-  // The waiter of each escalation that an executor proven wedged answered.
-  const terminated: Parameters<ProjectControlClientOptions["endIfWedged"]>[0]["waiter"][] = []
-  let wedge = Promise.withResolvers<void>()
+  const interruptsAtRest: Array<{ readonly id: string; readonly attemptIds?: readonly string[] }> = []
+  let waitingInterrupts = 0
+  let paused = false
+  let restartScheduled = false
   let executorState: RuntimeExecutorState = { kind: "serving" }
   let nextId = 0
   let createBarrier = Promise.resolve()
@@ -104,28 +105,34 @@ export function fixture(executor: ProjectControlClientOptions["executor"] = neve
         return true
       },
       subscribe(listener) { changes.add(listener); return () => { changes.delete(listener) } },
-      // No session in these fixtures is owed a continuation.
-      interruptOwed: async () => false,
+      async interruptOwed(id, attemptIds) {
+        interruptsAtRest.push({ id, ...(attemptIds === undefined ? {} : { attemptIds }) })
+        return false
+      },
+      closeOwed: async () => {},
     },
   }
   const options: ProjectControlClientOptions = {
     state, executor, history, awaitGenerationRecovery: async () => {}, directories: { projectRoot: "/workspace" }, executionCwd: "/workspace", runtimeVersion: "test-version", runtimeBuildId: "0123456789abcdef",
-    resolveWorkflowInterrupt: async (workflowId) => ({ ok: true, selection: { workflowId, by: "person" } }),
+    resolveWorkflowInterrupt: async () => ({ ok: true }),
     authProfiles: { inspect: () => auth }, onError: (error) => { failures.push(error) },
     chatDefault: () => chatDefault,
     setChatDefault: (value) => { chatDefault = value },
-    async endIfWedged({ waiter }) {
-      await wedge.promise
-      terminated.push(waiter)
+    executionPaused: () => paused,
+    restartScheduled: () => restartScheduled,
+    awaitAnswer() {
+      waitingInterrupts += 1
+      return () => { waitingInterrupts -= 1 }
     },
     executorState: () => executorState,
     updates: idleAccountUpdates(),
     service: servingAccountService(),
     sessionHolds: { holdProject: () => undefined, projectIdleGraceMs: undefined },
   }
-  return { options, metadata, creates, failures, changes, stored, facts, terminated, notify,
-    /** The executor is proven wedged, which answers every escalation that waits. */
-    wedged: () => { wedge.resolve(); wedge = Promise.withResolvers<void>() },
+  return { options, metadata, creates, failures, changes, stored, facts, interruptsAtRest, notify,
+    waitingInterrupts: () => waitingInterrupts,
+    pauseExecution: (schedulesRestart = false) => { paused = true; restartScheduled = schedulesRestart },
+    resumeExecution: () => { paused = false; restartScheduled = false },
     executor: (next: RuntimeExecutorState) => { executorState = next },
     profile: (value: Partial<AuthProfileResolution>) => { auth = { ...auth, ...value } },
     blockCreate: (promise: Promise<void>) => { createBarrier = promise },

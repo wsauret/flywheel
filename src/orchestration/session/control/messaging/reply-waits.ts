@@ -422,7 +422,7 @@ export async function sessionNameOf(read: (sessionId: string) => Promise<Replaye
  *  its waits opened. A status shows them as "Waiting on <name>". They come
  *  from the waits the session stores, the one record of a wait, so a wait
  *  lists from the moment it opens to its end, also while no run holds it,
- *  as between a planned replacement's cut and the successor's restore. */
+ *  as between an exit and the next runtime. */
 export async function readReplyWaitViews(reader: AsyncEventStateReadSurface, read: (sessionId: string) => Promise<ReplayedSession | null>, waiterSessionId: string): Promise<OpenReplyWaitView[]> {
   const waits = await storedOpenWaits(reader, waiterSessionId)
   if (waits.length === 0) return []

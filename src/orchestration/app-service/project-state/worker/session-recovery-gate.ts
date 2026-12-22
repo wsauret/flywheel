@@ -6,14 +6,14 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 
 const log = Log.create({ service: "session-recovery-gate" })
 
-/** One session that a dead owner left owing recovery, and how its cut turn
- *  ended: a person's interrupt or an unexpected exit. */
+/** One session or workflow run that an exit left owing a repair. */
 export interface OwedRecovery {
   readonly sessionId: string
-  readonly cause: "crash" | "interrupted"
-  readonly by?: "agent"
-  /** A fenced owner of this session. Its repair may authorize a fresh cut. */
-  readonly handoffId?: string
+  /** An account service served the project when the exit came, so its next
+   *  start continues the running work that this repair finds cut. */
+  readonly continues?: true
+  /** An earlier release had already claimed the repair. Remove after 2027-06-21. */
+  readonly earlierClaim?: true
   /** A load found unfinished calls, not a generation cut. No durable
    *  claim: a new load rediscovers them. Only a session already idle in
    *  this runtime may keep this runtime's owner record. */
@@ -35,13 +35,10 @@ export interface SessionRecoveryGate {
    *  dependent use stays unrepaired, and the guard reads and writes of `run`
    *  pass it. Every other named session that owes recovery recovers first. */
   withoutRepair<T>(sessionIds: readonly string[], run: () => Promise<T>): Promise<T>
-  /** A fenced generation can replace a claim before any repair sees it. */
-  whileClaiming<T>(sessionIds: ReadonlySet<string>, run: () => Promise<T>): Promise<T>
   /** Recovers each named session that still owes recovery. */
   settle(sessionIds: readonly string[]): Promise<void>
-  /** Pending repairs, optionally only those for a particular handoff or all
-   *  those that can publish a continuation. */
-  owed(only?: "continuations" | { readonly handoffId: string }): readonly string[]
+  /** The sessions that still owe a repair. */
+  owed(): readonly string[]
 }
 
 /** Settles each owed session before any other write lands in it. A
@@ -67,7 +64,7 @@ export function createSessionRecoveryGate(recover: (owed: OwedRecovery) => Promi
         const failures = (failedAttempts.get(entry.sessionId) ?? 0) + 1
         failedAttempts.set(entry.sessionId, failures)
         if (failures === 1) log.warn("session recovery remains owed", {
-          sessionId: entry.sessionId, handoffId: entry.handoffId, errorKind: cause instanceof Error ? cause.name : typeof cause,
+          sessionId: entry.sessionId, errorKind: cause instanceof Error ? cause.name : typeof cause,
         })
         throw cause
       }
@@ -124,9 +121,7 @@ export function createSessionRecoveryGate(recover: (owed: OwedRecovery) => Promi
     owe(entries) {
       for (const entry of entries) {
         const earlier = owed.get(entry.sessionId)
-        if (!earlier || (earlier.onUse && !entry.onUse) || (earlier.cause === "crash" && entry.cause === "interrupted")) {
-          owed.set(entry.sessionId, entry)
-        }
+        if (!earlier || (earlier.onUse && !entry.onUse)) owed.set(entry.sessionId, entry)
       }
     },
     admission(sessionIds) {
@@ -148,14 +143,8 @@ export function createSessionRecoveryGate(recover: (owed: OwedRecovery) => Promi
       await recoverEach(pending(sessionIds.filter((sessionId) => !unrepaired.includes(sessionId))))
       return unrepaired.length === 0 ? capture() : recovering.run(new Set(unrepaired), capture)
     },
-    whileClaiming: (sessionIds, capture) => recovering.run(sessionIds, capture),
     settle: (sessionIds) => recoverEach(pending(sessionIds)),
-    owed(only) {
-      if (only === undefined) return [...owed.keys()]
-      return [...owed.values()].filter((entry) => only === "continuations"
-        ? entry.handoffId !== undefined
-        : entry.handoffId === only.handoffId).map((entry) => entry.sessionId)
-    },
+    owed: () => [...owed.keys()],
   }
 }
 

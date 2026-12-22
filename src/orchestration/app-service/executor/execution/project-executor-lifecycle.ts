@@ -9,13 +9,13 @@ import { decodeProjectExecutorCommand, type ProjectExecutorCommand } from "../pr
 /** What the executor's lifecycle commands act on. */
 interface ProjectExecutorLifecycleHandlers {
   /** Composes the runtime and answers `ready`. Rejects when the composition fails. */
-  start(chatDefault: RuntimeChatDefault, recoveryHandoffId?: string): Promise<void>
+  start(chatDefault: RuntimeChatDefault): Promise<void>
   /** Settles the runtime and answers `stopped`, or reports its own failure
    *  and ends the generation. `clientsHold` is the stop's word on whether a
    *  client holds the project, which decides the project's empty chats. */
   stop(clientsHold: boolean): Promise<void>
   /** The runtime a start composed, once there is one. */
-  runtime(): Pick<RuntimeComposition, "startChatDefault" | "blockers" | "setReplacement" | "interruptForReplacement" | "continueAfterReplacement" | "continueCapacityWaits"> | undefined
+  runtime(): Pick<RuntimeComposition, "startChatDefault" | "blockers" | "setReplacement" | "continueSavedWork"> | undefined
   /** Takes the login shell PATH the account probed, as the base of every
    *  agent command's PATH. Arrives at any time, before or after the start. */
   adoptLoginShellPath(path: string): void
@@ -114,7 +114,7 @@ export function serveProjectExecutorLifecycle(input: {
         if (started) throw new Error("project executor was already started")
         started = true
         try {
-          await handlers.start(command.chatDefault, command.recoveryHandoffId)
+          await handlers.start(command.chatDefault)
         } catch (error) {
           await lifecycle.send({ kind: "failed", reason: errorMessage(error) || "project executor start failed" }).catch(() => {})
           await input.end("project executor start failed")
@@ -146,36 +146,18 @@ export function serveProjectExecutorLifecycle(input: {
         else reply?.reject(new Error(command.error))
         return
       }
-      case "continue_capacity_waits": {
+      case "continue_saved_work": {
         const runtime = ready()
         const { id } = command
         // Answered once every owed continuation started; the channel keeps
         // serving meanwhile.
-        void runtime.continueCapacityWaits().then(async ({ pending, at, next }) => {
-          await lifecycle.send({ kind: "capacity_continued", id, pending, at, next })
+        void runtime.continueSavedWork().then(async ({ pending, at, next }) => {
+          await lifecycle.send({ kind: "saved_work_continued", id, pending, at, next })
         }).catch((error: unknown) => {
-          log.warn("capacity wait continuation failed", { error: errorMessage(error) })
-          return lifecycle.send({ kind: "command_failed", command: "continue_capacity_waits", id, reason: errorMessage(error) || "capacity wait continuation failed" })
+          log.warn("saved work continuation failed", { error: errorMessage(error) })
+          return lifecycle.send({ kind: "command_failed", command: "continue_saved_work", id, reason: errorMessage(error) || "saved work continuation failed" })
         }).catch(() => {})
         return
-      }
-      case "interrupt_for_replacement":
-      case "continue_after_replacement": {
-        const runtime = ready()
-        // Answered when the work settles, which may take as long as the
-        // turns it cuts or resumes; the lifecycle channel keeps serving
-        // other commands meanwhile.
-        const handoff = command.kind === "interrupt_for_replacement"
-          ? runtime.interruptForReplacement(command.handoffId)
-          : runtime.continueAfterReplacement(command.handoffId)
-        const { id } = command
-        void handoff.then(
-          (sessionIds) => lifecycle.send({ kind: "handoff", id, sessionIds: [...sessionIds] }),
-          (error: unknown) => {
-            log.warn("replacement handoff failed", { kind: command.kind, error: errorMessage(error) })
-            return lifecycle.send({ kind: "handoff", id, error: errorMessage(error) || "replacement handoff failed" })
-          },
-        ).catch(() => {})
       }
     }
   }

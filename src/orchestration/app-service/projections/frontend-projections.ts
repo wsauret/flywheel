@@ -15,7 +15,7 @@ import type { RuntimeOwnership } from "../runtime/runtime-ownership.js"
 import type { AsyncEventStateReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import type { RuntimeUiBus } from "./runtime-ui-bus.js"
 import type { RuntimeUiPatch } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
-import type { createSessionManager } from "../../session/manager.js"
+import type { SessionManager } from "../../session/manager.js"
 import type { createSessionStore } from "../../session-store/store.js"
 import type { TranscriptProjectionCache } from "./output/transcript-projection-cache.js"
 import type { RuntimeBackgroundLane } from "../background/runtime-background-lane.js"
@@ -23,14 +23,14 @@ import type { CommandKeeper } from "../runtime/command-keeper.js"
 import { createRuntimeSummaryProjection } from "./catalog/runtime-summary-projection.js"
 import { createSessionPlacements } from "../../session/metadata/catalog/session-metadata-store.js"
 import { workflowPlacements } from "../../module-contract/module-catalog.js"
-import { awaitsPlannedContinuation, onPlannedContinuationRetired } from "../../session/control/planned-session-continuation.js"
+import { awaitsContinuation } from "../../session/control/owed-work.js"
 import { keptCommandsOf } from "../../session/command-handover.js"
 import { readSessionDurationFromReader } from "../../session/runtime-facts/session-duration-projection.js"
 import { sharedProcessorClaims } from "../../agent-runtime/tools/bash/execution/processor-claims.js"
 
 interface FrontendProjectionDeps {
   readonly sessionStore: ReturnType<typeof createSessionStore>
-  readonly manager: ReturnType<typeof createSessionManager>
+  readonly manager: SessionManager
   readonly projectRoot: string
   readonly eventReader: AsyncEventStateReadSurface
   readonly projectionReader: AsyncEventStateReadSurface
@@ -61,13 +61,13 @@ export async function createFrontendProjections(scope: RuntimeOwnership, deps: F
   // The session store's output and the keeper's live tails publish on one
   // cursor, so they share the one owner of what that cursor's clients hold.
   const shippedOutput = createShippedOutput({ publish: bus.publish })
-  const outputProjection = scope.own("output-projection", createOutputProjection({ sessionStore, keptOutput: deps.keeper, shipped: shippedOutput, projector: transcriptCache.projector, onStored: deps.onStored, onContinuationRetired: (listener) => onPlannedContinuationRetired(projectionReader, listener) }), (owned) => { owned.dispose() })
+  const outputProjection = scope.own("output-projection", createOutputProjection({ sessionStore, keptOutput: deps.keeper, shipped: shippedOutput, projector: transcriptCache.projector, onStored: deps.onStored }), (owned) => { owned.dispose() })
   const statusProjection = scope.own("status-projection", createStatusProjection({
     sessionStore,
     publish: bus.publish,
     flushOutput: outputProjection.flush,
     outputPosition: (sessionId) => bus.snapshotPosition({ kind: "cursor", cursor: outputCursor(sessionId) }),
-    awaitsContinuation: (sessionId) => awaitsPlannedContinuation({ reader: eventReader, projectionReader, manager }, sessionId),
+    awaitsContinuation: (sessionId) => awaitsContinuation(projectionReader, sessionId),
     recordedActiveMs: async (sessionId) => (await readSessionDurationFromReader(projectionReader, sessionId)).accumulatedActiveMs,
     onStored: eventStore.onStored,
     handedOver: { commands: (sessionId) => keptCommandsOf(eventReader, sessionId), liveCommands: deps.keeper.liveCommands, onChange: deps.keeper.onChange },

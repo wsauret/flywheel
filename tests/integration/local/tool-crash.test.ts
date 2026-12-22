@@ -82,7 +82,7 @@ async function resume(root: string, chat: Chat, mode: Mode, repeat = false) {
   const before = await inspect(project, chat)
   let after
   try {
-    expect(await recoverProject(project, "ownerless")).toEqual({ sessionIds: [sessionId], degraded: [] })
+    expect(await recoverProject(project)).toEqual({ sessionIds: [sessionId], degraded: [] })
     expect((await project.manager.read(sessionId))?.lifecycleState).toBe("inactive")
     after = await inspect(project, chat)
     expect(after.end).toMatchObject({ recorded: true, end: { reason: "crash" } })
@@ -94,7 +94,7 @@ async function resume(root: string, chat: Chat, mode: Mode, repeat = false) {
   } finally { project.store.close() }
   const reopened = openProject(root)
   try {
-    expect(await recoverProject(reopened, "ownerless")).toEqual({ sessionIds: [], degraded: [] })
+    expect(await recoverProject(reopened)).toEqual({ sessionIds: [], degraded: [] })
     expect(await inspect(reopened, chat)).toEqual(after)
     await reopened.manager.updateLifecycleState(sessionId, "active")
     const requests = await runTurn(reopened, chat, mode, "saved", () => {}, repeat ? "repeat" : "resume")

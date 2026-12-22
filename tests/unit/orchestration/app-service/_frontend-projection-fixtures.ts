@@ -135,8 +135,7 @@ export function chatRunner(sessionId: string): ChatRunner {
     resume: () => false,
     holdsRunningTurn: () => false,
     prepareForShutdown: () => {},
-    interruptForReplacement: async () => false,
-    interruptPlannedCut: async () => "running",
+    interruptExitCut: async () => "running",
     hold: async () => NO_MODULE_RUNTIMES,
     capabilities: async () => () => true,
     terminateBackgroundWork: () => {},
@@ -167,8 +166,7 @@ export function workflowRunner(sessionId: string): WorkflowRunner & { readonly s
     prepare: async () => null,
     readQueue: async () => ({ attempts: [], tree: { nodes: [] }, cursor: 0, status: "idle", mutationLog: [] }),
     run: async () => ({ completed: true, attemptsCompleted: 0, attemptsTotal: 0, cost: 0, tokens: 0 }),
-    interruptForReplacement: async () => false,
-    interruptPlannedCut: async () => "ended",
+    interruptForExit: async () => {},
     stepModuleRuntimes: async () => undefined,
     stepBackgroundTasks: () => undefined,
     resume: async () => false,
@@ -270,7 +268,6 @@ export function fakeManager(overrides: Partial<SessionManager> = {}): SessionMan
     unlinkChild: async () => {},
     admitDeletion: async (id) => ({ rootSessionId: id, targets: [] }),
     finalizeDeletionTarget: async () => [],
-    recoverStaleSessions: async () => 0,
     subscribe: (listener) => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

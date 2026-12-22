@@ -5,7 +5,7 @@ import type { BackgroundWorkMeta } from "../background-work/background-work-type
 import type { BackgroundWorkTracking } from "../background-work/background-work.js"
 import { readPendingTurnEnds } from "../chat-session-run-evidence.js"
 import { installedChildSessionHistory } from "../module-session-operations.js"
-import { awaitPlannedChildResumes } from "../planned-session-continuation.js"
+import { awaitOwedChildren } from "../owed-work.js"
 
 /** Gives a parent that a new process restores the child work its wait
  *  parks on, before its loop reads that work. Each child that a person
@@ -19,7 +19,7 @@ export async function restoreChildWork(input: {
   readonly tasks: Pick<BackgroundWorkTracking, "processRecord" | "track">
 }): Promise<void> {
   const interrupted = await personInterruptedChildren(input)
-  await awaitPlannedChildResumes(input)
+  await awaitOwedChildren({ ...input, reader: input.projectionReader, liveStore: input.reader })
   for (const meta of interrupted) {
     // A person can resume the child while this parent opens.
     if (input.tasks.processRecord(meta.id)) continue

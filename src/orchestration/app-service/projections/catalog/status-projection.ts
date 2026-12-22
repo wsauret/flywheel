@@ -5,11 +5,12 @@ import { recordBackgroundFailure } from "../../../../infra/diagnostics/operation
 import type { SessionEntry, SessionStoreReader } from "../../../session-store/types.js"
 import { entryActivity } from "../../../session-store/activity.js"
 import { createSessionViewProjection } from "./session-view-projection.js"
-import { isActiveActivity } from "../../../../protocol/runtime/app-service-types.js"
 import { statusCursor, type StatusView } from "../../../../protocol/session/status-protocol-types.js"
 import type { RuntimePosition, RuntimeUiPatch, RuntimeUiPatchInput } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { CommandKeeper } from "../../runtime/command-keeper.js"
 import { toReplyWaitViews, type OpenReplyWaitView } from "../../../session/control/messaging/reply-waits.js"
+import { changesConversationContinuation } from "../../../session/control/chat-session-run-evidence.js"
+import { installedChildSessionHistory } from "../../../session/control/module-session-operations.js"
 import { displayedReplyWait } from "../../../../protocol/client/work/session-controls.js"
 import type { ProcessorClaims } from "../../../agent-runtime/tools/bash/execution/processor-claims.js"
 
@@ -19,7 +20,7 @@ export interface StatusProjection {
   snapshot(sessionId: string): Promise<StatusView | null>
   /** Projects the session again from what it is now and publishes what
    *  changed: for a change its store entry does not show, such as the end
-   *  of a planned continuation. */
+   *  of an automatic continuation. */
   refresh(sessionId: string): void
   dispose(): void
 }
@@ -29,14 +30,13 @@ export interface StatusProjectionDeps {
   readonly publish: (input: RuntimeUiPatchInput) => RuntimeUiPatch
   readonly flushOutput: (sessionId: string) => Promise<void>
   readonly outputPosition: (sessionId: string) => RuntimePosition
-  /** Whether a successor will continue the session a planned replacement
-   *  cut (`awaitsPlannedContinuation`). */
+  /** Whether the runtime will continue the session without a person's action. */
   readonly awaitsContinuation: (sessionId: string) => Promise<boolean>
   /** The active time the session's facts record, which a session no runner
    *  holds shows. */
   readonly recordedActiveMs: (sessionId: string) => Promise<number>
-  /** Committed facts. The turn-end record and the child pause that answer
-   *  `awaitsContinuation` can land after the runner last changed. */
+  /** Committed facts that can change `awaitsContinuation` after the runner
+   *  last changed or when no runner holds the session. */
   readonly onStored: (listener: (facts: readonly StoredFact[]) => void) => () => void
   /** The running commands a previous build handed to a session no runner
    *  holds that the executor's keeper holds, and the keeper's word that they
@@ -62,19 +62,19 @@ export interface StatusProjectionDeps {
 }
 
 /** The turn a session shows: its activity, and whether the turn is parked
- *  on background work. A session at rest that a successor will continue
- *  after a planned replacement shows `waiting`, as a turn that has sent its
- *  request does, from the cut until the successor resumes it: the
- *  replacement is invisible, so no surface shows the session idle or offers
- *  Resume for it (PI-REMOTE-012). While such a session stores a reply wait,
- *  its turn shows parked on the wait, which the successor's run registers
- *  again, so its card and its viewer name the wait across the replacement
- *  (`replyWaitLabel`). A waiter that a person interrupted owes no
+ *  on background work. A session at rest that will continue automatically
+ *  shows `waiting`, not idle, and offers no Resume (PI-REMOTE-012).
+ *  If it stores a reply wait, its card and viewer name that wait until the
+ *  next runner registers it again. A waiter that a person interrupted owes no
  *  continuation, so its turn shows parked on nothing. */
 export async function presentedTurn(status: Pick<StatusView, "activity" | "waitingOnBackgroundWork" | "replyWaits">, awaitsContinuation: () => Promise<boolean>): Promise<Pick<StatusView, "activity" | "waitingOnBackgroundWork">> {
   const { activity, waitingOnBackgroundWork, replyWaits } = status
-  if ((activity !== "idle" && activity !== "absent") || !await awaitsContinuation()) return { activity, waitingOnBackgroundWork }
+  if (!readsContinuation(activity) || !await awaitsContinuation()) return { activity, waitingOnBackgroundWork }
   return { activity: "waiting", waitingOnBackgroundWork: waitingOnBackgroundWork || replyWaits.length > 0 }
+}
+
+function readsContinuation(activity: StatusView["activity"]): boolean {
+  return activity === "idle" || activity === "absent"
 }
 
 /** The status stream of every live session, and of a session no runner
@@ -99,14 +99,22 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
     displayedStatus.set(sessionId, { key, startedAt })
     return startedAt
   }
-  // A continuation that cannot be read shows the session as its runner
-  // reports it, and never fails the status stream.
-  const readContinuation = async <T>(sessionId: string, read: () => Promise<T>, unread: T): Promise<T> => {
+  // Resting entries reuse the last successful read until a continuation
+  // change. For unheld sessions, keep only the waiting status already shown,
+  // so a later interrupt can withdraw it.
+  const continuation = new Map<string, boolean>()
+  const readContinuation = async (sessionId: string, held: boolean): Promise<boolean> => {
+    const known = continuation.get(sessionId)
+    if (held && known !== undefined) return known
     try {
-      return await read()
+      const waiting = await deps.awaitsContinuation(sessionId)
+      if (held || waiting) continuation.set(sessionId, waiting)
+      else continuation.delete(sessionId)
+      return waiting
     } catch (error) {
-      log.warn("a session's planned continuation could not be read; its status shows its own activity", { sessionId, error: errorMessage(error) })
-      return unread
+      continuation.delete(sessionId)
+      log.warn("a session's continuation could not be read; its status shows its own activity", { sessionId, error: errorMessage(error) })
+      return false
     }
   }
   // The reply waits of each session as last read. Only their own change
@@ -126,7 +134,9 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
   }
   const view = async (sessionId: string, entry: SessionEntry): Promise<StatusView> => {
     const replyWaits = await replyWaitsOf(sessionId)
-    const turn = await presentedTurn({ activity: entryActivity(entry), waitingOnBackgroundWork: entry.waitingOnBackgroundWork, replyWaits }, () => readContinuation(sessionId, () => deps.awaitsContinuation(sessionId), false))
+    const activity = entryActivity(entry)
+    if (!readsContinuation(activity)) continuation.delete(sessionId)
+    const turn = await presentedTurn({ activity, waitingOnBackgroundWork: entry.waitingOnBackgroundWork, replyWaits }, () => readContinuation(sessionId, true))
     if (turn.activity === "idle") await deps.flushOutput(sessionId)
     const sourceStart = turn.activity === entryActivity(entry) || (turn.waitingOnBackgroundWork && replyWaits.length > 0) ? entry.activityStartedAt : null
     const startedAt = displayedStart(sessionId, turn, replyWaits, sourceStart)
@@ -134,14 +144,8 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
     const kept = deps.handedOver.liveCommands(sessionId, entry.conversationId)
     return kept?.length ? { ...status, activeBackgroundCommands: withKept(status.activeBackgroundCommands, kept) } : status
   }
-  // The sessions no runner holds whose working status this projection last
-  // projected: a fact of such a session, such as a person's turn end over
-  // the planned cut, can end its continuation.
-  const continuingUnheld = new Set<string>()
   const unheld = async (sessionId: string): Promise<StatusView | null> => {
-    const continuing = await readContinuation(sessionId, () => deps.awaitsContinuation(sessionId), false)
-    if (continuing) continuingUnheld.add(sessionId)
-    else continuingUnheld.delete(sessionId)
+    const continuing = await readContinuation(sessionId, false)
     const handedOver = await deps.handedOver.commands(sessionId)
     if (!continuing && handedOver.length === 0) {
       displayedStatus.delete(sessionId)
@@ -169,29 +173,35 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
     },
     same: sameStatus,
   })
-  const refresh = (sessionId: string): void => {
+  const reproject = (sessionId: string, rereadContinuation = false): void => {
     void projection.run(sessionId, async () => {
       const entry = deps.sessionStore.get(sessionId)
+      if (rereadContinuation && entry) continuation.delete(sessionId)
       projection.set(sessionId, entry === undefined ? await unheld(sessionId) : await projection.project(sessionId, entry, { fresh: true }))
     }).catch((error: unknown) => { recordBackgroundFailure(log, "status refresh", { sessionId }, error) })
   }
-  const unsubscribeHandedOver = deps.handedOver.onChange(refresh)
-  const unsubscribeProcessorHolds = deps.processorHolds.onHoldsChanged(refresh)
+  const refresh = (sessionId: string): void => reproject(sessionId, true)
+  const unsubscribeHandedOver = deps.handedOver.onChange(reproject)
+  const unsubscribeProcessorHolds = deps.processorHolds.onHoldsChanged(reproject)
   const unsubscribeReplyWaits = deps.replyWaits.onChange((sessionId) => {
     replyWaitReads.delete(sessionId)
-    refresh(sessionId)
+    reproject(sessionId)
   })
-  // The facts of a session at rest refresh it: a cut's turn-end record, or
-  // its child's pause, can land after the runner reported rest, and the
-  // session shows working from then on; a person's turn end over the cut
-  // ends that, whether or not a runner holds the session. A running
-  // session's facts change nothing its status reads, and its next store
-  // change projects it again.
+  const childRunFacts = installedChildSessionHistory().factTypes
+  // A cut, resume, or child pause can land after the runner last changed.
+  // A runner can also run and rest before its store update projects. Any
+  // continuation evidence it still has must be invalidated by those facts.
   const unsubscribeStored = deps.onStored((facts) => {
-    for (const sessionId of new Set(facts.map((fact) => fact.sessionId))) {
+    const changed = new Set<string>()
+    for (const fact of facts) {
+      const { sessionId, type } = fact
+      if (changed.has(sessionId)) continue
       const entry = deps.sessionStore.get(sessionId)
-      if (entry === undefined ? continuingUnheld.has(sessionId) : !isActiveActivity(entryActivity(entry))) refresh(sessionId)
+      if (entry === undefined ? continuation.get(sessionId) !== true : !continuation.has(sessionId) && !readsContinuation(entryActivity(entry))) continue
+      if (type === "session.created" || type === "session.lifecycle.changed" || type === "session.deleted" || type === "session.representation.retired"
+        || fact.aggregateId === `workflow:${sessionId}` || childRunFacts.includes(type) || changesConversationContinuation(fact)) changed.add(sessionId)
     }
+    for (const sessionId of changed) refresh(sessionId)
   })
   return {
     snapshot(sessionId) {
@@ -199,6 +209,8 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
       // differences so all clients retain the same settlement barrier.
       return projection.run(sessionId, async () => {
         const entry = deps.sessionStore.get(sessionId)
+        // A snapshot also sees a capacity cell written without a companion fact.
+        if (entry) continuation.delete(sessionId)
         const status = entry ? await projection.project(sessionId, entry) : await unheld(sessionId)
         projection.set(sessionId, status)
         return status
@@ -210,7 +222,7 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
       unsubscribeProcessorHolds()
       unsubscribeReplyWaits()
       unsubscribeStored()
-      continuingUnheld.clear()
+      continuation.clear()
       displayedStatus.clear()
       replyWaitReads.clear()
       projection.dispose()

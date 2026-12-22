@@ -18,11 +18,11 @@ import { publishWorkerAttempt } from "./_workflow-host-fixtures.js"
 
 const temporary = temporaryDirectories()
 
-/** Two started agents of workflow `wf`. The interruption `by`, a planned
- *  replacement unless named, cut a batch of agent `a` whose message_session
+/** Two started agents of workflow `wf`. The interruption `by`, an exit
+ *  unless named, cut a batch of agent `a` whose message_session
  *  call only an open reply wait of `a` marks as a wait. The owner and the
  *  waits read through `gate(reader)`. */
-async function cutOnWait(gate: (reader: AsyncEventStateReadSurface) => AsyncEventStateReadSurface = (reader) => reader, by: TurnInterruption = "replacement") {
+async function cutOnWait(gate: (reader: AsyncEventStateReadSurface) => AsyncEventStateReadSurface = (reader) => reader, by: TurnInterruption = "exit") {
   const dir = temporary("flywheel-started-agents-")
   const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
   const reader = asAsyncEventReadSurface(store)

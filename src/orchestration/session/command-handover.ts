@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightRecord } from "../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import type { WatchLimiterState } from "../agent-runtime/tools/bash/execution/watch-stream.js"
@@ -33,7 +34,6 @@ export const COMMAND_HANDOVER_IN_FLIGHT_KIND = "session.command_handover"
  *    the command over, or the keeper at the command's end, retires the row. */
 export type CommandHandoverRow = {
   readonly version: 1
-  readonly handoffId: string
   readonly sessionId: string
   readonly conversationId: string
   readonly processId: string
@@ -70,9 +70,9 @@ export interface StoredCommandHandover {
   readonly raw: string
 }
 
-const REQUIRED_TEXT = ["handoffId", "sessionId", "conversationId", "processId", "description", "logPath", "recordPath", "channel", "token"] as const
+const REQUIRED_TEXT = ["sessionId", "conversationId", "processId", "description", "logPath", "recordPath", "channel", "token"] as const
 const OPTIONAL_TEXT = ["toolUseId", "parentToolUseId", "modelRequestId", "summary", "privateCopyHome"] as const
-const KNOWN_KEYS: ReadonlySet<string> = new Set(["version", ...REQUIRED_TEXT, ...OPTIONAL_TEXT, "pid", "startedAtMs", "deadlineAtMs", "kept", "watch"])
+const KNOWN_KEYS: ReadonlySet<string> = new Set(["version", "handoffId", ...REQUIRED_TEXT, ...OPTIONAL_TEXT, "pid", "startedAtMs", "deadlineAtMs", "kept", "watch"])
 
 /** Records that the command the row names is being handed to the next build,
  *  and answers the row as stored. Written before the handover word, so a
@@ -85,7 +85,7 @@ export async function writeCommandHandover(input: {
 }): Promise<StoredCommandHandover> {
   const { reader, writer } = input
   const row: CommandHandoverRow = { version: 1, ...input.row }
-  await writer.putInFlight(row.sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, row)
+  await writer.putInFlight(row.sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, storedRow(row))
   const stored = (await reader.readInFlight(row.sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND)).find((candidate) => candidate.key === row.processId)
   if (stored === undefined) throw new Error(`Command handover row ${row.processId} was not stored`)
   return { row, raw: stored.raw }
@@ -107,13 +107,6 @@ export async function allCommandHandoversAsync(reader: AsyncEventStateReadSurfac
   const { stored, unreadable } = await readHandovers(reader, await reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND))
   if (unreadable.length > 0) warnUnreadable({ sessions: new Set(unreadable.map((entry) => entry.sessionId)).size }, unreadable)
   return stored
-}
-
-/** The rows this release can read that hand commands over under
- *  `handoffId`, of every session in the store: what the successor that
- *  consumes the handoff adopts. */
-export async function commandHandoversForAsync(reader: AsyncEventStateReadSurface, handoffId: string): Promise<readonly StoredCommandHandover[]> {
-  return (await allCommandHandoversAsync(reader)).filter((stored) => stored.row.handoffId === handoffId)
 }
 
 /** The commands handed to `sessionId` that the executor's keeper holds, as
@@ -196,9 +189,16 @@ export async function retireCommandHandover(writer: AsyncEventWriter, stored: St
  *  now: nothing when another consumer retired it first. */
 export async function markCommandKept(reader: Pick<AsyncEventStateReadSurface, "readInFlight">, writer: AsyncEventWriter, stored: StoredCommandHandover): Promise<StoredCommandHandover | undefined> {
   const row: CommandHandoverRow = { ...stored.row, kept: true }
-  if (!await writer.swapInFlight(row.sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, stored.raw, row)) return undefined
+  if (!await writer.swapInFlight(row.sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, stored.raw, storedRow(row))) return undefined
   const marked = (await reader.readInFlight(row.sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND)).find((candidate) => candidate.key === row.processId)
   return marked === undefined ? undefined : { row, raw: marked.raw }
+}
+
+/** The row as it is written. No reader uses its handoff id. A build before
+ *  2026-12-21, which a rollback can start, refuses a row without one. Remove
+ *  it after 2027-06-21. */
+function storedRow(row: CommandHandoverRow): CommandHandoverRow & { readonly handoffId: string } {
+  return { ...row, handoffId: randomUUID() }
 }
 
 /** Reads one stored row strictly as version 1: exactly its keys, each of its
@@ -212,11 +212,11 @@ export function decodeCommandHandover(record: InFlightRecord, sessionId: string)
     return typeof field === "string" && field.length > 0 ? field : undefined
   }
   const required = REQUIRED_TEXT.map(text)
-  const [handoffId, rowSessionId, conversationId, processId, description, logPath, recordPath, channel, token] = required
+  const [rowSessionId, conversationId, processId, description, logPath, recordPath, channel, token] = required
   const { pid, startedAtMs, deadlineAtMs, kept } = value
   const watch = decodeWatchPlace(value.watch)
   if (
-    handoffId === undefined || conversationId === undefined || processId === undefined || description === undefined
+    conversationId === undefined || processId === undefined || description === undefined
     || logPath === undefined || recordPath === undefined || channel === undefined || token === undefined
     || rowSessionId !== sessionId || processId !== record.key
     || !isCount(pid) || pid === 0 || !isCount(startedAtMs) || (deadlineAtMs !== undefined && !isCount(deadlineAtMs)) || (kept !== undefined && kept !== true) || watch === null
@@ -229,7 +229,6 @@ export function decodeCommandHandover(record: InFlightRecord, sessionId: string)
   const privateCopyHome = text("privateCopyHome")
   return {
     version: 1,
-    handoffId,
     sessionId,
     conversationId,
     processId,

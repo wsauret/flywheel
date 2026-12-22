@@ -4,7 +4,7 @@ import { createEmit, EventBus, type EmitFn } from "../../../infra/substrate/even
 import { EventReaderService, EventStoreWriterService } from "../../../infra/substrate/store/event-store-effect.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { DEFAULT_BUDGET, toBudgetLimits } from "../../../workflows/run/budget.js"
-import { interruptedTurnEnd, isRuntimeInterruption, type ControlInterruption, type PlannedCutInterrupt, type TurnInterruption, type WorkflowInterruption } from "../../session/conversation/turn-end-record.js"
+import { interruptedTurnEnd, isRuntimeInterruption, type ControlInterruption, type TurnInterruption, type WorkflowInterruption } from "../../session/conversation/turn-end-record.js"
 import { readWorkflowAgentTurnEnds } from "../../session/control/chat-session-run-evidence.js"
 import { startedAgents } from "../../../workflows/vm/host/host-commit-controller.js"
 import { parentMayContinue, workflowStepCut, type ChildCut } from "../../session/control/child-continuation.js"
@@ -42,7 +42,7 @@ const ABORT_REASONS = {
   person: "Workflow stopped by a person",
   agent: "Workflow stopped by its parent agent",
   runtime: "Workflow paused because the runtime stopped",
-  replacement: "Workflow paused for a runtime replacement",
+  exit: "Workflow paused until the runtime starts again",
 } as const satisfies { readonly [cause in WorkflowInterruption]: string }
 
 export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): WorkflowRunner {
@@ -143,7 +143,6 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       workflow: opts.workflow,
       description,
       startMode: opts.startMode,
-      ...(opts.continuationAuthority === undefined ? {} : { continuationAuthority: opts.continuationAuthority }),
       ...(opts.explicitResume === undefined ? {} : { explicitResume: opts.explicitResume }),
       projectRoot,
       executionCwd,
@@ -207,7 +206,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     const failure = await created.host.preflight()
     if (!failure) await readQueue()
     const recorded = await workflowRunReader(opts.projectionReader).readCut(sessionId)
-    if (recorded && (opts.startMode === "launch" || automaticWake(opts.wake))) {
+    if (recorded && recorded.by !== "replacement" && (opts.startMode === "launch" || automaticWake(opts.wake))) {
       if (startedAgents(committedQueue).length === 0) agentInputs.interrupt(WHOLE_WORKFLOW, recorded.by)
     }
     else if (recorded) await recordWholeCut(null)
@@ -349,27 +348,16 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     })
   }
 
-  /** An interrupt by `by` of the agent that a planned replacement's cut
-   *  ended (`PlannedCutInterrupt`): the agent's worker that holds the
-   *  conversation records the turn end that names `by` through its own
-   *  writer and shows it; `ended` when no worker holds it. */
-  function interruptPlannedCut(by: ControlInterruption, address = WHOLE_WORKFLOW): Promise<PlannedCutInterrupt> {
-    return Log.runWithSession(sessionId, async () => await (createdRuntime?.interruptPlannedCut(by, agentInputs.reached(address)) ?? "ended"))
-  }
-
-  /** A planned replacement's cut of the running agents: each parks and
-   *  records its turn end as interrupted by the runtime, and the shutdown
-   *  that follows pauses the workflow with each attempt's conversation kept,
-   *  so the successor's Resume re-enters them and never restarts an attempt. */
-  async function interruptForReplacement(): Promise<boolean> {
+  /** The runtime's cut of the running agents as it stops: each parks and
+   *  records its turn end, and the abort that follows pauses the run with
+   *  each attempt's conversation kept, so the next start re-enters them and
+   *  never restarts an attempt. */
+  async function interruptForExit(): Promise<void> {
     const ended = runSettled
-    const cutAttempts = Log.runWithSession(sessionId, () => interruptTurns("replacement"))
-    if (cutAttempts === undefined) return false
+    const cutAttempts = Log.runWithSession(sessionId, () => interruptTurns("exit"))
+    if (cutAttempts === undefined) return
     showInterrupt(cutAttempts)
-    const parked = createdRuntime?.awaitWorkerParks(cutAttempts) ?? Promise.resolve()
-    if (ended) await Promise.race([parked, ended])
-    else await parked
-    return true
+    await Promise.race([createdRuntime?.awaitWorkerParks(cutAttempts), ...ended ? [ended] : []])
   }
 
   /** Continues the agent a person interrupted inside its own attempt and
@@ -629,8 +617,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     interrupt,
     interruption,
     cut,
-    interruptForReplacement,
-    interruptPlannedCut,
+    interruptForExit,
     stepModuleRuntimes,
     stepBackgroundTasks: (conversationId) => running ? createdRuntime?.workerBackgroundTasks(conversationId) : undefined,
     resume,

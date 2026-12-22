@@ -103,7 +103,7 @@ async function activateOnce(deps: ReactivationDeps, sessionId: string): Promise<
       if (exchangeOwner !== "live" && dirty && defer) {
         await defer(sessionId, view.conversationId, exchangeOwner)
       } else if (exchangeOwner === "gone" && chatExchangeOwner(deps, sessionId) === "gone") {
-        if (dirty && !protectedPending) await tree.recordInterruptedTurn("crash", { ownerDead: gaps.length > 0, protectedToolUseIds })
+        if (dirty && !protectedPending) await tree.recordInterruptedTurn({ ownerDead: gaps.length > 0, protectedToolUseIds })
         await recoverSessionHistory({
           ...treeOptions, reader: deps.projectionReader, projectionReader: deps.projectionReader,
           fallbackConversationId: view.conversationId, protectedToolUseIds,

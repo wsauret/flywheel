@@ -169,7 +169,7 @@ Shutdown bounds form one nested chain: an executor's own hard-exit bound lies in
 
 ## ARCH-RUNTIME-028: Account shutdown withdraws from discovery before it drains
 
-Account shutdown first withdraws from discovery, stopping its listener and removing its identity record, so a successor can claim the address while it drains. Nothing removes the address after that, and a start removes a stale address only when its probe proves that nobody listens. The drain settles every project under the drain bound, a successor's open of a still-closing project waits for its release, and an unsettled project is reported only after every sibling has settled.
+Account shutdown first withdraws from discovery, stopping its listener and removing its identity record, so a successor can claim the address while it drains. Nothing removes the address after that, and a start removes a stale address only when its probe proves that nobody listens. The drain settles each project under the drain bound and reports an unsettled project only after every sibling settles. A successor waits for a still-closing project to release its claim and refuses the open if that wait reaches the drain bound.
 
 ## ARCH-RUNTIME-029: Disposal is ordered and awaited
 
@@ -186,9 +186,9 @@ A floating abort on the account, executor, background, or maintenance thread is 
 The account service makes way through one replacement owner for a newer build, a changed registration or dev-lane source, a return to the lane's last proved build, or a person's restart. A build supersedes a service only when the installed current build differs from its executing build, read from its own executable at start. A client's cutover request is a hint that the service checks. No running process replaces its own executable. A replacement waits, with no deadline, only for unreturned admitted calls and projects still opening or recovering. An executor proven wedged meanwhile is ended as after a crash.
 Not: Retiring a service on protocol difference or when its connection count reaches zero.
 
-## ARCH-RUNTIME-032: Recovery and planned handoff stay within the serving lane
+## ARCH-RUNTIME-032: A project left open continues at its next open
 
-A lane records the projects that may need recovery, including those in a planned handoff. The successor checks only those projects after listening and off the attach path. A planned handoff includes late admissions and preserves command adoption and attached surfaces. Each owed continuation runs at most once through ordinary resume. Other lanes never consume it.
+A project that a service leaves with work continues at the next open. A service marks each project from its claim until it closes it with nothing left to do. The next service of that lane opens each marked project after listening and off the attach path, once the earlier service has let go. Whichever service opens the project first continues its work, at most once per cut, through ordinary resume.
 
 ## ARCH-RUNTIME-033: Running commands cross a replacement and are never rerun
 

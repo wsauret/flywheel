@@ -3,8 +3,8 @@
  *
  * An agent that finds every route spent until a stated time waits for that
  * time and then continues its own turn. Before it waits, it records one
- * continuation row for its session, in the home of the planned-replacement
- * rows, with the time it continues at. The account learns the project's
+ * capacity-wait cell for its session (`capacity-wait-cell.ts`), with the
+ * time it continues at. The account learns the project's
  * earliest owed time first and acknowledges it, and only then is the row
  * written, so no row exists that the account cannot wake: an account wake
  * with no row finds nothing to continue. The row outlives the process: the
@@ -29,8 +29,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { capacityWaitReasonText, type CapacityWaitReason, type SessionNotice } from "../../../infra/substrate/events/session-notice.js"
-import { authorizePlannedSessionContinuation, capacityContinuations, retirePlannedSessionContinuation } from "./planned-session-continuation.js"
-import { continuationTargetId, readPlannedSessionContinuationAsync, type PlannedContinuationTarget } from "../conversation/tree/planned-continuation-cell.js"
+import { dropCapacityWait, putCapacityWait, readCapacityWaits } from "./capacity-wait-cell.js"
 
 const log = Log.create({ service: "capacity-wait" })
 
@@ -205,7 +204,7 @@ const ledgers = new WeakMap<AsyncEventStateReadSurface, CapacityLedger>()
 
 /** Registers the one capacity ledger of an executor's event store. `store`
  *  is the store every agent's live control registers with; `reader` and
- *  `writer` read and write the continuation rows. `recordWake` tells the
+ *  `writer` read and write the cells. `recordWake` tells the
  *  account the project's earliest owed time and resolves once the account
  *  recorded it; absent where no account serves the project. */
 export function registerCapacityWaits(store: AsyncEventStateReadSurface, rows: {
@@ -218,7 +217,7 @@ export function registerCapacityWaits(store: AsyncEventStateReadSurface, rows: {
     reader: rows.reader, writer: rows.writer, recordWake: rows.recordWake,
     // One read of the project's rows, on first use, which every later change advances.
     get rows() {
-      loaded ??= capacityContinuations(rows.reader).then((owed) => new Map(owed.map(({ target, continuesAt }) => [continuationTargetId(target), continuesAt] as const)))
+      loaded ??= readCapacityWaits(rows.reader).then((waits) => new Map(waits.map(({ sessionId, continuesAt }) => [sessionId, continuesAt] as const)))
       return loaded
     },
     held: new Set(), chains: new Map(), waiting: new Map(), wake: undefined, closed: false,
@@ -327,16 +326,11 @@ async function endServingWaits(ledger: CapacityLedger, wake: CapacityWake, waite
   if (ended.length > 0) DebugLog.record({ type: "agent.capacity_wait.woken", payload: { checks: groups.size, ended: ended.length, sessionIds: ended } })
 }
 
-/** The authority of the capacity wait of `target`'s session, or undefined
- *  when no ledger is registered for `store`. `runId` is the child run a
- *  `subagent` row continues. */
-export function capacityWaitAuthority(
-  store: AsyncEventStateReadSurface,
-  input: { readonly target: PlannedContinuationTarget; readonly runId?: string },
-): CapacityWaitAuthority | undefined {
+/** The authority of the session's capacity wait, or undefined when no ledger
+ *  is registered for `store`. */
+export function capacityWaitAuthority(store: AsyncEventStateReadSurface, sessionId: string): CapacityWaitAuthority | undefined {
   const ledger = ledgers.get(store)
   if (!ledger) return undefined
-  const sessionId = continuationTargetId(input.target)
   return {
     arm: (atMs, unserved) => inChain(ledger, sessionId, async () => {
       const rows = await ledger.rows
@@ -345,14 +339,7 @@ export function capacityWaitAuthority(
       ledger.held.add(sessionId)
       try {
         await ledger.recordWake?.(earliest(rows))
-        const current = await readPlannedSessionContinuationAsync(ledger.reader, sessionId)
-        // A replacement's row of the session stays: its successor continues
-        // the session, which waits again there.
-        if (current?.handoffId === undefined && (current?.continuesAt !== atMs || current.unserved?.model !== unserved?.model || current.unserved?.reason !== unserved?.reason)) {
-          await authorizePlannedSessionContinuation({ reader: ledger.reader, writer: ledger.writer, continuation: {
-            target: input.target, ...(input.runId === undefined ? {} : { runId: input.runId }), continuesAt: atMs, ...(unserved === undefined ? {} : { unserved }),
-          } })
-        }
+        await putCapacityWait(ledger.writer, { sessionId, continuesAt: atMs, ...(unserved === undefined ? {} : { unserved }) })
       } catch (error) {
         if (before === undefined) rows.delete(sessionId)
         else rows.set(sessionId, before)
@@ -387,7 +374,7 @@ function withdraw(ledger: CapacityLedger, sessionId: string, reason: CapacityWai
     if (!ledger.held.delete(sessionId) && options.heldOnly) return
     const rows = await ledger.rows
     if (!rows.delete(sessionId)) return
-    await retirePlannedSessionContinuation({ reader: ledger.reader, writer: ledger.writer, sessionId, capacity: true })
+    await dropCapacityWait(ledger.writer, sessionId)
     recordCapacityWait("withdrawn", { sessionId, reason })
     // A wake later than the account holds is harmless: the account opens
     // the project, which finds nothing owed and reports the time again.
