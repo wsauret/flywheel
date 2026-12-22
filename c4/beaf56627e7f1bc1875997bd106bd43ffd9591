@@ -1,0 +1,34 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 333
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 351,355,643
+src/orchestration/agent-runtime/loop/agent-loop-input-consumer.ts
+  h_4b47e9e4a8b456 6,11,41,141-147,149,151-152,156,162-164,230-232,242
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 176-177,265,280,567,580
+src/orchestration/agent-runtime/tools/bash/execution/running-command-check.ts
+  h_4b47e9e4a8b456 4,6-8,22,35,44-48,50-62,90-91,96
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 20,217-218
+tests/unit/orchestration/agent-runtime/loop/agent-loop-input-consumer.test.ts
+  h_4b47e9e4a8b456 1,90-91,93-113,117,122-123,125,131-133,137,140-141,145-146,151
+tests/unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.ts
+  h_4b47e9e4a8b456 9,203,210
+tests/unit/orchestration/agent-runtime/tools/bash/execution/running-command-check.test.ts
+  h_4b47e9e4a8b456 1,7-8,10-11,29-46,48-92,113
+tests/unit/orchestration/agent-runtime/tools/bash/execution/shell-resource-admission.test.ts
+  h_4b47e9e4a8b456 105-107
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c4beaf56627e7f1bc1875997bd106bd43ffd9591",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
