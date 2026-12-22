@@ -9,6 +9,7 @@ import { executePreparedTool, prepareToolCall, type ToolExecutionGateInput } fro
 import type { ExperimentGuardSnapshot, RuntimeTool, RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js"
 import { editDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/edit.js"
 import { readDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/read/read.js"
+import { createGenerateImageTool } from "../../../../../../src/orchestration/modules/image-generation/tool.js"
 import { createBashDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js"
 import { loadBashParser } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js"
 import { planToolExposure } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js"
@@ -148,6 +149,28 @@ describe("experiment gate through tool dispatch", () => {
     expect(await dispatch("bash", { command: "echo changed > linked/a" }, linked)).toEqual(expected)
     expect(await dispatch("edit", { path: "linked/a", edits: [{ old_string: "kept", new_string: "changed" }] }, linked)).toEqual(expected)
     expect(fs.readFileSync(path.join(workDir, "actual", "a"), "utf8")).toBe("kept\n")
+  })
+
+  it("vetoes a picture that sends a sealed reference or lands on a protected path, before any request", async () => {
+    const requests: string[] = []
+    const picture = createGenerateImageTool({
+      images: {
+        standing: () => ({ kind: "unavailable", reason: "unused" }),
+        generate: async () => { requests.push("sent"); throw new Error("a request left") },
+      },
+      limits: { edgeMultiple: 16 },
+    })
+    tools.set("generate_image", picture)
+    fs.symlinkSync(path.join(workDir, "secret"), path.join(workDir, "alias"), "junction")
+    const draw = (args: RuntimeToolInput, sealed = guard) => dispatch("generate_image", { prompt: "a harbor", path: "art/new.png", ...args }, () => sealed)
+    for (const reference of ["secret/key", " secret/key ", path.join(workDir, "secret", "key"), "alias/key"]) {
+      expect(await draw({ references: ["img-0123456789ab", reference] })).toEqual({ content: "experiment guard: secret/key is protected by the charter", outcome: "error" })
+    }
+    // A charter that seals the link seals the directory that it leads to.
+    expect(await draw({ references: ["secret/key"] }, { ...guard, sealedPaths: ["alias/**"] })).toEqual({ content: "experiment guard: secret/key is protected by the charter", outcome: "error" })
+    expect(await draw({ path: "goldens/new.png" }, { ...guard, protectedPaths: ["goldens/**"] })).toEqual({ content: "experiment guard: goldens/new.png is protected by the charter", outcome: "error" })
+    expect(requests).toEqual([])
+    expect((await draw({})).content).toContain("a request left")
   })
 
   it("allows a shell call that only reads a protected path or writes elsewhere", async () => {

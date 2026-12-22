@@ -84,6 +84,39 @@ describe("nestedFactProjectionEvents", () => {
     expect(projector.getBlocks()[1]).not.toHaveProperty("invocationBody")
   })
 
+  // PI-INTERACTION-223: the script's result names the call that made each image, so a dropped image, a cut result, or
+  // a file that holds the text of an image line changes no other row.
+  it("states on each row of a script the images that its own call produced", () => {
+    const run = (imageCalls: string[] | undefined) => {
+      const projector = new OutputProjector({ executionCwd: "/workspace" })
+      projector.apply({ type: "tool-input-complete", toolUseId: "code-1", name: "code", input: { source: "nested calls" }, timestamp: 1 })
+      const nested = (sequence: number, content: string) => [
+        stored("tool.input.completed", "agent", {
+          toolUseId: `code-1#${sequence}`, toolName: "capture", input: { page: String(sequence) }, inputBytes: 12, inputSha256: "hash", inputPreview: "preview",
+          executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, parentToolUseId: "code-1",
+        }),
+        stored("tool.result.recorded", "flywheel", { toolUseId: `code-1#${sequence}`, outcome: "ok", content, parentToolUseId: "code-1" }),
+      ]
+      // The third call's file holds the text of an image line, and the second call's image is not on the result.
+      for (const fact of [...nested(2, "two\n[image image/jpeg]"), ...nested(3, "[image image/png]\nnotes"), ...nested(1, "page\n[image image/png]\n[image image/png]")]) {
+        for (const event of nestedFactProjectionEvents(fact)) projector.apply(event)
+      }
+      projector.apply({
+        type: "tool-result", toolUseId: "code-1", outcome: "ok", timestamp: 9, ...(imageCalls ? { details: { imageCalls } } : {}),
+        content: [{ type: "text", text: "done" }, { type: "image", mediaType: "image/png", data: "first-bytes", source: "a.png" }, { type: "image", mediaType: "image/png", data: "second-bytes" }],
+      })
+      expect(JSON.stringify(projector.getBlocks())).not.toContain("-bytes")
+      return projector.getBlocks().flatMap((block) => block.kind === "tool" && block.name === "capture" ? [[block.id, block.imageCount, block.imageText, block.content]] : [])
+    }
+    expect(run(["code-1#1", "code-1#1"])).toEqual([
+      ["code-1#2", undefined, undefined, "two\n[image image/jpeg]"],
+      ["code-1#3", undefined, undefined, "[image image/png]\nnotes"],
+      ["code-1#1", 2, "[image: a.png]\n[image: image/png]", "page"],
+    ])
+    // A result that names no producer, as every earlier build stored it, leaves the rows without a picture.
+    expect(run(undefined).map(([, count]) => count)).toEqual([undefined, undefined, undefined])
+  })
+
   it("ignores supported top-level facts and unrelated facts", () => {
     expect(nestedFactProjectionEvents(stored("tool.result.recorded", "flywheel", {
       toolUseId: "top-1",

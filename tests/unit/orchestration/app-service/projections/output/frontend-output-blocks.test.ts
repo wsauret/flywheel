@@ -98,6 +98,11 @@ describe("projectFrontendOutputBlock", () => {
       ...plain, imageCount: 1,
     })
   })
+
+  it("leaves the images of an operation out of a card's compact row", () => {
+    expect(compactGroupChild({ ...child("shot"), imageCount: 2, imageText: "[image: shot.png]\n[image: b.png]" })).toEqual(child("shot"))
+  })
+
   it("ships the card's activity and count without reading child rows", () => {
     const undisclosedChild = child("undisclosed")
     const children = Array.from({ length: 500 }, () => undisclosedChild)

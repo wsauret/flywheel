@@ -308,7 +308,7 @@ Not: Accepting another client's snapshot, a running read, or a workspace waterma
 
 ## ARCH-PROTOCOL-059: Large bodies stay out of transcript rows
 
-A live tool result over the inline limit leaves its row with a line count. A collapsed tool input body leaves a byte count. Clients read both bodies on demand. A user message row carries an image count, and a question row carries the media type and size of each image; a client reads image bytes on demand. A body whose identity has retired returns an explicit missing result that the client never keeps as a body. Long streaming text splits into bounded appends applied in order.
+A live tool result over the inline limit leaves its row with a line count. A collapsed tool input body leaves a byte count. Clients read both bodies on demand. User message rows and tool rows carry an image count. A tool row also names each image, and a question row carries each image's media type and size. A client reads image bytes on demand. A body whose identity has retired returns an explicit missing result that the client never keeps as a body. Long streaming text splits into bounded appends applied in order.
 
 ## ARCH-PROTOCOL-060: Transcript recovery protects the reader's span
 

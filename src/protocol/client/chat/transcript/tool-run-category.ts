@@ -39,6 +39,12 @@ export function toolRunCategoryFor(tool: GroupTool): ToolRunCategory | null {
   return tool.name === "code" ? "execute" : "exec"
 }
 
+/** The call wrote a picture, which its row shows without a click (PI-INTERACTION-223). Any other row with images,
+ * such as a screenshot or a read, starts closed. */
+export function showsMadePicture(tool: { readonly action?: ToolAction | undefined; readonly imageCount?: number | undefined }): boolean {
+  return tool.action === "file_write" && (tool.imageCount ?? 0) > 0
+}
+
 interface ReadEntry {
   readonly name?: string
   readonly action?: ToolAction | undefined

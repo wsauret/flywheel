@@ -3,12 +3,14 @@ import {
   parseRecallTime,
   RECALL_EXPAND_MAX,
   RECALL_LIST_PAGE_SIZE,
-  RECALL_PAGE_SIZE,
   RECALL_RANGE_DEFAULT_COUNT,
   RECALL_RANGE_MAX_COUNT,
   RECALL_READ_DEFAULT_LIMIT,
   RECALL_READ_MAX_LIMIT,
   RECALL_ROLES,
+  RECALL_SEARCH_DEFAULT_RESULTS,
+  RECALL_SEARCH_MAX_RESULTS,
+  recallSearchPageSize,
   type RecallAction,
   type RecallEntryReference,
   type RecallInput,
@@ -29,7 +31,7 @@ const RECALL_INPUT_SCHEMA = {
     from: { anyOf: [{ type: "number" }, { type: "string" }], description: "Entry id or # coordinate to read on from, in order." },
     count: { type: "number", description: `Entries to read from 'from'. Default ${RECALL_RANGE_DEFAULT_COUNT}, max ${RECALL_RANGE_MAX_COUNT}.` },
     offset: { type: "number", description: "UTF-16 offset for expanded reads. Default: 0." },
-    limit: { type: "number", description: `UTF-16 units per expanded entry, for expand and from. Default ${RECALL_READ_DEFAULT_LIMIT}, max ${RECALL_READ_MAX_LIMIT}.` },
+    limit: { type: "number", description: `Search: results per page. Default ${RECALL_SEARCH_DEFAULT_RESULTS}, max ${RECALL_SEARCH_MAX_RESULTS}. Expand and from: UTF-16 units per entry. Default ${RECALL_READ_DEFAULT_LIMIT}, max ${RECALL_READ_MAX_LIMIT}.` },
     page: { type: "number", description: "Result page, from 1." },
     scope: { type: "string", enum: ["lineage", "all", "project"], description: "lineage (default): the active branch. all: every branch. project: the project's root chats." },
     conversation: { type: "string", description: "Session ID of a root chat in this project, to search or read its active branch. For expand or from after a project search, use the session ID shown on the hit." },
@@ -50,7 +52,7 @@ export function createRecallTool(recall: RecallPort): RuntimeTool {
       "Before you answer about earlier work, check the original evidence. If it is not already in context, read a known entry directly with expand or search for it. " +
       "Check for later corrections. Distinguish attempted actions from confirmed results. Search before you say that you cannot find a historical fact. " +
       "Current-state questions and routine resumption do not require a search. " +
-      "Search with 2 to 4 key words. Results show each entry's id and #coordinate; expand reads entries by either one, and from with count reads on from one. " +
+      "Search with 2 to 4 key words. Results show each entry's id, #coordinate, and the text around its match; expand reads entries by either one, and from with count reads on from one. " +
       "Scope project searches the project's earlier chats, action list lists them, and conversation reads one of them.",
     inputSchema: RECALL_INPUT_SCHEMA,
     async execute(input: RuntimeToolInput, _context: ToolContext): Promise<ToolResult> {
@@ -62,14 +64,13 @@ export function createRecallTool(recall: RecallPort): RuntimeTool {
 async function executeRecallTool(recall: RecallPort, input: RuntimeToolInput): Promise<ToolResult> {
   const parsed = parseRecallInput(input);
   if ("error" in parsed) return { content: parsed.error, outcome: "error" };
-  const { expand, page, offset, limit, ...rest } = parsed;
-  const result = await recall({ ...rest, expand, page, offset, limit });
+  const result = await recall(parsed);
   if (result.refusal !== undefined) return { content: result.refusal, outcome: "error" };
   if (result.chats !== undefined) return { content: listRecallResult(parsed, result), outcome: "ok" };
   const conversation = result.conversation ? `Chat session:${result.conversation.sessionId}${result.conversation.title ? ` "${result.conversation.title}"` : ""}\n\n` : "";
   const query = parsed.query?.trim();
-  if (query) return searchRecallResult(parsed.scope, query, page, result, conversation);
-  if (parsed.from !== undefined || expand.length > 0) return readRecallResult(parsed, result, conversation);
+  if (query) return searchRecallResult(parsed, query, result, conversation);
+  if (parsed.from !== undefined || parsed.expand.length > 0) return readRecallResult(parsed, result, conversation);
   return recentRecallResult(parsed.scope, result, conversation);
 }
 
@@ -77,7 +78,6 @@ type ParsedRecallInput = RecallInput & {
   expand: RecallEntryReference[]
   page: number
   offset: number
-  limit: number
 }
 
 function parseRecallInput(input: RuntimeToolInput): ParsedRecallInput | { error: string } {
@@ -119,7 +119,7 @@ function parseRecallInput(input: RuntimeToolInput): ParsedRecallInput | { error:
     expand: rawExpand,
     page: typeof input.page === "number" ? input.page : 1,
     offset: typeof input.offset === "number" ? input.offset : 0,
-    limit: typeof input.limit === "number" ? input.limit : RECALL_READ_DEFAULT_LIMIT,
+    ...(typeof input.limit === "number" ? { limit: input.limit } : {}),
   };
 }
 
@@ -154,18 +154,20 @@ function readRecallResult(parsed: ParsedRecallInput, result: RecallResult, conve
   return { content: recentRecallResult(parsed.scope, result, conversation).content + next, outcome: "ok" };
 }
 
-function searchRecallResult(scope: RecallScope, query: string, page: number, result: RecallResult, conversation: string): ToolResult {
-  const p = Math.max(1, page);
+function searchRecallResult({ scope, page, limit }: ParsedRecallInput, query: string, result: RecallResult, conversation: string): ToolResult {
+  const pageSize = recallSearchPageSize(limit);
+  // A page starts after the results of the pages before it, so the next page needs the same limit.
+  const nextPage = `page:${page + 1}${limit === undefined ? "" : ` with limit:${pageSize}`}`;
   const scopeSuffix = scope === "lineage" ? "" : ` (scope: ${scope})`;
   if (result.hasMore !== undefined) {
-    const header = `Page ${p}${scopeSuffix}`;
-    const footer = result.hasMore ? `\n--- Use page:${p + 1} for more results ---` : "";
+    const header = `Page ${page}${scopeSuffix}`;
+    const footer = result.hasMore ? `\n--- Use ${nextPage} for more results ---` : "";
     return { content: conversation + formatRecallOutput(result.hits, query, header) + footer, outcome: "ok" };
   }
   const total = result.totalMatches ?? result.hits.length;
-  const totalPages = Math.ceil(total / RECALL_PAGE_SIZE);
-  const header = totalPages > 1 ? `Page ${p}/${totalPages} (${total} total matches${scopeSuffix})` : `${total} matches${scopeSuffix}`;
-  const footer = p < totalPages ? `\n--- Use page:${p + 1}${scope === "all" ? " with scope:'all'" : ""} for more results ---` : "";
+  const totalPages = Math.ceil(total / pageSize);
+  const header = totalPages > 1 ? `Page ${page}/${totalPages} (${total} total matches${scopeSuffix})` : `${total} matches${scopeSuffix}`;
+  const footer = page < totalPages ? `\n--- Use ${nextPage}${scope === "all" ? " with scope:'all'" : ""} for more results ---` : "";
   return { content: conversation + formatRecallOutput(result.hits, query, header) + footer, outcome: "ok" };
 }
 

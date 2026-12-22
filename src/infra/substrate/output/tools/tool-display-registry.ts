@@ -28,6 +28,7 @@ import { experimentDisplays } from "./displays/experiment.js";
 import { definitionOverridesDisplay } from "./displays/definition-overrides.js";
 import { iosSimulatorDisplay } from "./displays/ios-simulator.js";
 import { editDisplay } from "./displays/edit.js";
+import { generateImageDisplay } from "./displays/generate-image.js";
 import { listDisplay } from "./displays/list.js";
 import { readDisplay } from "./displays/read.js";
 import { searchDisplay } from "./displays/search.js";
@@ -65,6 +66,7 @@ const BUILT_IN: readonly ToolDisplay[] = [
   definitionOverridesDisplay,
   iosSimulatorDisplay,
   artifactDisplay,
+  generateImageDisplay,
   searchDisplay,
   recallDisplay,
   mcpSearchDisplay,

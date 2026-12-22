@@ -1,3 +1,4 @@
+import { noAccountRequests } from "./account-requests.js";
 import type { CaptureModelRuntime, CaptureProviderConnection, LLMClientFactory } from "../../src/orchestration/agent-runtime/request/model-runtime-capture.js";
 import { LiveAgent } from "../../src/orchestration/agent-runtime/runner/runner.js";
 import type { AgentOptions } from "../../src/orchestration/agent-runtime/types.js";
@@ -26,5 +27,5 @@ export function newTestRunner(
       return { ...capture, admit: (plans) => ({ ...capture.admit(plans), createLLMClient }) };
     },
   });
-  return new LiveAgent({ captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {}, ...options, runtimeSurfaces: options.runtimeSurfaces ?? {}, moduleSelection: options.moduleSelection ?? testCapabilityModules }, createLLMClient, repoDefinitions(), createBreadcrumbMaintenance(options.projectRoot), providerRuntimeCache, captureModelRuntime);
+  return new LiveAgent({ captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {}, ...options, runtimeSurfaces: { accountRequests: noAccountRequests, ...options.runtimeSurfaces }, moduleSelection: options.moduleSelection ?? testCapabilityModules }, createLLMClient, repoDefinitions(), createBreadcrumbMaintenance(options.projectRoot), providerRuntimeCache, captureModelRuntime);
 }

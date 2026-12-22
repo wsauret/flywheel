@@ -18,6 +18,7 @@ import type { SubagentDispatchDeps } from "../../../../../src/orchestration/modu
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { createSessionFactWriter, prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { noAccountRequests } from "../../../../helpers/account-requests.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { makeDeps, makeContext } from "../../agent-runtime/subagent/_fixtures.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
@@ -109,7 +110,8 @@ export function continuationParentHost(harness: SubagentChildHarness, sessionId:
     budgetStreamId: sessionId, auxiliaryRequestAudit: createProviderRequestAuditWriter({ identity: { providerSessionKey: conversationId }, promptKind: "chat" }), loadedSkillIds: new Set(),
     availableModels: new Map([[base.modelFamily, base.availableModels ?? new Set<string>()]]),
     createRunner: createAgent, onEvent: () => {},
-    inheritableRuntimeSurfaces: { foregroundBashHold, sessions: createSessionMessaging({ manager: harness.manager, projectionReader: harness.reader, eventWriter: harness.writer }, unusedChildSessionControl()) },
+    accountRequests: noAccountRequests,
+    inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, foregroundBashHold, sessions: createSessionMessaging({ manager: harness.manager, projectionReader: harness.reader, eventWriter: harness.writer }, unusedChildSessionControl()) },
     sessionEventStore: harness.reader, capabilityAccess,
   }
   const runtime = subagentsModule.runtime.create(services)

@@ -13,7 +13,7 @@ import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import type { BackgroundWorkRegistry } from "../../../../session/control/background-work/background-work.js";
 import type { ForegroundBashReleaseReason } from "../../../../session/control/background-work/foreground-bash-hold.js";
-import { settledForegroundResult } from "./bash-output-tail.js";
+import { rankForegroundLines, settledForegroundResult } from "./bash-output-tail.js";
 import { buildBackgroundScript, scriptExtension, shellInvocation } from "../bash-script.js";
 import { BACKGROUND_COMMAND_FILE_PREFIX } from "../../../../../infra/platform/files/paths.js";
 import { landingEvidence, settledLandingOutput, startManagedCommand } from "./managed-command.js";
@@ -193,7 +193,8 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       const foregroundOutput = settled.output.foreground;
       onForegroundSettled?.({ foreground: foregroundOutput, executionOutputTail: settledLandingOutput(settled.output.executionOutputTail, settled.landing) });
       if (!managed.isTracked()) await releaseSpool(foregroundOutput.kind === "bounded");
-      return withLanding(settledForegroundResult({ command, rawOutput, settled: { ...settled, exit: await owned.exited }, stderrTail: managed.stderrTail(), expiredDeadlineSec: managed.deadlineExpired() ? timeoutSec : undefined, serverLaunch: options.serverLaunch }), settled.landing);
+      const ranking = await rankForegroundLines({ rankLines: options.rankLines, command, summary: options.summary, foreground: foregroundOutput, rawOutput, sessionKey: context.retrievalSessionId, signal: context.signal });
+      return withLanding(settledForegroundResult({ command, rawOutput, ranking, settled: { ...settled, exit: await owned.exited }, stderrTail: managed.stderrTail(), expiredDeadlineSec: managed.deadlineExpired() ? timeoutSec : undefined, serverLaunch: options.serverLaunch }), settled.landing);
     }
     releaseReason = first;
     await managed.track().finally(() => foregroundHold?.cleanup());

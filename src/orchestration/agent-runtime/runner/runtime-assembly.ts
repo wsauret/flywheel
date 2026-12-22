@@ -13,11 +13,10 @@ import { mergeAbortSignals } from "../../../infra/timing/abort.js";
 import type { AgentLoopOptions } from "../agent-loop-types.js";
 import type { ContentBlock as LLMContentBlock } from "../../../infra/providers/llm/conversation/conversation-message.js";
 import { createExecutionNotesHook } from "../loop/nudges/execution-notes.js";
-import type { AgentOptions, RunnableAgentOptions } from "../types.js";
+import type { AgentOptions } from "../types.js";
 import { emitTurnAssistant, emitUser } from "./emit.js";
 import { prepareRuntimeUsage } from "../request/usage/runtime-usage.js";
-import type { UsageSettlement } from "../../session/history/usage-settlement.js";
-import { createRuntimeRequestAudit, type RuntimeConversation } from "../request/runtime-conversation.js";
+import { createRuntimeRequestAudit } from "../request/runtime-conversation.js";
 import { composeAttributionAudit, createRequestAttribution } from "./request-attribution.js";
 import { createRuntimeStreamEvents } from "./stream-events/runtime-stream-events.js";
 import { workflowPromptPrefixHold } from "../loop/turn/prompt-prefix-hold.js";
@@ -47,32 +46,6 @@ function resolveParentToolUseId(options: AgentOptions): string | undefined {
   return options.purpose.kind === "subagent" ? options.purpose.parentToolUseId : undefined;
 }
 
-
-/** The loop's usage settlement: the run's settlement under its profile, keyed by the conversation that it bills. */
-function loopUsageSettlement(input: {
-  readonly options: RunnableAgentOptions;
-  readonly conversation: RuntimeConversation;
-  readonly settlement: UsageSettlement | undefined;
-  readonly budgetStreamId: string;
-  readonly parentToolUseId: string | undefined;
-}): Pick<AgentLoopOptions, "usageSettlement"> {
-  const { options, conversation, settlement, parentToolUseId } = input;
-  if (settlement === undefined || options.usageProfile === undefined) return {};
-  return {
-    usageSettlement: {
-      settlement,
-      profileId: options.usageProfile.profileId,
-      budgetStreamId: input.budgetStreamId,
-      identity: {
-        providerSessionKey: conversation.providerSessionKey,
-        ...(!conversation.requestAccounting ? { conversationId: conversation.aggregateId ?? conversation.artifactScopeId } : {}),
-      },
-      ...(options.purpose.kind === "workflow-agent" ? { workflowAttemptId: options.purpose.workflowAttemptId } : {}),
-      ...(parentToolUseId ? { parentToolUseId } : {}),
-    },
-  };
-}
-
 /** Assembles the loop of one run: its request inputs (`openRequestInputs`) and the resources of its turns, which
  *  are the usage tracker and settlement, the request audit, the checkpoint notes' legacy import, and the lifecycle
  *  hooks. */
@@ -81,7 +54,7 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
   const parentId = resolveParentToolUseId(options);
   const { runtimeSurfaces } = options;
   const usage = await prepareRuntimeUsage(options, conversation, parentId);
-  const { usageTracker, usageSettlement, budgetStreamId } = usage;
+  const { usageTracker, usageSettlement } = usage;
   const inputs = await (await openRequestInputs(input, { kind: "send", turn: {
     usage,
     auxiliaryRequestAudit: createRuntimeRequestAudit(options, conversation),
@@ -175,7 +148,7 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
     ...(options.turnBudgetOverride ? { turnBudgetOverride: options.turnBudgetOverride } : {}),
     priorLLMCalls: options.priorLLMCalls,
     requestAudit,
-    ...loopUsageSettlement({ options, conversation, settlement: usageSettlement, budgetStreamId, parentToolUseId: durableToolParentUseId }),
+    ...(usageSettlement ? { usageSettlement } : {}),
     ...(requestAttribution ? { requestAttribution } : {}),
     sessionEventWriter: options.sessionEventWriter,
     ...(options.capabilityAccess ? { capabilityAccess: options.capabilityAccess } : {}),

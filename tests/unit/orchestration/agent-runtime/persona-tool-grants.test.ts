@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Schema } from "effect";
+import { noAccountRequests } from "../../../helpers/account-requests.js";
 import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js";
 import { testSkill, testSkillRevision } from "../../../helpers/skill-fixtures.js";
 import { createBackgroundExecutionOwner } from "../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js";
@@ -286,7 +287,7 @@ describe("persona tool grants", () => {
     };
     const child = deriveChildRuntimeSurfaces(
       {
-        webSearch: () => webSearchCapability,
+        accountRequests: noAccountRequests, webSearch: () => webSearchCapability,
       },
       { handoff: { onContent: () => {} }, background },
     );

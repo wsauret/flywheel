@@ -319,9 +319,14 @@ function settingRanker(query: string) {
   }
 }
 
+/** The text that a Settings or command search compares: a leading slash and letter case do not count (PI-INTERACTION-206). */
+export function searchText(input: string): string {
+  return input.trim().replace(/^\//, "").trimStart().toLowerCase()
+}
+
 /** Search visible destinations across topics. Return the original rows, keeping display order for ties. */
 export function searchSettings<Row extends SearchableSetting>(rows: readonly Row[], input: string): readonly Row[] {
-  const query = input.trim().replace(/^\//, "").trimStart().toLowerCase()
+  const query = searchText(input)
   if (!query) return rows
   const rank = settingRanker(query)
   const matches: { row: Row; score: number }[] = []
@@ -330,4 +335,16 @@ export function searchSettings<Row extends SearchableSetting>(rows: readonly Row
     if (score !== undefined) matches.push({ row, score })
   }
   return matches.sort((left, right) => left.score - right.score).map(({ row }) => row)
+}
+
+/** Search a command menu. `tokens` holds each command's name and aliases, which a person types,
+ *  so every match on one leads the title and description matches (PI-INTERACTION-221). */
+export function searchCommands<Row extends SearchableSetting>(rows: readonly Row[], input: string): readonly Row[] {
+  const query = searchText(input)
+  const nameRank = ({ tokens = [] }: Row) => {
+    if (tokens.includes(query)) return 0
+    if (tokens.some((token) => token.startsWith(query))) return 1
+    return tokens.some((token) => token.includes(query)) ? 2 : 3
+  }
+  return query ? searchSettings(rows, input).toSorted((left, right) => nameRank(left) - nameRank(right)) : rows
 }

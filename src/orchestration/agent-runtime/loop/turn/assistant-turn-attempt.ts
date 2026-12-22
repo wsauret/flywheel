@@ -22,27 +22,16 @@ import { ContextLengthExceededError, StreamIdleTimeoutError, ThinkingPrefixMisma
 import { renderSystemPrompt, type SystemPromptTiers } from "../../llm/system-prompt-tiers.js";
 import type { ProviderRequestAuditHandle, ProviderRequestAuditWriter } from "../../llm/provider-request-audit.js";
 import type { ModelInteractionProfile } from "../../request/prompt/model-interaction-profile.js";
-import type { PromptHistoryLowering, ProviderRequestIdentity } from "../../../session/runtime-facts/provider-request-audit-types.js";
+import type { PromptHistoryLowering } from "../../../session/runtime-facts/provider-request-audit-types.js";
 import { applyHistoryLowering, imageLimitCut, planHistoryLowering, type ProviderHistoryTarget } from "../../llm/history/provider-history.js";
 import type { PreparedRequestAttempt } from "../../request/request-tool-surface.js";
 import { type AssistantTurnResult, createResponseEvidence, handleStreamEvent, settledTextOf, type TurnOutcome } from "./assistant-turn-result.js";
 import { hasAssistantOutput } from "./assistant-output.js";
 import { createRequestStreamTelemetry } from "./stream-telemetry.js";
 import { isProviderResponseEvent, type PrefixHoldTicket } from "./prompt-prefix-hold.js";
-import type { UsageSettlement } from "../../../session/history/usage-settlement.js";
+import { settlementDraft, usageAttempt, type UsageSettlementContext } from "../../request/usage/attempt-settlement.js";
 
 const log = Log.create({ service: "assistant-turn-stream" });
-
-
-
-interface AssistantUsageSettlementContext {
-  settlement: UsageSettlement;
-  profileId: string;
-  budgetStreamId: string;
-  identity: ProviderRequestIdentity;
-  workflowAttemptId?: string;
-  parentToolUseId?: string;
-}
 
 export interface AssistantAttemptInput {
   interactionProfile: ModelInteractionProfile;
@@ -67,7 +56,7 @@ export interface AssistantAttemptInput {
   /** Request audit writer for the exact provider call. The agent loop owns
    *  the counters; the stream owns the recording. */
   requestAudit: ProviderRequestAuditWriter | undefined;
-  usageSettlement?: AssistantUsageSettlementContext;
+  usageSettlement?: UsageSettlementContext;
   /** Historical tool contracts lowered for this request. */
   toolHistoryProjection?: import("../../../session/runtime-facts/provider-request-audit-types.js").PromptToolHistoryProjection;
   turn: number;
@@ -564,34 +553,6 @@ function outcomeStopReason(outcome: TurnOutcome): LlmStopReason {
     case "output_overflow": return "error";
     case "stream_error": return outcome.responseRefusal ? "content_filter" : "error";
   }
-}
-
-function settlementDraft(context: AssistantUsageSettlementContext, attemptId: string, turn: number, entry: UsageEntry) {
-  return {
-    entry,
-    budgetStreamId: context.budgetStreamId,
-    requestId: attemptId,
-    identity: context.identity,
-    turn,
-    ...(context.workflowAttemptId ? { workflowAttemptId: context.workflowAttemptId } : {}),
-    ...(context.parentToolUseId ? { parentToolUseId: context.parentToolUseId } : {}),
-  };
-}
-
-/** The serving attribution of one attempt, which its record holds whether or not the provider reports usage. */
-function usageAttempt(attemptId: string, occurredAt: string, profileId: string, serving: ServingAttempt): Omit<Extract<UsageEntry, { coverage: "unmeasured" }>, "coverage"> {
-  const candidate = serving.accessProviderCandidate;
-  if (!candidate || !serving.credentialLineage) throw new Error("Usage settlement requires complete serving attribution");
-  return {
-    attemptId,
-    occurredAt,
-    profileId,
-    attribution: { kind: "candidate", providerId: candidate.providerId, ...(candidate.kind === "subscription" ? { instanceId: candidate.instanceId } : {}) },
-    spendMode: candidate.spendMode,
-    credentialLineage: serving.credentialLineage,
-    model: serving.model,
-    classification: candidate.spendMode === "included" ? "subscription_equivalent" : "real_spend",
-  };
 }
 
 /** The attempt's record after a usage report. A report that is not the provider's final one holds lower bounds.

@@ -1,4 +1,5 @@
 import { detectModelFamily } from "../../../../src/infra/providers/llm/models/model-family.js"
+import { noAccountRequests } from "../../../helpers/account-requests.js";
 import { testProviderSessionLifetime } from "../../../helpers/provider-authority.js";
 import type { ProviderSessionLifetime, ProviderStreamEvent, StreamOptions } from "../../../../src/orchestration/agent-runtime/llm/types.js"
 import { assembleRuntimeForTurn } from "../../../../src/orchestration/agent-runtime/runner/runtime-assembly.js"
@@ -63,11 +64,11 @@ export async function assembledRuntime(
     onEvent: () => {},
     awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
     captureProviderConnection: () => { throw new Error("unused in this test") },
-    runtimeSurfaces: { launcher: refusingLauncher },
     moduleSelection: () => modules,
     conversation: { kind: "stateless" },
     lifecycle: { kind: "one-shot" },
     ...override,
+    runtimeSurfaces: { accountRequests: noAccountRequests, ...(override.runtimeSurfaces ?? { launcher: refusingLauncher }) },
   }
   const signal = new AbortController().signal
   return assembleRuntimeForTurn({

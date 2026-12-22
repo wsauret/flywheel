@@ -238,6 +238,15 @@ export const ProviderStreamSummarySchema = Schema.Struct({
   generation: GenerationMeasurementSchema,
 })
 
+/** What the audit of an image request states of its content. */
+export const ImageRequestAuditSchema = Schema.Struct({
+  /** The requested pixel size. Absent when the service chose it. */
+  size: Schema.optionalKey(Schema.Struct({ width: PositiveInt, height: PositiveInt })),
+  /** The reference pictures in the order sent. */
+  references: Schema.Array(Schema.Struct({ bytes: PositiveInt, sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)) })),
+})
+type ImageRequestAudit = typeof ImageRequestAuditSchema.Type
+
 export const ProviderRequestErrorSchema = Schema.Struct({
   tag: Schema.String,
   message: Schema.String,
@@ -382,6 +391,16 @@ export interface ProviderRequestAuditRequestInput {
   historyLowering?: PromptHistoryLowering
 }
 
+export interface ImageRequestAuditInput extends ImageRequestAudit {
+  requestId: string
+  identity: ProviderRequestIdentity
+  turn: number
+  model: string
+  modelFamily: string
+  accessProvider: string
+  accessProviderCandidate: AccessProviderCandidate
+}
+
 export interface ProviderRequestAuditResponseInput {
   requestId: string
   identity: ProviderRequestIdentity
@@ -497,6 +516,8 @@ export interface ProviderRequestAuditEntry {
     requestContext?: string
     contextApplicationId?: string
   }
+  /** Present exactly for a request to an image model, which has no prompt, tool surface, or stream. */
+  image?: ImageRequestAudit
   toolSurface?: {
     readonly tools: readonly (ProviderRequestAuditTool | HistoricalProviderRequestAuditTool)[]
     readonly omittedTools: readonly ProviderRequestAuditOmittedTool[]

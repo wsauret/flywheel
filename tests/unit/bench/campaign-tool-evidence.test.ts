@@ -36,6 +36,14 @@ test("checks every offered registration against its canonical tool owner", async
   expect(campaignToolExclusionEvidence(await audit("benchmark"), evidence, ["subagent"]).violations).toEqual([]);
 });
 
+test("proves exclusion for a session that also asked an image model for a picture, which offers no tools", async () => {
+  const [session] = evidence.sessions;
+  if (!session) throw new Error("expected a session");
+  const picture = { ...session.requests[0]!, requestId: "picture", purpose: "image" as const };
+  const proof = campaignToolExclusionEvidence(await audit("read"), { ...evidence, sessions: [{ ...session, requests: [...session.requests, picture] }] }, ["bash"]);
+  expect(proof).toMatchObject({ requests: [{ requestId: "request", tools: ["read"] }], violations: [] });
+});
+
 test("refuses exclusion proof when an offered registration cannot be resolved", async () => {
   const unknown = await audit("unknown-registration");
   expect(() => campaignToolExclusionEvidence(unknown, evidence, ["bash"])).toThrow("Tool registration evidence is unavailable");

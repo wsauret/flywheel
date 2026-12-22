@@ -7,16 +7,16 @@ export type ProviderAffordabilityDecision =
   | { readonly kind: "eligible" }
   | { readonly kind: "unaffordable"; readonly detail: string };
 
-export interface ProviderAffordabilityEvaluation {
+export interface ProviderAffordabilityEvaluation<Prepared = PreparedServingRequest> {
   readonly attribution: AccessProviderCandidateAttribution;
   readonly admission: RequestAdmission;
-  readonly request: PreparedServingRequest;
+  readonly request: Prepared;
   readonly signal?: AbortSignal;
 }
 
 /** Provider-owned request admission over the real prepared attempt. Missing capabilities admit. */
-export interface ProviderAffordabilityCapability {
-  evaluate(input: ProviderAffordabilityEvaluation): Promise<ProviderAffordabilityDecision>;
+export interface ProviderAffordabilityCapability<Prepared = PreparedServingRequest> {
+  evaluate(input: ProviderAffordabilityEvaluation<Prepared>): Promise<ProviderAffordabilityDecision>;
 }
 
 /** Creates a lazy capability owned by one immutable provider connection and profile. */
