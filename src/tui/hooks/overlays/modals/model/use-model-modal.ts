@@ -33,7 +33,7 @@ interface ModelModalDeps {
   foregroundSessionId?: Accessor<string | undefined>
   workflowAgent?: Accessor<boolean>
   openAvailableModels?: (defaults?: Accessor<RuntimeAuthView | undefined>) => void
-  /** The title of the foreground chat, which Model and effort names when
+  /** The title of the foreground chat, which Effort names when
    *  the chat is the transcript in view (PI-INTERACTION-019). */
   foregroundTitle?: Accessor<string | undefined>
   /** Fires after any successful model/effort save. The shell uses it to
@@ -161,7 +161,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
   }
 
   /** The row a fresh option list highlights, or -1 when the list lacks it:
-   *  the row in force. In Model and effort an inherited choice highlights the
+   *  the row in force. In Effort an inherited choice highlights the
    *  model it inherits, so the arrows adjust its effort at once. */
   function homeOptionIndex(options: readonly ModelOptionRow[]): number {
     const current = options.findIndex((option) => option.current)
@@ -354,7 +354,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     return { slot, label: title ?? state.assignments.find((row) => sameSlot(row.slot, slot))?.label ?? "Chat" }
   }
 
-  /** Opens Model and effort of one session: an agent's serving seat when a
+  /** Opens Effort of one session: an agent's serving seat when a
    *  target names it, pushed over its viewer, or the foreground chat's own
    *  seat. The runtime target is captured before any request. The picker
    *  opens on its home row (homeOptionIndex). The continuation after the
@@ -464,7 +464,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
         duration: result.warning ? 8000 : undefined,
       })
       if (view?.direct) {
-        // Model and effort ends here: saving dismisses the surface instead of
+        // Effort ends here: saving dismisses the surface instead of
         // landing on the Models list the person did not open.
         closeModelModal()
         return

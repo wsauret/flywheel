@@ -262,7 +262,7 @@ All links act as one interactive target, no matter how long they are: hovering a
 
 ## PI-INTERACTION-019: The model in use is always in view
 
-Every client keeps the displayed conversation session's model and effort in view beside its prompt. The reading and its model controls name that session's serving choice, and in an agent view they name that agent, never its parent chat. The prompt reading, the web model sheet, and Model and effort in every client's command menu all edit that one choice for the transcript in view, whether a chat, a subagent, or a workflow agent. A model edit in an agent view changes only that session.
+Every client keeps the displayed conversation session's model and effort in view beside its prompt. The reading and its model controls name that session's serving choice, and in an agent view they name that agent, never its parent chat. The prompt reading, the web model sheet, and Effort in every client's command menu all edit that one choice for the transcript in view, whether a chat, a subagent, or a workflow agent. A model edit in an agent view changes only that session.
 
 ## PI-INTERACTION-020: Context shows progress toward compaction
 
@@ -861,3 +861,7 @@ In a chat, an initial exclamation mark and space switch the prompt to a shell co
 ## PI-INTERACTION-219: The person's shell command has its own row
 
 The transcript shows who ran the command, the command, its starting directory and live output in one standalone row. The row offers Stop while running and shows the outcome and retained output when finished. The command can run alongside an agent. It neither starts nor interrupts a turn, and Flywheel does not send the command or output to the model. Reconnecting never runs the command again.
+
+## PI-INTERACTION-221: Command search puts command names first
+
+On every client, a typed command search ranks every match on a command's name or alias ahead of every match on its title or description. An exact match comes first. A name or alias that starts with the typed text comes next, then one that contains it.
