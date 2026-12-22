@@ -1,0 +1,14 @@
+README.md
+  h_4b47e9e4a8b456 31-36,44-46,55-70,81,83,92,101-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b004d3fd8e1ac1d766c5a10fd9570b39082e6853",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
