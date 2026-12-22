@@ -3,6 +3,7 @@ import { Redacted, Scope } from "effect"
 import { join } from "node:path"
 import type { DebugLogRecordInput } from "../../../../src/infra/diagnostics/debug-log.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
+import { noAccountRequests } from "../../../helpers/account-requests.js"
 import { newTestRunner } from "../../../helpers/agent-runner.js"
 import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 import { repoDefinitions } from "../../../helpers/project-definitions.js"
@@ -73,7 +74,7 @@ describe("a pre-start's request preparation", () => {
     const outcome = prepareRunRequest({
       options: {
         captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {}, ...options,
-        runtimeSurfaces: options.runtimeSurfaces ?? {}, moduleSelection: options.moduleSelection ?? testCapabilityModules,
+        runtimeSurfaces: { accountRequests: noAccountRequests, ...options.runtimeSurfaces }, moduleSelection: options.moduleSelection ?? testCapabilityModules,
         providerSession: options.providerSession ?? providerSession(),
       },
       definitions: repoDefinitions(),
@@ -321,7 +322,7 @@ describe("a pre-start's request preparation", () => {
       return planCapabilitiesOfRun({
         options: {
           captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {}, ...options,
-          runtimeSurfaces: runnerExecution, moduleSelection: () => composeFirstPartyModules(modules),
+          runtimeSurfaces: { accountRequests: noAccountRequests, ...runnerExecution }, moduleSelection: () => composeFirstPartyModules(modules),
         },
         definitions: repoDefinitions(),
         captureModelRuntime: async () => ({ generation: client, createLLMClient: client }),

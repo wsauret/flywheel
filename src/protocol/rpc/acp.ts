@@ -437,5 +437,5 @@ function toolKind(block: FrontendToolEntry): typeof ToolKindSchema.Type {
 function toolResultText(block: FrontendToolEntry): string | undefined {
   if (block.status === "error") return block.errorMessage
   if (block.status === "blocked") return block.statusMessage
-  return block.status === "completed" ? block.content : undefined
+  return block.status === "completed" ? [block.content, block.imageText].filter(Boolean).join("\n") : undefined
 }

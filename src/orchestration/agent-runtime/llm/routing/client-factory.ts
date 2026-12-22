@@ -33,7 +33,8 @@ import type {
   ProviderAvailabilityOwner,
   RequestAdmission,
 } from "./provider-availability-types.js";
-import { createFailoverClient, createRoutingDecisions } from "./failover-client.js";
+import { createFailoverClient, type ProviderChainDeps } from "./failover-client.js";
+import { createRoutingDecisions } from "./routing-decisions.js";
 import type { ProviderAffordabilityCapability } from "./provider-affordability.js";
 import type { AdmittedModelRequest, AdmittedModelRequestPreparation, AdmittedModelRequestRun, AdapterAdmission, LLMClient, ModelClient, ModelRequestCapture, PreparedCandidate, ProviderAdapter, ProviderRequestAdmission, ProviderSessionLifetime, ServingAttempt, StagedProviderClient, StreamOptions } from "../types.js";
 import { ApiError, fromStreamError, ModelUnavailable } from "./runtime-errors.js";
@@ -289,7 +290,7 @@ function captureProviderRequestProfile(
  *  request's chat tree when the request can use it, else the first usable account in account order. An account whose
  *  login the provider refused cannot serve before a new login, so it is kept only when no account of the provider
  *  can serve; its request then meets the refusal and can ask for that login. */
-function keepOneAccountOfFixedProviders(
+export function keepOneAccountOfFixedProviders(
   attributions: readonly AccessProviderCandidateAttribution[],
   definitions: readonly AccessProviderDefinition[],
   authDir: string,
@@ -324,6 +325,34 @@ function keepOneAccountOfFixedProviders(
   }));
 }
 
+/** The accounts that a request walks, as one captured connection holds them. */
+export interface AccountBinding {
+  readonly providers: AccessProviderRegistry;
+  readonly connection: EffectiveProviderConnection;
+  /** Publishes strict credential-store refusals after their attempts settle. */
+  readonly observeAuthConditions?: (conditions: readonly AuthStoreCondition[]) => void;
+  /** Overrides the process-local availability owner. Tests only. */
+  readonly availability?: Pick<ProviderAvailabilityOwner, "forCandidates">;
+}
+
+/** Binds the walk of one admitted request for `model` to the accounts of its connection: their shared availability,
+ *  credential lineages, storage conditions, allowance, and paid-use consent, and the providers that keep one account.
+ *  Every kind of request takes its account state from here, so none of them can walk past a gate that another meets
+ *  (ARCH-PROVIDERS-023). */
+export function bindAccounts({ providers, connection, observeAuthConditions, availability }: AccountBinding, model: string, candidates: readonly AccessProviderCandidate[], admission: RequestAdmission) {
+  return {
+    shortName: providers.selection.shortName,
+    singleAccountProviders: new Set(providers.selection.definitions.flatMap((definition) => definition.accountRotation === "never" ? [definition.id] : [])),
+    requestAdmission: admission,
+    availability: (availability ?? getSharedProviderAvailability()).forCandidates(connection.profileId, candidates, () => [model]),
+    credentialLineage: (candidate) => candidateCredentialLineage(connection, candidate),
+    conditions: connection.auth.conditions,
+    ...(observeAuthConditions === undefined ? {} : { observeAuthConditions }),
+    ...(admission.subscriptionAllowanceFor === undefined ? {} : { subscriptionAllowanceFor: admission.subscriptionAllowanceFor }),
+    subscriptionSpendAuthorizationFor: admission.subscriptionSpendAuthorizationFor,
+  } satisfies Partial<ProviderChainDeps>;
+}
+
 function buildChainClient(
   plan: AdmittedFailoverPlan,
   modelsClient: ModelsClient,
@@ -341,7 +370,6 @@ function buildChainClient(
   const adapters = new Map<string, Promise<ProviderAdapter>>();
   const routing = createRoutingDecisions();
   const treeLogin = options.providerSessionLifetime.treeLogin;
-  const singleAccountProviders: ReadonlySet<AccessProviderId> = new Set(options.providers.selection.definitions.flatMap((definition) => definition.accountRotation === "never" ? [definition.id] : []));
   const record = options.recordModelRefusal;
   const recordRefusal = (attribution: AccessProviderCandidateAttribution, refusal: ModelRefusal): void => {
     record?.({ connection, candidate: attribution.candidate, wireModelId: attribution.wireModelId, refusal });
@@ -378,7 +406,6 @@ function buildChainClient(
     return built;
   };
   const chain = (admission: ProviderRequestAdmission, { eligibility, allowTrainingRoutes }: RequestCapture): ModelClient => {
-    const availability = owner.forCandidates(connection.profileId, admission.candidateAttributions.map(({ candidate }) => candidate), () => [plan.model]);
     const affordability = new Map<AccessProviderId, ProviderAffordabilityCapability>();
     for (const [provider, create] of options.providers.affordability) {
       const capability = create(connection);
@@ -391,19 +418,13 @@ function buildChainClient(
       accountOfferings: [...eligibility?.modelIds ?? []].flatMap((offered) => eligibility?.candidateOfferings(attribution.candidate, offered, allowTrainingRoutes) ?? []),
     });
     return createFailoverClient({
+      ...bindAccounts({ ...options, connection, availability: owner }, plan.model, admission.candidateAttributions.map(({ candidate }) => candidate), admission),
       model: plan.model,
       family: plan.family,
       candidateAttributions: admission.candidateAttributions,
       ...(treeLogin === undefined ? {} : { preferredAccount: treeLogin }),
-      singleAccountProviders,
-      shortName: options.providers.selection.shortName,
       build,
       affordability,
-      requestAdmission: admission,
-      availability,
-      credentialLineage: (candidate) => candidateCredentialLineage(connection, candidate),
-      conditions: connection.auth.conditions,
-      ...(options.observeAuthConditions === undefined ? {} : { observeAuthConditions: options.observeAuthConditions }),
       recordModelRefusal: recordRefusal,
       ...(options.waitForLogin === true ? {
         awaitLogin: async (candidate: AccessProviderCandidate, signal: AbortSignal): Promise<LoginWaitAnswer> => {
@@ -414,8 +435,6 @@ function buildChainClient(
         },
       } : {}),
       ...(options.retrySleep === undefined ? {} : { sleep: options.retrySleep }),
-      ...(admission.subscriptionAllowanceFor === undefined ? {} : { subscriptionAllowanceFor: admission.subscriptionAllowanceFor }),
-      subscriptionSpendAuthorizationFor: admission.subscriptionSpendAuthorizationFor,
       routing,
     });
   };

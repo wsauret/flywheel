@@ -73,6 +73,10 @@ export const decodeLegacyFinalizedToolResultCheckpoint = Schema.decodeUnknownSyn
 
 export const FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND = "finalized-tool-result";
 
+export function finalizedToolResultCheckpointKey(conversationId: string, toolUseId: string): string {
+  return `${conversationId}:${toolUseId}`;
+}
+
 /** Decodes current and supported historical cells, rejecting unknown shapes without discarding their bytes.
  *  A version 3 cell keeps its image references, which the recovery reader resolves. */
 export const decodeRecoverableCheckpoint = Schema.decodeUnknownSync(Schema.Union([

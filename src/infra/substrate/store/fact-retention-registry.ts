@@ -169,6 +169,7 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "prompt.assembled": HISTORY,
     "tool_surface.selected": HISTORY,
     "model.requested": HISTORY,
+    "model.image.requested": HISTORY,
     "model.request.dispatched": HISTORY,
     "model.response_received": HISTORY,
     "model.usage.recorded": HISTORY,

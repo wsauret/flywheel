@@ -19,7 +19,8 @@ const RequestEvidenceSchema = Schema.Struct({
   durationMs: Schema.optional(Schema.Number),
   dispatchState: Schema.Literals(["prepared", "dispatched", "unknown"]),
   completionState: Schema.Literals(["unknown", "terminal"]),
-  purpose: Schema.Literals(["normal", "compaction"]),
+  /** `image` is a request to an image model, which an agent's tool sent. */
+  purpose: Schema.Literals(["normal", "compaction", "image"]),
   model: Schema.optional(Schema.String),
   accessProvider: Schema.optional(Schema.String),
   accessProviderCandidate: Schema.optional(AccessProviderCandidateSchema),

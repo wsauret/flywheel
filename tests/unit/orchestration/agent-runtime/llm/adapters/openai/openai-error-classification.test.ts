@@ -302,6 +302,14 @@ async function chatCompletionsFailure(status: number | undefined, error: Unknown
   throw new Error("the chat-completions adapter did not fail");
 }
 
+test.each([
+  { name: "the header when the message states no time", message: "Rate limit reached", expected: 42_000 },
+  { name: "the message when it states a time", message: "Rate limit reached. Please try again in 7s.", expected: 7_000 },
+])("an HTTP 429 rate_limit_exceeded waits for $name", ({ message, expected }) => {
+  const classified = classify(new OpenAI.RateLimitError(429, { message, code: "rate_limit_exceeded" }, message, new Headers({ "retry-after": "42" })));
+  expect(classified).toMatchObject({ kind: "rate_limit", retryDelayMs: expected });
+});
+
 describe("chat-completions error classification", () => {
   test.each([408, 409])("a %i is a lost connection that the walk retries in place", async (status) => {
     const classified = await chatCompletionsFailure(status, { message: "Request timed out", type: "server_error" });

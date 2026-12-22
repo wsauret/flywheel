@@ -7,7 +7,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { coalesceRepeats } from "../../../../infra/diagnostics/repeat-coalescer.js";
 import { createRuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-factory.js";
-import { toTextParts, type LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
+import { nestedImageLine, toTextParts, type LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { redactDeep, redactSecrets, redactSecretsWork } from "../../../../infra/redact-secrets.js";
 import { contentEvidenceWork } from "../../../../infra/substrate/runtime-facts/content-evidence.js";
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../infra/substrate/runtime-facts/runtime-fact-mapper.js";
@@ -20,7 +20,7 @@ import { describeInputRepair } from "../input/coerce-input.js";
 import type { ExecutionWhitelist } from "./tool-policy.js";
 import { ensureAdmissionPrepared, executePreparedTool, prepareToolCall, preparedToolAdmission, withInputRepairNotice, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "./tool-dispatch.js";
 import type { ToolConcurrencyGate } from "./tool-concurrency-gate.js";
-import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolDispatchContext, ToolResult } from "../types.js";
+import { nestedToolUseId, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolDispatchContext, type ToolResult } from "../types.js";
 import type { ToolCall } from "../../llm/types.js";
 import { writeToolLifecycleDiagnostic } from "./tool-lifecycle-diagnostics.js";
 import { limitOutput } from "../results/truncation.js";
@@ -43,6 +43,8 @@ export interface NestedToolFactPublisher {
 interface NestedToolDispatch {
   readonly result: ToolResult;
   readonly tool: RuntimeTool | undefined;
+  /** The id that the call's records carry. A closed batch registers no call. */
+  readonly toolUseId?: string;
 }
 
 export interface NestedToolDispatchBatch {
@@ -196,11 +198,11 @@ export function createNestedToolDispatchBatch(options: {
   });
 
   const execute = (name: string, rawInput: unknown): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused> => Effect.suspend(() => {
-    if (closed) return Effect.succeed({ result: { content: "Code tool dispatch is closed.", outcome: "interrupted" }, tool: undefined });
+    if (closed) return Effect.succeed<NestedToolDispatch>({ result: { content: "Code tool dispatch is closed.", outcome: "interrupted" }, tool: undefined });
     sequence += 1;
     const input = asRecord(typeof rawInput === "string" ? readJsonValue(rawInput)?.value : rawInput);
     const call: ToolCall = {
-      id: `${options.parentToolUseId}#${sequence}`,
+      id: nestedToolUseId(options.parentToolUseId, sequence),
       name,
       input: input ?? {},
       ...(input ? {} : { inputParseError: `Tool '${name}' received an input that is not an object.` }),
@@ -271,7 +273,7 @@ export function createNestedToolDispatchBatch(options: {
         ? { content: `Tool '${name}' was interrupted before it could complete.`, outcome: "interrupted" as const }
         : { content: `Tool '${name}' failed: ${errorMessage(Cause.squash(cause))}`, outcome: "error" as const },
       );
-    }), Effect.map((result) => ({ result, tool })));
+    }), Effect.map((result) => ({ result, tool, toolUseId: call.id })));
   });
 
   return {
@@ -369,7 +371,7 @@ function* durableFactsWork(event: NestedRuntimeEvent): Generator<void, Extracted
 function* resultFactsWork(call: ToolCall, result: ToolResult, meta: NestedToolFactMeta): Generator<void, ExtractedToolContentFact[]> {
   const texts: string[] = [];
   if (typeof result.content === "string") texts.push(yield* redactSecretsWork(result.content));
-  else for (const part of result.content) texts.push(part.type === "text" ? yield* redactSecretsWork(part.text) : `[image ${part.mediaType}]`);
+  else for (const part of result.content) texts.push(part.type === "text" ? yield* redactSecretsWork(part.text) : nestedImageLine(part.mediaType));
   const content = texts.join("\n");
   // The whole result is hashed here in bounded units, so the fact mapping does not hash it in one.
   const evidence = yield* contentEvidenceWork(content);

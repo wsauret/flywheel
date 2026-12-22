@@ -55,7 +55,7 @@ export function compactGroupChild(child: ToolEntry): ToolEntry {
   const {
     invocationBody: _invocationBody, diff: _diff, content: _content, filetype: _filetype, proposedDiff: _proposedDiff,
     diffOmission: _diffOmission, invocationBodyOmittedBytes: _invocationBodyOmittedBytes, contentOmittedLines: _contentOmittedLines,
-    targetSessionId: _targetSessionId, ...row
+    imageCount: _imageCount, imageText: _imageText, targetSessionId: _targetSessionId, ...row
   } = child
   // Only landed files are baked: they never change once stated. Each client
   // names the row from them, or from the call's activity, through rowPresentation.
@@ -71,4 +71,5 @@ function hasBody(child: ToolEntry): boolean {
   return child.invocationBody !== undefined || child.diff !== undefined || child.content !== undefined || child.filetype !== undefined
     || child.proposedDiff !== undefined || child.mutationEvidence !== undefined || child.diffOmission !== undefined
     || child.invocationBodyOmittedBytes !== undefined || child.contentOmittedLines !== undefined
+    || child.imageCount !== undefined
 }

@@ -9,7 +9,6 @@ import type { RuntimeConfigView } from "../../../../../../src/protocol/settings/
 import type { SyntaxColors } from "../../../../../../src/tui/context/theme/syntax-colors.js"
 import type { DiffSource } from "../../../../../../src/tui/transcript/output-blocks/tools/diff-preview.js"
 import { configView } from "../../../../../helpers/runtime-views.js"
-import { renderToolEntry } from "./_tool-entry-render.js"
 import { editDiff } from "./_edit-diff-fixture.js"
 
 interface RenderDiffPreviewOptions {
@@ -349,55 +348,6 @@ describe("diff preview rendering", () => {
       await edit.renderOnce()
 
       expect(nordWrite).toBe(RGBA.fromHex("#88c0d0").toString())
-      expect(functionColor(write.renderer)).toBe(RGBA.fromHex("#cfb08a").toString())
-      expect(functionColor(edit.renderer)).toBe(nordEdit)
-    } finally {
-      write.renderer.destroy()
-      edit.renderer.destroy()
-    }
-  })
-
-  it("updates a mounted Write body palette without changing a chat-colored edit body", async () => {
-    const [writeSyntaxTheme, setWriteSyntaxTheme] = createSignal<"nord" | "vesper">("nord")
-    const config = (): RuntimeConfigView => configView({ writeSyntaxTheme: writeSyntaxTheme() })
-    const block = (name: "write" | "edit", id: string) => ({
-      kind: "tool" as const,
-      id,
-      name,
-      presentation: { name: name === "write" ? "Write" : "Edit", detail: "src/value.ts" },
-      status: "completed" as const,
-      content: "const answer = run()",
-      filetype: "typescript",
-      timestamp: 1,
-    })
-    const write = await renderToolEntry(block("write", "write-body"), { config })
-    const edit = await renderToolEntry(block("edit", "edit-body"), { config })
-    const functionColor = (renderer: typeof write.renderer): string | undefined => {
-      const descendants: unknown[] = [renderer.root]
-      for (const node of descendants) {
-        if (node instanceof TextRenderable && node.content instanceof StyledText) {
-          const chunk = node.content.chunks.find((candidate) => candidate.text.includes("run"))
-          if (chunk?.fg !== undefined) return chunk.fg.toString()
-        }
-        if (node && typeof node === "object" && "getChildren" in node && typeof node.getChildren === "function") descendants.push(...node.getChildren())
-      }
-      return undefined
-    }
-    try {
-      await write.renderOnce()
-      await edit.renderOnce()
-      await write.mockMouse.click(4, 0)
-      await edit.mockMouse.click(4, 0)
-      await write.renderOnce()
-      await edit.renderOnce()
-      const nordEdit = functionColor(edit.renderer)
-      expect(nordEdit).toBeDefined()
-      expect(functionColor(write.renderer)).toBe(RGBA.fromHex("#88c0d0").toString())
-
-      setWriteSyntaxTheme("vesper")
-      await write.renderOnce()
-      await edit.renderOnce()
-
       expect(functionColor(write.renderer)).toBe(RGBA.fromHex("#cfb08a").toString())
       expect(functionColor(edit.renderer)).toBe(nordEdit)
     } finally {

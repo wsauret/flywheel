@@ -3,7 +3,7 @@ import { assertNever } from "../../guards/assert-never.js"
 import { contentEvidence, previewText, type ContentEvidence } from "./content-evidence.js"
 import { redactDurableToolInput, type DurableToolInput } from "./durable-tool-input.js"
 import { InvariantViolation } from "../../guards/invariant.js"
-import type { LlmToolOutputPart } from "../../providers/llm/tool-output-part-schema.js"
+import { nestedImageLine, type LlmToolOutputPart } from "../../providers/llm/tool-output-part-schema.js"
 import {
   BackgroundCommandRecordSchema,
   type BackgroundCommandRecord,
@@ -378,7 +378,7 @@ function cappedNestedResultContent(content: string, contentBytes: number) {
 function partToSerialized(part: LlmToolOutputPart): string {
   switch (part.type) {
     case "text": return part.text
-    case "image": return `[image ${part.mediaType}]`
+    case "image": return nestedImageLine(part.mediaType)
     default:
       return assertNever(part)
   }

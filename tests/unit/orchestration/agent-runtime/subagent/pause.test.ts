@@ -15,6 +15,7 @@ import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js";
 import { allCommandHandoversAsync, COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/command-handover.js";
 import { registerCapacityWaits } from "../../../../../src/orchestration/session/control/capacity-wait.js";
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { fakeContainer, handedOverRow, handoverAuthority } from "../_command-handover-fixtures.js";
 import { makeMockOps } from "../tools/bash/_bash-fixtures.js";
@@ -58,7 +59,7 @@ function heldDispatch({ commandHandover, holdOnAbort = false, sessionEventStore 
     sessionEventWriter,
     ...(sessionEventStore ? { sessionEventStore } : {}),
     onRenderEvent: (event) => { events.push(event); output.dispatchRuntimeEvent(event); },
-    ...(commandHandover ? { inheritableRuntimeSurfaces: { commandHandover } } : {}),
+    ...(commandHandover ? { inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, commandHandover } } : {}),
     createRunner: (options) => {
       runnerOptions = options;
       runningAtRequest.push(options.runtimeSurfaces?.background?.tasks.activeBackgroundCommands().map((command) => command.id) ?? []);

@@ -5,6 +5,7 @@ import { createBlockDisclosure } from "../block-disclosure.js"
 import { Block } from "../blocks.js"
 import { presentedBlock } from "../../../../client/session/residents/presented-block-fixture.js"
 import { createElement, insert, nodes, textContent } from "../../../../test-support/render-ownership-host-fixture.js"
+import type { HydratedOutputBlockBody } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import type { MutationEvidenceReader } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 
 type HostNode = ReturnType<typeof createElement>
@@ -19,6 +20,7 @@ export function mountToolRow(entry: FrontendToolEntry, evidenceReader?: Mutation
   const root = createElement("root")
   const disclosure = createBlockDisclosure()
   const [block, setBlock] = createSignal(entry)
+  const [hydratedBody, setBody] = createSignal<HydratedOutputBlockBody>()
   const openedPaths: string[] = []
   let hydrationRequests = 0
   const dispose = createRoot((disposeRoot) => {
@@ -27,6 +29,7 @@ export function mountToolRow(entry: FrontendToolEntry, evidenceReader?: Mutation
         block={presentedBlock(block())}
         sessionId="session-1"
         disclosure={disclosure}
+        body={hydratedBody()}
         mutationEvidence={evidenceReader}
         canOpenFiles={true}
         onOpenFile={path => { openedPaths.push(path) }}
@@ -46,6 +49,9 @@ export function mountToolRow(entry: FrontendToolEntry, evidenceReader?: Mutation
   return {
     open: () => disclosure.setOpen("session-1", `tool:${entry.id}`, true),
     close: () => disclosure.setOpen("session-1", `tool:${entry.id}`, false),
+    setBody,
+    imageBoxes: () => nodes(root).filter(node => node.tag === "button" && node.properties.class === "image-box"),
+    images: () => nodes(root).filter(node => node.tag === "img"),
     settle: (next: FrontendToolEntry) => setBlock(next),
     /** The row's own text, without its time corner, which these tests do not assert. */
     text: () => textContent(withoutRowMeta(root)),

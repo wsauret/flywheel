@@ -11,6 +11,22 @@ import type { BashOperations, ToolContext, ToolResult } from "../../types.js";
 
 export type OwnedSpawn = NonNullable<ToolContext["spawnOwned"]>;
 
+/** The output of one settled command and what its agent looks for in it. Every text is secret-masked. */
+interface LineRankRequest {
+  readonly command: string;
+  /** What the command is for, in its agent's words; absent when the call states none. */
+  readonly summary?: string;
+  readonly lines: readonly string[];
+  /** The conversation that the command belongs to, for a service that groups requests by it. */
+  readonly sessionKey: string;
+  /** Ends the ranking with the turn. */
+  readonly signal?: AbortSignal;
+}
+
+/** Scores each line of one command's output, higher for a better match, or answers undefined when it has no scores
+ *  (ARCH-TOOLS-072). It answers within a few seconds and never rejects, because the command's result waits for it. */
+export type LineRanker = (request: LineRankRequest) => Promise<readonly number[] | undefined>;
+
 /** Whether the tool call holds the command until it settles, the person or
  *  a planned replacement moves it to the background, the runtime cap passes,
  *  or the turn aborts. A command that is not held transfers at launch. */
@@ -49,6 +65,9 @@ export type ManagedShellExecutionOptions = ShellCommandHold & {
    *  window: the command then holds until it settles or its deadline ends it. */
   totalYieldMs?: number;
   rawOutput: boolean;
+  /** Chooses the kept lines of long foreground output. Absent for output that
+   *  no agent reads: a person's command and a script's nested call. */
+  rankLines?: LineRanker;
   timeoutSec?: number;
   /** The background command is a watch: each complete line of its log
    *  reaches the agent as an event while it runs (ARCH-TOOLS-059). */

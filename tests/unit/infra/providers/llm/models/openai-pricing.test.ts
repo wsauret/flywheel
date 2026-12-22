@@ -59,12 +59,29 @@ describe("OpenAI Standard pricing", () => {
       expect(parsed.get("gpt-5.4-pro")).toEqual({ input: 30, output: 180, highContext: { threshold: 272_000, input: 60, output: 270 } });
       expect(parsed.get("gpt-5.4-mini")).toEqual({ input: 0.75, cacheRead: 0.075, output: 4.5 });
 
+      // The Images section states one Image and one Text row for each model, and repeats both tables for Batch.
+      const imageTable = (scale: number) => [
+        "| Model | Modality | Input | Output | Cached input |",
+        "| --- | --- | --- | --- | --- |",
+        `| gpt-image-2 | Image | $${8 * scale}.00 | $${30 * scale}.00 | $2.00 |`,
+        `| gpt-image-2 | Text | $${5 * scale}.00 | - | $1.25 |`,
+      ];
+      const imageSection = ['<a id="image-generation"></a>', "", "Images", "", "Standard", "", "### Grouped Pricing Table data", "", ...imageTable(1), "", "Batch", "", ...imageTable(2)].join("\n");
+      const withImages = `${unlistedCells}\n\n${imageSection}`;
+      await refreshedFrom(markdownResponse(withImages));
+      const rates = pricing.currentOpenAiImagePricing();
+      expect(pricing.openAiImagePrice("gpt-image-2", { textInput: 1_000_000, imageInput: 1_000_000, imageOutput: 1_000_000 }, rates)).toMatchObject({ kind: "priced", estimatedUsd: 43 });
+      expect(pricing.openAiImagePrice("gpt-image-9", { textInput: 1, imageInput: 1, imageOutput: 1 }, rates)).toEqual({ kind: "unavailable", reason: "missing-rate-card" });
+      await refreshedFrom(markdownResponse(withImages.replace("Standard\n\n### Grouped", "Batch\n\n### Grouped")));
+      expect(pricing.currentOpenAiImagePricing()).toBe(rates);
+      const parsedAgain = pricing.currentOpenAiStandardPricing();
+
       // A refresh that fails closed admits no rate cards, so the last complete snapshot stays current.
-      expect(await refreshedFrom(markdownResponse(markdown.replace("### Standard pricing data", "### Changed")))).toBe(parsed);
-      expect(await refreshedFrom(markdownResponse(markdown.replace(standardRow, `${standardRow}\n${standardRow}`)))).toBe(parsed);
-      expect(await refreshedFrom(() => Promise.reject(new Error("offline")))).toBe(parsed);
-      expect(await refreshedFrom(markdownResponse("x".repeat(512 * 1024 + 1)))).toBe(parsed);
-      expect(pricingRequests).toBe(6);
+      expect(await refreshedFrom(markdownResponse(markdown.replace("### Standard pricing data", "### Changed")))).toBe(parsedAgain);
+      expect(await refreshedFrom(markdownResponse(markdown.replace(standardRow, `${standardRow}\n${standardRow}`)))).toBe(parsedAgain);
+      expect(await refreshedFrom(() => Promise.reject(new Error("offline")))).toBe(parsedAgain);
+      expect(await refreshedFrom(markdownResponse("x".repeat(512 * 1024 + 1)))).toBe(parsedAgain);
+      expect(pricingRequests).toBe(8);
     } finally {
       now.mockRestore();
     }

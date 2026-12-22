@@ -12,7 +12,7 @@ import type { BackgroundExecutionOwner } from "../background-execution/backgroun
 import type { ModelInteractionProfile } from "./prompt/model-interaction-profile.js";
 import type { RuntimeConfigRequestCapture } from "../../config/request-config.js";
 import type { KernelToolDeps } from "../tools/kernel-tool-deps.js";
-import type { AgentOptions, RunnableAgentOptions, RuntimeToolSurfaces } from "../types.js";
+import type { AgentOptions, HostToolSurfaces, RunnableAgentOptions } from "../types.js";
 
 /** Whether a session may share its provider process with the other such sessions of its chat tree (ARCH-PROVIDERS-006):
  *  a workflow agent or a subagent, whatever children it can start, and every side call of the tree (a title, a learning
@@ -69,7 +69,7 @@ export function defaultCacheRetention(purpose: AgentOptions["purpose"]): "5m" | 
 /** What every request of one run gives its kernel: the run's options and surfaces and the owners that the run holds. */
 export interface KernelRunFacts {
   readonly options: Pick<RunnableAgentOptions, "userDataRoot" | "purpose" | "readOnly" | "allowedSubagentTypes" | "capabilityAccess">;
-  readonly surfaces: RuntimeToolSurfaces;
+  readonly surfaces: HostToolSurfaces;
   readonly personas: ReadonlyMap<string, AgentDefinition>;
   readonly background?: Pick<BackgroundExecutionOwner, "tasks" | "shell">;
   readonly checkpoint?: KernelToolDeps["checkpoint"];

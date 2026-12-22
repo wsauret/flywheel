@@ -196,6 +196,7 @@ export function deriveChildRuntimeSurfaces(
   return {
     ...(parent.moduleServices ? { moduleServices: parent.moduleServices } : {}),
     ...(parent.webSearch ? { webSearch: parent.webSearch } : {}),
+    accountRequests: parent.accountRequests,
     ...(parent.launcher ? { launcher: parent.launcher } : {}),
     ...(parent.commandHandover ? { commandHandover: parent.commandHandover } : {}),
     ...(parent.persistentProcesses ? { persistentProcesses: parent.persistentProcesses } : {}),

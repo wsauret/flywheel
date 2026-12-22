@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 import { randomUUID } from "node:crypto"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
@@ -37,7 +38,7 @@ test("child live cost counts each settled request once before and after terminal
       providerSessionLifetime: testProviderSessionLifetime(),
       options: {
         ...options,
-        runtimeSurfaces: options.runtimeSurfaces ?? {},
+        runtimeSurfaces: { accountRequests: noAccountRequests, ...options.runtimeSurfaces },
         moduleSelection: options.moduleSelection ?? testCapabilityModules,
         awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
         usageProfile: {

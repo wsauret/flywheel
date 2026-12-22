@@ -10,8 +10,9 @@ export function observeVisibility(element: Element, change: (visible: boolean) =
   onCleanup(() => observer.disconnect())
 }
 
-/** Load one omitted body when opened. A shared read heading opens many results
- *  at once, so wait for each to enter view unless Find needs that result. */
+/** Load one omitted body when opened. A row that the reader did not open itself,
+ *  such as a result under a shared read heading or a generated picture, waits
+ *  until it enters view, unless Find needs that result. */
 export function createToolHydration(owner: Accessor<FrontendToolEntry | undefined>, defer: Accessor<boolean>, hydrate: (id: string) => void) {
   const [visible, setVisible] = createSignal(false)
   const [retryable, setRetryable] = createSignal(false)
