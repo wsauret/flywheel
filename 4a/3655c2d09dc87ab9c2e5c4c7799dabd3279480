@@ -1,0 +1,52 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 330-335
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 351-359,643
+src/orchestration/agent-runtime/loop/agent-loop-input-consumer.ts
+  h_4b47e9e4a8b456 6,11,41,125,141-149,155,157,159-161,227-229,236-239,244,246
+src/orchestration/agent-runtime/loop/nudges/execution-notes.ts
+  h_4b47e9e4a8b456 19-22,24-26,31,35,46-47,49-54
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 176-177,265,280,567,580
+src/orchestration/agent-runtime/tools/bash/execution/processor-claims.ts
+  h_4b47e9e4a8b456 34-37,82-83,119,156-158
+src/orchestration/agent-runtime/tools/bash/execution/running-command-check.ts
+  h_4b47e9e4a8b456 1-107
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 20,215-218
+src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.ts
+  h_4b47e9e4a8b456 37-40
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 7,23
+src/orchestration/agent-runtime/tools/sessions/recall.ts
+  h_4b47e9e4a8b456 1,59-60,65,68
+src/orchestration/session/control/background-work/background-work-types.ts
+  h_4b47e9e4a8b456 80-82
+tests/unit/orchestration/agent-runtime/core/execution-notes.test.ts
+  h_4b47e9e4a8b456 5
+tests/unit/orchestration/agent-runtime/loop/agent-loop-input-consumer.test.ts
+  h_4b47e9e4a8b456 1-2,8-9,11-15,18-30,95-202,257,449
+tests/unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.ts
+  h_4b47e9e4a8b456 8-9,192-216
+tests/unit/orchestration/agent-runtime/tools/bash/execution/processor-claims.test.ts
+  h_4b47e9e4a8b456 56-57
+tests/unit/orchestration/agent-runtime/tools/bash/execution/running-command-check.test.ts
+  h_4b47e9e4a8b456 1-147
+tests/unit/orchestration/agent-runtime/tools/bash/execution/shell-resource-admission.test.ts
+  h_4b47e9e4a8b456 105-107
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 64,77
+tests/unit/orchestration/agent-runtime/tools/sessions/recall/recall-tool.test.ts
+  h_4b47e9e4a8b456 29-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4a3655c2d09dc87ab9c2e5c4c7799dabd3279480",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
