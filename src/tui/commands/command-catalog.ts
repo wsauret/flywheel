@@ -1,5 +1,5 @@
 import fuzzysort from "fuzzysort"
-import { searchSettings } from "../../protocol/settings/setting-catalog.js"
+import { searchCommands, searchText } from "../../protocol/settings/setting-catalog.js"
 import type { BuiltInCommandContext, BuiltInCommandDefinition, CommandSpec } from "./command-types.js"
 
 export interface CommandOption extends Pick<CommandSpec, "id" | "title" | "aliases"> {
@@ -31,15 +31,15 @@ export function commandsToOptions(commands: readonly CommandSpec[]): CommandOpti
 }
 
 /** Search the palette and slash menu by the same task words as Settings.
- * Keep loose terminal abbreviations after the ranked task matches. */
+ * Names and aliases lead (PI-INTERACTION-221). Loose terminal abbreviations follow the ranked matches. */
 export function searchCommandOptions(options: readonly CommandOption[], input: string): readonly CommandOption[] {
-  const query = input.trim().replace(/^\//, "").trimStart().toLowerCase()
+  const query = searchText(input)
   if (!query) return options
   const rows = options.map(option => ({
     option, label: option.title, topic: "", description: option.description,
     tokens: [option.id, ...(option.aliases ?? [])],
   }))
-  const matches = new Set(searchSettings(rows, input).map(row => row.option))
+  const matches = new Set(searchCommands(rows, input).map(row => row.option))
   const fuzzy = fuzzysort.go(query, options, {
     keys: ["footer", "title"],
     limit: 0,

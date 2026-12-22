@@ -5,10 +5,12 @@
  */
 
 import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
+import { redactSecrets } from "../../../../../infra/redact-secrets.js";
 import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
 import { formatDuration } from "../../../../../protocol/client/format.js";
 import type { BackgroundOutputRequest } from "../../../../session/control/background-work/background-work-processes.js";
-import { renderShellLines, type ShellGap, type ShellLines } from "./bash-compressor.js";
+import { rankableLines, renderShellLines, type ShellGap, type ShellLines } from "./bash-compressor.js";
+import type { LineRanker } from "./shell-runtime-types.js";
 import { silentFailureStderr } from "./shell-stderr.js";
 import type { RetainedFullContent, ToolResult } from "../../types.js";
 
@@ -407,14 +409,50 @@ interface ShellObservation extends Pick<ToolResult, "fullContent" | "retainedFul
   readonly text: string;
 }
 
+const isNoOutput = (foreground: ForegroundView): boolean => foreground.kind === "complete" && foreground.text.trim() === "";
+
 /** Shapes one settled foreground command for the model. `raw` keeps every
  *  captured line. Whitespace-only output is no output; other output keeps
- *  its blank lines. */
-export function shellObservation(command: string, foreground: ForegroundView, raw: boolean): ShellObservation {
-  if (foreground.kind === "complete" && foreground.text.trim() === "") return { text: "" };
-  const rendered = renderShellLines(command, foregroundLines(foreground), raw);
+ *  its blank lines. `scores` come from `rankForegroundLines` for the same
+ *  command and output. */
+export function shellObservation(command: string, foreground: ForegroundView, raw: boolean, scores?: readonly number[]): ShellObservation {
+  if (isNoOutput(foreground)) return { text: "" };
+  const rendered = renderShellLines(command, foregroundLines(foreground), raw, scores);
   if (foreground.kind === "bounded") return { text: rendered.output, retainedFullContent: foreground.file };
   return rendered.compressed ? { text: rendered.output, fullContent: foreground.text } : { text: rendered.output };
+}
+
+/** The scores that choose the kept lines of one command's output, and what
+ *  they were scored against. */
+interface LineRanking {
+  readonly scores: readonly number[];
+  readonly against: "summary" | "command";
+}
+
+/** Asks `rankLines` how well each line of settled output matches what the
+ *  command is for (ARCH-TOOLS-072). Undefined when no agent reads the output,
+ *  when the shell would not cut it, or when it has no scores; the shell's own
+ *  rule then applies. */
+export async function rankForegroundLines(input: {
+  /** Absent for output that no agent reads. */
+  readonly rankLines: LineRanker | undefined;
+  readonly command: string;
+  /** Masked already, as `normalizeShellSummary` returns it. */
+  readonly summary: string | undefined;
+  readonly foreground: ForegroundView;
+  readonly rawOutput: boolean;
+  readonly sessionKey: string;
+  readonly signal: AbortSignal | undefined;
+}): Promise<LineRanking | undefined> {
+  const { rankLines, command, summary, foreground, sessionKey, signal } = input;
+  if (rankLines === undefined) return undefined;
+  const lines = isNoOutput(foreground) ? undefined : rankableLines(command, foregroundLines(foreground), input.rawOutput);
+  if (lines === undefined) return undefined;
+  const masked = redactSecrets(lines.join("\n")).split("\n");
+  // The mask of a private key replaces several lines, so a score would name the wrong line.
+  if (masked.length !== lines.length) return undefined;
+  const scores = await rankLines({ command: redactSecrets(command), ...(summary === undefined ? {} : { summary }), lines: masked, sessionKey, ...(signal ? { signal } : {}) });
+  return scores && { scores, against: summary === undefined ? "command" : "summary" };
 }
 
 /** How the agent that ran a command can keep a server running, which the
@@ -443,13 +481,15 @@ export function stoppedAtExitNote(stopped: readonly TerminatedProcess[], launch:
 }
 
 /** The tool result of a command that settled in its tool call, whichever
- *  path ran it: its output, a note when its deadline ended it, a stderr note
- *  when it failed with no output, a note naming the processes its exit
- *  stopped, and its exit code with the duration of a slow run. A deadline
- *  reports exit code 124, as `timeout` does. */
+ *  path ran it: its output, a note when its lines were chosen by relevance, a
+ *  note when its deadline ended it, a stderr note when it failed with no
+ *  output, a note naming the processes its exit stopped, and its exit code
+ *  with the duration of a slow run. A deadline reports exit code 124, as
+ *  `timeout` does. */
 export function settledForegroundResult(input: {
   readonly command: string;
   readonly rawOutput: boolean;
+  readonly ranking: LineRanking | undefined;
   readonly settled: {
     readonly exit: { readonly code: number | null; readonly stoppedAtExit?: readonly TerminatedProcess[] };
     readonly output: SettledShellOutput;
@@ -460,14 +500,15 @@ export function settledForegroundResult(input: {
   readonly expiredDeadlineSec: number | undefined;
   readonly serverLaunch: ServerLaunch | undefined;
 }): ToolResult {
-  const { command, rawOutput, settled: { exit, output, durationMs }, expiredDeadlineSec } = input;
+  const { command, rawOutput, ranking, settled: { exit, output, durationMs }, expiredDeadlineSec } = input;
   const timedOut = expiredDeadlineSec !== undefined;
-  const { text, ...recovery } = shellObservation(command, output.foreground, rawOutput);
+  const { text, ...recovery } = shellObservation(command, output.foreground, rawOutput, ranking?.scores);
   const exitCode = timedOut ? 124 : (exit.code ?? 1);
   const parts: string[] = [];
   if (timedOut) parts.push(`[Command timed out after ${expiredDeadlineSec}s; killed] Inspect useful partial output or artifacts, and complete required work without blindly repeating the destructive deadline.`);
   if (text) parts.push(text);
   else if (!timedOut) parts.push("(no output)");
+  if (ranking && recovery.fullContent !== undefined) parts.push(`[Lines chosen by relevance to the ${ranking.against} of this call, beside the start, the end, and every error or warning line.]`);
   const stderrNote = silentFailureStderr(exitCode, text, input.stderrTail);
   if (stderrNote) parts.push(stderrNote);
   if (exit.stoppedAtExit !== undefined) parts.push(stoppedAtExitNote(exit.stoppedAtExit, input.serverLaunch));

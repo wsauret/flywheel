@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -115,7 +116,7 @@ test("captures each model that a person saves next, and keeps tool calls on thei
         if (event.type === "tool.result.recorded") toolModels.push(assembled.tools.current().providerRuntime?.role?.model ?? "")
       },
       moduleSelection: testCapabilityModules, awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
-      runtimeSurfaces: {}, conversation: { kind: "stateless" }, lifecycle: { kind: "one-shot" },
+      runtimeSurfaces: { accountRequests: noAccountRequests }, conversation: { kind: "stateless" }, lifecycle: { kind: "one-shot" },
     },
     definitions: repoDefinitions(),
     conversation: resolveRuntimeConversation({
@@ -219,7 +220,7 @@ test("keeps an agent on its own model: an unreachable saved model or the pair an
         purpose: { kind: "subagent", renderAs: "subagent", parentToolUseId: "call-1" }, agentsMd: "", onEvent: () => {},
         ...(input.unattended ? { capabilityAccess: { ...capabilityAccessHolding([]), unattended: true } } : {}),
         moduleSelection: testCapabilityModules, awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
-        runtimeSurfaces: {}, conversation: { kind: "stateless" }, lifecycle: { kind: "one-shot" }, ...durable,
+        runtimeSurfaces: { accountRequests: noAccountRequests }, conversation: { kind: "stateless" }, lifecycle: { kind: "one-shot" }, ...durable,
       },
       definitions: repoDefinitions(),
       conversation: resolveRuntimeConversation(input.durable === undefined ? { kind: "stateless" } : durableConversation, { providerSessionKey: "own-model-test", artifactScopeId: "own-model-test", retrievalSessionId: "own-model-test" }),

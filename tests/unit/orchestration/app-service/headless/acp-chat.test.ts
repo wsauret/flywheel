@@ -61,6 +61,8 @@ describe("headless chat over ACP", () => {
 
   it("titles a summarized call by its summary, which holds still while its command streams", () => {
     const row = (detail: string): FrontendOutputBlock => ({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail, summary: "Watch CI for this PR" }, status: "streaming", timestamp: 0 })
+    const shot: FrontendOutputBlock = { kind: "tool", id: "s1", name: "capture", presentation: { name: "Capture", detail: "" }, status: "completed", content: "Saved.", imageCount: 1, imageText: "[image: art/boat.png]", timestamp: 0 }
+    expect(acpBlockUpdates(shot, undefined).updates).toMatchObject([{ content: [{ content: { text: "Saved.\n[image: art/boat.png]" } }] }])
     const opened = acpBlockUpdates(row(""), undefined)
     expect(opened.updates).toMatchObject([{ sessionUpdate: "tool_call", title: "Watch CI for this PR" }])
     expect(acpBlockUpdates(row("cd /x && python3 watch_many.py"), opened.streamed).updates).toEqual([])

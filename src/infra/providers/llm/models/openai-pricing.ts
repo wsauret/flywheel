@@ -1,6 +1,7 @@
 import { Log } from "../../../diagnostics/log.js";
 import { loggedOperation } from "../../../diagnostics/operation-log.js";
 import type { CatalogJsonValue } from "../../catalog-model-offering.js";
+import type { MeasuredUsageEntry } from "../usage/usage-entry.js";
 import type { ModelPricing } from "./models.js";
 
 const log = Log.create({ service: "openai-pricing" });
@@ -10,6 +11,7 @@ const MAX_PRICING_BYTES = 512 * 1024;
 const LONG_CONTEXT_THRESHOLD = 272_000;
 const COMPLETED_REFRESH_WINDOW_MS = 5_000;
 let currentPricing: ReadonlyMap<string, OpenAiRateCard> = new Map();
+let currentImagePricing: ReadonlyMap<string, OpenAiImageRates> = new Map();
 let refreshInFlight: Promise<void> | undefined;
 let refreshCompletedAt = Number.NEGATIVE_INFINITY;
 
@@ -22,6 +24,13 @@ interface OpenAiRateTier {
 
 interface OpenAiRateCard extends OpenAiRateTier {
   readonly highContext?: OpenAiRateTier & { readonly threshold: number };
+}
+
+/** USD for one million tokens of each kind that an image request uses. */
+interface OpenAiImageRates {
+  readonly textInput: number;
+  readonly imageInput: number;
+  readonly imageOutput: number;
 }
 
 function price(value: string): number | undefined {
@@ -65,16 +74,47 @@ function parseOpenAiStandardPricing(markdown: string): ReadonlyMap<string, OpenA
   return result;
 }
 
-/** Fetches the official rate card. Pricing is optional enrichment, so every
- *  failure records once and yields an empty card that keeps the last good one. */
-async function fetchOpenAiStandardPricing(signal: AbortSignal): Promise<ReadonlyMap<string, OpenAiRateCard>> {
+const IMAGE_TABLE_HEADER = "| Model | Modality | Input | Output | Cached input |";
+
+/** Parses the Standard table of the page's Images section, which states an Image row and a Text row for each model.
+ *  The Batch table follows it in the same section under the same header. Any structural drift fails closed. */
+function parseOpenAiImagePricing(markdown: string): ReadonlyMap<string, OpenAiImageRates> {
+  const section = markdown.slice(Math.max(0, markdown.indexOf('<a id="image-generation"></a>')));
+  const header = section.indexOf(IMAGE_TABLE_HEADER);
+  const lead = section.slice(0, header).split("\n").map((line) => line.trim());
+  if (header < 0 || lead[0] !== '<a id="image-generation"></a>' || !lead.includes("Standard") || lead.includes("Batch")) return new Map();
+  const rows = new Map<string, { input: number; output: number | undefined }>();
+  for (const line of section.slice(header).split("\n").slice(2)) {
+    if (!line.startsWith("| ")) break;
+    const [model, modality, inputCell, outputCell] = line.split("|").slice(1, -1).map((cell) => cell.trim());
+    const input = price(inputCell ?? "");
+    const key = `${model} ${modality}`;
+    if (input === undefined || rows.has(key)) return new Map();
+    rows.set(key, { input, output: price(outputCell ?? "") });
+  }
+  return new Map([...rows].flatMap(([key, image]) => {
+    if (!key.endsWith(" Image") || image.output === undefined) return [];
+    const model = key.slice(0, -" Image".length);
+    const text = rows.get(`${model} Text`);
+    return text === undefined ? [] : [[model, { textInput: text.input, imageInput: image.input, imageOutput: image.output }] as const];
+  }));
+}
+
+interface OpenAiPriceTables {
+  readonly standard: ReadonlyMap<string, OpenAiRateCard>;
+  readonly images: ReadonlyMap<string, OpenAiImageRates>;
+}
+
+/** Fetches the official rate cards. Pricing is optional enrichment, so every
+ *  failure records once and yields empty cards that keep the last good ones. */
+async function fetchOpenAiPricing(signal: AbortSignal): Promise<OpenAiPriceTables> {
   try {
     return await loggedOperation({
       log,
       operation: "OpenAI pricing refresh",
       level: "debug",
       failureLevel: "warn",
-      summarize: (pricing) => ({ models: pricing.size }),
+      summarize: ({ standard, images }) => ({ models: standard.size, imageModels: images.size }),
     }, async () => {
       const response = await fetch(PRICING_URL, { signal });
       const contentType = response.headers.get("content-type");
@@ -82,11 +122,29 @@ async function fetchOpenAiStandardPricing(signal: AbortSignal): Promise<Readonly
       if (contentType?.startsWith("text/markdown") !== true) throw new TypeError(`OpenAI pricing response has content type ${contentType ?? "none"}`);
       const length = Number(response.headers.get("content-length"));
       if (Number.isFinite(length) && length > MAX_PRICING_BYTES) throw new TypeError("OpenAI pricing response exceeds the size limit");
-      return parseOpenAiStandardPricing(await readBoundedText(response, MAX_PRICING_BYTES));
+      const markdown = await readBoundedText(response, MAX_PRICING_BYTES);
+      return { standard: parseOpenAiStandardPricing(markdown), images: parseOpenAiImagePricing(markdown) };
     });
   } catch {
-    return new Map();
+    return { standard: new Map(), images: new Map() };
   }
+}
+
+/** The official rates of the image models, by model, as the last completed refresh read them. */
+export function currentOpenAiImagePricing(): ReadonlyMap<string, OpenAiImageRates> {
+  return currentImagePricing;
+}
+
+/** Prices one image request on the official rates, or states that `model` has none. */
+export function openAiImagePrice(model: string, tokens: { readonly textInput: number; readonly imageInput: number; readonly imageOutput: number }, rates: ReadonlyMap<string, OpenAiImageRates>): MeasuredUsageEntry["price"] {
+  const rate = rates.get(model);
+  if (rate === undefined) return { kind: "unavailable", reason: "missing-rate-card" };
+  return {
+    kind: "priced",
+    estimatedUsd: (tokens.textInput * rate.textInput + tokens.imageInput * rate.imageInput + tokens.imageOutput * rate.imageOutput) / 1_000_000,
+    rateCard: { ...rate },
+    provenance: JSON.stringify({ source: "provider-docs", provider: "openai", model }),
+  };
 }
 
 /** Returns the last completed official OpenAI rate-card snapshot without I/O. */
@@ -97,9 +155,10 @@ export function currentOpenAiStandardPricing(): ReadonlyMap<string, OpenAiRateCa
 /** Coalesces optional provider-document enrichment. Callers never await it for model admission. */
 export function refreshOpenAiStandardPricing(): Promise<void> {
   if (Date.now() - refreshCompletedAt < COMPLETED_REFRESH_WINDOW_MS) return Promise.resolve();
-  refreshInFlight ??= fetchOpenAiStandardPricing(AbortSignal.timeout(10_000))
-    .then((pricing) => {
-      if (pricing.size > 0) currentPricing = pricing;
+  refreshInFlight ??= fetchOpenAiPricing(AbortSignal.timeout(10_000))
+    .then(({ standard, images }) => {
+      if (standard.size > 0) currentPricing = standard;
+      if (images.size > 0) currentImagePricing = images;
     })
     .finally(() => {
       refreshCompletedAt = Date.now();

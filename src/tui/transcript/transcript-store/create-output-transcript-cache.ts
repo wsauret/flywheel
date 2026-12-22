@@ -219,6 +219,7 @@ export function createOutputTranscriptCache(deps: {
     const { invocationBodyOmittedBytes: _invocationOmitted, diffOmission: _diffOmission, contentOmittedLines: _contentOmitted, proposedDiff: _proposal, ...shell } = block
     return {
       ...shell,
+      ...(body.images !== undefined ? { images: body.images } : {}),
       ...(body.invocationBody !== undefined ? { invocationBody: body.invocationBody } : {}),
       ...(body.diff !== undefined ? { diff: body.diff } : {}),
       ...(body.content !== undefined ? { content: body.content } : {}),

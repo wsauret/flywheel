@@ -21,7 +21,7 @@ import type { BlockDisclosure } from "./block-disclosure.js"
 import { FileDiff } from "./text/file-diff.js"
 import { questionRecordRows } from "../../../client/questions/question-answer.js"
 import { QuestionImage } from "./message/question-image.js"
-import { mergeableRead, readRowLabel, readRowPath } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { mergeableRead, readRowLabel, readRowPath, showsMadePicture } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { ToolOutcome, toolRowDetail } from "./compact-tool-row.js"
 import type { PresentedWebBlock, TurnFold } from "../../../client/session/residents/tool-runs.js"
 import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js"
@@ -30,7 +30,8 @@ import { renderDiff } from "./text/markdown.js"
 import { createToolHydration, ToolText } from "./text/tool-output.js"
 import { PersonShellRow } from "./text/person-shell.js"
 import { Markdown } from "./text/markdown-view.js"
-import { MessageImagePreviews, UserMessage } from "./message/message.js"
+import { ImageBoxes } from "./message/image-boxes.js"
+import { UserMessage } from "./message/message.js"
 import { formatClock } from "../../../client/format/format-time.js"
 import { writeSyntaxPresentation } from "./text/write-syntax.js"
 import "../../../styles/blocks.css"
@@ -398,7 +399,7 @@ export function createToolPresentation(props: ToolProps) {
   const client = useContext(ClientContext)
   const disclosureKey = () => props.disclosureId ?? `tool:${props.entry.id}`
   const disclosure = () => props.disclosure.state(props.sessionId, disclosureKey())()
-  const open = () => props.readRun?.open() ?? disclosure().open
+  const open = () => props.readRun?.open() ?? (disclosure().chosen ? disclosure().open : showsMadePicture(props.entry))
   const continuation = () => props.readRun !== undefined && props.readRun.id !== disclosureKey()
   const watch = () => props.entry.watchCommand
   const title = () => watch() ? "Watch" : rowPresentation(props.entry, activity().active).name
@@ -409,8 +410,7 @@ export function createToolPresentation(props: ToolProps) {
   const detail = () => props.readRun?.detail ?? toolRowDetail(props.entry, activity().active, fileChangeBody())
   // A summary is prose, so it reads in the body face; a command, a path, or a running line keeps the code face.
   const summarized = () => (watch() ? props.entry.presentation : rowPresentation(props.entry, activity().active)).summary !== undefined
-  // The disclosure entry of a session message carries the number of its images (`messageDisclosureEntry`).
-  const imageCount = () => "imageCount" in props.entry && typeof props.entry.imageCount === "number" ? props.entry.imageCount : 0
+  const imageCount = () => props.entry.imageCount ?? 0
   const hidesMessageOutput = () => props.entry.name === "message_session"
     && (invocationBody() !== undefined || (props.entry.invocationBodyOmittedBytes ?? 0) > 0 || props.entry.status === "error" || props.entry.status === "blocked")
 
@@ -433,8 +433,8 @@ export function createToolPresentation(props: ToolProps) {
     const body = fileChangeBody()
     return body.kind === "actual" && body.mutationEvidence !== undefined
   }
-  // A watched edit has two independent bodies: file evidence and command output.
-  const needsBody = () => hydrated() === undefined && (!hasEvidenceReference() || (watch() !== undefined && omitted().contentLines > 0))
+  // A watched edit has two independent bodies: file evidence and command output. Images are a body of their own too.
+  const needsBody = () => hydrated() === undefined && (!hasEvidenceReference() || imageCount() > 0 || (watch() !== undefined && omitted().contentLines > 0))
   const fileBodyMode = createMemo(() => toolFileBodyMode(props.entry, fileChangeBody()))
   const singleFileChange = () => props.entry.fileChangeKind === "create" || props.entry.fileChangeKind === "replace"
   const suppressesShellOutput = () => !watch() && isShellMutationEntry(props.entry)
@@ -569,7 +569,7 @@ export function createToolPresentation(props: ToolProps) {
     get body() {
       const hydration = createToolHydration(
         () => open() && expansionPending() ? props.entry : undefined,
-        () => props.readRun !== undefined && client?.markedBlock() !== disclosureKey(),
+        () => (props.readRun !== undefined || !disclosure().chosen) && client?.markedBlock() !== disclosureKey(),
         props.onHydrate,
       )
       const readHeading = () => mergeableRead(props.entry) ? readRowLabel(props.entry) : undefined
@@ -592,7 +592,7 @@ export function createToolPresentation(props: ToolProps) {
             {body => <ToolText message={props.entry.name === "message_session"} marked={client?.markedBlock() === blockIdentity(props.entry)}
               content={body().content} filetype={body().filetype} />}
           </Show>
-          <MessageImagePreviews images={hydrated()?.images} />
+          <ImageBoxes count={imageCount()} names={props.entry.imageText} body={hydrated()} />
           <Show when={fileChangeBody().kind !== "unavailable"}>
             <FileDiff
               body={fileChangeBody()}
@@ -641,11 +641,12 @@ export function createToolPresentation(props: ToolProps) {
           </Show>
           {/* What is missing is stated where the reader is looking, not left to
               be inferred from a body that simply stops. */}
-          <Show when={hydration.retryable() && anyOmitted()}>
+          <Show when={hydration.retryable()}>
             <div class="omitted">
               <Show when={omitted().diffLines > 0}><span>{omitted().diffLines} more diff lines</span></Show>
               <Show when={omitted().contentLines > 0}><span>{omitted().contentLines} more output lines</span></Show>
               <Show when={omitted().invocationBytes > 0}><span>{omitted().invocationBytes} more bytes</span></Show>
+              <Show when={imageCount() > 0}><span>{imageCount()} {imageCount() === 1 ? "image" : "images"}</span></Show>
               <button class="hydrate" onClick={hydration.request}>Load the rest</button>
             </div>
           </Show>

@@ -6,7 +6,7 @@ import type { BuiltInCommandDescriptor, KernelSurface } from "./command-catalog-
  *  entry and the screen it opens read the same. A module command's name
  *  sits beside its id in the module's protocol file. */
 export const KERNEL_COMMAND_NAMES = {
-  effort: "Model and effort",
+  effort: "Effort",
   model: "Models",
   available: "Available models",
   auth: "Authentication",

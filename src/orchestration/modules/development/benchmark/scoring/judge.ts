@@ -3,7 +3,7 @@ import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js";
 import type { CapacityReset } from "../../../../../infra/providers/llm/errors/provider-error-copy.js";
 import { sleepUntil, systemWallClock } from "../../../../../infra/timing/wall-clock-sleep.js";
 import { heldCapacity, unattendedReset } from "../../../../agent-runtime/runner/unattended-recovery.js";
-import { failureTerminal, type AgentFactory, type AgentRunTerminal, type RuntimeToolSurfaces } from "../../../../agent-runtime/types.js";
+import { failureTerminal, type AgentFactory, type AgentRunTerminal, type HostToolSurfaces } from "../../../../agent-runtime/types.js";
 import { createBenchmarkAccounting } from "../accounting/accounting.js";
 import { invokeBenchmarkAgent } from "../execution/invocation.js";
 import type { JudgeScoreIdentity, JudgeTerminal } from "./run-store.js";
@@ -85,7 +85,7 @@ export interface AgentJudgeOptions {
   readonly accountHome: string;
   readonly profileId?: string;
   readonly authorityIncarnation?: string;
-  readonly runtimeSurfaces?: Pick<RuntimeToolSurfaces, "launcher" | "background" | "foregroundBashHold" | "shell">;
+  readonly runtimeSurfaces?: Pick<HostToolSurfaces, "launcher" | "background" | "foregroundBashHold" | "shell">;
 }
 
 function terminalMessage(model: string | undefined, terminal: AgentRunTerminal): string {

@@ -2,7 +2,7 @@ import { Redacted } from "effect";
 import { isRecord } from "../../../infra/guards/record.js";
 import { boundedProviderText, unsupportedSubscriptionUsageOutcome, type SubscriptionUsageJson, type SubscriptionUsageMetric, type SubscriptionUsageReader } from "../../../infra/providers/llm/usage/subscription-usage.js";
 import { malformed, readerIdentity, requiredNumber, requiredRecord, usageJson, usageReport, usageRequest, type FetchLike } from "../../../infra/providers/llm/usage/subscription-usage-reader.js";
-import { OMP_PASS_V1_BASE } from "./wire.js";
+import { OMP_PASS_V1_BASE } from "../../../infra/providers/llm/access/stencil-cloud.js";
 
 const OMP_PASS_USAGE_URL = `${OMP_PASS_V1_BASE}/usage`;
 

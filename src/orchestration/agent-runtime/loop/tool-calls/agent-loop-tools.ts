@@ -15,7 +15,7 @@
  * before they start external work, and the owner's close awaits them there.
  */
 
-import { Cause, Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { registerToolInput } from "../../../session/persistence/session-fact-writer.js";
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js";
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js";
@@ -26,7 +26,7 @@ import { createToolConcurrencyGate } from "../../tools/dispatch/tool-concurrency
 import type { ExecutionWhitelist } from "../../tools/dispatch/tool-policy.js";
 import type { ToolResultEntry } from "../turn/agent-state.js";
 import type { AgentLoopPersistence } from "../../agent-loop-types.js";
-import { enforceTurnBudget, limitOutput, MAX_FINALIZED_IMAGE_BYTES, textChars, type TurnBudgetEntry } from "../../tools/results/truncation.js";
+import { enforceTurnBudget, limitOutput, textChars, type TurnBudgetEntry } from "../../tools/results/truncation.js";
 import type { TurnOutputBound } from "../../compaction/compaction-policy.js";
 import { createToolOutputRecovery, measureOriginalContent, type ToolOutputRecovery } from "../turn/tool-output-recovery.js";
 import type { StreamEvent, ToolCall } from "../../llm/types.js";
@@ -41,14 +41,13 @@ import { writeToolLifecycleDiagnostic } from "../../tools/dispatch/tool-lifecycl
 import { assertNever } from "../../../../infra/guards/assert-never.js";
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
 import { redactDeep, redactSecrets } from "../../../../infra/redact-secrets.js";
-import { truncateUtf8Prefix } from "../../../../infra/substrate/output/text/truncate-output.js";
-import { MutationEvidenceSchema } from "../../../../infra/substrate/file-mutations/mutation-evidence-schema.js";
 import { asRecord } from "../../../../infra/guards/record.js";
 import {
   checkpointFinalizedToolResult,
   createToolStateAccess,
   stageToolState,
 } from "./finalized-tool-result-checkpoint.js";
+import { boundCanonicalDetails, boundFinalizedContent } from "./finalized-result-bounds.js";
 
 const log = Log.create({ service: "agent-loop" });
 
@@ -551,11 +550,13 @@ async function finalizeAndCheckpoint(entry: ToolEntry, ctx: FinalizeContext): Pr
   const staged = entry.result?.reserveToolState ? await stageToolState(entry.result, ctx.toolContext.sessionEventWriter) : undefined;
   if (staged) entry.result = staged.result;
   await finalizeEntry(entry, ctx);
-  const content = boundFinalizedContent(finalizedContent(entry));
+  const { content, imageCalls } = boundFinalizedContent(finalizedContent(entry), entry.result?.imageCalls);
   const outcome = entry.outcome ?? "error";
-  const canonicalDetails = entry.result?.details == null
+  const details = entry.result?.details == null
     ? undefined
     : boundCanonicalDetails(redactDeep(entry.result.details));
+  // Added after the bound, which can replace the other details with a preview.
+  const canonicalDetails = imageCalls === undefined ? details : { ...asRecord(details), imageCalls };
   const executionOutputTail = entry.result?.executionOutputTail === undefined
     ? undefined
     : redactSecrets(entry.result.executionOutputTail);
@@ -619,63 +620,6 @@ async function finalizeAndCheckpoint(entry: ToolEntry, ctx: FinalizeContext): Pr
     });
   }
   entry.finalized = finalized;
-}
-
-const MAX_FINALIZED_DETAILS_BYTES = 30_000;
-
-interface TruncatedStructuredDisplay {
-  readonly truncated: true;
-  readonly preview: string;
-}
-
-function boundFinalizedContent(content: readonly LlmToolOutputPart[]): LlmToolOutputPart[] {
-  let imageBytes = 0;
-  let omitted = 0;
-  const bounded = content.flatMap((part): LlmToolOutputPart[] => {
-    if (part.type !== "image") return [part];
-    const bytes = Buffer.byteLength(part.data);
-    if (imageBytes + bytes > MAX_FINALIZED_IMAGE_BYTES) {
-      omitted += 1;
-      return [];
-    }
-    imageBytes += bytes;
-    return [part];
-  });
-  return omitted === 0
-    ? bounded
-    : [...bounded, { type: "text", text: `[${omitted} image part${omitted === 1 ? "" : "s"} omitted because the finalized result exceeded its ${MAX_FINALIZED_IMAGE_BYTES}-byte image bound]` }];
-}
-
-/** Keeps a value whose JSON fits the details bound. Otherwise returns the
- *  longest UTF-8 prefix of that JSON whose encoded envelope fits, because
- *  escaping can make the stored preview twice as large as its text. */
-function boundStructuredDisplay<T>(value: T): T | TruncatedStructuredDisplay {
-  const raw = JSON.stringify(value);
-  if (raw === undefined || Buffer.byteLength(raw) <= MAX_FINALIZED_DETAILS_BYTES) return value;
-  const envelope = (preview: string): TruncatedStructuredDisplay => ({ truncated: true, preview });
-  let fits = 0;
-  let exceeds = MAX_FINALIZED_DETAILS_BYTES + 1;
-  while (exceeds - fits > 1) {
-    const budget = Math.floor((fits + exceeds) / 2);
-    const encoded = JSON.stringify(envelope(truncateUtf8Prefix(raw, budget)));
-    if (Buffer.byteLength(encoded) <= MAX_FINALIZED_DETAILS_BYTES) fits = budget;
-    else exceeds = budget;
-  }
-  return envelope(truncateUtf8Prefix(raw, fits));
-}
-
-const decodeMutationEvidence = Schema.decodeUnknownSync(MutationEvidenceSchema, { onExcessProperty: "error" });
-
-function boundCanonicalDetails<Value>(value: Value) {
-  const details = asRecord(value);
-  if (details?.mutationEvidence === undefined) return boundStructuredDisplay(value);
-
-  const mutationEvidence = decodeMutationEvidence(details.mutationEvidence);
-  const genericDetails = Object.fromEntries(
-    Object.entries(details).filter(([key]) => key !== "mutationEvidence"),
-  );
-  const bounded = boundStructuredDisplay(genericDetails);
-  return { ...bounded, mutationEvidence };
 }
 
 /** A call the turn observed whose handler never produced any terminal result:

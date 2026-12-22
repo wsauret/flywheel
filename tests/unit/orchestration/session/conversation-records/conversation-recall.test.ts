@@ -293,9 +293,7 @@ describe("createConversationRecall", () => {
 
   test("totalMatches reflects the true match count and is stable across pages", async () => {
     createTree()
-    // Seed more than RECALL_PAGE_SIZE * 2 (= 10) matching entries on one chain so
-    // the per-page fetch limit can no longer fill the count.
-    const total = 14
+    const total = 28
     let parent: string | null = null
     for (let i = 0; i < total; i++) {
       const id = `m${i}`
@@ -306,14 +304,21 @@ describe("createConversationRecall", () => {
     const page1 = await recall({ scope: "lineage", query: "kafka", page: 1 })
     const page2 = await recall({ scope: "lineage", query: "kafka", page: 2 })
     const page3 = await recall({ scope: "lineage", query: "kafka", page: 3 })
-    // True total, not the fetch-limit-capped rendered.length, and identical on
-    // every page rather than growing with the per-page fetch window.
-    expect(page1.totalMatches).toBe(total)
-    expect(page2.totalMatches).toBe(total)
-    expect(page3.totalMatches).toBe(total)
-    // The page window itself is still RECALL_PAGE_SIZE (= 5).
-    expect(page1.hits.length).toBe(5)
-    expect(page2.hits.length).toBe(5)
+    expect([page1, page2, page3].map((page) => page.totalMatches)).toEqual([total, total, total])
+    expect([page1, page2, page3].map((page) => page.hits.length)).toEqual([10, 10, 8])
+  })
+
+  test("a search shows as many results as its limit, at most 25, and pages by the same count", async () => {
+    createTree()
+    appendEntries(Array.from({ length: 28 }, (_, i) => userEntry(`m${i}`, i ? `m${i - 1}` : null, "kafka rebalance event")))
+    for (const scope of ["lineage", "project"] as const) {
+      const search = async (limit: number, page: number) => (await recallFor()({ scope, query: "kafka", limit, page })).hits.map((hit) => hit.entryId)
+      expect(await search(3, 1), scope).toHaveLength(3)
+      const pages = [...await search(25, 1), ...await search(25, 2)]
+      expect(new Set(pages).size, scope).toBe(28)
+      // An agent that means text units, as a read's limit does, gets the largest page.
+      expect(await search(4_000, 1), scope).toEqual(pages.slice(0, 25))
+    }
   })
 
   test("hyphenated query term matches content tokenized on the hyphen", async () => {
@@ -436,8 +441,8 @@ describe("recall across the project's root chats", () => {
       appendTo("conv-other", [userEntry(`m${i}`, parent, "zebra stripes")])
       parent = `m${i}`
     }
-    const first = await recallFor()({ scope: "project", query: "zebra" })
-    const second = await recallFor()({ scope: "project", query: "zebra", page: 2 })
+    const first = await recallFor()({ scope: "project", query: "zebra", limit: 5 })
+    const second = await recallFor()({ scope: "project", query: "zebra", limit: 5, page: 2 })
     expect(first.hits.length).toBe(5)
     expect(first.hasMore).toBe(true)
     expect(second.hits.length).toBe(2)

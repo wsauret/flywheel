@@ -1,12 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 
-import type { ToolEntry as ToolEntryType, ToolStreamingText, UserMessageImage } from "@infra/substrate/events/output-blocks"
+import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
+import { showsMadePicture } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { totalDiffOmittedLines } from "../../../../protocol/transcript/diff-omission.js"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
-import { StyledText, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
+import { StyledText, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
 import { CollapsibleBox } from "@tui/components/layout/collapsible-box"
 import { SyntaxCode, syntaxBodyStyledText } from "@tui/components/syntax-code.js"
@@ -32,6 +33,7 @@ import {
   getToolContentPreview,
   LIVE_EXECUTION_OUTPUT_TAIL_LIMIT,
   tailExecutionOutputLines,
+  type ToolRenderEntry,
 } from "../tool-entry-helpers.js"
 import { wrapToolRowChunks } from "./tool-row-wrap.js"
 import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
@@ -39,13 +41,14 @@ import { markToolResultMounted } from "../../../../infra/substrate/output/render
 import { PreviewViewport } from "./preview-viewport.js"
 import { MessageImages } from "../message-images.js"
 import { ToolRow } from "./tool-row.js"
+import { createVisibleFetch } from "./visible-fetch.js"
 import { disclosesAuthoredText, toolRowBody } from "./tool-row-body.js"
 
 
 
 interface StreamingToolTextById { readonly [toolUseId: string]: ToolStreamingText }
 interface ToolEntryProps {
-  block: ToolEntryType
+  block: ToolRenderEntry
   /** Live partial tool-input text keyed by toolUseId; delivered by the output
    *  sync so per-token deltas bypass the block tree entirely. */
   streamingToolText?: StreamingToolTextById
@@ -57,9 +60,6 @@ interface ToolEntryProps {
   rowControls?: RowProcessControls
   /** Non-tool client views retain their own block identity and do not mark a tool result as mounted. */
   disclosureId?: string
-  /** The images of a session message that this disclosure shows, once hydrated. The open body shows their previews
-   *  and hydrates them through `onHydrateBody` while they are missing (`messageDisclosureEntry` counts them). */
-  images?: readonly UserMessageImage[]
 }
 
 export function ToolEntry(props: ToolEntryProps) {
@@ -95,7 +95,10 @@ function AgentToolEntry(props: ToolEntryProps) {
   const identity = () => props.disclosureId ?? blockIdentity(props.block)
   // A watched mutation has one disclosure, owned by its Watch row.
   const bodyKey = () => props.block.watchCommand ? toolRowBody(props.block, {}).key : `${identity()}#body`
-  const bodyExpanded = () => disclosure.disclosure(bodyKey()) === true
+  const toolAction = () => getToolDisplay(props.block.name).action
+  /** The row starts open, and the reader has not chosen otherwise. */
+  const opensItself = () => disclosure.disclosure(bodyKey()) === undefined && showsMadePicture({ action: toolAction(), imageCount: props.block.imageCount })
+  const bodyExpanded = () => disclosure.disclosure(bodyKey()) ?? opensItself()
   const setBodyExpanded = (expanded: boolean) => disclosure.setDisclosure(bodyKey(), expanded)
   // Byte publications keep the metadata view, so they leave the file list and its dependents alone.
   const evidenceMetadata = createMemo(() => {
@@ -104,9 +107,10 @@ function AgentToolEntry(props: ToolEntryProps) {
   })
   const evidenceFiles = createMemo(() => evidenceMetadata()?.files.filter(entry => entry.kind === "applied" || entry.kind === "display") ?? [])
   const contentKey = () => `${identity()}#content`
-  const toolAction = () => getToolDisplay(props.block.name).action
   const isWrite = () => props.block.fileChangeKind === "create" || toolAction() === "file_write"
   const isFileChange = () => props.block.fileChangeKind !== undefined
+  /** False for a call that wrote something other than text, such as a picture: its evidence has no diff, and its
+   *  result text is not the body of the file. */
   const presentsDiff = () => isFileChange() || toolAction() !== "file_write"
   const isShellMutation = () => isShellMutationEntry(props.block)
   const showsSettledShellOutput = () => !props.block.watchCommand && showsShellMutationOutput(props.block, activeProcessControl() !== undefined)
@@ -117,7 +121,8 @@ function AgentToolEntry(props: ToolEntryProps) {
     if (hasError() || !presentsDiff()) return []
     return props.block.diff === undefined ? [] : [{ unifiedDiff: props.block.diff }]
   })
-  const hasDiff = () => (evidence()?.applied ?? 0) > 0 || (evidence()?.omissions ?? 0) > 0 || (evidence()?.notApplied ?? 0) > 0
+  const previewedEvidence = () => presentsDiff() ? evidence() : undefined
+  const hasDiff = () => (previewedEvidence()?.applied ?? 0) > 0 || (previewedEvidence()?.omissions ?? 0) > 0 || (previewedEvidence()?.notApplied ?? 0) > 0
     || (presentsEdit() ? diffSources().length > 0 : parsedDiff().renderedLines > 0)
   const fileCount = () => evidence()?.applied ?? diffSources().length
   const hasFileDiffDisclosure = () => {
@@ -171,6 +176,7 @@ function AgentToolEntry(props: ToolEntryProps) {
   // is fetched lazily on expand (onHydrateBody).
   const remoteDiffOmitted = () => presentsDiff() && !suppressesFileBody() ? totalDiffOmittedLines(props.block.diffOmission) : 0
   const remoteContentOmitted = () => suppressesFileBody() || (isShellMutation() && !showsSettledShellOutput()) || authored() || hasOutcome() ? 0 : props.block.contentOmittedLines ?? 0
+  const hasImages = () => (props.block.imageCount ?? 0) > 0
   const hasRemoteBody = () => remoteDiffOmitted() > 0 || remoteContentOmitted() > 0 || (props.block.invocationBodyOmittedBytes ?? 0) > 0
   const activeRowPresentation = createMemo(() => rowPresentation(props.block, activeProcessControl() !== undefined))
   // A row that shows its call's summary shows the command it hides in its body (PI-INTERACTION-198).
@@ -182,7 +188,7 @@ function AgentToolEntry(props: ToolEntryProps) {
     return text === undefined ? undefined : highlightToolDetail(toolAction(), text, theme)
   })
   const commandContent = createMemo(() => new StyledText(commandChunks() ?? []))
-  const hasExpandable = () => hasDiff() || hasContent() || hasStreamingContent() || hasExecutionOutput() || hasRemoteBody() || hasOutcome() || commandChunks() !== undefined
+  const hasExpandable = () => hasDiff() || hasContent() || hasStreamingContent() || hasExecutionOutput() || hasRemoteBody() || hasOutcome() || hasImages() || commandChunks() !== undefined
   const isInterrupted = () => props.block.status === "interrupted" || (props.interrupted === true && props.block.status !== "completed" && props.block.status !== "error" && props.block.status !== "blocked")
 
   createEffect(() => {
@@ -251,12 +257,11 @@ function AgentToolEntry(props: ToolEntryProps) {
   const outputBodyContent = createMemo<StyledText>(() => {
     if (!showsBody()) return new StyledText([])
     if (hasExecutionOutput()) return new StyledText([stFg(theme.textMuted)(executionOutputLines().join("\n"))])
-    if (inlineBody()) return new StyledText([stFg(theme.textMuted)(renderedContent())])
+    if (inlineBody() || !presentsDiff()) return new StyledText([stFg(theme.textMuted)(renderedContent())])
     return syntaxBodyStyledText({
       content: renderedContent(),
       filetype: authored() ? props.block.invocationBody?.filetype : props.block.filetype,
       theme,
-      colors: isWrite() ? themeCtx.writeSyntaxColors : undefined,
       lineNumbers: !authored(),
       lineNumberWidth: contentLineNumberDigits(),
     })
@@ -281,17 +286,18 @@ function AgentToolEntry(props: ToolEntryProps) {
     return null
   })
 
+  const visibleFetch = createVisibleFetch()
   // A repave can strip an open body back to wire-omitted counts. Restore
   // what is visible, not an expansion remembered inside a closed file row.
   createEffect(() => {
-    if (!showsBody() || !hasRemoteBody()) return
-    const revealed = hasFileDiffDisclosure() ? anyFileDiffExpanded() : contentExpanded() || !keepsPreviewVisible()
-    if (revealed) props.onHydrateBody?.(identity())
-  })
-  createEffect(() => {
-    const block: object = props.block
-    const imageCount = "imageCount" in block && typeof block.imageCount === "number" ? block.imageCount : 0
-    if (showsBody() && imageCount > 0 && props.images === undefined) props.onHydrateBody?.(identity())
+    visibleFetch.hold(undefined)
+    if (!showsBody()) return
+    const revealed = () => hasFileDiffDisclosure() ? anyFileDiffExpanded() : contentExpanded() || !keepsPreviewVisible()
+    if (!(hasImages() && props.block.images === undefined) && !(hasRemoteBody() && revealed())) return
+    const id = identity()
+    const hydrate = props.onHydrateBody
+    if (opensItself()) visibleFetch.hold(() => hydrate?.(id))
+    else hydrate?.(id)
   })
 
   const togglePreview = () => {
@@ -434,7 +440,7 @@ function AgentToolEntry(props: ToolEntryProps) {
 
   return <BlockFrame active={isActive}>
     <box
-      ref={measured.ref}
+      ref={(box: BoxRenderable) => { measured.ref(box); visibleFetch.observe(box) }}
       flexDirection="column"
       backgroundColor={landingBackground()}
       {...toggle.handlers}
@@ -487,7 +493,7 @@ function AgentToolEntry(props: ToolEntryProps) {
           <Show when={commandChunks() !== undefined}>
             <text ref={bindSelectableStyledTextContent(commandContent)} wrapMode="word" />
           </Show>
-          <MessageImages images={props.images} />
+          <MessageImages images={props.block.images} />
           <Show when={messageOutcome() && props.block.status === "error" ? props.block.errorMessage : undefined}>
             {(message) => <text fg={theme.textMuted} wrapMode="word">{message()}</text>}
           </Show>
@@ -508,7 +514,7 @@ function AgentToolEntry(props: ToolEntryProps) {
               onTruncated={reportDiffTruncated}
             />
           </Show>
-          <Show when={evidence()}>
+          <Show when={previewedEvidence()}>
             {(manifest) => <MutationEvidencePreview
               ownerId={identity()}
               executionCwd={props.block.executionCwd}

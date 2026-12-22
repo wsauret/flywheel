@@ -38,12 +38,12 @@ type ForwardedImages =
  * the caller's grant of the read tool and loads as the read tool loads an image, so each image is bounded as a read
  * result image is. A message holds no total image budget: its images cross the project-state boundary as references to
  * the session content tree, never inline in one frame. Absent `value` resolves to no attachments. Every refusal names
- * the entry, so the caller can correct the call; nothing is sent then.
+ * the entry, so the caller can correct the call; nothing is sent then. `field` is the input's name in the calling tool.
  */
-export async function resolveForwardedImages(value: unknown, context: Pick<ToolContext, "servedImages" | "availableTools" | "executionCwd">): Promise<ForwardedImages> {
+export async function resolveForwardedImages(value: unknown, context: Pick<ToolContext, "servedImages" | "availableTools" | "executionCwd">, field = "images"): Promise<ForwardedImages> {
   if (value === undefined) return { ok: true, attachments: [] };
   if (!Array.isArray(value) || !value.every((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)) {
-    return { ok: false, error: "`images` must be a list of image ids or image file paths, each a non-empty string." };
+    return { ok: false, error: `\`${field}\` must be a list of image ids or image file paths, each a non-empty string.` };
   }
   const attachments: ChatAttachment[] = [];
   for (const entry of value.map((raw) => raw.trim())) {
