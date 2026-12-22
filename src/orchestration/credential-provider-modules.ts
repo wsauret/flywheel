@@ -8,6 +8,7 @@ import { githubCopilotModule } from "./modules/provider-github-copilot/module.js
 import { googleAntigravityModule } from "./modules/provider-google-antigravity/module.js"
 import { googleApiModule } from "./modules/provider-google-api/module.js"
 import { googleVertexModule } from "./modules/provider-google-vertex/module.js"
+import { ompPassModule } from "./modules/provider-omp-pass/module.js"
 import { openaiApiModule } from "./modules/provider-openai-api/module.js"
 import { opencodeGoModule } from "./modules/provider-opencode-go/module.js"
 import { openrouterModule } from "./modules/provider-openrouter/module.js"
@@ -20,6 +21,6 @@ import { webExaModule } from "./modules/web-exa.js"
  *  registry alone, so it loads the provider definitions and never a tool or
  *  another module. Loading it also publishes how `[custom_providers]`
  *  entries become modules. */
-export const CREDENTIAL_PROVIDER_MODULES = [anthropicApiModule, chatgptModule, claudeAgentSdkModule, deepseekModule, githubCopilotModule, googleAntigravityModule, googleApiModule, googleVertexModule, openaiApiModule, opencodeGoModule, openrouterModule, supergrokModule, webExaModule] as const satisfies readonly FirstPartyModule[]
+export const CREDENTIAL_PROVIDER_MODULES = [anthropicApiModule, chatgptModule, claudeAgentSdkModule, deepseekModule, githubCopilotModule, googleAntigravityModule, googleApiModule, googleVertexModule, ompPassModule, openaiApiModule, opencodeGoModule, openrouterModule, supergrokModule, webExaModule] as const satisfies readonly FirstPartyModule[]
 publishShippedCredentialProviders(CREDENTIAL_PROVIDER_MODULES)
 publishCustomProviderModules(customProviderModules)

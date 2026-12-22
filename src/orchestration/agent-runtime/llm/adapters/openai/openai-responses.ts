@@ -15,6 +15,8 @@ export type PreparedOpenAIResponsesRequest = PreparedProviderRequest<"openai-res
 export function prepareOpenAIResponsesRequest(input: {
   accessProvider: AccessProviderId;
   model: string;
+  /** The model id that the request sends, when it is not `model`. */
+  wireModel?: string | undefined;
   info: ModelInfo;
   isChatGPT: boolean;
   options: StreamOptions;
@@ -39,7 +41,7 @@ export function prepareOpenAIResponsesRequest(input: {
   });
   const tools = createOpenAITools(options.tools, OPENAI_RESPONSES_TOOL_PRESENTATION);
   const params = buildOpenAIParams(
-    model,
+    input.wireModel ?? model,
     prepared.input,
     tools,
     isChatGPT,

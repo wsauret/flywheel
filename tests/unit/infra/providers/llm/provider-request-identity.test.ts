@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import os from "node:os";
 import { readAppVersion } from "../../../../../src/infra/update/distribution/app-version.js";
 import {
+  ompPassRequestHeaders,
   openCodeGoRequestHeaders,
   openRouterRequestHeaders,
   providerRequestHeaders,
@@ -28,7 +29,8 @@ describe("provider request identity", () => {
     });
   });
 
-  test("rejects an OpenCode Go request without a stable session identity", async () => {
+  test("rejects an OpenCode Go or omp pass request without a stable session identity", async () => {
     await expect(openCodeGoRequestHeaders(undefined)).rejects.toThrow("OpenCode Go requests require a provider session key");
+    await expect(ompPassRequestHeaders(undefined)).rejects.toThrow("omp pass requests require a provider session key");
   });
 });

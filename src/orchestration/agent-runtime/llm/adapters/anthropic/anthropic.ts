@@ -292,6 +292,7 @@ export async function createAnthropicAdapter(
     /** The client runs its agent on a shared engine host (`prepareAnthropicRequest`). */ hosted?: boolean;
     /** Per-request additional headers (e.g. Copilot's `X-Initiator`). */ extraHeaders?: (options: StreamOptions) => StringHeaders | Promise<StringHeaders>;
     candidate?: AccessProviderCandidate;
+    /** Exact catalog transport ID, when `defaultModel` is the canonical model instead of the wire. */ wireModelId?: string;
     /** The availability owner bound to the account this adapter spends from.
      *  The Anthropic API's rate-limit headers fold into it, so a throttled
      *  account holds back every request until its stated reset. An adapter
@@ -324,7 +325,7 @@ export async function createAnthropicAdapter(
       // Anthropic counts `max_tokens` against the org's TPM bucket as if the request
       // produced the full output. Halving the cap roughly doubles throughput under
       // TPM pressure; the 32k floor preserves full output budget on smaller models.
-      const wireModel = accessProvider === "anthropic_api" ? dashedModelId(model) : model;
+      const wireModel = overrides?.wireModelId ?? (accessProvider === "anthropic_api" ? dashedModelId(model) : model);
       return { model, descriptor: prepareAnthropicRequest({ accessProvider, model, wireModel, info, contextLimit: info.contextLimit, options, presentation: overrides?.toolPresentation, hosted: overrides?.hosted }) };
     };
 

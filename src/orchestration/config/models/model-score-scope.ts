@@ -5,10 +5,10 @@ import { recentScoreModel } from "../../../infra/providers/llm/models/model-scor
 /** Benchmark scope comes from direct provider catalogs, never OpenRouter membership. */
 export function scoreCatalogModels(now: Date, client: ModelsClient): string[] {
   const namespaces = [...new Set(installedAccessProviderDefinitions()
-    .filter((provider) => provider.id !== "openrouter")
     .flatMap((provider) => provider.catalogId === undefined
       ? provider.dynamicCatalog?.modelsDevCatalogIds ?? []
-      : [provider.catalogId]))];
+      : [provider.catalogId])
+    .filter((namespace) => namespace !== "openrouter"))];
   return [...new Set(client.getProviderCatalog(namespaces, Number.MAX_SAFE_INTEGER - 1)
     .filter((row) => row.canonical !== null && recentScoreModel(row.metadata.releaseDate, now))
     .flatMap((row) => row.canonical === null ? [] : [row.canonical.modelId]))].sort();

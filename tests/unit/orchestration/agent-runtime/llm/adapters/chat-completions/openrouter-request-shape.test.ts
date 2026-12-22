@@ -253,6 +253,23 @@ describe("OpenRouter reasoning params", () => {
     // A tie rounds down, as on the Responses path.
     expect(await sent("xhigh")).toBe("high");
   });
+
+  test.each([
+    { label: "omp pass states off for a model that declares none", accessProvider: "omp_pass", reasoningEfforts: ["none", "low", "high", "max"], off: "none" },
+    { label: "omp pass omits off for a model that always reasons", accessProvider: "omp_pass", reasoningEfforts: ["low", "high"], off: undefined },
+    { label: "another flat endpoint omits off although the model declares none", accessProvider: "opencode_go", reasoningEfforts: ["none", "low", "high", "max"], off: undefined },
+  ] as const)("$label", async ({ accessProvider, reasoningEfforts, off }) => {
+    const requests: UnknownRecord[] = [];
+    const adapter = await createChatCompletionsAdapter(
+      wireClient([FINISH_CHUNK], (body) => { requests.push(body); }),
+      "deepseek-v4.1-flash",
+      { ...REASONING_INFO, id: "deepseek-v4.1-flash", reasoningEfforts },
+      { accessProvider },
+    );
+
+    expect((await drainRequest(adapter, requests, { reasoningEffort: "off" })).reasoning_effort).toBe(off);
+    expect((await drainRequest(adapter, requests, { reasoningEffort: "high" })).reasoning_effort).toBe("high");
+  });
 });
 
 describe("DeepSeek thinking params", () => {

@@ -27,7 +27,7 @@ describe("capability module regression baseline", () => {
     const providers = accessProviderRegistry(composeFirstPartyModules()).selection.definitions;
     expect(providers.map(({ id }) => id).sort()).toEqual([
       "anthropic_api", "chatgpt", "claude_agent_sdk", "deepseek", "github_copilot", "google_antigravity",
-      "google_api", "google_vertex", "openai_api", "opencode_go", "openrouter", "supergrok",
+      "google_api", "google_vertex", "omp_pass", "openai_api", "opencode_go", "openrouter", "supergrok",
     ]);
   });
 

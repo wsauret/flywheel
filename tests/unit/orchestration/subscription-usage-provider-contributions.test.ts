@@ -8,7 +8,7 @@ describe("subscription usage provider contributions", () => {
   test("the enabled provider registry exposes every proven provider-owned reader", () => {
     const registry = accessProviderRegistry(composeFirstPartyModules());
 
-    expect([...registry.usageReaders.keys()].toSorted()).toEqual(["chatgpt", "claude_agent_sdk", "deepseek", "github_copilot", "opencode_go", "supergrok"]);
+    expect([...registry.usageReaders.keys()].toSorted()).toEqual(["chatgpt", "claude_agent_sdk", "deepseek", "github_copilot", "omp_pass", "opencode_go", "supergrok"]);
     expect([...registry.resetConsumers.keys()]).toEqual(["chatgpt"]);
     expect(registry.resetConsumers.has("supergrok")).toBe(false);
   });

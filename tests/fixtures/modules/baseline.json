@@ -1542,6 +1542,7 @@
         "provider-github-copilot",
         "provider-google-api",
         "provider-google-vertex",
+        "provider-omp-pass",
         "provider-openai-api",
         "provider-opencode-go",
         "provider-openrouter",
@@ -1594,6 +1595,7 @@
       "provider-google-antigravity",
       "provider-google-api",
       "provider-google-vertex",
+      "provider-omp-pass",
       "provider-openai-api",
       "provider-opencode-go",
       "provider-openrouter",
@@ -1659,6 +1661,7 @@
       "google_antigravity",
       "google_api",
       "google_vertex",
+      "omp_pass",
       "openai_api",
       "opencode_go",
       "openrouter",
@@ -1720,6 +1723,13 @@
         "shortName": "Vertex",
         "billing": "metered",
         "catalogId": "google-vertex"
+      },
+      {
+        "id": "omp_pass",
+        "displayName": "omp pass Subscription",
+        "shortName": "omp pass",
+        "billing": "subscription",
+        "catalogId": "openrouter"
       },
       {
         "id": "openai_api",
