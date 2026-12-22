@@ -1,0 +1,19 @@
+website/scripts/prepare-sketch.ts
+  s_003e077571a48f::t_61d9874a6cb492 1-158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3ec52b93ecb5be58db1076dac90a89936381b153",
+  "prompts": {},
+  "sessions": {
+    "s_003e077571a48f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c68-c5fb-7f43-9e50-2f2532106de0",
+        "model": "unknown"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
