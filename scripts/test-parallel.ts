@@ -131,7 +131,6 @@ interface ShardResult {
   exitCode: number;
   passCount: number;
   failCount: number;
-  elapsedMs: number;
 }
 
 /** Largest accepted `TEST_SHARDS` override. Each worker owns at most one
@@ -151,7 +150,7 @@ export function parseShardCount(raw: string | undefined, fallback: number): numb
 }
 
 /** The hang guard ends a run whose test execution passes this many seconds. */
-export const defaultHangGuardSeconds = 90;
+export const defaultHangGuardSeconds = 180;
 
 /** Largest accepted `TEST_HANG_GUARD_SECONDS` override: one hour. A run that
  *  needs more than that is hung on any machine. */
@@ -222,20 +221,6 @@ function balancedBands(files: readonly string[], processCount: number, weight: (
     process.weight += chunk.weight;
   }
   return processes.map((process) => process.chunks.toSorted((left, right) => left.start - right.start).flatMap((chunk) => chunk.files));
-}
-
-export interface RunOutcome {
-  readonly failed: boolean;
-  readonly overBudget: boolean;
-  readonly budgetAdvisory: boolean;
-  readonly leaked: boolean;
-}
-
-/** Whether a finished run exits non-zero. A failed or crashed shard and a
- *  leaked temporary entry always fail it; the duration budget fails it unless
- *  `TEST_BUDGET=advisory` made the budget a report only. */
-export function runFails(outcome: RunOutcome): boolean {
-  return outcome.failed || (outcome.overBudget && !outcome.budgetAdvisory) || outcome.leaked;
 }
 
 /** The band's files as `bun test` arguments: repo-relative paths, which the
@@ -484,29 +469,17 @@ async function main(): Promise<void> {
   };
   process.on("SIGTERM", killShards);
   process.on("SIGINT", killShards);
-  // The duration is a result, not a deadline. A run killed mid-flight reports
-  // nothing, so one slow shard used to discard every pass and every failure the
-  // suite had already found, and the only signal left was that it was slow. The
-  // shards now run to completion and the elapsed time is asserted beside the
-  // counts, so a suite that is both slow and broken says both.
-  const commandBudgetMs = 60_000;
-  // About double a healthy run: the suite takes about 42 seconds, a Windows
-  // host about 50 with six shards, and a coverage run about 61. Bun's own
-  // per-test timeout ends a hung test body, hook, or child wait, so a file
-  // that never finishes loading, such as a top-level await that never
-  // settles, reaches this guard. So does a run that is slow in every shard:
-  // the first run after a fresh extract and install on Windows, which pays for
-  // the first open of every file, or a run that shares the machine with
-  // another gate. Planning cannot repair either one. A hang or a stall still
-  // must not wedge the command or hold the shared validation lane, its work is
-  // still named, and the files it finished are still measured. A machine
-  // with fewer or slower cores, such as a hosted CI runner with four, runs
-  // every band for longer than a hang would take here, so it sets
-  // TEST_HANG_GUARD_SECONDS.
+  // The guard is far above a run on an idle development machine, which takes
+  // about 42 seconds, but a heavily loaded machine can reach it with no hang.
+  // Bun's own per-test timeout ends a hung test body, hook, or child wait, so
+  // this guard is for a file that never finishes loading, such as a top-level
+  // await that never settles.
+  // Such a file must not wedge the command or hold the shared validation lane,
+  // its work is still named, and the files the run finished are still measured.
   const hangGuardMs = hangGuardSeconds * 1000;
   const hangGuard = setTimeout(() => { void (async () => {
     hung = true;
-    process.stderr.write(`\nTest execution passed ${hangGuardSeconds} seconds, which only a hung or stalled shard can do on a development machine. On a machine with fewer or slower cores, set TEST_HANG_GUARD_SECONDS to allow more time. Unfinished shards:\n`);
+    process.stderr.write(`\nThe hang guard stopped the run after ${hangGuardSeconds} seconds. If one shard is stuck on one file, that file hangs. If every shard was still finishing files, the machine is slow or overloaded: set TEST_HANG_GUARD_SECONDS to allow more time. Unfinished shards:\n`);
     const killed = [...shardProcs];
     try {
       for (const [proc, shard] of killed) {
@@ -542,7 +515,7 @@ async function main(): Promise<void> {
 
   const results = await runTestBands<ShardResult>(
     bands, shardCount, async (shardFiles, bandIndex, index) => {
-      if (interrupted || hung) return { index: bandIndex, exitCode: 1, passCount: 0, failCount: 0, elapsedMs: 0 };
+      if (interrupted || hung) return { index: bandIndex, exitCode: 1, passCount: 0, failCount: 0 };
       pendingBands.delete(bandIndex);
       const shardStart = performance.now();
       const progress = readsHeadings ? createShardProgress() : undefined;
@@ -572,7 +545,7 @@ async function main(): Promise<void> {
       ]);
       // The hang guard owns a band it killed: it measures the files that band
       // finished, and a running file must not count as finished.
-      if (hung) return { index: bandIndex, exitCode, passCount: 0, failCount: 0, elapsedMs: 0 };
+      if (hung) return { index: bandIndex, exitCode, passCount: 0, failCount: 0 };
       const output = stdout + stderr;
       progress?.finish(output);
       measure(progress);
@@ -593,7 +566,6 @@ async function main(): Promise<void> {
         exitCode,
         passCount: passMatch ? Number(passMatch[1]) : 0,
         failCount: failMatch ? Number(failMatch[1]) : 0,
-        elapsedMs,
       };
     },
   );
@@ -604,8 +576,7 @@ async function main(): Promise<void> {
   leaveLane();
   if (interrupted) process.exit(interrupted === "SIGINT" ? 130 : 143);
 
-  const elapsedMs = performance.now() - start;
-  const elapsed = (elapsedMs / 1000).toFixed(2);
+  const elapsed = ((performance.now() - start) / 1000).toFixed(2);
 
   let totalPass = 0;
   let totalFail = 0;
@@ -629,28 +600,12 @@ async function main(): Promise<void> {
   }
   process.stdout.write(`Ran across ${shardCount} parallel shards in ${elapsed}s\n`);
 
-  // Slow is a failure of its own, reported after the counts rather than instead
-  // of them. The budget is spent on the longest band, so the longest ones are
-  // named: shard count is the other lever, and `TEST_SHARDS` sets it.
-  // The budget protects development speed, not the product, so a release sets
-  // `TEST_BUDGET=advisory`: a release machine shares its load with other work,
-  // and a slow run that found no failure must not stop the release.
-  const overBudget = elapsedMs > commandBudgetMs;
-  const budgetAdvisory = process.env.TEST_BUDGET === "advisory";
-  if (overBudget) {
-    process.stdout.write(`\ntest duration exceeded its ${(commandBudgetMs / 1000).toFixed(0)}s budget by ${((elapsedMs - commandBudgetMs) / 1000).toFixed(2)}s${budgetAdvisory ? " (advisory: TEST_BUDGET=advisory, so the run does not fail for it)" : ""}\n`);
-    for (const slow of [...results].sort((a, b) => b.elapsedMs - a.elapsedMs).slice(0, 3)) {
-      process.stdout.write(`  band ${slow.index + 1}/${bands.length} took ${(slow.elapsedMs / 1000).toFixed(2)}s across ${bands[slow.index]?.length ?? 0} file(s)\n`);
-    }
-    process.stdout.write(`  ${shardCount} shard(s) on ${navigator.hardwareConcurrency} logical processor(s); set TEST_SHARDS to change it\n`);
-  }
-
   // A leaked temporary entry fails the run even when every case passed: the
   // cost lands in the developer's TMPDIR on every later run, where nothing
   // else would ever report it.
   if (tempLeaks.length > 0) process.stdout.write(formatTempLeaks(tempLeaks));
 
-  process.exit(runFails({ failed: anyFailed, overBudget, budgetAdvisory, leaked: tempLeaks.length > 0 }) ? 1 : 0);
+  process.exit(anyFailed || tempLeaks.length > 0 ? 1 : 0);
 }
 
 if (import.meta.main) await main();

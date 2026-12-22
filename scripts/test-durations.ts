@@ -2,7 +2,7 @@
  * The measured wall time of each unit test file, which the parallel runner
  * uses to plan its bands. File size predicts duration badly: a small file that
  * starts a real shell or waits on a timer can outlast a large table of pure
- * cases, and one such file in a band holds the whole suite at its budget.
+ * cases, and one such file in a band can hold up the whole suite.
  *
  * The record maps a repository-relative POSIX path to the milliseconds of its
  * last few full runs, oldest first, and a file weighs the lower median of

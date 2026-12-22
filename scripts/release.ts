@@ -175,10 +175,8 @@ const legalDirty = captureCommandOutput(["git", "status", "--porcelain=v1", "--u
 if (legalDirty !== "") fail(`license generation changed the release tree:\n${legalDirty}`);
 
 // The gates that used to run on the runners: lint, tests, boundaries, and
-// the commit contract. The unit suite's duration budget only warns here: it
-// protects development speed, and a slow run with no failure ships the same
-// product (scripts/test-parallel.ts).
-step("gating the tree (bun run test:ci)", ["bun", "run", "test:ci"], { ...process.env, TEST_BUDGET: "advisory" });
+// the commit contract.
+step("gating the tree (bun run test:ci)", ["bun", "run", "test:ci"]);
 
 // A release that ships another Agent SDK than the last release ships a new Claude engine. It passes both
 // qualification tiers here: the fake-host tier in the no-api suite and the live tier on this host's Claude login

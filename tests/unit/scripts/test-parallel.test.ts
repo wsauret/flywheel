@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { tmpdir } from "node:os";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
-import { bandFileArguments, classifyBunTestArgs, createShardProgress, defaultHangGuardSeconds, failureOutput, fitsWindowsCommandLine, maxHangGuardSeconds, maxShardCount, parseHangGuardSeconds, parseShardCount, planRequestedTests, planTestBands, runFails, runTestBands, waitForShardExits } from "../../../scripts/test-parallel.js";
+import { bandFileArguments, classifyBunTestArgs, createShardProgress, defaultHangGuardSeconds, failureOutput, fitsWindowsCommandLine, maxHangGuardSeconds, maxShardCount, parseHangGuardSeconds, parseShardCount, planRequestedTests, planTestBands, runTestBands, waitForShardExits } from "../../../scripts/test-parallel.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 
 const temporary = temporaryDirectories();
@@ -91,20 +91,6 @@ describe("parseHangGuardSeconds", () => {
   it("rejects guards outside the allowed range instead of clamping them", () => {
     expect(parseHangGuardSeconds("0")).toBeNull();
     expect(parseHangGuardSeconds(String(maxHangGuardSeconds + 1))).toBeNull();
-  });
-});
-
-describe("runFails", () => {
-  const clean = { failed: false, overBudget: false, budgetAdvisory: false, leaked: false };
-
-  it("fails a slow run unless the budget is advisory", () => {
-    expect(runFails({ ...clean, overBudget: true })).toBe(true);
-    expect(runFails({ ...clean, overBudget: true, budgetAdvisory: true })).toBe(false);
-  });
-
-  it("never lets an advisory budget pass a failed or leaking run", () => {
-    expect(runFails({ ...clean, overBudget: true, budgetAdvisory: true, failed: true })).toBe(true);
-    expect(runFails({ ...clean, overBudget: true, budgetAdvisory: true, leaked: true })).toBe(true);
   });
 });
 

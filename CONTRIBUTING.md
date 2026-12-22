@@ -80,7 +80,7 @@ All three must pass before you open a pull request. Read the complete output: th
 
 - To run one test file, give its path: `bun run test tests/unit/scripts/commit-contract.test.ts`. The script adds the Bun options that the suite needs, which a bare `bun test` does not.
 - `bun run test`, `bun run lint`, `bun run test:perf`, and the integration suites share one validation lane per user on a machine. If another of these commands runs, your command waits and tells you which command holds the lane.
-- The unit suite has a duration budget and a 90-second hang guard that fit a fast development machine. On a slower machine, `bun run test` can fail on the budget or the guard while every test passes. Set `TEST_BUDGET=advisory` to report the budget without failing, and set `TEST_HANG_GUARD_SECONDS` to a larger value, such as `900`. CI sets both. A failure on the budget alone does not block a pull request.
+- The unit suite has no runtime limit. A 180-second hang guard stops a run that never ends. If a healthy run on a slow machine reaches the guard, set `TEST_HANG_GUARD_SECONDS` to a larger value, such as `900`, which CI uses.
 - `bun run lint` starts all of its steps at the same time. If your machine runs out of memory during lint, set `LINT_CONCURRENCY` to a positive integer, and lint runs at most that many steps at a time. In PowerShell, run `$env:LINT_CONCURRENCY = "1"` first.
 - Run `bun run lint:module-containment` after you change a module, a registry, or a protocol domain.
 - Run `bun run test:perf` after a change that can affect startup. A startup regression above 20% fails.

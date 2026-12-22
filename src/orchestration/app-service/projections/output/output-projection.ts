@@ -211,14 +211,12 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       linkBlock(sessionId, projected, index, blockIdentity(block))
       return projected
     }
-    const blockCount = baseView.sequenceStart + baseView.blocks.length
     // The keeper's tails pair with the keeper's own drains, so they are read
     // as this ships: a tail it settled during the awaits above stays gone.
     // The session's own entries win.
     const streamingToolText = { ...deps.keptOutput.liveOutput(sessionId), ...drained.ownStreamingToolText }
     shipped.ship(sessionId, {
       visibleMessageCount: baseView.visibleMessageCount,
-      blockCount,
       blocks: drained.fullResync
         ? { kind: "resync", sequenceStart: baseView.sequenceStart, blocks: baseView.blocks.map((block, index) => projectFrontendOutputBlock(project(block, baseView.sequenceStart + index))) }
         : { kind: "changes", changes: kept.map((change) => toWireBlockChange(project, change)) },
@@ -241,7 +239,6 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     if (historyChanges.length > 0) {
       shipped.ship(sessionId, {
         visibleMessageCount: baseView.visibleMessageCount,
-        blockCount,
         blocks: { kind: "changes", changes: historyChanges },
         streamingToolText,
         changedTools: NO_CHANGED_TOOLS,
