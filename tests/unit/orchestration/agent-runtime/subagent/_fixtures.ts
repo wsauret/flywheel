@@ -9,6 +9,7 @@ import type { AgentDefinition } from "../../../../../src/infra/definitions/agent
 import type { AgentFailureReason, AgentRunResult, Agent, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js";
 import { createRuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
 import { resolveSessionRoles } from "../../../../../src/orchestration/agent-runtime/request/roles/session-roles.js";
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { fakeModelsClient } from "../../../../helpers/model-tier-fixtures.js";
 import { createChildSlotRegistry } from "../../../../../src/orchestration/agent-runtime/request/module-services/child-slot-registry.js";
 import { fixedAvailability, repoDefinitions } from "../../../../helpers/project-definitions.js";
@@ -296,7 +297,7 @@ export function makeDeps(overrides?: Partial<SubagentDispatchDeps>): SubagentDis
     childSlots: createChildSlotRegistry(),
     sessionId: "test-session",
     sessionDir: path.join(os.tmpdir(), `subagent-test-${Date.now()}`),
-    inheritableRuntimeSurfaces: {},
+    inheritableRuntimeSurfaces: { accountRequests: noAccountRequests },
     moduleSelection: () => composeFirstPartyModules(),
     createRunner: () => { throw new Error("createRunner not provided in test deps"); },
     // A child's plan here lets it call every tool of its grant, under the dispatcher's live availability.

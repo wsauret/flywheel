@@ -272,6 +272,7 @@ export function sameToolBody(a: FrontendToolEntry | undefined, b: FrontendToolEn
   return a === b || (a !== undefined && b !== undefined
     && a.id === b.id && a.name === b.name && a.status === b.status
     && a.content === b.content && a.contentOmittedLines === b.contentOmittedLines
+    && a.imageCount === b.imageCount
     && a.diff === b.diff && a.filetype === b.filetype
     && a.invocationBodyOmittedBytes === b.invocationBodyOmittedBytes
     && JSON.stringify(a.invocationBody) === JSON.stringify(b.invocationBody)

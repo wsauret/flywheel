@@ -46,7 +46,7 @@ export function toolRowBody(tool: ToolRenderEntry, options: ToolRowBodyOptions):
   const disclosesInvocation = disclosesAuthoredText(tool)
   const inline = !hideOutput && tool.invocationBody !== undefined && !disclosesInvocation
   // Historical rows may carry only the omitted-line count until opened.
-  const hasOutput = Boolean(liveExecutionOutput(tool, options.streamingToolText) ?? tool.content) || (tool.contentOmittedLines ?? 0) > 0
+  const hasOutput = Boolean(liveExecutionOutput(tool, options.streamingToolText) ?? tool.content) || (tool.contentOmittedLines ?? 0) > 0 || (tool.imageCount ?? 0) > 0
   const evidence = tool.mutationEvidence
   const disclosesEvidence = !hideOutput && isReviewNoticeEntry(tool) && evidence !== undefined && (evidence.applied > 0 || evidence.omissions > 0)
   const expandable = !hideOutput && (disclosesInvocation || disclosesEvidence || disclosedCommand(tool) !== undefined || hasOutput || (tool.watchCommand?.lineCount ?? 0) > 0)

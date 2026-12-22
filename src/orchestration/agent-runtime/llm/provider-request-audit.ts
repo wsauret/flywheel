@@ -1,4 +1,5 @@
 import {
+  recordImageRequest as recordImageRequestFact,
   recordProviderRequest,
   recordProviderRequestDispatched,
   recordProviderResponse,
@@ -13,6 +14,7 @@ import {
 import type { ProviderRequestAuditFact } from "../../session/runtime-facts/provider-request-audit-facts.js";
 import {
   providerRequestAuditOptions,
+  type ImageRequestAuditInput,
   type PromptHistoryLowering,
   type PromptToolHistoryProjection,
   type ProviderRequestIdentity,
@@ -101,6 +103,14 @@ export interface ProviderRequestAuditWriter {
   ): void | Promise<void>;
 }
 
+/** The audit of the requests that a module sends in a runner's turn. An image request opens with `recordImageRequest`
+ *  in place of `recordRequest`, then records its dispatch and its response as every provider request does. */
+export interface ModuleRequestAuditWriter extends ProviderRequestAuditWriter {
+  /** Opens the audit of one image request. Settles once the record is durable, so the request can then be sent. */
+  recordImageRequest(input: Omit<ImageRequestAuditInput, "identity">): Promise<ProviderRequestAuditHandle>;
+  recordDispatch(handle: ProviderRequestAuditHandle): Promise<void>;
+}
+
 interface ProviderRequestAuditWriterDeps {
   owner?: DurableOwner;
   /** Session tag for raw stream diagnostics. */
@@ -124,7 +134,7 @@ interface ProviderRequestAuditWriterDeps {
 
 export function createProviderRequestAuditWriter(
   deps: ProviderRequestAuditWriterDeps,
-): ProviderRequestAuditWriter {
+): ModuleRequestAuditWriter {
   const audit: ProviderRequestAuditContext = {
     ...(deps.owner ? { owner: deps.owner } : {}),
     ...(deps.sessionId ? { sessionId: deps.sessionId } : {}),
@@ -169,6 +179,12 @@ export function createProviderRequestAuditWriter(
     }, dedup);
     starts.set(requestId, performance.now());
     return { requestId, turn: input.turn };
+  }
+
+  async function recordImageRequest(input: Parameters<ModuleRequestAuditWriter["recordImageRequest"]>[0]): Promise<ProviderRequestAuditHandle> {
+    await recordImageRequestFact(audit, { ...input, identity: deps.identity });
+    starts.set(input.requestId, performance.now());
+    return { requestId: input.requestId, turn: input.turn };
   }
 
   async function recordDispatch(handle: ProviderRequestAuditHandle): Promise<void> {
@@ -237,5 +253,5 @@ export function createProviderRequestAuditWriter(
 
   return {
     ...(deps.resolveTreeLeafEntryId ? { captureTreeLeaf: deps.resolveTreeLeafEntryId } : {}),
-    recordRequest, recordDispatch, recordResponse, recordUsage, recordStreamStarted, recordStreamEvent, recordStreamCompleted, recordStreamSummary };
+    recordRequest, recordImageRequest, recordDispatch, recordResponse, recordUsage, recordStreamStarted, recordStreamEvent, recordStreamCompleted, recordStreamSummary };
 }

@@ -1,3 +1,4 @@
+import { noAccountRequests } from "./account-requests.js"
 import { NO_MODULE_SERVICES } from "../../src/infra/definitions/modules/module-service.js"
 import { createChildSlotRegistry } from "../../src/orchestration/agent-runtime/request/module-services/child-slot-registry.js"
 import { createProviderRequestAuditWriter } from "../../src/orchestration/agent-runtime/llm/provider-request-audit.js"
@@ -39,7 +40,8 @@ export function moduleRuntimeServices(provided: Partial<ModuleRuntimeServices> =
     loadedSkillIds: new Set(),
     moduleSelection: composeFirstPartyModules,
     modules: NO_MODULE_SERVICES,
-    inheritableRuntimeSurfaces: {},
+    accountRequests: noAccountRequests,
+    inheritableRuntimeSurfaces: { accountRequests: noAccountRequests },
     ...provided,
   }
 }

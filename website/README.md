@@ -12,4 +12,16 @@ bun run --cwd website test      # build the site, then test the built output
 
 The scripts run Astro under Bun, so Node is not necessary. `bun run --cwd website test` is the check for a change to the site. The tests are in `tests/`.
 
+## Pictures
+
+Each illustration is an ordinary image in `public/art/`, and `src/scripts/sketch.ts` draws it in pencil and then in watercolor when it scrolls into view. The drawing needs a second file, `<name>.plan.webp`, that says when the pencil and the wash reach each pixel. To add or replace a picture, run the preparation script on the finished artwork, and then place it with `Sketch.astro`, or with `Framed.astro` for a border around a board:
+
+```bash
+bun website/scripts/prepare-sketch.ts artwork.png night 1800           # a picture
+bun website/scripts/prepare-sketch.ts border.png frame-night-top 1400 top        # a border: run it once for each half
+bun website/scripts/prepare-sketch.ts border.png frame-night-bottom 1400 bottom
+```
+
+## Deployment
+
 The maintainer deploys the site to Cloudflare. A pull request does not deploy anything, and a contributor does not need a Cloudflare account.

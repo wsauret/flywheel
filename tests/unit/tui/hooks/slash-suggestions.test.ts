@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { createSlashSuggestions, type SlashSuggestionsHook } from "../../../../src/tui/components/composer/suggestions/create-slash-suggestions.js"
 import type { ModalSelectOption } from "../../../../src/tui/components/modal/select/modal-select-types.js"
-import { commandsToOptions } from "../../../../src/tui/commands/command-catalog.js"
+import { commandsToOptions, searchCommandOptions } from "../../../../src/tui/commands/command-catalog.js"
 import { buildCommandCatalog, publishedCommands } from "../../../helpers/command-catalog.js"
 
 const CATALOG: ModalSelectOption[] = [
@@ -88,6 +88,26 @@ describe("createSlashSuggestions ranking", () => {
       expect(hook.completedText()).toBe("/LoGiN ")
       dispose()
     })
+  })
+
+  it("puts names and aliases ahead of titles and descriptions", () => {
+    const commands = buildCommandCatalog(() => "", publishedCommands())
+    const options = commandsToOptions(commands)
+    const first = (query: string) => searchCommandOptions(options, query)[0]!
+    expect(["mo", "eff", "q", "con"].map(query => first(query).value)).toEqual(["/model", "/effort", "/exit", "/settings"])
+    for (const name of commands.flatMap(command => [command.id, ...(command.aliases ?? [])])) {
+      for (let length = 1; length <= name.length; length++) {
+        const typed = name.slice(0, length)
+        const { id, aliases = [] } = first(typed)
+        expect([id, ...aliases].some(candidate => candidate.startsWith(typed)), `/${typed} selects /${id}`).toBe(true)
+      }
+    }
+    // A match inside a name also leads a title that starts with the typed text.
+    const [sessions, resume] = [
+      { id: "sessions", title: "Summaries", value: "/sessions", footer: "/sessions" },
+      { id: "resume", title: "Continue", value: "/resume", footer: "/resume" },
+    ]
+    expect(searchCommandOptions([sessions!, resume!], "sum")).toEqual([resume!, sessions!])
   })
 
   it("completes a partial token and finds a fuzzy title", () => {

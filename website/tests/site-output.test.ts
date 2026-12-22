@@ -53,10 +53,10 @@ describe("built site output", () => {
     expect(hero.indexOf(summary)).toBeLessThan(hero.indexOf('id="install"'));
   });
 
-  test("references only built font and media assets", async () => {
+  test("references only built font, media, and art assets", async () => {
     const cssFiles = Array.fromAsync(new Bun.Glob("**/*.css").scan({ cwd: new URL("../dist", import.meta.url).pathname }));
     const css = (await Promise.all((await cssFiles).map((path) => Bun.file(new URL(`../dist/${path}`, import.meta.url)).text()))).join("\n");
-    const paths = new Set([...`${html}\n${css}`.matchAll(/["'(](?:https:\/\/flywl\.sh)?(\/(?:fonts|media)\/[^"')\s]+)/g)].map((match) => match[1]));
+    const paths = new Set([...`${html}\n${css}`.matchAll(/["'(](?:https:\/\/flywl\.sh)?(\/(?:fonts|media|art)\/[^"')\s]+)/g)].map((match) => match[1]));
 
     expect(paths.size).toBeGreaterThan(0);
     for (const path of paths) {

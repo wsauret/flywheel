@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { UsageEntry } from "../../../src/infra/providers/llm/usage/usage-entry.js";
-import type { Agent, AgentFactory, AgentOptions, AgentRunResult, OmitAgentOptions, RuntimeToolSurfaces } from "../../../src/orchestration/agent-runtime/types.js";
+import type { Agent, AgentFactory, AgentOptions, AgentRunResult, OmitAgentOptions, HostToolSurfaces } from "../../../src/orchestration/agent-runtime/types.js";
 import { createBenchmarkAccounting } from "../../../src/orchestration/modules/development/benchmark/accounting/accounting.js";
 import { invokeBenchmarkAgent } from "../../../src/orchestration/modules/development/benchmark/execution/invocation.js";
 
@@ -98,7 +98,7 @@ describe("benchmark usage accounting", () => {
 
 describe("benchmark Agent invocation", () => {
   it("uses a stateless one-shot host and forwards runtime tool surfaces unchanged", async () => {
-    const surfaces: RuntimeToolSurfaces = {};
+    const surfaces: HostToolSurfaces = {};
     let received: AgentOptions | undefined;
     let sent: unknown;
     const createAgent: AgentFactory = (agentOptions) => {

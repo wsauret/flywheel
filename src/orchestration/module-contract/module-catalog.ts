@@ -15,6 +15,7 @@ import type { NotificationEpisodeInput } from "../../infra/substrate/events/noti
 import type { ModuleProtocolRow, ModuleProviderSetting, ModuleSetting, ModuleSettingControl } from "../../protocol/runtime/module-protocol-types.js"
 import type { KernelToolDeps } from "../agent-runtime/tools/kernel-tool-deps.js"
 import type { RuntimeTool } from "../agent-runtime/tools/types.js"
+import type { LineRanker } from "../agent-runtime/tools/bash/execution/shell-runtime-types.js"
 import type { ModuleRuntimeServices } from "../agent-runtime/request/module-services/module-runtime-services.js"
 import type { AccessProviderDefinition } from "../../infra/providers/llm/access/access-provider.js"
 import type { AuthContext, ProviderConnection } from "../../infra/providers/auth/auth-context.js"
@@ -402,7 +403,7 @@ interface FirstPartyContributionMap {
   readonly accountServices: AccountModuleServiceContribution
   readonly agentTasks: ModuleAgentTasks
   readonly providers:
-    { readonly definition: AccessProviderDefinition; readonly createClient: import("../agent-runtime/llm/routing/client-factory.js").AccessProviderFactory; readonly usageReader?: SubscriptionUsageReader; readonly resetConsumer?: import("../../infra/providers/llm/usage/subscription-usage.js").SubscriptionUsageResetConsumer; readonly affordability?: import("../agent-runtime/llm/routing/provider-affordability.js").ProviderAffordabilityFactory; readonly allowance?: import("../agent-runtime/llm/routing/provider-availability-types.js").ProviderAllowanceFactory }
+    { readonly definition: AccessProviderDefinition; readonly createClient: import("../agent-runtime/llm/routing/client-factory.js").AccessProviderFactory; readonly imageRoute?: import("../agent-runtime/llm/routing/image-route.js").ImageRoute; readonly usageReader?: SubscriptionUsageReader; readonly resetConsumer?: import("../../infra/providers/llm/usage/subscription-usage.js").SubscriptionUsageResetConsumer; readonly affordability?: import("../agent-runtime/llm/routing/provider-affordability.js").ProviderAffordabilityFactory; readonly allowance?: import("../agent-runtime/llm/routing/provider-availability-types.js").ProviderAllowanceFactory }
   readonly tools: { readonly kind: "tool"; readonly name: string; readonly declaration: ToolDeclaration<string>; readonly associatedPromptRosterIds?: readonly PromptRosterContribution["definition"][] }
   readonly promptFragments: PromptFragmentContribution
   readonly turnReminders: TurnReminderContribution
@@ -414,6 +415,9 @@ interface FirstPartyContributionMap {
   readonly managedPackageWrites: { readonly create: (modules: ModuleRuntimes) => ManagedPackageWrites | undefined }
   readonly chatHosts: ChatModuleHostContribution
   readonly shellOperations: { readonly background: true }
+  /** How well each line of long shell output matches what its agent looks for. At most one module contributes it.
+   *  `connection` captures the accounts of the agent's session as they are at the call. */
+  readonly lineRankers: { readonly create: (connection: () => Promise<ProviderConnection | undefined>) => LineRanker }
   readonly settings: ModuleSettingControl
   /** Registered model roles this module makes visible in settings. */
   readonly modelRoles: readonly string[]

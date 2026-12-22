@@ -15,6 +15,7 @@ import { buildRegistry, grantOf, makeContext, makeDeps, settleDispatchedWork, ma
 import { prepareSubagentTools } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-preparation.js";
 import type { ContinuationTarget } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/control-actions.js";
 import { canUseCheckpoint } from "../../../../../src/infra/definitions/agent-assets/session-notes.js";
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { noSkills } from "../../../../helpers/project-definitions.js";
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js";
 
@@ -57,7 +58,7 @@ describe("subagent tool — general agent dispatch", () => {
     const moduleServices = NO_MODULE_SERVICES;
     const launcher = refusingLauncher;
     const parentBackground = deps.backgroundTasks;
-    deps.inheritableRuntimeSurfaces = { webSearch, moduleServices, launcher };
+    deps.inheritableRuntimeSurfaces = { accountRequests: noAccountRequests, webSearch, moduleServices, launcher };
     const tool = createSubagentDispatch(deps);
     const ctx = makeContext({ availableTools: PARENT_TOOLS });
 
@@ -175,7 +176,7 @@ describe("subagent tool — general agent dispatch", () => {
     const webSearchCapability = { available: () => true, run: async () => ({ results: [], outcomes: [] }) };
     const webSearch = () => webSearchCapability;
     const moduleServices = NO_MODULE_SERVICES;
-    const deps = generalDeps({ sessionDir, createRunner: factory, inheritableRuntimeSurfaces: { webSearch, moduleServices } });
+    const deps = generalDeps({ sessionDir, createRunner: factory, inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, webSearch, moduleServices } });
     const tool = createSubagentDispatch(deps);
     const snapshot: ConversationMessage[] = [
       { kind: "user", content: "original user ask" },

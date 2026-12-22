@@ -6,6 +6,7 @@ import { toolSourceTable } from "./tool-source-index.js"
 import { WatchDeliveries } from "./tool-result-display-meta.js"
 import { blockEntryKeys } from "../../../../protocol/transcript/block-identity.js"
 import type { ResultTextDigest } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
+import type { RowImage } from "../../../../infra/substrate/output/tools/row-images.js"
 
 type PersistedContent = Extract<MessageEntry["message"], { kind: "user" }>["content"]
 export type ToolUsePart = Extract<Exclude<PersistedContent, string>[number], { type: "tool_use" }>
@@ -40,8 +41,8 @@ export interface ToolSource {
   readonly executionCwd: string
   readonly call: { readonly entryId: string; readonly part: number } | { readonly runtime: RuntimeCall }
   readonly resultEntryId?: string
-  /** A result whose text a row shows over the live cap, measured when it
-   *  folded, so a row read for a range reads no result entry. */
+  /** A result that holds images, or whose text a row shows over the live cap,
+   *  measured when it folded, so a row read for a range reads no result entry. */
   readonly collapsedResult?: CollapsedResult
   /** The call renders as a tool row before any run summary, so a blocked result adds its notice. */
   readonly row: boolean
@@ -53,10 +54,12 @@ export interface ToolSource {
   readonly inline?: true
 }
 
-/** What a tool row states from a result text over the live cap: the text's
- *  digest, the result's flags, and the status or error line the text gives. */
+/** What a tool row states from a result that it leaves unread: the text's
+ *  digest, what the row names each image by, the result's flags, and the
+ *  status or error line the text gives. */
 export interface CollapsedResult {
   readonly digest: ResultTextDigest
+  readonly images?: readonly RowImage[]
   readonly interrupted?: true
   readonly blocked?: true
   readonly isError?: true

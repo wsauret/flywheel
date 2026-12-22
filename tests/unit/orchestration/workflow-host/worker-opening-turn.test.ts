@@ -13,6 +13,7 @@ import { composeFirstPartyModules } from "../../../../src/orchestration/module-c
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import type { createWorkerCallback } from "../../../../src/orchestration/workflow-host/execution/agent-callback"
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution"
+import { noAccountRequests } from "../../../helpers/account-requests.js"
 import { planEveryCapability } from "../../../helpers/attempt-brief"
 import { temporaryDirectories } from "../../../helpers/directories"
 import { repoDefinitions } from "../../../helpers/project-definitions"
@@ -38,7 +39,7 @@ describe("a step's opening turn", () => {
   /** The run's options as the agent factory completes them (`hostedOptions`), with the authorities that plan its requests. */
   const runSource = (options: AgentOptions) => {
     const runnable: RunnableAgentOptions = {
-      ...options, runtimeSurfaces: options.runtimeSurfaces ?? {}, moduleSelection: options.moduleSelection ?? composeFirstPartyModules,
+      ...options, runtimeSurfaces: { accountRequests: noAccountRequests, ...options.runtimeSurfaces }, moduleSelection: options.moduleSelection ?? composeFirstPartyModules,
       captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {},
     }
     return { options: runnable, definitions, captureModelRuntime: async () => ({ generation: client, createLLMClient: client }), createRunner: () => { throw new Error("no child runs here") } }

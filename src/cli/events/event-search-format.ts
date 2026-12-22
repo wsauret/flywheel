@@ -92,6 +92,8 @@ function summarizeTypedPayload(type: string, payload: Payload): string {
       return summarizeTraceFinalized(payload)
     case "model.requested":
       return summarizeModelRequested(payload)
+    case "model.image.requested":
+      return summarizeImageRequested(payload)
     case "model.response_received":
       return summarizeModelResponse(payload)
     case "model.usage.recorded":
@@ -192,6 +194,12 @@ function summarizeModelRequested(payload: Payload): string {
     stringField(payload, "catalogProvenance") ? `catalog=${stringField(payload, "catalogProvenance")}` : "",
     `family=${stringField(payload, "modelFamily")}`,
   ].filter(Boolean).join(" ")
+}
+
+function summarizeImageRequested(payload: Payload): string {
+  const size = asRecord(payload.size)
+  const references = Array.isArray(payload.references) ? payload.references.length : 0
+  return [`image ${summarizeModelRequested(payload)}`, size ? `size=${numberField(size, "width")}x${numberField(size, "height")}` : "", `references=${references}`].filter(Boolean).join(" ")
 }
 
 function summarizeModelResponse(payload: Payload): string {

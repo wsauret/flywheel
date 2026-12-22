@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show } from "solid-js"
 import { CHAT_SLOT } from "../../../client/session/residents/active-model.js"
 import { isProfileModelRole } from "../../../../../src/protocol/auth/brief-role-id.js"
+import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import { summaryOf } from "../../../client/session/view-state.js"
 
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
@@ -13,7 +14,7 @@ import { SettingRow, SheetSegment } from "../controls.js"
 import { EffortOptionList, ModelOptionList } from "./model-option-list.js"
 import { Sheet, SheetEmpty, SheetLoading } from "../sheet.js"
 
-/** Model and effort: which model answers the transcript in view, a chat,
+/** Effort: which model answers the transcript in view, a chat,
  *  a subagent, or a workflow agent, and how hard it tries (PI-INTERACTION-019).
  *
  *  Flywheel assigns models per role, and the full seat list lives behind a
@@ -42,7 +43,7 @@ export function ModelSheet() {
   /** The heading names the transcript the sheet edits, so a person sees which agent they steer. */
   const heading = () => {
     const title = inView()?.title
-    return title === undefined ? "Model and effort" : `Model and effort: ${title}`
+    return title === undefined ? KERNEL_COMMAND_NAMES.effort : `${KERNEL_COMMAND_NAMES.effort}: ${title}`
   }
   // The effort stops of the model in force, which the seat reading carries.
   const effortStops = () => (client.state().settings?.seatEfforts ?? []).flatMap((entry) => (entry.selectable && entry.effort !== null ? [{ value: entry.effort, label: entry.label, current: entry.current }] : []))

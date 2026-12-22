@@ -17,10 +17,10 @@ import { hasShellBackgroundJob } from "./policy/bash-parser.js";
 import { bashToolSurface, type BashSurfaceOptions, type FileEditToolName } from "./bash-guidance.js";
 import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
 import { checkNumericRange } from "../input/numeric-input.js";
-import { boundedStringCodeModeOutput, type AdvertisedTool, type BashOperations, type BoundedStringCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ShellCommand, type ToolAdmissionContext, type ToolContext, type ToolResult } from "../types.js";
+import { boundedStringCodeModeOutput, isNestedToolCall, type AdvertisedTool, type BashOperations, type BoundedStringCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ShellCommand, type ToolAdmissionContext, type ToolContext, type ToolResult } from "../types.js";
 import type { RuntimePlatform } from "./bash-script.js";
 import type { ForegroundBashHoldController } from "../../../session/control/background-work/foreground-bash-hold.js";
-import type { ShellRuntimeClient } from "./execution/shell-runtime-types.js";
+import type { LineRanker, ShellRuntimeClient } from "./execution/shell-runtime-types.js";
 import { DEFAULT_EXECUTION_OUTPUT_THROTTLE_MS, POST_EXIT_DRAIN_GRACE_MS } from "./execution/shell-execution.js";
 import { createToolEnvironmentFactory, refuseBackgroundCommand, runPersistentCommand } from "./shell-environment.js";
 import { runInPrivateCopy, type MutationExecution } from "./private-copy/bash-project-mutation.js";
@@ -254,6 +254,9 @@ export function createBashDefinition(options: BashAdvertisement & {
   /** Reads the guard when a command is checked: false means that a writing
    *  agent's command is refused for no write target. `writeGuard` by default. */
   enforcedWriteGuard?: () => Promise<boolean>;
+  /** Scores the lines of long foreground output that an agent reads (ARCH-TOOLS-072). Absent: the shell's own rule
+   *  cuts it. */
+  rankLines?: LineRanker;
   /** Reads, before each command, the restriction that the macOS acceptance
    *  harness puts on every shell (ARCH-TOOLS-067); this process's environment
    *  by default. A throw refuses the command before any effect. */
@@ -356,6 +359,7 @@ export function createBashDefinition(options: BashAdvertisement & {
       tempDir,
       executionOutputThrottleMs,
       rawOutput: raw,
+      ...(options.rankLines && !isNestedToolCall(context) ? { rankLines: options.rankLines } : {}),
     };
     const recordWorktrees = shell.worktrees.track(command, context.executionCwd);
     const launch = (isolated?: MutationExecution): Promise<ToolResult> => shell.run({

@@ -3,7 +3,7 @@
 import { MessageImages } from "../message-images.js"
 import { TOOL_PREVIEW_LINE_LIMIT, type ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
-import { ScrollBoxRenderable, StyledText, blink, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type Renderable, type TextChunk, type TextRenderable } from "@opentui/core"
+import { StyledText, blink, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { displayWidth } from "@tui/terminal/text.js"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
 import { isStretchNoticeEntry, watchDeliveryWindow } from "../../../../protocol/transcript/notice-rows.js"
@@ -32,6 +32,7 @@ import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresenta
 import { mergeableRead, readRowLabel, readSummaryLabel } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { splitLines } from "../markdown/format-token.js"
 import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
+import { createVisibleFetch } from "./visible-fetch.js"
 import { MutationEvidencePreview } from "./diff-preview.js"
 import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
 
@@ -138,7 +139,7 @@ export function ToolRow(props: ToolRowProps) {
     return { before: lines, match: undefined }
   })
 
-  let hydrateOnPaint: { id: string; hydrate: (id: string) => void } | undefined
+  const visibleFetch = createVisibleFetch()
   // Hydration keys off the disclosed state, not the expanding click: a repave
   // can strip an already-expanded row's body down to a wire-omitted count
   // (e.g. the tool completes and the durable view replaces the live block),
@@ -147,10 +148,11 @@ export function ToolRow(props: ToolRowProps) {
   // next toggle. A person's command carries its latest lines, so only a
   // deliberate expansion reads the rest.
   createEffect(() => {
-    hydrateOnPaint = undefined
+    visibleFetch.hold(undefined)
     if (!outputExpanded() || !hasExpandableOutput()) return
     const omitted = authored() ? props.tool.invocationBodyOmittedBytes : props.tool.contentOmittedLines
-    if (!omitted || !props.onHydrateBody) return
+    const omitsImages = (props.tool.imageCount ?? 0) > 0 && props.tool.images === undefined
+    if ((!omitted && !omitsImages) || !props.onHydrateBody) return
     const hydrate = props.onHydrateBody
     if ((!props.readSection && !props.tool.personShell) || contentExpanded()) {
       hydrate(identity())
@@ -159,21 +161,8 @@ export function ToolRow(props: ToolRowProps) {
     if (props.tool.personShell) return
     // A body fetch returns the entire result. Wait for the preview to reach
     // the viewport, except when Find has already expanded its full content.
-    hydrateOnPaint = { id: identity(), hydrate }
-  })
-  function acquireVisible(this: Renderable) {
-    if (!hydrateOnPaint || this.screenY >= renderer.height || this.screenY + this.height <= 0) return
-    for (let parent = this.parent; parent; parent = parent.parent) {
-      if (!(parent instanceof ScrollBoxRenderable)) continue
-      const view = parent.viewport
-      if (this.screenY >= view.screenY + view.height || this.screenY + this.height <= view.screenY) return
-    }
-    const { id, hydrate } = hydrateOnPaint
-    hydrateOnPaint = undefined
-    hydrate(id)
-  }
-  createEffect(() => {
-    if (outputExpanded() && (props.tool.imageCount ?? 0) > 0 && props.tool.images === undefined) props.onHydrateBody?.(identity())
+    const id = identity()
+    visibleFetch.hold(() => hydrate(id))
   })
 
   const handleHeaderClick = () => {
@@ -401,7 +390,7 @@ export function ToolRow(props: ToolRowProps) {
   return (
     <box
       flexDirection="column"
-      ref={(box: BoxRenderable) => { box.renderAfter = acquireVisible }}
+      ref={visibleFetch.observe}
       backgroundColor={landingBackground() ?? (props.connector ? undefined : toggle.background())}
       {...toggle.handlers}
       onMouseUp={handleMouseUp}
@@ -434,6 +423,7 @@ export function ToolRow(props: ToolRowProps) {
         <box ref={(box: BoxRenderable) => { toggle.body(box); bodyToggle.body(box) }}
           {...bodyToggle.handlers} backgroundColor={props.readSection ? bodyToggle.background() : undefined}
           paddingLeft={props.padLeft ?? 1} flexDirection="column">
+          <MessageImages images={props.tool.images} />
           <Show when={rowBody().disclosesEvidence ? props.tool.mutationEvidence : undefined} fallback={<>
             <Show when={!outputLines().match || outputContent().chunks.length}>
               <text ref={bindSelectableStyledTextContent(outputContent)} wrapMode="word" />
@@ -458,7 +448,6 @@ export function ToolRow(props: ToolRowProps) {
               </box>
             )}
           </Show>
-          <MessageImages images={props.tool.images} />
         </box>
       </Show>
     </box>

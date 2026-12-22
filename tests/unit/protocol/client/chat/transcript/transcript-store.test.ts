@@ -130,6 +130,19 @@ describe("transcript store", () => {
       store.dispose()
     }
   })
+  test("drops the fetched body of a call whose images arrive after it", async () => {
+    const block = { kind: "tool" as const, id: "code-1#1", name: "capture", presentation: { name: "Capture", detail: "" }, content: "page text", status: "completed" as const, timestamp: 0 }
+    const fake = fakeConnection({ windows: [{ blocks: [block], startBlockIndex: 0, totalBlocks: 1 }], body: async (id) => ({ blockId: id, content: "page text" }) })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+    try {
+      await settle()
+      await store.hydrateBody(block.id)
+      assert.ok(store.view.bodies[block.id])
+      fake.emit({ type: "patch", patch: deltaPatch(101, 100, 0, { ...block, imageCount: 1 }) })
+      assert.equal(store.view.bodies[block.id], undefined)
+    } finally { store.dispose() }
+  })
+
   test("refreshes a missing image row without caching a missing body", async () => {
     const old = { kind: "userMessage" as const, id: "temporary", content: "[Image #1]", timestamp: 0, pending: false, injected: false, imageCount: 1 }
     const current = { ...old, id: "committed" }

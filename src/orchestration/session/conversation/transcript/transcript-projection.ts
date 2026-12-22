@@ -25,6 +25,7 @@ import {
   type AgentInputEntry,
   type AgentInputSnapshot,
 } from "../../agent-input/agent-input-projection.js"
+import { nestedCallImages, withNestedImages } from "../../../../infra/substrate/output/tools/row-images.js"
 import {
   createToolResultDisplayMetaCursorReader,
   createToolResultDisplayMetaSetReader,
@@ -64,8 +65,9 @@ export interface SessionTranscriptProjectionOptions {
  *  manifest, or what a stored value means takes a new version. 5: a
  *  collapsed result measures the text as its contract formats it. 6: a call
  *  source holds its subagent card fields, and the calls that name each
- *  session are indexed. */
-const DISPLAY_PAGES_VERSION = 6
+ *  session are indexed. 7: a result with images is collapsed and states
+ *  what names each. */
+const DISPLAY_PAGES_VERSION = 7
 
 /** The inputs a display index has folded. A later read continues the index
  *  only from inputs that extend these. */
@@ -412,9 +414,19 @@ export class SessionTranscriptProjection {
           const { slot, offset } = ranks.locate(row)
           const block = await (offset === 0
             ? this.materialize(projection, scope, slot, meta, toolSummaries, collapsed)
-            : inlineChildren(meta, required(callOf(view.slot(slot)))).readBlock(offset - 1))
+            : this.readInlineChild(required(callOf(view.slot(slot))), meta, offset - 1))
           return meta.watchCommands.size ? watches.decorate(block) : block
         }))
+      }),
+      readImages: guard((id: string) => {
+        const row = indexOf(id)
+        if (row < 0 || row >= ranks.rows) return []
+        const { slot, offset } = ranks.locate(row)
+        const call = callOf(view.slot(slot))
+        if (!call) return []
+        const images = projection.resultImages(call)
+        if (offset === 0) return images
+        return settled(this.imageCalls(meta, call).then((calls) => nestedCallImages(inlineCallId(call, id.slice("tool:".length)), calls, images)))
       }),
       groupChildren: (id) => this.groupChildren(projection, scope, meta, toolSummaries, runningMetas, id).catch(fail),
     }
@@ -430,8 +442,25 @@ export class SessionTranscriptProjection {
     const call = callOf(scope.view.slot(slot))
     const source = meta.sources.get(rawToolUseId(base.id))
     return collapsed && base.kind === "tool"
-      ? settleRead(projection.toolRowReader(base, scope, call), source && memoizeSuccess(this.rowMetaReads, source, async () => ({ meta: await meta.readRowMeta(source) })), toolSummaries)
+      ? settleRead(projection.toolRowReader(base, scope, call), source && this.readRowMeta(meta, source), toolSummaries)
       : settleRead(projection.toolBlockReader(base, scope, call), source && memoizeSuccess(this.metaReads, source, async () => ({ meta: await meta.readMeta(source) })), toolSummaries)
+  }
+
+  private readRowMeta(meta: ToolResultDisplayMetaCatchUp, source: ToolDisplaySource) {
+    return memoizeSuccess(this.rowMetaReads, source, async () => ({ meta: await meta.readRowMeta(source) }))
+  }
+
+  /** The nested call that made each image of a script's result. */
+  private async imageCalls(meta: ToolResultDisplayMetaCatchUp, script: ToolSource): Promise<readonly string[] | undefined> {
+    const source = meta.sources.get(rawToolUseId(script.blockId))
+    return source && (await this.readRowMeta(meta, source)).meta?.imageCalls
+  }
+
+  /** One operation of a script. The script's result carries the images that the operation made. */
+  private async readInlineChild(script: ToolSource, meta: ToolResultDisplayMetaCatchUp, index: number): Promise<AnyBlock> {
+    const child = await inlineChildren(meta, script).readBlock(index)
+    const images = script.collapsedResult?.images
+    return images ? withNestedImages(child, nestedCallImages(inlineCallId(script, child.id), await this.imageCalls(meta, script), images)) : child
   }
 
   /** The operations of a card. A settled card's are its run's operations,
@@ -576,6 +605,11 @@ function callOf(slot: SlotSource): ToolSource | undefined {
 function inlineChildren(meta: ToolResultDisplayMetaCatchUp, source: ToolSource): ReturnType<ToolResultDisplayMetaCatchUp["children"]> {
   const parent = rawToolUseId(source.blockId)
   return meta.children(parent, { executionCwd: source.executionCwd, idSuffix: source.blockId.slice(parent.length), presentation: "execute" })
+}
+
+/** The call that the row `id` of an operation of `script` names: the row adds the repeat suffix of the script's occurrence. */
+function inlineCallId(script: ToolSource, id: string): string {
+  return id.slice(0, id.length - (script.blockId.length - rawToolUseId(script.blockId).length))
 }
 
 /** The row of an operation that a Code call shows. A nested call is named

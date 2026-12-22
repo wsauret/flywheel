@@ -7,7 +7,7 @@ import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/comma
 import { CAPABILITIES_DETAIL } from "../../../../../src/protocol/client/capabilities.js"
 import { moduleMenuRows } from "../../sheets/module-menu-rows.js"
 import { catalogSummary, COMMAND_MENU_SECTIONS } from "../../../client/commands/command-choices.js"
-import { searchSettings } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { searchCommands } from "../../../../../src/protocol/settings/setting-catalog.js"
 import type { PanelSettings } from "../../../client/session-settings.js"
 import { offeredControls, summaryOf } from "../../../client/session/view-state.js"
 import type { ClientContextValue } from "../../client-context.js"
@@ -307,7 +307,7 @@ export function createCommandPanel(deps: PanelDeps) {
     const query = deps.query()
     if (query === undefined) return []
     const rows = buildGroups(deps, settingRows).flatMap(group => group.rows.map(row => ({ row, title: group.title })))
-    const ranked = !query.trim() ? rows.filter(({ row }) => !row.filterOnly) : searchSettings(rows.map(({ row, title }) => ({
+    const ranked = !query.trim() ? rows.filter(({ row }) => !row.filterOnly) : searchCommands(rows.map(({ row, title }) => ({
       row, title, label: row.label, topic: row.topic ?? "", scopeMark: row.mark,
       tokens: row.tokens ?? [], keywords: row.keywords?.join(" ") ?? "", description: row.description ?? "",
     })), query)

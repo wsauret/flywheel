@@ -7,7 +7,8 @@ export type RecallAction = "search" | "list" | "read"
 /** The roles a search may keep: tool is a tool result, summary a compaction or branch summary. */
 export type RecallRole = "user" | "assistant" | "tool" | "summary"
 
-export const RECALL_PAGE_SIZE = 5
+export const RECALL_SEARCH_DEFAULT_RESULTS = 10
+export const RECALL_SEARCH_MAX_RESULTS = 25
 export const RECALL_EXPAND_MAX = 5
 export const RECALL_READ_DEFAULT_LIMIT = 2_000
 export const RECALL_READ_MAX_LIMIT = 8_000
@@ -64,6 +65,7 @@ export interface RecallInput {
   query?: string
   expand?: readonly RecallEntryReference[]
   offset?: number
+  /** Search: the results of a page (`recallSearchPageSize`). Read: the UTF-16 units of each entry. */
   limit?: number
   page?: number
   /** Session id of another root chat of the project. */
@@ -92,6 +94,11 @@ export interface RecallResult {
   totalChats?: number
   /** Why the request was refused; nothing was read. */
   refusal?: string
+}
+
+/** The results of one search page. A larger `limit` than the maximum gets the maximum. */
+export function recallSearchPageSize(limit: number | undefined): number {
+  return Math.min(limit ?? RECALL_SEARCH_DEFAULT_RESULTS, RECALL_SEARCH_MAX_RESULTS)
 }
 
 const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2})))?$/
