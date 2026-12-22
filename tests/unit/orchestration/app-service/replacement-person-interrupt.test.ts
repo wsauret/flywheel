@@ -1,240 +1,62 @@
 import { describe, expect, test } from "bun:test"
-import { queueFactsForState } from "../../../../src/workflows/view/view-diff.js"
-import { interruptLiveChild, registerTestChildRun } from "../../../helpers/live-child-run"
+import { registerTestChildRun } from "../../../helpers/live-child-run"
 import { liveChildRun } from "../../../../src/orchestration/session/control/live-session-control.js"
-
-import { EventStoreWriterService } from "../../../../src/infra/substrate/store/event-store-effect.js"
-import { asAsyncEventReadSurface, type AsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
-import { NO_MODULE_SERVICES } from "../../../../src/infra/definitions/modules/module-service.js"
+import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
-import type { StreamOptions } from "../../../../src/orchestration/agent-runtime/llm/types.js"
-import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
-import type { SessionAuthAdmission } from "../../../../src/orchestration/auth/session-auth-profile.js"
-import type { WorkflowDeps } from "../../../../src/orchestration/agent-runtime/runner/workflow-deps.js"
 import { createChatRunner } from "../../../../src/orchestration/chat/runner.js"
-import { composeModuleProtocolRuntimes } from "../../../../src/orchestration/app-service/module-protocol-host.js"
 import { continueAfterReplacement } from "../../../../src/orchestration/app-service/executor/execution/replacement-continuation.js"
-import type { ChatHostAttach } from "../../../../src/orchestration/app-service/executor/execution/executor-command-handover.js"
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
-import { createRuntimeUiBus } from "../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
-import { subagentsModule } from "../../../../src/orchestration/modules/subagents.js"
-import { buildDurableSubagentCreated, buildSubagentPaused } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
+import { buildSubagentPaused } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { readChatTurnEnd } from "../../../../src/orchestration/session/control/chat-session-run-evidence.js"
-import { createConversationTree, tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
-import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId, type TurnInterruption } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
-import { authorizePlannedSessionContinuation, awaitsPlannedContinuation, createContinuationLanes, interruptChildForReplacement, readPlannedSessionContinuationAsync, recordOwedPersonInterrupt } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
+import { CONTINUATION_MESSAGES, continuedSinceTurnEnd, crashedBeforeProgress, interruptedTurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { authorizePlannedSessionContinuation, awaitsPlannedContinuation, createContinuationLanes, interruptChildForReplacement, recordOwedPersonInterrupt, retirePlannedSessionContinuation } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { readPlannedSessionContinuationAsync } from "../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
 import { prepareSessionFactAppend } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { entryRuntimeDefaults } from "../../../../src/orchestration/session-store/entry-defaults.js"
 import type { SessionStore } from "../../../../src/orchestration/session-store/types.js"
 import type { ChatSessionEntry } from "../../../helpers/session-entries.js"
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
-import type { WorkflowView } from "../../../../src/workflows/view/types.js"
-import { createSupervisorTestContext, mockRunner, mockWorkflowRunner, supervisorBaseDeps, testSessionAuthAdmission, resumeDispatch, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
-import { newTestRunner } from "../../../helpers/agent-runner.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
-import { asModelClient } from "../agent-runtime/_model-client.js"
-import { repoDefinitions } from "../../../helpers/project-definitions.js"
-import { workflowControlInitializedEvent } from "../../workflows/vm/_workflow-control-fixtures.js"
-import { roleCapture } from "../../../helpers/role-capture.js"
-
-const HANDOFF = "handoff-1"
-const tmp = temporaryDirectories()
-
-/** One project store with the successor's continuation over it. */
-async function withProject(run: (ctx: SupervisorTestContext, writer: AsyncEventWriter) => Promise<void>): Promise<void> {
-  const ctx = createSupervisorTestContext(tmp("flywheel-person-interrupt-"))
-  try {
-    await run(ctx, ctx.runtime.runSync(EventStoreWriterService))
-  } finally {
-    await ctx.runtime.dispose()
-  }
-}
-
-/** Appends one message to the conversation, under `id` when given. */
-async function append(ctx: SupervisorTestContext, writer: AsyncEventWriter, sessionId: string, conversationId: string, message: ConversationMessage, id?: string): Promise<void> {
-  const handle = { conversationId, sessionId, store: asAsyncEventReadSurface(ctx.store), writer }
-  const tree = await tryOpenConversationTree(handle) ?? await createConversationTree(handle)
-  await tree.appendMessage(message, id)
-  tree.dispose()
-}
-
-const userTurn: ConversationMessage = { kind: "user", content: "Do the fixture work.", origin: "human" }
-
-/** Records the turn end of an interrupt by `by`, as its interrupt records it. */
-async function recordTurnEnd(ctx: SupervisorTestContext, writer: AsyncEventWriter, sessionId: string, conversationId: string, by: TurnInterruption): Promise<void> {
-  const end = interruptedTurnEnd(by)
-  await append(ctx, writer, sessionId, conversationId, { kind: "user", content: interruptedTurnMessage(end.pausedBy, false), origin: "system" }, turnEndEntryId(end, crypto.randomUUID()))
-}
-
-/** A chat the cut interrupted, holding the handoff's continuation row. */
-async function cutChat(ctx: SupervisorTestContext, writer: AsyncEventWriter): Promise<{ readonly sessionId: string; readonly conversationId: string }> {
-  const conversationId = `conversation-${crypto.randomUUID()}`
-  const sessionId = await ctx.manager.createChat({ conversationId })
-  await append(ctx, writer, sessionId, conversationId, userTurn)
-  await recordTurnEnd(ctx, writer, sessionId, conversationId, "replacement")
-  await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(ctx.store), writer, continuation: { target: { sessionId, kind: "chat" }, handoffId: HANDOFF } })
-  return { sessionId, conversationId }
-}
-
-const WORKFLOW = "flow"
-const STEP_CONVERSATION = "step-conversation"
-
-/** A workflow whose current step the cut interrupted, holding the handoff's continuation row. */
-async function cutWorkflow(ctx: SupervisorTestContext, writer: AsyncEventWriter): Promise<void> {
-  const queue: WorkflowView = {
-    tree: { nodes: [{ id: "step-1:phase", kind: "phase", form: "single", phaseId: "implement", label: "Implement", parentId: null, disposition: "running" }, { id: "step-1", kind: "agent", definitionId: "implement", label: "Implement", parentId: "step-1:phase", disposition: "running", attempts: 1, currentAttemptId: "step-1" }] },
-    attempts: [{ id: "step-1", definitionId: "implement", briefId: "implement", workflowDefinitionId: "implement", name: "Implement", status: "running", writes: [], resumeRevertCount: 0, lastConversationId: STEP_CONVERSATION }],
-    cursor: 0,
-    status: "running",
-    mutationLog: [],
-  }
-  await writer.append(workflowControlInitializedEvent(WORKFLOW, 0))
-  await writer.appendBatch(queueFactsForState(null, queue).map((fact) => ({ aggregateId: `workflow:${WORKFLOW}`, timestamp: 0, sessionId: WORKFLOW, ...fact })))
-  await append(ctx, writer, WORKFLOW, STEP_CONVERSATION, userTurn)
-  await recordTurnEnd(ctx, writer, WORKFLOW, STEP_CONVERSATION, "replacement")
-  await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(ctx.store), writer, continuation: { target: { workflowId: WORKFLOW, kind: "workflow" }, handoffId: HANDOFF } })
-}
-
-const CHILD = "child"
-const CHILD_CONVERSATION = "child-conversation"
-const CHILD_RUN = "run"
-
-/** A running child, as its dispatch records it. */
-async function runningChild(ctx: SupervisorTestContext, writer: AsyncEventWriter): Promise<void> {
-  await writer.append(prepareSessionFactAppend(CHILD, buildDurableSubagentCreated({
-    childSessionId: CHILD,
-    childRunId: CHILD_RUN,
-    conversationId: CHILD_CONVERSATION,
-    parentSessionId: "parent",
-    parentConversationId: "parent-conversation",
-    parentToolCallId: "dispatch-1",
-    persona: { name: "explorer", kind: "persona" },
-    capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "test" },
-    admittedModuleIds: [],
-    skillsRevision: 1,
-    model: "test/model",
-    tools: ["read"],
-    executionCwd: ctx.baseDir,
-    budget: { maxTurns: 10, maxTokens: 0 },
-    parentDepth: 0,
-    description: "child",
-  })))
-  await append(ctx, writer, CHILD, CHILD_CONVERSATION, userTurn)
-}
-
-/** The person's controls of the child, through the subagents module. */
-function childControls(ctx: SupervisorTestContext, writer: AsyncEventWriter) {
-  const bus = createRuntimeUiBus()
-  return composeModuleProtocolRuntimes([subagentsModule], {
-    eventStore: asAsyncEventReadSurface(ctx.store),
-    projectionReader: asAsyncEventReadSurface(ctx.store),
-    eventWriter: writer,
-    manager: ctx.manager,
-    sessionStore: ctx.sessionStore,
-    interruptSession: interruptLiveChild({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), writer, manager: ctx.manager, lanes: ctx.continuationLanes }),
-    definitions: repoDefinitions(),
-    onStored: () => () => {},
-    publish: bus.publish,
-    snapshotPosition: bus.snapshotPosition,
-    hasLiveSession: () => false,
-    background: async () => { throw new Error("The interrupt reads no background history") },
-    modules: NO_MODULE_SERVICES,
-  }, () => [subagentsModule.id])
-}
-
-/** No chat of these cases holds a handed-over command, so the successor attaches none. */
-const NO_CHAT_ATTACH: ChatHostAttach["supervisor"] = {
-  activateSession: async () => { throw new Error("no chat here holds a handed-over command") },
-  ensureChatRunner: async () => { throw new Error("no chat here holds a handed-over command") },
-}
-
-/** The successor's continuation of the handoff: what it resumed and dispatched. */
-async function successorContinues(ctx: SupervisorTestContext, writer: AsyncEventWriter): Promise<{ readonly resumed: readonly string[]; readonly dispatched: readonly FrontendMutation[] }> {
-  const dispatched: FrontendMutation[] = []
-  const resumed = await continueAfterReplacement({
-    reader: asAsyncEventReadSurface(ctx.store),
-    projectionReader: asAsyncEventReadSurface(ctx.store),
-    writer,
-    manager: ctx.manager,
-    lanes: ctx.continuationLanes,
-    supervisor: NO_CHAT_ATTACH,
-    keep: async () => {},
-    dispatch: resumeDispatch(async (mutation) => { dispatched.push(mutation); return { ok: true } }),
-    handoffId: HANDOFF,
-    resumePlannedWorkflow: async (workflowId) => ({ kind: "resumed", sessionId: workflowId }),
-    settled: () => {},
-  })
-  return { resumed, dispatched }
-}
-
-/** A model whose chat turn streams until it is cut. Its stream then waits
- *  for `unwind` before it ends, as a provider stream takes time to end
- *  after its request is aborted, so the cut's step is still running while
- *  it waits. */
-function slowToEndModel() {
-  const requested = Promise.withResolvers<void>()
-  const aborted = Promise.withResolvers<void>()
-  const unwind = Promise.withResolvers<void>()
-  const client = asModelClient({
-    accessProvider: "anthropic_api",
-    modelFamily: "anthropic",
-    model: "test",
-    contextLimit: 100_000,
-    outputLimit: 8_000,
-    supportsReasoning: false,
-    priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
-    async *streamWithTools(options: StreamOptions) {
-      // The session's title request carries no tools.
-      if (options.tools.length === 0) {
-        yield { kind: "text_delta", text: "Counting", blockKey: "t0" } as const
-        yield { kind: "done", stopReason: "end_turn" } as const
-        return
-      }
-      requested.resolve()
-      yield { kind: "text_delta", text: "1\n2\n3\n", blockKey: "b0" } as const
-      await new Promise<void>((resolve) => {
-        if (options.signal?.aborted) resolve()
-        options.signal?.addEventListener("abort", () => resolve(), { once: true })
-      })
-      aborted.resolve()
-      await unwind.promise
-    },
-  })
-  return { client, requested: requested.promise, aborted: aborted.promise, unwind: () => unwind.resolve() }
-}
-
-/** The test's auth admission, whose runners stream from `client`. */
-function admissionStreamingFrom(client: ReturnType<typeof slowToEndModel>["client"]): SessionAuthAdmission<WorkflowDeps> {
-  const base = testSessionAuthAdmission()
-  const current = base.current("any")
-  const createLLMClient = async () => client
-  const capture = async () => ({
-    ...roleCapture([client.model]),
-    admit: () => ({ createLLMClient, createAgent: () => { throw new Error("This capture constructs clients only") } }),
-  })
-  const admitted = Object.freeze({ ...current, workflowDeps: { ...current.workflowDeps, captureProviderConnection: capture, createAgent: (options: Parameters<WorkflowDeps["createAgent"]>[0]) => newTestRunner(options, createLLMClient, undefined, capture) } })
-  return { ...base, admitDefaults: async () => admitted, admit: async () => admitted, current: () => admitted }
-}
-
-/** A chat with one answered exchange, in a predecessor whose real chat
- *  runner streams from a model that is slow to end, under the handoff the
- *  account published for its stop. */
-async function predecessorChat(ctx: SupervisorTestContext, writer: AsyncEventWriter) {
-  const conversationId = `conversation-${crypto.randomUUID()}`
-  const sessionId = await ctx.manager.createChat({ conversationId })
-  await append(ctx, writer, sessionId, conversationId, userTurn)
-  await append(ctx, writer, sessionId, conversationId, { kind: "assistant", content: [{ type: "text", text: "Done." }] })
-  const model = slowToEndModel()
-  const admission = admissionStreamingFrom(model.client)
-  const supervisor = createRuntimeSupervisor({
-    ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: (deps) => createChatRunner({ ...deps, authAdmission: admission }) }),
-    sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store) }),
-    replacementHandoff: () => HANDOFF,
-  })
-  return { sessionId, conversationId, model, supervisor }
-}
+import { mockRunner, supervisorBaseDeps, resumeDispatch } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { HANDOFF, withProject, append, userTurn, recordTurnEnd, cutChat, CHILD, CHILD_CONVERSATION, CHILD_RUN, runningChild, childControls, NO_CHAT_ATTACH, successorContinues, slowToEndModel, admissionStreamingFrom, predecessorChat } from "./_replacement-person-interrupt-fixture"
 
 describe("a person's interrupt of a session a successor owes its continuation", () => {
+  test("the first request after automatic crash recovery commits its own Resume before the model responds", async () => {
+    await withProject(async (ctx, writer) => {
+      const { sessionId, conversationId } = await cutChat(ctx, writer, true)
+      const model = slowToEndModel()
+      const admission = admissionStreamingFrom(model.client)
+      const store = asAsyncEventReadSurface(ctx.store)
+      const supervisor = createRuntimeSupervisor({
+        ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: (deps) => createChatRunner({ ...deps, authAdmission: admission }) }),
+        sessionViewLoader: createSessionViewLoader({ reader: store, projectionReader: store }),
+      })
+      try {
+        expect(await continueAfterReplacement({
+          reader: store, projectionReader: store, writer, manager: ctx.manager, lanes: ctx.continuationLanes, supervisor,
+          keep: async () => {}, dispatch: resumeDispatch(async (mutation) => {
+            const outcome = await supervisor.resumeChat(mutation.sessionId)
+            return outcome.ok ? outcome : { ok: false, error: outcome.reason }
+          }),
+          resumePlannedWorkflow: async () => { throw new Error("not a workflow") }, handoffId: HANDOFF, settled: () => {},
+        })).toEqual([sessionId])
+        await model.requested
+        const tree = await tryOpenConversationTree({ conversationId, sessionId, store, writer })
+        if (!tree) throw new Error("missing conversation")
+        try {
+          const tail = await tree.getBranchTail(() => false)
+          expect(continuedSinceTurnEnd(tail)).toBe(true)
+          expect(crashedBeforeProgress(tail)).toBe(true)
+        } finally {
+          tree.dispose()
+        }
+      } finally {
+        model.unwind()
+        await supervisor.disposeAll()
+      }
+    })
+  })
+
   test("in the predecessor, an interrupt that arrives while the cut is cutting the running turn wins: the person's turn end stands over the cut, and the successor resumes nothing", async () => {
     await withProject(async (ctx, writer) => {
       const { sessionId, conversationId, model, supervisor } = await predecessorChat(ctx, writer)
@@ -395,15 +217,15 @@ describe("a person's interrupt of a session a successor owes its continuation", 
     })
   })
 
-  test("in the successor before its duty resumes it, a chat no runner holds is left interrupted by the person, and the successor resumes nothing", async () => {
+  test.each(["close", "person"] as const)("a cold chat takes the latest decision (%s) before its successor can resume it", async (by) => {
     await withProject(async (ctx, writer) => {
-      const chat = await cutChat(ctx, writer)
+      const chat = await cutChat(ctx, writer, by === "close")
       const supervisor = createRuntimeSupervisor(supervisorBaseDeps(ctx))
       expect(await awaitsPlannedContinuation({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), manager: ctx.manager }, chat.sessionId)).toBe(true)
 
-      expect(await supervisor.interruptSession(chat.sessionId, "person")).toBe(true)
+      expect(await (by === "close" ? supervisor.closeChat(chat.sessionId) : supervisor.interruptSession(chat.sessionId, by))).toBe(true)
 
-      expect((await readChatTurnEnd(asAsyncEventReadSurface(ctx.store), chat.conversationId))?.end).toEqual({ reason: "paused", pausedBy: "person" })
+      expect((await readChatTurnEnd(asAsyncEventReadSurface(ctx.store), chat.conversationId))?.end).toEqual(interruptedTurnEnd(by))
       expect(await awaitsPlannedContinuation({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), manager: ctx.manager }, chat.sessionId)).toBe(false)
       expect(await successorContinues(ctx, writer)).toEqual({ resumed: [], dispatched: [] })
       expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), chat.sessionId)).toBeNull()
@@ -424,6 +246,30 @@ describe("a person's interrupt of a session a successor owes its continuation", 
       expect(await successorContinues(ctx, writer)).toEqual({ resumed: [], dispatched: [] })
       // The session is owed nothing now, so a second interrupt records nothing.
       expect(await recordOwedPersonInterrupt(owed)).toBe(false)
+    })
+  })
+
+  test("an interrupt in a ready successor settles the named deferred claim before answering", async () => {
+    await withProject(async (ctx, writer) => {
+      const reader = asAsyncEventReadSurface(ctx.store)
+      const chat = await cutChat(ctx, writer, true)
+      await retirePlannedSessionContinuation({ reader, writer, sessionId: chat.sessionId })
+      const settled: string[] = []
+      const settleInterruptRecovery = async (ids: readonly string[]) => {
+        settled.push(...ids)
+        if (ids.includes(chat.sessionId)) {
+          await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { kind: "chat", sessionId: chat.sessionId }, handoffId: HANDOFF } })
+        }
+      }
+      const supervisor = createRuntimeSupervisor({ ...supervisorBaseDeps(ctx), settleInterruptRecovery })
+      try {
+        expect(await supervisor.interruptSession(chat.sessionId, "person")).toBe(true)
+        expect(settled).toEqual([chat.sessionId])
+        expect((await readChatTurnEnd(reader, chat.conversationId))?.end).toEqual({ reason: "paused", pausedBy: "person" })
+        expect(await readPlannedSessionContinuationAsync(reader, chat.sessionId)).toBeNull()
+      } finally {
+        await supervisor.disposeAll()
+      }
     })
   })
 
@@ -561,6 +407,7 @@ describe("a person's interrupt of a session a successor owes its continuation", 
         dispatch: resumeDispatch(async () => {
           resuming.resolve()
           await resumed.promise
+          await append(ctx, writer, chat.sessionId, chat.conversationId, { kind: "user", origin: "system", content: CONTINUATION_MESSAGES.resumed })
           return { ok: true }
         }),
         handoffId: HANDOFF,
@@ -578,64 +425,9 @@ describe("a person's interrupt of a session a successor owes its continuation", 
       // The resume started a turn, which the ordinary interrupt cuts; this
       // runtime runs none, so there is nothing to cut.
       expect(await interrupt).toBe(false)
-      expect((await readChatTurnEnd(asAsyncEventReadSurface(ctx.store), chat.conversationId))?.end).toEqual({ reason: "paused", pausedBy: "runtime", planned: true })
-      await supervisor.disposeAll()
-    })
-  })
-
-  test("in the successor before its duty resumes it, a workflow whose step the cut interrupted is left interrupted by the person, and the successor resumes nothing", async () => {
-    await withProject(async (ctx, writer) => {
-      await cutWorkflow(ctx, writer)
-      const supervisor = createRuntimeSupervisor(supervisorBaseDeps(ctx))
-      expect(await awaitsPlannedContinuation({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), manager: ctx.manager }, WORKFLOW)).toBe(true)
-
-      expect(await supervisor.interruptSession(WORKFLOW, "person")).toBe(true)
-
-      expect((await readChatTurnEnd(asAsyncEventReadSurface(ctx.store), STEP_CONVERSATION))?.end).toEqual({ reason: "paused", pausedBy: "person" })
-      expect(await awaitsPlannedContinuation({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), manager: ctx.manager }, WORKFLOW)).toBe(false)
-      expect(await successorContinues(ctx, writer)).toEqual({ resumed: [], dispatched: [] })
-      expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), WORKFLOW)).toBeNull()
-      await supervisor.disposeAll()
-    })
-  })
-
-  test("in the predecessor, a workflow whose step the cut left parked gives the person's interrupt to its runner, whose step holds the step's conversation, and writes no record of its own", async () => {
-    await withProject(async (ctx, writer) => {
-      await cutWorkflow(ctx, writer)
-      const asked: string[] = []
-      // The runner answers that its parked step recorded the person's turn
-      // end; this stand-in records nothing, so any record is the supervisor's.
-      const runner = mockWorkflowRunner(WORKFLOW, { interruptPlannedCut: async () => { asked.push(WORKFLOW); return "recorded" } })
-      const supervisor = createRuntimeSupervisor({ ...supervisorBaseDeps(ctx, ctx.sessionStore),
-        workflowHosts: { ...ctx.workflowHosts, get: (id) => id === WORKFLOW ? runner : undefined } })
-
-      expect(await supervisor.interruptSession(WORKFLOW, "person")).toBe(true)
-
-      expect(asked).toEqual([WORKFLOW])
-      expect((await readChatTurnEnd(asAsyncEventReadSurface(ctx.store), STEP_CONVERSATION))?.end).toEqual({ reason: "paused", pausedBy: "runtime", planned: true })
-      expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), WORKFLOW)).toBeNull()
-      expect(await successorContinues(ctx, writer)).toEqual({ resumed: [], dispatched: [] })
-      await supervisor.disposeAll()
-    })
-  })
-
-  for (const pastLane of [false, true]) test(`a targeted workflow interrupt reaches its planned-cut owner ${pastLane ? "past" : "in"} the lane and keeps successor authority`, async () => {
-    await withProject(async (ctx, writer) => {
-      await cutWorkflow(ctx, writer)
-      const address = { addressedTo: [{ _tag: "agent", nodeId: "step-1", definitionId: "implement" }], label: "implement" } as const
-      const asked: unknown[] = []
-      const runner = mockWorkflowRunner(WORKFLOW, { interruptPlannedCut: async (by, reached) => { asked.push({ by, address: reached }); return "recorded" } })
-      const lanes = createContinuationLanes({ interruptWaitLimitMs: 1 })
-      const gate = Promise.withResolvers<void>()
-      const blocker = pastLane ? lanes.run(WORKFLOW, () => gate.promise) : undefined
-      const supervisor = createRuntimeSupervisor({ ...supervisorBaseDeps(ctx, ctx.sessionStore), continuationLanes: lanes,
-        workflowHosts: { ...ctx.workflowHosts, get: (id) => id === WORKFLOW ? runner : undefined } })
-      expect(await supervisor.interruptSession(WORKFLOW, "person", address)).toBe(true)
-      expect(asked).toEqual([{ by: "person", address }])
-      expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), WORKFLOW)).not.toBeNull()
-      expect((await readChatTurnEnd(asAsyncEventReadSurface(ctx.store), STEP_CONVERSATION))?.end).toEqual({ reason: "paused", pausedBy: "runtime", planned: true })
-      gate.resolve()
-      await blocker
+      const reader = asAsyncEventReadSurface(ctx.store)
+      expect((await readChatTurnEnd(reader, chat.conversationId))?.end).not.toEqual({ reason: "paused", pausedBy: "person" })
+      expect(await readPlannedSessionContinuationAsync(reader, chat.sessionId)).toBeNull()
       await supervisor.disposeAll()
     })
   })

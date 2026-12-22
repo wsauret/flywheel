@@ -25,7 +25,8 @@ import { recordRuntimeEvent } from "../session/_budget-store-fixtures.js"
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
-import { authorizePlannedSessionContinuation, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, retirePlannedSessionContinuation } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { authorizePlannedSessionContinuation, retirePlannedSessionContinuation } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
 
 const tmp = temporaryDirectories()
 function loaded(view: FrontendWorkflowView | null): LoadedWorkflowView {

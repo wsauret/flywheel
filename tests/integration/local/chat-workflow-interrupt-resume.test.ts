@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import * as path from "node:path"
 
@@ -8,13 +8,14 @@ import { serveLaneFor } from "../../../src/infra/platform/cli-subprocess.js"
 import { accountServeRecordPath, accountServeSocketPath, accountServeTokenPath, resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
 import { createAccountAttachResponseReader, encodeAccountAttach } from "../../../src/protocol/runtime/account-attach.js"
 import type { FrontendOutputBlock, RuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
-import { defaultRoleSlots } from "../../../src/orchestration/config/models/role-selection.js"
-import { ROLE_MODEL_DEFAULTS } from "../../../src/orchestration/config/models/role-model-defaults.js"
+import type { FrontendAttempt } from "../../../src/protocol/session/workflow-view-protocol-types.js"
 import { CONTINUATION_MESSAGES } from "../../../src/orchestration/session/conversation/turn-end-record.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../src/orchestration/session/command-handover.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../src/orchestration/session/control/planned-session-continuation.js"
+import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
 import { attachAccountProject, joinIsolatedAccountService, startIsolatedAccountService } from "./_account-service.js"
+import { writeFixtureAccountConfig } from "./_fixture-account.js"
 import { readStoreFile } from "./_replacement-harness.js"
+import { toolResult } from "./_replacement-provider.js"
 import { isSessionTitleRequest } from "./_session-title-request.js"
 import { descendantProcesses } from "../../helpers/real-process-fixture.js"
 import { socketTemporaryRoot } from "../../helpers/directories.js"
@@ -31,6 +32,7 @@ const project = path.join(TMP, "project")
 const buildFile = path.join(TMP, "installed-build.json")
 const MODEL = "gpt-5"
 const CHAT_TASK = "CHAT-FIXTURE-TASK: answer when the fixture releases you"
+const PROGRESS_RESULT = "fixture read completed"
 const WORKFLOW_TASK = "WORKFLOW-FIXTURE-TASK: investigate the fixture defect"
 const WORKFLOW_LAUNCH = "WORKFLOW-FIXTURE-LAUNCH"
 const HELD_TURN = "Hold this turn open"
@@ -98,11 +100,13 @@ function startProvider() {
   let heldTurnRelease = path.join(TMP, `held-shell-${crypto.randomUUID()}`)
   let chatRequests = 0
   let continuedChatRequests = 0
+  const crashRequests: { continuations: number; readResult: string | undefined }[] = []
   let stepRequests = 0
   let continuedStepRequests = 0
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0,
     async fetch(request) {
       const pathname = new URL(request.url).pathname
       if (pathname.endsWith("/models")) {
@@ -133,8 +137,18 @@ function startProvider() {
         // first request never does.
         if (text.includes(CONTINUATION_MESSAGES.resumed)) continuedChatRequests += 1
         chatEntered.resolve()
-        await chatRelease.promise
-        delta = { content: "Chat finished." }
+        const continuations = text.split(CONTINUATION_MESSAGES.unexpected_exit).length - 1
+        const readResult = toolResult(body, "progress-read")
+        if (continuations) crashRequests.push({ continuations, readResult })
+        // Only the first recovery makes progress. Hold the next request
+        // after the result commits, then hold every continuation of it.
+        if (continuations === 1 && readResult === undefined) {
+          delta = toolCallDelta("progress-read", "read", { path: "progress.txt" })
+          finishReason = "tool_calls"
+        } else {
+          await chatRelease.promise
+          delta = { content: "Chat finished." }
+        }
       } else if (held && text.includes(WORKFLOW_TASK)) {
         stepRequests += 1
         if (text.includes(CONTINUATION_MESSAGES.resumed)) continuedStepRequests += 1
@@ -169,6 +183,7 @@ function startProvider() {
     releaseHeldTurn: () => { fs.writeFileSync(heldTurnRelease, "") },
     chatRequests: () => chatRequests,
     continuedChatRequests: () => continuedChatRequests,
+    crashRequests,
     stepRequests: () => stepRequests,
     continuedStepRequests: () => continuedStepRequests,
     /** Arms the next case: every hold is armed again and the counters restart. */
@@ -180,26 +195,12 @@ function startProvider() {
       heldTurnRelease = path.join(TMP, `held-shell-${crypto.randomUUID()}`)
       chatRequests = 0
       continuedChatRequests = 0
+      crashRequests.length = 0
       stepRequests = 0
       continuedStepRequests = 0
     },
     stop: () => { server.stop(true) },
   }
-}
-
-function writeAccountConfig(providerPort: number): void {
-  const authDirectory = path.join(userDataRoot, "auth", "profiles", "default")
-  fs.mkdirSync(authDirectory, { recursive: true })
-  for (const dir of [userDataRoot, path.join(userDataRoot, "auth"), path.join(userDataRoot, "auth", "profiles"), authDirectory]) fs.chmodSync(dir, 0o700)
-  const roles = new Set([...defaultRoleSlots().map((slot) => slot.roleId), ...Object.keys(ROLE_MODEL_DEFAULTS)])
-  fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), [
-    "[custom_providers.fixture]",
-    `base_url = ${JSON.stringify(`http://127.0.0.1:${providerPort}/v1`)}`,
-    `models = [${JSON.stringify(MODEL)}]`,
-    "",
-    ...[...roles].flatMap((role) => [`[profiles.default.roles.${JSON.stringify(role)}]`, `model = ${JSON.stringify(MODEL)}`, 'effort = "low"', ""]),
-  ].join("\n"))
-  fs.writeFileSync(path.join(authDirectory, "auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "fixture-placeholder-key" } }), { mode: 0o600 })
 }
 
 /** The build the serve fixture reads as the account's installed build. */
@@ -265,7 +266,7 @@ async function workflowState(client: RuntimeClient, workflowId: string) {
   const attempts = (await client.query({ type: "workflowViewSnapshot", workflowId })).view?.attempts
   const member = attempts?.find((attempt) => attempt.sessionId !== undefined)?.sessionId
   const memberLifecycleState = member ? (await sessionRow(client, member)).lifecycleState : undefined
-  return { state: view.workflowState, admittedActions: view.admittedActions, memberLifecycleState, ...(view.workflowState === "failed" ? { attempts } : {}) }
+  return { state: view.workflowState, admittedActions: view.admittedActions, memberLifecycleState, attempts }
 }
 
 async function sessionStatus(client: RuntimeClient, sessionId: string) {
@@ -361,16 +362,13 @@ async function consumeHandover(provider: ReturnType<typeof startProvider>): Prom
   await until("the replacement's rows consumed", () => Promise.resolve(successorRows()), (rows) => rows === 0)
 }
 
-/** Ends the account service the way a crash or `kill -9` does: no signal
- *  handler, no interrupt record, no lifecycle publication. The executor and everything
- *  under it die first so nothing can record the exit, then the service before
- *  it can react to the executor's death. The identity record is cleared the
- *  way the graceful stop clears it, so the next attach starts a fresh service
- *  instead of reading a dead pid. */
-async function killAccountServiceUncleanly(): Promise<void> {
+/** Kill the tree executor first, or just the account process to exercise
+ * the executor's loss of its owner. Neither path runs the service's stop. */
+async function killAccountServiceUncleanly(target: "tree" | "account" = "tree"): Promise<void> {
   const identity = readRuntimeIdentity(accountServeRecordPath(userDataRoot, LANE))
   if (!identity) throw new Error("no account service identity record to kill")
-  for (const pid of [...(await descendantProcesses(identity.pid)).map((row) => row.pid).toReversed(), identity.pid]) {
+  const descendants = target === "tree" ? await descendantProcesses(identity.pid) : []
+  for (const pid of [...descendants.map((row) => row.pid).toReversed(), identity.pid]) {
     try {
       process.kill(pid, "SIGKILL")
     } catch (cause) {
@@ -383,6 +381,14 @@ async function killAccountServiceUncleanly(): Promise<void> {
 
 const provider = startProvider()
 
+beforeAll(async () => {
+  fs.mkdirSync(userDataRoot, { recursive: true })
+  fs.mkdirSync(path.join(project, ".git"), { recursive: true })
+  await writeFixtureAccountConfig(userDataRoot, { port: provider.port, model: MODEL })
+  setInstalledBuild("build-old", "0.9.0")
+  process.env.FLYWHEEL_TEST_INSTALLED_BUILD_FILE = buildFile
+})
+
 afterAll(async () => {
   await stopAccountService()
   provider.stop()
@@ -392,12 +398,6 @@ afterAll(async () => {
 
 describe("chat interrupt and resume", () => {
   test("a person interrupts a running turn, the session says who interrupted it, resume finishes the turn exactly once, and neither the chat nor a running shell command delays a replacement", async () => {
-    fs.mkdirSync(userDataRoot, { recursive: true })
-    fs.mkdirSync(path.join(project, ".git"), { recursive: true })
-    writeAccountConfig(provider.port)
-    setInstalledBuild("build-old", "0.9.0")
-    process.env.FLYWHEEL_TEST_INSTALLED_BUILD_FILE = buildFile
-
     const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
     const client = attached.client
     try {
@@ -483,9 +483,10 @@ describe("chat interrupt and resume", () => {
     }
   }, 180_000)
 
-  test("resume works after the service and its executor die by SIGKILL: the chat reads interrupted by the exit, and resumes once", async () => {
+  test("a chat continues after SIGKILL and again after account loss following a read, but a repeat crash without progress waits for Resume", async () => {
     provider.reset()
     await stopAccountService()
+    fs.writeFileSync(path.join(project, "progress.txt"), PROGRESS_RESULT)
     const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
     let chat: string
     try {
@@ -497,25 +498,42 @@ describe("chat interrupt and resume", () => {
       await first.dispose()
     }
 
-    const second = await attachColdProject()
-    const client = second.client
+    const start = () => startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: TMP, projectRoot: TMP })
+    await start()
+    await until("the continued chat read the file", async () => provider.chatRequests(), (count) => count === 3)
+    expect(provider.crashRequests).toEqual([
+      { continuations: 1, readResult: undefined },
+      { continuations: 1, readResult: expect.stringContaining(PROGRESS_RESULT) },
+    ])
+    await killAccountServiceUncleanly("account")
+    await start()
+    await until("the chat continued after progress", async () => provider.chatRequests(), (count) => count === 4)
+    expect(provider.crashRequests.at(-1)).toEqual({ continuations: 2, readResult: expect.stringContaining(PROGRESS_RESULT) })
+    await killAccountServiceUncleanly()
+
+    const viewer = await attachColdProject()
+    const client = viewer.client
     try {
-      const recovered = await until("chat interrupted by the exit", () => sessionRow(client, chat), (row) => row.lifecycleState === "inactive" && (row.admittedActions ?? []).includes("chat.resume"))
-      // Inactive after the exit: no Interrupt until a runner is attached again.
+      const recovered = await until("repeat crash awaits Resume", () => sessionRow(client, chat), (row) => row.lifecycleState === "inactive" && row.admittedActions.includes("chat.resume"))
       expect(recovered.admittedActions).not.toContain("chat.interrupt")
-      const rows = await until("exit row in the transcript", () => systemRows(client, chat), (candidate) => candidate.includes("Interrupted by an unexpected exit"))
+      const rows = await until("three exits in the transcript", () => systemRows(client, chat), (candidate) => candidate.filter((row) => row === "Interrupted by an unexpected exit").length === 3)
       expect(rows).not.toContain("Interrupted by the runtime")
+      expect(successorRows()).toBe(0)
+      expect(provider.chatRequests()).toBe(4)
 
       expect(await client.dispatch({ type: "chat.resume", sessionId: chat })).toMatchObject({ ok: true })
+      await until("manual continuation", async () => provider.chatRequests(), (count) => count === 5)
       provider.releaseChat()
       await until("turn finished", () => sessionStatus(client, chat), (status) => status?.activity === "idle")
-      // The request the kill cut, then exactly one continued request.
-      expect(provider.chatRequests()).toBe(2)
+      expect(provider.chatRequests()).toBe(5)
       expect(provider.continuedChatRequests()).toBe(1)
+      expect(provider.crashRequests.at(-1)).toEqual({ continuations: 2, readResult: expect.stringContaining(PROGRESS_RESULT) })
+      const results = readStoreFile(resolveEventStoreDbFile(project), (reader) => reader.read({ sessionId: chat, types: ["tool.result.recorded"] }))
+      expect(results.map((fact) => fact.payload.outcome)).toEqual(["ok"])
       expect((await sessionRow(client, chat)).admittedActions).not.toContain("chat.resume")
       expect(await systemRows(client, chat)).toContain("Resumed")
     } finally {
-      await second.dispose()
+      await viewer.dispose()
     }
   }, 180_000)
 })
@@ -552,29 +570,34 @@ describe("workflow interrupt and resume", () => {
     }
   }, 180_000)
 
-  test("resume with no message recovers a workflow whose service and executor died by SIGKILL mid-step, and completes it once", async () => {
+  test("after SIGKILL mid-step the workflow continues the same attempt without a client and completes once", async () => {
     provider.reset()
     await stopAccountService()
     const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
     let workflow: string
+    let attempt: Required<Pick<FrontendAttempt, "id" | "sessionId" | "conversationId">>
     try {
       workflow = await startHeldWorkflow(first.client, provider)
+      const running = (await workflowState(first.client, workflow)).attempts?.[0]
+      if (!running?.sessionId || !running.conversationId) throw new Error("the running attempt lacks a session or conversation")
+      attempt = { id: running.id, sessionId: running.sessionId, conversationId: running.conversationId }
       await killAccountServiceUncleanly()
     } finally {
       await first.dispose()
     }
 
+    await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: TMP, projectRoot: TMP })
+    await until("the step continued without a client", async () => provider.stepRequests(), (count) => count === 2)
     const second = await attachColdProject()
     const client = second.client
     try {
-      const recovered = await until("workflow interrupted by the exit", () => workflowState(client, workflow), (view) => view.memberLifecycleState === "inactive" && view.admittedActions.includes("workflow.resume"))
-      expect(recovered.state).not.toBe("completed")
-
-      expect(await client.dispatch({ type: "workflow.resume", workflowId: workflow })).toMatchObject({ ok: true })
-      await until("workflow running again", () => workflowState(client, workflow), (view) => view.admittedActions.includes("workflow.interrupt"))
+      const recovered = await until("workflow running again", () => workflowState(client, workflow), (view) => view.admittedActions.includes("workflow.interrupt"))
+      expect(recovered.attempts).toEqual([expect.objectContaining(attempt)])
+      expect(recovered.memberLifecycleState).toBe("active")
       provider.releaseStep()
       const completed = await until("workflow completed", () => workflowState(client, workflow), (view) => view.state === "completed")
       expect(completed.admittedActions).not.toContain("workflow.resume")
+      expect(completed.attempts).toEqual([expect.objectContaining(attempt)])
       // The request the kill cut, then the one the recovered attempt made.
       expect(provider.stepRequests()).toBe(2)
     } finally {

@@ -1,0 +1,71 @@
+import { expect, test } from "bun:test"
+import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
+import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { buildSubagentPaused } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
+import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
+import { restoreChildWork } from "../../../../../../src/orchestration/session/control/children/restored-child-work.js"
+import { recordWorkflowControlInterrupt } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
+import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
+import { prepareSessionFactAppend } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { publishTestSubagent, publishTestWorkflow } from "../../_session-manager-fixtures.js"
+
+const temporaryDirectory = temporaryDirectories()
+
+test("a restored parent waits on each child that a person interrupted until it runs again, and on no other interrupted child", async () => {
+  const root = temporaryDirectory("restored-child-work-")
+  const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+  try {
+    const reader = asAsyncEventReadSurface(store)
+    const writer = asAsyncEventWriter(store)
+    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store, writer })
+    await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent", initialState: "active" })
+    const interrupt = async (id: string, by: "person" | "agent" | "runtime") => {
+      const tree = await tryOpenConversationTree({ conversationId: `${id}-conversation`, sessionId: id, store: reader, writer })
+      if (!tree) throw new Error(`${id} has no conversation`)
+      try {
+        await tree.appendMessage({ kind: "user", content: "Investigate.", origin: "human" })
+        const end = interruptedTurnEnd(by)
+        await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(end.pausedBy, false), origin: "system" }, turnEndEntryId(end, "cut"))
+      } finally { tree.dispose() }
+      // The run saves the parent agent's interrupt as a person's.
+      await writer.append(prepareSessionFactAppend(id, buildSubagentPaused({ childRunId: `${id}-run`, pausedBy: by === "agent" ? "person" : by })))
+    }
+    for (const by of ["person", "agent", "runtime"] as const) {
+      await publishTestSubagent(manager, root, `${by}-child`, "parent")
+      await interrupt(`${by}-child`, by)
+    }
+    await publishTestSubagent(manager, root, "earlier-child", "parent", "earlier-conversation")
+    await interrupt("earlier-child", "person")
+    for (const [id, by] of [["person-flow", "person"], ["agent-flow", "agent"]] as const) {
+      await publishTestWorkflow(manager, { id, launchedFrom: { parentSessionId: "parent", conversationId: "parent-conversation", toolUseId: `${id}-tool` } })
+      await recordWorkflowControlInterrupt({ projectionReader: reader, writer, workflowId: id, by })
+    }
+
+    const notices: string[] = []
+    const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text) } })
+    await restoreChildWork({ reader, projectionReader: reader, parentSessionId: "parent", parentConversationId: "parent-conversation", tasks })
+    // A restored interrupt settles as a live child's does, after its promise.
+    await Bun.sleep(0)
+    expect(tasks.liveWorkReferences()).toEqual([{ kind: "session", sessionId: "person-child" }, { kind: "workflow", workflowId: "person-flow" }])
+    expect(tasks.awaitedTaskCount()).toBe(2)
+    expect(notices).toEqual([])
+
+    // A Resume runs the same work under the same id, and its end releases the wait.
+    for (const [id, type] of [["person-child-run", "subagent"], ["person-flow", "workflow"]] as const) {
+      const run = Promise.withResolvers<{ status: "completed"; content: string }>()
+      const awaited = tasks.awaitedTaskCount()
+      tasks.track({ meta: { id, type, description: id }, done: run.promise })
+      expect(tasks.awaitedTaskCount()).toBe(awaited)
+      run.resolve({ status: "completed", content: "" })
+      await Bun.sleep(0)
+      await tasks.deliverDurableSubagentNotification({ text: "done", completionRunIds: [id] })
+    }
+    expect(tasks.awaitedTaskCount()).toBe(0)
+  } finally {
+    store.close()
+  }
+})

@@ -6,13 +6,13 @@ import type { HandoffRejection, HandoffToolSchema } from "./handoff-tool-schema.
 import type { OutputIssue } from "../../../../workflows/output-contract/paths.js";
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
 import { coerceToolInput } from "../input/coerce-input.js";
-import type { ToolContext } from "../types.js";
+import type { ToolContext, ToolResult } from "../types.js";
 
 interface HandoffContent {
   [key: string]: unknown;
 }
 
-interface EngineHandoffContext extends Pick<ToolContext, "spawnOwned"> {
+interface EngineHandoffContext extends Pick<ToolContext, "spawnOwned" | "openToolState"> {
   executionCwd: string;
   /** The agent's scratchpad, the only place a `submit: file` output may be. */
   scratchDir?: string;
@@ -28,7 +28,7 @@ interface EngineHandoffContext extends Pick<ToolContext, "spawnOwned"> {
   };
 }
 
-interface EngineHandoffResult {
+interface EngineHandoffResult extends Pick<ToolResult, "reserveToolState"> {
   content: string;
   outcome: ToolOutcome;
   terminate?: boolean;
@@ -284,6 +284,11 @@ export function createHandoffToolCore<Context extends EngineHandoffContext>(
           outcome: "error",
         };
       }
+      // A file submission, a repaired citation, or a coerced field can make
+      // the accepted payload different from the recorded call. A crash
+      // before the attempt settles must not execute the handoff again.
+      const attemptId = schema?.attemptId;
+      const state = attemptId && context.openToolState ? await context.openToolState(() => () => true) : undefined;
       // A payload is captured only with an ok result: a captured handoff
       // under an error result would leave the run neither ended nor corrected.
       if (context.signal?.aborted) {
@@ -296,6 +301,9 @@ export function createHandoffToolCore<Context extends EngineHandoffContext>(
         return {
           content: [...notes, options.successMessage].join("\n"),
           outcome: "ok",
+          ...(state && attemptId ? {
+            reserveToolState: () => state.reserve([[attemptId, JSON.stringify(payload)]]) ?? { refusal: "Could not reserve the handoff for this attempt." },
+          } : {}),
           ...(options.terminateOnSuccess ? { terminate: true } : {}),
         };
       } catch (err) {

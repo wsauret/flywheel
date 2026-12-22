@@ -20,7 +20,7 @@ Not: A recovery policy that retries or fails over inside a request.
 
 ## ARCH-RUNTIME-082: An agent's model is fixed for its run
 
-A run resolves its role once at start and keeps that model and effort until the person changes the setting. An unoffered saved model resolves to the newest admitted later version of its family and major line. A role with no saved model records its pick in the conversation, so a restart keeps it. A model that cannot serve arms one wait, which a stated time, a person's message or Resume, or an admission change that lets the model serve ends. A cut ends it and leaves the agent idle.
+A run resolves its role once and keeps that model and effort until the person changes the setting. An unoffered saved model resolves to the newest admitted later version of its family and major line. A role with no saved model records its pick in the conversation, so a restart keeps it. A model that cannot serve arms one wait. Its deadline survives exits and replacements. The deadline, a person's message or Resume, or an admission change that lets the model serve ends the wait. A deliberate interruption withdraws it.
 Not: Passing over a model that cannot serve to another role preference.
 
 ## ARCH-RUNTIME-083: The project's control composition owns store usage and idle reclaim
@@ -124,7 +124,7 @@ Executor readiness never resolves or prepares a serving profile. The account ret
 
 ## ARCH-RUNTIME-018: Generation acquisition is the one owner of executor restarts
 
-Generation acquisition in the project's control runtime is the one owner of executor restart policy, and work is handed only a generation that reported ready. A generation that ends unasked leaves the project paused until input, an open tab, a transcript read, or a due capacity wait asks for execution, and repeated early deaths back off without refusing input. A generation's own startup error never reaches the input; only a failed recovery refuses, in the person's terms.
+Generation acquisition owns executor restarts and gives work only to ready generations. Input, an open tab, a transcript read, or owed recovery can request execution after a generation ends. Repeated early deaths back off without refusing input. Only failed recovery refuses input in the person's terms.
 
 ## ARCH-RUNTIME-019: Account-executor channels behave like pipes, never fuses
 
@@ -186,9 +186,9 @@ A floating abort on the account, executor, background, or maintenance thread is 
 The account service makes way through one replacement owner for a newer build, a changed registration or dev-lane source, a return to the lane's last proved build, or a person's restart. A build supersedes a service only when the installed current build differs from its executing build, read from its own executable at start. A client's cutover request is a hint that the service checks. No running process replaces its own executable. A replacement waits, with no deadline, only for unreturned admitted calls and projects still opening or recovering. An executor proven wedged meanwhile is ended as after a crash.
 Not: Retiring a service on protocol difference or when its connection count reaches zero.
 
-## ARCH-RUNTIME-032: A replacement handoff is lane-scoped account state
+## ARCH-RUNTIME-032: Recovery and planned handoff stay within the serving lane
 
-A replacement's handoff is one lane-scoped account record naming the open projects, never a copy in each executor. Every generation that serves while it exists joins it before serving input. Work admitted after the cut is never refused and receives the same cut. The same-lane successor consumes each handoff after it listens and off the attach path. It opens only projects with work to continue, a command to adopt, or a surface to serve again. It continues each owed session at most once, through that session's ordinary resume. The other lane never reads a handoff.
+A lane records the projects that may need recovery, including those in a planned handoff. The successor checks only those projects after listening and off the attach path. A planned handoff includes late admissions and preserves command adoption and attached surfaces. Each owed continuation runs at most once through ordinary resume. Other lanes never consume it.
 
 ## ARCH-RUNTIME-033: Running commands cross a replacement and are never rerun
 

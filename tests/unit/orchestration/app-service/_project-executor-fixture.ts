@@ -4,7 +4,7 @@ import type { OwnedProcessExit } from "../../../../src/infra/supervision/launch/
 import type { TerminationCause } from "../../../../src/infra/process/container/process-container.js"
 import { createProjectExecutorClient } from "../../../../src/orchestration/app-service/executor/project-executor-client.js"
 import type { ProcessorAdmission } from "../../../../src/orchestration/app-service/executor/processor-governor.js"
-import { decodeProjectExecutorCommand, decodeProjectExecutorInitialization, encodeProjectExecutorCredential } from "../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
+import { decodeProjectExecutorCommand, decodeProjectExecutorInitialization, encodeProjectExecutorCredential, type ProjectExecutorCommand } from "../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
 import { createProjectStateClient } from "../../../../src/orchestration/app-service/project-state/project-state-client.js"
 import { createPersistentProcessManager } from "../../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import type { RuntimeChatDefault } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -59,6 +59,7 @@ async function settle(): Promise<void> {
 /** One project executor client over in-memory channels, a scripted executor
  *  on their far side, and a launcher whose container exits on command. */
 export function fixture(options: {
+  prepareRecovery?: (executorPid: number | undefined) => Promise<string>
   earlySupervisorDiagnostic?: ProcessDiagnosticRecord
   stopDeadlineMs?: number; terminateWaits?: boolean; supervisorCannotRun?: boolean; readyAnswer?: Promise<void>; stopAnswer?: Promise<void>; stopSuccessorRows?: { readonly continuations: number; readonly handovers: number }; heartbeatIntervalMs?: number; blockersFailure?: string; blockersUnanswered?: boolean; handoffFailure?: string; guardianCloses?: OwnershipClosure[]; reattachDeadlineMs?: number; diagnostics?: boolean; rejectState?: boolean; wedged?: boolean; wrongCredential?: boolean; startupFailure?: boolean; executorPid?: number; projectRoot?: string; admission?: Promise<void>; guardianAdmission?: Promise<void>; guardianEntered?: () => void; listenerReady?: Promise<void>; chatDefaultStarted?: () => void; chatDefault?: RuntimeChatDefault; loginShellPath?: LoginShellPath; processorAdmission?: ProcessorAdmission } = {}) {
   const clock = manualClock()
@@ -68,7 +69,7 @@ export function fixture(options: {
   const connectionByKind = new Map<string, Connection>()
   let initialization: ReturnType<typeof decodeProjectExecutorInitialization>
   const observations: string[] = []
-  const startDefaults: RuntimeChatDefault[] = []
+  const starts: Extract<ProjectExecutorCommand, { kind: "start" }>[] = []
   const loginShellPaths: string[] = []
   const processorHolds: Parameters<Parameters<ProcessorAdmission["join"]>[0]["send"]>[0][] = []
   const blockersRequests: number[] = []
@@ -128,7 +129,7 @@ export function fixture(options: {
           if (!command) throw new Error("expected valid project executor command")
           observations.push(command.kind)
           if (command.kind === "start") {
-            startDefaults.push(command.chatDefault)
+            starts.push(command)
             await options.readyAnswer
             await peer.send(options.startupFailure ? { kind: "failed", reason: "composition failed" } : { kind: "ready" })
           }
@@ -199,7 +200,7 @@ export function fixture(options: {
   }
   return {
     observations,
-    startDefaults,
+    starts,
     loginShellPaths,
     /** Each complete held set the executor was sent, in order. */
     processorHolds,
@@ -263,6 +264,7 @@ export function fixture(options: {
     acquire: () => createProjectExecutorClient({
       admit: () => options.admission ?? Promise.resolve(),
       projectId: "project", projectLabel: "project", generation: 1,
+      ...(options.prepareRecovery ? { prepareRecovery: options.prepareRecovery } : {}),
       directories: { userDataRoot: "/account/.flywheel", accountHome: "/account", projectRoot: options.projectRoot ?? "/project", executionCwd: "/project/sub" },
       endpoints: { control: "control", state: "state", output: "output", lifecycle: "lifecycle" },
       launcher: { scope, guardian, startGuardian: async () => {} }, listen, clock,

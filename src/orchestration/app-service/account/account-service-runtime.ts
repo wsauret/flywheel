@@ -71,6 +71,8 @@ function requireRuntimeRelease(result: RuntimeShutdownResult): void {
   )
 }
 
+interface ProjectRuntimeHolder { current?: ProjectRuntime }
+
 interface ProjectComposition {
   readonly composition: ProjectControlRuntime
   readonly browserState: ProjectBrowserState | undefined
@@ -80,10 +82,6 @@ interface ProjectComposition {
   readonly holdClient: (end?: () => void) => () => void
   readonly held: () => boolean
   readonly dispose: () => Promise<void>
-}
-
-interface ProjectRuntimeHolder {
-  current?: ProjectRuntime
 }
 
 export interface AccountServiceRuntime {
@@ -102,7 +100,7 @@ export interface AccountServiceRuntime {
   readonly blockers: () => Promise<readonly ReplacementBlocker[]>
   /** The account's one replacement state and the requests that move it. */
   readonly replacement: ReplacementOwner
-  /** The successor's half of a planned replacement: consumes every handoff a
+  /** The successor's half of recovery: consumes every handoff a
    *  predecessor of this lane left, resuming the work it interrupted with no
    *  client attached. Runs after the service is listening and never delays an
    *  attach. Each project a handoff names is retried until it has continued. */
@@ -208,9 +206,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   const accountModulesStarted = Promise.withResolvers<void>()
   const reportFault: RuntimeFaultReporter = async (fault, projectRoot) => {
     await accountModulesStarted.promise
-    const work: Array<ReturnType<RuntimeFaultReporter>> = []
-    for (const service of accountModuleServices) if (service.reportFault) work.push(service.reportFault(fault, projectRoot))
-    const results = await Promise.all(work)
+    const results = await Promise.all(accountModuleServices.map((service) => service.reportFault?.(fault, projectRoot)))
     return results.find((result) => result !== undefined)
   }
   const faultReporting = createRuntimeFaultReporting<RuntimeServiceState>({
@@ -299,6 +295,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     claimProject: (projectRoot) => claimProjectServing(projectRoot, options.lane),
     recordTrustedAttach: options.recordTrustedAttach,
     openProject: async (projectRoot, onStartupStep, exclusiveClaim, ownership) => {
+      const predecessor = handoffs.predecessor(projectRoot, exclusiveClaim)
       const timeline = createStartupTimeline({
         owner: "account-project",
         context: { projectRoot, pid: String(process.pid) },
@@ -320,7 +317,6 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       startupTrace("project modules prepared")
       endStage = timeline.begin("control-runtime")
       const runtimeHolder: ProjectRuntimeHolder = {}
-      const predecessorPids = handoffs.predecessorPids(projectRoot)
       const { releaseForHandoff } = ownership
       const composition = await createProjectControlRuntime({
         directories,
@@ -333,7 +329,11 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         createBackgroundClient: (root) => backgroundClient.acquire(root),
         registry: options.registry,
         version: options.version,
-        predecessorPids: exclusiveClaim ? predecessorPids : [],
+        ...predecessor,
+        recoveryHandoffs: {
+          prepare: (pid) => handoffs.prepareRecovery(projectRoot, pid),
+          finish: (handoffId, owed) => handoffs.finishRecovery(projectRoot, handoffId, owed),
+        },
         releaseForHandoff: releaseForHandoff === undefined ? undefined
           : () => releaseForHandoff(() => handoffs.recoveryPending(projectRoot)),
         replacement: {
@@ -686,6 +686,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     // tab (ARCH-RUNTIME-024, PI-INTERACTION-075). A project that no client holds stops as it sleeps.
     let withdrawalHolds: readonly (() => void)[] | undefined
     const withdraw = (): void => {
+      handoffs.dispose()
       withdrawalHolds ??= [...projects.slots().values()].flatMap((slot) => slot.state === "open" && slot.runtime.held() ? [slot.runtime.holdClient()] : [])
       server.close()
     }
@@ -714,7 +715,6 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         accountModulesStarted.resolve()
         await faultReporting.dispose()
         replacement.dispose()
-        handoffs.dispose()
         capacityWakes.dispose()
         // Update work settles beside the drain, and disposal joins it whatever
         // the drain does, so no install or collection outlives the service.

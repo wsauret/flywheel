@@ -8,8 +8,8 @@ import { WorkflowInjectionQueue } from "./injection-queue.js"
 import { createHeldCellClaims, type HeldCellClaims } from "../../session/conversation/queued-user-inputs.js"
 import { consumeWorkflowRecoveryInputs } from "./recovery-input.js"
 import { readHeldAddressedMessages, WHOLE_WORKFLOW, type HeldAddressedMessage, type WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
-import type { ChatTurnEnd, TurnInterruption } from "../../session/conversation/turn-end-record.js"
-import { automaticWake, type WorkflowWake } from "../runner-types.js"
+import { isAutomaticCut, type ChatTurnEnd, type TurnInterruption } from "../../session/conversation/turn-end-record.js"
+import type { WorkflowWake } from "../runner-types.js"
 import { conversationHoldsEntries } from "../../session/conversation/session-message-entries.js"
 import { addressReachesAgent } from "../../../workflows/context-bundle/context-facts.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
@@ -30,7 +30,7 @@ interface AgentAttempt {
  *  and how its loop parked. */
 export interface WorkflowAgentInput {
   /** Initializes once, before context mutation; undefined evidence is explicitly uncut. */
-  initialize(agent: StartedAgent["agent"] | undefined, end: ChatTurnEnd | undefined, timestamp?: number): void
+  initialize(agent: StartedAgent["agent"] | undefined, end: ChatTurnEnd | undefined, timestamp?: number, capacity?: boolean): void
   readonly cut: AttemptInterrupt | undefined
   interrupt(by: TurnInterruption, timestamp?: number): boolean
   /** Authorizes only this member after an agent/runtime cut. Person and replacement cuts keep their owner. */
@@ -354,14 +354,18 @@ export function createWorkflowAgentInputs(input: {
       slots.set(attempt.attemptId, slot)
       return {
         turnBudgetOverride: () => slot.budgetOverride,
-        initialize(agent, end, timestamp = Date.now()) {
+        initialize(agent, end, timestamp = Date.now(), capacity = false) {
           if (slot.cut.kind !== "unread") return
           slot.agent = agent
-          const actor = end?.end.reason === "paused" ? end.end.pausedBy : undefined
+          const unownedCrash = end?.recorded && end.end.reason === "crash" && !end.end.recovery
+          const actor = end?.end.reason === "paused" ? end.end.pausedBy : capacity || unownedCrash ? "runtime" : undefined
           const wake = input.wake ?? WHOLE_WORKFLOW
-          const kept = actor === "person" || actor === "agent"
-            ? automaticWake(wake) || !reaches(wake, agent)
-            : actor !== undefined && typeof wake === "object" && "capacity" in wake && !wake.capacity.has(attempt.conversationId)
+          const deliberate = actor === "person" || actor === "agent"
+          // Re-parking an unowned crash records an ordinary runtime pause, not a replacement cut.
+          const parked = deliberate || capacity || (actor === "runtime" && !isAutomaticCut(end?.end))
+          const kept = wake === "planned" ? parked
+            : "capacity" in wake ? deliberate || !wake.capacity.has(attempt.conversationId)
+            : parked && !reaches(wake, agent)
           const restored = input.restore !== false && actor !== undefined && kept ? { by: actor, timestamp } : undefined
           slot.cut = advanceCut(slot.cut, { kind: "initialize", agent, restored })
           input.onChange?.()

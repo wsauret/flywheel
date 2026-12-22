@@ -143,6 +143,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       workflow: opts.workflow,
       description,
       startMode: opts.startMode,
+      ...(opts.continuationAuthority === undefined ? {} : { continuationAuthority: opts.continuationAuthority }),
       ...(opts.explicitResume === undefined ? {} : { explicitResume: opts.explicitResume }),
       projectRoot,
       executionCwd,

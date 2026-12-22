@@ -5,7 +5,7 @@ import type { WorkflowView } from "../../../workflows/view/types.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { workflowCanceledText } from "../../../workflows/vm/recovery/workflow-completion.js"
 import { parseConversationTreeFact, type ConversationTreeFact } from "../conversation/conversation-facts.js"
-import { chatTurnEndEvidenceOf, isPlannedCut, isResumableTurnEnd, pendingTurnEndEntry, questionExchangeOf, restoreDecision, tailDecision, turnEndOfEntry, waitsAtRuntimeInterrupt, waitsForPerson, type ChatTurnEnd, type RestoredAgentWait, type TailDecider, type TurnEnd, type TurnEndEntry } from "../conversation/turn-end-record.js"
+import { acceptedHandoffInBatch, chatTurnEndEvidenceOf, isAutomaticCut, isResumableTurnEnd, pendingTurnEndEntry, questionExchangeOf, restoreDecision, tailDecision, turnEndOfEntry, waitsAtRuntimeInterrupt, waitsForPerson, type ChatTurnEnd, type RestoredAgentWait, type TailDecider, type TurnEnd, type TurnEndEntry } from "../conversation/turn-end-record.js"
 import { isWorkflowResumeCandidate } from "../metadata/resumable.js"
 import { startedAgents, type StartedAgent } from "../../../workflows/vm/host/host-commit-controller.js"
 import { holdsInterruptedGuess, readToolExecution } from "../runtime-facts/tool-execution-projection.js"
@@ -33,7 +33,7 @@ import { readReplyWaits } from "../conversation/reply-wait-cells.js"
  *  as a message with images, never shares a slice with another batch, and the
  *  tail stays inside the state Worker's response budget whatever the batches
  *  around it hold. */
-async function readConversationTail(reader: AsyncEventStateReadSurface, conversationId: string, decides: TailDecider = tailDecision()): Promise<{ readonly entries: readonly (TurnEndEntry & { readonly timestamp: string })[]; readonly sessionId: string } | undefined> {
+export async function readConversationTail(reader: AsyncEventStateReadSurface, conversationId: string, decides: TailDecider = tailDecision()): Promise<{ readonly entries: readonly (TurnEndEntry & { readonly timestamp: string })[]; readonly sessionId: string } | undefined> {
   const entries: (TurnEndEntry & { readonly timestamp: string })[] = []
   let beforePosition: number | undefined
   let sessionId = ""
@@ -100,14 +100,18 @@ export async function readChatTurnEndEvidence(reader: AsyncEventStateReadSurface
  *  nothing-pending notice apply whatever cut the wait. Only a chat's attach
  *  parks only (`RestoredAgentWait.parkOnly`). The continued wait is the open
  *  wait of a turn that a planned cut ended between its requests
- *  (`AgentLifecycleCallbacks.continuedWait`). */
-export async function readAuthorizedRestoredWait(reader: AsyncEventStateReadSurface, conversationId: string): Promise<{ readonly restoredWait?: RestoredAgentWait; readonly continuedWait?: RestoredAgentWait }> {
+ *  (`AgentLifecycleCallbacks.continuedWait`). Subagents use the conversation's
+ *  crash allowance; workflows own a separate restart limit. */
+export async function readAuthorizedRestoredWait(reader: AsyncEventStateReadSurface, conversationId: string, options?: { readonly chargeCrashRecovery: true }): Promise<{ readonly restoredWait?: RestoredAgentWait; readonly continuedWait?: RestoredAgentWait; readonly cut?: TurnEnd }> {
   const evidence = await readChatTurnEndEvidence(reader, conversationId, { restoreWait: true })
   if (evidence?.restoredWait) {
-    const { parkOnly: _parkOnly, ...restoredWait } = evidence.restoredWait
-    return { restoredWait }
+    const { parkOnly: _parkOnly, recovery, ...restoredWait } = evidence.restoredWait
+    return { restoredWait: { ...restoredWait, ...(options?.chargeCrashRecovery && recovery ? { recovery } : {}) } }
   }
-  return evidence?.continuedWait ? { continuedWait: evidence.continuedWait } : {}
+  return {
+    ...(evidence?.continuedWait ? { continuedWait: evidence.continuedWait } : {}),
+    ...(evidence?.turnEnd.recorded ? { cut: evidence.turnEnd.end } : {}),
+  }
 }
 
 /** The turn end that the newest record of a conversation names while no
@@ -188,6 +192,13 @@ function pendingTurnEndOfBatches(newestFirst: readonly (StoredFact | CorruptEven
 export async function readWaitsAtRuntimeInterrupt(reader: AsyncEventStateReadSurface, conversationId: string): Promise<boolean> {
   const tail = await readConversationTail(reader, conversationId)
   return tail !== undefined && waitsAtRuntimeInterrupt(tail.entries)
+}
+
+/** An attempt can still need its host before its first entry or after
+ *  its accepted handoff, without ever having a model turn to cut. */
+export async function readWorkflowControlBoundary(reader: AsyncEventStateReadSurface, conversationId: string): Promise<boolean> {
+  const tail = await readConversationTail(reader, conversationId)
+  return tail !== undefined && (tail.entries.length === 0 || acceptedHandoffInBatch(tail.entries))
 }
 
 /** Whether a question can wait for the person at the end of a conversation
@@ -324,7 +335,7 @@ export const FAILED_WORKFLOW_MESSAGE_REFUSAL = "This failed workflow takes no me
  *  admits it on that ground. */
 function admitsResume(kind: "chat" | "workflow-agent", lifecycleState: SessionLifecycleState, turnEnd: ChatTurnEnd | undefined): boolean {
   return waitsForPerson(turnEnd)
-    || (kind === "chat" && turnEnd?.backgroundWait === true && !isPlannedCut(turnEnd.end))
+    || (kind === "chat" && turnEnd?.backgroundWait === true && !isAutomaticCut(turnEnd.end))
     || (lifecycleState === "inactive" && isResumableTurnEnd(turnEnd?.end))
 }
 

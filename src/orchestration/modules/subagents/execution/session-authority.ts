@@ -14,7 +14,8 @@ import { buildSessionMetadataAppend } from "../../../session/metadata/catalog/se
 import { liveChildRun, registerLiveSessionControl } from "../../../session/control/live-session-control.js"
 import { settleUnreadMessages, wakeAfterSettlement } from "../../../session/control/messaging/session-input-delivery.js"
 // oxlint-disable-next-line import/no-cycle -- planned continuation is a kernel authorization consumed by the module run owner.
-import { preparePlannedSessionContinuationConsumption, readPlannedSessionContinuationAsync } from "../../../session/control/planned-session-continuation.js"
+import { preparePlannedSessionContinuationConsumption } from "../../../session/control/planned-session-continuation.js"
+import { readPlannedSessionContinuationAsync } from "../../../session/conversation/tree/planned-continuation-cell.js"
 import type { AttachChildSessionProjection, ChildSessionAuthority, SessionStorePorts } from "../../../module-contract/module-seams.js"
 
 const log = Log.create({ service: "subagent-session-authority" })
@@ -241,6 +242,7 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
       const run = (await readSubagentRuns(input.projectionReader, publication.childSessionId)).at(-1)
       if (!run) throw new Error("Subagent recorded execution context is incomplete")
       const planned = await readPlannedSessionContinuationAsync(input.projectionReader, publication.childSessionId)
+      let activationFacts = 1
       if (planned?.target.kind === "subagent" && planned.runId) {
         const resumed = await preparePlannedSessionContinuationConsumption({
           reader: input.projectionReader,
@@ -249,8 +251,19 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
           maxTurns: publication.maxTurns,
         })
         if (!resumed) throw new Error("Planned subagent continuation authorization changed before start")
+        // An exit after activation, before the first conversation commit,
+        // can reopen the same run at the same cut, not credit another Resume.
+        const [latest] = planned.handoffId && run.status === "created"
+          ? await input.projectionReader.readLatestByAggregateAndTypes(`session:${publication.childSessionId}`, [resumed.type])
+          : []
+        const reopening = latest?.payload.childRunId === run.childRunId && latest.payload.authorizationId === resumed.payload.authorizationId
         publication.commit?.()
-        await input.manager.publishActivation(publication.childSessionId, [{ ...resumed, expectedSeq }])
+        if (reopening) {
+          activationFacts = 0
+          await input.manager.publishActivation(publication.childSessionId, [], { expectedSeq, authority: resumed.inFlight[0] })
+        } else {
+          await input.manager.publishActivation(publication.childSessionId, [{ ...resumed, expectedSeq }])
+        }
       } else {
         if (!(run.status === "created" || run.status === "paused" || run.status === "interrupted")) {
           throw new Error("Paused subagent run changed before resume")
@@ -266,7 +279,7 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
           expectedSeq,
         }])
       }
-      return openPublishedExecution(publication, run.childRunId, expectedSeq + 2)
+      return openPublishedExecution(publication, run.childRunId, expectedSeq + activationFacts + 1)
     },
     async publish(publication) {
       await input.manager.publishSubagent({

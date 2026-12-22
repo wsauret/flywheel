@@ -1,4 +1,4 @@
-import type { AsyncEventStateReadSurface, AsyncEventWriter, GuardedAppendResult, GuardedEventStoreAppend } from "../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter, GuardedAppendResult, GuardedEventStoreAppend, InFlightSwap } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { ensureSessionDir } from "../../../infra/platform/files/paths.js"
 import { pruneSupersededWorkflowViewFacts } from "../../../workflows/view/view-store.js"
@@ -25,7 +25,13 @@ interface SessionLifecyclePublicationDeps {
 
 export interface SessionLifecyclePublication {
   readonly updateLifecycleState: (id: string, newState: SessionLifecycleState) => Promise<void>
-  readonly publishActivation: (id: string, facts: readonly GuardedEventStoreAppend[]) => Promise<void>
+  readonly publishActivation: (id: string, facts: readonly GuardedEventStoreAppend[], guard?: SessionActivationGuard) => Promise<void>
+}
+
+/** The original approval and sequence of a lifecycle-only reactivation. */
+export interface SessionActivationGuard {
+  readonly expectedSeq: number
+  readonly authority: InFlightSwap
 }
 
 /** Owns lifecycle publication, including atomic activation facts, the process-local owner marker, close maintenance, and catalog change signals. */
@@ -70,13 +76,13 @@ export function createSessionLifecyclePublication(deps: SessionLifecyclePublicat
    *  first fact with the sequence that read saw; the batch continues from it,
    *  so any commit after that read refuses the activation. Without that guard
    *  the batch continues from the sequence read here. */
-  async function publishActivation(id: string, facts: readonly GuardedEventStoreAppend[]): Promise<void> {
+  async function publishActivation(id: string, facts: readonly GuardedEventStoreAppend[], guard?: SessionActivationGuard): Promise<void> {
     const existing = await deps.read(id)
     if (!existing) throw new Error(`Session not found: ${id}`)
     if (existing.lifecycleState !== "inactive") {
       throw new Error(`Invalid state transition: ${existing.lifecycleState} -> active`)
     }
-    const firstExpectedSeq = facts[0]?.expectedSeq ?? await deps.reader.aggregateSeq(`session:${id}`) + 1
+    const firstExpectedSeq = guard?.expectedSeq ?? facts[0]?.expectedSeq ?? await deps.reader.aggregateSeq(`session:${id}`) + 1
     const now = new Date().toISOString()
     const result = await deps.metadata.appendGuardedFacts([
       ...facts.map((fact, index) => ({ ...fact, expectedSeq: firstExpectedSeq + index })),
@@ -88,6 +94,7 @@ export function createSessionLifecyclePublication(deps: SessionLifecyclePublicat
           payload: { lifecycleState: "active", activatedAt: now, lastUpdated: now },
         }),
         expectedSeq: firstExpectedSeq + facts.length,
+        ...(guard ? { inFlight: [guard.authority] } : {}),
       },
     ])
     if (result.kind === "conflict") throw new Error(`Session ${id} changed during activation`, { cause: result.conflict })

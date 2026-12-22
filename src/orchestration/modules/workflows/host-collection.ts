@@ -6,9 +6,7 @@ import type { WorkflowHosts } from "../../workflow-host/host-collection.js"
 import { WorkflowPreflightError, type WorkflowRunner } from "../../workflow-host/runner-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../infra/diagnostics/operation-log.js"
-import { workflowRelativeDir } from "../../../infra/platform/files/paths.js"
-import { ensureDirectoryUnder } from "../../../infra/platform/files/write-file-under.js"
-import { writeOwnerPid, removeOwnerPid } from "../../session/pid-lock.js"
+import { claimWorkflowOwner, releaseWorkflowOwner } from "../../session/pid-lock.js"
 
 /** Holds each run through preflight, execution, durable acknowledgement, and disposal. */
 export function createWorkflowHosts(input: {
@@ -51,8 +49,7 @@ export function createWorkflowHosts(input: {
       let runner: WorkflowRunner | undefined
       let started = false
       try {
-        ensureDirectoryUnder(options.projectRoot, workflowRelativeDir(id))
-        writeOwnerPid(id, options.projectRoot, "workflow")
+        claimWorkflowOwner(options.projectRoot, id)
         const { createWorkflowRunner } = await import("../../workflow-host/execution/runner.js")
         const onCoreCompleted = options.onCoreCompleted
         const created = createWorkflowRunner({
@@ -72,7 +69,7 @@ export function createWorkflowHosts(input: {
           (error: unknown) => options.onRunnerError?.(id, error),
         ).finally(async () => {
           try { await created.dispose() } finally {
-            removeOwnerPid(id, options.projectRoot, "workflow")
+            releaseWorkflowOwner(options.projectRoot, id)
             hosts.delete(id); settlements.delete(id); changed()
           }
         })
@@ -82,7 +79,7 @@ export function createWorkflowHosts(input: {
         return id
       } finally {
         try { if (!started) await runner?.dispose() } finally {
-          if (!started) removeOwnerPid(id, options.projectRoot, "workflow")
+          if (!started) releaseWorkflowOwner(options.projectRoot, id)
           pending.delete(id); prepared.resolve(); changed()
         }
       }

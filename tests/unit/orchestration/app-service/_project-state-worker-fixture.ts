@@ -66,7 +66,7 @@ export async function fixture(
   const writer = asAsyncEventWriter(store)
   const writerLane = createEventStoreWriterLane(store)
   const directories = testDirectories(directory)
-  const state = openProjectState({ directories, reader: asAsyncEventReadSurface(reader), writer, predecessorPids: startupPredecessorPids })
+  const state = openProjectState({ directories, dbFile: path, reader: asAsyncEventReadSurface(reader), writer, predecessorPids: startupPredecessorPids })
   const { manager, sessions } = state
   await seed?.({ store, reader, manager, directory })
   await recoverOwedSessions(state, "ownerless")

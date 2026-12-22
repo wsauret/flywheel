@@ -44,7 +44,7 @@ describe("account project control interrupts", () => {
     await Bun.sleep(1)
     f.wedged()
     expect(await workflow).toEqual({ kind: "interrupt", interrupted: true })
-    expect(f.terminated).toEqual([{ kind: "interrupt", sessionId: "one" }, { kind: "interrupt", sessionId: "two" }])
+    expect(f.terminated).toEqual([{ kind: "interrupt", sessionId: "one" }, { kind: "interrupt", workflowInterrupt: { workflowId: "two", by: "person" } }])
     await client.close()
   })
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { carriedTurnEndRecord, chatTurnEndEvidenceOf, chatTurnEndOf, cutRunningToolCall, endsAtTurnEnd, interruptedTurnEnd, interruptedTurnMessage, isResumableTurnEnd, isVisibleTurnEnd, turnEndEntryId, turnEndOfEntry, questionExchangeOf, DEFAULT_WAIT_SECONDS, waitsAtRuntimeInterrupt, waitsForPerson, type TurnEndEntry, CONTINUATION_MESSAGES } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { carriedTurnEndRecord, chatTurnEndEvidenceOf, chatTurnEndOf, crashedBeforeProgress, cutRunningToolCall, endsAtTurnEnd, interruptedTurnEnd, interruptedTurnMessage, isResumableTurnEnd, isVisibleTurnEnd, turnEndEntryId, turnEndOfEntry, questionExchangeOf, DEFAULT_WAIT_SECONDS, waitsAtRuntimeInterrupt, waitsForPerson, type TurnEndEntry, CONTINUATION_MESSAGES } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { toolResultMessages } from "../../../../src/orchestration/agent-runtime/loop/turn/agent-state.js"
 import { TOOL_OUTCOME_VALUES } from "../../../../src/infra/substrate/runtime-facts/tool-outcome.js"
 import { SILENT_REPLY_NUDGE } from "../../../../src/orchestration/agent-runtime/loop/reply-nudge.js"
@@ -53,6 +53,21 @@ describe("turn-end records", () => {
     expect(isResumableTurnEnd(planned)).toBe(true)
     expect(isVisibleTurnEnd(planned)).toBe(false)
     expect(isVisibleTurnEnd(interruptedTurnEnd("runtime"))).toBe(true)
+  })
+
+  test("planned replacements do not reset an unanswered automatic recovery", () => {
+    const recovery = message("user", { origin: "system", content: CONTINUATION_MESSAGES.unexpected_exit })
+    const planned = message("user", { id: turnEndEntryId(interruptedTurnEnd("replacement"), "planned"), origin: "system" })
+    const crash = message("user", { id: turnEndEntryId({ reason: "crash" }, "second"), origin: "system" })
+    const completion = message("user", { origin: "system", content: "The background build completed." })
+    expect(crashedBeforeProgress([recovery, planned, crash])).toBe(true)
+    for (const content of [CONTINUATION_MESSAGES.resumed, CONTINUATION_MESSAGES.subagent_resumed]) {
+      const resume = message("user", { origin: "system", content })
+      expect(crashedBeforeProgress([recovery, planned, completion, resume, crash])).toBe(true)
+      expect(crashedBeforeProgress([recovery, crash, resume])).toBe(false)
+    }
+    expect(crashedBeforeProgress([recovery, message("user", { origin: "human" }), planned, crash])).toBe(false)
+    expect(crashedBeforeProgress([recovery, message("assistant"), planned, crash])).toBe(false)
   })
 
   test("Close chat's cut is the runtime's visible, resumable interrupt, marked closed, under the prefix older releases read", () => {
@@ -346,6 +361,8 @@ describe("the turn end a branch tail reads", () => {
       const opened = waited()
       const notification = timed({ kind: "message", id: "n-1", message: { kind: "user", origin: "system", content: "<background_command_notification>ended</background_command_notification>", replyRequired: true } })
       expect(chatTurnEndEvidenceOf([person(), ...opened, notification, cut(planned)])?.restoredWait).toEqual({ expiry: from(opened[1]!, 3600), replyWaitIds: [], requestOwed: true, woken: true })
+      const recovered = [person(), ...opened, notification, cut({ reason: "crash", recovery: true }), cut(planned)]
+      expect(chatTurnEndEvidenceOf(recovered)?.restoredWait).toEqual({ expiry: from(opened[1]!, 3600), replyWaitIds: [], requestOwed: true, woken: true, recovery: true })
     })
 
     test("a targeted interrupt of work and a text answer leave the original wait open, as the live loop keeps it while any work runs", () => {

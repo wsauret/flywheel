@@ -609,6 +609,8 @@ interface ResumeCommitPoint {
 
 export interface ModuleChildSessionHistory {
   readonly factTypes: readonly string[]
+  /** Finds conservative candidate sessions whose latest execution marker is open. */
+  openRunCandidates(dbFile: string): readonly string[]
   /** The retained child's persona identity, read once by the serving projection. */
   readAgentType(reader: AsyncEventStateReadSurface, sessionId: string): Promise<string | undefined>
   prepareOwnershipRecovery(sessionId: string, input: {

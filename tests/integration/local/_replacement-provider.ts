@@ -17,6 +17,7 @@ const CRASH_RECORD = interruptedWorkMessage({ finishedTools: [], unconfirmedTool
  *  turn; its parent's user turns never carry it. */
 export const TASKS = {
   chat: "TASK-CHAT: answer when the fixture releases you",
+  idle: "TASK-IDLE: answer at once",
   child: "TASK-CHILD: read nothing and hand off at once",
   parent: "TASK-PARENT: delegate the fixture work to an explorer",
   ask: "TASK-ASK: ask me before continuing",
@@ -30,6 +31,7 @@ export const TASKS = {
   first: "TASK-FIRST: answer when the fixture releases you",
   second: "TASK-SECOND: answer when the fixture releases you",
   stop: "TASK-STOP: answer when the fixture releases you",
+  stopShell: "TASK-STOP-SHELL: run the fixture command until the service stops",
   background: "TASK-BACKGROUND: start the fixture server",
   idleBackground: "TASK-IDLE-BACKGROUND: start the fixture server and stop",
   stepBackground: "TASK-STEP-BACKGROUND: investigate with the fixture server running",
@@ -60,8 +62,8 @@ export const TASKS = {
 export type TaskKey = keyof typeof TASKS
 // A request takes the first task its user text names.
 const TASK_KEYS: readonly TaskKey[] = [
-  "chat", "child", "parent", "ask", "workflow", "stepChild", "stepParent", "followUp", "followUpBackground", "followStep", "shell", "person",
-  "first", "second", "stop", "background", "idleBackground", "stepBackground", "childBackground", "backgroundParent",
+  "chat", "idle", "child", "parent", "ask", "workflow", "stepChild", "stepParent", "followUp", "followUpBackground", "followStep", "shell", "person",
+  "first", "second", "stop", "stopShell", "background", "idleBackground", "stepBackground", "childBackground", "backgroundParent",
   "childForeground", "foregroundParent",
   "cutFirst", "holding", "cutLimit", "cutKilled", "killHolding", "lateChat", "lateOpen", "lateWorkflow", "restarted",
   "serverCutFirst", "serverHolding", "admittedServer", "stopTarget", "deadline", "exitsEarly", "killedExecutor", "mutates",
@@ -121,6 +123,8 @@ interface TaskTrace {
   /** The Resumes the task's conversation has recorded, counted when the
    *  first request after each arrives. */
   continued: number
+  /** Automatic crash continuations in the latest request, separate from planned Resumes. */
+  crashContinuations: number
   /** Requests whose conversation says the runtime interrupted the turn. */
   runtimeRecorded: number
   /** Requests whose conversation says the turn's process died. */
@@ -150,7 +154,7 @@ const STEP_HANDOFF = {
  *  answers at once unless the test holds continued turns too. Every request
  *  without tools (a title) answers at once. */
 export function startReplacementProvider(options: { readonly markerDir: string }) {
-  const trace = (): TaskTrace => ({ requests: 0, continued: 0, runtimeRecorded: 0, crashRecorded: 0, completedCommand: 0, successorCompletedCommand: 0, commandLaunches: 0, entered: Promise.withResolvers<void>() })
+  const trace = (): TaskTrace => ({ requests: 0, continued: 0, crashContinuations: 0, runtimeRecorded: 0, crashRecorded: 0, completedCommand: 0, successorCompletedCommand: 0, commandLaunches: 0, entered: Promise.withResolvers<void>() })
   const traces = new Map<TaskKey, TaskTrace>(TASK_KEYS.map((key) => [key, trace()]))
   const probes = new Map<TaskKey, () => boolean>()
   const successors = new Set<TaskKey>()
@@ -241,6 +245,7 @@ export function startReplacementProvider(options: { readonly markerDir: string }
     ? answer({ content: "The command keeps running." })
     : backgroundTurn(request, body, task, id, () => held(request), launch)
   const handlers: TaskHandlers = {
+    idle: () => answer({ content: "Finished." }),
     parent: (_request, body, text, task) => parentTurn(body, text, task, "dispatch-1", "explorer", TASKS.child, () => answer({ content: "Parent finished." })),
     child: (request, body, _text, task) => childTurn(request, body, task, "handoff-1"),
     ask: (_request, body, _text, task) => {
@@ -268,6 +273,7 @@ export function startReplacementProvider(options: { readonly markerDir: string }
     },
     // A foreground command, which the cut moves to the background.
     shell: commandChat("shell-1", { background: false }),
+    stopShell: commandChat("stop-shell-1", { background: false }),
     background: (request, body, _text, task, continued) => continued
       ? answer({ content: "Background turn finished." })
       : backgroundTurn(request, body, task, "background-1", () => held(request)),
@@ -347,7 +353,8 @@ export function startReplacementProvider(options: { readonly markerDir: string }
       const whole = JSON.stringify(body)
       task.lastBody = whole
       const resumes = text.split(CONTINUATION_MESSAGES.resumed).length - 1
-      const continued = resumes > 0
+      task.crashContinuations = text.split(CONTINUATION_MESSAGES.unexpected_exit).length - 1
+      const continued = resumes > 0 || task.crashContinuations > 0
       if (resumes > task.continued) {
         task.continued = resumes
         task.firstContinuedBody ??= whole

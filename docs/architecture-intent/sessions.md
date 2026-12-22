@@ -97,11 +97,9 @@ Every subagent run, including a Resume, a parent's message, and a planned-replac
 Because: The session actor, runner host, and durable run binding already own continuation and recovery.
 Not: A private host, adoption path, child-specific coordinator, or child process for a subagent.
 
-## ARCH-SESSIONS-021: No automatic retry of a child
+## ARCH-SESSIONS-021: A new child run needs explicit Resume
 
-A new run of a child is new delegated work that only an explicit Resume by the parent or a person starts. Crash recovery leaves an interrupted run alone, marks an unsettled run crash-interrupted, and waits; a run that a capacity wait owes continuation continues as the same run when its time comes. In-run recovery from provider faults and stalls reruns the generation from the recorded conversation inside the same run.
-Because: Resume availability is a capability, not permission to retry.
-Not: Automatic retry that starts a new run after a failure or crash.
+A new child run needs explicit Resume. Recovery continues the same unfinished run only with recorded continuation authority. Deliberate interruptions stay interrupted. Provider recovery remains inside the run.
 
 ## ARCH-SESSIONS-022: Child completion is reconciled from durable authorities
 
@@ -163,14 +161,11 @@ A new turn-end reason or actor is spelled so that an older release reads it as t
 
 ## ARCH-SESSIONS-038: Attachment and passive reads never continue work
 
-A session that a client shows has its runner attached on open and every reattach. A session that no client shows stays paused unless continuation authority owes it continuation for a planned replacement or a due capacity wait. Startup, catalog, detail, transcript, render, and runner attachment append nothing and start no model request. Attachment may start the provider engine processes the session needs, which send none. A turn cut while it waited on background work parks again when it attaches. Outside continuation authority, only the person continues execution, with a message, Resume, or an answer to a pending question.
-Not: Resuming interrupted work as a side effect of attaching a runner.
+Open tabs attach on open and reattach. Attachment and passive reads never start turns. Without a visible tab, only recorded continuation authority, a restored wait, or explicit input can continue work.
 
 ## ARCH-SESSIONS-039: Continuation authority records authority, not progress
 
-A planned replacement records one durable continuation authority, never progress, for each interrupted session and child before interrupting. Ordinary shutdown records none. Only the consuming successor resumes them through their owning hosts, children after parents. A person's whole-session interrupt withdraws continuation authority but keeps accepted input. A capacity wait records one durable continuation authority naming its continue time before waiting. Its continuation, a person's message, an interrupt, or a Stop withdraws it. The resident account service owns that wake across restart and sleep. It continues the session through its owning host, opening a closed project through the account project lifecycle.
-Because: Conversations, retained input, and committed child control already show what ran.
-Not: A dispatch ledger or resumed marker beside the conversation.
+Shutdown or proven owner loss authorizes continuation only for work that the exit cut. The successor consumes that authority once through the owning hosts, restoring parent hosts before children. A deliberate interrupt withdraws authority but keeps accepted input. Capacity waits retain their recorded times until continued or withdrawn. The account service wakes projects without a client. The conversation records progress.
 
 ## ARCH-SESSIONS-040: Session close is the ordinary-work boundary
 

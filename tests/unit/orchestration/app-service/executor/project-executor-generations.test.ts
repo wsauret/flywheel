@@ -489,6 +489,17 @@ describe("executor generations", () => {
     expect([...f.generations.current.interruptedSessionIds]).toEqual(["one", "two"])
   })
 
+  test("an executor death while the person's interrupt is in flight excludes that session from automatic continuation", async () => {
+    const f = fixture()
+    await settle()
+    const withdraw = new AbortController()
+    void f.generations.endIfWedged({ signal: withdraw.signal, waiter: { kind: "interrupt", sessionId: "stopped" } })
+    f.latest().die("stopped by signal SIGKILL")
+    withdraw.abort()
+    await settle()
+    expect(f.writes).toEqual(["generation.close:1", "generation.recover:1:stopped"])
+  })
+
   test("a close waits for the stop and hands a stop that did not flush to the recovery that repairs it", async () => {
     const f = fixture({ stopResult: { settled: false, reason: "Executor did not flush gracefully: deadline exceeded" } })
     await settle()

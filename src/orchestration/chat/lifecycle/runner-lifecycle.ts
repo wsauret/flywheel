@@ -32,7 +32,8 @@ import { createModuleChatObservers } from "./module-observers.js"
 import { readChatTurnEndEvidence } from "../../session/control/chat-session-run-evidence.js"
 import { createChatWaitState } from "../runner-wait-state.js"
 import { watchNoticeRow } from "../../../infra/substrate/events/watch-notices.js"
-import { awaitPlannedChildResumes } from "../../session/control/planned-session-continuation.js"
+import { restoreChildWork } from "../../session/control/children/restored-child-work.js"
+import { readPlannedSessionContinuationAsync } from "../../session/conversation/tree/planned-continuation-cell.js"
 import { waitsForPerson } from "../../session/conversation/turn-end-record.js"
 import { NO_MODULE_RUNTIMES, type ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
 import { createIdleCompaction } from "../idle-compaction.js"
@@ -234,7 +235,9 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     // the open wait that a Resume of a planned cut continues.
     const restored = maintenance || turn.resumes
       ? await readChatTurnEndEvidence(deps.infra.projectionReader, deps.conversationId, { restoreWait: true }) : undefined
-    const restoredWait = maintenance && !maintenance.personWait ? restored?.restoredWait : undefined
+    const parked = maintenance && !maintenance.personWait ? restored?.restoredWait : undefined
+    const planned = parked && !parked.parkOnly && !parked.recovery && (await readPlannedSessionContinuationAsync(deps.infra.projectionReader, sessionId))?.handoffId !== undefined
+    const restoredWait = parked && planned ? { ...parked, planned } : parked
     const continuedWait = maintenance?.personWait || turn.resumes ? restored?.continuedWait : undefined
     if (!isLiveTurn(turn)) throw new AgentTurnAborted()
     // The loop answers input already in history without a logical turn start.
@@ -319,9 +322,9 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           for (const listener of runtimeListeners) {
             try { listener(modules) } catch (error) { log.warn("module runtime listener failed", { error: errorMessage(error) }) }
           }
-          if (restoredWait) await awaitPlannedChildResumes({
+          if (restoredWait) await restoreChildWork({
             reader: deps.infra.eventStore, projectionReader: deps.infra.projectionReader,
-            parentSessionId: sessionId, parentConversationId: deps.conversationId,
+            parentSessionId: sessionId, parentConversationId: deps.conversationId, tasks: background.tasks,
           })
         },
       },
@@ -656,7 +659,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     // settled question authorizes nothing and records nothing.
     if (options?.explicit) {
       wait.clearStall()
-      mailbox.enqueueResume()
+      mailbox.enqueueResume(options.recovery)
     }
     // A person's Resume starts its turn in the loop; the wake after a
     // settled question continues the turn with no logical start.

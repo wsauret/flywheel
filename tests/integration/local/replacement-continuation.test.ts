@@ -285,7 +285,7 @@ describe("planned interruption and automatic continuation", () => {
     }
   }, 300_000)
 
-  test("a successor killed mid-continuation leaves the session it resumed alone, and the next start resumes the rest once and none twice", async () => {
+  test("a crash during a planned continuation retries the cut request once without repeating either project's handoff", async () => {
     // Two projects, one interrupted chat each. The successor continues each
     // project on its own, and project D's store is locked while it starts, so
     // a kill on the first continued request lands after it resumed project C
@@ -328,35 +328,67 @@ describe("planned interruption and automatic continuation", () => {
     provider.answerContinuedRequests()
     await startSuccessor(TMP)
     await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
+    await until("the next start recovered the cut request", async () => provider.trace("first").crashContinuations, (count) => count === 1)
     await until("second continued by the next start", async () => provider.trace("second").continued, (count) => count === 1)
-    await Bun.sleep(1_000)
-    expect(provider.trace("first").continued).toBe(1)
-    expect(provider.trace("second").continued).toBe(1)
+    for (const [project, chat] of [[projectC, firstChat], [projectD, secondChat]] as const) {
+      const viewer = await harness.attach(project)
+      try {
+        // A chat that finished before this client attached has no runner.
+        await until("the original chat finished", () => sessionStatus(viewer.client, chat), (status) => status?.activity === "idle" || status?.activity === "absent")
+        expect((await sessionRow(viewer.client, chat)).admittedActions).not.toContain("chat.resume")
+      } finally {
+        await viewer.dispose()
+      }
+    }
+    expect(provider.trace("first")).toMatchObject({ requests: 3, continued: 1, crashContinuations: 1, crashRecorded: 1 })
+    expect(provider.trace("second")).toMatchObject({ requests: 2, continued: 1, crashContinuations: 0, crashRecorded: 0 })
     expect(allContinuationSessions(projectC)).toEqual([])
     expect(allContinuationSessions(projectD)).toEqual([])
   }, 240_000)
 
-  test("an ordinary graceful stop with a running turn writes no continuation, and the next start resumes nothing", async () => {
+  test("an ordinary graceful stop ends the foreground command and only the next start continues both turns once without a client", async () => {
     const project = makeProject("project-e")
     const base = { accountHome, userDataRoot }
     const first = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
     let chat: string
+    let shell: string
     try {
       chat = await startHeldChat(first.client, provider, "stop")
+      shell = await openChat(first.client, "stopShell")
+      await until("foreground command started", async () => provider.commandStarted("stop-shell-1"), Boolean)
+      const pid = provider.commandPid("stop-shell-1")
+      expect(alive(pid)).toBe(true)
       await stopAccountService()
+      await until("the ordinary stop ended the command", async () => alive(pid), (running) => !running)
     } finally {
+      provider.releaseCommand("stop-shell-1")
       await first.dispose()
     }
-    expect(allContinuationSessions(project)).toEqual([])
+    expect(await serviceListening()).toBe(false)
+    expect(handoverSessions(project)).toEqual([])
     expect(handoffRows()).toEqual([])
+    const generation = harness.generationRows(project)
+    expect(generation).toEqual([expect.objectContaining({ handoffId: expect.any(String), projectRoots: [project] })])
+    expect([...allContinuationSessions(project)].sort()).toEqual([chat, shell].sort())
+    for (const rows of continuationRows(project, [chat, shell]).values()) {
+      expect(rows).toEqual([expect.objectContaining({ handoffId: generation[0]?.handoffId })])
+    }
+    for (const key of ["stop", "stopShell"] as const) expect(provider.trace(key).requests).toBe(1)
 
+    await startSuccessor(TMP)
+    for (const key of ["stop", "stopShell"] as const) {
+      await until(`${key} continued without a client`, async () => provider.trace(key).requests, (count) => count === 2)
+    }
     const second = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
     try {
-      const row = await until("chat interrupted by the runtime", () => sessionRow(second.client, chat), (candidate) => candidate.admittedActions.includes("chat.resume"))
-      expect(row.admittedActions).toContain("chat.resume")
-      await Bun.sleep(1_000)
-      expect(provider.trace("stop").continued).toBe(0)
-      expect(provider.trace("stop").requests).toBe(1)
+      for (const [session, key] of [[chat, "stop"], [shell, "stopShell"]] as const) {
+        await until(`${key} finished`, () => sessionStatus(second.client, session), (status) => status?.activity === "idle")
+        expect((await sessionRow(second.client, session)).admittedActions).not.toContain("chat.resume")
+        expect(provider.trace(key)).toMatchObject({ requests: 2, runtimeRecorded: 1, continued: 1, crashRecorded: 0, crashContinuations: 0 })
+      }
+      expect(provider.commandLaunchCount("stop-shell-1")).toBe(1)
+      expect(allContinuationSessions(project)).toEqual([])
+      await until("the stopped generation retired", async () => harness.generationRows(project), (rows) => rows.length === 1 && rows[0]?.handoffId !== generation[0]?.handoffId)
     } finally {
       await second.dispose()
     }
@@ -437,13 +469,16 @@ describe("planned interruption and automatic continuation", () => {
     const first = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
     const client = first.client
     let owner: string
+    let heldWorkflow: string | undefined
     let shellPid: number
     try {
       // A client warms the runtime at its first frame, which loads the shell
       // analysis a read-only step needs before it runs a command.
       await client.dispatch({ type: "background.warm" })
-      if (key === "stepBackground") owner = await workflowMember(client, await launchWorkflow(client, key))
-      else if (key === "followUpBackground") {
+      if (key === "stepBackground") {
+        heldWorkflow = await launchWorkflow(client, key)
+        owner = await workflowMember(client, heldWorkflow)
+      } else if (key === "followUpBackground") {
         // The follow-up to a completed workflow runs in its parent chat.
         const followStep = await launchWorkflow(client, "followStep")
         await until("workflow completed", () => workflowState(client, followStep), (state) => state === "completed")
@@ -492,6 +527,9 @@ describe("planned interruption and automatic continuation", () => {
     const viewer = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
     try {
       expect((await systemRows(viewer.client, owner)).filter((row) => row.startsWith("Interrupted") || row === "Resumed")).toEqual([])
+      // This step holds its final request open. Do not leave it to the
+      // next case's service when this case stops its successor.
+      if (heldWorkflow) expect(await viewer.client.dispatch({ type: "workflow.interrupt", workflowId: heldWorkflow })).toMatchObject({ interrupted: true })
     } finally {
       await viewer.dispose()
     }
@@ -533,7 +571,8 @@ describe("planned interruption and automatic continuation", () => {
     let viewer: Awaited<ReturnType<typeof attachAccountProject>> | undefined
     try {
       const deferred = await until("the kept command keeps its project open", async () => infoRecords(accountHome, "idle project close deferred by running work").find(({ fields }) => "projectRoot" in fields && fields.projectRoot === project), (record) => record !== undefined)
-      expect(deferred?.fields).toMatchObject({ blockers: ["shell"] })
+      // The parent chat still waits on the workflow the person paused, so it can hold the project too.
+      expect(deferred?.fields).toMatchObject({ blockers: expect.arrayContaining(["shell"]) })
       expect(alive(shellPid)).toBe(true)
       viewer = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
       const { client } = viewer

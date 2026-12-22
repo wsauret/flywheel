@@ -4,7 +4,7 @@ import { installedChildSessionHistory } from "./module-session-operations.js"
 import type { ChildSessionRun } from "../../module-contract/module-seams.js"
 import { workflowRunReader } from "../../module-contract/module-catalog.js"
 import type { ReplayedSession } from "../metadata/schemas.js"
-import { readPlannedSessionContinuationAsync } from "./planned-session-continuation.js"
+import { readPlannedSessionContinuationAsync } from "../conversation/tree/planned-continuation-cell.js"
 import type { SessionLifecycleState } from "../metadata/types.js"
 import { isFinalSubagentRun } from "./child-continuation.js"
 

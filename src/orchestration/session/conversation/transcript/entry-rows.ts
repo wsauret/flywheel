@@ -8,7 +8,7 @@ import { invocationBoundaryId } from "./invocation-boundary.js";
 import { contentText, malformedContentPart, userMessageRow } from "./user-message-row.js";
 import { redactSecrets } from "../../../../infra/redact-secrets.js";
 import { interruptedLabel, RESUMED_LABEL, UNEXPECTED_EXIT_LABEL } from "../../../../infra/substrate/output/run-labels.js";
-import { isContextResetRecord, isHistoricalCompletionEntry, isVisibleTurnEnd, turnEndOfEntry, CONTINUATION_MESSAGES } from "../turn-end-record.js";
+import { isContextResetRecord, isHistoricalCompletionEntry, isTurnContinuation, isVisibleTurnEnd, turnEndOfEntry } from "../turn-end-record.js";
 import { isBriefEntry } from "../tree/brief-entry.js";
 import { watchNoticeRow } from "../../../../infra/substrate/events/watch-notices.js";
 import { personShellRow } from "../../../../infra/substrate/output/projector/structured-output-state.js";
@@ -84,9 +84,8 @@ export function projectEntry(entry: ConversationEntry, awaitingResume: boolean):
   // The Resume's own continuation message says it resumed, so a Resume cut
   // again before it replied still reads as one; a reply stands in for it
   // where the continuation had no message (an older crash resume).
-  const resumeContinuation = message.kind === "user" && message.origin === "system" && message.content === CONTINUATION_MESSAGES.resumed;
   let awaiting = awaitingResume;
-  if (awaiting && (message.kind === "assistant" || resumeContinuation)) {
+  if (awaiting && (message.kind === "assistant" || isTurnContinuation(message))) {
     row({ kind: "system", id: `${entry.id}:resumed`, message: RESUMED_LABEL, timestamp });
     awaiting = false;
   } else if (message.kind === "user" && message.origin !== "system" && !settledRecord) {

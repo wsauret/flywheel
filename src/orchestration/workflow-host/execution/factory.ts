@@ -2,7 +2,7 @@ import { createEmit, type EventBus, type EmitFn } from "../../../infra/substrate
 import { personaRoleIds } from "../../../workflows/definitions/definition-registry.js"
 import type { ControlInterruption, PlannedCutInterrupt, TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
-import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightSwap } from "../../../infra/substrate/store/event-store-types.js"
 import type { SessionManager } from "../../session/manager.js"
 import { createSessionMessaging } from "../../session/control/messaging/session-messaging.js"
 import { installedChildSessionHistory } from "../../session/control/module-session-operations.js"
@@ -49,6 +49,7 @@ interface CreateWorkflowHostInput {
   workflow: WorkflowDefinition
   description: string
   startMode: WorkflowVmStartMode
+  continuationAuthority?: InFlightSwap
   /** Set on the start of an explicit Resume (`WorkflowStartOptions.explicitResume`). */
   explicitResume?: { readonly turnBudget?: TurnBudget }
   /** Canonical directory that owns this project's durable state. */
@@ -226,6 +227,7 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     unavailableToolReason: (term) => disabledToolReason(term, moduleSelection) ?? `${term} is not one of the tools of its persona`,
     earlierCheckpoint: (conversationId, capabilities) => memberConversationCheckpoint(input.projectionReader, sessionId, conversationId, capabilities),
   })
+  let continuationAuthority = input.continuationAuthority
   const host = createWorkflowVmHost({
     startMode: input.startMode,
     ...(input.explicitResume === undefined ? {} : { explicitResume: input.explicitResume }),
@@ -242,7 +244,16 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     sessionId,
     reader: input.projectionReader,
     writer: input.eventWriter,
-    commitBatch: (events) => input.manager.commitWorkflow({ workflowId: sessionId, events }),
+    async commitBatch(events) {
+      const [first, ...rest] = events
+      if (!continuationAuthority || !first) return input.manager.commitWorkflow({ workflowId: sessionId, events })
+      const result = await input.manager.commitWorkflow({
+        workflowId: sessionId,
+        events: [{ ...first, inFlight: [...first.inFlight ?? [], continuationAuthority] }, ...rest],
+      })
+      if (result.kind === "stored") continuationAuthority = undefined
+      return result
+    },
     queueStore: infra.queueStore,
     contextStore: infra.contextStore,
     definitionRevision: revision,

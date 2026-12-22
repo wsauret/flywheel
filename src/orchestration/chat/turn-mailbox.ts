@@ -197,9 +197,10 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
     this.enqueue(wakeInput());
   }
 
-  /** A person's Resume of an interrupted turn. */
-  enqueueResume(): void {
-    this.enqueue(resumeInput());
+  /** The origin rides on this Resume, not the next request: a live loop
+   *  may already be parked, and a later Resume can be a person's. */
+  enqueueResume(recovery?: true): void {
+    this.enqueue(resumeInput(recovery));
   }
 
   enqueueHold(): void {

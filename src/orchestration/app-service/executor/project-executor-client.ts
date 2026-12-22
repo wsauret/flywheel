@@ -211,6 +211,8 @@ class ProjectExecutorStartupError extends Error {
  * Startup failure closes all admitted transports and settles the guardian and container before rejection. */
 export function createProjectExecutorClient(input: {
   readonly admit: () => Promise<void>
+  /** Record the serving generation before start. A failed write refuses startup. */
+  readonly prepareRecovery?: (executorPid: number | undefined) => Promise<string>
   readonly projectId: string
   readonly projectLabel: string
   readonly generation: number
@@ -357,7 +359,7 @@ export function createProjectExecutorClient(input: {
   const startupFinished = Promise.withResolvers<void>()
   const checkOpen = (): void => { if (closing) throw new Error("project executor terminated during startup") }
   /** The step the start waits on now, for the slow-start record. */
-  let step: "launch" | "channels" | "admission" | "guardian" | "first heartbeat" | "ready" = "launch"
+  let step: "launch" | "channels" | "admission" | "guardian" | "first heartbeat" | "recovery handoff" | "ready" = "launch"
   // One record for each generation, cleared at ready or at the end: a start
   // that keeps sending heartbeats is served however long it takes, and this
   // is the evidence of where it waits.
@@ -725,8 +727,14 @@ export function createProjectExecutorClient(input: {
       stopLoginShellPath()
       stopLoginShellPathResend()
     })
+    step = "recovery handoff"
+    const recoveryHandoffId = await input.prepareRecovery?.(executorPid)
+    checkOpen()
     step = "ready"
-    await Promise.race([channelSet.lifecycle.send({ kind: "start", chatDefault: input.chatDefault() }), failure.promise])
+    await Promise.race([channelSet.lifecycle.send({
+      kind: "start", chatDefault: input.chatDefault(),
+      ...(recoveryHandoffId === undefined ? {} : { recoveryHandoffId }),
+    }), failure.promise])
     await Promise.race([ready.promise, failure.promise])
     checkOpen()
     active = true

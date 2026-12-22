@@ -9,7 +9,7 @@ import { decodeProjectExecutorCommand, type ProjectExecutorCommand } from "../pr
 /** What the executor's lifecycle commands act on. */
 interface ProjectExecutorLifecycleHandlers {
   /** Composes the runtime and answers `ready`. Rejects when the composition fails. */
-  start(chatDefault: RuntimeChatDefault): Promise<void>
+  start(chatDefault: RuntimeChatDefault, recoveryHandoffId?: string): Promise<void>
   /** Settles the runtime and answers `stopped`, or reports its own failure
    *  and ends the generation. `clientsHold` is the stop's word on whether a
    *  client holds the project, which decides the project's empty chats. */
@@ -114,7 +114,7 @@ export function serveProjectExecutorLifecycle(input: {
         if (started) throw new Error("project executor was already started")
         started = true
         try {
-          await handlers.start(command.chatDefault)
+          await handlers.start(command.chatDefault, command.recoveryHandoffId)
         } catch (error) {
           await lifecycle.send({ kind: "failed", reason: errorMessage(error) || "project executor start failed" }).catch(() => {})
           await input.end("project executor start failed")

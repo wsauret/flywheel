@@ -1,6 +1,6 @@
 import { readAppVersion } from "../../../infra/update/distribution/app-version.js"
 import { ownBuildId } from "../../../infra/update/live-builds.js"
-import { readCapturedFacts } from "../../../infra/substrate/store/event-store-types.js"
+import { readCapturedFacts, type InFlightSwap } from "../../../infra/substrate/store/event-store-types.js"
 import { errorMessage as extractErrorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import { chatInputText, type ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
@@ -100,7 +100,8 @@ type RestartWorkflowResult =
  *  agents that it runs again. */
 type WorkflowResumeStart =
   | { readonly explicit: StoppedBy; readonly window?: ResumeWindow; readonly turnBudget?: TurnBudget }
-  | { readonly wake: Exclude<WorkflowWake, WorkflowDeliveryAddress> }
+  | { readonly wake: "planned"; readonly authority?: InFlightSwap }
+  | { readonly wake: Exclude<WorkflowWake, WorkflowDeliveryAddress | "planned"> }
 
 type TerminalControl =
   | { readonly kind: "open" }
@@ -312,6 +313,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     if (stopped !== undefined) return { kind: "stopped", message: stopped }
     let terminal = await waitOn("the workflow's saved state", terminalControl(sessionId, "resume"))
     if (terminal.kind === "refused") return { kind: "terminal", message: terminal.message }
+    if (terminal.kind === "ended" && wake !== undefined) return { kind: "terminal", message: "This run ended. Only an explicit Resume can start it again." }
     // The runner that the ended run ended with, which this Resume may
     // retire. Any other runner is the successor of a concurrent Resume.
     let endedRunner = terminal.kind === "ended" ? workflowHosts.get(sessionId) : undefined
@@ -421,12 +423,14 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     // The commit point of a new run. Its preparation commits the run's
     // control, so it comes after this point.
     window?.commit()
+    const authority = start && "authority" in start ? start.authority : undefined
     try {
       await workflowHosts.start({
         sessionId,
         workflow: admission.workflow,
         startMode: "operator_resume",
         wake: wake ?? address,
+        ...(authority === undefined ? {} : { continuationAuthority: authority }),
         ...(explicit === undefined ? {} : { explicitResume: explicit.turnBudget === undefined ? {} : { turnBudget: explicit.turnBudget } }),
         description,
         executionCwd,

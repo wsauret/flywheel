@@ -36,6 +36,10 @@ describe("turn-end records in the transcript", () => {
   it("names an unexpected exit and the continuation that follows a record", () => {
     const blocks = project([entry({ kind: "user", content: "fix it" }), crashRecord(), entry({ kind: "assistant", content: "Continuing." })])
     expect(blocks.map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage", "Interrupted by an unexpected exit", "Resumed", "text"])
+    for (const content of [CONTINUATION_MESSAGES.unexpected_exit, CONTINUATION_MESSAGES.subagent_resumed]) {
+      const pending = project([crashRecord(), entry({ kind: "user", content, origin: "system" })])
+      expect(pending.map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["Interrupted by an unexpected exit", "Resumed"])
+    }
   })
 
   it("a new message after a record starts a new turn: no Resumed row", () => {

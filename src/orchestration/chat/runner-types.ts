@@ -25,7 +25,7 @@ export interface ChatRunner extends Runner, PooledRunner {
    *  new message; false when nothing is interrupted or the runner ended.
    *  `announce` is false after a planned replacement's unseen cut, so the
    *  continuation shows no Resumed row either. */
-  resume(options: { readonly announce: boolean }): boolean
+  resume(options: { readonly announce: boolean; readonly recovery?: true }): boolean
   /** Fire the combined learning review immediately (the /learn command). */
   learn?(): boolean
   /** Session resources available from attachment until awaited disposal. */

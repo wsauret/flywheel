@@ -17,7 +17,7 @@ export async function createProjectExecutionRuntime(
     readonly accountPid: number
   },
 ): Promise<RuntimeComposition> {
-  return await assembleProjectRuntime(options, (scope, backgroundLane) =>
+  return await assembleProjectRuntime({ ...options, settleInterruptRecovery: options.state.sessions.settleRecovery }, (scope, backgroundLane) =>
     createProjectExecutionKernel(options.projectRoot, options.state, options.accountPid, scope, backgroundLane))
 }
 

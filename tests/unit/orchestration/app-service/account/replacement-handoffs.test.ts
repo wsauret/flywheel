@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
 import { createReplacementHandoffs, type ReplacementHandoffsOptions } from "../../../../../src/orchestration/app-service/account/replacement-handoffs.js"
+import { decodeProjectStateRequest, encodeProjectStateRequest } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
+import { processStart } from "../../../../../src/infra/process/container/process-container.js"
+import { encodeHolderText, processHolders } from "../../../../../src/infra/process/process-holder.js"
+import { countStateRequests } from "../../../../helpers/state-requests.js"
+import { fixture, settle } from "../_executor-generations-fixture.js"
 
 const cleanups: (() => Promise<void>)[] = []
 
@@ -39,6 +44,7 @@ const noPhone = { awakeForPhone: () => false, holdAwakeForPhone: async (): Promi
 function openedProject(calls: string[], name: string, fail: (handoffId: string) => boolean = () => false, surface: { readonly held?: boolean; readonly browsers?: string[] } = {}) {
   return {
     composition: {
+      async recoveryReady() { return true },
       async handoff(kind: "interrupt_for_replacement" | "continue_after_replacement", handoffId: string) {
         if (fail(handoffId)) throw new Error(`${name} executor is recovering`)
         calls.push(`${name}:${kind}:${handoffId}`)
@@ -72,7 +78,216 @@ async function until(label: string, accept: () => boolean): Promise<void> {
   }
 }
 
+function disposableHandoffs(handoffs: ReturnType<typeof createReplacementHandoffs>) {
+  return Object.assign(handoffs, { [Symbol.dispose]: () => handoffs.dispose() })
+}
+
+function retiredOwners(): readonly [string, string] {
+  const own = processHolders.own()
+  const executor = processStart(process.ppid)
+  if (!own || executor.kind !== "process") throw new Error("cannot read the test processes' identities")
+  return [
+    encodeHolderText(process.pid, { ...own, start: own.start === "0" ? "1" : "0" }),
+    encodeHolderText(process.ppid, { ...own, start: executor.start === "0" ? "1" : "0" }),
+  ]
+}
+
 describe("replacement handoffs", () => {
+  test("a live or unreadable stamped executor blocks both opens and keeps the witness for retry", async () => {
+    const { registry, project } = account()
+    const root = project("previous")
+    const accountIdentity = processHolders.own()
+    const executor = processStart(process.ppid)
+    if (!accountIdentity || executor.kind !== "process") throw new Error("cannot read the test processes' identities")
+    const witness = {
+      handoffId: "recovery",
+      ownerStamps: [retiredOwners()[0], encodeHolderText(process.ppid, { ...accountIdentity, start: executor.start })],
+    }
+    await registry.recordReplacementHandoff("installed", {
+      ...witness, requestedAt: 1, predecessorPid: process.pid, projectRoots: [root], phoneAwakeRoots: [],
+    })
+    const state = processHolders.state
+    const retry = Promise.withResolvers<void>()
+    let next: "alive" | "unknown" | "gone" = "alive"
+    using _holder = spyOn(processHolders, "state").mockImplementation((record) => {
+      if (record.pid !== process.ppid || next === "alive") return state(record)
+      return next === "unknown" ? { kind: "unknown", reason: "identity unavailable" } : { kind: "gone", proof: "absent" }
+    })
+    const calls: string[] = []
+    using open = spyOn({ open: async () => openedProject(calls, "previous") }, "open")
+    using successor = disposableHandoffs(createReplacementHandoffs({
+      lane: "installed", ...noPhone, registry, openProjects: () => new Map(), open, retryDelayMs: () => { retry.resolve(); return 2 },
+    }))
+
+    expect(() => successor.predecessor(root)).toThrow("(alive)")
+    const continued = successor.continueAll()
+    await Promise.race([retry.promise, continued])
+    expect(open).not.toHaveBeenCalled()
+    expect(registry.replacementHandoffs("installed").map((row) => row.handoffId)).toEqual(["recovery"])
+    next = "unknown"
+    expect(() => successor.predecessor(root)).toThrow("(unknown)")
+    next = "gone"
+    expect(() => successor.predecessor(root, false)).toThrow("has not released this project")
+    expect(successor.predecessor(root)).toEqual({ predecessorPids: [], recovery: witness })
+    await continued
+    expect(calls).toEqual(["previous:continue_after_replacement:recovery"])
+    expect(registry.replacementHandoffs("installed")).toEqual([])
+  })
+
+  test("successor lookup and settlement do not reread the lane for each project", async () => {
+    const { registry, project } = account()
+    const count = countStateRequests(registry)
+    const calls: string[] = []
+    const projects = new Map<string, ReturnType<typeof openedProject>>()
+    for (let index = 0; index < 32; index += 1) {
+      const name = `project-${index}`
+      const root = project(name)
+      projects.set(root, openedProject(calls, name))
+      await registry.recordReplacementHandoff("installed", {
+        handoffId: name, requestedAt: index, predecessorPid: process.pid, projectRoots: [root], phoneAwakeRoots: [],
+        ownerStamps: retiredOwners(),
+      })
+    }
+    const open = opener(projects, { count: 0 })
+    using successor = disposableHandoffs(createReplacementHandoffs({
+      lane: "installed", ...noPhone, registry: count.reader, openProjects: () => new Map(),
+      open: (root) => { successor.predecessor(root); return open(root) },
+    }))
+
+    await successor.continueAll()
+    expect(calls).toHaveLength(projects.size)
+    expect(registry.replacementHandoffs("installed")).toEqual([])
+    const requests = count.take()
+    expect(requests.filter((request) => request.method === "replacementHandoffs")).toHaveLength(1)
+    expect(requests.filter((request) => request.method === "replacementHandoff")).toHaveLength(0)
+    expect(requests.filter((request) => request.method === "retireReplacementHandoff")).toHaveLength(projects.size)
+  })
+
+  test("a failed readiness check keeps the witness and a settled empty claim starts no work", async () => {
+    const { registry, project } = account()
+    const root = project("waiting")
+    await registry.recordReplacementHandoff("installed", {
+      handoffId: "pending", requestedAt: 1, predecessorPid: process.pid, projectRoots: [root], phoneAwakeRoots: [],
+      ownerStamps: retiredOwners(),
+    })
+    const retry = Promise.withResolvers<void>()
+    const calls: string[] = []
+    const runtime = openedProject(calls, "waiting")
+    let settled = false
+    runtime.composition.recoveryReady = async () => {
+      if (!settled) throw new Error("claim is waiting for retry")
+      return false
+    }
+    using successor = disposableHandoffs(createReplacementHandoffs({
+      lane: "installed", ...noPhone, registry, openProjects: () => new Map(), open: async () => runtime,
+      retryDelayMs: () => { retry.resolve(); return 2 },
+    }))
+    const continued = successor.continueAll()
+    await Promise.race([retry.promise, continued])
+    expect(calls).toEqual([])
+    expect(registry.replacementHandoffs("installed")).toHaveLength(1)
+    settled = true
+    await continued
+    expect(calls).toEqual([])
+    expect(registry.replacementHandoffs("installed")).toEqual([])
+  })
+
+  test("a failed claim retains its generation witness through retry, and a new executor gets a new witness", async () => {
+    const claimed: string[] = []
+    const released: string[] = []
+    let next = 0
+    const f = fixture({
+      recovery: {
+        prepare: async () => ({ handoffId: `generation-${++next}`, ownerStamps: [] }),
+        finish: async (witness) => { released.push(witness.handoffId) },
+      },
+      execution: async (operation) => {
+        if (operation.kind === "generation.close") return { kind: "ok" }
+        const request = decodeProjectStateRequest(encodeProjectStateRequest({ id: 1, lane: "execution", operation: { ...operation, projectId: "project" } }))
+        if (request?.operation.kind !== "generation.recover" || !request.operation.recovery) throw new Error("missing recovery witness")
+        claimed.push(request.operation.recovery.handoffId)
+        return claimed.length === 1 ? { kind: "refused", reason: "unsafe-recovery" } : { kind: "ok" }
+      },
+    })
+    await settle()
+    f.latest().die("stopped by signal SIGKILL")
+    await settle()
+    expect(claimed).toEqual(["generation-1"])
+    expect(released).toEqual([])
+    const restart = f.generations.serving("runtime")
+    await f.clock.advance(1_000)
+    await restart
+    expect(released).toEqual(["generation-1"])
+    await f.generations.close()
+    expect(claimed).toEqual(["generation-1", "generation-1", "generation-2"])
+    expect(released).toEqual(["generation-1", "generation-2"])
+  })
+
+  test("an unexpected exit leaves only this lane's serving generations for the successor, without opening a browser", async () => {
+    const { registry, project } = account()
+    const busy = project("busy")
+    const idle = project("idle")
+    const other = project("other")
+    const calls: string[] = []
+    const browsers: string[] = []
+    const held = { count: 0 }
+    const projects = new Map([[busy, openedProject(calls, "busy", undefined, { browsers })]])
+    const options = { ...noPhone, registry, openProjects: () => projects, open: opener(projects, held) }
+    const predecessor = createReplacementHandoffs({ lane: "installed", ...options })
+    const live = await predecessor.prepareRecovery(busy, process.ppid)
+    const clean = await predecessor.prepareRecovery(idle, process.ppid)
+    await predecessor.finishRecovery(idle, clean.handoffId, false)
+    const dev = createReplacementHandoffs({ lane: "dev", ...options })
+    await dev.prepareRecovery(other, process.ppid)
+    await predecessor.continueAll()
+    expect(calls).toEqual([])
+    predecessor.dispose()
+
+    using _exited = spyOn(processHolders, "state").mockReturnValue({ kind: "gone", proof: "absent" })
+    const successor = createReplacementHandoffs({ lane: "installed", ...options })
+    expect(successor.predecessor(busy)).toEqual({ predecessorPids: [], recovery: live })
+    expect(successor.predecessor(idle).recovery).toBeUndefined()
+    expect(successor.predecessor(other).recovery).toBeUndefined()
+    await Promise.all([successor.continueAll(), successor.continueAll()])
+    expect(calls).toEqual([`busy:continue_after_replacement:${live.handoffId}`])
+    expect(browsers).toEqual([])
+    expect(held.count).toBe(0)
+    expect(registry.replacementHandoffs("installed")).toEqual([])
+    expect(registry.replacementHandoffs("dev")).toHaveLength(1)
+    successor.dispose()
+    dev.dispose()
+  })
+
+  test("an executor loss wakes only its project, retaining both IDs if the service stops during continuation", async () => {
+    const { registry, project } = account()
+    const root = project("busy")
+    const calls: string[] = []
+    const held = { count: 0 }
+    const projects = new Map([[root, openedProject(calls, "busy")]])
+    const options = { lane: "installed" as const, ...noPhone, registry, openProjects: () => projects, open: opener(projects, held) }
+    const service = createReplacementHandoffs(options)
+    const lost = await service.prepareRecovery(root, process.ppid)
+    await service.finishRecovery(root, lost.handoffId, true)
+    await until("executor recovery retired", () => registry.replacementHandoffs("installed").length === 0)
+    expect(calls).toEqual([`busy:continue_after_replacement:${lost.handoffId}`])
+    expect(registry.replacementHandoffs("installed")).toEqual([])
+
+    const cut = await service.prepareRecovery(root, process.ppid)
+    service.dispose()
+    await service.finishRecovery(root, cut.handoffId, true)
+    expect(calls).toHaveLength(1)
+    const interrupted = createReplacementHandoffs(options)
+    const newest = await interrupted.prepareRecovery(root, process.ppid)
+    interrupted.dispose()
+    using _exited = spyOn(processHolders, "state").mockReturnValue({ kind: "gone", proof: "absent" })
+    const successor = createReplacementHandoffs(options)
+    expect(successor.predecessor(root).recovery).toEqual(newest)
+    await successor.continueAll()
+    expect(calls.slice(1)).toEqual([`busy:continue_after_replacement:${cut.handoffId}`, `busy:continue_after_replacement:${newest.handoffId}`])
+    expect(registry.replacementHandoffs("installed")).toEqual([])
+    successor.dispose()
+  })
+
   test("a replacement writes its row with no project open, and a project whose executor serves during the handoff joins it", async () => {
     const { registry, project, roots } = account()
     const late = project("late")
@@ -325,31 +540,40 @@ describe("replacement handoffs", () => {
     expect(registry.replacementHandoffs("installed")).toEqual([])
   })
 
-  test("a predecessor that still serves past its bound is waited for and never signalled", async () => {
+  test("the successor keeps waiting past the planned predecessor's bound and reads late joins after release", async () => {
     const { registry, project } = account()
     const named = project("named")
+    const late = project("late")
     // The predecessor's serving holder, as its claim writes it, for a live
     // pid that this test must not end.
     mkdirSync(join(named, ".flywheel"))
-    writeFileSync(join(named, ".flywheel", `project-serving.installed.lock.shared.${randomUUID()}`), JSON.stringify({ pid: process.ppid, owner: "previous" }))
+    const holder = join(named, ".flywheel", `project-serving.installed.lock.shared.${randomUUID()}`)
+    writeFileSync(holder, JSON.stringify({ pid: process.ppid, owner: "previous" }))
     await registry.recordReplacementHandoff("installed", { handoffId: "h1", requestedAt: 1, predecessorPid: process.ppid, projectRoots: [named], phoneAwakeRoots: [] })
     const calls: string[] = []
     const held = { count: 0 }
-    const projects = new Map([[named, openedProject(calls, "named")]])
-    const handoffs = createReplacementHandoffs({ lane: "installed", ...noPhone, registry, openProjects: () => new Map(), open: opener(projects, held), predecessorBoundMs: 150 })
+    const projects = new Map([[named, openedProject(calls, "named")], [late, openedProject(calls, "late")]])
+    const retry = Promise.withResolvers<void>()
+    let namedReady = false
+    using handoffs = disposableHandoffs(createReplacementHandoffs({
+      lane: "installed", ...noPhone, registry, openProjects: () => new Map(),
+      open: opener(projects, held, (root) => root === named && !namedReady),
+      predecessorBoundMs: 5, retryDelayMs: () => { retry.resolve(); return 2 },
+    }))
     // The spy calls through, so the liveness reads still ask the kernel.
-    const kill = spyOn(process, "kill")
-    let signals: unknown[]
-    try {
-      const started = Date.now()
-      await handoffs.continueAll()
-      expect(Date.now() - started).toBeGreaterThanOrEqual(150)
-      signals = kill.mock.calls.map((call) => call[1]).filter((signal) => signal !== 0)
-      expect(kill.mock.calls.length).toBeGreaterThan(0)
-    } finally {
-      kill.mockRestore()
-    }
-    expect(signals).toEqual([])
-    expect(calls).toEqual(["named:continue_after_replacement:h1"])
+    using kill = spyOn(process, "kill")
+    const continued = handoffs.continueAll()
+    await Promise.race([retry.promise, continued])
+    expect(calls).toEqual([])
+    expect(registry.replacementHandoffs("installed")).toHaveLength(1)
+    await registry.recordReplacementHandoff("installed", {
+      handoffId: "h1", requestedAt: 1, predecessorPid: process.ppid, projectRoots: [named, late], phoneAwakeRoots: [],
+    })
+    unlinkSync(holder)
+    await until("late project continued independently", () => calls.includes("late:continue_after_replacement:h1"))
+    namedReady = true
+    await continued
+    expect(kill.mock.calls.map((call) => call[1]).filter((signal) => signal !== 0)).toEqual([])
+    expect(calls.toSorted()).toEqual(["late:continue_after_replacement:h1", "named:continue_after_replacement:h1"])
   })
 })

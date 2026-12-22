@@ -42,7 +42,7 @@ export interface ChatPorts {
    *  records the continuation the model reads, and satisfies a stalled turn's
    *  wait for the user. The automatic wake after a settled question does
    *  none of these. */
-  resumeCommitted(options?: { readonly explicit?: boolean }): boolean
+  resumeCommitted(options?: { readonly explicit?: boolean; readonly recovery?: true }): boolean
   /** Resumes the turn that an unexpected exit or a restart cut while it
    *  waited for model capacity, when the chat's row still owes that wait
    *  at a time ahead: the resumed turn's request finds the routes still

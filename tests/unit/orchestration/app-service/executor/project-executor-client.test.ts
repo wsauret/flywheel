@@ -16,7 +16,11 @@ test("owned admission precedes readiness and exposes the runtime proxy without o
   const admission = Promise.withResolvers<void>()
   const chatDefaultStarted = Promise.withResolvers<void>()
   const retained = { kind: "model", model: "openai/gpt-5", effort: "medium" as const } satisfies RuntimeChatDefault
-  const host = fixture({ admission: admission.promise, chatDefault: retained, chatDefaultStarted: () => chatDefaultStarted.resolve(), stopSuccessorRows: { continuations: 2, handovers: 1 } })
+  const host = fixture({
+    admission: admission.promise, chatDefault: retained, chatDefaultStarted: () => chatDefaultStarted.resolve(),
+    stopSuccessorRows: { continuations: 2, handovers: 1 }, executorPid: 84,
+    prepareRecovery: async (pid) => `generation-${pid}`,
+  })
   const client = host.acquire()
   try {
     await host.credentialsDelivered
@@ -27,7 +31,7 @@ test("owned admission precedes readiness and exposes the runtime proxy without o
   const runtime = await client.ready
   const order = host.observations.filter((item) => ["launch", "guardian", "state", "start"].includes(item))
   expect(order).toEqual(["launch", "guardian", "state", "start"])
-  expect(host.startDefaults).toEqual([retained])
+  expect(host.starts).toEqual([{ kind: "start", chatDefault: retained, recoveryHandoffId: "generation-84" }])
   // Every command the executor launches is held by its own container alone,
   // so the executor's end never ends a command it handed over.
   expect(host.launch()).toEqual({ cwd: "/project/sub", priority: "background", childrenBreakAway: true })
@@ -414,6 +418,13 @@ test("typed runtime startup failure rejects readiness and joins ownership", asyn
   expect(host.observations).toContain("guardian-close")
   expect(host.observations).toContain("state-close")
   expect(host.observations).not.toContain("worker-close")
+})
+
+test("a failed recovery write ends the executor before it starts work", async () => {
+  const host = fixture({ prepareRecovery: async () => { throw new Error("witness failed") } })
+  await expect(host.acquire().ready).rejects.toThrow("witness failed")
+  expect(host.starts).toHaveLength(0)
+  expect(host.observations).toContain("guardian-close")
 })
 
 test("a start that keeps sending heartbeats is served however long it waits for ready, and nothing ends it", async () => {

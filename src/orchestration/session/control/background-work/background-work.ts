@@ -321,7 +321,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   const notifications = createBackgroundNotificationDelivery(opts.enqueueNotification, notifyChange, opts.notificationRetryMs);
   const { enqueueNotification, pendingWork, hasPending: notificationIsPending } = notifications;
 
-  // A subagent that a person interrupted settled its run, but it stays the
+  // A child that a person interrupted settled its run, but it stays the
   // parent's work until its Resume tracks it again or its end reaches the
   // parent through reconciliation (PI-AGENT-025).
   const interruptedByPerson = new Map<string, ActiveEntry>();
@@ -688,6 +688,9 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
 
   function onSettled(entry: ActiveEntry, result: BackgroundWorkResult, settledCleanly: boolean): void {
     if (entry.meta.type === "workflow") {
+      // Only a parent that a new process restores settles a workflow this
+      // way: a live workflow stays tracked through an interrupt.
+      if (result.status === "interrupted" && result.interruptedBy === "person") interruptedByPerson.set(entry.meta.id, entry);
       if (result.status === "stopped" || result.status === "cancelled") completedSubagents.push({ meta: entry.meta, result });
       return;
     }

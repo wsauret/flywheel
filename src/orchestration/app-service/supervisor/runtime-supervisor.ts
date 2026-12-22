@@ -1,3 +1,4 @@
+import { readWorkflowContinuationSequence } from "../../../workflows/vm/recovery/recovery-fold.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { loggedOperation } from "../../../infra/diagnostics/operation-log.js"
@@ -17,7 +18,8 @@ import { liveChildRun, liveChildRuns, liveSessionControl } from "../../session/c
 import { isEmptyChat } from "../../session/conversation-records/empty-chat.js"
 import type { SessionKind } from "../../session/metadata/types.js"
 import { suspendReplyWaits } from "../../session/control/messaging/reply-waits.js"
-import { authorizePlannedSessionContinuation, continuationTargetId, interruptChildForReplacement, pendingRetainedOperationContinuations, plannedContinuationsFor, readPlannedSessionContinuationAsync, retirePlannedSessionContinuation } from "../../session/control/planned-session-continuation.js"
+import { authorizePlannedSessionContinuation, interruptChildForReplacement, pendingRetainedOperationContinuations, plannedContinuationsFor, retirePlannedSessionContinuation, withdrawClosedChat } from "../../session/control/planned-session-continuation.js"
+import { continuationTargetId, readPlannedSessionContinuationAsync, plannedContinuationSwap, readPlannedContinuationCell } from "../../session/conversation/tree/planned-continuation-cell.js"
 import { commandHandoversForAsync } from "../../session/command-handover.js"
 import type { ControlInterruption, RuntimeInterruption } from "../../session/conversation/turn-end-record.js"
 import type { WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
@@ -214,9 +216,20 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
     // actor, which no-ops the parts that no longer exist. A tab's close ends
     // no work, so the release of its last holder decides whether a client
     // still shows the chat.
-    if (!atRest) shownSessions.delete(sessionId)
-    if (!deps.sessionStore.get(sessionId) && await deps.manager.read(sessionId) === null) return true
-    return ensureActor(sessionId).dispatch(atRest ? { kind: "session.close", atRest } : { kind: "session.close" })
+    const close = async () => {
+      if (!deps.sessionStore.get(sessionId) && await deps.manager.read(sessionId) === null) return true
+      return ensureActor(sessionId).dispatch(atRest ? { kind: "session.close", atRest } : { kind: "session.close" })
+    }
+    if (atRest) return close()
+    shownSessions.delete(sessionId)
+    // The actor invalidates startup synchronously. Only the durable withdrawal
+    // waits for the cut, and it must use the tree after the live writer ends.
+    const closing = close()
+    return deps.continuationLanes.close(sessionId, async () => {
+      const closed = await closing
+      await withdrawClosedChat({ reader, projectionReader: reader, writer: eventWriter, manager: deps.manager, sessionId, lanes: deps.continuationLanes })
+      return closed
+    })
   }
   async function discardTransientChat(sessionId: string): Promise<{ readonly removed: boolean }> {
     const entry = deps.sessionStore.get(sessionId)
@@ -290,6 +303,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
       sessionId,
       by,
       ...(address === undefined ? {} : { address }),
+      ...(deps.settleInterruptRecovery === undefined ? {} : { settleRecovery: deps.settleInterruptRecovery }),
       runs: () => {
         if (workflow()) return deps.workflowHosts.isRunning(sessionId)
         if (childRun()) return true
@@ -391,14 +405,14 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
    *  cut has not reached. Returns the sessions it interrupted. */
   async function interruptForReplacement(handoffId: string): Promise<readonly string[]> {
     const reached = (sessionIds: readonly string[]): readonly string[] => disposed ? [] : sessionIds
-    return loggedOperation({ log, operation: "interrupt for replacement", fields: { handoffId }, summarize: (ids) => ({ interrupted: ids.length }) }, () =>
-      cutInLanes(reached, handoffId, () => !disposed))
+    return loggedOperation({ log, operation: "interrupt for replacement", fields: { handoffId }, summarize: (ids) => ({ interrupted: ids.length }) }, async () => {
+      await transferForegroundForReplacement()
+      return cutInLanes(reached, handoffId, () => !disposed)
+    })
   }
   /** Runs the cut's steps, each in its session's continuation lane, where
    *  the steps of one session take turns with a person's interrupt of it: an
-   *  interrupt that arrives during a step waits for it and then wins. Every
-   *  held foreground command here moves to the background first, because a
-   *  step's interrupt ends a command that is still in its hold. The
+   *  interrupt that arrives during a step waits for it and then wins. The
    *  children's steps run next and the chats' and workflows' after them,
    *  each over the sessions `select` keeps of those running as it begins.
    *  The second phase runs whatever the first's steps did, so a child whose
@@ -407,7 +421,6 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
    *  on; then throws one AggregateError of every step that failed, or
    *  answers the sessions a step interrupted. */
   async function cutInLanes(select: (sessionIds: readonly string[]) => readonly string[], handoffId: string, mayRetire: () => boolean): Promise<readonly string[]> {
-    await transferForegroundForReplacement()
     const settle = (sessionIds: readonly string[], step: (sessionId: string) => Promise<boolean>) => Promise.all(sessionIds.map((sessionId) =>
       deps.continuationLanes.run(sessionId, () => step(sessionId)).then((interrupted) => ({ sessionId, interrupted }), (error: unknown) => ({ sessionId, error }))))
     const children = await settle(select(liveChildRuns(reader).map((control) => control.sessionId)), (sessionId) => cutChild(sessionId, handoffId))
@@ -439,7 +452,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
     const control = liveChildRun(reader, sessionId)
     if (control === undefined) return false
     const row = await readPlannedSessionContinuationAsync(reader, sessionId)
-    if (row?.handoffId === handoffId && row.runId === control.child.runId) return false
+    if (row?.continuesAt !== undefined || (row?.handoffId === handoffId && row.runId === control.child.runId)) return false
     return await interruptChildForReplacement({ projectionReader: reader, writer: eventWriter, control, handoffId })
   }
   /** The cut's step for one chat or workflow: a running turn is cut, and
@@ -472,7 +485,9 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
     const turnRuns = entry.runner !== null
       && (entry.kind === "chat" ? entry.runner.holdsRunningTurn() : turnInFlight(entry))
     if (!turnRuns && operations.length === 0) return false
-    const held = (await readPlannedSessionContinuationAsync(reader, sessionId))?.handoffId === handoffId
+    const row = await readPlannedSessionContinuationAsync(reader, sessionId)
+    if (row?.continuesAt !== undefined) return false
+    const held = row?.handoffId === handoffId
     await authorizePlannedSessionContinuation({
       reader,
       writer: eventWriter,
@@ -526,7 +541,11 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
    *  stop still ends its running turn as the cut ends it
    *  (`stopInterruption`). The stop goes on only once every step it ran has
    *  settled. */
-  async function cutWorkAfterCut(handoffId: string): Promise<void> {
+  async function cutWorkAtStop(handoffId: string, replacement: boolean): Promise<void> {
+    if (replacement) {
+      deps.onReplacementStop()
+      await transferForegroundForReplacement()
+    }
     const unreached = (sessionIds: readonly string[]): readonly string[] => sessionIds.filter((sessionId) => !deps.continuationLanes.busy(sessionId))
     await cutInLanes(unreached, handoffId, () => true)
   }
@@ -559,6 +578,16 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
   async function countSuccessorRows(handoffId: string): Promise<SuccessorRows | undefined> {
     try {
       const [continuations, handovers] = await Promise.all([plannedContinuationsFor(reader, handoffId), commandHandoversForAsync(reader, handoffId)])
+      await Promise.all(continuations.map(async ({ target }) => {
+        if (target.kind !== "workflow") return
+        const { workflowId } = target
+        const cell = await readPlannedContinuationCell(reader, workflowId)
+        if (!cell || cell.continuation.handoffId !== handoffId || cell.continuation.boundary) return
+        const sequence = await readWorkflowContinuationSequence(reader, workflowId)
+        if (sequence === undefined) return
+        const swap = plannedContinuationSwap(cell.row, { ...cell.continuation, boundary: { kind: "workflow", sequence } })
+        await eventWriter.swapInFlight(workflowId, swap.kind, swap.key, swap.expectedRaw, swap.payload)
+      }))
       return { continuations: continuations.length, handovers: handovers.length }
     } catch (error) {
       log.warn("the replacement's successor rows could not be counted; the successor keeps the project named and reads its rows itself", { handoffId, error: errorMessage(error) })
@@ -579,11 +608,11 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
    *  blank chat for it. A stop that no client holds the
    *  project through, such as the project's sleep, is the close of every
    *  tab: it discards a blank chat as a tab's close does, and it removes each
-   *  paused empty chat, which no tab closes (PI-INTERACTION-075, ARCH-RUNTIME-024). Whether a replacement
-   *  planned the stop decides only how the stop ends the turns its handoff
-   *  owns (`stopInterruption`). The one record of the stop names that
-   *  decision and what it removed. */
-  async function disposeAll(): Promise<void> {
+   *  paused empty chat, which no tab closes (PI-INTERACTION-075, ARCH-RUNTIME-024).
+   *  A planned replacement owns its cut and transfers commands. An ordinary
+   *  service stop saves the cut under the serving generation instead and
+   *  leaves no command for the next service to adopt. */
+  async function disposeAll(recoveryHandoffId?: string): Promise<void> {
     const clientsHold = deps.clientsHold()
     await loggedOperation({ log, operation: "dispose all", level: "info", fields: { actors: actors.size, clientsHold }, summarize: (removed) => ({ removedEmptyChats: removed }) }, async () => {
       // The sessions open here as the stop begins: each actor decides its own.
@@ -592,11 +621,11 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
       // A stop ends no reply wait: each stays held, and the next runtime
       // registers it again and applies the end rules (ARCH-SESSIONS-032).
       suspendReplyWaits(reader)
-      const handoffId = deps.replacementHandoff()
+      const replacement = deps.replacementHandoff()
+      const handoffId = replacement ?? recoveryHandoffId
       if (handoffId !== undefined) {
-        deps.onReplacementStop()
-        await cutWorkAfterCut(handoffId).catch((error: unknown) => {
-          log.warn("work the replacement's cut did not reach could not be cut; it stops interrupted for a person to resume", { handoffId, error: errorMessage(error) })
+        await cutWorkAtStop(handoffId, replacement !== undefined).catch((error: unknown) => {
+          log.warn("some running work could not be saved for the successor", { handoffId, error: errorMessage(error) })
         })
       }
       const disposition = clientsHold ? "restart" : "close"

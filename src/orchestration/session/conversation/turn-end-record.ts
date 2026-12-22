@@ -183,25 +183,30 @@ export function endsOpenWait(input: OpenWaitInput, replyWaitIds: readonly string
  *  and a stored one (tool text still referenced) both fit, so the tail read
  *  never hydrates. */
 /** The committed wait batch and any input committed before the new loop attached.
- *  `parkOnly` is a property of the restored chain: an unexpected exit or an
- *  ordinary stop cut the wait after its batch, so no continuation authority
+ *  `parkOnly` is a property of the restored chain: an exit with no
+ *  successor cut the wait after its batch, so no continuation authority
  *  covers it, even under a later planned replacement's successor. The loop
  *  then parks the turn on its work with no expiry and never starts a request
  *  itself: the completion of work that runs or that registers later, a
- *  message, or the person's Resume wakes the turn. A chain of planned cuts
- *  alone keeps the original deadline and the nothing-pending notice.
+ *  message, or the person's Resume wakes the turn. A chain of authorized
+ *  cuts keeps the original deadline and the nothing-pending notice.
  *  `expiry` is the duration that the wait call asked for and its original
  *  deadline, absent for a reply wait, which has none, and `replyWaitIds`
  *  names the reply waits that the wait holds (`OpenWait`). `requestOwed`
  *  says that input committed after the wait that no request answered, so
  *  the loop runs that request instead of parking first. `woken` says that
- *  such input ended the wait (`endsOpenWait`), so the loop opens no wait. */
+ *  such input ended the wait (`endsOpenWait`), so the loop opens no wait.
+ *  `recovery` charges an authorized crash continuation when the restored
+ *  wait first requests the model, not when it parks. */
 export interface RestoredAgentWait {
   readonly expiry?: WaitExpiry
   readonly replyWaitIds: readonly string[]
   readonly requestOwed?: true
   readonly woken?: true
   readonly parkOnly?: true
+  readonly recovery?: true
+  /** An authorized planned handoff that is not a crash allowance. */
+  readonly planned?: true
 }
 
 export interface TurnEndEntry {
@@ -220,7 +225,8 @@ export interface TurnEndEntry {
  *    every rule tests for the runtime's interrupt, never for the person's.
  *    The saved name predates the interrupt vocabulary and stays for durable
  *    compatibility.
- *  - `crash`: the process running it exited; Resume continues it.
+ *  - `crash`: the process running it exited. A successor can continue it
+ *    automatically only with the recovery marker and matching authority.
  *  - `discarded`: history only; an earlier build wrote it when a stop dropped
  *    a turn that waited on a question. No current writer produces it.
  *  - `settled`: the runtime answered the exchange itself, so no model answer
@@ -245,7 +251,8 @@ export interface TurnEndEntry {
  *  interruption sweep already recognized its records by prefix. */
 export type TurnEnd =
   | { readonly reason: "paused"; readonly pausedBy: PausedBy; readonly planned?: true; readonly closed?: true }
-  | { readonly reason: "crash" | "discarded" | "settled" }
+  | { readonly reason: "crash"; readonly recovery?: true }
+  | { readonly reason: "discarded" | "settled" }
 
 /** Who interrupted a turn. `replacement` is the runtime's planned cut before
  *  a successor continues the same work: it is saved as the runtime's
@@ -302,8 +309,15 @@ export function interruptedTurnEnd(by: TurnInterruption): Extract<TurnEnd, { rea
 
 /** Whether a planned replacement's cut recorded this turn end. Its
  *  successor holds the authority to continue the turn. */
-export function isPlannedCut(end: TurnEnd | undefined): boolean {
+function isPlannedCut(end: TurnEnd | undefined): boolean {
   return end?.reason === "paused" && end.planned === true
+}
+
+/** Whether the runtime cut a turn with a successor to restore its wait.
+ * A crash stays visible, unlike a planned cut. Neither record by itself
+ * authorizes a Resume. */
+export function isAutomaticCut(end: TurnEnd | undefined): boolean {
+  return isPlannedCut(end) || (end?.reason === "crash" && end.recovery === true)
 }
 
 /** Whether a person sees this turn end and the Resume that continues it. */
@@ -327,7 +341,8 @@ export function turnEndEntryId(end: TurnEnd, key: string): string {
   // agent's interrupt keeps the `paused-person-` prefix, so a release that
   // predates the agent actor reads it as the person's interrupt, which
   // decides the same way in every rule but the parent's continuation.
-  const reason = end.reason !== "paused" ? end.reason
+  const reason = end.reason === "crash" && end.recovery ? "crash-recovery"
+    : end.reason !== "paused" ? end.reason
     : end.pausedBy === "agent" ? AGENT_INTERRUPT_REASON
     : `paused-${end.pausedBy}${end.planned ? "-planned" : end.closed ? "-closed" : ""}`
   return `${TURN_END_ID_PREFIX}${reason}-${key}`
@@ -473,6 +488,9 @@ export function turnEndOfEntry(entry: TurnEndEntry): TurnEnd | undefined {
   // its meaning, so no conversion exists.
   if (tagged.startsWith("paused-runtime-closed-")) return { reason: "paused", pausedBy: "runtime", closed: true }
   if (tagged.startsWith("paused-runtime-")) return { reason: "paused", pausedBy: "runtime" }
+  // Earlier releases read both as a crash. An unmarked crash never gains
+  // authority from a row left behind by a different cut.
+  if (tagged.startsWith("crash-recovery-")) return { reason: "crash", recovery: true }
   if (tagged.startsWith("crash-")) return { reason: "crash" }
   if (tagged.startsWith("discarded-")) return { reason: "discarded" }
   if (tagged.startsWith("settled-")) return { reason: "settled" }
@@ -552,6 +570,7 @@ export function chatTurnEndEvidenceOf(tail: readonly (TurnEndEntry & { readonly 
     ...(wait.requestOwed ? { requestOwed: true as const } : {}),
     ...(wait.woken ? { woken: true as const } : {}),
     ...(wait.parkOnly ? { parkOnly: true as const } : {}),
+    ...(wait.recovery && !wait.parkOnly ? { recovery: true as const } : {}),
   } : undefined
   const continued = continuedWaitOf(tail, decision, holdsWait)
   const continuedWait = typeof continued === "object" ? restoredWaitOf(continued.finished, continued.opened) : undefined
@@ -578,11 +597,11 @@ function restoredWaitReadsOlder(tail: readonly TurnEndEntry[]): boolean {
  *  the successor's Resume continues (`RestoredAgentWait`): the cut came
  *  between the turn's requests, not at its park, so the turn reads as
  *  interrupted, and the wait that its earlier wait call opened still holds
- *  by the live loop's rule (`openWaitBefore`). A chain with an unexpected
- *  exit or an ordinary stop has no continuation authority, and a person's
+ *  by the live loop's rule (`openWaitBefore`). A chain with an unowned
+ *  exit has no continuation authority, and a person's
  *  Resume ends the wait. */
 function continuedWaitOf<Entry extends TurnEndEntry>(tail: readonly Entry[], decision: ChatTurnEndDecision<Entry>, holdsWait?: (id: string) => boolean): ReturnType<typeof openWaitBefore<Entry>> {
-  if (decision.wait !== undefined || !isPlannedCut(decision.turnEnd.end)) return "none"
+  if (decision.wait !== undefined || !isAutomaticCut(decision.turnEnd.end)) return "none"
   const open = openWaitBefore(tail, tail.length, holdsWait)
   return typeof open === "object" && open.parkOnly ? "none" : open
 }
@@ -593,7 +612,7 @@ type StoredInput = NonNullable<TurnEndEntry["message"]>
 /** Replays the live wait and message policies over the turn's last wait.
  * Runtime cuts do not move its finish time or extend its deadline. The wait
  * parks only (`RestoredAgentWait.parkOnly`) when any cut since that batch was
- * an unexpected exit or an ordinary stop: no continuation authority covers
+ * an exit without a successor: no continuation authority covers
  * that chain, even under the successor of a later planned replacement. A new
  * wait batch starts a new chain. A turn that ended in text still waits on
  * the open wait of an earlier wait call (`openWaitBefore`); without one, it
@@ -609,6 +628,7 @@ function backgroundWaitOf<Entry extends TurnEndEntry>(tail: readonly Entry[], ho
   let requestOwed = false
   let interrupted = false
   let parkOnly = false
+  let recovery = false
   const inputs: StoredInput[] = []
   const succeeded = new Set<string>()
   for (let index = tail.length - 1; index >= 0; index -= 1) {
@@ -616,12 +636,13 @@ function backgroundWaitOf<Entry extends TurnEndEntry>(tail: readonly Entry[], ho
     if (!entry || isSkippedByWalk(entry)) continue
     const end = turnEndOfEntry(entry)
     if (end?.reason === "crash" || (end?.reason === "paused" && end.pausedBy === "runtime")) {
-      parkOnly ||= !isPlannedCut(end)
+      parkOnly ||= !isAutomaticCut(end)
+      recovery ||= end.reason === "crash" && end.recovery === true
       continue
     }
     if (entry.kind === "compaction") {
       if (finished !== undefined || !parkedReset(tail, index)) return undefined
-      return endedTurnWait(tail, index, entry, holdsWait, { inputs, requestOwed, parkOnly })
+      return endedTurnWait(tail, index, entry, holdsWait, { inputs, requestOwed, parkOnly, recovery })
     }
     if (end || entry.kind !== "message" || !entry.message) return undefined
     const message = entry.message
@@ -644,10 +665,10 @@ function backgroundWaitOf<Entry extends TurnEndEntry>(tail: readonly Entry[], ho
     const calls = toolUses(message)
     if (calls.length > 0) {
       const opened = waitOpenedBy(calls.filter((call) => succeeded.has(call.id)), inputs, holdsWait)
-      return opened && { finished: finished ?? entry, opened: opened.wait, requestOwed, woken: inputs.some(opened.wokenBy), parkOnly, readsOlder: false }
+      return opened && { finished: finished ?? entry, opened: opened.wait, requestOwed, woken: inputs.some(opened.wokenBy), parkOnly, recovery, readsOlder: false }
     }
     if (finished !== undefined) return undefined
-    return endedTurnWait(tail, index, entry, holdsWait, { inputs, requestOwed, parkOnly })
+    return endedTurnWait(tail, index, entry, holdsWait, { inputs, requestOwed, parkOnly, recovery })
   }
   return "older"
 }
@@ -659,6 +680,7 @@ interface AfterTurnEnd {
   readonly inputs: readonly StoredInput[]
   readonly requestOwed: boolean
   readonly parkOnly: boolean
+  readonly recovery: boolean
 }
 
 /** The wait of a turn that ended at `index`, in text or in a reset that
@@ -667,11 +689,11 @@ interface AfterTurnEnd {
  *  end. */
 function endedTurnWait<Entry extends TurnEndEntry>(tail: readonly Entry[], index: number, entry: Entry, holdsWait: ((id: string) => boolean) | undefined, after: AfterTurnEnd): BackgroundWait<Entry> {
   const open = openWaitBefore(tail, index, holdsWait, after.inputs)
-  const { requestOwed } = after
-  if (typeof open === "object") return { finished: open.finished, opened: open.opened, requestOwed, woken: after.inputs.some(open.wokenBy), parkOnly: after.parkOnly || open.parkOnly, readsOlder: false }
+  const { requestOwed, recovery } = after
+  if (typeof open === "object") return { finished: open.finished, opened: open.opened, requestOwed, woken: after.inputs.some(open.wokenBy), parkOnly: after.parkOnly || open.parkOnly, recovery, readsOlder: false }
   const opened = { seconds: DEFAULT_WAIT_SECONDS, replyWaitIds: [] }
   const woken = after.inputs.some((input) => endsOpenWait(storedWaitInput(input), [], () => true))
-  return { finished: entry, opened, requestOwed, woken, parkOnly: after.parkOnly, readsOlder: open === "older" }
+  return { finished: entry, opened, requestOwed, woken, parkOnly: after.parkOnly, recovery, readsOlder: open === "older" }
 }
 
 /** Whether the reset at `index` parked where the turn had ended, as a
@@ -716,16 +738,17 @@ function storedWaitInput(input: StoredInput): OpenWaitInput {
   return { ...input, kind: "message" }
 }
 
-/** Whether the Resume at `index` is the one that a planned replacement's
- *  successor commits: it follows the planned cut's record directly, past
- *  the entries that the walks read past. */
-function continuesPlannedCut(tail: readonly TurnEndEntry[], index: number): boolean {
+/** The cut the Resume at `index` follows. A queued notice can land before the successor resumes. */
+function cutBeforeResume(tail: readonly TurnEndEntry[], index: number): TurnEnd | undefined {
   for (let earlier = index - 1; earlier >= 0; earlier -= 1) {
     const entry = tail[earlier]
     if (!entry || isSkippedByWalk(entry)) continue
-    return isPlannedCut(turnEndOfEntry(entry))
+    const end = turnEndOfEntry(entry)
+    if (end) return end
+    const message = entry.message
+    if (!message || isTurnContinuation(message) || (message.kind !== "system" && !isProducedInput(message))) break
   }
-  return false
+  return undefined
 }
 
 /** Entries that no restore walk reads: topology entries, notices, settled
@@ -758,7 +781,7 @@ function openWaitBefore<Entry extends TurnEndEntry>(tail: readonly Entry[], end:
     if (!entry || entry.kind === "compaction" || isSkippedByWalk(entry)) continue
     const turnEnd = turnEndOfEntry(entry)
     if (turnEnd?.reason === "crash" || (turnEnd?.reason === "paused" && turnEnd.pausedBy === "runtime" && turnEnd.closed !== true)) {
-      parkOnly ||= !isPlannedCut(turnEnd)
+      parkOnly ||= !isAutomaticCut(turnEnd)
       continue
     }
     const message = entry.message
@@ -771,7 +794,7 @@ function openWaitBefore<Entry extends TurnEndEntry>(tail: readonly Entry[], end:
     if (message.kind === "user") {
       // Only the awaited reply depends on which reply waits the opener
       // holds, so every other wake stops the walk here.
-      const input: OpenWaitInput = isTurnContinuation(message) ? { kind: "resume", continuesWait: continuesPlannedCut(tail, index) } : storedWaitInput(message)
+      const input: OpenWaitInput = isTurnContinuation(message) ? { kind: "resume", continuesWait: isAutomaticCut(cutBeforeResume(tail, index)) } : storedWaitInput(message)
       if (endsOpenWait(input, [], () => true)) return "none"
       if (input.kind === "message") crossed.push(message)
       continue
@@ -799,6 +822,7 @@ interface BackgroundWait<Entry extends TurnEndEntry> {
   readonly requestOwed: boolean
   readonly woken: boolean
   readonly parkOnly: boolean
+  readonly recovery: boolean
   /** The opener may sit before the tail (`restoredWaitReadsOlder`). */
   readonly readsOlder: boolean
 }
@@ -851,7 +875,9 @@ function chatTurnEndDecision<Entry extends TurnEndEntry>(tail: readonly Entry[],
   return nothingOlderWaits()
 }
 
-function acceptedHandoffInBatch(tail: readonly TurnEndEntry[], lastIndex: number): boolean {
+/** True only when the final tool batch committed a successful handoff.
+ *  Its workflow may still owe the control transition that settles it. */
+export function acceptedHandoffInBatch(tail: readonly TurnEndEntry[], lastIndex = tail.length - 1): boolean {
   const successful = new Set<string>()
   for (let index = lastIndex; index >= 0; index -= 1) {
     const entry = tail[index]
@@ -884,7 +910,8 @@ function isProducedInput(message: NonNullable<TurnEndEntry["message"]>): boolean
   return message.kind === "user" && (message.origin === "system" || message.producer?.kind === "session")
 }
 
-function isTurnContinuation(message: NonNullable<TurnEndEntry["message"]>): boolean {
+/** Whether this entry records a Resume before its first model response. */
+export function isTurnContinuation(message: NonNullable<TurnEndEntry["message"]>): boolean {
   return message.kind === "user" && message.origin === "system"
     && (message.content === CONTINUATION_MESSAGES.resumed || message.content === CONTINUATION_MESSAGES.subagent_resumed || message.content === CONTINUATION_MESSAGES.unexpected_exit)
 }
@@ -1052,26 +1079,44 @@ export function holdsForPerson(turnEnd: ChatTurnEnd | undefined): boolean {
   return isVisibleTurnEnd(turnEnd?.end) && waitsForPerson(turnEnd)
 }
 
-/** Whether the branch still waits where the runtime interrupted it: its last
- *  turn end is the runtime's interrupt, planned or not, and no Resume has
- *  continued that turn since. A planned replacement's cut and its stop
- *  record the planned interrupt; an ordinary one counts too, so an owed
- *  session is never left behind. A person's or an agent's interrupt, a
- *  crash, or a discard is not the runtime's interrupt. A Resume commits its
- *  continuation message before its first request, so a resume that began
- *  reads here, even when its process exited before the turn answered: its
- *  turn then ends as any interrupted turn does, for a person to resume. */
+/** A handoff row applies only at a runtime cut, never at Close chat, an
+ *  old crash, or a cut already continued. The display reader deliberately
+ *  sees the cut through a Resume; dispatch must not. */
 export function waitsAtRuntimeInterrupt(tail: readonly TurnEndEntry[]): boolean {
-  const end = chatTurnEndOf(tail)?.end
-  if (end?.reason !== "paused" || end.pausedBy !== "runtime") return false
+  const cut = chatTurnEndOf(tail)
+  const end = cut?.recorded ? cut.end : undefined
+  return end !== undefined && (end.reason === "crash" ? end.recovery === true : end.reason === "paused" && end.pausedBy === "runtime" && !end.closed)
+    && !continuedSinceTurnEnd(tail)
+}
+
+/** A committed Resume is the start of another request, even without an
+ *  answer. Notices and messages from other sessions do not start one. */
+export function continuedSinceTurnEnd(tail: readonly TurnEndEntry[]): boolean {
+  for (const entry of newestFirst(tail)) {
+    if (isSkippedByWalk(entry)) continue
+    if (turnEndOfEntry(entry) || !entry.message || !isProducedInput(entry.message)) return false
+    if (isTurnContinuation(entry.message)) return true
+  }
+  return false
+}
+
+/** A chat or child gets one automatic crash recovery per model step.
+ *  A planned replacement changes the runtime, not the model step. */
+export function crashedBeforeProgress(tail: readonly TurnEndEntry[]): boolean {
   for (let index = tail.length - 1; index >= 0; index -= 1) {
     const entry = tail[index]
-    if (!entry || isSettledRecord(entry)) continue
-    if (turnEndOfEntry(entry)) return true
+    if (!entry || isSkippedByWalk(entry)) continue
+    const end = turnEndOfEntry(entry)
+    if (end?.reason === "crash" || isPlannedCut(end)) continue
     const message = entry.message
-    if (message && isTurnContinuation(message)) return false
+    if (end || !message) return false
+    if (message.kind === "system") continue
+    if (!isProducedInput(message)) return false
+    if (!isTurnContinuation(message)) continue
+    if (message.content === CONTINUATION_MESSAGES.unexpected_exit) return true
+    if (!isPlannedCut(cutBeforeResume(tail, index))) return false
   }
-  return true
+  return false
 }
 
 /** The texts of the continuation messages that the runtime records to restart a turn. */

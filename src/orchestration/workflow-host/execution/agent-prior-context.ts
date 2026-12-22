@@ -71,8 +71,9 @@ export async function buildPriorAgentContext(input: PriorContextInput): Promise<
     // here, in its own conversation. Its record states only the
     // interrupt, so this resume records the continuation a live Resume
     // records, and the agent goes on without its brief being seeded again.
-    if (!input.restoringWait && (await readChatTurnEndEvidence(input.reader, input.conversationId))?.turnEnd.end.reason === "paused" && !input.interruptPending()) {
-      await tree.commitSystemTurn(CONTINUATION_MESSAGES.resumed)
+    const end = !input.restoringWait ? (await readChatTurnEndEvidence(input.reader, input.conversationId))?.turnEnd.end : undefined
+    if ((end?.reason === "paused" || (end?.reason === "crash" && end.recovery)) && !input.interruptPending()) {
+      await tree.commitSystemTurn(end.reason === "crash" ? CONTINUATION_MESSAGES.unexpected_exit : CONTINUATION_MESSAGES.resumed)
       context = await tree.buildContext()
     }
   }

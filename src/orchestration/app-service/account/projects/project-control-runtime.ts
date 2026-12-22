@@ -17,6 +17,8 @@ import { persistentProcessPolicy } from "../../../config/policy/persistent-proce
 import { installedModules } from "../../../module-contract/module-catalog.js"
 import { composeRealmModuleSnapshot } from "../../../module-contract/module-composition.js"
 import type { AccountProjectRegistry } from "../account-project-registry.js"
+import { plannedContinuationsFor } from "../../../session/control/planned-session-continuation.js"
+import { resolveWorkflowInterrupt } from "../../../session/control/messaging/workflow-addressing.js"
 import type { CapacityWakeResult } from "./capacity-wakes.js"
 import { createProjectControlClient } from "./project-control-client.js"
 import { createOutputWatches } from "./output-watches.js"
@@ -24,8 +26,9 @@ import { ProjectExecutionChannelDetached, ProjectExecutionStopping } from "../..
 import { createProjectExecutorClient } from "../../executor/project-executor-client.js"
 import type { ProcessorAdmission } from "../../executor/processor-governor.js"
 import type { SuccessorRows } from "../../executor/project-executor-protocol.js"
-import { createProjectExecutorGenerations, executionAskerOf, readAskerOf, type ProjectExecutorGeneration } from "../../executor/project-executor-generations.js"
+import { createProjectExecutorGenerations, executionAskerOf, ProjectExecutorInterruptLost, readAskerOf, type ProjectExecutorGeneration } from "../../executor/project-executor-generations.js"
 import { spawnProjectStateWorker } from "../../project-state/project-state-worker-spawner.js"
+import type { ProjectRecovery } from "../../project-state/project-state-operation.js"
 import type { ProjectStateStandby } from "../../project-state/project-state-standby.js"
 import { createModuleTransports } from "../../executor/execution/module-transports.js"
 import { createNotifySeam } from "../../executor/execution/module-service-host.js"
@@ -71,6 +74,13 @@ export interface ProjectControlRuntimeOptions {
   readonly registry: AccountProjectRegistry
   readonly version: string
   readonly predecessorPids?: readonly number[]
+  readonly recovery?: ProjectRecovery
+  /** Records and releases witnesses for this project's executor generations. */
+  readonly recoveryHandoffs?: {
+    readonly prepare: (executorPid: number | undefined) => Promise<ProjectRecovery>
+    /** A potential continuation keeps the witness for background discovery. */
+    readonly finish: (handoffId: string, owed: boolean) => Promise<void>
+  }
   readonly releaseForHandoff?: () => Promise<boolean>
   /** Acquisition stays real; tests can hold a private endpoint before it accepts execution. */
   readonly listen?: Parameters<typeof createProjectExecutorClient>[0]["listen"]
@@ -164,7 +174,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     }), (owner) => owner.dispose())
     endStage = timeline.begin("state-spawn")
     options.onStartupStep?.({ step: "state-worker" })
-    const stateOwner = spawnProjectStateWorker(directories, directories.executionCwd, options.workerUrl, options.onStartupStep, options.stateStandby, options.predecessorPids)
+    const stateOwner = spawnProjectStateWorker(directories, directories.executionCwd, options.workerUrl, options.onStartupStep, options.stateStandby, options.predecessorPids, options.recovery)
     let finishClose: (() => Promise<void>) | undefined = undefined
     const state = scope.own("state", stateOwner.acquire(), async (owner) => {
       // Keep the holder through durable flush so a normal successor cannot
@@ -268,6 +278,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
         await record.owner.setReplacement(published)
       }).catch(onError)
     }
+    const { recoveryHandoffs } = options
     // The executor spawns before the state Worker answers so its module imports
     // overlap the Worker's startup; its admission queues on the Worker, and the
     // executor client wires nothing the executor can act through until the
@@ -276,9 +287,16 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     const generations = scope.own("executor", createProjectExecutorGenerations({
       log,
       ...(options.reportFault === undefined ? {} : { reportFault: options.reportFault }),
-      spawn: (next) => {
+      recovery: recoveryHandoffs && {
+        prepare: recoveryHandoffs.prepare,
+        // Release the witness to the account's background duty without
+        // making foreground executor acquisition wait for individual repairs.
+        finish: ({ handoffId }, handedOff, recoveryOwed) => recoveryHandoffs.finish(handoffId, !handedOff && recoveryOwed),
+      },
+      spawn: (next, prepareRecovery) => {
         const suffix = next === 1 ? "" : String(next)
         return createProjectExecutorClient({
+          ...(prepareRecovery ? { prepareRecovery } : {}),
           async admit() {
             startupTrace("executor generation admit start")
             const admission = await state.execution({ kind: "generation.admit", projectId, generation: next })
@@ -329,6 +347,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
         }
       },
       execution: (operation) => state.execution({ ...operation, projectId }),
+      interruptOwed: state.sessions.interruptOwed,
       onReset: () => resetExecution?.(),
       changed: () => options.replacement?.changed(),
       replacementRequested: () => options.replacement?.state().kind === "requested",
@@ -422,17 +441,28 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
         return undefined
       }
     }
-    const onServing = async <A>(asker: ReturnType<typeof executionAskerOf>, call: (runtime: Awaited<ProjectExecutorGeneration["owner"]["ready"]>) => Promise<A>): Promise<A> => {
+    const dispatch = async <C extends FrontendMutation>(command: C): Promise<MutationResult<C>> => {
+      const interrupt = command.type === "chat.interrupt" || command.type === "workflow.interrupt"
+      let bound: ProjectExecutorGeneration | undefined
       for (;;) {
-        if (stopping) throw new Error(PROJECT_CLOSING)
-        const record = await generations.serving(asker)
+        if (stopping && !bound) throw new Error(PROJECT_CLOSING)
+        const record = bound ?? await generations.serving(executionAskerOf(command))
+        if (interrupt) bound = record
         await replacementSent.settled()
-        if (stopping) throw new Error(PROJECT_CLOSING)
-        const taken = await onGeneration(record, call)
+        if (bound?.recovery) throw new ProjectExecutorInterruptLost(bound.recovery.attempt)
+        if (stopping) {
+          if (bound) await bound.owner.closed
+          if (bound?.recovery) throw new ProjectExecutorInterruptLost(bound.recovery.attempt)
+          throw new Error(PROJECT_CLOSING)
+        }
+        const taken = await onGeneration(record, (runtime) => runtime.dispatch(command)).catch((error: unknown) => {
+          if (interrupt && error instanceof ProjectExecutionChannelDetached) return undefined
+          throw error
+        })
         if (taken) return taken.answer
+        if (bound?.recovery) throw new ProjectExecutorInterruptLost(bound.recovery.attempt)
       }
     }
-    const dispatch = <C extends FrontendMutation>(command: C): Promise<MutationResult<C>> => onServing(executionAskerOf(command), (runtime) => runtime.dispatch(command))
     function query<Q extends RuntimeQuery>(request: Q, queryOptions?: RuntimeQueryOptions): Promise<RuntimeQueryResult<Q>>
     // oxlint-disable-next-line eslint/no-inner-declarations -- overload keeps query/result discrimination at the runtime boundary
     async function query(request: RuntimeQuery, queryOptions?: RuntimeQueryOptions): Promise<RuntimeQueryResult<RuntimeQuery>> {
@@ -478,6 +508,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     options.onStartupStep?.({ step: "project-runtime" })
     const client = scope.own("client", createProjectControlClient({
       state, executor: executionClient, directories,
+      resolveWorkflowInterrupt: (id, targets) => resolveWorkflowInterrupt(state, id, "person", targets),
       history,
       awaitGenerationRecovery: async () => {
         await generations.current.recovery?.attempt
@@ -539,6 +570,14 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
       },
       blockers: runtimeBlockers,
       syncReplacement: () => syncReplacement(generations.current),
+      /** Checks one lost generation for wakeable work after its claims have
+       *  settled. A failed claim rejects so the account keeps its witness. */
+      async recoveryReady(handoffId: string): Promise<boolean> {
+        const ready = await state.control({ kind: "recovery.ready", handoffId })
+        if (ready.kind === "failed") throw ready.error
+        if (ready.kind !== "ok") throw new Error(`Project recovery readiness was refused: ${ready.kind === "refused" ? ready.reason : ready.kind}`)
+        return (await plannedContinuationsFor(state, handoffId)).length > 0
+      },
       /** One half of a planned replacement's handoff in this project's
        *  executor: the cut before the old build stops, or the resume after
        *  the new one opens the project. A generation that is recovering from

@@ -5,7 +5,7 @@ import { decodeRecoverableCheckpoint, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND } fro
 import { QUEUED_USER_INPUT_IN_FLIGHT_KIND, decodeQueuedUserInputCell } from "../conversation/queued-user-inputs.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, decodeQueuedBackgroundNotification } from "../conversation/queued-background-notifications.js"
 import { decodeUsageSettlementCheckpoint, USAGE_SETTLEMENT_IN_FLIGHT_KIND } from "./usage-settlement.js"
-import { decodePlannedSessionContinuation, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../control/planned-session-continuation.js"
+import { decodePlannedSessionContinuation, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../conversation/tree/planned-continuation-cell.js"
 
 /** Moves the ordered recovery cells whose family proves one conversation.
  * Damaged and unknown cells retain their exact bytes under the residual owner. */

@@ -1,5 +1,7 @@
 import type { AuthContext } from "../../../infra/providers/auth/auth-context.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
+import { isRecord } from "../../../infra/guards/record.js"
+import { currentToolState } from "../../session/conversation/conversation-projection.js"
 import { emitBackgroundCommandRecorded, emitToolExecutionOutput, emitToolExecutionOutputRecorded } from "../../agent-runtime/runner/emit.js"
 import type { EmitFn } from "../../../infra/substrate/events/event-bus.js"
 import type { ConnectionState } from "../../../infra/substrate/events/output-blocks.js"
@@ -50,7 +52,8 @@ import type { CommandEvidenceSource } from "../attempt/command-evidence.js"
 import type { WorkflowAgentInput, WorkflowAgentInputs } from "./agent-inputs.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { startedAgents } from "../../../workflows/vm/host/host-commit-controller.js"
-import { awaitPlannedChildResumes } from "../../session/control/planned-session-continuation.js"
+import { restoreChildWork } from "../../session/control/children/restored-child-work.js"
+import { readPlannedSessionContinuationAsync } from "../../session/conversation/tree/planned-continuation-cell.js"
 import { createWorkflowTurnInterruptions, type WorkflowTurnInterruptions } from "./turn-interruptions.js"
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
 import { briefEntryId, recordedEntryBrief } from "../../session/conversation/tree/brief-entry.js"
@@ -255,11 +258,20 @@ export function createWorkerCallback(
 
     // A fresh agent's tree is empty until its brief commits as its opening
     // turn, under the agent's brief entry id.
-    const fresh = Object.keys((await resources.conversation.getState()).entriesById).length === 0
+    const tree = await resources.conversation.getState()
+    const fresh = Object.keys(tree.entriesById).length === 0
     // Count the committed conversation, not model context: compaction can hide
     // earlier calls from context while they still belong to this attempt.
     // The parked count of the live view reads the same rule.
-    const toolUseIds = conversationToolUseIds(await resources.conversation.getState())
+    const toolUseIds = conversationToolUseIds(tree)
+    if (!fresh) {
+      const saved = (await currentToolState(tree, "handoff")).find(([id]) => id === attempt.id)
+      if (saved) {
+        const handoff: unknown = JSON.parse(saved[1])
+        if (!isRecord(handoff)) throw new Error("The workflow agent's saved handoff is unreadable")
+        return { output: "completed", handoffContent: handoff, durationMs: 0, toolUses: toolUseIds.length }
+      }
+    }
     // The agent's own input and its own events: every event it emits names
     // the agent's own session, so a client tells the agents that run at the
     // same time apart.
@@ -344,7 +356,7 @@ export function createWorkerCallback(
     observers.reset()
 
     const stepOutput = resolvedAgent.output
-    const handoffSchema = stepOutput ? handoffToolSchemaFromOutput(stepOutput) : undefined
+    const handoffSchema = stepOutput ? { ...handoffToolSchemaFromOutput(stepOutput), attemptId: attempt.id } : undefined
 
     // Captured by the handoff tool's in-memory sink. Null until the worker
     // submits a handoff; the orchestrator records the fact from this content.
@@ -508,7 +520,7 @@ export function createWorkerCallback(
             runnerAssembled = true
             slot.modules = modules
             for (const resolve of moduleWaiters.get(conversationId) ?? []) resolve(modules)
-            if (firstGeneration) await awaitPlannedChildResumes({ reader: eventStore, projectionReader: opts.projectionReader, parentSessionId: sessionId, parentConversationId: conversationId })
+            if (firstGeneration) await restoreChildWork({ reader: eventStore, projectionReader: opts.projectionReader, parentSessionId: sessionId, parentConversationId: conversationId, tasks: background.tasks })
           },
         },
         sessionEventWriter: resources.eventWriter,
@@ -572,7 +584,10 @@ export function createWorkerCallback(
     reportToolUses()
     const initialEnd = await readChatTurnEndEvidence(opts.projectionReader, conversationId)
     const initialQueue = await loadQueueSnapshotFromReader(opts.projectionReader, workflowId)
-    agentInput.initialize(startedAgents(initialQueue).find(({ attemptId }) => attemptId === attempt.id)?.agent, initialEnd?.turnEnd, initialEnd?.timestamp)
+    // The workflow has one handoff, but each capacity wait belongs to
+    // its own member. Reopening a sibling must not spend this member's wait.
+    const capacity = !fresh && (await readPlannedSessionContinuationAsync(opts.projectionReader, sessionId))?.continuesAt !== undefined
+    agentInput.initialize(startedAgents(initialQueue).find(({ attemptId }) => attemptId === attempt.id)?.agent, initialEnd?.turnEnd, initialEnd?.timestamp, capacity)
     slots.set(attempt.id, slot)
     const unregister = registerLiveSessionControl(eventStore, {
       sessionId,

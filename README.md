@@ -64,7 +64,7 @@ For interactive Claude sign-in, Anthropic's Claude engine handles the login and 
 
 ## Unattended work and recovery
 
-Run the work on your machine or a server. You can close the terminal without stopping the job. Choose **Interrupt** to pause a turn or **Close chat** to close the chat. If Flywheel stops unexpectedly, you can pick up where you left off.
+Run the work on your machine or a server. You can close the terminal without stopping the job. Choose **Interrupt** to pause a turn or **Close chat** to close the chat. If Flywheel crashes or restarts, running work resumes on its own.
 
 If every eligible account runs out of quota, your chat can wait for the reset and continue automatically. During a planned update, Flywheel hands running commands and turns to the new release.
 

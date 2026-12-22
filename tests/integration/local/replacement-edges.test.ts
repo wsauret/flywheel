@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from "bun:test"
 import { SERVE_EXIT } from "../../../src/cli/account-service/serve-contract.js"
 import { declinedByPausedProject } from "../../../src/protocol/client/runtime/connection-failures.js"
 import { joinIsolatedAccountService } from "./_account-service.js"
-import { createReplacementHarness, launchWorkflow, openChat, sessionRow, startHeldChat, systemRows, until } from "./_replacement-harness.js"
+import { answerChoice, createReplacementHarness, launchWorkflow, openChat, sessionRow, sessionStatus, startHeldChat, systemRows, until } from "./_replacement-harness.js"
 import { TASKS, type TaskKey } from "./_replacement-provider.js"
 
 // The edges of a planned replacement's cut. The owner begins the stop once
@@ -35,19 +35,70 @@ async function continuedOnce(keys: readonly TaskKey[]): Promise<void> {
   for (const key of keys) expect(provider.trace(key).crashRecorded).toBe(0)
 }
 
+test("executor loss without a client continues only the running chat and preserves the open question, closed chat and idle chat", async () => {
+  const project = makeProject("executor-loss")
+  const first = await harness.attach(project)
+  let chat: string
+  let closed: string
+  let ask: string
+  let executor: number
+  try {
+    const idle = await openChat(first.client, "idle")
+    await until("idle reply received", async () => provider.trace("idle").requests, (count) => count === 1)
+    await until("chat at rest", () => sessionStatus(first.client, idle), (status) => status?.activity === "idle")
+    expect((await sessionRow(first.client, idle)).lifecycleState).toBe("active")
+    closed = await startHeldChat(first.client, provider, "first")
+    expect(await first.client.dispatch({ type: "session.close", sessionId: closed })).toMatchObject({ ok: true })
+    await until("chat closed", () => sessionRow(first.client, closed), (row) => row.lifecycleState === "inactive")
+    ask = await openChat(first.client, "ask")
+    await until("open question", async () => (await first.client.query({ type: "questionSnapshot", sessionIds: [ask] })).views[0]?.view, (view) => !!view)
+    chat = await startHeldChat(first.client, provider, "chat")
+    executor = await executorOf(project)
+  } finally {
+    await first.dispose()
+  }
+  const service = harness.serviceIdentity()
+  if (!service) throw new Error("the account service exited before the executor")
+  process.kill(executor, "SIGKILL")
+  await until("executor recovered without a client", async () => provider.trace("chat").requests, (count) => count === 2)
+  expect(harness.serviceIdentity()?.pid).toBe(service.pid)
+  expect(await executorOf(project)).not.toBe(executor)
+  await until("the original chat committed its answer without a client", async () => entriesCarrying(project, chat, "chat finished."), (count) => count === 1)
+  const viewer = await harness.attach(project)
+  try {
+    expect((await systemRows(viewer.client, chat)).filter((row) => row.startsWith("Interrupted") || row === "Resumed")).toEqual(["Interrupted by an unexpected exit", "Resumed"])
+    expect((await sessionRow(viewer.client, closed)).lifecycleState).toBe("inactive")
+    expect(provider.trace("ask").requests).toBe(1)
+    const question = harness.toolUseIdFor(project, ask, "ask-1")
+    expect(await answerChoice(viewer.client, ask, question, "Yes")).toMatchObject({ ok: true })
+    await until("answer delivered", async () => provider.trace("ask").requests, (count) => count === 2)
+    await until("the question's turn committed its answer", async () => entriesCarrying(project, ask, "Continuing after the answer."), (count) => count === 1)
+    expect(provider.trace("ask")).toMatchObject({ requests: 2, continued: 0, crashContinuations: 0, crashRecorded: 0 })
+    expect(provider.trace("chat")).toMatchObject({ requests: 2, continued: 0, crashContinuations: 1, crashRecorded: 1 })
+    expect(provider.trace("idle").requests).toBe(1)
+    expect(provider.trace("first").requests).toBe(1)
+    expect(harness.allContinuationSessions(project)).toEqual([])
+  } finally {
+    await viewer.dispose()
+    await stopAccountService()
+  }
+}, 180_000)
+
 describe("the edges of a planned replacement's cut", () => {
-  test("work admitted while the cut settles, a message on a second surface, a workflow step that starts, and a project that opens, is resumed by the successor", async () => {
+  test("the successor continues late admissions across surfaces and projects but honors a person's interrupt after the cut", async () => {
     const projectA = makeProject("project-a")
     const projectB = makeProject("project-b")
     const projectC = makeProject("project-c")
     const firstA = await harness.attach(projectA)
     const firstB = await harness.attach(projectB)
     let cutFirst: string
+    let interrupted: string
     let lateChat: string
     let lateWorkflow: string
     let lateOpen: string
     try {
       cutFirst = await startHeldChat(firstA.client, provider, "cutFirst")
+      interrupted = await startHeldChat(firstA.client, provider, "person")
       await startHeldChat(firstB.client, provider, "holding")
       setInstalledBuild("build-new", "1.0.0")
       const release = lockStore(projectB)
@@ -61,6 +112,9 @@ describe("the edges of a planned replacement's cut", () => {
         const second = await harness.attachWhileDraining(projectA)
         const opener = await harness.attachWhileDraining(projectC)
         try {
+          await interruptRecorded(projectA, interrupted)
+          expect(await second.client.dispatch({ type: "chat.interrupt", sessionId: interrupted })).toMatchObject({ ok: true })
+          await until("the person's interrupt superseded the cut", () => systemRows(second.client, interrupted), (rows) => rows.includes("Interrupted"))
           lateChat = await startHeldChat(second.client, provider, "lateChat")
           lateWorkflow = await launchWorkflow(second.client, "lateWorkflow")
           await provider.entered("lateWorkflow")
@@ -83,6 +137,7 @@ describe("the edges of a planned replacement's cut", () => {
     const [handoff, ...others] = handoffRows()
     expect(others).toEqual([])
     const handoffId = handoff?.handoffId
+    expect(continuationRows(projectA, [interrupted]).get(interrupted)).toEqual([])
     expect(continuationRows(projectA, [lateChat, lateWorkflow])).toEqual(new Map([
       [lateChat, [expect.objectContaining({ version: 3, target: { kind: "chat", sessionId: lateChat }, handoffId })]],
       [lateWorkflow, [expect.objectContaining({ version: 3, target: { kind: "workflow", workflowId: lateWorkflow }, handoffId })]],
@@ -96,6 +151,7 @@ describe("the edges of a planned replacement's cut", () => {
     // The step continues in its own conversation, the held request and then
     // the continued one, and never starts again.
     expect(provider.trace("lateWorkflow").requests).toBe(2)
+    expect(provider.trace("person").requests).toBe(1)
     await stopAccountService()
   }, 240_000)
 

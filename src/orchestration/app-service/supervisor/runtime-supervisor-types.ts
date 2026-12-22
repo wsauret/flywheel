@@ -123,6 +123,8 @@ export interface RuntimeSupervisorDeps {
    *  owner of a step that decides a session's planned continuation, so the
    *  cut's steps and a person's interrupt of a session take turns. */
   readonly continuationLanes: ContinuationLanes
+  /** For an Interrupt at rest, settles the named claims before it reads authority. */
+  readonly settleInterruptRecovery?: (sessionIds: readonly string[]) => Promise<void>
   /** Whether a client holds the project as this supervisor stops, as the
    *  account's stop request says. Each tab such a client shows attaches its
    *  session again, so the stop keeps every empty chat for it. A stop that no
@@ -248,12 +250,14 @@ export interface RuntimeSupervisor {
    *  and agent of a workflow by the runtime, each with continuation authority for
    *  `handoffId`, and returns the sessions it interrupted. */
   interruptForReplacement(handoffId: string): Promise<readonly string[]>
-  /** After a stop that followed a planned replacement's cut: how many rows
+  /** After a stop with a successor: how many rows
    *  its handoff holds in this project for the successor, the continuation
    *  rows of the sessions it resumes and the handover rows of the commands
    *  it adopts. Undefined before the stop, and after a stop that followed no
    *  cut. */
   replacementSuccessorRows(): SuccessorRows | undefined
-  disposeAll(): Promise<void>
+  /** Stops the served turns, carrying them under the replacement's handoff
+   *  or, for an ordinary exit, the serving generation's recovery handoff. */
+  disposeAll(recoveryHandoffId?: string): Promise<void>
 }
 

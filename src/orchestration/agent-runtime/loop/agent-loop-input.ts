@@ -54,13 +54,11 @@ export async function consumeAgentLoopMessageInput(
   return "continue";
 }
 
-/** A person's Resume of an interrupted turn: it starts the logical turn and
- *  records the continuation the model reads. The turn-end record before it
- *  says who interrupted the turn; this is the only message that asks the
- *  model to continue. */
-export async function consumeAgentLoopResumeInput(startLogicalTurn: boolean, effects: MessageInputEffects): Promise<"continue"> {
+/** Start a resumed turn and record the continuation before its request.
+ *  Only automatic crash recovery uses the unexpected-exit message. */
+export async function consumeAgentLoopResumeInput(startLogicalTurn: boolean, effects: MessageInputEffects, recovery = false): Promise<"continue"> {
   if (startLogicalTurn) effects.logicalTurnStarted("user");
-  await effects.pushUser(CONTINUATION_MESSAGES.resumed, false);
+  await effects.pushUser(recovery ? CONTINUATION_MESSAGES.unexpected_exit : CONTINUATION_MESSAGES.resumed, false);
   effects.visibleReplyRequired();
   return "continue";
 }

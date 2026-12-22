@@ -30,6 +30,7 @@ describe("a restored background wait", () => {
   // the reopen's hold (PI-INTERACTION-119). It waits for the person.
   it.each([
     { label: "a completion", end: interruptedTurnEnd("replacement"), message: "The build completed while the runtime was down.", requests: 1 },
+    { label: "a completion after an authorized crash", end: { reason: "crash", recovery: true } as const, message: "The build completed while the runtime was down.", requests: 1 },
     { label: "a Resume that already began", end: interruptedTurnEnd("replacement"), message: CONTINUATION_MESSAGES.resumed, requests: 0 },
     { label: "the notice of the command Close chat ended", end: interruptedTurnEnd("close"), message: "Background command ended by signal SIGTERM", requests: 0 },
   ])("reads $label committed during downtime without an unsolicited request or continuation", async ({ end, message, requests }) => {
@@ -55,8 +56,21 @@ describe("a restored background wait", () => {
         expect(JSON.stringify(calls[0])).toContain(message)
         expect(JSON.stringify(calls[0])).not.toContain("nothing_pending")
         expect(JSON.stringify(calls[0])).not.toContain(CONTINUATION_MESSAGES.resumed)
+        if (end.reason === "crash") {
+          expect(JSON.stringify(calls[0])).toContain(CONTINUATION_MESSAGES.unexpected_exit)
+          const tree = await tryOpenConversationTree({ sessionId: "chat-restored", conversationId: "conversation-restored", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+          if (!tree) throw new Error("Missing restored conversation")
+          try {
+            const branch = await tree.getBranch()
+            const marker = branch.findIndex((entry) => entry.kind === "message" && entry.message.kind === "user" && entry.message.content === CONTINUATION_MESSAGES.unexpected_exit)
+            expect(marker).toBeGreaterThan(branch.findIndex((entry) => entry.kind === "message" && entry.message.kind === "user" && entry.message.content === message))
+            expect(branch[marker + 1]).toMatchObject({ kind: "message", message: { kind: "assistant" } })
+          } finally {
+            tree.dispose()
+          }
+        }
       }
-      if (end.closed !== true) return
+      if (end.reason !== "paused" || end.closed !== true) return
       // A later completion, such as a workflow's, is recorded too; Resume continues with both.
       expect(await chat.messageState()).toBe("interrupted")
       chat.backgroundTasks.track({ done: later.promise, meta: { id: "workflow", type: "background_command", description: "workflow" } })
@@ -174,9 +188,11 @@ describe("a restored background wait", () => {
   // intervening history changes which wait survived, not the cut's authority.
   const replacement = interruptedTurnEnd("replacement")
   const crash = { reason: "crash" } as const
+  const recovery = { reason: "crash", recovery: true } as const
   it.each([
     { kind: "process", end: replacement },
     { kind: "process", end: crash },
+    { kind: "process", end: recovery },
     { kind: "reply", end: replacement },
     { kind: "reply", end: crash },
     { kind: "held_peer", end: crash },
@@ -235,7 +251,11 @@ describe("a restored background wait", () => {
       await chat.hold()
       await parked(1)
       expect(calls).toHaveLength(0)
-      expect((await readChatTurnEndEvidence(asAsyncEventReadSurface(store), "conversation-restored", { restoreWait: true }))?.restoredWait).toEqual({ ...(seconds[kind] === undefined ? {} : { expiry: { seconds: seconds[kind], deadlineMs: finishedAt + seconds[kind] * 1000 } }), replyWaitIds: kind === "reply" ? ["wait-build"] : [], ...(end.reason === "crash" ? { parkOnly: true } : {}) })
+      expect((await readChatTurnEndEvidence(asAsyncEventReadSurface(store), "conversation-restored", { restoreWait: true }))?.restoredWait).toEqual({
+        ...(seconds[kind] === undefined ? {} : { expiry: { seconds: seconds[kind], deadlineMs: finishedAt + seconds[kind] * 1000 } }),
+        replyWaitIds: kind === "reply" ? ["wait-build"] : [],
+        ...(end.reason === "crash" ? ("recovery" in end ? { recovery: true } : { parkOnly: true }) : {}),
+      })
       expect(await chat.messageState()).toBe("waiting_on_work")
       if (kind === "reply") {
         await dropReplyWait(asAsyncEventWriter(store), "chat-restored", { addresseeSessionId: "child", toolUseId: "wait-build" })
@@ -248,6 +268,7 @@ describe("a restored background wait", () => {
       expect(calls).toHaveLength(1)
       expect(JSON.stringify(calls[0])).toContain(kind === "reply" ? "The child replied." : "build completed")
       expect(JSON.stringify(calls[0])).not.toContain(CONTINUATION_MESSAGES.resumed)
+      if ("recovery" in end) expect(JSON.stringify(calls[0])).toContain(CONTINUATION_MESSAGES.unexpected_exit)
     } finally {
       task.resolve({ status: "completed", content: "" })
       await chat.dispose()
@@ -264,14 +285,14 @@ describe("a restored background wait", () => {
     await after?.(tree)
   }
 
-  it("lets the person interrupt and resume a restored wait while both commands still run", async () => {
+  it.each([replacement, recovery])("lets the person interrupt and resume a restored wait after $reason while both commands still run", async (end) => {
     const projectRoot = temporary("chat-restored-interrupt-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
     let waiting: boolean | undefined
     const { chat, calls, parked, turnEnds } = await createStoredChatSession({
       sessionId: "chat-restored", conversationId: "conversation-restored", projectRoot,
       reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
-      seed: seedWait(interruptedTurnEnd("replacement")),
+      seed: seedWait(end),
       overrides: { updateEntry: (patch) => { waiting = patch.waitingOnBackgroundWork ?? waiting } },
     })
     const commands = ["first", "second"].map((id) => ({ id, done: Promise.withResolvers<BackgroundWorkResult>() }))
@@ -289,6 +310,7 @@ describe("a restored background wait", () => {
       expect(chat.resume({ announce: true })).toBe(true)
       await parked(3)
       expect(JSON.stringify(calls[0])).toContain(CONTINUATION_MESSAGES.resumed)
+      expect(JSON.stringify(calls[0])).not.toContain(CONTINUATION_MESSAGES.unexpected_exit)
       expect(chat.backgroundTasks.awaitedTaskCount()).toBe(2)
     } finally {
       for (const { done } of commands) done.resolve({ status: "completed", content: "finished" })

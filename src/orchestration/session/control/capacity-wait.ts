@@ -29,14 +29,8 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { capacityWaitReasonText, type CapacityWaitReason, type SessionNotice } from "../../../infra/substrate/events/session-notice.js"
-import {
-  authorizePlannedSessionContinuation,
-  capacityContinuations,
-  continuationTargetId,
-  readPlannedSessionContinuationAsync,
-  retirePlannedSessionContinuation,
-  type PlannedContinuationTarget,
-} from "./planned-session-continuation.js"
+import { authorizePlannedSessionContinuation, capacityContinuations, retirePlannedSessionContinuation } from "./planned-session-continuation.js"
+import { continuationTargetId, readPlannedSessionContinuationAsync, type PlannedContinuationTarget } from "../conversation/tree/planned-continuation-cell.js"
 
 const log = Log.create({ service: "capacity-wait" })
 

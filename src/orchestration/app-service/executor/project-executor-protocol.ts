@@ -138,6 +138,8 @@ const ReplacementStateSchema: Schema.Codec<ReplacementState> = Schema.Union([
 ])
 
 /** Lifecycle commands cannot execute arbitrary commands or advertise runtime success.
+ *  `start` supplies the recovery handoff recorded for this generation.
+ *  A planned replacement supplies its own handoff instead at the cut.
  *  `stop` says whether a client holds the project as it stops: each tab such
  *  a client shows attaches its session again, so the stop keeps an empty
  *  chat for it (ARCH-RUNTIME-024).
@@ -161,7 +163,7 @@ const ReplacementStateSchema: Schema.Codec<ReplacementState> = Schema.Union([
  *  changes and again on every reattach. */
 const PROJECT_EXECUTOR_COMMAND_KINDS = ["start", "start_chat_default", "stop", "blockers", "replacement", "interrupt_for_replacement", "continue_after_replacement", "capacity_wake_recorded", "continue_capacity_waits", "login_shell_path", "processor_holds"] as const
 const ProjectExecutorCommandSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("start"), chatDefault: RuntimeChatDefaultSchema }),
+  Schema.Struct({ kind: Schema.Literal("start"), chatDefault: RuntimeChatDefaultSchema, recoveryHandoffId: Schema.optionalKey(NonEmptyString) }),
   Schema.Struct({ kind: Schema.Literal("start_chat_default") }),
   Schema.Struct({ kind: Schema.Literal("stop"), clientsHold: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("blockers"), id: PositiveInteger }),

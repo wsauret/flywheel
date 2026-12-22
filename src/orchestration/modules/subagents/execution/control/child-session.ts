@@ -11,11 +11,11 @@ import { waitWithin } from "../../../../session/control/resume-deadline.js"
 
 /** The latest cut of a subagent that no process runs now. A live run has no
  *  cut: it works. */
-async function subagentCut({ sessionId, reader, projectionReader }: ChildSessionTarget): Promise<ChildCut | undefined> {
+async function subagentCut({ sessionId, session, reader, projectionReader }: ChildSessionTarget): Promise<ChildCut | undefined> {
   if (liveChildRun(reader, sessionId)) return undefined
   const run = (await readSubagentRuns(projectionReader, sessionId)).at(-1)
   if (!run) return undefined
-  const cutByInterrupt = run.status === "paused" || run.status === "interrupted"
+  const cutByInterrupt = run.status === "paused" || run.status === "interrupted" || (run.status === "created" && session.lifecycleState === "inactive")
   const recorded = cutByInterrupt && run.conversationId !== undefined ? await readPendingTurnEnd(projectionReader, run.conversationId) : undefined
   return subagentRunCut(run, recorded)
 }

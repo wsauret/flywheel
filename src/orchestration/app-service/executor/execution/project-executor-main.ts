@@ -216,13 +216,13 @@ export async function runProjectExecutorMain(): Promise<void> {
       lifecycle, log, processor: sharedProcessorClaims(),
       end: (reason) => channels.close(reason),
       handlers: {
-        async start(chatDefault) {
+        async start(chatDefault, recoveryHandoffId) {
           if (stopping) throw new Error("project executor is stopping")
           starting = (async () => {
             runtime = await createProjectExecutionRuntime({
               ...init.directories, projectLabel: init.projectLabel, workerUrl: init.workerUrl, state, accountPid: init.accountPid, launcher,
               persistentProcesses, allowPersistentProcesses: init.allowPersistentProcesses,
-              notify, interactive: true, chatDefault, recordCapacityWake,
+              notify, interactive: true, chatDefault, recordCapacityWake, recoveryHandoffId,
             })
             // A report without an id tells the account that the list
             // changed. The account keeps the list as the latest one, and a

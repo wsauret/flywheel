@@ -4,7 +4,8 @@ import { EventStoreWriterService } from "../../../../../../src/infra/substrate/s
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { capacityContinuer } from "../../../../../../src/orchestration/app-service/executor/execution/capacity-wait-continuation.js"
 import { capacityWaitAuthority, registerCapacityWaits } from "../../../../../../src/orchestration/session/control/capacity-wait.js"
-import { authorizePlannedSessionContinuation, readPlannedSessionContinuationAsync, type PlannedContinuationTarget } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { authorizePlannedSessionContinuation } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { readPlannedSessionContinuationAsync, type PlannedContinuationTarget } from "../../../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, resumeDispatch, type SupervisorTestContext } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 

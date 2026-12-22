@@ -29,7 +29,7 @@ import { readConversationCheckpoint } from "./conversation-records/conversation-
 import { readConversationPromptBaseline } from "./conversation-records/conversation-prompt-baseline.js"
 import { buildSessionForkedFact } from "./metadata/session-fork-facts.js"
 import { contextUtilizationFromProjection, createBudgetProjection } from "./runtime-facts/budget-projection.js"
-import { createSessionLifecyclePublication } from "./publication/session-lifecycle-publication.js"
+import { createSessionLifecyclePublication, type SessionActivationGuard } from "./publication/session-lifecycle-publication.js"
 import { listActiveSessionCandidateIds } from "./metadata/session-metadata-projection.js"
 import type { SessionLifecycleState } from "./metadata/types.js"
 import {
@@ -112,7 +112,7 @@ export interface SessionManager extends SessionMetadataReader {
    * commit, then installs the process-local active-owner marker. A first fact
    * that carries `expectedSeq` sets the guard: the sequence the caller read
    * before it decided to activate. */
-  publishActivation(id: string, facts: readonly GuardedEventStoreAppend[]): Promise<void>
+  publishActivation(id: string, facts: readonly GuardedEventStoreAppend[], guard?: SessionActivationGuard): Promise<void>
   /** Returns whether the label write was accepted (see SessionMetadataStore.updateLabel). */
   updateLabel(id: string, labels: { label?: string; shortLabel?: string }, source: SessionLabelSource): Promise<boolean>
   updateChatMetadata(id: string, patch: { providerConversationId?: string; seedContext?: string }): Promise<void>
@@ -582,10 +582,10 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager {
     })
   }
 
-  async function publishActivation(id: string, facts: readonly GuardedEventStoreAppend[]): Promise<void> {
+  async function publishActivation(id: string, facts: readonly GuardedEventStoreAppend[], guard?: SessionActivationGuard): Promise<void> {
     return serializeStructuralMutation(async () => {
       if (await childDeletion.blocksLaunch(id)) throw new Error(`Session ${id} is pending deletion`)
-      await lifecycle.publishActivation(id, facts)
+      await lifecycle.publishActivation(id, facts, guard)
     })
   }
 

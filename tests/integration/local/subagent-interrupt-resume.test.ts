@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import * as path from "node:path"
 
@@ -6,15 +6,15 @@ import { isRuntimeListening } from "../../../src/cli/account-service/runtime-att
 import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-identity-record.js"
 import { serveLaneFor } from "../../../src/infra/platform/cli-subprocess.js"
 import { accountServeRecordPath, accountServeSocketPath, accountServeTokenPath, resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
-import { openReadonlyEventReader } from "../../../src/infra/substrate/store/sqlite-event-store.js"
 import { loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../src/orchestration/session/command-handover.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../src/orchestration/session/control/planned-session-continuation.js"
+import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
 import { createAccountAttachResponseReader, encodeAccountAttach } from "../../../src/protocol/runtime/account-attach.js"
 import type { FrontendOutputBlock, RuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
-import { defaultRoleSlots } from "../../../src/orchestration/config/models/role-selection.js"
-import { ROLE_MODEL_DEFAULTS } from "../../../src/orchestration/config/models/role-model-defaults.js"
+import { writeFixtureAccountConfig } from "./_fixture-account.js"
 import { attachAccountProject, joinIsolatedAccountService, startIsolatedAccountService } from "./_account-service.js"
+import { readStoreFile } from "./_replacement-harness.js"
+import { isSessionTitleRequest } from "./_session-title-request.js"
 import { descendantProcesses } from "../../helpers/real-process-fixture.js"
 import { socketTemporaryRoot } from "../../helpers/directories.js"
 
@@ -90,6 +90,7 @@ function startProvider() {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0,
     async fetch(request) {
       const pathname = new URL(request.url).pathname
       if (pathname.endsWith("/models")) {
@@ -97,11 +98,10 @@ function startProvider() {
       }
       const body: unknown = await request.json()
       const text = userText(body)
-      // A request without tools is a title request; a well-formed title
-      // keeps the title generator from retrying for the whole run.
+      const turn = requestHasTools(body) && !isSessionTitleRequest(body)
       let delta: SseData = { content: "TITLE: Fixture session\nSHORT: Fixture" }
       let finishReason = "stop"
-      if (requestHasTools(body) && text.includes(CHILD_TASK)) {
+      if (turn && text.includes(CHILD_TASK)) {
         childRequests += 1
         childEntered.resolve()
         await childRelease.promise
@@ -111,27 +111,27 @@ function startProvider() {
           delta = toolCallDelta(HANDOFF_CALL_ID, "handoff", { summary: "Child finished the fixture task." })
           finishReason = "tool_calls"
         }
-      } else if (requestHasTools(body) && text.includes(HELD_TURN)) {
+      } else if (turn && text.includes(HELD_TURN)) {
         if (hasToolResult(body, HELD_SHELL_CALL_ID)) {
           delta = { content: "Held turn finished." }
         } else {
           delta = toolCallDelta(HELD_SHELL_CALL_ID, "bash", { command: `while [ ! -e ${JSON.stringify(heldTurnRelease)} ]; do sleep 0.05; done` })
           finishReason = "tool_calls"
         }
-      } else if (requestHasTools(body) && text.includes("subagent_notifications")) {
+      } else if (turn && text.includes("subagent_notifications")) {
         notificationRequests += 1
         delta = { content: "Parent finished." }
-      } else if (requestHasTools(body) && text.includes("child_interrupted_notification")) {
+      } else if (turn && text.includes("child_interrupted_notification")) {
         // Only the runtime's interrupt reaches the parent as a notice (PI-AGENT-025); a person's interrupt must not.
         interruptNotices += 1
         delta = { content: "Parent left the interrupted child." }
-      } else if (requestHasTools(body) && hasToolResult(body, DISPATCH_CALL_ID)) {
+      } else if (turn && hasToolResult(body, DISPATCH_CALL_ID)) {
         // Every wait call carries a fresh id: the parent's conversation
         // rejects a repeated tool use id.
         waitCalls += 1
         delta = toolCallDelta(`wait-${waitCalls}`, "process", { action: "wait" })
         finishReason = "tool_calls"
-      } else if (requestHasTools(body) && text.includes(PARENT_TASK)) {
+      } else if (turn && text.includes(PARENT_TASK)) {
         delta = toolCallDelta(DISPATCH_CALL_ID, "subagent", {
           persona: "explorer",
           description: "Fixture child",
@@ -155,6 +155,7 @@ function startProvider() {
     releaseChild: () => { childRelease.resolve() },
     releaseHeldTurn: () => { fs.writeFileSync(heldTurnRelease, "") },
     childRequests: () => childRequests,
+    waitCalls: () => waitCalls,
     notificationRequests: () => notificationRequests,
     interruptNotices: () => interruptNotices,
     /** Arms the next case: the child is held again and the counters restart. */
@@ -169,21 +170,6 @@ function startProvider() {
     },
     stop: () => { server.stop(true) },
   }
-}
-
-function writeAccountConfig(providerPort: number): void {
-  const authDirectory = path.join(userDataRoot, "auth", "profiles", "default")
-  fs.mkdirSync(authDirectory, { recursive: true })
-  for (const dir of [userDataRoot, path.join(userDataRoot, "auth"), path.join(userDataRoot, "auth", "profiles"), authDirectory]) fs.chmodSync(dir, 0o700)
-  const roles = new Set([...defaultRoleSlots().map((slot) => slot.roleId), ...Object.keys(ROLE_MODEL_DEFAULTS)])
-  fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), [
-    "[custom_providers.fixture]",
-    `base_url = ${JSON.stringify(`http://127.0.0.1:${providerPort}/v1`)}`,
-    `models = [${JSON.stringify(MODEL)}]`,
-    "",
-    ...[...roles].flatMap((role) => [`[roles.${JSON.stringify(role)}]`, `model = ${JSON.stringify(MODEL)}`, 'effort = "low"', ""]),
-  ].join("\n"))
-  fs.writeFileSync(path.join(authDirectory, "auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "fixture-placeholder-key" } }), { mode: 0o600 })
 }
 
 /** The build the serve fixture reads as the account's installed build. */
@@ -293,12 +279,8 @@ async function stopAccountService(): Promise<void> {
 /** How many sessions of the project hold a row a planned replacement left
  *  for its successor: a command to adopt or a turn to continue. */
 function successorRows(): number {
-  const reader = openReadonlyEventReader(resolveEventStoreDbFile(project))
-  try {
-    return reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND).length + reader.sessionsWithInFlight(PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND).length
-  } finally {
-    reader.close()
-  }
+  return readStoreFile(resolveEventStoreDbFile(project), (reader) =>
+    reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND).length + reader.sessionsWithInFlight(PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND).length)
 }
 
 /** Lets the handed-over shell command end, and starts the next service as
@@ -351,17 +333,21 @@ async function resumeUnderShownParent(client: RuntimeClient, parent: string, chi
   expect(await parentCard(client, parent)).toMatchObject({ status: "completed" })
 }
 
-/** The child's latest run as the project store records it. */
-function durableChildRun(childSessionId: string) {
-  const reader = openReadonlyEventReader(resolveEventStoreDbFile(project))
-  try {
-    return loadSubagentRunsFromEvents(reader.read({ aggregateId: `session:${childSessionId}`, types: SUBAGENT_RUN_FACT_TYPES })).at(-1)
-  } finally {
-    reader.close()
-  }
+/** Every run of the child, so a new run cannot pass as a continuation. */
+function durableChildRuns(childSessionId: string) {
+  return readStoreFile(resolveEventStoreDbFile(project), (reader) =>
+    loadSubagentRunsFromEvents(reader.read({ aggregateId: `session:${childSessionId}`, types: SUBAGENT_RUN_FACT_TYPES })))
 }
 
 const provider = startProvider()
+
+beforeAll(async () => {
+  fs.mkdirSync(userDataRoot, { recursive: true })
+  fs.mkdirSync(path.join(project, ".git"), { recursive: true })
+  await writeFixtureAccountConfig(userDataRoot, { port: provider.port, model: MODEL })
+  setInstalledBuild("build-old", "0.9.0")
+  process.env.FLYWHEEL_TEST_INSTALLED_BUILD_FILE = buildFile
+})
 
 afterAll(async () => {
   await stopAccountService()
@@ -372,12 +358,6 @@ afterAll(async () => {
 
 describe("subagent interrupt and resume", () => {
   test("a person interrupts a running child, the parent keeps waiting on it without a notice, resume completes it exactly once, and neither the child nor a running shell command delays a replacement", async () => {
-    fs.mkdirSync(userDataRoot, { recursive: true })
-    fs.mkdirSync(path.join(project, ".git"), { recursive: true })
-    writeAccountConfig(provider.port)
-    setInstalledBuild("build-old", "0.9.0")
-    process.env.FLYWHEEL_TEST_INSTALLED_BUILD_FILE = buildFile
-
     const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
     const client = attached.client
     try {
@@ -465,19 +445,27 @@ describe("subagent interrupt and resume", () => {
       expect(await parentCard(client, parent)).toMatchObject({ status: "paused", pausedBy: "person" })
 
       await resumeUnderShownParent(client, parent, child, provider)
+      // The restart restored the parent's wait and never asked the model for it again.
+      expect(provider.waitCalls()).toBe(1)
     } finally {
       await second.dispose()
     }
   }, 180_000)
 
-  test("resume works after the service and its executor die by SIGKILL: the run reads interrupted by the exit, and resumes once", async () => {
+  async function recoverHeldChild() {
     provider.reset()
     await stopAccountService()
     const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
     let parent: string
     let child: string
+    let childRunId: string
     try {
       ;({ parent, child } = await dispatchHeldChild(first.client, provider))
+      const [run] = durableChildRuns(child)
+      if (!run) throw new Error("the held child has no run")
+      childRunId = run.childRunId
+      expect(provider.childRequests()).toBe(1)
+      expect(provider.waitCalls()).toBe(1)
       // The kill lands while the client still holds the parent open and the
       // child's request is still held: nothing graceful runs before it.
       await killAccountServiceUncleanly()
@@ -485,22 +473,52 @@ describe("subagent interrupt and resume", () => {
       await first.dispose()
     }
 
+    await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: TMP, projectRoot: TMP })
+    await until("the child continued without a client", async () => provider.childRequests(), (count) => count === 2)
+    expect(durableChildRuns(child)).toEqual([expect.objectContaining({ childRunId, parentSessionId: parent, status: "created", continuationCount: 1 })])
+    expect(provider.notificationRequests()).toBe(0)
+    return { parent, child, childRunId }
+  }
+
+  test("after SIGKILL the same child run continues without a client and wakes its waiting parent once", async () => {
+    const { parent, child, childRunId } = await recoverHeldChild()
+    provider.releaseChild()
+    await until("the parent woke without a client", async () => provider.notificationRequests(), (count) => count === 1)
+
     const second = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
     const client = second.client
     try {
-      // Recovery read the dead owner and interrupted the run: interrupted by
-      // an unexpected exit, not by anyone, and still resumable.
-      const recovered = await until("child interrupted", () => childRow(client, child), (row) => row.lifecycleState === "inactive" && row.admittedActions.includes("subagent.resume"))
-      expect(recovered.admittedActions).not.toContain("subagent.interrupt")
-      expect(durableChildRun(child)).toMatchObject({ status: "interrupted", interruptionReason: "runtime_restarted" })
-      expect(durableChildRun(child)?.pausedBy).toBeUndefined()
-      const interruptedCard = await until("parent card interrupted", () => parentCard(client, parent), (card) => card?.status === "interrupted")
-      expect(interruptedCard).toMatchObject({ status: "interrupted" })
-      expect(provider.notificationRequests()).toBe(0)
-
-      await resumeUnderShownParent(client, parent, child, provider)
+      await until("parent finished", () => parentStatus(client, parent), (status) => status?.activity === "idle" && status.waitingOnBackgroundWork === false)
+      expect((await childRow(client, child)).admittedActions).toEqual(["session.delete"])
+      expect(await parentCard(client, parent)).toMatchObject({ status: "completed", linkUri: `flywheel://session/${child}` })
+      expect(durableChildRuns(child)).toEqual([expect.objectContaining({ childRunId, parentSessionId: parent, status: "completed", continuationCount: 1 })])
+      expect(provider.childRequests()).toBe(2)
+      expect(provider.waitCalls()).toBe(1)
+      expect(provider.interruptNotices()).toBe(0)
+      expect(provider.notificationRequests()).toBe(1)
     } finally {
       await second.dispose()
+    }
+  }, 180_000)
+
+  test("a second SIGKILL before the child makes progress leaves that run interrupted until an explicit Resume", async () => {
+    const { parent, child, childRunId } = await recoverHeldChild()
+    await killAccountServiceUncleanly()
+    const viewer = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    try {
+      const recovered = await until("child interrupted", () => childRow(viewer.client, child), (row) => row.lifecycleState === "inactive" && row.admittedActions.includes("subagent.resume"))
+      expect(recovered.admittedActions).not.toContain("subagent.interrupt")
+      const runs = durableChildRuns(child)
+      expect(runs).toEqual([expect.objectContaining({ childRunId, status: "interrupted", interruptionReason: "runtime_restarted", continuationCount: 1 })])
+      expect(runs[0]?.pausedBy).toBeUndefined()
+      const card = await until("parent card interrupted", () => parentCard(viewer.client, parent), (row) => row?.status === "interrupted")
+      expect(card).toMatchObject({ status: "interrupted", linkUri: `flywheel://session/${child}` })
+      expect(provider.childRequests()).toBe(2)
+      await resumeUnderShownParent(viewer.client, parent, child, provider)
+      expect(provider.childRequests()).toBe(3)
+      expect(durableChildRuns(child)).toEqual([expect.objectContaining({ childRunId, status: "completed", continuationCount: 2 })])
+    } finally {
+      await viewer.dispose()
     }
   }, 180_000)
 })

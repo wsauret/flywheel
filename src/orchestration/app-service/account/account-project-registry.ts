@@ -7,10 +7,11 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { createEventProjection, parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
-import { asAsyncEventReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, type InFlightRecord, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { accountEventStoreDbFile } from "../../../infra/platform/files/paths.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
 import { createRuntimeEventStore } from "../../../infra/substrate/store/sqlite-event-store.js"
+import { decodeHolderText } from "../../../infra/process/process-holder.js"
 import { parseAccountProjectFact } from "./account-project-facts.js"
 import type { ProfileStateStore } from "../executor/execution/module-service-host.js"
 
@@ -21,7 +22,7 @@ const CAPACITY_WAKE_IN_FLIGHT_KIND = "account.capacity_wake"
 
 const log = Log.create({ service: "account-project-registry" })
 
-/** What a planned replacement leaves its successor (ARCH-RUNTIME-032): the projects
+/** What a service leaves its successor (ARCH-RUNTIME-032): the projects
  *  the successor serves again, each of which may hold work to continue or
  *  had a surface attached at the cut, and the process that must stop
  *  serving them before any of them opens again. It never lists sessions;
@@ -31,16 +32,22 @@ const log = Log.create({ service: "account-project-registry" })
  *  drain, narrowed at each project's stop to the projects with work to
  *  continue or a surface attached at the cut, rewritten without each
  *  project the successor has continued, retired once it names none, and
- *  absent after an unexpected exit. `phoneAwakeRoots` names the projects the
+ *  absent after an unexpected exit unless a cut was in progress.
+ *  A generation witness instead names one project from before execution
+ *  until recovery rules out work or the successor continues it.
+ *  `phoneAwakeRoots` names the projects the
  *  phone held awake at the cut that handed commands over, which the
  *  successor holds awake the same way. */
 export type ReplacementHandoff = {
-  readonly version: 2
+  readonly version: 2 | 3
   readonly handoffId: string
   readonly requestedAt: number
   readonly predecessorPid: number
   readonly projectRoots: readonly string[]
   readonly phoneAwakeRoots: readonly string[]
+  /** Only a generation witness carries the exact owner.pid records. A
+   *  planned handoff never authorizes a crash claim. */
+  readonly ownerStamps?: readonly string[]
 }
 
 interface AccountProject {
@@ -68,6 +75,8 @@ export interface ReplacementHandoffStore {
   /** The handoffs a predecessor serving `lane` left, oldest first. A row of
    *  a shape this release cannot read is reported and left in place. */
   replacementHandoffs(lane: ServeLane): readonly ReplacementHandoff[]
+  /** Refreshes one row after the predecessor that could write it has released the project. */
+  replacementHandoff(lane: ServeLane, handoffId: string): ReplacementHandoff | undefined
   /** Records, or rewrites, one handoff of `lane`. */
   recordReplacementHandoff(lane: ServeLane, handoff: Omit<ReplacementHandoff, "version">): Promise<void>
   retireReplacementHandoff(lane: ServeLane, handoffId: string): Promise<void>
@@ -234,15 +243,14 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
       return () => { watchers.delete(listener) }
     },
     replacementHandoffs(lane) {
-      return store.readInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND).flatMap((row) => {
-        const handoff = decodeReplacementHandoff(row.key, row.payload)
-        if (handoff) return [handoff]
-        log.warn("replacement handoff row has a shape this release cannot read; it is left in place", { lane, key: row.key, version: String(row.payload.version) })
-        return []
-      })
+      return store.readInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND).flatMap((row) => readReplacementHandoff(lane, row) ?? [])
+    },
+    replacementHandoff(lane, handoffId) {
+      const row = store.readInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND, handoffId).find((candidate) => candidate.key === handoffId)
+      return row && readReplacementHandoff(lane, row)
     },
     async recordReplacementHandoff(lane, handoff) {
-      const stored: ReplacementHandoff = { version: 2, ...handoff, projectRoots: [...handoff.projectRoots], phoneAwakeRoots: [...handoff.phoneAwakeRoots] }
+      const stored: ReplacementHandoff = { ...handoff, version: handoff.ownerStamps === undefined ? 2 : 3, projectRoots: [...handoff.projectRoots], phoneAwakeRoots: [...handoff.phoneAwakeRoots] }
       await store.putInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND, handoff.handoffId, stored)
     },
     async retireReplacementHandoff(lane, handoffId) {
@@ -295,20 +303,31 @@ function handoffScope(lane: ServeLane): string {
   return `serve:${lane}`
 }
 
+function readReplacementHandoff(lane: ServeLane, row: InFlightRecord): ReplacementHandoff | undefined {
+  const handoff = decodeReplacementHandoff(row.key, row.payload)
+  if (handoff) return handoff
+  log.warn("replacement handoff row has a shape this release cannot read; it is left in place", { lane, key: row.key, version: String(row.payload.version) })
+  return undefined
+}
+
 /** Reads one stored handoff; undefined for a shape this release does not know.
  *
  *  Remove the version 1 conversion after 2026-12-25. A version 1 row, which
  *  a build before the command handover wrote, names no project held awake
  *  for the phone. A handoff row lives only from a predecessor's cut to its
- *  successor's continuation, so by then no store still carries one. */
+ *  successor's continuation, so by then no store still carries one.
+ *  Version 2 stays the planned handoff format. Version 3 names only
+ *  one executor generation and never converts an older row to a witness. */
 function decodeReplacementHandoff(key: string, value: { readonly [key: string]: unknown }): ReplacementHandoff | undefined {
   const keys = Object.keys(value).sort().join(",")
   const expected = value.version === 1
     ? "handoffId,predecessorPid,projectRoots,requestedAt,version"
-    : "handoffId,phoneAwakeRoots,predecessorPid,projectRoots,requestedAt,version"
+    : value.version === 3
+      ? "handoffId,ownerStamps,phoneAwakeRoots,predecessorPid,projectRoots,requestedAt,version"
+      : "handoffId,phoneAwakeRoots,predecessorPid,projectRoots,requestedAt,version"
   if (
     keys !== expected
-    || (value.version !== 1 && value.version !== 2)
+    || (value.version !== 1 && value.version !== 2 && value.version !== 3)
     || value.handoffId !== key
     || typeof value.handoffId !== "string"
     || typeof value.requestedAt !== "number"
@@ -319,7 +338,13 @@ function decodeReplacementHandoff(key: string, value: { readonly [key: string]: 
   const projectRoots = projectRootList(value.projectRoots)
   const phoneAwakeRoots = value.version === 1 ? [] : projectRootList(value.phoneAwakeRoots)
   if (projectRoots === undefined || phoneAwakeRoots === undefined) return undefined
-  return { version: 2, handoffId: value.handoffId, requestedAt: value.requestedAt, predecessorPid: value.predecessorPid, projectRoots, phoneAwakeRoots }
+  const row = { handoffId: value.handoffId, requestedAt: value.requestedAt, predecessorPid: value.predecessorPid, projectRoots, phoneAwakeRoots }
+  if (value.version !== 3) return { version: 2, ...row }
+  const stamps = value.ownerStamps
+  if (!Array.isArray(stamps) || stamps.length > 2 || projectRoots.length !== 1 || phoneAwakeRoots.length !== 0 || !key) return undefined
+  const ownerStamps = stamps.filter((stamp): stamp is string => typeof stamp === "string" && decodeHolderText(stamp)?.kind === "identified")
+  if (ownerStamps.length !== stamps.length || (ownerStamps[0] !== undefined && decodeHolderText(ownerStamps[0])?.pid !== row.predecessorPid)) return undefined
+  return { version: 3, ...row, ownerStamps }
 }
 
 function projectRootList(value: unknown): string[] | undefined {

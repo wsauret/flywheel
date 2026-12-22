@@ -1,13 +1,16 @@
-import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
+import { readWorkflowContinuationSequence } from "../../../../workflows/vm/recovery/recovery-fold.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightSwap } from "../../../../infra/substrate/store/event-store-types.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { FrontendMutation, RuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import { commandHandoversForAsync } from "../../../session/command-handover.js"
 import type { SessionManager } from "../../../session/manager.js"
 import { attachChatOwners, type ChatHostAttach, type ExecutorCommandHandover } from "./executor-command-handover.js"
-import { authorizePlannedSessionContinuation, continuationTargetId, plannedContinuationWork, plannedContinuationsFor, readPlannedSessionContinuationAsync, recordInterrupt, retirePlannedSessionContinuation, type ContinuationLanes, type PlannedSessionContinuation } from "../../../session/control/planned-session-continuation.js"
+import { authorizePlannedSessionContinuation, plannedContinuationWork, plannedContinuationsFor, recordInterrupt, retirePlannedSessionContinuation, type ContinuationLanes } from "../../../session/control/planned-session-continuation.js"
+import { continuationTargetId, type PlannedSessionContinuation, plannedContinuationSwap, readPlannedContinuationCell } from "../../../session/conversation/tree/planned-continuation-cell.js"
 import type { WorkflowController } from "../../../workflow-host/lifecycle/controller.js"
 import { readChatTurnEndEvidence } from "../../../session/control/chat-session-run-evidence.js"
+import { liveChildRun, liveSessionControl } from "../../../session/control/live-session-control.js"
 
 const log = Log.create({ service: "replacement-continuation" })
 
@@ -20,7 +23,7 @@ interface ReplacementContinuationInput extends ChatHostAttach, Pick<ExecutorComm
   readonly lanes: ContinuationLanes
   readonly dispatch: RuntimeClient["dispatch"]
   /** The internal successor path preserves person and parent parks in sibling attempts. */
-  readonly resumePlannedWorkflow: (sessionId: string) => ReturnType<WorkflowController["resumeWorkflow"]>
+  readonly resumePlannedWorkflow: (sessionId: string, authority?: InFlightSwap) => ReturnType<WorkflowController["resumeWorkflow"]>
   readonly handoffId: string
   /** Told once a session's continuation has settled, however it ended, so
    *  the status every surface shows follows it: a session whose resume was
@@ -28,19 +31,18 @@ interface ReplacementContinuationInput extends ChatHostAttach, Pick<ExecutorComm
   readonly settled: (sessionId: string) => void
 }
 
-/** The successor's half of a planned replacement in one project (ARCH-SESSIONS-039):
- *  each session continues its runtime-cut work, with nobody acting and
- *  nothing shown. A workflow keeps its person and parent parks.
+/** The successor's half of a project handoff (ARCH-SESSIONS-039).
+ *  It continues the work cut by the exit. A workflow keeps its person
+ *  and parent parks.
  *
  *  Each row stays until its resume has settled, so every process reads the
  *  session as owed its continuation, and every surface shows it working,
  *  until then. Only work that still waits where the runtime interrupted it
- *  is resumed: its last turn end is the runtime's interrupt, normally the
- *  planned cut that the cut or the stop recorded, and no Resume has
+ *  is resumed: its last turn end is the runtime's interrupt or the crash
+ *  that recovery authorized, and no Resume has
  *  continued it since (`awaitsPlannedContinuation`). A Resume records that
- *  it began in the conversation before its first request, so a crash after
- *  a resume began leaves a turn that a person resumes, and the next attempt
- *  retires the row with no resume: no session resumes twice.
+ *  it began in the conversation before its first request, so the same
+ *  handoff cannot repeat that Resume. A later exit needs a new cut.
  *  A row whose session ended any other way, such as a turn a person
  *  interrupted after the cut, is retired and the session is left as it is
  *  (PI-REMOTE-020). A person's interrupt that arrives before the resume is
@@ -116,22 +118,36 @@ async function continueOne(
   sessionId: string,
   mayDispatch: () => boolean,
 ): Promise<{ readonly resumed: boolean; readonly transferred: readonly PlannedSessionContinuation[] }> {
-  const continuation = await readPlannedSessionContinuationAsync(input.projectionReader, sessionId)
+  const stored = await readPlannedContinuationCell(input.projectionReader, sessionId)
   // A person's interrupt or an earlier attempt retired the row first. A
   // row of a workflow's agent is a capacity wait's, which names no handoff.
-  if (continuation?.handoffId !== input.handoffId || continuation.target.kind === "workflow-agent") return { resumed: false, transferred: [] }
+  if (!stored) return { resumed: false, transferred: [] }
+  const { continuation, row } = stored
+  if (continuation.handoffId !== input.handoffId || continuation.target.kind === "workflow-agent") return { resumed: false, transferred: [] }
   const { kind } = continuation.target
-  const retire = (): Promise<boolean> => retirePlannedSessionContinuation({ reader: input.projectionReader, writer: input.writer, sessionId, handoffId: input.handoffId })
+  const retire = (): Promise<boolean> => retirePlannedSessionContinuation({ reader: input.projectionReader, writer: input.writer, sessionId, expectedRaw: row.raw })
   const work = await plannedContinuationWork(input, sessionId)
   if (!work) {
     await retire()
     log.info("the session's work no longer waits where the runtime interrupted it, so it is not resumed", { sessionId, kind })
     return { resumed: false, transferred: [] }
   }
+  // A failed read leaves the row for the next attempt. Check for a
+  // withdrawal after this read, immediately before dispatch.
+  const waitingConversationId = kind === "chat" && work.conversationId !== undefined
+    && (await readChatTurnEndEvidence(input.projectionReader, work.conversationId, { restoreWait: true }))?.restoredWait !== undefined
+    ? work.conversationId
+    : undefined
   if (!mayDispatch()) {
     // The interrupt that withdrew this resume, next in the session's lane,
     // records the person's turn end over the cut and retires the row.
     log.info("a person interrupted the session before its planned continuation resumed it; it is not resumed", { sessionId, kind })
+    return { resumed: false, transferred: [] }
+  }
+  // A different session can fail the same handoff after this one admitted
+  // Resume, so a retry can reach this row before the startup write lands.
+  if (work.conversationId !== undefined && (kind === "subagent" && liveChildRun(input.reader, sessionId)
+    || kind === "chat" && await liveSessionControl(input.reader, sessionId)?.state() === "running")) {
     return { resumed: false, transferred: [] }
   }
   const transferred: PlannedSessionContinuation[] = []
@@ -170,31 +186,35 @@ async function continueOne(
     await retire()
     return { resumed: false, transferred }
   }
-  // The conversation of a chat whose cut background wait the attach restores.
-  // A failed read throws before the row retires, so the continuation duty
-  // tries the handoff again.
-  const waitingConversationId = self.kind === "chat" && work.conversationId !== undefined
-    && (await readChatTurnEndEvidence(input.projectionReader, work.conversationId, { restoreWait: true }))?.restoredWait !== undefined
-    ? work.conversationId
-    : undefined
   let resumed = false
   try {
     const result: unknown = waitingConversationId !== undefined
       ? { ok: await input.supervisor.activateSession(sessionId) }
       : self.kind === "workflow"
-      ? await input.resumePlannedWorkflow(self.workflowId).then((outcome) => outcome.kind === "resumed" || outcome.kind === "already_running" ? { ok: true } : { ok: false, error: outcome.message })
+      ? await input.resumePlannedWorkflow(self.workflowId, continuation.boundary?.kind === "workflow" ? plannedContinuationSwap(row, null) : undefined)
+        .then((outcome) => outcome.kind === "resumed" || outcome.kind === "already_running" ? { ok: true } : { ok: false, error: outcome.message })
       : await input.dispatch(resumeMutation(self))
     resumed = typeof result === "object" && result !== null && "ok" in result && result.ok === true
     if (!resumed) log.warn("planned continuation resume was refused; the session stays interrupted", { sessionId, kind, result: JSON.stringify(result) })
   } catch (error) {
     log.warn("planned continuation resume failed; the session stays interrupted", { sessionId, kind, error: errorMessage(error) })
+    if (waitingConversationId === undefined) throw error
   }
   // No successor holds the cut wait now, so an ordinary stop ends it, and
   // the attach of a later tab parks it with no deadline (ARCH-SESSIONS-038). The row
   // retires only after the record lands, so no attach reads the planned cut
   // alone once the row is gone; a failed record keeps the row for a retry.
   if (!resumed && waitingConversationId !== undefined) await recordInterrupt(input, "runtime", sessionId, waitingConversationId)
-  await retire()
+  if (!resumed && continuation.boundary?.kind === "question" && await plannedContinuationWork(input, sessionId)) {
+    throw new Error("The settled question still owes its continuation")
+  }
+  // Starting chat or child code is not a durable continuation. Its first
+  // conversation continuation consumes the exact row in the same append.
+  if (resumed && continuation.boundary?.kind === "workflow"
+    && await readWorkflowContinuationSequence(input.projectionReader, sessionId) === continuation.boundary.sequence) {
+    return { resumed, transferred }
+  }
+  if (!resumed || kind === "workflow" || work.conversationId === undefined) await retire()
   return { resumed, transferred }
 }
 

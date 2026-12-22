@@ -15,10 +15,9 @@ import { isProcessAlive } from "../../../src/infra/platform/process-liveness.js"
 import { isSessionOwnerGone } from "../../../src/orchestration/session/pid-lock.js"
 import type { RuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
 import { decodeServeStatusLine, type ServeStatusRecord } from "../../../src/protocol/runtime/serve-handshake.js"
-import { defaultRoleSlots } from "../../../src/orchestration/config/models/role-selection.js"
-import { ROLE_MODEL_DEFAULTS } from "../../../src/orchestration/config/models/role-model-defaults.js"
 import { CONTINUATION_MESSAGES } from "../../../src/orchestration/session/conversation/turn-end-record.js"
-import { attachAccountProject, joinIsolatedAccountService } from "./_account-service.js"
+import { attachAccountProject, joinIsolatedAccountService, startIsolatedAccountService } from "./_account-service.js"
+import { writeFixtureAccountConfig } from "./_fixture-account.js"
 import { LANE, requestAccountCutover, sessionRow, sessionStatus, systemRows, until } from "./_replacement-harness.js"
 import { descendantProcesses } from "../../helpers/real-process-fixture.js"
 import { socketTemporaryRoot } from "../../helpers/directories.js"
@@ -89,6 +88,7 @@ function startProvider() {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0,
     async fetch(request) {
       const pathname = new URL(request.url).pathname
       if (pathname.endsWith("/models")) {
@@ -106,9 +106,7 @@ function startProvider() {
       if (isTurn && key !== undefined) {
         const chat = held[key]
         chat.requests += 1
-        // A resumed request carries the continuation a Resume records; the
-        // first request never does.
-        if (text.includes(CONTINUATION_MESSAGES.resumed)) chat.continuedRequests += 1
+        if (text.includes(CONTINUATION_MESSAGES.unexpected_exit)) chat.continuedRequests += 1
         chat.entered.resolve()
         await chat.release.promise
         delta = { content: `Chat ${key} finished.` }
@@ -130,21 +128,6 @@ function startProvider() {
     continuedRequests: (key: ProjectKey) => held[key].continuedRequests,
     stop: () => { server.stop(true) },
   }
-}
-
-function writeAccountConfig(providerPort: number): void {
-  const authDirectory = path.join(userDataRoot, "auth", "profiles", "default")
-  fs.mkdirSync(authDirectory, { recursive: true })
-  for (const dir of [userDataRoot, path.join(userDataRoot, "auth"), path.join(userDataRoot, "auth", "profiles"), authDirectory]) fs.chmodSync(dir, 0o700)
-  const roles = new Set([...defaultRoleSlots().map((slot) => slot.roleId), ...Object.keys(ROLE_MODEL_DEFAULTS)])
-  fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), [
-    "[custom_providers.fixture]",
-    `base_url = ${JSON.stringify(`http://127.0.0.1:${providerPort}/v1`)}`,
-    `models = [${JSON.stringify(MODEL)}]`,
-    "",
-    ...[...roles].flatMap((role) => [`[roles.${JSON.stringify(role)}]`, `model = ${JSON.stringify(MODEL)}`, 'effort = "low"', ""]),
-  ].join("\n"))
-  fs.writeFileSync(path.join(authDirectory, "auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "fixture-placeholder-key" } }), { mode: 0o600 })
 }
 
 /** The build the serve fixture reads as the account's installed build. */
@@ -266,11 +249,11 @@ afterAll(async () => {
 }, 60_000)
 
 describe("process recovery across two projects", () => {
-  test("after a SIGKILL of the service tree with two held turns, a fresh service recovers both projects with one owner each, both chats read interrupted and resume exactly once, a competing start is refused, and an idle cutover retires", async () => {
+  test("after SIGKILL a fresh service continues both projects once without clients, owns each alone, refuses a competing start and retires at idle cutover", async () => {
     fs.mkdirSync(userDataRoot, { recursive: true })
     fs.mkdirSync(path.join(projectA, ".git"), { recursive: true })
     fs.mkdirSync(path.join(projectB, ".git"), { recursive: true })
-    writeAccountConfig(provider.port)
+    await writeFixtureAccountConfig(userDataRoot, { port: provider.port, model: MODEL })
     setInstalledBuild("build-old", "0.9.0")
     process.env.FLYWHEEL_TEST_INSTALLED_BUILD_FILE = buildFile
 
@@ -316,21 +299,22 @@ describe("process recovery across two projects", () => {
     // waiting for a reap.
     const processIdentity = process.platform === "win32" ? windowsProcessIdentity : unixProcessIdentity
     for (const pid of predecessorTree) expect(processIdentity(pid)).toEqual({ kind: "absent" })
+    expect(isSessionOwnerGone(chatA, projectA)).toBe(true)
+    expect(isSessionOwnerGone(chatB, projectB)).toBe(true)
+
+    // No client, project directory or query tells the successor which projects to open.
+    await startIsolatedAccountService({ ...base, executionCwd: TMP, projectRoot: TMP })
+    for (const key of ["a", "b"] as const) {
+      await until(`project ${key} continued without a client`, async () => provider.requests(key), (count) => count === 2)
+      expect(provider.continuedRequests(key)).toBe(1)
+    }
 
     const secondA = await attachAccountProject({ ...base, executionCwd: projectA, projectRoot: projectA })
     const secondB = await attachAccountProject({ ...base, executionCwd: projectB, projectRoot: projectB })
     const clientA = secondA.client
     const clientB = secondB.client
     try {
-      // The client connects on its first call, and that connect is what
-      // starts the successor and opens the project under it.
-      await updateStatus(clientA)
-      await updateStatus(clientB)
-
-      // (1) One successor serves both projects; each project's serving claim
-      // and state generation are held by the successor's tree only, and the
-      // dead predecessor's entries are gone. Neither chat has a live owner:
-      // the successor opened both stores without adopting the dead turns.
+      // Check ownership before the first client call opens a connection.
       const successor = readRuntimeIdentity(accountServeRecordPath(userDataRoot, LANE))
       if (!successor) throw new Error("no successor identity record")
       const successorProtocolVersion = successor.protocolVersion
@@ -345,33 +329,18 @@ describe("process recovery across two projects", () => {
         const successorTree = await serviceTree(successor.pid)
         for (const pid of generationHolders) expect(successorTree).toContain(pid)
         for (const pid of generationHolders) expect(predecessorTree).not.toContain(pid)
-        expect(isSessionOwnerGone(chat, project)).toBe(true)
-      }
-
-      // (2) Both chats read interrupted by the exit, not by a person or the
-      // runtime, and admit resume.
-      for (const [client, chat, key] of [[clientA, chatA, "a"], [clientB, chatB, "b"]] as const) {
-        const recovered = await until(`project ${key} chat interrupted by the exit`, () => sessionRow(client, chat), (row) => row.lifecycleState === "inactive" && row.admittedActions.includes("chat.resume"))
-        expect(recovered.admittedActions).not.toContain("chat.interrupt")
-        const rows = await until(`project ${key} exit row in the transcript`, () => systemRows(client, chat), (candidate) => candidate.includes("Interrupted by an unexpected exit"))
-        expect(rows).not.toContain("Interrupted")
-        expect(rows).not.toContain("Interrupted by the runtime")
-        expect(provider.requests(key)).toBe(1)
-      }
-
-      // (3) Resuming both completes each turn exactly once: the request the
-      // kill cut, then exactly one continued request per chat, and the
-      // resumed owner lives in the successor's tree.
-      for (const [client, chat, key] of [[clientA, chatA, "a"], [clientB, chatB, "b"]] as const) {
-        expect(await client.dispatch({ type: "chat.resume", sessionId: chat })).toMatchObject({ ok: true })
-        await until(`project ${key} continued request`, () => Promise.resolve(provider.requests(key)), (count) => count === 2)
-        expect(provider.continuedRequests(key)).toBe(1)
-      }
-      for (const [project, chat] of [[projectA, chatA], [projectB, chatB]] as const) {
         expect(isSessionOwnerGone(chat, project)).toBe(false)
         const resumedOwner = ownerPid(chat, project)
         if (resumedOwner === undefined) throw new Error(`session ${chat} has no owner.pid after resume`)
-        expect(await serviceTree(successor.pid)).toContain(resumedOwner)
+        expect(successorTree).toContain(resumedOwner)
+      }
+      for (const [client, chat, key] of [[clientA, chatA, "a"], [clientB, chatB, "b"]] as const) {
+        const recovered = await sessionRow(client, chat)
+        expect(recovered.lifecycleState).toBe("active")
+        expect(recovered.admittedActions).toContain("chat.interrupt")
+        const rows = await until(`project ${key} exit row in the transcript`, () => systemRows(client, chat), (candidate) => candidate.includes("Interrupted by an unexpected exit"))
+        expect(rows).not.toContain("Interrupted")
+        expect(rows).not.toContain("Interrupted by the runtime")
       }
       provider.release("a")
       provider.release("b")
@@ -380,10 +349,10 @@ describe("process recovery across two projects", () => {
         expect(provider.requests(key)).toBe(2)
         expect(provider.continuedRequests(key)).toBe(1)
         expect((await sessionRow(client, chat)).admittedActions).not.toContain("chat.resume")
-        expect(await systemRows(client, chat)).toContain("Resumed")
+        expect((await systemRows(client, chat)).filter((row) => row.startsWith("Interrupted") || row === "Resumed")).toEqual(["Interrupted by an unexpected exit", "Resumed"])
       }
 
-      // (4) While the successor holds both projects, a second start on the
+      // While the successor holds both projects, a second start on the
       // same account home and lane is refused at its start lock: it names
       // the successor as the listener, exits, and opens neither project.
       const competitor = await startCompetingAccountService()
@@ -397,7 +366,7 @@ describe("process recovery across two projects", () => {
         for (const pid of liveHolders(project, GENERATION_GATE)) expect(heldTree).toContain(pid)
       }
 
-      // (5) With both chats idle, a cutover request finds nothing to hold and
+      // With both chats idle, a cutover request finds nothing to hold and
       // the successor retires; the requested-replacement hold across two
       // projects is replacement-hold.test.ts's proof. The source-run service
       // names no release repository, so it has no update in play.

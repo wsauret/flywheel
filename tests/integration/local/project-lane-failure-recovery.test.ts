@@ -283,7 +283,8 @@ test("a failed recovery holds nothing against a replacement, and the next explic
     await withDeadline(runtime.client.query({ type: "commandUsageSnapshot" }), 30_000)
     const opened = await runtime.client.dispatch({ type: "chat.open", initialMessage: "stop this executor" })
     if (!opened.ok || !opened.sessionId) throw new Error("Missing running chat")
-    expect((await withDeadline(runtime.client.dispatch({ type: "chat.interrupt", sessionId: opened.sessionId }), 15_000)).ok).toBe(true)
+    // The end of the turn is unproven, so the interrupt says so and stays owed.
+    expect(await withDeadline(runtime.client.dispatch({ type: "chat.interrupt", sessionId: opened.sessionId }), 15_000)).toEqual({ ok: false, error: expect.stringContaining("some commands it started did not stop") })
     unproven = false
     expect((await runtime.client.query({ type: "snapshot" })).executor).toEqual({ kind: "recovery_failed", cause: "some commands it started did not stop" })
     // A failed recovery with no restart scheduled holds nothing live.
@@ -292,6 +293,9 @@ test("a failed recovery holds nothing against a replacement, and the next explic
     expect((await withDeadline(runtime.client.dispatch({ type: "session.activate", sessionId: opened.sessionId }), 30_000)).ok).toBe(true)
     expect(starts).toBe(2)
     expect((await runtime.client.query({ type: "snapshot" })).executor).toEqual({ kind: "serving" })
+    // That recovery records the person's interrupt, so the turn does not continue on its own.
+    const { view } = await runtime.client.query({ type: "sessionDetail", sessionId: opened.sessionId })
+    expect(view?.row.admittedActions).toContain("chat.resume")
   })
 }, 60_000)
 

@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
 import type { SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
-import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, mockWorkflowRunner, supervisorBaseDeps } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, mockWorkflowRunner, resumeDispatch, supervisorBaseDeps } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { registerTestChildRun } from "../../../helpers/live-child-run"
 import { registerLiveSessionControl } from "../../../../src/orchestration/session/control/live-session-control.js"
-import { authorizePlannedSessionContinuation, continuationTargetId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, plannedContinuationsFor, readPlannedSessionContinuationAsync } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
-import type { RuntimeInterruption } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { authorizePlannedSessionContinuation, createContinuationLanes, plannedContinuationsFor, recordOwedPersonInterrupt } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { continuationTargetId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, readPlannedSessionContinuationAsync } from "../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
+import { createChildSessionControl } from "../../../../src/orchestration/session/control/messaging/child-session-control.js"
+import { composeRetainedOperationHosts } from "../../../../src/infra/definitions/modules/retained-operation-hosts.js"
+import { NO_MODULE_SERVICES } from "../../../../src/infra/definitions/modules/module-service.js"
+import { CONTINUATION_MESSAGES, turnEndEntryId, type RuntimeInterruption } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND, writeCommandHandover } from "../../../../src/orchestration/session/command-handover.js"
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js"
 import { EventReaderService, EventStoreWriterService } from "../../../../src/infra/substrate/store/event-store-effect.js"
@@ -18,6 +22,59 @@ import { createSessionStore } from "../../../../src/orchestration/session-store/
 import { turnInFlight } from "../../../../src/orchestration/session-store/activity.js"
 import type { ChatRunnerDeps } from "../../../../src/orchestration/chat/runner.js"
 import { WORKFLOW_LAUNCH_OPERATION_KIND } from "../../../../src/orchestration/workflow-host/lifecycle/launch-operation-contract.js"
+import { handoverAuthority } from "../agent-runtime/_command-handover-fixtures.js"
+import { publishWorkerAttempt } from "../workflow-host/_workflow-host-fixtures.js"
+import { CONVERSATION, STEP, WORKFLOW, handoffCall, scriptedWorker } from "../workflow-host/_worker-step-fixtures.js"
+import { attemptBrief } from "../../../helpers/attempt-brief.js"
+import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
+import { continueAfterReplacement } from "../../../../src/orchestration/app-service/executor/execution/replacement-continuation.js"
+import { continuationService, createUnstartedChild, heldRunner, runs, subagentChildHarnesses } from "../modules/subagents/_subagent-child-fixtures.js"
+
+const noChatAttach = {
+  activateSession: async () => { throw new Error("not a chat") },
+  ensureChatRunner: async () => { throw new Error("not a chat") },
+}
+
+const createHarness = subagentChildHarnesses()
+
+test.each(["resume", "interrupt"])("a recovered child takes the latest decision before its restored chat host runs it (%s)", async (decision) => {
+  const runner = heldRunner()
+  const harness = createHarness(runner.createAgent)
+  const host = continuationService(harness, runner.createAgent)
+  try {
+    const { childSessionId: sessionId, childConversationId: conversationId, parentSessionId } = await createUnstartedChild(harness.manager, harness.projectRoot)
+    const { reader, writer, manager } = harness
+    await manager.updateLifecycleState(sessionId, "inactive")
+    const tree = await tryOpenConversationTree({ sessionId, conversationId, store: reader, writer })
+    if (!tree) throw new Error("missing child tree")
+    await tree.appendMessage({ kind: "user", content: "The process exited.", origin: "system" }, turnEndEntryId({ reason: "crash", recovery: true }, sessionId))
+    tree.dispose()
+    await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { kind: "subagent", sessionId }, handoffId: "recovery", runId: "run-1" } })
+    if (decision === "interrupt") {
+      expect(await recordOwedPersonInterrupt({ reader, projectionReader: reader, writer, manager, sessionId })).toBe(true)
+      const children = createChildSessionControl({ manager, reader, projectionReader: reader, writer, projectRoot: harness.projectRoot,
+        modules: NO_MODULE_SERVICES, hosts: () => composeRetainedOperationHosts([]), deliverNotification: async () => false, interrupt: async () => false })
+      expect(await children.status(parentSessionId, sessionId)).toMatchObject({ state: "interrupted", interruptedBy: "person" })
+      return
+    }
+    const resumed = await continueAfterReplacement({
+      reader, projectionReader: reader, writer, manager, lanes: createContinuationLanes(), supervisor: noChatAttach, keep: async () => {},
+      dispatch: resumeDispatch(async (mutation) => {
+        const result = await host.service.resume(mutation.sessionId)
+        return result.outcome === "ok" ? { ok: true } : { ok: false, error: result.content }
+      }),
+      resumePlannedWorkflow: async () => { throw new Error("not a workflow") }, handoffId: "recovery", settled: () => {},
+    })
+    expect(resumed).toEqual([sessionId])
+    expect(runs(harness.store, sessionId)).toEqual([expect.objectContaining({ childRunId: "run-1", continuationCount: 1 })])
+    const conversation = runner.options[0]?.conversation
+    if (conversation?.kind !== "durable-tree") throw new Error("missing resumed child context")
+    expect(conversation.priorMessages.map((message) => message.content)).toContain(CONTINUATION_MESSAGES.unexpected_exit)
+  } finally {
+    await host.close()
+    await harness.close()
+  }
+})
 
 type RunnerState = SessionEntryBase["runnerState"]
 
@@ -80,6 +137,31 @@ describe("RuntimeSupervisor planned replacement", () => {
 
   afterEach(async () => {
     await disposeSupervisorTestContext(ctx)
+  })
+
+  test.each(["empty", "handoff"])("a workflow cut at a control boundary (%s) completes one handoff across both hosts", async (boundary) => {
+    const authority = handoverAuthority({ reader: ctx.store, writer: ctx.runtime.runSync(EventStoreWriterService) })
+    const { reader, writer } = authority
+    const { manager } = await publishWorkerAttempt({ projectRoot: ctx.baseDir, reader, writer, workflowId: WORKFLOW, attemptId: STEP.id, conversationId: CONVERSATION })
+    const calls: string[] = []
+    const run = (summary: string) => scriptedWorker(ctx.baseDir, authority, [handoffCall({ summary })], () => { calls.push(summary) })(STEP, attemptBrief("work"), undefined, CONVERSATION)
+    if (boundary === "handoff") expect((await run("original")).handoffContent).toMatchObject({ summary: "original" })
+    // The control commit that would have settled the attempt never landed.
+    await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { kind: "workflow", workflowId: WORKFLOW }, handoffId: "recovery" } })
+    let result: Awaited<ReturnType<typeof run>> | undefined
+    const resumed = await continueAfterReplacement({
+      reader, projectionReader: reader, writer, manager, lanes: ctx.continuationLanes, supervisor: noChatAttach, keep: async () => {},
+      dispatch: async () => { throw new Error("not a chat") },
+      resumePlannedWorkflow: async (sessionId) => {
+        result = await run("successor")
+        return { kind: "resumed", sessionId }
+      },
+      handoffId: "recovery", settled: () => {},
+    })
+    expect(resumed).toEqual([WORKFLOW])
+    const expected = boundary === "handoff" ? "original" : "successor"
+    expect(calls).toEqual([expected])
+    expect(result).toMatchObject({ output: "completed", handoffContent: { summary: expected } })
   })
 
   test("authorizes deterministic retained work without a running parent turn", async () => {
@@ -232,15 +314,23 @@ describe("RuntimeSupervisor planned replacement", () => {
     await successor.disposeAll()
   })
 
-  test("an ordinary shutdown writes no continuation authority and is no replacement's stop", async () => {
+  test.each([undefined, "generation-1"])("an ordinary shutdown carries only the serving generation's work, without transferring commands (%s)", async (handoffId) => {
     const calls: string[] = []
-    const store = storeWith(ctx, [chat("streaming-chat", "streaming", true, calls)])
+    const store = storeWith(ctx, [chat("streaming-chat", "streaming", true, calls), chat("idle-chat", "idle", false, calls), chat("capacity", "streaming", true, calls)])
+    const reader = asAsyncEventReadSurface(ctx.store)
+    const continuesAt = Date.now() + 60_000
+    await authorizePlannedSessionContinuation({ reader, writer: ctx.runtime.runSync(EventStoreWriterService), continuation: { target: { kind: "chat", sessionId: "capacity" }, continuesAt } })
+    const runner = store.activeRunner("streaming-chat")
+    if (!runner) throw new Error("missing chat runner")
+    runner.transferForegroundForReplacement = async () => { calls.push("transfer") }
     let replacementStops = 0
     const supervisor = createRuntimeSupervisor({ ...supervisorBaseDeps(ctx, store), onReplacementStop: () => { replacementStops += 1 } })
-    await supervisor.disposeAll()
-    expect(calls).toEqual([])
+    await supervisor.disposeAll(handoffId)
+    expect(calls).toEqual(handoffId ? ["streaming-chat"] : [])
     expect(replacementStops).toBe(0)
-    expect(ctx.store.sessionsWithInFlight(PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND)).toEqual([])
+    expect(ctx.store.sessionsWithInFlight(PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND).toSorted()).toEqual(handoffId ? ["capacity", "streaming-chat"] : ["capacity"])
+    expect(await readPlannedSessionContinuationAsync(reader, "capacity")).toMatchObject({ continuesAt })
+    expect(supervisor.replacementSuccessorRows()).toEqual(handoffId ? { continuations: 1, handovers: 0 } : undefined)
   })
 
   test("the stop runs the cut's steps for work admitted after the cut, under the handoff the account published", async () => {

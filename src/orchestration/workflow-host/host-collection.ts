@@ -4,7 +4,7 @@ import type { WorkflowView } from "../../workflows/view/types.js"
 import type { SessionManager } from "../session/manager.js"
 import type { AdmittedWorkflowDeps } from "../agent-runtime/runner/workflow-deps.js"
 import type { EventStoreRuntime } from "../../infra/substrate/store/event-store-effect.js"
-import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, InFlightSwap } from "../../infra/substrate/store/event-store-types.js"
 import type { AttachChildSessionProjection } from "../module-contract/module-seams.js"
 import type { StoppedBy } from "../../protocol/runtime/app-service-types.js"
 import type { WorkflowInterruption } from "../session/conversation/turn-end-record.js"
@@ -16,6 +16,7 @@ interface WorkflowStartOptions {
   sessionId: string
   workflow: WorkflowDefinition
   startMode: "launch" | "operator_resume"
+  continuationAuthority?: InFlightSwap
   /** Set only on the start of an explicit Resume, by a person or the parent
    *  agent. It lifts the run's spent workflow budget limits (PI-AGENT-041),
    *  and its `turnBudget` is the budget of the agents that it reopens

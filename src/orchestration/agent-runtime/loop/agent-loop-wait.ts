@@ -2,7 +2,8 @@ import { formatWaitNoopNotification } from "../tools/sessions/process.js";
 import type { ToolCall } from "../llm/types.js";
 import { agentLoopTransition, type AgentLoopState } from "./agent-loop-state.js";
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
-import { isWaitCall, openedWaitOf, type RestoredAgentWait } from "../../session/conversation/turn-end-record.js";
+import { CONTINUATION_MESSAGES, isWaitCall, openedWaitOf, type RestoredAgentWait } from "../../session/conversation/turn-end-record.js";
+import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
 import type { ToolResultEntry } from "./turn/agent-state.js";
 import type { TurnOutcome } from "./turn/assistant-turn-result.js";
 import { createRepetitionGuard } from "./nudges/doom-loop.js";
@@ -21,6 +22,22 @@ export function restoreAgentLoopWait(
   if ((tasks?.awaitedTaskCount() ?? 0) > 0) return agentLoopTransition.waitOpened(state, { ...(wait.parkOnly || !wait.expiry ? {} : { expiry: wait.expiry }), replyWaitIds: wait.replyWaitIds });
   if (!wait.parkOnly) enqueueRuntimeNotice?.(formatWaitNoopNotification());
   return state;
+}
+
+/** The restored wait consumes its authorization at a request's save point, not when it parks. */
+export function restoredWaitContinuation(
+  wait: RestoredAgentWait | undefined,
+  append: (entries: readonly ConversationMessage[]) => Promise<void>,
+) {
+  let pending = wait?.recovery ? CONTINUATION_MESSAGES.unexpected_exit : wait?.planned ? CONTINUATION_MESSAGES.resumed : undefined;
+  return {
+    withdraw() { pending = undefined; },
+    async record() {
+      if (pending === undefined) return;
+      await append([{ kind: "user", origin: "system", content: pending }]);
+      pending = undefined;
+    },
+  };
 }
 
 export interface WaitToolPolicy {

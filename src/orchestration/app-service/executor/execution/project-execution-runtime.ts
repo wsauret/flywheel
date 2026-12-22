@@ -94,6 +94,10 @@ import type { MutationEvidenceService } from "../../projections/changes/mutation
 const log = Log.create({ service: "runtime-composition" })
 
 export interface RuntimeCompositionOptions extends StartupDirectories {
+  readonly settleInterruptRecovery?: (sessionIds: readonly string[]) => Promise<void>
+  /** This serving generation's authority to carry running turns across an
+   *  ordinary stop. Never authorizes a shell command handover. */
+  readonly recoveryHandoffId?: string
   /** Resolves an invocation completion port for its bound root only. */
   readonly rootChatCompletion?: RuntimeRunnerCapabilities["rootChatCompletion"]
   /** The account registry's label for this project, carried by every
@@ -560,6 +564,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     authProfileId: authRuntime.newSessionProfileId,
     onRunnerError,
     resumeWorkflow: workflows.resumeWorkflow,
+    ...(options.settleInterruptRecovery ? { settleInterruptRecovery: options.settleInterruptRecovery } : {}),
     retainedOperations,
     sessionStops: bindSessionStops({ hosts: moduleHosts, modules: moduleServices.services, reader: eventReader, projectionReader, writer: eventWriter, projectRoot, read: manager.read, deliverNotification: attachedRunnerDelivery(sessionStore) }),
     reconcileChildSessionCompletions: (parentSessionId, sweep) => reconcileChildSessionCompletions({
@@ -575,7 +580,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     keeper,
     continuationLanes,
     clientsHold: () => clientsHold,
-  }), (supervisor) => supervisor.disposeAll())
+  }), (supervisor) => supervisor.disposeAll(options.recoveryHandoffId))
   startupTrace("runtime supervisor created")
   const commandInvoke = createCommandInvokeService({
     catalog: commandCatalog, availability, moduleSelection, manager, sessionStore,
@@ -731,7 +736,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     // The cut can reach this executor before the `draining` state does.
     interruptForReplacement: (handoffId) => { replacement.hear(handoffId); return runtimeSupervisor.interruptForReplacement(handoffId) },
     replacementSuccessorRows: () => runtimeSupervisor.replacementSuccessorRows(),
-    continueAfterReplacement: (handoffId) => continueAfterReplacement({ reader: eventReader, projectionReader, writer: eventWriter, manager, supervisor: runtimeSupervisor, keep: commandHandover.keep, lanes: continuationLanes, dispatch: client.dispatch, resumePlannedWorkflow: (sessionId) => workflows.resumeWorkflow(sessionId, WHOLE_WORKFLOW, { wake: "planned" }), handoffId, settled: projections.statusProjection.refresh }),
+    continueAfterReplacement: (handoffId) => continueAfterReplacement({ reader: eventReader, projectionReader, writer: eventWriter, manager, supervisor: runtimeSupervisor, keep: commandHandover.keep, lanes: continuationLanes, dispatch: client.dispatch, resumePlannedWorkflow: (sessionId, authority) => workflows.resumeWorkflow(sessionId, WHOLE_WORKFLOW, { wake: "planned", ...(authority === undefined ? {} : { authority }) }), handoffId, settled: projections.statusProjection.refresh }),
     adoptHandedOverCommands: () => sweepCommandHandovers({ ...commandHandover, manager, supervisor: runtimeSupervisor }),
     continueCapacityWaits: capacityContinuer({ projectionReader, liveStore: eventReader, manager, ledger: capacityWaits, lanes: continuationLanes, dispatch: client.dispatch, workflows, settled: projections.statusProjection.refresh }),
     flushDurableState: () => durableStateOwner.settled(),

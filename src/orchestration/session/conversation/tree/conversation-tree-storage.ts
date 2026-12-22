@@ -9,7 +9,8 @@ import type { DegradedTranscriptRecord, DegradedTranscriptSequence } from "../in
 import type { LeafEntry, ConversationEntry } from "../conversation-entry-types.js"
 import { validateBranchExtensionWork, walkBranchWork, type BranchWalkGap } from "./conversation-tree-context.js"
 import { readInterruptedWork, type InterruptedWork } from "./interrupted-turn-summary.js"
-import type { TailDecider } from "../turn-end-record.js"
+import { isTurnContinuation, tailDecision, turnEndOfEntry, type TailDecider } from "../turn-end-record.js"
+import { authorizesConversationBoundary, conversationContinuationBoundary, plannedContinuationSwap, readPlannedContinuationCell } from "./planned-continuation-cell.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { ProjectionPageError, recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 
@@ -397,6 +398,10 @@ export class ConversationTreeStorage {
     return this.sessionId
   }
 
+  getConversationId(): string {
+    return this.conversationId
+  }
+
   /** The workflow whose agent this conversation is, if any. */
   getWorkflowId(): string | undefined {
     return this.workflowId
@@ -551,7 +556,9 @@ export class ConversationTreeStorage {
             log.info("context reset withdrawn before writer admission", { conversationId: this.conversationId, sessionId: this.sessionId })
             return { kind: "notCommitted", cause: signal.reason }
           }
-          result = await this.appendGuardedFacts(chatEntriesFacts(this.conversationId, entries), expectedSeq, inFlight)
+          const continuation = await this.continuationWrite(entries)
+          result = await this.appendGuardedFacts(chatEntriesFacts(this.conversationId, entries), expectedSeq,
+            continuation === undefined ? inFlight : [...inFlight ?? [], continuation])
         } catch (cause) {
           return { kind: "notCommitted", cause }
         }
@@ -562,6 +569,28 @@ export class ConversationTreeStorage {
         return { kind: "committed" }
       }
     })
+  }
+
+  private async continuationWrite(entries: readonly ConversationEntry[]): Promise<InFlightWrite | undefined> {
+    if (this.workflowId !== undefined) return undefined
+    const plannedCut = entries.findLast((entry) => {
+      const end = turnEndOfEntry(entry)
+      return end?.reason === "paused" && end.pausedBy === "runtime" && end.planned === true
+    })
+    const resumed = entries.some((entry) => entry.kind === "message"
+      && (isTurnContinuation(entry.message) || (entry.message.kind === "user" && entry.message.origin === "human")))
+    if (!plannedCut && !resumed) return undefined
+    const existing = await readPlannedContinuationCell(this.store, this.sessionId)
+    if (!existing?.continuation.handoffId) return undefined
+    const { row, continuation } = existing
+    if (continuation.target.kind !== "chat" && continuation.target.kind !== "subagent") return undefined
+    if (plannedCut && continuation.boundary === undefined) {
+      return plannedContinuationSwap(row, { ...continuation, boundary: { kind: "cut", conversationId: this.conversationId, entryId: plannedCut.id } })
+    }
+    if (resumed && authorizesConversationBoundary(continuation, conversationContinuationBoundary(this.conversationId, await this.getBranchTail(tailDecision())))) {
+      return plannedContinuationSwap(row, null)
+    }
+    return undefined
   }
 
   /** Records the correction that the history owner plans for this

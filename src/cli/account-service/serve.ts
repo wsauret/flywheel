@@ -438,7 +438,7 @@ export async function runServe(
       probeScope ??= launcher.scope.open({ priority: "background" })
       return runOwnedCommand(probeScope, command, options)
     })
-    // The work a planned replacement handed this service resumes after the
+    // Work left by an exit or a planned replacement resumes after the
     // service listens, off the attach path: a client that attaches meanwhile
     // is served at once and sees each session continue. Each project retries
     // on its own; only a handoff that cannot be read stops them, and its rows

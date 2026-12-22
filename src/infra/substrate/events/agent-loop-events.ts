@@ -46,10 +46,9 @@ export type AgentLoopMessageInput = {
 type AgentLoopCompactInput = { kind: "compact"; source?: "idle" }
 // Respawned workers need a loop kick without message semantics.
 export type AgentLoopWakeInput = { kind: "wake" }
-// A person's Resume of an interrupted turn: the one input besides a human
-// message that authorizes a loop parked after an interrupt. The loop records
-// the continuation the model reads, so live and restarted resumes agree.
-type AgentLoopResumeInput = { kind: "resume" }
+// Only an automatic Resume after an unexpected exit counts towards the
+// no-progress limit. A person or a planned handoff can also resume a turn.
+type AgentLoopResumeInput = { kind: "resume"; recovery?: true }
 // A hold assembles the runner and parks it on its background work without a
 // model request: the parent of a resumed child waits for the child again.
 type AgentLoopHoldInput = { kind: "hold" }
@@ -104,8 +103,8 @@ export function wakeInput(): AgentLoopWakeInput {
   return { kind: "wake" };
 }
 
-export function resumeInput(): AgentLoopResumeInput {
-  return { kind: "resume" };
+export function resumeInput(recovery?: true): AgentLoopResumeInput {
+  return recovery ? { kind: "resume", recovery } : { kind: "resume" };
 }
 
 export function requestContextInput(input: ChatInputLike, text: string): AgentLoopRequestContextInput {

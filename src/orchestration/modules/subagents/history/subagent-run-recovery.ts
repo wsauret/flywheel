@@ -11,7 +11,7 @@ import { readReconciledBranch, tryOpenConversationTree } from "../../../session/
 import { readToolExecutions } from "../../../session/runtime-facts/tool-execution-projection.js"
 import type { ToolExecutionStatus } from "../../../session/runtime-facts/tool-execution-types.js"
 // oxlint-disable-next-line import/no-cycle -- recovery inspects the kernel's planned authorization without owning it.
-import { readPlannedSessionContinuationAsync } from "../../../session/control/planned-session-continuation.js"
+import { readPlannedSessionContinuationAsync } from "../../../session/conversation/tree/planned-continuation-cell.js"
 import { returnUnreadHumanInput } from "../../../session/control/messaging/composer-returns.js"
 import { readUnreadMessages } from "../../../session/conversation/queued-user-inputs.js"
 

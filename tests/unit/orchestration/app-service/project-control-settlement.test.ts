@@ -91,6 +91,7 @@ async function fixture(privateOffset = 99, publicOffset = 0, preAttachment = fal
     executor, bus: publicBus, directories: { projectRoot: "/workspace" }, executionCwd: "/workspace", runtimeVersion: "test", runtimeBuildId: null,
     onExecutionReset(listener) { reset = listener; return () => { reset = undefined } },
     chatDefault: () => ({ kind: "pending" }), setChatDefault(value) { adoptedDefaults.push(value.kind) }, onError(error) { throw error }, endIfWedged: unused, executorState: () => ({ kind: "serving" }),
+    resolveWorkflowInterrupt: unused,
     updates: { status: () => { throw new Error("unexpected update read") }, setAutoInstall: unused, subscribe: () => () => {} },
     service: servingAccountService(),
     sessionHolds: { holdProject: () => undefined, projectIdleGraceMs: undefined },

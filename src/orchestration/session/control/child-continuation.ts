@@ -75,7 +75,7 @@ export function subagentRunCut(run: { readonly status: ChildRunStatus; readonly 
     case "cancelled": return { kind: "cancel", by: "agent" }
     case "failed":
     case "partial": return { kind: "attempt" }
-    case "created":
+    case "created": return recordedBy ? { kind: "interrupt", by: recordedBy } : undefined
     case "completed": return undefined
   }
 }

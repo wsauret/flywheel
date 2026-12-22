@@ -21,6 +21,9 @@ interface HandoffAcceptContext extends Pick<ToolContext, "spawnOwned" | "signal"
 /** The handoff tool's contract. Orchestration owns this type because only
  *  runtime tool wiring consumes it; workflows/ never sees it. */
 export interface HandoffToolSchema {
+  /** A workflow attempt keeps its accepted output with the successful
+   *  tool result until workflow control can consume it. */
+  readonly attemptId?: string;
   /** The provider tool input schema. Its root is one `type: "object"`, and
    *  its `required` keys are checked before anything else runs. */
   readonly input: JsonSchema;

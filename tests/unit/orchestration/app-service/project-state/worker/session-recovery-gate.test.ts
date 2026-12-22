@@ -138,21 +138,24 @@ describe("session recovery gate", () => {
     expect(gate.owed()).toEqual([])
   })
 
-  test("a recovery that fails is reported and releases its session to later writes", async () => {
+  test("a transient recovery failure keeps its claim without blocking a sibling's write", async () => {
     const { lane, committed } = recordingLane()
     let attempts = 0
     const gate = createSessionRecoveryGate(async () => {
       attempts += 1
-      throw new Error("history unreadable")
+      if (attempts === 1) throw new Error("database is locked")
     })
     lane.admitWritesThrough(gate.admission)
-    gate.owe([{ sessionId: "unreadable", cause: "crash" }])
+    gate.owe([{ sessionId: "retry", cause: "crash" }])
 
-    await lane.append(fact("unreadable", "first.write"))
-    await lane.append(fact("unreadable", "second.write"))
+    await expect(lane.append(fact("retry", "first.write"))).rejects.toThrow("database is locked")
+    expect(gate.owed()).toEqual(["retry"])
+    await lane.append(fact("sibling", "sibling.write"))
+    await lane.append(fact("retry", "second.write"))
 
-    expect(attempts).toBe(1)
-    expect(committed).toEqual(["first.write", "second.write"])
+    expect(attempts).toBe(2)
+    expect(gate.owed()).toEqual([])
+    expect(committed).toEqual(["sibling.write", "second.write"])
   })
 
   test("a sequence read of an owed session recovers it first, so a write guarded by that read is not refused", async () => {

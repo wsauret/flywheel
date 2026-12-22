@@ -399,3 +399,11 @@ function workflowRecoveryProjection(reader: AsyncEventStateReadSurface, key: str
     reduceCorruptRow: (_state, row) => ({ fold: STALE, activity: undefined, assessmentIdentity: {}, aggregateSeq: row.row.seq + 1, completed: false }),
   }))
 }
+
+/** The latest committed control change, excluding independent run settings. */
+export async function readWorkflowContinuationSequence(reader: AsyncEventStateReadSurface, workflowId: string): Promise<number | undefined> {
+  const facts = await reader.readLatestByAggregateAndTypes(workflowAggregateId(workflowId), [
+    ...WORKFLOW_ROOT_FACT_TYPES, "workflow.control.committed",
+  ])
+  return facts.reduce<number | undefined>((latest, fact) => latest === undefined || fact.seq > latest ? fact.seq : latest, undefined)
+}

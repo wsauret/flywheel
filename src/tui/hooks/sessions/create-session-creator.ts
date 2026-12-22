@@ -75,6 +75,9 @@ export function createSessionCreator(deps: SessionCreatorDeps): SessionCreator {
     if (!result.ok || !result.sessionId) {
       if (command.initialMessage !== undefined) {
         mergeInputIntoDraft(deps.draftCache, FAILED_CHAT_DRAFT, command.initialMessage)
+      }
+      // An empty open can also have adopted the unbound command draft.
+      if (command.initialMessage !== undefined || previous === undefined) {
         deps.adoptDraft(key, UNBOUND_COMPOSER_DRAFT)
       }
       const list = deps.tabs()

@@ -25,6 +25,7 @@ import { settleDeletedSubagent } from "./subagents/execution/control/direct-chil
 import { subagentChildSession } from "./subagents/execution/control/child-session.js"
 import { buildSubagentCompleted, buildSubagentResumed } from "./subagents/history/subagent-run-fact-writers.js"
 import { loadSubagentRunsFromEvents, readSubagentRuns, SUBAGENT_RUN_FACT_TYPES } from "./subagents/history/subagent-run-projection.js"
+import { openChildRunCandidates } from "./subagents/history/open-run-candidates.js"
 import { prepareSessionFactAppend } from "../session/persistence/session-fact-writer.js"
 import type { ToolDeclaration } from "../module-contract/module-seams.js"
 import type { RoleResolver } from "../config/roles.js"
@@ -277,6 +278,7 @@ export const subagentsModule = {
     },
   },
   childSessionHistory: {
+    openRunCandidates: openChildRunCandidates,
     readAgentType: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).at(-1)?.agentType,
     prepareOwnershipRecovery: (sessionId, input) => prepareSessionFactAppend(sessionId, parseSubagentRunFact({
       type: "child_run.ownership.recovered", version: 1, actor: "flywheel", payload: input,

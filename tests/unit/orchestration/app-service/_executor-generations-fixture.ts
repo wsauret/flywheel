@@ -5,7 +5,7 @@ import type { OwnershipClosure } from "../../../../src/infra/process-supervisor.
 import type { RuntimeExecutorState } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeUiPatchInput } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { ProjectExecutorClient, ProjectExecutorStop } from "../../../../src/orchestration/app-service/executor/project-executor-client.js"
-import { createProjectExecutorGenerations } from "../../../../src/orchestration/app-service/executor/project-executor-generations.js"
+import { createProjectExecutorGenerations, type ProjectExecutorGenerationsOptions } from "../../../../src/orchestration/app-service/executor/project-executor-generations.js"
 import type { RuntimeFaultReporter } from "../../../../src/orchestration/app-service/executor/runtime-fault-reporting.js"
 
 type ProjectExecutorGenerationEnd = Awaited<ProjectExecutorClient["closed"]>
@@ -144,7 +144,7 @@ function fakeExecutor(options: FakeExecutorOptions = {}) {
 
 /** The generations of one project over fake executors, a hand-moved clock,
  *  and the records, publications, writes, and build proofs they make. */
-export function fixture(options: FakeExecutorOptions & { readonly reportFault?: RuntimeFaultReporter; readonly execution?: Execution; readonly replacementRequested?: () => boolean; readonly handoffRecovery?: (rows: NonNullable<ProjectExecutorStop["successorRows"]>) => Promise<boolean>; readonly releaseForHandoff?: () => Promise<boolean> } = {}) {
+export function fixture(options: FakeExecutorOptions & { readonly reportFault?: RuntimeFaultReporter; readonly execution?: Execution; readonly replacementRequested?: () => boolean; readonly handoffRecovery?: (rows: NonNullable<ProjectExecutorStop["successorRows"]>) => Promise<boolean>; readonly releaseForHandoff?: () => Promise<boolean>; readonly recovery?: ProjectExecutorGenerationsOptions["recovery"] } = {}) {
   const clock = manualClock()
   const executors: ReturnType<typeof fakeExecutor>[] = []
   const published: RuntimeExecutorState[] = []
@@ -156,9 +156,11 @@ export function fixture(options: FakeExecutorOptions & { readonly reportFault?: 
   let changes = 0
   const generations = createProjectExecutorGenerations({
     ...(options.reportFault === undefined ? {} : { reportFault: options.reportFault }),
-    spawn: () => {
+    recovery: options.recovery,
+    spawn: (_, prepareRecovery) => {
       const executor = fakeExecutor(options)
       executors.push(executor)
+      if (prepareRecovery) return { ...executor.owner, ready: prepareRecovery(process.ppid).then(() => executor.owner.ready) }
       return executor.owner
     },
     serve: () => () => {},

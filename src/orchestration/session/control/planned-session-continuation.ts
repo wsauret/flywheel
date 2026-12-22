@@ -1,16 +1,15 @@
-import { Result, Schema } from "effect"
-import { isSessionHistoryFailure, type AsyncEventStateReadSurface, type AsyncEventWriter, type EventStoreAppend, type InFlightRecord } from "../../../infra/substrate/store/event-store-types.js"
+import { isSessionHistoryFailure, type AsyncEventStateReadSurface, type AsyncEventWriter, type EventStoreAppend } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { CAPACITY_WAIT_REASONS } from "../../../infra/substrate/events/error-presentation.js"
-import type { CapacityWaitReason } from "../../../infra/substrate/events/session-notice.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
+import { readWorkflowContinuationSequence, readWorkflowControls } from "../../../workflows/vm/recovery/recovery-fold.js"
+import { admitsAnotherAttempt, readyAttempt } from "../../../workflows/vm/graph/frontier.js"
 import { startedAgents } from "../../../workflows/vm/host/host-commit-controller.js"
 import { addressReachesAgent } from "../../../workflows/context-bundle/context-facts.js"
 import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../conversation/addressed-workflow-messages.js"
 import { installedChildSessionHistory, retainedOperationContinuations } from "./module-session-operations.js"
 import type { ChildSessionRun, RetainedOperationContinuation, RetainedOperationContinuationTarget } from "../../module-contract/module-seams.js"
 import { whenLiveChildRun, type LiveChildControl } from "./live-session-control.js"
-import { readWaitsAtRuntimeInterrupt } from "./chat-session-run-evidence.js"
+import { readConversationTail, readWaitsAtRuntimeInterrupt, readWorkflowControlBoundary } from "./chat-session-run-evidence.js"
 import { tryOpenConversationTree } from "../conversation/tree/conversation-tree-handle.js"
 import { createConversationTreeWriter } from "../conversation/tree/conversation-tree-writer.js"
 import type { ControlInterruption, PlannedCutInterrupt } from "../conversation/turn-end-record.js"
@@ -19,86 +18,16 @@ import type { SessionManager } from "../manager.js"
 import type { SessionMetadataReader } from "../metadata/schemas.js"
 import { readSessionMetadata } from "../metadata/catalog/session-metadata-store.js"
 import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
+import { authorizesConversationBoundary, continuationTargetId, conversationContinuationBoundary, decodedContinuations, plannedContinuationSwap, plannedContinuationWrite, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, readPlannedSessionContinuationAsync, type PlannedSessionContinuation } from "../conversation/tree/planned-continuation-cell.js"
+import { workflowRunOwner, workflowRunReader } from "../../module-contract/module-catalog.js"
+import { nextRunCut } from "../metadata/workflow-run-record.js"
+import { workflowMembershipReader } from "../metadata/workflow-membership.js"
+import type { WorkflowInterruptSelection } from "./messaging/workflow-addressing.js"
 
 const log = Log.create({ service: "planned-session-continuation" })
 
-export const PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND = "session.planned_continuation"
-
-/** The session kinds a planned replacement interrupts and its successor resumes. */
-type PlannedContinuationKind = "chat" | "workflow" | "subagent"
-
-/** One session's authority to be continued after a planned replacement
- *  (ARCH-SESSIONS-039). A replacement writes it just before the runtime interrupts the
- *  session, and the successor that consumes the replacement's handoff
- *  resumes the session and retires the row once that resume has settled, so
- *  every process reads the session as owed its continuation until then. It
- *  is in-flight state, never history: an ordinary shutdown writes none, and
- *  an unexpected exit leaves interrupted work to a person's Resume. The row
- *  holds the authority only, never the progress of a resume: whether a
- *  resume already began is read from the conversation it continues
- *  (`waitsAtRuntimeInterrupt`), which is the ledger of what ran (ARCH-SUBSTRATE-038).
- *  - `handoffId` names the replacement that wrote the row; only the successor
- *    that consumes that handoff resumes the session automatically. A row
- *    without one is resumable by hand only.
- *  - `runId` is the child run a `subagent` row continues; the run's own facts
- *    remain the authority for its parent binding.
- *  - `operations` identifies module-owned deterministic work at the safe point
- *    the cut observed. The retained cell or published child remains the work
- *    evidence; this row only authorizes the successor to continue it.
- *  - `continuesAt` marks the row of a capacity wait (PI-MODEL-039): the
- *    agent of the session waits for model capacity until that
- *    epoch-millisecond time. It names no handoff; the executor that serves
- *    the project next continues the session (`capacity-wait.ts`). An agent
- *    of a workflow holds its own row, as a `workflow-agent` target, so a
- *    continuation resumes only the agents that waited.
- *  - `unserved` names the model that a capacity wait waits for and why it
- *    cannot serve, which the wait's notice states after a restart
- *    (PI-MODEL-063). A row that a build before 2026-11-19 wrote has none, and
- *    its notice names no model. */
-export interface PlannedSessionContinuation {
-  readonly version: 3
-  readonly target: PlannedContinuationTarget
-  readonly handoffId?: string
-  readonly runId?: string
-  readonly operations?: readonly RetainedOperationContinuation[]
-  readonly continuesAt?: number
-  readonly unserved?: { readonly model: string; readonly reason: CapacityWaitReason }
-}
-
-/** The work a row continues: a replacement's target, or the one agent of a
- *  workflow that a capacity wait names. */
-export type PlannedContinuationTarget = RetainedOperationContinuationTarget | { readonly kind: "workflow-agent"; readonly sessionId: string }
-
-const KINDS: readonly PlannedContinuationKind[] = ["chat", "workflow", "subagent"]
-
-export function continuationTargetId(target: PlannedContinuationTarget): string {
-  return target.kind === "workflow" ? target.workflowId : target.sessionId
-}
-
-/** How long the account waits for the cut of the running work to settle
- *  before the stop begins, and how long a person's interrupt of a session
- *  waits for its turn in the session's continuation lane. */
+/** The duration before a stop or interrupt continues past a stalled cut. */
 export const PLANNED_CUT_LIMIT_MS = 30_000
-
-/** The stored rows of one session, each decoded to the current shape. A row
- *  of a version this release does not know is reported and left in place. */
-function decodedContinuations(rows: readonly InFlightRecord[], sessionId: string): { readonly row: InFlightRecord; readonly continuation: PlannedSessionContinuation }[] {
-  return rows.flatMap((row) => {
-    const continuation = decodePlannedSessionContinuation(row, sessionId)
-    return continuation ? [{ row, continuation }] : []
-  })
-}
-
-/** The session's continuation authority, or null when it holds none this
- *  release can read. */
-export async function readPlannedSessionContinuationAsync(
-  reader: Pick<AsyncEventStateReadSurface, "readInFlight">,
-  sessionId: string,
-): Promise<PlannedSessionContinuation | null> {
-  const stored = decodedContinuations(await reader.readInFlight(sessionId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND), sessionId)
-  if (stored.length > 1) throw new Error(`Session ${sessionId} has multiple planned continuation authorizations`)
-  return stored[0]?.continuation ?? null
-}
 
 /** Every continuation row of the project, or of `only` those sessions, that
  *  `select` keeps. */
@@ -132,8 +61,8 @@ interface ContinuationEvidence {
 
 /** The run `runId` of the child `sessionId`, read from its run facts. */
 async function childRun(reader: AsyncEventStateReadSurface, sessionId: string, runId: string | undefined): Promise<ChildSessionRun | undefined> {
-  const history = installedChildSessionHistory()
-  return (await history.readRuns(reader, sessionId)).find((candidate) => candidate.childRunId === runId)
+  const latest = (await installedChildSessionHistory().readRuns(reader, sessionId)).at(-1)
+  return latest?.childRunId === runId ? latest : undefined
 }
 
 /** The reached conversations of the work a continuation names. Workflow
@@ -156,30 +85,30 @@ async function workConversations(input: ContinuationEvidence, continuation: Plan
     return null
   })
   if (queue?.followUpConversationId !== undefined) return isTargeted(address) ? [] : [queue.followUpConversationId]
+  if (queue?.status === "completed" || queue?.status === "failed") return []
   return startedAgents(queue).filter(({ agent }) => addressReachesAgent(address.addressedTo, agent)).map(({ conversationId }) => conversationId)
 }
 
 async function waitingConversations(input: ContinuationEvidence, continuation: PlannedSessionContinuation, address?: WorkflowDeliveryAddress): Promise<readonly string[]> {
   const conversations = await workConversations(input, continuation, address)
-  return (await Promise.all(conversations.map(async (id) => await readWaitsAtRuntimeInterrupt(input.projectionReader, id) ? id : undefined)))
+  return (await Promise.all(conversations.map(async (id) => await waitsAtAuthorizedBoundary(input.projectionReader, id, continuation) ? id : undefined)))
     .filter((id): id is string => id !== undefined)
+}
+
+async function waitsAtAuthorizedBoundary(reader: AsyncEventStateReadSurface, conversationId: string, continuation: PlannedSessionContinuation): Promise<boolean> {
+  if (!continuation.boundary || continuation.boundary.kind === "workflow") return await readWaitsAtRuntimeInterrupt(reader, conversationId)
+  if (continuation.boundary.conversationId !== conversationId) return false
+  const tail = await readConversationTail(reader, conversationId)
+  return tail !== undefined && authorizesConversationBoundary(continuation, conversationContinuationBoundary(conversationId, tail.entries))
 }
 
 function isTargeted(address: WorkflowDeliveryAddress | undefined): boolean {
   return address !== undefined && !address.addressedTo.some(({ _tag }) => _tag === "workflow")
 }
 
-/** The conversation of the work `continuation` names while that work still
- *  waits where the runtime interrupted it for the replacement: its last turn
- *  end is the runtime's interrupt, and no Resume has continued it since
- *  (`waitsAtRuntimeInterrupt`). A row names only work that the replacement
- *  found running, so the runtime's interrupt that ended that work is the
- *  replacement's: the planned cut, which the cut and the stop both record,
- *  or an ordinary runtime interrupt, which still leaves the session owed.
- *  Work that ended any other way, such as a turn a person interrupted
- *  before or after the cut, a turn that answered after the cut, a turn
- *  whose process exited, or a turn that a resume already began, waits for
- *  nothing. */
+/** What still waits at the authorized cut: a conversation with no Resume
+ *  since the runtime stopped it, a workflow between model turns, or a
+ *  retained operation that has not passed its dispatch point. */
 export interface PlannedContinuationWork {
   readonly conversationId?: string
   readonly workflowId?: string
@@ -196,26 +125,43 @@ async function waitingConversation(input: ContinuationEvidence, continuation: Pl
     return target ? { operation, target } : null
   }))).filter((work): work is PlannedContinuationWork["operations"][number] => work !== null)
   if (operations.length > 0) return { operations }
+  if (continuation.target.kind === "workflow") {
+    const id = continuation.target.workflowId
+    const cut = await workflowRunReader(input.projectionReader).readCut(id)
+    if (cut?.by === "person" || cut?.by === "agent") return undefined
+    if (continuation.boundary?.kind === "workflow"
+      && await readWorkflowContinuationSequence(input.projectionReader, id) !== continuation.boundary.sequence) return undefined
+  }
   if (continuation.target.kind === "subagent") {
     const conversationId = (await waitingChildRun(input, continuation))?.conversationId
     return conversationId ? { conversationId, operations: [] } : undefined
   }
   const conversationId = (await waitingConversations(input, continuation))[0]
   if (conversationId === undefined && continuation.target.kind === "workflow") {
-    const queue = await loadQueueSnapshotFromReader(input.projectionReader, continuation.target.workflowId)
-    if (queue && (queue.status === "idle" || queue.status === "running") && startedAgents(queue).length === 0) return { workflowId: continuation.target.workflowId, operations: [] }
+    const { workflowId } = continuation.target
+    const queue = await loadQueueSnapshotFromReader(input.projectionReader, workflowId)
+    if (queue && (queue.status === "idle" || queue.status === "running" || queue.status === "paused")) {
+      const agents = startedAgents(queue)
+      if (agents.length === 0 || (await Promise.all(agents.map((agent) => readWorkflowControlBoundary(input.projectionReader, agent.conversationId)))).some(Boolean)) {
+        return { workflowId, operations: [] }
+      }
+      // The last running sibling may be deliberately parked while a new
+      // sibling has become ready but has no conversation yet.
+      const control = (await readWorkflowControls(input.projectionReader, [workflowId])).get(workflowId)?.control
+      if (control?.status === "executing" && admitsAnotherAttempt(control) && readyAttempt(control)) return { workflowId, operations: [] }
+    }
   }
   return conversationId !== undefined
     ? { conversationId, operations: [] }
     : undefined
 }
 
-/** The child run a `subagent` row names while it waits where the runtime
- *  interrupted it (`waitingConversation`). It waits only while it is
- *  paused, because a Resume of a child records the resumed run first. */
+/** A graceful cut pauses the run. A crash leaves it created. Neither
+ *  activation nor a second exit changes which conversation cut it owes. */
 async function waitingChildRun(input: Pick<ContinuationEvidence, "reader" | "projectionReader">, continuation: PlannedSessionContinuation): Promise<ChildSessionRun | undefined> {
   const run = await childRun(input.projectionReader, continuationTargetId(continuation.target), continuation.runId)
-  return run?.status === "paused" && run.conversationId !== undefined && await readWaitsAtRuntimeInterrupt(input.projectionReader, run.conversationId) ? run : undefined
+  if (run?.status !== "paused" && run?.status !== "created") return undefined
+  return run.conversationId !== undefined && await waitsAtAuthorizedBoundary(input.projectionReader, run.conversationId, continuation) ? run : undefined
 }
 
 /** The successor's resume of one session while that resume waits in, or
@@ -259,6 +205,9 @@ export interface ContinuationLanes {
    *  turn the cut ended, at rest, and records its own turn end over it. A second step of the cut for the same session waits too,
    *  and then finds that turn ended. */
   run<T>(sessionId: string, step: () => Promise<T>): Promise<T>
+  /** Withdraws a pending Resume immediately and orders Close chat after
+   *  any cut or Resume that already started. */
+  close<T>(sessionId: string, step: () => Promise<T>): Promise<T>
   /** Whether a step runs or waits in the session's lane now. */
   busy(sessionId: string): boolean
   /** Runs `step`, the successor's resume of `sessionId`, in the session's
@@ -316,7 +265,21 @@ export function createContinuationLanes(options: { readonly interruptWaitLimitMs
     })
   }
   const interrupt = (input: SessionInterrupt): Promise<boolean> => interruptInLane(input, { lane: lanes.get(input.sessionId), run, waitLimitMs: interruptWaitLimitMs })
-  return { run, busy: (sessionId) => lanes.has(sessionId), resume, interrupt }
+  function close<T>(sessionId: string, step: () => Promise<T>): Promise<T> {
+    withdrawPending(lanes.get(sessionId))
+    return run(sessionId, step)
+  }
+  return { run, close, busy: (sessionId) => lanes.has(sessionId), resume, interrupt }
+}
+
+function withdrawPending(lane: ContinuationLane | undefined): boolean {
+  let withdrew = false
+  for (const resume of lane?.resumes ?? []) {
+    if (resume.state !== "pending") continue
+    resume.state = "withdrawn"
+    withdrew = true
+  }
+  return withdrew
 }
 
 /** The session's continuation row of a handoff. */
@@ -384,12 +347,55 @@ interface SessionInterrupt extends ContinuationEvidence {
   /** Resolved workflow coverage. A whole-workflow address has the same
    * successor-withdrawal semantics as an absent address. */
   readonly address?: WorkflowDeliveryAddress
+  /** The state Worker's explicit settlement for an Interrupt at rest. */
+  readonly settleRecovery?: (sessionIds: readonly string[]) => Promise<void>
   /** Whether a turn of the session runs in this process now. */
   readonly runs: () => boolean
   /** The ordinary interrupt, which cuts what runs of the session. */
   readonly interrupt: () => boolean | Promise<boolean>
   /** The live runner that holds the session's conversation, if one does. */
   readonly owner?: () => PlannedCutOwner | undefined
+}
+
+/** Persists a whole-run interrupt through the workflow run's control owner. */
+export async function recordWorkflowControlInterrupt(input: {
+  readonly projectionReader: AsyncEventStateReadSurface
+  readonly writer: AsyncEventWriter
+  readonly workflowId: string
+  readonly by: ControlInterruption
+}): Promise<void> {
+  const { projectionReader, writer, workflowId, by } = input
+  const current = await workflowRunReader(projectionReader).readCut(workflowId)
+  const next = nextRunCut(current, { by, timestamp: Date.now() })
+  if (next === current) return
+  await writer.append(workflowRunOwner().cut(workflowId, next))
+  log.info("workflow continuation interrupted", { workflowId, by })
+}
+
+/** The current member conversations in the interrupt's scope. An attempt
+ * may reuse an older member's conversation; its current attempt id is the
+ * selector, but the member that owns the conversation records the cut. */
+export async function workflowInterruptConversations(
+  reader: AsyncEventStateReadSurface,
+  workflowId: string,
+  reaches: (agent: ReturnType<typeof startedAgents>[number]) => boolean,
+  whole: boolean,
+): Promise<ReadonlyMap<string, string>> {
+  const queue = await loadQueueSnapshotFromReader(reader, workflowId)
+  const conversations = queue?.followUpConversationId !== undefined
+    ? whole ? [queue.followUpConversationId] : []
+    : startedAgents(queue).filter(reaches).map(({ conversationId }) => conversationId)
+  if (conversations.length === 0) return new Map()
+  const members = new Map((await workflowMembershipReader(reader).list(workflowId)).map(({ conversationId, sessionId }) => [conversationId, sessionId]))
+  return new Map(conversations.map((id) => [id, members.get(id) ?? workflowId]))
+}
+
+async function settleInterruptRecovery(input: SessionInterrupt): Promise<void> {
+  const { projectionReader: reader, address, sessionId, settleRecovery } = input
+  if (!settleRecovery) return
+  if (address === undefined) return settleRecovery([sessionId])
+  const members = await workflowInterruptConversations(reader, sessionId, ({ agent }) => addressReachesAgent(address.addressedTo, agent), !isTargeted(address))
+  await settleRecovery([...new Set([sessionId, ...members.values()])])
 }
 
 /** The session's lane as an interrupt enters it. */
@@ -437,12 +443,7 @@ async function interruptInLane(input: SessionInterrupt, { lane, run, waitLimitMs
   // read here would let such a resume pass it. The interrupt reads the row
   // and the work in its turn (`interruptInTurn`), and takes the ordinary
   // interrupt when nothing is owed.
-  let withdrew = false
-  for (const resume of isTargeted(input.address) ? [] : lane?.resumes ?? []) {
-    if (resume.state !== "pending") continue
-    resume.state = "withdrawn"
-    withdrew = true
-  }
+  const withdrew = !isTargeted(input.address) && withdrawPending(lane)
   if (lane !== undefined) log.info("an interrupt waits for its turn in the session's continuation lane", { sessionId, by: input.by, turnRuns: input.runs(), withdrewResume: withdrew })
   // Which of the two ends the wait, the interrupt's turn or the cut limit,
   // is decided once: a turn that comes after the limit does nothing.
@@ -473,31 +474,13 @@ async function interruptInTurn(input: SessionInterrupt, withdrew: boolean): Prom
   // A resume this interrupt withdrew leaves its row for the interrupt to
   // retire, whatever the interrupt finds, so the row never outlives the
   // continuation it no longer authorizes.
-  let consumed = withdrew
-  try {
-    const work = input.runs() ? undefined : await plannedContinuationWork(input, sessionId)
-    if (work === undefined) return await input.interrupt()
-    if (work.operations.length > 0 && !isTargeted(input.address)) {
-      await withdrawRetainedOperations(input, work.operations.map(({ operation }) => operation))
-      consumed = true
-    }
-    if (work.conversationId === undefined) return !isTargeted(input.address)
-    const owner = input.owner?.()
-    const answer = owner === undefined ? "ended" : await owner.interruptPlannedCut(input.by, input.address)
-    if (answer === "running") return await input.interrupt()
-    if (answer === "ended") {
-      const continuation = await handoffContinuation(input.projectionReader, sessionId)
-      const conversations = continuation === undefined ? [] : await waitingConversations(input, continuation, input.address)
-      for (const id of conversations) {
-        await recordInterrupt(input, input.by, sessionId, id)
-      }
-      if (conversations.length === 0) return false
-    }
-    consumed = true
-    return true
-  } finally {
-    if (consumed && !isTargeted(input.address)) await retirePlannedSessionContinuation({ reader: input.projectionReader, writer: input.writer, sessionId })
+  if (!input.runs()) await settleInterruptRecovery(input)
+  const continuation = input.runs() ? undefined : await handoffContinuation(input.projectionReader, sessionId)
+  const interrupted = await interruptContinuation(input, continuation)
+  if (withdrew && !interrupted && continuation?.handoffId !== undefined) {
+    await retirePlannedSessionContinuation({ reader: input.projectionReader, writer: input.writer, sessionId, handoffId: continuation.handoffId })
   }
+  return interrupted
 }
 
 /** An interrupt whose turn in the session's continuation lane has
@@ -516,26 +499,73 @@ async function interruptInTurn(input: SessionInterrupt, withdrew: boolean): Prom
  *  it takes the ordinary interrupt. */
 async function interruptPastLane(input: SessionInterrupt): Promise<boolean> {
   const { sessionId } = input
+  if (!input.runs()) await settleInterruptRecovery(input)
   const continuation = await handoffContinuation(input.projectionReader, sessionId)
   log.info("an interrupt passed the cut limit in the session's continuation lane; it acts without its turn", { sessionId, by: input.by, owed: continuation !== undefined })
-  if (continuation === undefined) return await input.interrupt()
-  try {
-    const work = await waitingConversation(input, continuation)
-    if (work?.operations.length && !isTargeted(input.address)) {
-      await withdrawRetainedOperations(input, work.operations.map(({ operation }) => operation))
-      if (work.conversationId === undefined) return true
+  return interruptContinuation(input, continuation, true)
+}
+
+async function interruptContinuation(input: SessionInterrupt, continuation: PlannedSessionContinuation | undefined, pastLane = false): Promise<boolean> {
+  const { sessionId, projectionReader: reader, writer, by, address } = input
+  if (continuation === undefined) return input.interrupt()
+  const work = await waitingConversation(input, continuation)
+  if (work === undefined && !pastLane) return input.interrupt()
+  const whole = !isTargeted(address)
+  const operations = whole ? work?.operations ?? [] : []
+  if (operations.length > 0) await withdrawRetainedOperations(input, operations.map(({ operation }) => operation))
+  const workflow = continuation.target.kind === "workflow"
+  let interrupted = whole && (operations.length > 0 || (workflow && work !== undefined))
+  if (work?.conversationId !== undefined || (pastLane && operations.length === 0)) {
+    const answer = await input.owner?.()?.interruptPlannedCut(by, address)
+    const runs = answer === "running" || (answer === undefined && input.runs())
+    if (answer === "recorded" || (runs && await input.interrupt())) interrupted = true
+    else if (runs && !pastLane) return false
+    else {
+      const conversations = await waitingConversations(input, continuation, address)
+      const members = workflow && conversations.length > 0
+        ? await workflowInterruptConversations(reader, sessionId, ({ agent }) => addressReachesAgent((address ?? WHOLE_WORKFLOW).addressedTo, agent), whole)
+        : undefined
+      for (const conversationId of conversations) await recordInterrupt(input, by, members?.get(conversationId) ?? sessionId, conversationId)
+      interrupted ||= conversations.length > 0
     }
-    const owner = input.owner?.()
-    const answer = owner === undefined ? undefined : await owner.interruptPlannedCut(input.by, input.address)
-    if (answer === "recorded") return true
-    const cutsTurn = answer === "running" || (answer === undefined && input.runs())
-    if (cutsTurn && await input.interrupt()) return true
-    const conversations = await waitingConversations(input, continuation, input.address)
-    for (const conversationId of conversations) await recordInterrupt(input, input.by, sessionId, conversationId)
-    return conversations.length > 0
-  } finally {
-    if (!isTargeted(input.address)) await retirePlannedSessionContinuation({ reader: input.projectionReader, writer: input.writer, sessionId })
   }
+  if (whole && interrupted) {
+    if (workflow) await recordWorkflowControlInterrupt({ projectionReader: reader, writer, workflowId: sessionId, by })
+    await retirePlannedSessionContinuation({ reader, writer, sessionId, ...(continuation.handoffId === undefined ? {} : { handoffId: continuation.handoffId }) })
+  }
+  return interrupted
+}
+
+/** Close chat also interrupts subagents, not workflows (PI-INTERACTION-119).
+ *  The live host has stopped. Visit only outstanding continuations and
+ *  their parent links, not every child the chat has ever launched. */
+export async function withdrawClosedChat(input: ContinuationEvidence & {
+  readonly writer: AsyncEventWriter
+  readonly sessionId: string
+  readonly lanes?: ContinuationLanes
+}): Promise<boolean> {
+  const { sessionId, projectionReader: reader, writer } = input
+  const pending = await reader.sessionsWithInFlight(PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND)
+  async function close(id: string): Promise<boolean> {
+    const row = await readPlannedSessionContinuationAsync(reader, id)
+    if (!row || (row.target.kind !== "chat" && row.target.kind !== "subagent")) return false
+    const work = row.continuesAt === undefined ? await waitingConversation(input, row) : undefined
+    if (work?.operations.length) await withdrawRetainedOperations(input, work.operations.map(({ operation }) => operation))
+    const conversationId = row.continuesAt === undefined ? work?.conversationId : (await workConversations(input, row))[0]
+    if (conversationId) await recordInterrupt(input, "close", id, conversationId)
+    return retirePlannedSessionContinuation({ reader, writer, sessionId: id })
+  }
+  const results = await Promise.all(pending.map(async (id) => {
+    if (id === sessionId) return close(id)
+    let current = await input.manager.read(id)
+    while (current?.kind === "subagent") {
+      const parent = current.launchedFrom.parentSessionId
+      if (parent === sessionId) return input.lanes ? input.lanes.close(id, () => close(id)) : close(id)
+      current = await input.manager.read(parent)
+    }
+    return false
+  }))
+  return results.some(Boolean)
 }
 
 /** A person's interrupt of `sessionId` that no executor serves, such as one
@@ -548,52 +578,55 @@ async function interruptPastLane(input: SessionInterrupt): Promise<boolean> {
  *  is owed its continuation alike: the person's turn end is recorded at the
  *  tail of the agent's conversation, and the capacity row is retired, so no
  *  wake continues it (PI-MODEL-063). Answers whether it recorded one. */
-export async function recordOwedPersonInterrupt(input: ContinuationEvidence & { readonly writer: AsyncEventWriter; readonly sessionId: string }): Promise<boolean> {
-  const { writer, sessionId } = input
-  const work = await plannedContinuationWork(input, sessionId)
-  if (work === undefined) return await recordCapacityPersonInterrupt(input)
-  try {
-    if (work.operations.length > 0) await withdrawRetainedOperations(input, work.operations.map(({ operation }) => operation))
-    if (work.conversationId !== undefined) {
-      const continuation = await handoffContinuation(input.projectionReader, sessionId)
-      for (const id of continuation === undefined ? [] : await waitingConversations(input, continuation)) {
-        await recordInterrupt(input, "person", sessionId, id)
+export async function recordOwedPersonInterrupt(input: ContinuationEvidence & {
+  readonly writer: AsyncEventWriter
+  readonly sessionId: string
+  readonly workflowInterrupt?: WorkflowInterruptSelection
+  readonly by?: ControlInterruption
+}): Promise<boolean> {
+  const { writer, projectionReader: reader, sessionId, workflowInterrupt } = input
+  const continuation = await handoffContinuation(reader, sessionId)
+  if (workflowInterrupt || continuation?.target.kind === "workflow" || (await input.manager.read(sessionId))?.kind === "workflow") {
+    const by = workflowInterrupt?.by ?? "person"
+    const attempts = workflowInterrupt?.attemptIds && new Set(workflowInterrupt.attemptIds)
+    const members = await workflowInterruptConversations(reader, sessionId, ({ attemptId }) => !attempts || attempts.has(attemptId), !attempts)
+    const memberIds = [...new Set(members.values())].filter((id) => id !== sessionId)
+    if (memberIds.length > 0) await reader.settleBefore?.(memberIds)
+    const wholeWork = !attempts && continuation && await waitingConversation(input, continuation)
+    let interrupted = false
+    if (continuation) {
+      for (const [conversationId, member] of members) {
+        if (!await waitsAtAuthorizedBoundary(reader, conversationId, continuation)) continue
+        await recordInterrupt(input, by, member, conversationId)
+        interrupted = true
       }
     }
-  } finally {
-    await retirePlannedSessionContinuation({ reader: input.projectionReader, writer, sessionId })
+    const capacity = await interruptCapacityWaits(input, by, memberIds)
+    if (!attempts && (wholeWork || capacity)) {
+      await recordWorkflowControlInterrupt({ projectionReader: reader, writer, workflowId: sessionId, by })
+      if (continuation?.handoffId !== undefined) await retirePlannedSessionContinuation({ reader, writer, sessionId, handoffId: continuation.handoffId })
+      return true
+    }
+    return interrupted || capacity
   }
-  log.info("a person's interrupt of a session no executor holds is recorded over the planned cut", { sessionId })
-  return true
+  const by = input.by ?? "person"
+  if (await interruptContinuation({ ...input, by, runs: () => false, interrupt: () => false }, continuation)) {
+    log.info("a person's interrupt of a session no executor holds is recorded over the planned cut", { sessionId })
+    return true
+  }
+  return interruptCapacityWaits(input, by, [sessionId])
 }
 
-/** The capacity half of `recordOwedPersonInterrupt`. The interrupt of a
- *  workflow ends the capacity wait of each of its agents. */
-async function recordCapacityPersonInterrupt(input: ContinuationEvidence & { readonly writer: AsyncEventWriter; readonly sessionId: string }): Promise<boolean> {
-  const session = await input.manager.read(input.sessionId)
-  const waits = session?.kind === "workflow"
-    ? await capacityContinuationsOfWorkflow(input, input.sessionId)
-    : (await capacityContinuations(input.projectionReader, [input.sessionId]))
+async function interruptCapacityWaits(input: ContinuationEvidence & { readonly writer: AsyncEventWriter }, by: ControlInterruption, sessionIds: readonly string[]): Promise<boolean> {
+  const { projectionReader: reader, writer } = input
+  const waits = await capacityContinuations(reader, sessionIds)
   for (const continuation of waits) {
     const sessionId = continuationTargetId(continuation.target)
-    try {
-      for (const id of await workConversations(input, continuation)) await recordInterrupt(input, "person", sessionId, id)
-    } finally {
-      await retirePlannedSessionContinuation({ reader: input.projectionReader, writer: input.writer, sessionId, capacity: true })
-    }
-    log.info("a person's interrupt of a session no executor holds ends its capacity wait", { sessionId })
+    for (const id of await workConversations(input, continuation)) await recordInterrupt(input, by, sessionId, id)
+    await retirePlannedSessionContinuation({ reader, writer, sessionId, capacity: true })
+    log.info("an interrupt of a session no executor holds ends its capacity wait", { sessionId, by })
   }
   return waits.length > 0
-}
-
-/** The capacity rows of the agents of `workflowId`. */
-async function capacityContinuationsOfWorkflow(input: ContinuationEvidence, workflowId: string): Promise<readonly PlannedSessionContinuation[]> {
-  const agents = await Promise.all((await capacityContinuations(input.projectionReader)).map(async (continuation) => {
-    if (continuation.target.kind !== "workflow-agent") return []
-    const agent = await input.manager.read(continuation.target.sessionId)
-    return agent?.kind === "workflow-agent" && agent.workflowMembership.workflowId === workflowId ? [continuation] : []
-  }))
-  return agents.flat()
 }
 
 /** Records the turn end of an interrupt by `by` at the tail of `conversationId` through the
@@ -601,7 +634,7 @@ async function capacityContinuationsOfWorkflow(input: ContinuationEvidence, work
  *  records it, because none holds the conversation or the one that held it
  *  has ended. The runtime records an ordinary stop this way when the
  *  successor of a planned cut could not attach the session it cut. */
-export async function recordInterrupt(input: Pick<SessionInterrupt, "projectionReader" | "writer">, by: PausedBy, sessionId: string, conversationId: string): Promise<void> {
+export async function recordInterrupt(input: Pick<SessionInterrupt, "projectionReader" | "writer">, by: PausedBy | "close", sessionId: string, conversationId: string): Promise<void> {
   const tree = await tryOpenConversationTree({ conversationId, sessionId, store: input.projectionReader, writer: input.writer })
   if (tree === null) throw new Error(`Conversation ${conversationId} has no tree to record the interrupt in`)
   try {
@@ -610,7 +643,6 @@ export async function recordInterrupt(input: Pick<SessionInterrupt, "projectionR
     tree.dispose()
   }
 }
-
 /** Records that replacement `handoffId` authorizes this session to continue,
  *  replacing any row the session held before. Written before the runtime
  *  interrupts the session, so a crash between the two leaves the session
@@ -625,8 +657,8 @@ export async function authorizePlannedSessionContinuation(input: {
   for (const row of await reader.readInFlight(sessionId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND)) {
     if (row.key !== sessionId) await writer.dropInFlight(sessionId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, row.key)
   }
-  const stored = Schema.decodeUnknownSync(PlannedContinuationSchema, { onExcessProperty: "error" })({ version: 3, ...continuation })
-  await writer.putInFlight(sessionId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, sessionId, stored)
+  const stored = plannedContinuationWrite({ version: 3, ...continuation })
+  await writer.putInFlight(sessionId, stored.kind, stored.key, stored.payload)
 }
 
 /** Retires the session's continuation authority, or with `handoffId` only
@@ -640,12 +672,14 @@ export async function retirePlannedSessionContinuation(input: {
   readonly sessionId: string
   readonly handoffId?: string
   readonly capacity?: true
+  readonly expectedRaw?: string
 }): Promise<boolean> {
   const { reader, writer, sessionId } = input
   let retired = false
   for (const { row, continuation } of decodedContinuations(await reader.readInFlight(sessionId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND), sessionId)) {
     if (input.handoffId !== undefined && continuation.handoffId !== input.handoffId) continue
     if (input.capacity && (continuation.handoffId !== undefined || continuation.continuesAt === undefined)) continue
+    if (input.expectedRaw !== undefined && row.raw !== input.expectedRaw) continue
     if (await writer.swapInFlight(sessionId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, row.key, row.raw, null)) retired = true
   }
   if (retired) for (const listener of retirementListeners.get(reader) ?? []) listener(sessionId)
@@ -668,10 +702,8 @@ export function onPlannedContinuationRetired(reader: Pick<AsyncEventStateReadSur
   return () => { listeners.delete(listener) }
 }
 
-/** Prepares a person's Resume of a child that still holds continuation
- *  authority for its current run: the resumed-run fact and the retirement of
- *  the row, for a caller-owned atomic activation batch. Null when the row
- *  does not authorize this run. */
+/** Prepares activation of the same child run. The batch guards the authority;
+ *  a handoff row retires only with the conversation's continuation entry. */
 export async function preparePlannedSessionContinuationConsumption(input: {
   readonly reader: AsyncEventStateReadSurface
   readonly sessionId: string
@@ -679,7 +711,7 @@ export async function preparePlannedSessionContinuationConsumption(input: {
   /** The turn budget that the continued run runs with, which the
    *  consuming fact records (PI-AGENT-139). */
   readonly maxTurns?: TurnBudget
-}): Promise<EventStoreAppend | null> {
+}): Promise<(EventStoreAppend & { readonly inFlight: readonly [ReturnType<typeof plannedContinuationSwap>] }) | null> {
   const stored = decodedContinuations(
     await input.reader.readInFlight(input.sessionId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND),
     input.sessionId,
@@ -692,14 +724,16 @@ export async function preparePlannedSessionContinuationConsumption(input: {
   // The runtime authorizes a run while it runs and then interrupts it, which
   // saves it as paused; an exit between the two leaves it created.
   if (!run || (run.status !== "created" && run.status !== "paused")) return null
+  if (authority.continuation.handoffId && !await waitingChildRun({ reader: input.reader, projectionReader: input.reader }, authority.continuation)) return null
+  const boundary = authority.continuation.boundary
   return {
     ...history.prepareResumed(input.sessionId, {
       childRunId: input.runId,
-      authorizationId: `planned:${authority.continuation.handoffId ?? authority.row.key}`,
+      authorizationId: `planned:${boundary && boundary.kind !== "workflow" ? boundary.entryId : authority.continuation.handoffId ?? authority.row.key}`,
       continuation: (run.continuationCount ?? 0) + 1,
       ...(input.maxTurns === undefined ? {} : { maxTurns: input.maxTurns }),
     }),
-    inFlight: [{ op: "drop", kind: PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, key: authority.row.key }],
+    inFlight: [plannedContinuationSwap(authority.row, authority.continuation.handoffId ? authority.continuation : null)],
   }
 }
 
@@ -769,93 +803,4 @@ export async function awaitPlannedChildResumes(input: {
   }
 }
 
-/** Reads one stored row as the current shape. A version 1 row is a child
- *  authorized at an ordinary shutdown, which no build writes now; it
- *  converts to a version 2 row with no handoff, which a person's Resume
- *  consumes and no successor resumes automatically. Conversion added
- *  2026-09-22; remove it after 2027-03-22. A row of an unknown version or
- *  shape is reported and treated as absent, never dropped. */
-export function decodePlannedSessionContinuation(row: InFlightRecord, sessionId: string): PlannedSessionContinuation | undefined {
-  const value = row.payload
-  if (value.version === 3) {
-    const decoded = Schema.decodeUnknownResult(PlannedContinuationSchema, { onExcessProperty: "error" })(withRetiredCapacityReason(value))
-    if (Result.isSuccess(decoded) && continuationTargetId(decoded.success.target) === sessionId && row.key === sessionId) return decoded.success
-  }
-  if (value.version === 1) {
-    if (value.sessionId === sessionId && row.key === value.runId && typeof value.runId === "string") {
-      return { version: 3, target: { sessionId, kind: "subagent" }, runId: value.runId }
-    }
-  } else if (value.version === 2) {
-    const kind = KINDS.find((candidate) => candidate === value.kind)
-    const operations = value.operations === undefined
-      ? undefined
-      : Array.isArray(value.operations)
-        ? value.operations.map(decodeRetainedOperationContinuation)
-        : [undefined]
-    const known = Object.keys(value).every((key) => key === "version" || key === "sessionId" || key === "kind" || key === "handoffId" || key === "runId" || key === "operations")
-    if (
-      known && kind && value.sessionId === sessionId && row.key === sessionId
-      && (value.handoffId === undefined || (typeof value.handoffId === "string" && value.handoffId.length > 0))
-      && (kind === "subagent" ? typeof value.runId === "string" && value.runId.length > 0 : value.runId === undefined)
-      && (operations === undefined || operations.every((operation) => operation !== undefined))
-    ) {
-      return {
-        version: 3,
-        target: kind === "workflow" ? { kind, workflowId: sessionId } : { kind, sessionId },
-        ...(typeof value.handoffId === "string" ? { handoffId: value.handoffId } : {}),
-        ...(typeof value.runId === "string" ? { runId: value.runId } : {}),
-        ...(operations && operations.length > 0
-          ? { operations: operations.filter((operation): operation is RetainedOperationContinuation => operation !== undefined) }
-          : {}),
-      }
-    }
-  }
-  log.warn("planned continuation row has a shape this release cannot read; it is left in place", { sessionId, key: row.key, version: String(value.version) })
-  return undefined
-}
 
-/** One retained operation a planned continuation names. Its module supplies
- *  the kind of session the operation continues. */
-const RetainedOperationContinuationSchema = Schema.Struct({
-  kind: Schema.NonEmptyString,
-  key: Schema.NonEmptyString,
-  ownerSessionId: Schema.NonEmptyString,
-  target: Schema.Union([
-    Schema.Struct({ kind: Schema.Literal("workflow"), workflowId: Schema.NonEmptyString }),
-    Schema.Struct({ kind: Schema.Literals(["chat", "subagent"]), sessionId: Schema.NonEmptyString }),
-  ]),
-  bindingId: Schema.NonEmptyString,
-}) satisfies Schema.Codec<RetainedOperationContinuation>
-const decodeOperation = Schema.decodeUnknownResult(RetainedOperationContinuationSchema, { onExcessProperty: "error" })
-const PlannedContinuationSchema = Schema.Struct({
-  version: Schema.Literal(3),
-  target: Schema.Union([...RetainedOperationContinuationSchema.fields.target.members, Schema.Struct({ kind: Schema.Literal("workflow-agent"), sessionId: Schema.NonEmptyString })]),
-  handoffId: Schema.optionalKey(Schema.NonEmptyString),
-  runId: Schema.optionalKey(Schema.NonEmptyString),
-  operations: Schema.optionalKey(Schema.Array(RetainedOperationContinuationSchema)),
-  continuesAt: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  unserved: Schema.optionalKey(Schema.Struct({ model: Schema.NonEmptyString, reason: Schema.Literals(CAPACITY_WAIT_REASONS) })),
-})
-
-/** A capacity wait stored with the reason `turned_off`, which a build that switched Google Antigravity per auth
- *  profile wrote for a model whose only provider the profile kept off, reads as `not_offered`: the module switch that
- *  replaced it on 2026-11-28 leaves such a model with no enabled provider. Remove after 2027-05-28. */
-function withRetiredCapacityReason(value: InFlightRecord["payload"]): InFlightRecord["payload"] {
-  const unserved = value.unserved
-  if (typeof unserved !== "object" || unserved === null || Array.isArray(unserved) || !("reason" in unserved) || unserved.reason !== "turned_off") return value
-  return { ...value, unserved: { ...unserved, reason: "not_offered" } }
-}
-
-function decodeRetainedOperationContinuation(value: unknown): RetainedOperationContinuation | undefined {
-  const decoded = decodeOperation(value)
-  if (Result.isSuccess(decoded)) return decoded.success
-  // Remove after 2027-10-17. Version 2 addressed workflow containers using
-  // a session identifier. Current writers store an explicit work target.
-  const previous = Schema.decodeUnknownResult(Schema.Struct({
-    kind: Schema.NonEmptyString, key: Schema.NonEmptyString, ownerSessionId: Schema.NonEmptyString,
-    targetSessionId: Schema.NonEmptyString, targetKind: Schema.Literals(["workflow", "chat", "subagent"]), bindingId: Schema.NonEmptyString,
-  }), { onExcessProperty: "error" })(value)
-  if (Result.isFailure(previous)) return undefined
-  const { targetKind: kind, targetSessionId: id, ...rest } = previous.success
-  return { ...rest, target: kind === "workflow" ? { kind, workflowId: id } : { kind, sessionId: id } }
-}

@@ -110,6 +110,7 @@ export function fixture(executor: ProjectControlClientOptions["executor"] = neve
   }
   const options: ProjectControlClientOptions = {
     state, executor, history, awaitGenerationRecovery: async () => {}, directories: { projectRoot: "/workspace" }, executionCwd: "/workspace", runtimeVersion: "test-version", runtimeBuildId: "0123456789abcdef",
+    resolveWorkflowInterrupt: async (workflowId) => ({ ok: true, selection: { workflowId, by: "person" } }),
     authProfiles: { inspect: () => auth }, onError: (error) => { failures.push(error) },
     chatDefault: () => chatDefault,
     setChatDefault: (value) => { chatDefault = value },

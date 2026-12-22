@@ -16,6 +16,7 @@ import { ToolContentReferenceSchema } from "../../../infra/substrate/runtime-fac
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import type { SessionMetadataChange } from "../../session/manager.js"
+import { WorkflowInterruptSelectionSchema } from "../../session/control/messaging/workflow-addressing.js"
 import type { HistoryCorrectionOutcome } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 import { CorruptRowSchema, fromCorruptRow, fromStateError, invariantFields, InvariantSchema, StateErrorSchema, toStateError } from "./project-state-errors.js"
 import {
@@ -23,7 +24,7 @@ import {
   SessionMetadataChangeSchema,
   type ProjectStateSessionResult,
 } from "./project-state-sessions.js"
-import type { ProjectStateContentReference, ProjectStateOperation } from "./project-state-operation.js"
+import type { ProjectRecovery, ProjectStateContentReference, ProjectStateOperation } from "./project-state-operation.js"
 import { decodeProjectStatePayloads, encodeProjectStatePayloads, WireSessionCommand, WireWriteItem } from "./project-state-payload.js"
 import { SessionContentNodeSchema, SessionContentNodeRowSchema, SESSION_CONTENT_STAGE_BYTES, type SessionContentNode, type SessionContentRange, type SessionContentReference, type SessionContentUnavailable } from "../../../infra/substrate/session-content.js"
 import { SessionContentReferenceSchema, SESSION_CONTENT_WINDOW_BYTES } from "../../../infra/substrate/session-content-schema.js"
@@ -70,7 +71,7 @@ export interface ProjectStateRequest {
 }
 
 export type ProjectStateResult =
-  | { readonly kind: "ok" }
+  | { readonly kind: "ok"; readonly recoveryOwed?: true }
   | { readonly kind: "position"; readonly position: number }
   | { readonly kind: "latest-payload"; readonly payload: string | null }
   | { readonly kind: "fact-list"; readonly facts: readonly StoredFact[] }
@@ -116,12 +117,11 @@ export type ProjectStateContentRow =
   | { readonly reference: ProjectStateContentReference; readonly content: string }
   | { readonly reference: ProjectStateContentReference; readonly error: InvariantViolation }
 
-/** What the state Worker served for one request. `head` is the store's
- *  newest committed position, read after the request ran and after the
- *  notifications of every commit before it were posted, so it is at least
- *  the position of every commit that completed before the request reached
- *  the Worker. A result the Worker did not serve, such as a refusal for
- *  pressure, and a result that the account made itself carry no head. */
+/** What the state Worker served for one request. It captures the commit head
+ *  after the request runs, then posts notifications through that position
+ *  before sending the result. A result the Worker did not serve, such as a
+ *  refusal for pressure, and a result that the account made itself carry no
+ *  head. */
 export interface ProjectStateServed {
   readonly result: ProjectStateResult
   readonly head?: number
@@ -136,6 +136,7 @@ export interface ProjectStateWorkerInit {
   readonly directories: ProjectDirectories
   readonly executionCwd: string
   readonly predecessorPids?: readonly number[]
+  readonly recovery?: ProjectRecovery
   /** The one port of both request lanes, every response, every commit
    *  notification, and every startup step. Each request names its lane. */
   readonly port: MessagePort
@@ -264,6 +265,7 @@ export function validateProjectStateRequest(request: ProjectStateRequest): void 
 function checkRequestRoute(request: ProjectStateRequest): void {
   if (!operationBelongsToLane(request.operation.kind, request.lane)) throw new Error("operation.kind does not belong to lane")
   const operation = request.operation.kind === "execution.operation" ? request.operation.operation : request.operation
+  if (request.operation.kind === "execution.operation" && operation.kind === "recovery.ready") throw new Error("recovery.ready belongs to the account control lane")
   if (operation.kind === "facts.slice" && !boundedProjectStateSlice(operation.query, operation.maxRows, operation.maxBytes)) {
     throw new Error("operation.query.limit, maxRows, and maxBytes must bound a fact slice")
   }
@@ -488,6 +490,7 @@ const WireControlOperationSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("facts.slice"), query: QuerySchema, tolerant: Schema.optional(Schema.Boolean), ...PageFields }),
   Schema.Struct({ kind: Schema.Literal("in-flight.read"), sessionId: Schema.String, kinds: Schema.Array(Schema.String), keyPrefix: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ kind: Schema.Literal("in-flight.sessions"), inFlightKind: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("recovery.ready"), handoffId: Schema.NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("in-flight.profile"), inFlightKind: Schema.String, profileId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("aggregate.count"), aggregateId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("aggregate.sequence"), aggregateId: Schema.String }),
@@ -515,7 +518,15 @@ const WireRequestSchema = Schema.Struct({
     WireControlOperationSchema,
     Schema.Struct({ kind: Schema.Literal("execution.operation"), ...GenerationFields, operation: WireControlOperationSchema }),
     Schema.Struct({ kind: Schema.Literals(["generation.admit", "generation.close"]), ...GenerationFields }),
-    Schema.Struct({ kind: Schema.Literal("generation.recover"), ...GenerationFields, interruptedSessionIds: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)) }),
+    Schema.Struct({
+      kind: Schema.Literal("generation.recover"), ...GenerationFields,
+      interruptedSessionIds: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+      workflowInterrupts: Schema.optionalKey(Schema.Array(WorkflowInterruptSelectionSchema)),
+      recovery: Schema.optionalKey(Schema.Struct({
+        handoffId: Schema.NonEmptyString,
+        ownerStamps: Schema.Array(Schema.NonEmptyString),
+      })),
+    }),
   ]),
 })
 const ClosedSchema = Schema.Struct({ flywheel: Schema.Literal("state.closed"), error: Schema.NullOr(StateErrorSchema) })
@@ -528,7 +539,7 @@ const ResponseSchema = Schema.Struct({
   id: Positive,
   head: Schema.optional(Natural),
   result: Schema.Union([
-    Schema.Struct({ kind: Schema.Literal("ok") }),
+    Schema.Struct({ kind: Schema.Literal("ok"), recoveryOwed: Schema.optionalKey(Schema.Literal(true)) }),
     Schema.Struct({ kind: Schema.Literal("position"), position: Natural }),
     Schema.Struct({ kind: Schema.Literal("latest-payload"), payload: Schema.NullOr(Schema.String) }),
     Schema.Struct({ kind: Schema.Literal("fact-list"), facts: Schema.Array(StoredFactRow) }),
@@ -567,7 +578,7 @@ function operationBelongsToLane(kind: string, lane: ProjectStateLane): boolean {
   }
   return kind === "position.capture" || kind === "facts.latest-position" || kind === "facts.latest-payload"
     || kind === "facts.latest-by-types" || kind === "facts.slice" || kind === "in-flight.read"
-    || kind === "in-flight.sessions" || kind === "in-flight.profile" || kind === "aggregate.count" || kind === "aggregate.sequence"
+    || kind === "in-flight.sessions" || kind === "in-flight.profile" || kind === "recovery.ready" || kind === "aggregate.count" || kind === "aggregate.sequence"
     || kind === "facts.page" || kind === "content.page" || kind === "content.stage" || kind === "content.node" || kind === "content.range"
     || kind === "append" || kind === "append.batch"
     || kind === "maintenance.prune" || kind === "maintenance.prune-keyed"

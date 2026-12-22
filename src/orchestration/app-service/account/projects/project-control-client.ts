@@ -1,4 +1,3 @@
-import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { projectShellFor } from "../../../../infra/substrate/person-shell.js"
 import { createSessionPlacements } from "../../../session/metadata/catalog/session-metadata-store.js"
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
@@ -14,12 +13,11 @@ import { editedSessionLabels } from "../../../session/metadata/session-label.js"
 import type { DurableSessionCatalogRow } from "../../../session/metadata/catalog/session-catalog-types.js"
 import type { ProjectStateClient } from "../../project-state/project-state-client.js"
 import { readNewestPerAggregate } from "../../project-state/project-state-newest-reads.js"
-import type { ProjectExecutorWaiter } from "../../executor/project-executor-client.js"
 import { executionAskerOf, readAskerOf } from "../../executor/project-executor-generations.js"
 import { createRuntimeUiBus, type RuntimeUiBus } from "../../projections/runtime-ui-bus.js"
 import { runtimeReadAnchor } from "../../projections/runtime-ui-patch-sequencer.js"
 import type { AccountModuleProtocolRoutes } from "../../module-protocol-host.js"
-import { ProjectExecutionChannelDetached, type ProjectExecutionClient } from "../../executor/project-execution-channel.js"
+import type { ProjectExecutionClient } from "../../executor/project-execution-channel.js"
 import { ExecutorGenerationChangedError } from "../../../../protocol/rpc/runtime-protocol-schemas.js"
 import { serveRuntimeBackgroundQuery, type RuntimeBackgroundLane } from "../../background/runtime-background-lane.js"
 import { createRuntimeSummaryProjection, SUMMARY_ERROR_SCOPES } from "../../projections/catalog/runtime-summary-projection.js"
@@ -36,6 +34,7 @@ import { createWaitingSessionsProjection } from "../../projections/waiting-sessi
 import { createUnreadChatsProjection } from "../../projections/unread-chats-projection.js"
 import { isUnreadChatsMutation } from "../../../../protocol/session/unread-protocol-types.js"
 import { replaceOwnedCatalogErrors } from "./catalog-error-ownership.js"
+import { dispatchProjectInterrupt, type ProjectInterruptOptions } from "./project-control-interrupt.js"
 import { gitCursor } from "../../../../protocol/git/git-protocol-types.js"
 
 /** The account's update coordinator, as one project serves it. */
@@ -57,18 +56,13 @@ export interface ProjectServiceState {
   readonly installFont: () => Promise<MutationResult<{ type: "font.install" }>>
 }
 
-export interface ProjectControlClientOptions {
+export interface ProjectControlClientOptions extends ProjectInterruptOptions {
   readonly state: Pick<ProjectStateClient, "onStored" | "capturePosition" | "readPage" | "readSlice"> & {
     /** Records the person's read receipts (ARCH-SESSIONS-052). */
     readonly writer: Pick<ProjectStateClient["writer"], "append">
     readonly sessions: Pick<ProjectStateClient["sessions"], "allocateId" | "createChat" | "listForIds" | "read" | "updateLabel" | "updateLifecycleState" | "subscribe" | "interruptOwed">
   }
   readonly executor: ProjectControlExecutor | Promise<ProjectControlExecutor>
-  /** A closed generation has no live activity and selection cannot reactivate it. */
-  readonly executionPaused?: () => boolean
-  /** Whether explicit input has scheduled the restart of a paused project:
-   *  work sent now waits for, and reaches, the generation that restart starts. */
-  readonly restartScheduled?: () => boolean
   /** Invalidates private coordinates at generation close and replacement. */
   readonly onExecutionReset?: (listener: () => void) => () => void
   readonly directories: Pick<ProjectDirectories, "projectRoot">
@@ -82,20 +76,12 @@ export interface ProjectControlClientOptions {
   readonly bus?: RuntimeUiBus
   /** Records a failed adoption or catalog refresh that no caller waits on. Must not throw. */
   readonly onError: (error: unknown) => void
-  /** Registers a person's interrupt as waiting for the executor that serves
-   *  it, independently of its RPC lane, so that an executor proven wedged
-   *  while it waits is ended: no heartbeat for the wedge bound, the one
-   *  evidence that lets an interrupt end it. Resolves once that end and its
-   *  recovery have settled. Never resolves for an executor that answers; the
-   *  signal withdraws the wait. */
-  readonly endIfWedged: (input: { readonly signal: AbortSignal; readonly waiter: ProjectExecutorWaiter }) => Promise<void>
   /** What a person should know about the executor, for the snapshot; its
    *  changes are published on the `executor` workspace domain. */
   readonly executorState: () => RuntimeExecutorState
   readonly accountModules?: AccountModuleProtocolRoutes
   /** Durable account-history reads, gated by the current executor generation's recovery. */
   readonly history: RuntimeBackgroundLane
-  readonly awaitGenerationRecovery: () => Promise<void>
   /** Public client demand starts optional presentation work only after the
    * transport can deliver its result. */
   readonly onPublicSubscriptionChange?: (active: boolean) => void
@@ -631,18 +617,17 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     return result && typeof result === "object" && "snapshotPosition" in result ? { ...result, snapshotPosition } : result
   }
 
+  const pausedWithoutRestart = () => options.executionPaused?.() && !options.restartScheduled?.()
+
   function dispatch<C extends FrontendMutation>(command: C, connection?: SessionHolder): Promise<MutationResult<C>>
   async function dispatch(command: FrontendMutation, connection?: SessionHolder): Promise<MutationResult<FrontendMutation>> {
     if (closing) throw new Error("Project control client is closed")
     // Holds change before the first await, so a release that a connection
     // sends right after its activation always finds the hold.
-    if (command.type === "session.release") {
-      if (connection !== undefined) holds.release(connection, command.sessionId)
-      details.release(connection, command.sessionId, "shown")
-      return { ok: true }
-    }
-    if (command.type === "session_detail.release") {
-      details.release(connection, command.sessionId, "read")
+    if (command.type === "session.release" || command.type === "session_detail.release") {
+      const shown = command.type === "session.release"
+      if (shown && connection !== undefined) holds.release(connection, command.sessionId)
+      details.release(connection, command.sessionId, shown ? "shown" : "read")
       return { ok: true }
     }
     if (command.type === "background.release") {
@@ -684,73 +669,25 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       const row = await catalogRow(command.sessionId)
       return { ok: true, sessionId: command.sessionId, ...(row ? { sessionCatalogRow: row } : {}) }
     }
-    if (options.executionPaused?.() && (command.type === "session.close" || command.type === "session.discard_transient")) {
-      // Nothing is resident while execution is paused, so lifecycle is purely
-      // durable metadata and never waits on an executor generation.
+    // An interrupt must not overtake the closed generation's claim. Check
+    // again after it settles: a restart may now own the session.
+    if (pausedWithoutRestart() && (command.type === "session.close" || command.type === "subagent.interrupt")) await options.awaitGenerationRecovery()
+    if (pausedWithoutRestart() && (command.type === "session.close" || command.type === "session.discard_transient")) {
       if (command.type === "session.discard_transient") return { ok: true, sessionId: command.sessionId, sessionRemoved: false }
-      const known = await state.sessions.read(command.sessionId) !== null
-      if (!known) return { ok: true, sessionId: command.sessionId }
+      if (await state.sessions.read(command.sessionId) === null) return { ok: true, sessionId: command.sessionId }
+      if (!command.atRest) await state.sessions.interruptOwed(command.sessionId, "close")
       await state.sessions.updateLifecycleState(command.sessionId, "inactive")
       const row = await catalogRow(command.sessionId)
       return { ok: true, sessionId: command.sessionId, ...(row ? { sessionCatalogRow: row } : {}) }
     }
     if (command.type === "chat.interrupt" || command.type === "workflow.interrupt") {
-      const workId = command.type === "workflow.interrupt" ? command.workflowId : command.sessionId
-      const interrupted: MutationResult<typeof command> = command.type === "workflow.interrupt" ? { kind: "interrupt", interrupted: true } : { ok: true, sessionId: command.sessionId }
-      // An end of the generation cuts every turn it ran. An interrupt whose
-      // call fails because its generation is ending waits for that end and
-      // its recovery, and then the turn it asked to cut is cut
-      // (PI-INTERACTION-042, PI-INTERACTION-043).
-      const cutByEnd = async (): Promise<MutationResult<typeof command>> => {
-        await options.awaitGenerationRecovery().catch(() => {})
-        return interrupted
-      }
-      // An interrupt is idempotent, so one in flight when the channel detaches
-      // is sent again and answered by the reattached executor. It stays
-      // pending for as long as the executor answers heartbeats, however long
-      // its turn takes to stop: ending the executor would end every other
-      // session's turn to stop this one. Only an executor proven wedged is
-      // ended, and its recovery records the person's interrupt.
-      const cooperative = async (): Promise<MutationResult<typeof command>> => {
-        for (;;) {
-          try {
-            return await dispatchToExecutor(command)
-          } catch (error) {
-            if (options.executionPaused?.()) return cutByEnd()
-            if (!(error instanceof ProjectExecutionChannelDetached)) throw error
-          }
-        }
-      }
-      // The escalation is armed before the interrupt waits for the session's
-      // input that waits for a restart: a generation that takes that input
-      // and then stops answering never settles it, and only its end does.
-      const withdraw = new AbortController()
-      const escalation = options.endIfWedged({ signal: withdraw.signal, waiter: { kind: "interrupt", sessionId: workId } }).then(() => interrupted)
-      try {
-        const chain = awaitingRestart.get(workId)
-        if (chain !== undefined && await Promise.race([chain.then(() => false), escalation.then(() => true)])) return interrupted
-        // Nothing runs in a paused project, so there is nothing to interrupt.
-        // While a restart is scheduled, the interrupt goes to the generation
-        // it starts. With none scheduled, a session a successor owes its
-        // continuation still takes the person's interrupt: the state Worker
-        // records the person's turn end over the planned cut and retires the
-        // session's row before the answer, so no generation resumes it.
-        if (options.executionPaused?.() && !options.restartScheduled?.()) {
-          await state.sessions.interruptOwed(workId)
-          return interrupted
-        }
-        return await Promise.race([cooperative(), escalation])
-      } catch (error) {
-        // A refusal is the caller's answer, never a project alert.
-        const reason = errorMessage(error)
-        return command.type === "workflow.interrupt" ? { kind: "interrupt", interrupted: false, ...(reason ? { reason } : {}) } : { ok: false, error: reason }
-      } finally { withdraw.abort() }
+      return dispatchProjectInterrupt(options, command, dispatchToExecutor, (id) => awaitingRestart.get(id))
     }
     // A child's interrupt of a paused project with no restart scheduled
     // follows the same rule as a chat's or a workflow's: it holds, and a
     // child a successor owes its continuation takes the person's interrupt
     // through the state Worker first, so no generation resumes it.
-    if (command.type === "subagent.interrupt" && options.executionPaused?.() && !options.restartScheduled?.()) {
+    if (command.type === "subagent.interrupt" && pausedWithoutRestart()) {
       await state.sessions.interruptOwed(command.sessionId)
       return { ok: true }
     }

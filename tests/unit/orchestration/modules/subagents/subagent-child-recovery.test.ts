@@ -18,6 +18,7 @@ import { removeOwnerPid } from "../../../../../src/orchestration/session/pid-loc
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
 import { testDirectories } from "../../../../helpers/directories"
 import { POSIX_FAILURE_STAGING } from "../../../../helpers/posix-failure-staging"
+import { countStateRequests } from "../../../../helpers/state-requests"
 
 const roots: string[] = []
 afterEach(async () => {
@@ -179,7 +180,9 @@ describe("durable subagent child recovery", () => {
     expect(loadSubagentRunsFromEvents(store.read({ aggregateId: "session:child", types: SUBAGENT_RUN_FACT_TYPES })).at(-1)).toMatchObject({
       childRunId: "run", status: "interrupted", interruptionReason: "runtime_restarted",
     })
-    expect(await recoverStale({ directories: testDirectories(projectRoot), reader, writer })).toBe(0)
+    const counter = countStateRequests(reader)
+    expect(await recoverStale({ directories: testDirectories(projectRoot), reader: counter.reader, writer })).toBe(0)
+    expect(counter.take().filter(({ query }) => query?.types?.includes("child_run.created")).flatMap(({ query }) => query?.aggregateIds ?? [])).toEqual(["session:unreadable"])
     await writer.append(prepareSessionFactAppend("child", buildSubagentResumed({
       childRunId: "run",
       authorizationId: "explicit:parent-tool",

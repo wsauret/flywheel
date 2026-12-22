@@ -1,21 +1,23 @@
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { isSessionHistoryFailure, readCapturedFacts, type AsyncEventStateReadSurface, type AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
+import { CorruptEventRowError, InFlightSwapConflictError, isSessionHistoryFailure, readCapturedFacts, type AsyncEventStateReadSurface, type AsyncEventWriter, type InFlightSwap, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
-import { authDir } from "../../../../infra/platform/files/paths.js"
+import { authDir, resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
+import { isStorageFailure } from "../../../../infra/platform/files/system-error.js"
+import { InvariantViolation } from "../../../../infra/guards/invariant.js"
 import { summarizeSessionHistoryFailures, type SessionHistoryFailure } from "../../../../infra/substrate/session-history-failure-summary.js"
 import { recordRecurringCondition } from "../../../../infra/diagnostics/recurring-condition.js"
 import { createSessionUsageSettlement, recoverSessionUsageSettlements, USAGE_SETTLEMENT_IN_FLIGHT_KIND } from "../../../session/history/usage-settlement.js"
 import { createHeadlessUsageAuthorityOwner } from "../../auth/headless/headless-usage-authority.js"
 import { recoverSessionHistory, workflowRunReader } from "../../../module-contract/module-catalog.js"
 import { installedChildSessionHistory } from "../../../session/control/module-session-operations.js"
-import type { ChildSessionRun } from "../../../module-contract/module-seams.js"
 import { recoverQuestions } from "../../../session/history/agent-input-reconciliation.js"
 import { hasUnfinishedExecutions, restoreRecordedReplies } from "../../../session/history/tool-exchange-recovery.js"
 import { parseConversationTreeFact } from "../../../session/conversation/conversation-facts.js"
 import { readReplyWaits } from "../../../session/conversation/reply-wait-cells.js"
 import { tryOpenConversationTree } from "../../../session/conversation/tree/conversation-tree-handle.js"
+import type { ConversationTree } from "../../../session/conversation/tree/conversation-tree.js"
 import { historyCorrected } from "../../../session/conversation/tree/conversation-history-correction-pass.js"
 import { abandonedExchangeResults } from "../../../session/conversation/tree/conversation-history-correction.js"
 import { createToolExecutionProjection } from "../../../session/runtime-facts/tool-execution-projection.js"
@@ -24,13 +26,27 @@ import { loadSessionPendingFileMutations, reconcilePendingFileMutations } from "
 import { recoverFinalizedToolResultCheckpoints, retireLegacyFinalizedToolResultCheckpoints } from "../../../agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
 import { FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND } from "../../../session/history/finalized-tool-result-checkpoint-schema.js"
 import { createSessionManager, type SessionManager } from "../../../session/manager.js"
-import { isSessionOwnedBy, isSessionOwnerGone } from "../../../session/pid-lock.js"
+import { indexedWorkflowOwners, isSessionOwnedBy, isSessionOwnerGone, ownedByGeneration, releaseWorkflowOwner } from "../../../session/pid-lock.js"
+import type { DurableSessionCatalogRow } from "../../../session/metadata/catalog/session-catalog-types.js"
 import { workflowMembershipReader } from "../../../session/metadata/workflow-membership.js"
 import { createSessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
 import { createSessionToolExecutionStore, repairInterruptedToolExecutions } from "../../../session/persistence/tool-execution-store.js"
 import { reconcileChildSessionCompletions } from "../../../session/control/children/child-session-reconciliation.js"
 import { recordCutEpisode } from "../../../session-store/duration.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, readPlannedSessionContinuationAsync, recordOwedPersonInterrupt } from "../../../session/control/planned-session-continuation.js"
+import {
+  capacityContinuations,
+  recordInterrupt,
+  recordOwedPersonInterrupt,
+  recordWorkflowControlInterrupt,
+  retirePlannedSessionContinuation,
+  withdrawClosedChat,
+  workflowInterruptConversations,
+} from "../../../session/control/planned-session-continuation.js"
+import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, continuationTargetId, readPlannedSessionContinuationAsync, type PlannedSessionContinuation, authorizesConversationBoundary, conversationContinuationBoundary, plannedContinuationSwap, readPlannedContinuationCell, type ContinuationBoundary } from "../../../session/conversation/tree/planned-continuation-cell.js"
+import { readChildStop, readPendingTurnEnds } from "../../../session/control/chat-session-run-evidence.js"
+import { readWorkflowContinuationSequence, readWorkflowControl, readWorkflowControls } from "../../../../workflows/vm/recovery/recovery-fold.js"
+import { admitsAnotherAttempt, readyAttempt } from "../../../../workflows/vm/graph/frontier.js"
+import type { ProjectRecovery } from "../project-state-operation.js"
 import {
   CHILD_SESSION_DELETION_IN_FLIGHT_KIND,
   childSessionDeletionPlan,
@@ -45,6 +61,8 @@ import { createSessionRecoveryGate, settlingGuardReads, type OwedRecovery, type 
 import { createProjectStateSessionsService } from "../project-state-sessions.js"
 import { recoverChatTurnStop } from "../../../session/control/chat-turn-stops.js"
 import { recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
+import type { WorkflowInterruptSelection } from "../../../session/control/messaging/workflow-addressing.js"
+import type { ControlInterruption } from "../../../session/conversation/turn-end-record.js"
 
 const log = Log.create({ service: "project-state-recovery" })
 
@@ -63,14 +81,9 @@ function settledAttemptConversations(queue: WorkflowView | null): ReadonlySet<st
   return new Set(queue.attempts.flatMap((attempt) => attempt.lastConversationId !== undefined && !live.has(attempt.lastConversationId) ? [attempt.lastConversationId] : []))
 }
 
-/** Which sessions a claim may take. A generation close claims every active
- *  session and every in-flight cell: this process's executor held them all.
- *  A process start claims only those whose owner process is proven gone,
- *  because a service on another lane may hold the rest of the project; an
- *  owner it cannot prove gone keeps its session as it is. */
+/** A process start claims only proven-gone owners. A closed generation
+ *  also releases its sessions held by the still-live account process. */
 type ProjectRecoveryScope = "closed-generation" | "ownerless"
-
-type Degraded = { sessionId: string; error: string }
 
 /** The project's directories and the store that recovery reads and writes. */
 interface ProjectRecoveryPorts {
@@ -92,19 +105,23 @@ function projectStateReadSurface(gate: Pick<SessionRecoveryGate, "settle">) {
 
 type ProjectStateOwners = ReturnType<typeof createProjectStateOwners>
 
+interface ProjectStateStartup {
+  readonly directories: ProjectDirectories
+  readonly executionCwd: string
+  readonly dbFile?: string
+  /** Handoff predecessors proven no longer serving: a clean claim, cleared
+   * holders, or this pid's previous image before startup admits session work. */
+  readonly predecessorPids?: readonly number[]
+  readonly recovery?: ProjectRecovery
+}
+
 /** The state Worker's whole session composition, in the two steps its store
  *  runtime forces. `readSurface` builds the store's one projection reader,
  *  which the runtime constructs; `open` then builds the owners over the reader
  *  and writer that the runtime hands back, with the recovery gate they share.
  *  The gate's reads settle only sessions that `owe` named, and those come from
  *  the claim that `open` returns, so no recovery runs before `open`. */
-export function projectStateComposition(input: {
-  readonly directories: ProjectDirectories
-  readonly executionCwd: string
-  /** Handoff predecessors proven no longer serving: a clean claim, cleared
-   * holders, or this pid's previous image before startup admits session work. */
-  readonly predecessorPids?: readonly number[]
-}) {
+export function projectStateComposition(input: ProjectStateStartup) {
   let owners: ProjectStateOwners | undefined
   const gate = createSessionRecoveryGate(async (owed) => {
     if (!owners) throw new Error(`session ${owed.sessionId} owes recovery before the project state owners exist`)
@@ -122,26 +139,37 @@ export function projectStateComposition(input: {
 /** The state Worker's session owners, which all read through its one
  *  projection reader: the sole session manager, the session work the Worker
  *  serves beside it, and project recovery. */
-function createProjectStateOwners(input: {
-  readonly directories: ProjectDirectories
-  readonly executionCwd: string
+function createProjectStateOwners(input: ProjectStateStartup & {
   readonly projectionReader: AsyncEventStateReadSurface
   readonly gate: SessionRecoveryGate
   readonly writer: AsyncEventWriter
-  readonly predecessorPids?: readonly number[]
 }) {
   const { directories, projectionReader: reader, writer } = input
   const manager = createSessionManager({ projectRoot: directories.projectRoot, executionCwd: input.executionCwd, projectionReader: reader, writer })
   const sessions = createProjectStateSessionsService(manager, {
     deferRecovery: (sessionId, onUse) => input.gate.owe([{ sessionId, cause: "crash", onUse }]),
     withoutRepair: input.gate.withoutRepair,
-    recoverOrphanedRuns: () => recoverOrphanedChildRuns({ directories, reader, writer, manager }),
+    recoverOrphanedRuns: () => recoverOrphanedChildRuns({ directories, reader, writer, manager, dbFile: input.dbFile ?? resolveEventStoreDbFile(directories.projectRoot) }),
     // The account asks this while no executor holds the project, so this
     // Worker's writer is the conversation's one writer.
-    interruptOwed: (sessionId) => recordOwedPersonInterrupt({ reader, projectionReader: reader, writer, manager, sessionId }),
+    async interruptOwed(sessionId, by, workflowInterrupt) {
+      const ports = { reader, projectionReader: reader, writer, manager, sessionId }
+      if (by !== "close") return recordOwedPersonInterrupt({ ...ports, ...(workflowInterrupt === undefined ? {} : { workflowInterrupt }) })
+      // Close also withdraws subagents that the parent's repair did not
+      // reach, including those of an already idle parent.
+      await input.gate.settle(input.gate.owed("continuations"))
+      return withdrawClosedChat(ports)
+    },
     content: reader,
   })
-  return { manager, sessions, ...createProjectRecovery({ directories, reader, writer, manager, predecessorPids: input.predecessorPids }) }
+  const recovery = createProjectRecovery({ ...input, reader, manager })
+  async function recoverClosedGeneration(ids: readonly string[], witness?: ProjectRecovery, selections?: readonly WorkflowInterruptSelection[]): Promise<void> {
+    const { owed, interrupted, releaseAfterInterrupt } = await recovery.claim("closed-generation", ids, witness, selections)
+    input.gate.owe(owed)
+    await input.gate.settle(interrupted)
+    for (const id of releaseAfterInterrupt) releaseWorkflowOwner(directories.projectRoot, id)
+  }
+  return { manager, sessions, ...recovery, recoverClosedGeneration }
 }
 
 /** Recovery of the sessions a dead owner left, in two halves. `claim` finds
@@ -160,9 +188,9 @@ function createProjectStateOwners(input: {
  *  their cells. A session whose history this release cannot read is reported and left
  *  paused; it never holds the project, a sibling session, or a later append
  *  (ARCH-SUBSTRATE-013). */
-function createProjectRecovery(input: ProjectRecoveryPorts & {
+function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup & {
   readonly manager: SessionManager
-  readonly predecessorPids?: readonly number[]
+  readonly gate: SessionRecoveryGate
 }) {
   const { reader: projectionReader, writer, manager, directories } = input
   const runReader = workflowRunReader(projectionReader)
@@ -173,12 +201,16 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
   /** `interruptedSessionIds` names the sessions a person was interrupting
    *  when the account ended the closed generation to stop them: the turn it
    *  cut is the person's interrupt, not an unexpected exit (PI-INTERACTION-101). */
-  async function claim(scope: ProjectRecoveryScope, interruptedSessionIds: readonly string[] = []): Promise<{ readonly owed: readonly OwedRecovery[]; readonly degraded: readonly Degraded[] }> {
-    const interruptedByPerson = new Set(interruptedSessionIds)
-    // Each candidate's owner kind is read on its own: listing every workflow
-    // the project ever ran would make the start grow with its history.
+  async function claim(scope: ProjectRecoveryScope, interruptedSessionIds: readonly string[] = [], recovery = scope === "ownerless" ? input.recovery : undefined, workflowInterrupts: readonly WorkflowInterruptSelection[] = []) {
+    const interruptions = new Map<string, ControlInterruption>(interruptedSessionIds.map((id) => [id, "person"]))
+    const workflowCuts = new Map<string, ControlInterruption>()
+    // Only the serving generation the account fenced may authorize a new
+    // cut. An absent owner file suffices for repair but proves no handoff.
+    const matches = (id: string, kind: "session" | "workflow") =>
+      recovery !== undefined && ownedByGeneration(id, directories.projectRoot, kind, recovery.ownerStamps)
     const ownerGone = (sessionId: string, kind: "workflow" | "session"): boolean =>
-      scope !== "ownerless" || isSessionOwnerGone(sessionId, directories.projectRoot, kind, input.predecessorPids)
+      (scope === "closed-generation" && (!recovery || matches(sessionId, kind)))
+      || isSessionOwnerGone(sessionId, directories.projectRoot, kind, scope === "ownerless" ? input.predecessorPids : undefined)
     const claimed = async (sessionIds: readonly string[]): Promise<string[]> => {
       const candidates = await Promise.all(sessionIds.map(async (sessionId) =>
         ({ sessionId, kind: (await runReader.read(sessionId)) ? "workflow" as const : "session" as const })))
@@ -195,32 +227,90 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
       projectionReader.sessionsWithInFlight(FILE_MUTATION_IN_FLIGHT_KIND),
       projectionReader.sessionsWithInFlight(PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND),
     ])
-    // A workflow is claimed only for its own in-flight cells. A stopped
-    // workflow has no owner process, so "owner gone" holds for every workflow
-    // the project ever ran: claiming each one re-read it and its parent at
-    // every start. Its cut agents are live sessions, and a parked parent
-    // reconciles its children when its runner starts.
-    // Claimed before deactivation: closing a session removes its owner record.
+    // Between attempts the workflow has no live member and its chat can
+    // be closed. Its own executor lock and the index still name it.
+    // Read only verified current owners, not the retained run catalog.
+    const workflows = new Set<string>()
+    const fencedWorkflowOwners = new Set<string>()
+    if (recovery) {
+      for (const workflowId of indexedWorkflowOwners(directories.projectRoot)) {
+        if (!matches(workflowId, "workflow") || !ownerGone(workflowId, "workflow")) continue
+        fencedWorkflowOwners.add(workflowId)
+        const open = await runReader.readOpen(workflowId).catch((error: unknown) => {
+          if (!isSessionHistoryFailure(error) || isStorageFailure(error)) throw error
+          log.warn("workflow ownership unreadable; workflow will not restart", { handoffId: recovery.handoffId, workflowId })
+          return null
+        })
+        if (open) workflows.add(workflowId)
+      }
+    }
+    const affected = new Set(workflows)
+    for (const session of live) {
+      if (session.kind === "workflow-agent" && !workflows.has(session.workflowMembership.workflowId)) continue
+      if (matches(session.id, "session")) affected.add(session.id)
+    }
+    const earlierIds = new Set(earlier)
+    for (const selection of workflowInterrupts) {
+      const { workflowId, by, attemptIds } = selection
+      if (!workflows.has(workflowId)) continue
+      const attempts = attemptIds && new Set(attemptIds)
+      const members = await workflowInterruptConversations(projectionReader, workflowId, ({ attemptId }) => !attempts || attempts.has(attemptId), !attempts)
+      for (const member of members.values()) {
+        if (member === workflowId || (!affected.has(member) && !earlierIds.has(member) && !ownerGone(member, "session"))) continue
+        if (interruptions.get(member) !== "person") interruptions.set(member, by)
+        affected.add(member)
+      }
+      if (!attempts && workflowCuts.get(workflowId) !== "person") workflowCuts.set(workflowId, by)
+    }
+    // Claim before deactivation: closing a session removes its owner record.
     const sessionIds = new Set([
       ...live.map((session) => session.id),
+      ...workflows,
       ...await claimed([...new Set(inFlightSessions.flat())]),
+      ...[...interruptions.keys()].filter((id) => affected.has(id) || earlierIds.has(id)),
     ])
-    const earlierCauses = new Map<string, OwedRecovery["cause"]>()
-    for (const sessionId of await claimed(earlier)) earlierCauses.set(sessionId, await readOwedCause(projectionReader, sessionId))
-    const owed: OwedRecovery[] = [
-      ...[...earlierCauses].map(([sessionId, cause]) => ({ sessionId, cause })),
-      ...[...sessionIds].filter((sessionId) => !earlierCauses.has(sessionId)).map((sessionId): OwedRecovery => ({ sessionId, cause: interruptedByPerson.has(sessionId) ? "interrupted" : "crash" })),
-    ]
-    for (const { sessionId, cause } of owed) if (!earlierCauses.has(sessionId)) await writer.putInFlight(sessionId, SESSION_RECOVERY_OWED_IN_FLIGHT_KIND, OWED_KEY, { cause })
-    for (const session of live) await recordCutEpisodeOf(projectionReader, writer, session.id)
-    for (const session of live) await manager.updateLifecycleState(session.id, "inactive")
-    log.info("project recovery claimed", { owed: owed.length, earlier: earlierCauses.size, degraded: degraded.length })
-    return { owed, degraded }
+    const owed: OwedRecovery[] = []
+    for (const sessionId of await claimed(earlier)) {
+      if (interruptions.has(sessionId)) continue
+      owed.push(await readOwedRecovery(projectionReader, sessionId))
+      sessionIds.delete(sessionId)
+    }
+    const previous = owed.length
+    // Claim writes must not trigger an idle repair before the fenced
+    // generation's claim replaces it. That repair cannot authorize work.
+    await input.gate.whileClaiming(new Set([...affected, ...interruptions.keys()]), async () => {
+      for (const sessionId of sessionIds) {
+        const by = interruptions.get(sessionId)
+        const cause = by ? "interrupted" : "crash"
+        const handoffId = cause === "crash" && affected.has(sessionId) && !workflowCuts.has(sessionId) ? recovery?.handoffId : undefined
+        const cell = { cause, ...(by === "agent" ? { by } : {}), ...(handoffId ? { handoffId } : {}) } as const
+        await writer.putInFlight(sessionId, SESSION_RECOVERY_OWED_IN_FLIGHT_KIND, OWED_KEY, cell)
+        owed.push({ sessionId, ...cell })
+      }
+      for (const session of live) await recordCutEpisodeOf(projectionReader, writer, session.id)
+      for (const session of live) await manager.updateLifecycleState(session.id, "inactive")
+      for (const [workflowId, by] of workflowCuts) {
+        await recordWorkflowControlInterrupt({ projectionReader, writer, workflowId, by })
+        const cell = await readPlannedContinuationCell(projectionReader, workflowId)
+        if (cell?.continuation.target.kind === "workflow") {
+          await retirePlannedSessionContinuation({ reader: projectionReader, writer, sessionId: workflowId, expectedRaw: cell.row.raw })
+        }
+      }
+    })
+    const selectedWorkflows = new Set(workflowInterrupts.map(({ workflowId }) => workflowId))
+    const releaseAfterInterrupt: string[] = []
+    for (const workflowId of fencedWorkflowOwners) {
+      // A failed cut must keep its stamp so a retry can resolve this same run.
+      if (selectedWorkflows.has(workflowId)) releaseAfterInterrupt.push(workflowId)
+      else releaseWorkflowOwner(directories.projectRoot, workflowId)
+    }
+    log.info("project recovery claimed", { owed: owed.length, earlier: previous, affected: affected.size, degraded: degraded.length })
+    return { owed, degraded, releaseAfterInterrupt, interrupted: owed.filter(({ sessionId }) => interruptions.has(sessionId)).map(({ sessionId }) => sessionId) }
   }
 
   /** Repairs one owed session and retires its cell. Returns the error that
    *  degraded it, or null. */
-  async function recover({ sessionId, cause, onUse }: OwedRecovery): Promise<string | null> {
+  async function recover({ sessionId, cause, by, onUse, handoffId }: OwedRecovery): Promise<string | null> {
     const startedAt = performance.now()
     const workflow = (await runReader.read(sessionId)) ?? undefined
     const owner = workflow ? { kind: "workflow" as const, workflowId: sessionId } : { kind: "session" as const, sessionId }
@@ -249,14 +339,38 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
       const pendingFiles = await loadSessionPendingFileMutations(projectionReader, sessionId)
       errors.push(...pendingFiles.unreadableCells.map((cell) => new Error(`File mutation ${cell.key}: ${cell.reason}`)))
       const reconcileErrors = await reconcilePendingFileMutations({ sessionId, store: projectionReader, writer, initial: pendingFiles })
+      for (const error of reconcileErrors) if (isStorageFailure(error)) throw error
       errors.push(...reconcileErrors)
-      if (!workflow) {
+      const handoff = cause === "crash" && !onUse && !errors.length ? handoffId : undefined
+      if (workflow && handoff) {
+        // A workflow owns its run even between attempts. A whole-run cut
+        // or Cancel supersedes that ownership, as does terminal control.
+        if (!await runReader.readCut(sessionId) && !await readChildStop(projectionReader, workflow.launchedFrom)
+          && await workflowNeedsHost(projectionReader, sessionId)) {
+          const existing = await readPlannedContinuationCell(projectionReader, sessionId)
+          if (!existing || existing.continuation.target.kind === "workflow") {
+            const sequence = await readWorkflowContinuationSequence(projectionReader, sessionId)
+            if (sequence === undefined) throw new Error(`Workflow ${sessionId} has no committed recovery boundary`)
+            const boundary = { kind: "workflow", sequence } as const
+            const prior = existing?.continuation
+            const plannedHandoff = prior?.boundary === undefined ? prior?.handoffId : undefined
+            const swap = plannedContinuationSwap(existing?.row, {
+              ...prior, version: 3, target: { kind: "workflow", workflowId: sessionId }, handoffId: plannedHandoff ?? handoff, boundary,
+            })
+            if (!await writer.swapInFlight(sessionId, swap.kind, swap.key, swap.expectedRaw, swap.payload)) {
+              throw new InFlightSwapConflictError(sessionId, swap.kind, swap.key)
+            }
+          }
+        }
+      } else if (!workflow) {
         const settled = row?.kind === "workflow-agent" && await isSettledMember(projectionReader, row.workflowMembership.workflowId, sessionId)
         // A damaged page of a saved fold repeats the conversation repairs
         // over the facts; each repair reads what an earlier one committed.
-        await recoverProjectionPages(() => recoverSessionConversations(sessionId, cause, row?.conversationId, settled, row?.kind === "chat", mayRecover, onUse !== undefined))
+        await recoverProjectionPages(() => recoverSessionConversations(sessionId, cause, row, settled, mayRecover, onUse !== undefined, handoff, by))
+        if (cause === "interrupted") await recordOwedPersonInterrupt({ reader: projectionReader, projectionReader, writer, manager, sessionId, by: by ?? "person" })
       }
     } catch (error) {
+      if (!unreadableRecoveryHistory(error)) throw error
       errors.push(error)
     } finally {
       facts.dispose()
@@ -267,6 +381,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
       try {
         await sweepChildren(parentSessionId)
       } catch (error) {
+        if (!unreadableRecoveryHistory(error)) throw error
         log.warn("child completion recovery degraded; the parent stays paused", { sessionId: parentSessionId, error: errorMessage(error) })
       }
     }
@@ -278,9 +393,57 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
     return error
   }
 
-  /** `rootChat` marks a root chat, whose dead owner may have left out the
-   *  stop that its last answered turn owed (ARCH-SESSIONS-051). */
-  async function recoverSessionConversations(sessionId: string, cause: OwedRecovery["cause"], fallbackConversationId: string | undefined, settledMember: boolean, rootChat: boolean, mayRecover: () => boolean, onUse: boolean): Promise<void> {
+  /** A fenced process is not enough: a tab may be idle or its last turn
+   *  may have failed. The newest chat start or the child's current open
+   *  run identifies the work the tree can authorize at a fresh cut. */
+  async function continuation(row: DurableSessionCatalogRow, handoffId: string, existing?: PlannedSessionContinuation): Promise<PlannedSessionContinuation | "workflow-agent" | undefined> {
+    if (row.degraded) return undefined
+    if (existing && (!existing.handoffId || existing.target.kind !== row.kind)) return undefined
+    const sessionId = row.id
+    if (row.kind === "workflow-agent") return "workflow-agent" as const
+    if (row.kind === "subagent") {
+      const run = (await installedChildSessionHistory().readRuns(projectionReader, sessionId)).at(-1)
+      if (run?.status !== "created" || run.childSessionId !== sessionId || run.conversationId !== row.conversationId) return undefined
+      return { version: 3, target: { kind: "subagent", sessionId }, handoffId, runId: run.childRunId }
+    }
+    return row.conversationId !== undefined && await hasOpenChatTurn(projectionReader, sessionId, row.conversationId)
+      ? { version: 3, target: { kind: "chat", sessionId }, handoffId } : undefined
+  }
+
+  /** How the cut record of one conversation grants its continuation. A cut
+   *  or settled question that already waits keeps its place in history, so
+   *  its row is bound to it here and the record grants nothing. */
+  async function cutAuthority({ sessionId, conversationId, tree, existing, questionSettled, granted }: {
+    readonly sessionId: string
+    readonly conversationId: string
+    readonly tree: Pick<ConversationTree, "holdsUnreadableFact" | "getBranchTail">
+    readonly existing: Awaited<ReturnType<typeof readPlannedContinuationCell>>
+    readonly questionSettled: boolean
+    readonly granted: PlannedSessionContinuation | "workflow-agent" | undefined
+  }): Promise<((boundary: ContinuationBoundary) => InFlightSwap) | "workflow-agent" | undefined> {
+    if (typeof granted !== "object") return granted
+    const sameRun = existing?.continuation.runId === granted.runId ? existing?.continuation : undefined
+    const pendingPlan = sameRun?.boundary === undefined ? sameRun : undefined
+    const swap = (boundary: ContinuationBoundary) => plannedContinuationSwap(existing?.row, { ...granted, ...pendingPlan, boundary })
+    const waiting = tree.holdsUnreadableFact() ? undefined : conversationContinuationBoundary(conversationId, await tree.getBranchTail())
+    if (!waiting) return swap
+    const stillOwed = waiting.kind === "question" ? questionSettled : sameRun !== undefined && authorizesConversationBoundary(sameRun, waiting)
+    if (!stillOwed) return swap
+    // Bind an earlier build's pending planned cut without displacing its
+    // handoff or the retained operations it owns.
+    const prior = existing && authorizesConversationBoundary(existing.continuation, waiting) ? existing.continuation : undefined
+    const plannedHandoff = waiting.kind === "cut" && prior?.boundary === undefined ? prior?.handoffId : undefined
+    const cell = plannedContinuationSwap(existing?.row, {
+      ...prior, ...granted, ...(plannedHandoff ? { handoffId: plannedHandoff } : {}), boundary: waiting,
+    })
+    if (!await writer.swapInFlight(sessionId, cell.kind, cell.key, cell.expectedRaw, cell.payload)) {
+      throw new InFlightSwapConflictError(sessionId, cell.kind, cell.key)
+    }
+    return undefined
+  }
+
+  async function recoverSessionConversations(sessionId: string, cause: OwedRecovery["cause"], row: DurableSessionCatalogRow | undefined, settledMember: boolean, mayRecover: () => boolean, onUse: boolean, handoffId?: string, by?: "agent"): Promise<void> {
+    const fallbackConversationId = row?.conversationId
     const owner = { kind: "session" as const, sessionId }
     const facts = createSessionFactWriter({ owner, writer })
     const projection = createToolExecutionProjection(projectionReader, sessionId)
@@ -305,14 +468,16 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
       // The predecessor of a planned replacement still holds the session's
       // continuation row, and its successor continues the cut wait with its
       // deadline. With no row, the dead owner held that wait last.
-      const cutsRestoredWait = await readPlannedSessionContinuationAsync(projectionReader, sessionId) === null
+      const existing = await readPlannedContinuationCell(projectionReader, sessionId)
+      const cutsRestoredWait = existing === undefined
+      const recovery = handoffId && row && !settledMember ? await continuation(row, handoffId, existing?.continuation) : undefined
       const openReplyWaits = new Set((await readReplyWaits(projectionReader, sessionId)).map((wait) => wait.toolUseId))
       const protectedToolUseIds = new Set(childWorkflows.linkedNonterminalWorkflowToolUseIds)
       // A stop is owed only when no work of the dead owner still owes the
       // chat a result: no person's interrupt, no successor or capacity wait
       // that holds its continuation, no open reply wait, and, below, no
       // question or running child workflow.
-      const stopMayBeOwed = rootChat && cause === "crash" && cutsRestoredWait && openReplyWaits.size === 0
+      const stopMayBeOwed = row?.kind === "chat" && cause === "crash" && cutsRestoredWait && openReplyWaits.size === 0
       // Conversations whose unanswered turn recovery recorded; any other is held back.
       const recovered = new Set<string>()
       for (const conversationId of conversationIds) {
@@ -332,7 +497,27 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
             if (!mayRecover()) return
             // Close the exchange in the record's own batch. A separate
             // interruption result would hide the work that the cut lost.
-            await tree.recordInterruptedTurn(cause, { ownerDead: !onUse || hadExchange, cutsRestoredWait, holdsWait: (id) => openReplyWaits.has(id), protectedToolUseIds })
+            const authority = await cutAuthority({
+              sessionId, conversationId, tree, existing, questionSettled: interaction.completedLeaf,
+              granted: conversationId === fallbackConversationId ? recovery : undefined,
+            })
+            await tree.recordInterruptedTurn(cause, {
+              ...(by === undefined ? {} : { interruptedBy: by }),
+              ownerDead: !onUse || hadExchange, cutsRestoredWait, holdsWait: (id) => openReplyWaits.has(id), protectedToolUseIds,
+              recovery: authority,
+              waitingOnWork: recovery !== undefined && (openReplyWaits.size > 0 || [...executions.unfinished].some((id) => {
+                const tool = executions.tools[id]
+                return tool?.executionMode === "background" && tool.input?.watch !== true
+              })),
+            })
+            const selected = cause === "interrupted" && conversationId === fallbackConversationId
+            const cutMember = selected && row?.kind === "workflow-agent"
+              && conversationContinuationBoundary(conversationId, await tree.getBranchTail())
+            const cutAnswer = selected && row?.kind === "chat" && interaction.completedLeaf
+              && await hasOpenChatTurn(projectionReader, sessionId, conversationId)
+            if (cutMember || cutAnswer) {
+              await recordInterrupt({ projectionReader, writer }, by ?? "person", sessionId, conversationId)
+            }
             recovered.add(conversationId)
           }
         } finally { tree.dispose() }
@@ -361,6 +546,45 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
   return { claim, recover }
 }
 
+function unreadableRecoveryHistory(error: unknown): boolean {
+  return (error instanceof CorruptEventRowError || error instanceof InvariantViolation) && !isStorageFailure(error)
+}
+
+async function hasOpenChatTurn(reader: AsyncEventStateReadSurface, sessionId: string, conversationId: string): Promise<boolean> {
+  const latest = await reader.readLatestByAggregateAndTypes(`session:${sessionId}`, ["chat.turn.started", "chat.turn.stopped"])
+  const start = latest.toSorted((a, b) => b.position - a.position)[0]
+  return start?.type === "chat.turn.started" && start.payload.conversationId === conversationId
+}
+
+/** A live host can be holding only deliberate parks or capacity waits.
+ *  Control between attempts, a runnable sibling, and a started attempt
+ *  not yet given its brief all still need a host. */
+async function workflowNeedsHost(reader: AsyncEventStateReadSurface, workflowId: string): Promise<boolean> {
+  const evidence = (await readWorkflowControls(reader, [workflowId])).get(workflowId)
+  if (!evidence) {
+    // The batch reader isolates both unavailable requests and corrupt
+    // workflows. The strict read lets this claim distinguish the two.
+    await readWorkflowControl(reader, workflowId)
+    throw new Error(`Workflow ${workflowId} has no current control evidence`)
+  }
+  const { control, completed } = evidence
+  if (completed || (control.status !== "executing" && control.status !== "ready")) return false
+  const running = new Set(control.attempts.flatMap((attempt) =>
+    attempt.state._tag === "running" && attempt.conversationId ? [attempt.conversationId] : []))
+  if (!running.size || (admitsAnotherAttempt(control) && readyAttempt(control))) return true
+  const members = (await workflowMembershipReader(reader).list(workflowId)).filter((member) => running.has(member.conversationId))
+  const ids = members.map((member) => member.sessionId)
+  // The handoff duty joins its member claims separately before dispatch.
+  // Reading the current tails here must not settle every member in one task.
+  const waits = new Set((await capacityContinuations(reader, ids)).map((wait) => continuationTargetId(wait.target)))
+  const ends = await readPendingTurnEnds(reader, [...running])
+  return members.some(({ sessionId, conversationId }) => {
+    if (waits.has(sessionId)) return false
+    const end = ends.get(conversationId)
+    return end?.reason === "paused" ? end.pausedBy === "runtime" && !end.closed : end?.reason !== "crash" || end.recovery === true
+  })
+}
+
 /** Whether a workflow agent's attempt settled before its owner died: its
  *  conversation then ends at its handoff, and a sweep would claim a finished
  *  attempt as an unexpected exit. */
@@ -374,12 +598,19 @@ const OWED_KEY = "recovery"
 /** The cause an earlier pass recorded. A cell this build cannot read is named
  *  in a warning and recovers as an unexpected exit, the cause every pass
  *  assumes when no person's interrupt is known. */
-async function readOwedCause(reader: AsyncEventStateReadSurface, sessionId: string): Promise<OwedRecovery["cause"]> {
+async function readOwedRecovery(reader: AsyncEventStateReadSurface, sessionId: string): Promise<OwedRecovery> {
   const payload = (await reader.readInFlight(sessionId, SESSION_RECOVERY_OWED_IN_FLIGHT_KIND)).find((row) => row.key === OWED_KEY)?.payload
-  const cause = typeof payload === "object" && payload !== null && "cause" in payload ? payload.cause : undefined
-  if (cause === "crash" || cause === "interrupted") return cause
+  if (typeof payload === "object" && payload !== null && "cause" in payload) {
+    if (payload.cause === "interrupted") return { sessionId, cause: "interrupted", ...("by" in payload && payload.by === "agent" ? { by: "agent" } : {}) }
+    // A claim with no handoff only repairs history. This includes every
+    // claim written before 2026-12-21.
+    if (payload.cause === "crash" && !("handoffId" in payload)) return { sessionId, cause: "crash" }
+    if (payload.cause === "crash" && "handoffId" in payload && typeof payload.handoffId === "string" && payload.handoffId) {
+      return { sessionId, cause: "crash", handoffId: payload.handoffId }
+    }
+  }
   log.warn("owed recovery cell has a shape this build cannot read; the session recovers as an unexpected exit", { sessionId })
-  return "crash"
+  return { sessionId, cause: "crash" }
 }
 
 /** A session left active may have been cut inside an episode, and the
@@ -457,31 +688,30 @@ async function recoverRetainedDeletions(input: {
  *  each candidate. Returns how many runs it settled. */
 async function recoverOrphanedChildRuns(input: ProjectRecoveryPorts & {
   readonly manager: Pick<SessionManager, "read">
+  readonly dbFile: string
 }): Promise<number> {
   const { reader: projectionReader, writer, directories } = input
   const history = installedChildSessionHistory()
-  const events = await readCapturedFacts(projectionReader, { types: history.factTypes })
-  const eventsBySession = new Map<string, (typeof events)[number][]>()
-  for (const event of events) {
-    const sessionEvents = eventsBySession.get(event.sessionId)
-    if (sessionEvents) sessionEvents.push(event)
-    else eventsBySession.set(event.sessionId, [event])
+  const candidates = history.openRunCandidates(input.dbFile)
+  const histories = new Map<string, readonly StoredFact[]>()
+  // Page the candidate ids as well as their facts to bound SQLite bindings.
+  for (let offset = 0; offset < candidates.length; offset += 128) {
+    const aggregateIds = candidates.slice(offset, offset + 128).map((sessionId) => `session:${sessionId}`)
+    const events = await readCapturedFacts(projectionReader, { aggregateIds, types: history.factTypes })
+    for (const [sessionId, facts] of Map.groupBy(events, (fact) => fact.sessionId)) histories.set(sessionId, facts)
   }
   // One session whose run history this build cannot read keeps its run open
   // and does not stop the pass for the others.
-  const latestRuns = new Map<string, ChildSessionRun | undefined>()
   const unreadable: SessionHistoryFailure[] = []
-  for (const [sessionId, sessionEvents] of eventsBySession) {
+  let settled = 0
+  for (const [sessionId, sessionEvents] of histories) {
     try {
-      latestRuns.set(sessionId, history.loadRuns(sessionEvents).at(-1))
+      if (history.loadRuns(sessionEvents).at(-1)?.status !== "created") continue
     } catch (error) {
       if (!isSessionHistoryFailure(error)) throw error
       unreadable.push({ sessionId, error, facts: sessionEvents })
+      continue
     }
-  }
-  let settled = 0
-  for (const [sessionId, run] of latestRuns) {
-    if (run?.status !== "created") continue
     const session = await input.manager.read(sessionId)
     if (session?.kind !== "subagent" || session.lifecycleState !== "inactive") continue
     if (!isSessionOwnerGone(sessionId, directories.projectRoot) || await readPlannedSessionContinuationAsync(projectionReader, sessionId)) continue

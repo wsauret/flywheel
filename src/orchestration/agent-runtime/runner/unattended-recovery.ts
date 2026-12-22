@@ -38,8 +38,8 @@
  *   task's wait lives and ends with its own process. When the time comes, the run that continues keeps
  *   the wait armed until it ends (`settle`), so an exit during its first
  *   request leaves the wait owed; a run that finds the routes still spent
- *   arms it again at the next time. A person's message, an interrupt, and
- *   the run's cancellation withdraw it at once. When the model's access is pending, the
+ *   arms it again at the next time. A person's message, an ordinary interrupt, and
+ *   the run's cancellation withdraw it at once. A planned cut leaves the deadline owed. When the model's access is pending, the
  *   run waits until the profile's access audit settles, and then takes the
  *   counted rule below.
  * - Any other fault can clear. The run continues after a pause of 5 s, 10 s,
@@ -144,7 +144,7 @@ interface UnattendedRecovery {
  *  `cutWait`, at the run's cancellation, at a rejected end event, at a
  *  person's message (`continueNow`), or at a recheck of the
  *  executor's capacity ledger. */
-type WaitEnd = "ended" | "cut" | "aborted" | "rejected" | "message" | "recheck"
+type WaitEnd = "ended" | "cut" | "replacement" | "aborted" | "rejected" | "message" | "recheck"
 
 /** What one wait does besides waiting for its time. */
 interface WaitPlan {
@@ -159,11 +159,11 @@ interface WaitPlan {
   readonly reset?: CapacityReset
 }
 
-/** The withdrawal that an end of a capacity wait records, or undefined
- *  when its time came: the run that continues keeps the wait armed. */
+/** A continuing run keeps the row armed. A planned cut leaves it to its successor. */
 function withdrawalOf(end: WaitEnd): CapacityWaitWithdrawal | undefined {
   switch (end) {
     case "ended":
+    case "replacement":
     case "rejected":
     case "recheck": return undefined
     case "message": return "message"
@@ -260,7 +260,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
     if (current.cutBy !== undefined) {
       cutInterrupt = current.cutBy
       record("interrupted", failure, undefined, reset)
-      return "cut"
+      return current.cutBy === "replacement" ? "replacement" : "cut"
     }
     if (signal.aborted) return "aborted"
     if (current.message) return "message"
@@ -352,14 +352,14 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
       const withdrawal = withdrawalOf(end)
       if (withdrawal !== undefined) await awaitWithdrawal(deps.capacity?.withdraw(withdrawal))
     }
-    return end === "cut" ? null : {}
+    return end === "cut" || end === "replacement" ? null : {}
   }
 
   async function accessWait(failure: AgentFailureReason, awaitAccessSettled: (signal: AbortSignal) => Promise<void>, signal: AbortSignal): Promise<NextRun | null> {
     record("wait", failure)
     const startedAt = now()
     const end = await wait(failure, signal, startedAt, startedAt + WAIT_LIMIT_MS, { until: awaitAccessSettled })
-    if (end === "aborted" || end === "cut") return null
+    if (end === "aborted" || end === "cut" || end === "replacement") return null
     return await freshAttempt(failure, signal)
   }
 

@@ -3,16 +3,23 @@ import { chmodSync, existsSync, readFileSync, realpathSync, writeFileSync } from
 import { join } from "node:path"
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveOwnerPidPath } from "../../../../../../src/infra/platform/files/paths.js"
+import { encodeHolderText, processHolders } from "../../../../../../src/infra/process/process-holder.js"
 import { openProjectState, owedAtRestart, recoverProject } from "../../../../../helpers/project-recovery.js"
 import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { USAGE_SETTLEMENT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/history/usage-settlement.js"
 import { chatSessionActions, readChatTurnEnd } from "../../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
+import { authorizePlannedSessionContinuation, createContinuationLanes, plannedContinuationWork, plannedContinuationsFor, preparePlannedSessionContinuationConsumption, retirePlannedSessionContinuation } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { readPlannedSessionContinuationAsync } from "../../../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { createConversationTreeWriter } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-writer.js"
+import { CONTINUATION_MESSAGES, interruptedTurnEnd, interruptedTurnMessage, questionExchangeOf, turnEndEntryId } from "../../../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { continueAfterReplacement } from "../../../../../../src/orchestration/app-service/executor/execution/replacement-continuation.js"
+import { resumeDispatch } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { removeOwnerPid } from "../../../../../../src/orchestration/session/pid-lock.js"
 import { readSessionDurationFromReader } from "../../../../../../src/orchestration/session/runtime-facts/session-duration-projection.js"
 import { POSIX_FAILURE_STAGING } from "../../../../../helpers/posix-failure-staging.js"
-import { publishTestWorkflow } from "../../../session/_session-manager-fixtures.js"
+import { advanceTestWorkflow, publishTestSubagent, publishTestWorkflow } from "../../../session/_session-manager-fixtures.js"
+import { readSubagentRuns } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import { Log } from "../../../../../../src/infra/diagnostics/log.js"
 import { prepareFileMutationOperation } from "../../../../../../src/orchestration/session/file-mutations/file-mutation-fact-writers.js"
 import { cleanup, closeFixtures, fixture } from "./_project-state-recovery-fixture.js"
@@ -247,6 +254,10 @@ describe("project execution recovery after a generation closes", () => {
       })
       if (!tree) throw new Error("expected conversation tree")
       try {
+        store.append({
+          aggregateId: `session:${sessionId}`, sessionId, type: "chat.turn.started", version: 1, actor: "flywheel", timestamp: Date.now(),
+          payload: { conversationId: session.conversationId },
+        })
         const asked = await tree.appendMessages([{ kind: "user", content: "Work on it", origin: "human" }])
         if (asked.kind !== "committed") throw asked.cause
         if (!cutDuringToolCall) return { sessionId, conversationId: session.conversationId }
@@ -270,7 +281,16 @@ describe("project execution recovery after a generation closes", () => {
     const interruptedInCall = await unfinished("interrupted-in-call", true)
     const crashedInCall = await unfinished("crashed-in-call", true)
 
-    await recoverProject({ directories, reader, writer }, "closed-generation", [interrupted.sessionId, interruptedInCall.sessionId])
+    const state = openProjectState({ directories, reader, writer })
+    const { owed } = await state.claim("closed-generation", [interrupted.sessionId, interruptedInCall.sessionId], {
+      handoffId: "lost-executor", ownerStamps: [encodeHolderText(process.pid, processHolders.own())],
+    })
+    for (const entry of owed) expect(await state.recover(entry)).toBeNull()
+    const authorized = await plannedContinuationsFor(reader, "lost-executor")
+    expect(authorized.map(({ target }) => target)).toEqual(expect.arrayContaining([
+      { kind: "chat", sessionId: crashed.sessionId }, { kind: "chat", sessionId: crashedInCall.sessionId },
+    ]))
+    expect(authorized).toHaveLength(2)
 
     const turnEnds = async (target: { readonly sessionId: string; readonly conversationId: string }): Promise<string[]> => {
       const tree = await tryOpenConversationTree({ ...target, store: asAsyncEventReadSurface(store), writer })
@@ -343,5 +363,173 @@ describe("project execution recovery after a generation closes", () => {
 
     expect(recovery.degraded).toEqual([])
     expect(store.read({ aggregateId: `session:${sessionId}`, types: ["tool.result.recorded"] })).toEqual([])
+  })
+
+  test.each(["answered", "skipped", "pending", "interrupted"] as const)("recovers only the already-settled question wake (%s)", async (settlement) => {
+    const { store, reader, writer, manager, directories } = fixture()
+    const sessionId = await manager.createChat({ name: "question", initialState: "active" })
+    const session = await manager.read(sessionId)
+    if (session?.kind !== "chat") throw new Error("missing chat")
+    const { conversationId } = session
+    const tree = await tryOpenConversationTree({ sessionId, conversationId, store: reader, writer })
+    if (!tree) throw new Error("missing tree")
+    try {
+      store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "chat.turn.started", version: 1, actor: "flywheel", timestamp: Date.now(), payload: { conversationId } })
+      await tree.appendMessage({ kind: "user", content: "Ask a question", origin: "human" })
+      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "ask-1", name: "ask_user", input: {} }] })
+      const owner = { aggregateId: `session:${sessionId}`, sessionId }
+      store.append({ ...owner, type: "agent_input.requested", version: 3, actor: "agent", timestamp: 1, payload: {
+        interactionId: "ask-1", conversationId, toolUseId: "ask-1",
+        request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }],
+      } })
+      if (settlement === "answered" || settlement === "interrupted") {
+        store.append({ ...owner, type: "agent_input.answered", version: 3, actor: "user", timestamp: 2, payload: {
+          interactionId: "ask-1", answers: { "Continue?": { kind: "choice", selections: [{ choiceId: "yes" }], text: "Yes" } },
+        } })
+        await tree.appendMessage({ kind: "toolResult", toolUseId: "ask-1", content: [{ type: "text", text: "Yes" }], isError: false })
+      } else if (settlement === "skipped") {
+        store.append({ ...owner, type: "agent_input.cancelled", version: 1, actor: "user", timestamp: 2, payload: { interactionId: "ask-1", reason: "user_cancelled" } })
+      }
+
+      const state = openProjectState({ directories, reader, writer })
+      const { owed } = await state.claim("closed-generation", settlement === "interrupted" ? [sessionId] : [], {
+        handoffId: "question-crash", ownerStamps: [encodeHolderText(process.pid, processHolders.own())],
+      })
+      for (const entry of owed) expect(await state.recover(entry)).toBeNull()
+      const authorized = await plannedContinuationsFor(reader, "question-crash")
+      const wakes = settlement === "answered" || settlement === "skipped"
+      expect(authorized.map(({ target }) => target)).toEqual(wakes ? [{ kind: "chat", sessionId }] : [])
+      expect(await plannedContinuationWork({ reader, projectionReader: reader, manager }, sessionId))
+        .toEqual(wakes ? { conversationId, operations: [] } : undefined)
+      // The existing settled-question continuation still sees its exchange.
+      const tail = await tree.getBranchTail()
+      if (settlement === "interrupted") {
+        expect(await tree.getBranch()).toContainEqual(expect.objectContaining({ message: expect.objectContaining({ kind: "toolResult", toolUseId: "ask-1" }) }))
+        expect((await readChatTurnEnd(reader, conversationId))?.end).toEqual({ reason: "paused", pausedBy: "person" })
+      } else expect(questionExchangeOf(tail)).toBe(wakes ? "settled" : "waiting")
+    } finally { tree.dispose() }
+  })
+
+  test.each([false, true])("a second exit binds its authority to the correct cut (new input: %p)", async (newTurn) => {
+    const { store, reader, writer, manager, directories } = fixture()
+    const sessionId = await manager.createChat({ name: "two exits", initialState: "active" })
+    const session = await manager.read(sessionId)
+    if (session?.kind !== "chat") throw new Error("missing chat")
+    const { conversationId } = session
+    const tree = await tryOpenConversationTree({ sessionId, conversationId, store: reader, writer })
+    if (!tree) throw new Error("missing tree")
+    const recover = async (handoffId: string): Promise<void> => {
+      const state = openProjectState({ directories, reader, writer })
+      const { owed } = await state.claim("closed-generation", [], { handoffId, ownerStamps: [encodeHolderText(process.pid, processHolders.own())] })
+      for (const entry of owed) expect(await state.recover(entry)).toBeNull()
+    }
+    const send = async (content: string): Promise<void> => {
+      store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "chat.turn.started", version: 1, actor: "flywheel", timestamp: Date.now(), payload: { conversationId } })
+      await tree.appendMessage({ kind: "user", content, origin: "human" })
+    }
+    try {
+      await send("First turn")
+      await recover("first")
+      const original = await readPlannedSessionContinuationAsync(reader, sessionId)
+      expect(original).toMatchObject({ handoffId: "first", boundary: { kind: "cut", conversationId, entryId: await tree.getLeafId() } })
+
+      if (!newTurn) {
+        const resumed = await continueAfterReplacement({
+          reader, projectionReader: reader, writer, manager, lanes: createContinuationLanes(),
+          supervisor: {
+            activateSession: async () => { throw new Error("unexpected attach") },
+            ensureChatRunner: async () => { throw new Error("unexpected runner") },
+          },
+          keep: async () => {}, handoffId: "first", settled: () => {},
+          dispatch: resumeDispatch(async () => ({ ok: true })),
+          resumePlannedWorkflow: async () => { throw new Error("unexpected workflow continuation") },
+        })
+        expect(resumed).toEqual([sessionId])
+        expect(await readPlannedSessionContinuationAsync(reader, sessionId)).toEqual(original)
+      }
+      await manager.updateLifecycleState(sessionId, "active")
+      if (newTurn) await send("Start a different turn")
+      await recover("second")
+      const successor = await readPlannedSessionContinuationAsync(reader, sessionId)
+      expect(successor).toMatchObject({ handoffId: "second", boundary: { kind: "cut", conversationId, entryId: await tree.getLeafId() } })
+      if (newTurn) expect(successor?.boundary).not.toEqual(original?.boundary)
+      else expect(successor?.boundary).toEqual(original?.boundary)
+      expect(await plannedContinuationsFor(reader, "first")).toEqual([])
+      await tree.appendMessage({ kind: "user", origin: "system", content: CONTINUATION_MESSAGES.unexpected_exit })
+      expect(await readPlannedSessionContinuationAsync(reader, sessionId)).toBeNull()
+    } finally { tree.dispose() }
+  })
+
+  test("activating the same child run leaves its cut owed until the child commits", async () => {
+    const { reader, writer, manager, projectRoot } = fixture()
+    const parent = await manager.createChat({ conversationId: "child-parent" })
+    const sessionId = await publishTestSubagent(manager, projectRoot, "starting-child", parent, "child-parent")
+    const conversationId = `${sessionId}-conversation`
+    const runId = `${sessionId}-run`
+    const tree = await tryOpenConversationTree({ conversationId, sessionId, store: reader, writer })
+    if (!tree) throw new Error("missing child tree")
+    try {
+      const end = interruptedTurnEnd("replacement")
+      await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { kind: "subagent", sessionId }, handoffId: "activation", runId } })
+      await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, sessionId))
+      await manager.updateLifecycleState(sessionId, "inactive")
+      const activation = await preparePlannedSessionContinuationConsumption({ reader, sessionId, runId })
+      if (!activation) throw new Error("the child should admit activation")
+      await manager.publishActivation(sessionId, [activation])
+      expect(await readPlannedSessionContinuationAsync(reader, sessionId)).toMatchObject({ runId })
+      expect(await plannedContinuationWork({ reader, projectionReader: reader, manager }, sessionId)).toEqual({ conversationId, operations: [] })
+      await manager.updateLifecycleState(sessionId, "inactive")
+      const reopening = await preparePlannedSessionContinuationConsumption({ reader, sessionId, runId })
+      if (!reopening) throw new Error("the same child run should admit reopening")
+      const expectedSeq = await reader.aggregateSeq(`session:${sessionId}`) + 1
+      await retirePlannedSessionContinuation({ reader, writer, sessionId, handoffId: "activation" })
+      await expect(manager.publishActivation(sessionId, [], { expectedSeq, authority: reopening.inFlight[0] })).rejects.toThrow(/in-flight cell changed/i)
+      expect(await manager.read(sessionId)).toMatchObject({ lifecycleState: "inactive" })
+      await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { kind: "subagent", sessionId }, handoffId: "activation", runId } })
+      await tree.appendMessage({ kind: "user", origin: "system", content: CONTINUATION_MESSAGES.subagent_resumed })
+      expect(await readPlannedSessionContinuationAsync(reader, sessionId)).toBeNull()
+    } finally { tree.dispose() }
+  })
+
+  test("a workflow row does not authorize newer committed control", async () => {
+    const { store, reader, writer, manager } = fixture()
+    const workflowId = await publishTestWorkflow(manager)
+    const [initial] = store.read({ aggregateId: `workflow:${workflowId}`, types: ["workflow.control.initialized"] })
+    if (!initial) throw new Error("missing workflow control")
+    await authorizePlannedSessionContinuation({ reader, writer, continuation: {
+      target: { kind: "workflow", workflowId }, handoffId: "workflow-cut", boundary: { kind: "workflow", sequence: initial.seq },
+    } })
+    const work = () => plannedContinuationWork({ reader, projectionReader: reader, manager }, workflowId)
+    expect(await work()).toEqual({ workflowId, operations: [] })
+    await advanceTestWorkflow(manager, store, workflowId, { type: "START" })
+    expect(await work()).toBeUndefined()
+  })
+
+  test("settles a child's accepted handoff even while background teardown is unfinished", async () => {
+    const { store, reader, writer, manager, directories, projectRoot } = fixture()
+    const parentId = await manager.createChat({ name: "parent" })
+    const parent = await manager.read(parentId)
+    if (parent?.kind !== "chat") throw new Error("missing parent")
+    const sessionId = await publishTestSubagent(manager, projectRoot, "handed-off-child", parentId, parent.conversationId)
+    const session = await manager.read(sessionId)
+    if (session?.kind !== "subagent") throw new Error("missing child")
+    const { conversationId } = session
+    const tree = await tryOpenConversationTree({ sessionId, conversationId, store: reader, writer })
+    if (!tree) throw new Error("missing tree")
+    try {
+      store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: Date.now(), payload: {
+        toolUseId: "teardown", toolName: "bash", input: { command: "make" }, inputBytes: 4, inputSha256: "teardown-input", inputPreview: "make",
+        executionMode: "background", traceKind: "tool", childHasOwnViewport: false,
+      } })
+      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "handoff", name: "handoff", input: { summary: "Done." } }] })
+      const canonical = await tree.appendMessage({ kind: "toolResult", toolUseId: "handoff", content: [{ type: "text", text: "Accepted." }], isError: false })
+      const state = openProjectState({ directories, reader, writer })
+      const { owed } = await state.claim("closed-generation", [], { handoffId: "during-teardown", ownerStamps: [encodeHolderText(process.pid, processHolders.own())] })
+      for (const entry of owed) expect(await state.recover(entry)).toBeNull()
+
+      expect(await tree.getLeafId()).toBe(canonical)
+      expect((await readSubagentRuns(reader, sessionId)).at(-1)?.status).toBe("completed")
+      expect(await plannedContinuationsFor(reader, "during-teardown")).toEqual([])
+    } finally { tree.dispose() }
   })
 })

@@ -11,7 +11,8 @@ import { continueAfterReplacement } from "../../../../../../src/orchestration/ap
 import { readChatTurnEnd, readChatTurnEndEvidence } from "../../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/command-handover.js"
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
-import { authorizePlannedSessionContinuation, awaitsPlannedContinuation, createContinuationLanes, pendingRetainedOperationContinuations, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, readPlannedSessionContinuationAsync } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { authorizePlannedSessionContinuation, awaitsPlannedContinuation, createContinuationLanes, pendingRetainedOperationContinuations } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, readPlannedSessionContinuationAsync } from "../../../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorWithRunner, resumeDispatch, type SupervisorTestContext } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { NO_MODULE_RUNTIMES } from "../../../../../../src/infra/definitions/modules/module-runtime.js"
 import { handedOverRow } from "../../../agent-runtime/_command-handover-fixtures.js"
@@ -43,9 +44,7 @@ function attachingSupervisor(steps: string[]): ChatHostAttach["supervisor"] {
 describe("continuing a planned replacement's work", () => {
   let ctx: SupervisorTestContext
 
-  beforeEach(() => {
-    ctx = createSupervisorTestContext()
-  })
+  beforeEach(() => { ctx = createSupervisorTestContext() })
 
   afterEach(async () => {
     setSystemTime()
@@ -54,20 +53,22 @@ describe("continuing a planned replacement's work", () => {
 
   /** A chat whose last turn ended with the interrupt `by` recorded, holding
    *  a continuation row of `handoffId` unless it is absent. */
-  async function interruptedChat(by: TurnInterruption, handoffId: string | undefined, wait?: { seconds: number; reply?: boolean }): Promise<string> {
+  async function interruptedChat(by: TurnInterruption | "recovery" | "crash", handoffId: string | undefined, wait?: { seconds: number; reply?: boolean }): Promise<string> {
     const writer = ctx.runtime.runSync(EventStoreWriterService)
     const conversationId = `conversation-${crypto.randomUUID()}`
     const sessionId = await ctx.manager.createChat({ conversationId })
     const tree = await tryOpenConversationTree({ conversationId, sessionId, now: () => new Date().toISOString(), store: asAsyncEventReadSurface(ctx.store), writer })
     if (!tree) throw new Error("the chat has no conversation tree")
-    const end = interruptedTurnEnd(by)
+    const end = by === "recovery" ? { reason: "crash", recovery: true } as const
+      : by === "crash" ? { reason: "crash" } as const : interruptedTurnEnd(by)
     await tree.appendMessage({ kind: "user", content: "Do the fixture work.", origin: "human" })
     if (wait) {
       await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "wait", name: wait.reply ? "message_session" : "process", input: wait.reply ? { target: "session", to: "child", wait: true } : { action: "wait", soft_timeout: wait.seconds } }] })
       await tree.appendMessage({ kind: "toolResult", toolUseId: "wait", content: [{ type: "text", text: "Wait acknowledged." }], isError: false })
       if (wait.reply) await holdReplyWait(writer, sessionId, { addresseeSessionId: "child", toolUseId: "wait", openedAtMs: Date.now() })
     }
-    await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(end.pausedBy, true), origin: "system" }, turnEndEntryId(end, sessionId))
+    const content = by === "crash" || by === "recovery" ? "The process exited." : interruptedTurnMessage(by, true)
+    await tree.appendMessage({ kind: "user", content, origin: "system" }, turnEndEntryId(end, sessionId))
     tree.dispose()
     if (handoffId !== undefined) await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(ctx.store), writer, continuation: { target: { sessionId, kind: "chat" }, handoffId } })
     return sessionId
@@ -75,15 +76,24 @@ describe("continuing a planned replacement's work", () => {
 
   const owed = (sessionId: string): Promise<boolean> => awaitsPlannedContinuation({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), manager: ctx.manager }, sessionId)
 
-  async function interruptedChild(id: string, parent: string, parentConversationId: string) {
+  async function commitResume(sessionId: string): Promise<void> {
+    const session = await ctx.manager.read(sessionId)
+    if (session?.kind !== "chat") throw new Error("missing chat")
+    const tree = await tryOpenConversationTree({ conversationId: session.conversationId, sessionId, store: asAsyncEventReadSurface(ctx.store), writer: ctx.runtime.runSync(EventStoreWriterService) })
+    if (!tree) throw new Error("missing tree")
+    try { await tree.appendMessage({ kind: "user", content: CONTINUATION_MESSAGES.resumed, origin: "system" }) }
+    finally { tree.dispose() }
+  }
+
+  async function interruptedChild(id: string, parent: string, parentConversationId: string, crashed = false) {
     const writer = ctx.runtime.runSync(EventStoreWriterService)
     await publishTestSubagent(ctx.manager, ctx.baseDir, id, parent, parentConversationId)
     const tree = await tryOpenConversationTree({ conversationId: `${id}-conversation`, sessionId: id, store: asAsyncEventReadSurface(ctx.store), writer })
     if (!tree) throw new Error("The child has no conversation tree")
     const end = interruptedTurnEnd("replacement")
-    await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(end.pausedBy, false), origin: "system" }, turnEndEntryId(end, id))
+    await tree.appendMessage({ kind: "user", content: crashed ? "The process exited." : interruptedTurnMessage(end.pausedBy, false), origin: "system" }, turnEndEntryId(crashed ? { reason: "crash", recovery: true } : end, id))
     tree.dispose()
-    await writer.append(prepareSessionFactAppend(id, buildSubagentPaused({ childRunId: `${id}-run`, pausedBy: "runtime" })))
+    if (!crashed) await writer.append(prepareSessionFactAppend(id, buildSubagentPaused({ childRunId: `${id}-run`, pausedBy: "runtime" })))
     await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(ctx.store), writer, continuation: { target: { sessionId: id, kind: "subagent" }, runId: `${id}-run`, handoffId: "nested-handoff" } })
     return id
   }
@@ -96,7 +106,7 @@ describe("continuing a planned replacement's work", () => {
     if (!metadata || !("conversationId" in metadata)) throw new Error("Expected a conversation owner")
     const parentConversationId = metadata.conversationId
     const first = await interruptedChild("parent-child", parent, parentConversationId)
-    const second = await interruptedChild("nested-child", first, `${first}-conversation`)
+    const second = await interruptedChild("nested-child", first, `${first}-conversation`, kind === "chat")
     const order: string[] = []
     const resumed = await continueAfterReplacement({
       reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store),
@@ -419,7 +429,8 @@ describe("continuing a planned replacement's work", () => {
   test("resumes the work the runtime interrupted for the replacement, at the cut or at the stop; a session a person interrupted stays interrupted, and its stale row is retired", async () => {
     const writer = ctx.runtime.runSync(EventStoreWriterService)
     const byRuntime = await interruptedChat("replacement", "handoff-1")
-    const byPerson = await interruptedChat("person", "handoff-1")
+    const recovery = await interruptedChat("recovery", "handoff-1")
+    const stale = await Promise.all((["person", "agent", "close", "crash"] as const).map((by) => interruptedChat(by, "handoff-1")))
     // The runtime's ordinary interrupt, not the planned cut, ended this turn
     // that the handoff owns; the successor resumes it all the same, so an
     // owed session is never left behind.
@@ -435,32 +446,33 @@ describe("continuing a planned replacement's work", () => {
       lanes: ctx.continuationLanes,
       supervisor: attachingSupervisor([]),
       keep: async () => {},
-      dispatch: resumeDispatch(async (mutation) => { dispatched.push(mutation); return { ok: true } }),
+      dispatch: resumeDispatch(async (mutation) => { dispatched.push(mutation); await commitResume(mutation.sessionId); return { ok: true } }),
       handoffId: "handoff-1",
       resumePlannedWorkflow: async () => { throw new Error("unexpected workflow continuation") },
       settled: (sessionId) => { settled.push(sessionId) },
     })
 
-    expect(resumed.toSorted()).toEqual([byRuntime, byStop].toSorted())
-    expect(dispatched).toHaveLength(2)
-    expect(dispatched).toEqual(expect.arrayContaining([{ type: "chat.resume", sessionId: byRuntime }, { type: "chat.resume", sessionId: byStop }]))
-    expect(settled.toSorted()).toEqual([byPerson, byRuntime, byStop].toSorted())
-    for (const sessionId of [byRuntime, byPerson, byStop]) expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), sessionId)).toBeNull()
+    const expected = [byRuntime, byStop, recovery].sort()
+    expect(resumed.toSorted()).toEqual(expected)
+    expect(dispatched).toHaveLength(expected.length)
+    expect(dispatched).toEqual(expect.arrayContaining(expected.map((sessionId) => ({ type: "chat.resume", sessionId }))))
+    expect(settled.toSorted()).toEqual([...stale, ...expected].sort())
+    for (const sessionId of settled) expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), sessionId)).toBeNull()
   })
 
-  test.each(["ahead", "expired", "reply"] as const)("reattaches a chat's background wait (%s) without Resume and retires its owed continuation", async (deadline) => {
+  test.each(["ahead", "expired", "reply", "recovery"] as const)("reattaches a chat's background wait (%s) without consuming its continuation", async (deadline) => {
     const reply = deadline === "reply"
     const writer = ctx.runtime.runSync(EventStoreWriterService)
     const duration = 60_000
     const at = Date.now() - (deadline === "ahead" ? 30_000 : duration + 30_000)
     setSystemTime(at)
-    const waiting = await interruptedChat("replacement", "waiting-handoff", { seconds: 60, reply })
+    const waiting = await interruptedChat(deadline === "recovery" ? "recovery" : "replacement", "waiting-handoff", { seconds: 60, reply })
     const person = await interruptedChat("person", "waiting-handoff", { seconds: 60, reply })
     setSystemTime()
     const session = await ctx.manager.read(waiting)
     if (session?.kind !== "chat") throw new Error("missing chat")
     // A reply wait has no expiry, as the live loop opens it.
-    const restored = reply ? { replyWaitIds: ["wait"] } : { expiry: { seconds: duration / 1000, deadlineMs: at + duration }, replyWaitIds: [] }
+    const restored = reply ? { replyWaitIds: ["wait"] } : { expiry: { seconds: duration / 1000, deadlineMs: at + duration }, replyWaitIds: [], ...(deadline === "recovery" ? { recovery: true as const } : {}) }
     ctx.sessionStore.openSessionRuntime({ sessionId: waiting, conversationId: session.conversationId, description: "Waiting chat" })
     expect((await readChatTurnEndEvidence(asAsyncEventReadSurface(ctx.store), session.conversationId, { restoreWait: true }))?.restoredWait).toEqual(restored)
     expect(await owed(waiting)).toBe(true)
@@ -479,7 +491,7 @@ describe("continuing a planned replacement's work", () => {
     })
     expect(continued).toEqual([waiting])
     expect(held).toEqual([waiting])
-    expect(await owed(waiting)).toBe(false)
+    expect(await owed(waiting)).toBe(true)
     expect(await owed(person)).toBe(false)
     expect((await readChatTurnEndEvidence(asAsyncEventReadSurface(ctx.store), session.conversationId, { restoreWait: true }))?.restoredWait).toEqual(restored)
     const tree = await tryOpenConversationTree({ conversationId: session.conversationId, sessionId: waiting, now: () => new Date().toISOString(), store: asAsyncEventReadSurface(ctx.store), writer })
@@ -569,15 +581,13 @@ describe("continuing a planned replacement's work", () => {
   })
 
   test("a resume that began before its process exited is never repeated: the next attempt resumes nothing, and the session stays interrupted for a person to resume", async () => {
-    const cut = await interruptedChat("replacement", "handoff-3")
-    // The first attempt's Resume recorded its continuation before its first
-    // request, and its process exited there, leaving the row the cut wrote.
+    const cut = await interruptedChat("replacement", undefined)
+    // An earlier build could record the continuation but exit before
+    // retiring its row. Restore that on-disk shape.
     const chat = await ctx.manager.read(cut)
     if (chat?.kind !== "chat") throw new Error("the cut session is not a chat")
-    const tree = await tryOpenConversationTree({ conversationId: chat.conversationId, sessionId: cut, now: () => new Date().toISOString(), store: asAsyncEventReadSurface(ctx.store), writer: ctx.runtime.runSync(EventStoreWriterService) })
-    if (!tree) throw new Error("the chat has no conversation tree")
-    await tree.appendMessage({ kind: "user", content: CONTINUATION_MESSAGES.resumed, origin: "system" })
-    tree.dispose()
+    await commitResume(cut)
+    await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(ctx.store), writer: ctx.runtime.runSync(EventStoreWriterService), continuation: { target: { sessionId: cut, kind: "chat" }, handoffId: "handoff-3" } })
     expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), cut)).toEqual({ version: 3, target: { sessionId: cut, kind: "chat" }, handoffId: "handoff-3" })
 
     // The next attempt runs in the executor that replaces it.
@@ -629,7 +639,7 @@ describe("continuing a planned replacement's work", () => {
       lanes: ctx.continuationLanes,
       supervisor: attachingSupervisor([]),
       keep: async () => {},
-      dispatch: resumeDispatch(async (mutation) => { dispatched.push(mutation); return { ok: true } }),
+      dispatch: resumeDispatch(async (mutation) => { dispatched.push(mutation); await commitResume(mutation.sessionId); return { ok: true } }),
       handoffId: "handoff-4",
       resumePlannedWorkflow: async () => { throw new Error("unexpected workflow continuation") },
       settled: (sessionId) => { settled.push(sessionId) },

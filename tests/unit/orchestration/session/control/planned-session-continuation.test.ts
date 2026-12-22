@@ -20,16 +20,14 @@ import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../.
 import { plainAgentTree } from "../../../../helpers/workflow-view.js"
 import {
   authorizePlannedSessionContinuation,
-  continuationTargetId,
   createContinuationLanes,
   plannedContinuationWork,
   awaitPlannedChildResumes,
-  PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND,
   plannedContinuationsFor,
   preparePlannedSessionContinuationConsumption,
-  readPlannedSessionContinuationAsync,
   retirePlannedSessionContinuation,
 } from "../../../../../src/orchestration/session/control/planned-session-continuation"
+import { continuationTargetId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, readPlannedSessionContinuationAsync } from "../../../../../src/orchestration/session/conversation/tree/planned-continuation-cell"
 
 let root: string
 afterEach(() => { if (root) rmSync(root, { recursive: true, force: true }) })

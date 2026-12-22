@@ -10,6 +10,7 @@ export interface ProjectStateInput {
   /** The store's raw async reader, below the Worker's one projection reader. */
   readonly reader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
+  readonly dbFile?: string
   readonly predecessorPids?: readonly number[]
 }
 
@@ -19,6 +20,7 @@ export function openProjectState(input: ProjectStateInput) {
   const composition = projectStateComposition({
     directories: input.directories,
     executionCwd: input.directories.projectRoot,
+    dbFile: input.dbFile,
     predecessorPids: input.predecessorPids,
   })
   const projectionReader = composition.readSurface(input.reader, input.writer)

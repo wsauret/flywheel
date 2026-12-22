@@ -430,6 +430,8 @@ export function createReplacementHarness(name: string) {
    *  a continuation row there cannot settle until then. */
   const lockStore = (projectRoot: string): (() => void) => {
     const db = new Database(resolveEventStoreDbFile(projectRoot))
+    // The service may be writing when the test asks for the lock.
+    db.exec("PRAGMA busy_timeout = 10000")
     db.exec("BEGIN IMMEDIATE")
     let locked = true
     return () => {
@@ -440,12 +442,16 @@ export function createReplacementHarness(name: string) {
     }
   }
 
-  /** The handoff rows the account store holds for this lane. */
-  const handoffRows = (): readonly { readonly [key: string]: unknown }[] => {
+  /** The lane stores both the planned cut and each executor generation here.
+   * A live successor has a generation even after it retires the planned cut. */
+  const accountRows = (): readonly { readonly [key: string]: unknown }[] => {
     const file = accountEventStoreDbFile(userDataRoot)
     if (!fs.existsSync(file)) return []
     return readStoreFile(file, (reader) => reader.readInFlight(`serve:${LANE}`, HANDOFF_KIND).map((row) => row.payload))
   }
+  const handoffRows = () => accountRows().filter((row) => row.ownerStamps === undefined)
+  const generationRows = (projectRoot: string) => accountRows().filter((row) =>
+    row.ownerStamps !== undefined && Array.isArray(row.projectRoots) && row.projectRoots.includes(projectRoot))
 
   fs.mkdirSync(userDataRoot, { recursive: true })
   writeAccountConfig()
@@ -458,7 +464,7 @@ export function createReplacementHarness(name: string) {
     useChatModel: writeAccountConfig,
     setInstalledBuild, activateCurrentLink, makeProject, requestCutover, serviceListening, serviceIdentity,
     stopAccountService, killAccountServiceUncleanly, startSuccessor, replace, attach, attachWhileDraining,
-    readStore, toolUseIdFor, continuationRows, allContinuationSessions, handoverSessions, entriesCarrying, conversationEntryIds, handoffRows, executorOf, lockStore,
+    readStore, toolUseIdFor, continuationRows, allContinuationSessions, handoverSessions, entriesCarrying, conversationEntryIds, handoffRows, generationRows, executorOf, lockStore,
     async dispose(): Promise<void> {
       await stopAccountService()
       provider.stop()

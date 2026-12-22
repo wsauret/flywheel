@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { createProjectControlClient } from "../../../../../../src/orchestration/app-service/account/projects/project-control-client.js"
 import { createRuntimeUiBus } from "../../../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
+import { ProjectExecutorInterruptLost } from "../../../../../../src/orchestration/app-service/executor/project-executor-generations.js"
 import type { FrontendEvent, RuntimeQueryResult, RuntimeChatDefault } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import type { DurableSessionCatalogRow } from "../../../../../../src/orchestration/session/metadata/catalog/session-catalog-types.js"
 import { projectSessionCatalogRow } from "../../../../../../src/orchestration/session/control/session-catalog-row.js"
@@ -128,6 +129,61 @@ describe("account project control client", () => {
     expect(await read).toMatchObject({ view: null })
     expect(historyReads).toBe(1)
     await client.close()
+  })
+
+  test.each([true, false])("workflow Interrupt preserves the resolved attempt and actor (initially paused: %s)", async (initiallyPaused) => {
+    const f = fixture()
+    const executor = privateExecutor()
+    const interrupts: unknown[] = []
+    const forwarded: unknown[] = []
+    const escalation: unknown[] = []
+    let paused = initiallyPaused
+    const selection = { workflowId: "flow", by: "person", attemptIds: ["left-1"] } as const
+    f.options.state.sessions.interruptOwed = async (...args: unknown[]) => { interrupts.push(args); return true }
+    const client = createProjectControlClient({
+      ...f.options,
+      executor: {
+        ...executor.client,
+        dispatch: async (command) => {
+          forwarded.push(command)
+          paused = true
+          throw new Error("generation ended")
+        },
+      },
+      resolveWorkflowInterrupt: async () => ({ ok: true, selection }),
+      executionPaused: () => paused,
+      endIfWedged: ({ waiter }) => {
+        escalation.push(waiter)
+        return Promise.withResolvers<void>().promise
+      },
+    })
+    try {
+      const command = { type: "workflow.interrupt", workflowId: "flow", targets: ["left"] } as const
+      expect(await client.dispatch(command)).toEqual({ kind: "interrupt", interrupted: true })
+      expect(interrupts).toEqual([["flow", undefined, selection]])
+      expect(forwarded).toEqual(initiallyPaused ? [] : [command])
+      if (!initiallyPaused) expect(escalation).toEqual([{ kind: "interrupt", workflowInterrupt: selection }])
+    } finally {
+      await client.close()
+      await executor.bus.clear()
+    }
+  })
+
+  test("workflow Interrupt does not report success when the ended generation could not record it", async () => {
+    const executor = privateExecutor()
+    const f = fixture({
+      ...executor.client,
+      dispatch: async () => { throw new ProjectExecutorInterruptLost(Promise.reject(new Error("could not record the cut"))) },
+    })
+    const client = createProjectControlClient(f.options)
+    try {
+      expect(await client.dispatch({ type: "workflow.interrupt", workflowId: "flow" })).toEqual({
+        kind: "interrupt", interrupted: false, reason: "could not record the cut",
+      })
+    } finally {
+      await client.close()
+      await executor.bus.clear()
+    }
   })
 
   test.each([

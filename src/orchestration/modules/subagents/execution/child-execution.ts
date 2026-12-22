@@ -50,7 +50,8 @@ import { AssistantPrefillSessionContextError } from "../../../session/conversati
 import { launchAssignmentBrief, recordedEntryBrief } from "../../../session/conversation/tree/brief-entry.js";
 import { readRecordedInheritedIntent } from "../../../session/conversation-records/conversation-checkpoint.js";
 import { readAuthorizedRestoredWait } from "../../../session/control/chat-session-run-evidence.js";
-import { awaitPlannedChildResumes } from "../../../session/control/planned-session-continuation.js";
+import { restoreChildWork } from "../../../session/control/children/restored-child-work.js";
+import { readPlannedSessionContinuationAsync } from "../../../session/conversation/tree/planned-continuation-cell.js";
 import { recallQueuedInput } from "../../../session/control/messaging/queued-input-recall.js";
 import { createUnattendedRecovery, endingCapacityWaitOnPersonMessage } from "../../../agent-runtime/runner/unattended-recovery.js";
 import { capacityWaitAuthority } from "../../../session/control/capacity-wait.js";
@@ -333,9 +334,9 @@ export function createChildExecution(options: {
       onRuntimeAssembled: async (runtime) => {
         modules = runtime.modules;
         firstAssembly.resolve(modules);
-        if (continuation) await awaitPlannedChildResumes({
+        if (continuation) await restoreChildWork({
           reader: published.eventStore, projectionReader: published.projectionReader,
-          parentSessionId: childSessionId, parentConversationId: childConversationId,
+          parentSessionId: childSessionId, parentConversationId: childConversationId, tasks: childBackground.owner.tasks,
         });
       },
       onTurnParked: async (ctx) => {
@@ -421,8 +422,17 @@ export function createChildExecution(options: {
       }
       const selectedModel = resolveChildRole(agent, await published.resolveRoles(await deps.captureProviderConnection?.()), deps.briefScope);
       {
-        const { restoredWait, continuedWait } = continuation
-          ? await readAuthorizedRestoredWait(published.projectionReader, childConversationId) : {};
+        const handoff = continuation?.attempt.kind === "same_run"
+          ? (await readPlannedSessionContinuationAsync(published.projectionReader, childSessionId))?.handoffId : undefined;
+        const { restoredWait: parked, continuedWait, cut } = continuation
+          ? await readAuthorizedRestoredWait(published.projectionReader, childConversationId, handoff ? { chargeCrashRecovery: true } : undefined) : {};
+        const restoredWait = parked && !parked.recovery && handoff ? { ...parked, planned: true as const } : parked;
+        // Unlike chat, a child starts directly from its saved context.
+        // Mark the Resume before the first request, not on provider retry.
+        if (!attempt.isRetry && continuation?.attempt.kind === "same_run" && (cut?.reason === "crash" || cut?.reason === "paused")) {
+          await childConversation.commitSystemTurn(handoff && cut.reason === "crash" && cut.recovery
+            ? CONTINUATION_MESSAGES.unexpected_exit : CONTINUATION_MESSAGES.subagent_resumed);
+        }
         let priorMessages;
         try {
           priorMessages = (await childConversation.buildContext(restoredWait ? { allowAssistantTail: true } : undefined)).messages;
@@ -449,7 +459,7 @@ export function createChildExecution(options: {
         if (!attempt.isRetry && continuation && continuation.statedMaxTurns !== maxTurns) {
           await childConversation.commitSystemTurn(continuedTurnBudgetNotice(maxTurns), `subagent-budget:${childConversationId}:${continuation.attempt.expectedSeq}`);
         }
-        priorMessages = (await childConversation.buildContext()).messages;
+        priorMessages = (await childConversation.buildContext(restoredWait ? { allowAssistantTail: true } : undefined)).messages;
         childConversation.beginTurn();
         inheritedIntent ??= readRecordedInheritedIntent(published.projectionReader, childSessionId);
         const intent = await inheritedIntent;

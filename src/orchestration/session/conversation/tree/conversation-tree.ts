@@ -1,12 +1,13 @@
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import { createConversationMessageEntries, createConversationMessageEntry, isChatInputEntry } from "./conversation-message-entry.js";
 import { hasInterruptedWork, interruptedTurnEntryId, interruptedWorkMessage, type InterruptedTurnReason } from "./interrupted-turn-summary.js";
-import { chatTurnEndOf, endsAtTurnEnd, isPlannedCut, isSkippedByWalk, lastExchangeOf, questionExchangeOf, restoreDecision, tailDecision, type TailDecider } from "../turn-end-record.js";
+import { acceptedHandoffInBatch, chatTurnEndOf, continuedSinceTurnEnd, crashedBeforeProgress, endsAtTurnEnd, isAutomaticCut, isSkippedByWalk, lastExchangeOf, questionExchangeOf, restoreDecision, tailDecision, type TailDecider } from "../turn-end-record.js";
+import type { ContinuationBoundary } from "./planned-continuation-cell.js";
 import { decodeQueuedUserInput, QUEUED_USER_INPUT_IN_FLIGHT_KIND, queuedInputDrops, queuedInputMessage, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../queued-user-inputs.js";
 import { decodeQueuedBackgroundNotification, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, queuedBackgroundNotificationDrops, queuedBackgroundNotificationMessage, type QueuedBackgroundNotification } from "../queued-background-notifications.js";
 import { replyWaitRetirements } from "../reply-wait-cells.js";
 import type { ConversationInputCapture, ConversationTreeStorage } from "./conversation-tree-storage.js";
-import { InFlightSwapConflictError, type EventStoreAppend, type GuardedEventStoreAppend, type InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js";
+import { InFlightSwapConflictError, type EventStoreAppend, type GuardedEventStoreAppend, type InFlightSwap, type InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js";
 import { runInTaskSlices, type TaskSliceScheduling } from "../../../../infra/process/task-scheduling.js";
 import { recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js";
 import { InvariantViolation } from "../../../../infra/guards/invariant.js";
@@ -24,6 +25,13 @@ function queuedMessageDrops(messages: readonly ConversationMessage[], workflowId
   const notificationIds = messages.flatMap((message) => (message.kind === "user" ? message.backgroundNotificationIds ?? [] : []));
   const drops = [...(queuedInputDrops(userIds, workflowId) ?? []), ...queuedBackgroundNotificationDrops(notificationIds), ...replyWaitRetirements(messages)];
   return drops.length > 0 ? drops : undefined;
+}
+
+function consumeQueuedInput(cell: QueuedUserInputCell): InFlightWrite {
+  return {
+    op: "swap", kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND, key: cell.key, expectedRaw: cell.raw, payload: null,
+    ...(cell.target === "workflow" ? { sessionId: cell.workflowId } : {}),
+  };
 }
 
 interface BranchSummaryInput {
@@ -329,14 +337,32 @@ export class ConversationTree {
    *  too, and the wait that the next attach restores parks only
    *  (`RestoredAgentWait.parkOnly`). `holdsWait` names the reply waits that
    *  are still open, because the tail alone cannot classify a reply wait. */
-  async recordInterruptedTurn(reason: InterruptedTurnReason = "crash", options: { readonly ownerDead?: boolean; readonly cutsRestoredWait?: boolean; readonly holdsWait?: (toolUseId: string) => boolean; readonly ownsBackgroundNotification?: (key: string) => boolean; readonly ownsQueuedUserInput?: (key: string) => boolean; readonly protectedToolUseIds?: ReadonlySet<string> } = {}): Promise<void> {
+  async recordInterruptedTurn(reason: InterruptedTurnReason = "crash", options: {
+    readonly interruptedBy?: "agent";
+    readonly ownerDead?: boolean;
+    readonly cutsRestoredWait?: boolean;
+    readonly holdsWait?: (toolUseId: string) => boolean;
+    readonly ownsBackgroundNotification?: (key: string) => boolean;
+    readonly ownsQueuedUserInput?: (key: string) => boolean;
+    readonly protectedToolUseIds?: ReadonlySet<string>;
+    /** Only the fenced owner supplies this. A replacement may have
+     *  authorized work before it could record the cut. A workflow holds
+     *  one row for all its agents and owns its own restart budget. */
+    readonly recovery?: ((boundary: ContinuationBoundary) => InFlightSwap) | "workflow-agent";
+    readonly waitingOnWork?: boolean;
+  } = {}): Promise<void> {
     const boundary = await this.storage.getInterruptionBoundary();
-    const id = interruptedTurnEntryId(boundary, reason);
     // Only a dead owner's record reads how the turn ended, which needs every
     // background wait, also through repeated runtime cuts.
     const tail = await this.getBranchTail(options.ownerDead === true ? restoreDecision() : tailDecision());
+    // The owning run settles a successful handoff from this batch. A
+    // crash record or held input after it would hide that terminal result.
+    if (options.ownerDead && acceptedHandoffInBatch(tail)) return;
     const question = questionExchangeOf(tail);
     const closing = question === undefined ? abandonedExchangeResults(tail, options.protectedToolUseIds) : [];
+    const recovery = options.recovery && reason === "crash" && !this.holdsUnreadableFact()
+      && (options.recovery === "workflow-agent" || !crashedBeforeProgress(tail)) ? options.recovery : undefined;
+    const id = interruptedTurnEntryId(boundary, reason, recovery !== undefined, typeof recovery === "function" ? tail.at(-1)?.id : undefined, options.interruptedBy);
     let record: ConversationMessage | undefined;
     if (!await this.storage.getEntry(id)) {
       // A result that recovery committed for a dead owner's turn answers its
@@ -360,17 +386,46 @@ export class ConversationTree {
       // When that successor died with no successor of its own, its exit is
       // what last cut the wait. A newest record of any other cut already
       // makes the wait park only, so it gets no second record.
-      const cutWait = options.cutsRestoredWait === true && turnEnd?.backgroundWait === true && isPlannedCut(turnEnd.end);
+      const cutWait = options.cutsRestoredWait === true && turnEnd?.backgroundWait === true && isAutomaticCut(turnEnd.end);
+      // A Resume commits before the next answer. The display still reads
+      // the earlier interruption through that input, but this is a new cut.
+      const continued = options.ownerDead === true && continuedSinceTurnEnd(tail);
+      const parked = recovery && options.waitingOnWork && !turnEnd && question === undefined;
       // Work after a branch that ends at its turn-end record belongs to the
       // turn that record already ended: an earlier recovery pass closed a
       // call it made, and no request has run since. Work after a branch that
       // ends at a person's question, answered or not, is that question's
       // exchange: its turn was not interrupted.
       const unrecorded = hasInterruptedWork(work) && !endsAtTurnEnd(tail) && question === undefined;
-      if (unrecorded || unfinished || cutWait) record = { kind: "user", content: interruptedWorkMessage(work, reason), origin: "system" };
+      if (unrecorded || unfinished || cutWait || continued || parked) record = { kind: "user", content: interruptedWorkMessage(work, reason, options.interruptedBy), origin: "system" };
     }
+    // A person's message after a cut supersedes it. Input accepted before
+    // this exit must not look like that newer decision. Keep the original
+    // order through the last such message, including intervening notices.
+    const held = record && recovery ? await this.heldMessages() : undefined;
     if (closing.length > 0 || record) {
-      const outcome = await this.appendMessages([...closing, ...(record ? [record] : [])], [...closing.map(() => undefined), ...(record ? [id] : [])]);
+      // No crash can leave a fresh cut without its continuation, or let a
+      // later repair authorize a pre-existing interruption.
+      const writes: InFlightWrite[] = [];
+      const messages: ConversationMessage[] = [...closing];
+      const ids: (string | undefined)[] = closing.map(() => undefined);
+      if (record) {
+        if (typeof recovery === "function") writes.push(recovery({ kind: "cut", conversationId: this.storage.getConversationId(), entryId: id }));
+        const queued = held?.splice(0, held.findLastIndex((cell) => "target" in cell && cell.producer?.kind !== "session") + 1) ?? [];
+        for (const cell of queued) {
+          ids.push(cell.key);
+          if ("target" in cell) {
+            messages.push(queuedInputMessage(cell));
+            writes.push(consumeQueuedInput(cell));
+          } else {
+            messages.push(queuedBackgroundNotificationMessage(cell));
+            if (cell.systemEntry) writes.push(...queuedBackgroundNotificationDrops([cell.key]));
+          }
+        }
+        ids.push(id);
+        messages.push(record);
+      }
+      const outcome = await this.appendMessages(messages, ids, writes);
       // A concurrent recovery of the same turn may have landed the same batch
       // first; only a branch that still lacks it is a failure.
       if (outcome.kind === "notCommitted" && (abandonedExchangeResults(await this.getBranchTail(), options.protectedToolUseIds).length > 0 || (record && !await this.storage.getEntry(id)))) {
@@ -381,30 +436,27 @@ export class ConversationTree {
     // whichever of a crash or a person's interrupt ended the process. Input
     // held behind a waiting question stays in its cell: the question's
     // result lands first, and its turn takes the input (ARCH-SESSIONS-050).
-    if (this.awaitsAnswer()) return;
-    await this.recoverQueuedMessages(options.ownsBackgroundNotification, options.ownsQueuedUserInput);
+    if (this.awaitsAnswer() || (options.ownerDead && question === "settled")) return;
+    for (const cell of held ?? await this.heldMessages()) {
+      if ("target" in cell) {
+        if (options.ownsQueuedUserInput?.(cell.key)) continue;
+        if (await this.commitQueuedUserInput(cell) === "contended") {
+          throw new Error(`Queued user input recovery contended (${cell.key}); later input cannot commit`);
+        }
+      } else if (!options.ownsBackgroundNotification?.(cell.key)) await this.commitQueuedBackgroundNotification(cell);
+    }
   }
 
-  /** Restore process-local messages from their distinct durable checkpoints. */
-  private async recoverQueuedMessages(ownsBackgroundNotification?: (key: string) => boolean, ownsQueuedUserInput?: (key: string) => boolean): Promise<void> {
+  /** Both checkpoint families share one acceptance order. */
+  private async heldMessages(): Promise<(QueuedUserInputCell | QueuedBackgroundNotification)[]> {
     const sessionId = this.storage.getSessionId();
     const conversationId = (await this.storage.getState()).conversationId ?? "";
     const rows = await this.storage.readSessionInFlight([
       QUEUED_USER_INPUT_IN_FLIGHT_KIND,
       QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND,
     ]);
-    for (const row of rows) {
-      const userInput = decodeQueuedUserInput(row, sessionId, conversationId);
-      const notification = decodeQueuedBackgroundNotification(row, conversationId);
-      if (userInput) {
-        if (ownsQueuedUserInput?.(userInput.key)) continue;
-        if (await this.commitQueuedUserInput(userInput) === "contended") {
-          throw new Error(`Queued user input recovery contended (${userInput.key}); later input cannot commit`);
-        }
-        continue;
-      }
-      if (notification && !ownsBackgroundNotification?.(notification.key)) await this.commitQueuedBackgroundNotification(notification);
-    }
+    return rows.map((row) => decodeQueuedUserInput(row, sessionId, conversationId)
+      ?? decodeQueuedBackgroundNotification(row, conversationId)).filter((cell) => cell !== null);
   }
 
   /** Commit the original held input under its canonical key, retiring only the
@@ -412,14 +464,7 @@ export class ConversationTree {
    * contention. Other append and storage failures propagate unchanged. */
   async commitQueuedUserInput(cell: QueuedUserInputCell): Promise<QueuedUserInputCommitResult> {
     if (await this.getEntry(cell.key)) return "committed";
-    const outcome = await this.storage.appendEntryIfAbsent(cell.key, (state) => this.createMessageEntries([queuedInputMessage(cell)], state.leafId, cell.key), [{
-      op: "swap",
-      kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND,
-      key: cell.key,
-      expectedRaw: cell.raw,
-      payload: null,
-      ...(cell.target === "workflow" ? { sessionId: cell.workflowId } : {}),
-    }]);
+    const outcome = await this.storage.appendEntryIfAbsent(cell.key, (state) => this.createMessageEntries([queuedInputMessage(cell)], state.leafId, cell.key), [consumeQueuedInput(cell)]);
     if (outcome.kind === "notCommitted") {
       if (outcome.cause instanceof InFlightSwapConflictError) return "contended";
       throw outcome.cause;

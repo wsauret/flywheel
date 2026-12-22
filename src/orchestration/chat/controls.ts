@@ -56,7 +56,7 @@ interface ChatControls {
    *  stopped with no new message: the person's Resume and any later
    *  automatic continuation both end here. `announce` is false after a cut
    *  no one saw. */
-  resume(options: { readonly announce: boolean }): boolean
+  resume(options: { readonly announce: boolean; readonly recovery?: true }): boolean
   abort(): void
   end(options?: { readonly suspendedOnQuestion?: boolean }): Promise<void>
 }
@@ -125,9 +125,9 @@ export function createChatControls(controlsInput: ChatControlsInput): ChatContro
     return "recorded"
   }
 
-  function resume(options: { readonly announce: boolean }): boolean {
+  function resume(options: Parameters<ChatControls["resume"]>[0]): boolean {
     if (state.ended) return false
-    if (!lifecycle.resumeCommitted({ explicit: true })) return false
+    if (!lifecycle.resumeCommitted({ explicit: true, ...(options.recovery ? { recovery: true } : {}) })) return false
     if (options.announce) session.pushSystemMessage(RESUMED_LABEL, Date.now())
     session.flush()
     return true

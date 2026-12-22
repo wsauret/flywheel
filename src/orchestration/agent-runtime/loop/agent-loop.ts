@@ -14,9 +14,9 @@ import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-st
 import { createContentFilterRecovery } from "./turn/agent-loop-content-filter.js";
 import { createAgentLoopToolContext } from "./tool-calls/agent-loop-tool-context.js";
 import { hasAssistantOutput } from "./turn/assistant-output.js";
-import { createSettledBatchObservation, createWaitToolPolicy, restoreAgentLoopWait } from "./agent-loop-wait.js";
+import { createSettledBatchObservation, createWaitToolPolicy, restoreAgentLoopWait, restoredWaitContinuation } from "./agent-loop-wait.js";
 import { endsOpenWait, type OpenWaitInput } from "../../session/conversation/turn-end-record.js";
-import { finalReplyText, hasLiveBackgroundWork, inputClosedTerminal, missingHandoffReminder, remindUnfinishedTasks, resolveAgentLoopClosureMode } from "./closure/agent-loop-closure.js";
+import { createTurnEndResolution, hasLiveBackgroundWork, inputClosedTerminal, remindUnfinishedTasks, resolveAgentLoopClosureMode } from "./closure/agent-loop-closure.js";
 import { streamAssistantTurn, type AssistantTurnRequest } from "./turn/assistant-turn-stream.js";
 import { openRequestPreparation } from "./turn/request-preparation.js";
 import { createTurnDispatcher, stampToolRegistration } from "./tool-calls/agent-loop-tools.js";
@@ -32,7 +32,6 @@ import { consumeAgentLoopInput, createAgentLoopInputWaiter } from "./agent-loop-
 import type { AgentLoopOptions, AgentLoopTerminal } from "../agent-loop-types.js";
 import { createReplyNudge, SILENT_REPLY_NUDGE } from "./reply-nudge.js";
 import { createTurnContext } from "../request/prompt/agent-loop-turn-context.js";
-import { createRunEndProcessNotice } from "./nudges/run-end-process-notice.js";
 import { createCleanupReminders } from "./nudges/cleanup-reminders.js";
 import { createContextAdmission } from "../compaction/compaction-policy.js";
 import type { ToolCall } from "../llm/types.js";
@@ -105,7 +104,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     history: () => preparation.messages, providerSessionKey: options.providerSessionKey, pushMessage,
   });
   const pendingWorkNudge = createPendingWorkNudge({ providerSessionKey: options.providerSessionKey, pushUser });
-  const runEndProcessNotice = createRunEndProcessNotice();
 
   const contextAnchor = requestContext.anchor;
   const compactionState = createAgentLoopCompactionState({
@@ -145,12 +143,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const consumed = await consumeAgentLoopMessageInput(message, start, preserve, messageInputEffects);
       // Input that starts the turn before the Resume does supersedes the cut.
       if (start) continuedWait = undefined;
+      if (message.origin === "human") restoredContinuation.withdraw();
       if (message.origin === "human" || message.origin === "session") contentFilter.progress();
       meetOpenWait({ ...message, content: message.text });
       return consumed;
     },
     consumeResume: async (start) => {
-      const consumed = await consumeAgentLoopResumeInput(start, messageInputEffects);
+      const recovery = input?.kind === "resume" && input.recovery === true;
+      const consumed = await consumeAgentLoopResumeInput(start, messageInputEffects, recovery);
+      restoredContinuation.withdraw();
       // The successor's Resume of a planned cut continues the turn with its
       // wait; a person's Resume ends the open wait.
       const continued = continuedWait;
@@ -164,6 +165,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }, inputOptions);
 
   let continuedWait = lifecycle?.continuedWait;
+  const restoredContinuation = restoredWaitContinuation(lifecycle?.restoredWait, appendRequestEntries);
+
   const awaitNextLoopInput = createAgentLoopInputWaiter({
     runSignal: signal,
     providerSessionKey: options.providerSessionKey,
@@ -194,46 +197,19 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 
   const park = async (work: boolean, waitSignal: AbortSignal | undefined, recordInterrupt = false): Promise<"continue" | AgentLoopTerminal> =>
     (await awaitNextLoopInput(work, waitSignal, recordInterrupt)) === "continue" ? "continue" : inputClosedTerminal(signal?.aborted);
-  // A turn ended with nothing left to run: queued input wins, then the loop
-  // completes, parks, or nudges per the closure mode. While the turn is the
-  // person's, it parks for them first: the drains below start a turn for any
-  // input, and only the waiter's rule tells which input the person gave.
-  const resolveTurnEnd = async (waitSignal: AbortSignal | undefined): Promise<"continue" | AgentLoopTerminal> => {
-    const interruption = () => signal?.aborted ? { kind: "aborted" } as const : waitSignal?.aborted ? parkForPerson("record") : null;
-    let interrupted = interruption(); if (interrupted) return await interrupted;
-    if (state.personWait) return parkForPerson();
-    const pending = await consumeLoopInput(options.inputSource?.drainPending()); interrupted = interruption();
-    if (interrupted) return await interrupted;
-    if (pending === "continue") return "continue";
-    closeSpentWait();
-    if (!state.wait && hasLiveBackgroundWork(options.background?.tasks) && options.inputSource?.prepareWaitForInput) {
+  const resolveTurnEnd = createTurnEndResolution({
+    options, mode: closureMode, turn: () => state, park, pushUser,
+    drain: () => consumeLoopInput(options.inputSource?.drainPending()),
+    closeSpentWait: () => closeSpentWait(), parkForPerson: (record) => parkForPerson(record),
+    messages: () => preparation.messages, tools: () => surface.current().tools,
+    admitPersistentProcess: () => toolContext.admitPersistentProcess?.(),
+    openRuntimeWait: async () => {
       const runtimeWaitSeconds = await pendingWorkNudge.turnEndedWithoutWait(state.turn);
-      if (runtimeWaitSeconds === undefined) return "continue";
+      if (runtimeWaitSeconds === undefined) return false;
       state = loopTransition.waitOpened(state, openWaitFor(runtimeWaitSeconds));
-    }
-    // Completion incorporates every settled result.
-    if (closureMode === "oneshot") {
-      if (hasLiveBackgroundWork(options.background?.tasks) && options.inputSource?.prepareWaitForInput) return park(true, waitSignal);
-      // A task may have settled between the drain above and the count read;
-      // its notification is already enqueued, so re-drain before completing.
-      const finalPending = await consumeLoopInput(options.inputSource?.drainPending()); interrupted = interruption();
-      if (interrupted) return await interrupted;
-      if (finalPending === "continue") return "continue";
-      // A rejected admission reads as a refusal, as the shell reads it.
-      const persistable = await Promise.resolve(toolContext.admitPersistentProcess?.()).catch(() => false) === true;
-      const notice = persistable ? runEndProcessNotice(options.background?.tasks.processRecords() ?? [], options.providerSessionKey) : undefined;
-      if (notice) { await pushUser(notice); return "continue"; }
-      if (options.completeOnIdle?.seal?.(finalReplyText(preparation.messages)) === false) return park(false, waitSignal);
-      return { kind: "completed" };
-    }
-    const reminder = missingHandoffReminder(closureMode, options.inputSource?.prepareWaitForInput !== undefined, hasLiveBackgroundWork(options.background?.tasks), surface.current().tools);
-    if (reminder) {
-      log.warn("turn ended without a handoff; injecting a reminder instead of parking", { turnCount: state.turn, providerSessionKey: options.providerSessionKey });
-      await pushUser(reminder);
-      return "continue";
-    }
-    return park(state.wait !== undefined, waitSignal);
-  };
+      return true;
+    },
+  });
   // An open wait with no awaited work left has nothing to wake it: an
   // interrupt of the agent's own child, for one, ends that work without a
   // notification (`awaitedTaskCount`). It ends here instead of parking.
@@ -432,6 +408,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               ...(captured.toolExecutionGate ? { toolExecutionGate: captured.toolExecutionGate } : {}),
               materializeCandidatePolicy: requestContext.prepare, appendEntries: appendRequestEntries,
               prepareOutgoing: async (attempt) => {
+                await restoredContinuation.record();
                 preparation.planned = attempt;
                 await preparation.appendProviderMessages(attempt);
                 const prepared = capturedSurface.prepareAttempt(attempt);
@@ -518,6 +495,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       appendEntries: appendRequestEntries,
       // oxlint-disable-next-line no-loop-func -- boundary: admitted.run serializes preparation and execution before advancing the loop.
       prepare: async (candidateAttempt) => {
+      await restoredContinuation.record();
       cleanupReminders.beforeRequest(); await appendRequestEntries(turnContext.takeStallNotices());
       const { input: attemptInput, snapshot: sentRequestSnapshot } = await prepareTurnInput(candidateAttempt);
       return {

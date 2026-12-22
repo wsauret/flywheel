@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, EventStoreWriteItem } from "../../../../infra/substrate/store/event-store-types.js"
 import { FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND } from "../../../session/history/finalized-tool-result-checkpoint-schema.js"
 import type { EventStoreWriteAdmission } from "../../../../infra/substrate/store/event-store-writer-lane-types.js"
@@ -12,6 +11,9 @@ const log = Log.create({ service: "session-recovery-gate" })
 export interface OwedRecovery {
   readonly sessionId: string
   readonly cause: "crash" | "interrupted"
+  readonly by?: "agent"
+  /** A fenced owner of this session. Its repair may authorize a fresh cut. */
+  readonly handoffId?: string
   /** A load found unfinished calls, not a generation cut. No durable
    *  claim: a new load rediscovers them. Only a session already idle in
    *  this runtime may keep this runtime's owner record. */
@@ -19,8 +21,8 @@ export interface OwedRecovery {
 }
 
 export interface SessionRecoveryGate {
-  /** Adds sessions that owe recovery. Each one recovers once: at its first
-   *  write, or when `settle` names it, whichever comes first. */
+  /** Adds sessions that owe recovery. Recovery starts at the first write or
+   *  when `settle` names the session, and remains owed on failure. */
   owe(owed: readonly OwedRecovery[]): void
   /** The writer lane's admission: an append that writes an owed session waits
    *  for that session's recovery. Recovery's own writes pass. */
@@ -33,23 +35,27 @@ export interface SessionRecoveryGate {
    *  dependent use stays unrepaired, and the guard reads and writes of `run`
    *  pass it. Every other named session that owes recovery recovers first. */
   withoutRepair<T>(sessionIds: readonly string[], run: () => Promise<T>): Promise<T>
+  /** A fenced generation can replace a claim before any repair sees it. */
+  whileClaiming<T>(sessionIds: ReadonlySet<string>, run: () => Promise<T>): Promise<T>
   /** Recovers each named session that still owes recovery. */
   settle(sessionIds: readonly string[]): Promise<void>
-  /** The sessions that still owe recovery, in the order they were owed. */
-  owed(): readonly string[]
+  /** Pending repairs, optionally only those for a particular handoff or all
+   *  those that can publish a continuation. */
+  owed(only?: "continuations" | { readonly handoffId: string }): readonly string[]
 }
 
-/** Recovers each owed session exactly once, before any other write lands in
- *  it. A recovery runs inside an async context that names the sessions it
+/** Settles each owed session before any other write lands in it. A
+ *  recovery runs inside an async context that names the sessions it
  *  recovers, so the writes it makes to them pass, and a recovery that writes
  *  another owed session, such as a child's into its parent, recovers that
  *  session inside the same context. Independent recoveries run one after
- *  another, so two of them can never wait on each other. A recovery that
- *  fails is reported and releases its session: an unreadable history never
- *  holds a later append (ARCH-SUBSTRATE-013). */
+ *  another, so two of them can never wait on each other. The repair owner
+ *  settles unreadable history as paused (ARCH-SUBSTRATE-013). A rejected
+ *  attempt leaves only that session owing another attempt. */
 export function createSessionRecoveryGate(recover: (owed: OwedRecovery) => Promise<void>): SessionRecoveryGate {
   const owed = new Map<string, OwedRecovery>()
   const running = new Map<string, { started: boolean; readonly done: Promise<void> }>()
+  const failedAttempts = new Map<string, number>()
   const recovering = new AsyncLocalStorage<ReadonlySet<string>>()
   let chain: Promise<void> = Promise.resolve()
 
@@ -58,10 +64,17 @@ export function createSessionRecoveryGate(recover: (owed: OwedRecovery) => Promi
       try {
         await recover(entry)
       } catch (cause) {
-        log.warn("session recovery failed; the session stays paused and takes later writes", { sessionId: entry.sessionId, error: errorMessage(cause) })
-      } finally {
-        owed.delete(entry.sessionId)
+        const failures = (failedAttempts.get(entry.sessionId) ?? 0) + 1
+        failedAttempts.set(entry.sessionId, failures)
+        if (failures === 1) log.warn("session recovery remains owed", {
+          sessionId: entry.sessionId, handoffId: entry.handoffId, errorKind: cause instanceof Error ? cause.name : typeof cause,
+        })
+        throw cause
       }
+      if (owed.get(entry.sessionId) === entry) owed.delete(entry.sessionId)
+      const failures = failedAttempts.get(entry.sessionId)
+      if (failures !== undefined) log.info("session recovery settled after retry", { sessionId: entry.sessionId, failures })
+      failedAttempts.delete(entry.sessionId)
     })
   }
 
@@ -75,20 +88,18 @@ export function createSessionRecoveryGate(recover: (owed: OwedRecovery) => Promi
     const entry = owed.get(sessionId)
     if (!entry) return existing?.done ?? Promise.resolve()
     const state = { started: inside !== undefined, done: Promise.resolve() }
-    if (inside) {
-      state.done = run(entry, inside)
-    } else {
-      // A top-level recovery waits for the one before it, so no two trees of
-      // recoveries interleave and none can wait on another.
-      state.done = chain.then(async () => {
-        if (state.started || !owed.has(sessionId)) return
-        state.started = true
-        await run(entry, new Set())
-      })
-      chain = state.done
-    }
+    // A top-level recovery waits for the one before it, so no two trees of
+    // recoveries interleave and none can wait on another. Each waiter still
+    // receives its own failure without poisoning the queue.
+    const attempt = inside ? run(entry, inside) : chain.then(async () => {
+      const current = owed.get(sessionId)
+      if (state.started || !current) return
+      state.started = true
+      await run(current, new Set())
+    })
+    state.done = attempt.finally(() => { if (running.get(sessionId) === state) running.delete(sessionId) })
     running.set(sessionId, state)
-    void state.done.finally(() => { if (running.get(sessionId) === state) running.delete(sessionId) })
+    if (!inside) chain = state.done.catch(() => {})
     return state.done
   }
 
@@ -113,7 +124,9 @@ export function createSessionRecoveryGate(recover: (owed: OwedRecovery) => Promi
     owe(entries) {
       for (const entry of entries) {
         const earlier = owed.get(entry.sessionId)
-        if (!earlier || (earlier.onUse && !entry.onUse)) owed.set(entry.sessionId, entry)
+        if (!earlier || (earlier.onUse && !entry.onUse) || (earlier.cause === "crash" && entry.cause === "interrupted")) {
+          owed.set(entry.sessionId, entry)
+        }
       }
     },
     admission(sessionIds) {
@@ -135,8 +148,14 @@ export function createSessionRecoveryGate(recover: (owed: OwedRecovery) => Promi
       await recoverEach(pending(sessionIds.filter((sessionId) => !unrepaired.includes(sessionId))))
       return unrepaired.length === 0 ? capture() : recovering.run(new Set(unrepaired), capture)
     },
+    whileClaiming: (sessionIds, capture) => recovering.run(sessionIds, capture),
     settle: (sessionIds) => recoverEach(pending(sessionIds)),
-    owed: () => [...owed.keys()],
+    owed(only) {
+      if (only === undefined) return [...owed.keys()]
+      return [...owed.values()].filter((entry) => only === "continuations"
+        ? entry.handoffId !== undefined
+        : entry.handoffId === only.handoffId).map((entry) => entry.sessionId)
+    },
   }
 }
 
