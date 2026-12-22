@@ -1,0 +1,30 @@
+AGENTS.md
+  h_4b47e9e4a8b456 32,100
+CONTRIBUTING.md
+  h_4b47e9e4a8b456 15
+docs/architecture-intent/boundaries.md
+  h_4b47e9e4a8b456 23
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 66,74,78-91,182-186,188,192
+docs/architecture-intent/workflows.md
+  h_4b47e9e4a8b456 147
+docs/elegance.md
+  h_4b47e9e4a8b456 64
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 437,439
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 311-314
+docs/product-intent/updates.md
+  h_4b47e9e4a8b456 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "160c7fd3878f95165aa40f25b20b43a1e7ba97b0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
