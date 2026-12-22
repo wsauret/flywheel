@@ -1,0 +1,32 @@
+src/protocol/client/chat/transcript/transcript-store.ts
+  h_4b47e9e4a8b456 264-266
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 2,80,103,114-146,218-219,234,569,587-589,593-601,879
+src/tui/transcript/output-window/output-window-scroll.ts
+  h_4b47e9e4a8b456 5,21-23,530-537,557-582,748
+src/tui/transcript/output-window/output-window-viewport.tsx
+  h_4b47e9e4a8b456 17,190,265
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 198,200-208
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 75-78,136,528,700
+tests/unit/tui/hooks/_output-transcript-cache-fixtures.ts
+  h_4b47e9e4a8b456 214-221
+tests/unit/tui/hooks/create-output-transcript-cache.test.ts
+  h_4b47e9e4a8b456 450-474
+tests/unit/tui/transcript/output-window/output-window-measurement-work.test.tsx
+  h_4b47e9e4a8b456 4,7-8,96-145
+tests/unit/tui/transcript/output-window/output-window-near-edge.test.tsx
+  h_4b47e9e4a8b456 11,17-18,26-28,31,86,116-236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "20e17232cfc5341e9d7368b757c01a05d4e4af88",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
