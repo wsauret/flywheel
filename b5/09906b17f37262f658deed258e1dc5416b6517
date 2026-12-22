@@ -1,0 +1,86 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 305-309
+src/orchestration/session-store/event-adapter.ts
+  h_4b47e9e4a8b456 66-70
+src/protocol/client/chat/chat-submissions.ts
+  h_4b47e9e4a8b456 41-48,105-120,188-191,227,229-237,241,273-287,335-343,347,401-456,620,631,638,694-717,719
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 27,37-38,87-88,159
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 18,218-219,222-233,271,275,349
+src/tui/components/composer/composer-recall.ts
+  h_4b47e9e4a8b456 3,16-19,23,25,41-43
+src/tui/components/composer/composer-types.ts
+  h_4b47e9e4a8b456 8,83-84
+src/tui/components/composer/composer.tsx
+  h_4b47e9e4a8b456 25,383-384,390,394,396-397,400-401,455,457
+src/tui/hooks/create-chat-submissions.ts
+  h_4b47e9e4a8b456 6,18-21,30,39,47-50,64-67,69-74
+src/tui/shell/shell-composer-core.ts
+  h_4b47e9e4a8b456 38
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 179
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 56
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 229
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 40,81-82,160-164,478
+tests/unit/orchestration/session-store/opentui-adapter.test.ts
+  h_4b47e9e4a8b456 135-151
+tests/unit/protocol/client/chat/chat-submissions-recall.test.ts
+  h_4b47e9e4a8b456 1-164
+tests/unit/protocol/client/chat/chat-submissions.test.ts
+  h_4b47e9e4a8b456 35-36,164,188-193,230
+tests/unit/tui/child-viewer/child-session-viewer-input.test.tsx
+  h_4b47e9e4a8b456 9,12,143,180-210,366,372,378,381,387,395,402,457,463
+tests/unit/tui/components/composer/prompt-area-fixture.ts
+  h_4b47e9e4a8b456 31
+tests/unit/tui/components/composer/prompt-area-recall.test.ts
+  h_4b47e9e4a8b456 5,73,88,97-98,160,173-208,212,230,246,261,277,295
+tests/unit/tui/hooks/create-chat-submissions.test.ts
+  h_4b47e9e4a8b456 176-196,199,201,203
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 163-164,168,177
+webview/src/app/composer/composer-history.test.ts
+  h_4b47e9e4a8b456 67
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 5,62,142-144,174-176,178,374,376-377
+webview/src/app/composer/composer-submission.test.ts
+  h_4b47e9e4a8b456 347-348,350,352-379
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 153,414-417,419-424,426-431,463,465-466
+webview/src/app/transcript/render-ownership.test.ts
+  h_4b47e9e4a8b456 75-86
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 86,102,126
+webview/src/client/actions.test.ts
+  h_4b47e9e4a8b456 509,515,519-531
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 10,123-124,430-447
+webview/src/client/session/residents/tool-runs.ts
+  h_4b47e9e4a8b456 10,179-180,183,185,197-198
+webview/src/client/session/session-input.test.ts
+  h_4b47e9e4a8b456 23,93,107,110,120,138,205,223
+webview/src/client/session/session-input.ts
+  h_4b47e9e4a8b456 3,67-69,87-88,199,242,244-245
+webview/src/client/session/session-state.ts
+  h_4b47e9e4a8b456 154-156
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 267,654
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 113-114,401
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b509906b17f37262f658deed258e1dc5416b6517",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
