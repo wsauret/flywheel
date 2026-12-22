@@ -1,0 +1,82 @@
+src/infra/substrate/store/tool-content-hydration.ts
+  h_4b47e9e4a8b456 8,13,59-74
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 7
+src/orchestration/agent-runtime/request/module-services/module-runtime-services.ts
+  h_4b47e9e4a8b456 12
+src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.ts
+  h_4b47e9e4a8b456 3,418
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 4
+src/orchestration/chat/children/child-execution-resources.ts
+  h_4b47e9e4a8b456 14,84,130,161,166-169
+src/orchestration/chat/lifecycle/chat-request-options.ts
+  h_4b47e9e4a8b456 25
+src/orchestration/chat/lifecycle/runner-lifecycle.ts
+  h_4b47e9e4a8b456 7,78,128,138
+src/orchestration/chat/session.ts
+  h_4b47e9e4a8b456 16,63-66,81
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 29,521-522
+src/orchestration/modules/learning/review/chat-review-spawn.ts
+  h_4b47e9e4a8b456 13
+src/orchestration/modules/subagents/execution/dispatch/dispatch-deps.ts
+  h_4b47e9e4a8b456 2
+src/orchestration/session-store/child-session-projection.ts
+  h_4b47e9e4a8b456 46,50-52
+src/orchestration/session-store/event-adapter.ts
+  h_4b47e9e4a8b456 3,5-8,18-46,48,61
+src/orchestration/session/persistence/session-fact-writer.ts
+  h_4b47e9e4a8b456 20,93-117
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 41
+src/orchestration/workflow-host/execution/factory.ts
+  h_4b47e9e4a8b456 5
+tests/unit/orchestration/agent-runtime/context/loop-wait-placeholder.test.ts
+  h_4b47e9e4a8b456 16-17,182,235
+tests/unit/orchestration/agent-runtime/subagent/child-execution.test.ts
+  h_4b47e9e4a8b456 65
+tests/unit/orchestration/agent-runtime/tools/dispatch/_nested-tool-dispatch-fixtures.ts
+  h_4b47e9e4a8b456 3-4,6,43-48,50,71-72
+tests/unit/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.test.ts
+  h_4b47e9e4a8b456 8-9,15,336-337,344-353,390-392,493,495-497,519,522
+tests/unit/orchestration/agent-runtime/tools/dispatch/nested-tool-script-calls.test.ts
+  h_4b47e9e4a8b456 14,24,80-82
+tests/unit/orchestration/chat/chat-session.test.ts
+  h_4b47e9e4a8b456 8-13,270-310
+tests/unit/orchestration/chat/lifecycle/chat-runner-lifecycle-respawn.test.ts
+  h_4b47e9e4a8b456 4
+tests/unit/orchestration/modules/side-question/request.test.ts
+  h_4b47e9e4a8b456 35,89
+tests/unit/orchestration/modules/subagents/subagent-child-sessions.test.ts
+  h_4b47e9e4a8b456 31-33,266-283,296,298,302,332-333
+tests/unit/orchestration/modules/subagents/subagent-continuation.test.ts
+  h_4b47e9e4a8b456 507,572
+tests/unit/orchestration/session-store/opentui-adapter-token-estimate.test.ts
+  h_4b47e9e4a8b456 6-7,33,99
+tests/unit/orchestration/session-store/opentui-adapter.test.ts
+  h_4b47e9e4a8b456 6-7,18,21-22,26-29,35,54,71,90,93,110,119,140,158
+tests/unit/orchestration/session/effect-session-resources.test.ts
+  h_4b47e9e4a8b456 266,296,334,363,386
+tests/unit/orchestration/workflow-host/_worker-step-fixtures.ts
+  h_4b47e9e4a8b456 66
+tests/unit/orchestration/workflow-host/worker-callback.test.ts
+  h_4b47e9e4a8b456 392
+tests/unit/orchestration/workflow-host/worker-conversation-tree.test.ts
+  h_4b47e9e4a8b456 33-34,335-367
+tests/unit/orchestration/workflow-host/workflow-agent-interruption.test.ts
+  h_4b47e9e4a8b456 98
+tests/unit/orchestration/workflow-host/workflow-interruption.test.ts
+  h_4b47e9e4a8b456 99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "235bf2014c0cf6fffe1b21093f5e26def413d50d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
