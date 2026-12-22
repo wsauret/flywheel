@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 
 import { canonicalPathWithMissingTail } from "../../../../../src/infra/platform/files/canonical-path.js";
@@ -50,7 +51,7 @@ async function assembleBash(options: {
   const directories = testDirectories(process.cwd());
   const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ stdout: streamOf("ready\n") }));
   const surfaces: RuntimeToolSurfaces = {
-    background, foregroundBashHold,
+    accountRequests: noAccountRequests, background, foregroundBashHold,
     launcher: createLauncherScope({ spawnOwned: spawn.spawnOwned, adoptOwned: () => Promise.reject(new Error("no command is adopted here")) }),
   };
   const assembled = await assembleRuntimeForTurn({

@@ -470,6 +470,22 @@ describe("tool result finalization", () => {
     expect(event.content[0]).toEqual({ type: "text", text: big })
   })
 
+  it("names the producing call of each image that the image bound keeps, beside the content and never in it", async () => {
+    const image = (data: string) => ({ type: "image" as const, mediaType: "image/png", data })
+    const call: ToolCall = { id: "code-1", name: "code_probe", input: {} }
+    const turn = harness(makeTool(async (): Promise<ToolResult> => ({
+      content: [{ type: "text", text: "done" }, image("first"), image("x".repeat(900_000)), image("third")],
+      imageCalls: ["code-1#1", "code-1#2", "code-1#3"],
+      outcome: "ok",
+    }), "code_probe"))
+    turn.onToolUse(call)
+    const { toolResults, published } = await turn.settle(call)
+    expect(published[0]?.details).toEqual({ imageCalls: ["code-1#1", "code-1#3"] })
+    // The conversation, and so each provider request, holds only the parts.
+    expect(toolResults[0]?.content.slice(0, 3)).toEqual([{ type: "text", text: "done" }, image("first"), image("third")])
+    expect(JSON.stringify(toolResults)).not.toContain("code-1#")
+  })
+
   it("caps a large nested result in shared result middleware", async () => {
     const call: ToolCall = { id: "tool_nested", name: "nested_probe", input: {} }
     const tool = makeTool(async (): Promise<ToolResult> => ({

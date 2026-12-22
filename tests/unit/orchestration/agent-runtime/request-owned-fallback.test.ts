@@ -31,6 +31,7 @@ import { subscribeSessionRuntimeFacts } from "../../../../src/orchestration/sess
 import { createEmit, EventBus } from "../../../../src/infra/substrate/events/event-bus.js"
 import { createRunnerBusBridge } from "../../../../src/orchestration/agent-runtime/runner/bus-bridge.js"
 import { createOutputSession } from "../../../../src/orchestration/session-store/output-session.js"
+import { noAccountRequests } from "../../../helpers/account-requests.js"
 import { fixedRequestToolSurface, RequestToolMap, testRuntimeConfigCapture } from "../../../helpers/request-tool-surface.js"
 import { testCapabilityModules, testProviderEligibility, testProviderRegistry, testProviderSessionLifetime } from "../../../helpers/provider-authority.js"
 import { repoDefinitions } from "../../../helpers/project-definitions.js"
@@ -220,7 +221,7 @@ async function fixture(scenario: Scenario) {
   const tokenizerResolutionsAtConstruction = tokenizerResolutions
   const options: RunnableAgentOptions = {
     ...testDirectories(root), model, agentsMd: "", memorySnapshot: null,
-    purpose: { kind: "interactive-chat" }, runtimeSurfaces: {}, toolNames: [],
+    purpose: { kind: "interactive-chat" }, runtimeSurfaces: { accountRequests: noAccountRequests }, toolNames: [],
     moduleSelection: testCapabilityModules, awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
     lifecycle: { kind: "one-shot" },
     conversation: { kind: "durable-tree", reserveMessageId: async () => crypto.randomUUID(), sessionId: "session", conversationId: "conversation", priorMessages: [{ kind: "user", content: "work" }], append: (message, entryId) => { history.push(message); leafId = entryId ?? null; order.push(`canonical:${message.kind}`) }, captureCommittedForkMessages: async () => [], resolveLeafId: async () => leafId, committedTree: async () => ({ leafId: null, entriesById: {} }) },
@@ -248,7 +249,7 @@ async function fixture(scenario: Scenario) {
     if (requested.model !== model) throw new ApiError({ message: `No fixture credentials for ${requested.model}`, recovery: { kind: "none" } })
     runners++
     return new LiveAgent({
-      ...requested, agentsMd: "", memorySnapshot: null, runtimeSurfaces: {},
+      ...requested, agentsMd: "", memorySnapshot: null, runtimeSurfaces: { accountRequests: noAccountRequests },
       moduleSelection: testCapabilityModules, awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
       auditObserver: options.auditObserver,
       onEvent: (event) => { requested.onEvent(event); options.onEvent(event) },

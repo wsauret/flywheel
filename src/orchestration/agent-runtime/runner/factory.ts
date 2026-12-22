@@ -6,7 +6,7 @@ import { getSharedModelsClient } from "../../config/models/llm-clients.js";
 import { captureAccountConnection, createAdmittedClient, createClient, type AdmittedClientOptions, type CreateClientOptions, type EffectiveProviderConnection } from "../llm/routing/client-factory.js";
 import { LiveAgent } from "./runner.js";
 import { planCapabilitiesOfRun, prepareRunRequest, type CapabilityPlanner, type RequestPreparer } from "../loop/turn/request-preparation.js";
-import type { AgentFactory, AgentOptions, RunnableAgentOptions, RuntimeToolSurfaces } from "../types.js";
+import type { AgentFactory, AgentOptions, HostToolSurfaces, RunnableAgentOptions, RuntimeToolSurfaces } from "../types.js";
 import type { ModuleServices } from "../../../infra/definitions/modules/module-service.js";
 import type { EnvCaptureResolver } from "../../../infra/environment/env-detection.js";
 import type { LauncherScope } from "../../../infra/process-supervisor.js";
@@ -21,6 +21,8 @@ import type { FirstPartyModuleComposition, FirstPartyModuleSnapshot } from "../.
 import type { CaptureRuntimeConfig, RuntimeConfigRequestCapture } from "../../config/request-config.js";
 import type { StreamingEditValidationService } from "../tools/edit/streaming-edit-validation.js";
 import { requestAdmissionFromCaptures } from "../llm/routing/request-admission.js";
+import { createAccountRequests } from "../llm/routing/account-requests.js";
+import { createRoutingDecisions } from "../llm/routing/routing-decisions.js";
 import type { AuthConditionOwner } from "../../../infra/providers/auth/store/auth-condition-owner.js";
 import type { UsageAuthorityGeneration } from "../../session/history/usage-settlement.js";
 import { accessProviderRegistry, type AccessProviderRegistry } from "../../config/models/access-provider-registry.js";
@@ -30,6 +32,7 @@ import { accessProviderAccountKey } from "../../../infra/providers/auth/provider
 interface GenerationRuntimeToolSurfaces {
   moduleServices?: ModuleServices;
   webSearch?: RuntimeToolSurfaces["webSearch"];
+  accountRequests: RuntimeToolSurfaces["accountRequests"];
   launcher?: LauncherScope;
   commandHandover?: CommandHandoverAuthority;
   persistentProcesses?: PersistentProcessClient | BridgedPersistentProcessClient;
@@ -47,13 +50,14 @@ interface GenerationRuntimeToolSurfaces {
  *  so a surface added later, such as a workflow attempt's child-skill grant,
  *  cannot be lost here; a generation authority replaces a local one. */
 function completeRuntimeToolSurfaces(
-  local: RuntimeToolSurfaces,
+  local: HostToolSurfaces,
   generation: GenerationRuntimeToolSurfaces,
 ): RuntimeToolSurfaces {
   return {
     ...local,
     ...(generation.moduleServices ? { moduleServices: generation.moduleServices } : {}),
     ...(generation.webSearch ? { webSearch: generation.webSearch } : {}),
+    accountRequests: generation.accountRequests,
     ...(generation.launcher ? { launcher: generation.launcher } : {}),
     ...(generation.commandHandover ? { commandHandover: generation.commandHandover } : {}),
     ...(generation.persistentProcesses ? { persistentProcesses: generation.persistentProcesses } : {}),
@@ -143,9 +147,21 @@ export function createAgentRuntime(deps: {
     });
   };
   const webSearch = webSearchFor(deps.connection);
+  const accountRouting = createRoutingDecisions();
+  const accountRequestsFor = (captured?: EffectiveProviderConnection): RuntimeToolSurfaces["accountRequests"] => (moduleSnapshot, runtimeConfig) => {
+    const providers = accessProviderRegistry(moduleSnapshot);
+    return createAccountRequests({
+      providers,
+      routing: accountRouting,
+      connection: () => captured ?? captureAccountConnection(accountAuth(), deps.authDirectory(), providers, deps.profileId),
+      requestAdmission: (connection) => requestAdmission(connection, runtimeConfig),
+      ...(deps.authConditions === undefined ? {} : { observeAuthConditions: deps.authConditions.observeMutation }),
+    });
+  };
   const generationSurfaces: GenerationRuntimeToolSurfaces = {
     ...(deps.moduleServices ? { moduleServices: deps.moduleServices } : {}),
     webSearch,
+    accountRequests: accountRequestsFor(deps.connection),
     ...(deps.launcher ? { launcher: deps.launcher } : {}),
     ...(deps.commandHandover ? { commandHandover: deps.commandHandover } : {}),
     ...(deps.persistentProcesses ? { persistentProcesses: deps.persistentProcesses } : {}),
@@ -274,7 +290,7 @@ export function createAgentRuntime(deps: {
             hostedOptions(
               options,
               connection.auth,
-              { ...generationSurfaces, webSearch: webSearchFor(connection) },
+              { ...generationSurfaces, webSearch: webSearchFor(connection), accountRequests: accountRequestsFor(connection) },
               () => providers.composition,
             ),
             createAdmittedLLMClient,

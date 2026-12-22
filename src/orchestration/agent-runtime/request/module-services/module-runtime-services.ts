@@ -29,13 +29,13 @@ import type { WorkflowsMode } from "../../../../protocol/runtime/module-protocol
 import type { BackgroundExecutionOwner } from "../../background-execution/background-execution-owner.js";
 import type { ForegroundBashHoldController } from "../../../session/control/background-work/foreground-bash-hold.js";
 import type { CaptureProviderConnection, LLMClientFactory } from "../model-runtime-capture.js";
-import type { ProviderRequestAuditWriter } from "../../llm/provider-request-audit.js";
+import type { ModuleRequestAuditWriter } from "../../llm/provider-request-audit.js";
 import type { CaptureRuntimeConfig } from "../../../config/request-config.js";
 import type { ChildSlotRegistry } from "./child-slot-registry.js";
 import type { PromptKind } from "../prompt/system-prompt.js";
 import type { ExternalSkillChildGrant } from "../../tools/definitions/skill.js";
 import type { ShellRuntimeClient } from "../../tools/bash/execution/shell-runtime-types.js";
-import type { UsageSettlement } from "../../../session/history/usage-settlement.js";
+import type { UsageSettlementContext } from "../usage/attempt-settlement.js";
 import type { Agent, AgentOptions, AgentPurpose, CreateChildConversation, RuntimeToolSurfaces, RunnableAgentOptions } from "../../types.js";
 import type { CapabilityAccess } from "../../tools/types.js";
 import type { ServingModel } from "../../tools/kernel-tool-deps.js";
@@ -91,9 +91,10 @@ export interface ModuleRuntimeServices {
   readonly resolveEnvSnapshot?: RunnableAgentOptions["resolveEnvSnapshot"];
   readonly usageProfile?: AgentOptions["usageProfile"];
   readonly activeProfileId?: string;
-  readonly usageSettlement?: UsageSettlement;
+  /** Where a request that a module starts in this runner's turn settles, as the loop's own requests do. */
+  readonly usageSettlement?: UsageSettlementContext;
   readonly budgetStreamId: string;
-  readonly auxiliaryRequestAudit: ProviderRequestAuditWriter;
+  readonly auxiliaryRequestAudit: ModuleRequestAuditWriter;
   readonly auditObserver?: (fact: ProviderRequestAuditFact) => void;
   readonly usageObserver?: (entry: UsageEntry) => void;
   readonly onEvent: (event: RuntimeEvent) => void;
@@ -121,6 +122,7 @@ export interface ModuleRuntimeServices {
   readonly startWorkflow?: RuntimeToolSurfaces["startWorkflow"];
   readonly workflowMode?: () => WorkflowsMode;
   readonly webSearch?: RuntimeToolSurfaces["webSearch"];
+  readonly accountRequests: RuntimeToolSurfaces["accountRequests"];
   readonly externalSkillChildGrant?: ExternalSkillChildGrant;
   readonly askUser?: AskUserController;
   readonly recall?: RecallPort;
@@ -143,9 +145,9 @@ export interface ModuleRuntimeServicesInput {
   readonly createRunner: (options: RunnableAgentOptions) => Agent;
   readonly planChildCapabilities: ModuleRuntimeServices["planChildCapabilities"];
   readonly createLLMClient: LLMClientFactory;
-  readonly usageSettlement?: UsageSettlement;
+  readonly usageSettlement?: UsageSettlementContext;
   readonly budgetStreamId: string;
-  readonly auxiliaryRequestAudit: ProviderRequestAuditWriter;
+  readonly auxiliaryRequestAudit: ModuleRequestAuditWriter;
   readonly review?: LearningReviewRun;
   readonly loadedSkillIds: Set<string>;
   readonly dispatchOwner?: BackgroundExecutionOwner;
@@ -221,6 +223,7 @@ export function createModuleRuntimeServices(input: ModuleRuntimeServicesInput): 
     ...(runtimeSurfaces.startWorkflow ? { startWorkflow: runtimeSurfaces.startWorkflow } : {}),
     ...(runtimeSurfaces.workflowMode ? { workflowMode: runtimeSurfaces.workflowMode } : {}),
     ...(runtimeSurfaces.webSearch ? { webSearch: runtimeSurfaces.webSearch } : {}),
+    accountRequests: runtimeSurfaces.accountRequests,
     ...(runtimeSurfaces.externalSkillChildGrant ? { externalSkillChildGrant: runtimeSurfaces.externalSkillChildGrant } : {}),
     ...(runtimeSurfaces.askUser ? { askUser: runtimeSurfaces.askUser } : {}),
     ...(runtimeSurfaces.recall ? { recall: runtimeSurfaces.recall } : {}),

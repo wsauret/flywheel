@@ -80,6 +80,7 @@ export const CAPABILITY_PHRASES: CapabilityPhraseTable = {
     phrases: [/\bfile-edit\b/i],
     sources: [`${TOOLS}/edit/apply-patch.ts`, `${TOOLS}/edit/edit.ts`, `${TOOLS}/read/read.ts`, `${TOOLS}/edit/write.ts`, `${TOOLS}/edit/streaming-edit-validator.ts`],
   },
+  "image-generation": { phrases: [/\bimage generation\b/i] },
   learning: { phrases: [/\b(?:to|in) memory\b/] },
   mcp: { phrases: [/\bMCP\b/], sources: ["src/orchestration/agent-runtime/mcp/mcp-result.ts", "src/orchestration/agent-runtime/mcp/mcp-stdio-client-transport.ts"] },
   papercuts: { phrases: [] },

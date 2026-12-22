@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -133,7 +134,7 @@ test.each(["durable-tree", "replay"] as const)("only the durable owner recovers 
       onEvent: (event) => emit(event.type, { sessionId: "session-1", data: event.data }),
       moduleSelection: testCapabilityModules,
       awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
-      runtimeSurfaces: {},
+      runtimeSurfaces: { accountRequests: noAccountRequests },
       lifecycle: { kind: "one-shot" },
       conversation: { kind: "stateless" },
       sessionEventStore: asAsyncEventReadSurface(reader),
@@ -227,7 +228,7 @@ test.each(["session", "workflow"] as const)("auxiliary replay settles once under
     onEvent: (event) => { events.push(event) },
     moduleSelection: testCapabilityModules,
     awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
-    runtimeSurfaces: {},
+    runtimeSurfaces: { accountRequests: noAccountRequests },
     lifecycle: { kind: "one-shot" },
     maxLLMCalls: 1,
     toolProfile: "none",
@@ -321,7 +322,7 @@ test("stateless profile-backed runs report subscription-equivalent cost", async 
     onEvent: (event) => { events.push(event) },
     moduleSelection: testCapabilityModules,
     awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
-    runtimeSurfaces: {},
+    runtimeSurfaces: { accountRequests: noAccountRequests },
     lifecycle: { kind: "one-shot" },
     conversation: { kind: "stateless" },
     usageProfile: {
@@ -428,7 +429,7 @@ test("assembled subagent retains the parent runtime's captured Usage authority",
       model: "test",
       effort: "medium",
     }]]),
-    runtimeSurfaces: { background },
+    runtimeSurfaces: { accountRequests: noAccountRequests, background },
     lifecycle: { kind: "one-shot" },
     conversation: { kind: "stateless" },
     sessionEventStore: asAsyncEventReadSurface(reader),

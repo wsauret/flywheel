@@ -137,6 +137,10 @@ describe("durable execution evidence", () => {
       append(store, "grandchild", "model.usage.measured", 6, { ...usage(unmatchedId), budgetStreamId: "budget" }, "provider");
       // A newer build's usage fact: this build cannot read it, so it warns and counts nothing for it.
       append(store, "grandchild", "model.usage.measured", 99, { attemptId: unmatchedId }, "provider");
+      append(store, "root", "model.image.requested", 1, {
+        requestId: "picture", identity: { providerSessionKey: "root", conversationId: "root" }, turn: 1, model: "image-model", accessProvider: "provider", modelFamily: "openai",
+        accessProviderCandidate: { kind: "subscription", providerId: "provider", instanceId: "account", spendMode: "included" }, references: [],
+      });
       request(store, "unrelated", "unrelated-request");
       append(store, "root", "tool-execution-output-recorded", 1, { content: "unrelated tool output" });
     } finally {
@@ -173,6 +177,7 @@ describe("durable execution evidence", () => {
     expect(result.error).toBe("");
     const evidence = decodeExecutionEvidence(JSON.parse(result.output));
     expect(evidence.version).toBe(2);
+    expect(evidence.sessions[0]?.requests.find(({ requestId }) => requestId === "picture")).toMatchObject({ purpose: "image", model: "image-model", attemptId: "picture", dispatchState: "prepared", completionState: "unknown" });
     expect(evidence.rootSessionId).toBe("root");
     expect(evidence.sessions.map((row: { sessionId: string }) => row.sessionId)).toEqual(["root", "child", "grandchild"]);
     expect(evidence.sessions[0]?.requests[0]).toMatchObject({ requestId: "prepared", attemptId: "prepared", dispatchState: "prepared", completionState: "unknown", purpose: "normal", measurement: "unavailable", model: "model", accessProvider: "provider", reasoningEffort: "high" });

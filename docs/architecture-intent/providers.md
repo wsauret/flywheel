@@ -180,9 +180,13 @@ Not: Silently restoring defaults when the preference state is malformed.
 
 Each incompatible preference format owns a distinct store in the profile. Under the profile lock, its first publication takes the previous choices without changing the earlier store. A published store is authoritative even when its last override is cleared. Revision checks and eligibility reads select the same store. A local preference refusal stops admission before dispatch and stays outside provider recovery.
 
+## ARCH-PROVIDERS-096: An image route belongs to its provider
+
+A provider that can make pictures declares one image route beside its client factory: the image model that it serves, its limits, and one wire attempt. The image module reads these routes from the composition and names no provider. An image model is no agent model: it has no role, tier, or effort and enters no model list.
+
 ## ARCH-PROVIDERS-017: Serveability comes from catalog evidence
 
-A provider definition owns model serveability through settled catalog evidence and transport capability, not through static model-id validation. Shipped providers declare no membership predicates, static baselines, canonical-alias tables, or provider defaults; exact first-party extraction, limits, metadata namespaces, evidenced wire cleanup, and an optional first-party fetch stay inside the provider contribution.
+A provider definition owns model serveability through settled catalog evidence and transport capability, not through static model-id validation. For agent models, shipped providers declare no membership predicates, static baselines, canonical-alias tables, or provider defaults; exact first-party extraction, limits, metadata namespaces, evidenced wire cleanup, and an optional first-party fetch stay inside the provider contribution.
 
 Not: Hardcoded per-provider model lists or alias tables.
 
@@ -213,7 +217,7 @@ Not: Treating the effective catalog as the router, or letting an explicit enable
 
 ## ARCH-PROVIDERS-023: The model client admits each request exactly once
 
-Every provider request that Flywheel starts, including compaction and embedded model work, passes through one model-client admission. Admission captures the registry, immutable credentials, exact-account eligibility, training-route permission, paid-use consent, included-allowance evidence, fixed candidate order, and account-bound availability. That capture alone governs planning, construction, retries, and failover, and no later step recaptures it. Each prepared attempt records its serving provider and account. Later publications of profile, account, preference, selection, or configuration affect only later requests. Changing selection, module composition, config revision, or profile before dispatch discards the prepared request. A committed session profile switch invalidates reusable captures before it settles.
+Every provider request that Flywheel starts, including compaction, embedded model work, and image generation, passes through one model-client admission. Admission captures the registry, immutable credentials, exact-account eligibility, training-route permission, paid-use consent, included-allowance evidence, fixed candidate order, and account-bound availability. That capture alone governs planning, construction, retries, and failover; no later step recaptures it. Each prepared attempt records its serving provider and account. Later publications of profile, account, preference, selection, or configuration affect only later requests. Changing selection, module composition, config revision, or profile before dispatch discards the prepared request. A committed session profile switch invalidates reusable captures before it settles.
 Not: Candidate-list admission diagnostics standing in for the identity that actually served an attempt.
 
 ## ARCH-PROVIDERS-024: Model selection is captured per request

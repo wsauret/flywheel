@@ -14,6 +14,7 @@ import { composeModuleServices, NO_MODULE_SERVICES } from "../../../../../src/in
 import { moduleRequirementsForContribution } from "../../../../../src/orchestration/module-contract/module-requirements.js";
 import { DEFAULT_MODULE_IDS, MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js";
 import { createProjectDefinitionRegistry } from "../../../../../src/workflows/definitions/definition-registry.js";
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { testDirectories } from "../../../../helpers/directories.js";
 import { personaToolEntries } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-registry.js";
 import { loadStandalonePersonaRegistry } from "../../../../../src/workflows/agents/registry.js";
@@ -154,7 +155,8 @@ describe("the development module runtime", () => {
       modules: simulator
         ? composeModuleServices([["development", { execute: unused, dispose: () => {} }]])
         : NO_MODULE_SERVICES,
-      inheritableRuntimeSurfaces: {},
+      accountRequests: noAccountRequests,
+      inheritableRuntimeSurfaces: { accountRequests: noAccountRequests },
     };
   }
 

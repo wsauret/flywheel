@@ -28,7 +28,8 @@ export function campaignToolExclusionEvidence(jsonl: string, evidence: Execution
   });
   const requests = evidence.sessions.flatMap(session => {
     const entries = new Map(loadProviderRequestAuditFromEvents(facts.filter(fact => fact.sessionId === session.sessionId)).map(entry => [entry.requestId, entry]));
-    return session.requests.map(request => {
+    // An image request offers no tools, so it cannot have exposed a disabled one.
+    return session.requests.filter(({ purpose }) => purpose !== "image").map(request => {
       const surface = entries.get(request.requestId)?.toolSurface;
       if (!surface) throw new Error(`Tool surface evidence is unavailable for ${session.sessionId}/${request.requestId}`);
       const tools = surface.tools.map(tool => {

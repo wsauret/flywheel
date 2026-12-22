@@ -1,5 +1,6 @@
 import { canonicalize } from "../../../../infra/providers/canonical-name.js"
 import type { ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
+import { sanitizeExternalText } from "../../../../infra/substrate/output/control-characters.js"
 import { mutationEvidenceSummaryDisplayPaths, provisionalDiffDisplayPaths } from "../../../../infra/substrate/output/display-paths.js"
 import { agentCallHeader } from "../../../../infra/substrate/output/newest-call.js"
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js"
@@ -53,11 +54,13 @@ export function projectHistoricalExecuteChild(tool: ToolExecutionEntry, executio
     ...resultFields(meta, executionCwd),
   }
   if (tool.status === "validation_failed") return { ...base, status: "error", errorMessage: launderToolError(tool.validationReason ?? "Tool validation failed") }
+  // A file change keeps no result body, so its row reads the recorded text (PI-INTERACTION-224).
+  const reason = () => body.content ?? sanitizeExternalText(resultContent ?? tool.contentPreview ?? "Unknown error")
   switch (tool.resultOutcome) {
     case "ok": return settledOk(base, meta)
     case "error":
     case "cancelled":
-    case "stopped": return { ...base, status: "error", errorMessage: launderToolError(body.content ?? "Unknown error") }
+    case "stopped": return { ...base, status: "error", errorMessage: launderToolError(reason()) }
     case "blocked": return { ...base, status: "blocked", statusMessage: blockedStatusLine(body.content ?? "") }
     case "interrupted": return { ...base, status: "interrupted" }
     case undefined: return { ...base, status: "pending" }

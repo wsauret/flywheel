@@ -19,7 +19,7 @@ export type ModelAssignmentItem = ModalDisclosureItem<ModelAssignmentContent>
 
 export type ModelModalView =
   | { kind: "assignments" }
-  /** `direct` marks the Model and effort surface of one session, which a
+  /** `direct` marks the Effort surface of one session, which a
    *  person opens without the Models list: its heading names the session's
    *  agent, and a save closes it. */
   | { kind: "models"; displayLabel?: string; direct?: boolean }

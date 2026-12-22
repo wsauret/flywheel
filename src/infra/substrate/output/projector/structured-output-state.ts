@@ -1,9 +1,8 @@
 import type { AnyBlock, QuestionAnswerRecord, QuestionBlock, QuestionEntry, SystemWatch, ToolEntry, UserMessageBlock, WatchCommand, WatchCommandSeed } from "../../events/output-blocks.js";
-import { watchEventLineCount } from "../../events/output-blocks.js";
+import { INITIALIZING_DESCRIPTION, watchEventLineCount } from "../../events/output-blocks.js";
 import type { BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
 import type { ProjectShell } from "../../person-shell.js";
 import { sanitizePresentationBody, sanitizePresentationText } from "../control-characters.js";
-import { INITIALIZING_DESCRIPTION } from "./deferred-agent-meta.js";
 import { contentKey, insertBlockBeforePinnedTail, rebuildBlockIndexes } from "./structured-output-helpers.js";
 
 const CAP_EVICTION_HEADROOM = 512;

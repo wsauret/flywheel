@@ -89,6 +89,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
     gates: ["toolExecution", "toolExposure"],
   },
   "file-tools": { contributions: { tools: ["edit", "read", "write"] } },
+  "image-generation": { contributions: { tools: ["generate_image"], definitions: ["image-generation"], settings: ["image-generation"] }, settlesAfterAdmission: ["image-generation"] },
   learning: {
     contributions: { tools: ["memory", "skill_manage"], promptFragments: ["learning-memory"], memory: ["learning-memory"], settings: ["learning"], commands: ["learn"] },
     settlesAfterAdmission: ["learning"],
@@ -121,6 +122,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
     contributions: { tools: ["skill"], promptRosters: ["skills"], definitions: ["skills"], settings: ["skills"] },
     settlesAfterAdmission: ["skills"],
   },
+  spotlight: { contributions: { settings: ["spotlight"] } },
   "subscription-usage": { contributions: { settings: ["subscription-usage", "subscription-usage-alert-thresholds"], commands: ["usage"] } },
   subagents: { contributions: { tools: ["subagent"], definitions: ["subagents"], settings: ["subagents"] }, settlesAfterAdmission: ["subagents"] },
   web: { contributions: { tools: ["web"], promptRosters: ["web"], settings: ["web"] }, settlesAfterAdmission: ["web"] },
@@ -331,7 +333,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
     expect(shortcuts.slice(0, 7).map((entry) => entry.label)).toEqual([
       "Active profile", "Profile for this project", "Show build", "Git AI attribution", "Allow training routes", "Copilot monthly credit cap", "Show thinking",
     ]);
-    expect(shortcuts.map((entry) => entry.label).join("|")).toContain("Web search|Restrict Bash writes|Allow persistent processes|Ask user");
+    expect(shortcuts.map((entry) => entry.label).join("|")).toContain("Web search|Image generation|Restrict Bash writes|Allow persistent processes|Ask user");
   });
 
   const catalogs = [CATALOG, CATALOG.toReversed()];
