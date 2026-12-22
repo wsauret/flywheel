@@ -1,0 +1,21 @@
+tests/unit/infra/substrate/output/projector/structured-event-tool-results.test.ts
+  s_eb14348c279cdb::t_6a382ba2c5cff1 74,99
+tests/unit/infra/substrate/output/tool-error-messages.test.ts
+  s_eb14348c279cdb::t_9f2b55b7b7c934 88-104,118-122,139-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "84317ebee42d2f2ee6153a84be785dd6a972d684",
+  "prompts": {},
+  "sessions": {
+    "s_eb14348c279cdb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c6a-ddc3-7430-b87b-a2593c06e4ee",
+        "model": "unknown"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
