@@ -1,0 +1,34 @@
+README.md
+  h_4b47e9e4a8b456 112,116
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 163,175,183
+src/orchestration/modules/mcp/cli/machine-setup.ts
+  h_4b47e9e4a8b456 116
+src/orchestration/modules/remote/cli/machine-github-sign-in.ts
+  h_4b47e9e4a8b456 95
+src/orchestration/modules/remote/cli/machine-setup.ts
+  h_4b47e9e4a8b456 20,42-44,124-129,174,181,197,206-208,217,300,463-464,482,530,553,570,572,578,583
+src/orchestration/modules/remote/cli/usage.ts
+  h_4b47e9e4a8b456 50-54,67
+src/orchestration/modules/remote/terminal/confirm.ts
+  h_4b47e9e4a8b456 1-10
+src/orchestration/modules/remote/terminal/profile-send.ts
+  h_4b47e9e4a8b456 12,220,232-233,254-255
+tests/unit/orchestration/modules/mcp/cli/machine-setup.test.ts
+  h_4b47e9e4a8b456 177-179
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 231,301,303,312,315-335,367,381-382,403,413,426,434,497,565
+tests/unit/orchestration/modules/remote/profile-send.test.ts
+  h_4b47e9e4a8b456 90,207,230-254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d93d908921b5c72555a89971df646dc3ccf4a742",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
