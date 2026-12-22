@@ -1,6 +1,6 @@
 import type { AgentDefinition } from "../../../../infra/definitions/agent-definition.js";
 import type { RuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-types.js";
-import type { Agent, AgentFactory, AgentRunTerminal, RuntimeToolSurfaces } from "../../../agent-runtime/types.js";
+import type { Agent, AgentFactory, AgentRunTerminal, HostToolSurfaces } from "../../../agent-runtime/types.js";
 import { failureTerminal } from "../../../agent-runtime/types.js";
 import { agentTasksFromComposition, type ModuleAgentTasks } from "../../../module-contract/module-agent-tasks.js";
 import { composeFirstPartyModules } from "../../../module-contract/module-composition.js";
@@ -44,7 +44,7 @@ export interface ChatRoutingRequest {
   readonly agentRegistry: ReadonlyMap<string, AgentDefinition>;
   readonly skills: Parameters<AgentFactory>[0]["skills"];
   readonly moduleSelection: FirstPartyModuleSnapshot;
-  readonly runtimeSurfaces: RuntimeToolSurfaces;
+  readonly runtimeSurfaces: HostToolSurfaces;
   readonly signal?: AbortSignal;
 }
 

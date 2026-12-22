@@ -403,7 +403,7 @@ interface FirstPartyContributionMap {
   readonly accountServices: AccountModuleServiceContribution
   readonly agentTasks: ModuleAgentTasks
   readonly providers:
-    { readonly definition: AccessProviderDefinition; readonly createClient: import("../agent-runtime/llm/routing/client-factory.js").AccessProviderFactory; readonly usageReader?: SubscriptionUsageReader; readonly resetConsumer?: import("../../infra/providers/llm/usage/subscription-usage.js").SubscriptionUsageResetConsumer; readonly affordability?: import("../agent-runtime/llm/routing/provider-affordability.js").ProviderAffordabilityFactory; readonly allowance?: import("../agent-runtime/llm/routing/provider-availability-types.js").ProviderAllowanceFactory }
+    { readonly definition: AccessProviderDefinition; readonly createClient: import("../agent-runtime/llm/routing/client-factory.js").AccessProviderFactory; readonly imageRoute?: import("../agent-runtime/llm/routing/image-route.js").ImageRoute; readonly usageReader?: SubscriptionUsageReader; readonly resetConsumer?: import("../../infra/providers/llm/usage/subscription-usage.js").SubscriptionUsageResetConsumer; readonly affordability?: import("../agent-runtime/llm/routing/provider-affordability.js").ProviderAffordabilityFactory; readonly allowance?: import("../agent-runtime/llm/routing/provider-availability-types.js").ProviderAllowanceFactory }
   readonly tools: { readonly kind: "tool"; readonly name: string; readonly declaration: ToolDeclaration<string>; readonly associatedPromptRosterIds?: readonly PromptRosterContribution["definition"][] }
   readonly promptFragments: PromptFragmentContribution
   readonly turnReminders: TurnReminderContribution

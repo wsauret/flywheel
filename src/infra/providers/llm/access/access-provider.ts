@@ -453,6 +453,9 @@ export interface AccessProviderSelection {
   /** models.dev source for provider-specific model metadata. */
   readonly catalogId: (id: AccessProviderId) => string | undefined;
   readonly spendMode: (id: AccessProviderId) => "direct_api" | "aggregator";
+  /** Every connected account of `connection` in each spend mode it supports, in automatic order. It says nothing about
+   *  a model: `plan` keeps the candidates whose catalog offers one, and an image route serves without a catalog. */
+  readonly candidates: (connection: ProviderConnection) => readonly AccessProviderCandidate[];
   readonly plan: (model: string, connection: ProviderConnection, eligibility?: AccessProviderModelEligibility, allowTrainingRoutes?: boolean) => FailoverPlan;
 }
 
@@ -539,25 +542,32 @@ function candidatesForProvider(provider: AccessProviderId, connection: ProviderC
   );
 }
 
+function connectedCandidates(connection: ProviderConnection): readonly AccessProviderCandidate[] {
+  return configuredDefinitions(connection)
+    .filter((definition) => missingSubscriptionCredentialReason(definition.id, connection.subscriptionCredentials) === undefined)
+    .flatMap((definition) => candidatesForProvider(definition.id, connection).map((candidate) => ({ candidate, rank: definition.rank })))
+    .sort((left, right) => compareAutomaticSelection({ spendMode: left.candidate.spendMode, rank: left.rank }, { spendMode: right.candidate.spendMode, rank: right.rank }))
+    .map(({ candidate }) => candidate);
+}
+
+function configuredDefinitions(connection: ProviderConnection): readonly AccessProviderDefinition[] {
+  return providerDefinitions().filter((definition) =>
+    isProviderConfigured(definition, connection.auth)
+    || (connection.subscriptionCredentials.get(definition.id)?.length ?? 0) > 0
+  );
+}
+
 /** Plans the candidate chain for `model` on one captured connection. Pure: it
  *  reads no credential file, no model cache and no provider, so the same plan
  *  serves a preflight check and the client build that follows it. */
 function planProviderChain(model: string, connection: ProviderConnection, eligibility?: AccessProviderModelEligibility, allowTrainingRoutes = false): FailoverPlan {
   const normalized = canonicalModelId(model.replace(CONTEXT_SUFFIX_RE, ""));
-  const configured = providerDefinitions().filter((definition) =>
-    isProviderConfigured(definition, connection.auth)
-    || (connection.subscriptionCredentials.get(definition.id)?.length ?? 0) > 0
-  );
-  const missing: ModelUnavailableMissing = configured.length === 0 ? "provider" : eligibility?.accessPending(allowTrainingRoutes) === true ? "access" : "offering";
+  const missing: ModelUnavailableMissing = configuredDefinitions(connection).length === 0 ? "provider" : eligibility?.accessPending(allowTrainingRoutes) === true ? "access" : "offering";
   const unavailable = (reason: string): FailoverPlan =>
     Object.freeze({ kind: "unavailable" as const, connectionId: connection.id, model: normalized, reason, missing });
   if (eligibility !== undefined) {
-    const candidateAttributions = configured
-      .flatMap((definition) => candidatesForProvider(definition.id, connection).map((candidate) => ({ candidate, rank: definition.rank })))
-      .sort((left, right) => compareAutomaticSelection({ spendMode: left.candidate.spendMode, rank: left.rank }, { spendMode: right.candidate.spendMode, rank: right.rank }))
-      .map(({ candidate }) => candidate)
+    const candidateAttributions = connectedCandidates(connection)
       .flatMap((candidate) => {
-        if (missingSubscriptionCredentialReason(candidate.providerId, connection.subscriptionCredentials) !== undefined) return [];
         if (eligibility.modelUnavailableReason(candidate.providerId, normalized) !== undefined) return [];
         if (eligibility.candidateModelUnavailableReason(candidate, normalized) !== undefined) return [];
         return eligibility.candidateOfferings(candidate, normalized, allowTrainingRoutes).flatMap((offering) => {
@@ -597,6 +607,7 @@ function planProviderChain(model: string, connection: ProviderConnection, eligib
     billingUrl: accessProviderBillingUrl,
     catalogId: providerCatalogId,
     spendMode: accessProviderSpendMode,
+    candidates: connectedCandidates,
     plan: planProviderChain,
   });
 }

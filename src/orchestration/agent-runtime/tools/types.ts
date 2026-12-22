@@ -352,6 +352,10 @@ export interface ToolResult {
    *  this to carry `{ diff, filetype }`; other tools use it for their own
    *  display data (e.g. read's `{ displayContent }`). */
   details?: unknown;
+  /** For a script: the id of the nested call that made each image of `content`, in image order. Finalization keeps
+   *  the ids of the images that it keeps under `details.imageCalls`, which transcript rows read. The conversation,
+   *  and so every provider request, holds the images without them. */
+  imageCalls?: readonly string[];
   /** The canonical directory that this call moves its chat to (ARCH-DIRECTORIES-027). The conversation records it
    *  with the result, and the calls of the next message run there. */
   executionDirectory?: string;

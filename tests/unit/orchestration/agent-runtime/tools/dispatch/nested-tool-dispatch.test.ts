@@ -127,7 +127,7 @@ describe("nested tool dispatch batch", () => {
     await Effect.runPromise(batch.close());
 
     expect(invalid).toMatchObject({ result: { outcome: "error" }, tool: strict });
-    expect(unknown).toEqual({ result: { content: "Unknown tool 'missing'.", outcome: "error" }, tool: undefined });
+    expect(unknown).toEqual({ result: { content: "Unknown tool 'missing'.", outcome: "error" }, tool: undefined, toolUseId: "outer#2" });
     expect(executions).toBe(0);
     expect(events).toEqual(["validation:outer#1", "validation:outer#2"]);
   });
@@ -179,7 +179,7 @@ describe("nested tool dispatch batch", () => {
     });
     const result = await Effect.runPromise(batch.execute("Bash", { command: "pwd" }));
     await Effect.runPromise(batch.close());
-    expect(result).toEqual({ result: { content: "Note: tool 'Bash' was read as 'bash'.\nran", outcome: "ok" }, tool: bash });
+    expect(result).toEqual({ result: { content: "Note: tool 'Bash' was read as 'bash'.\nran", outcome: "ok" }, tool: bash, toolUseId: "outer#1" });
     expect(received).toEqual([{ command: "pwd" }]);
   });
 

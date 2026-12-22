@@ -72,7 +72,7 @@ An agent is read-only exactly when its own persona grants neither the edit tool 
 
 ## ARCH-TOOLS-012: One publication path owns every file mutation
 
-Edit presentations, the write tool, and declared mutating shell commands publish file mutations through one shared path. That path admits current state, prepares the durable operation, publishes under compare-and-swap, verifies readback, and settles facts. Parsing and planning take text and caller-owned snapshots, enforce bounds, and return plans, but never take a filesystem path or hold write authority. Publication refuses final targets that are symbolic links or reparse points. It keys on each target's physical identity, while tool output and mutation history keep the logical path. Git attribution keys on that identity and rejects results outside the selected repository.
+Edit presentations, the write and image tools, and declared mutating shell commands publish file mutations through one shared path. That path admits current state, prepares the durable operation, publishes under compare-and-swap, verifies readback, and settles facts. Parsing and planning take text and caller-owned snapshots, enforce bounds, and return plans, but never take a filesystem path or hold write authority. Publication refuses final targets that are symbolic links or reparse points. It keys on each target's physical identity, while tool output and mutation history keep the logical path. Git attribution keys on that identity and rejects results outside the selected repository.
 Because: One owner of filesystem authority is what lets two edit grammars and shell landings share one race guard, one record of changes, and one recovery.
 
 ## ARCH-TOOLS-013: Only Flywheel's own state is created owner-only

@@ -6,9 +6,15 @@ import { afterAll } from "bun:test"
 import { mutationEvidenceFixture } from "../../../../../../tests/fixtures/mutation-evidence-fixture.js"
 
 const originalObserver = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver")
+/** Every observed element is in view, unless a test holds the reports back and sends them itself. */
+let heldReports: (() => void)[] | undefined
 Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, value: class {
   constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
-  observe() { this.callback([{ isIntersecting: true }]) }
+  observe() {
+    const report = () => this.callback([{ isIntersecting: true }])
+    if (heldReports) heldReports.push(report)
+    else report()
+  }
   disconnect() {}
 } })
 afterAll(() => {
@@ -172,4 +178,67 @@ test("a command that never declares mutations stays a command with its output", 
   } finally {
     row.dispose()
   }
+})
+
+test("an opened row keeps one box for each image of its result while the bytes arrive", () => {
+  const shot: FrontendToolEntry = { ...command, id: "shot-1", name: "capture", action: "ui_meta", presentation: { name: "Capture", detail: "" }, imageCount: 2, imageText: "[image: shot.png]\n[image: image/png]", content: "640x480" }
+  const row = fixture.mountToolRow(shot)
+  try {
+    assert.equal(row.imageBoxes().length, 0)
+    assert.equal(row.hydrationRequests(), 0)
+    row.open()
+    assert.equal(row.hydrationRequests(), 1)
+    const boxes = row.imageBoxes()
+    assert.deepEqual(boxes.map(box => box.properties["aria-label"]), ["Loading image: Image #1", "Loading image: Image #2"])
+    assert.equal(row.images().length, 0)
+    row.setBody({ blockId: "tool:shot-1", content: shot.content!, images: [{ mediaType: "image/png", data: "first" }] })
+    const filled = row.imageBoxes()
+    assert.ok(filled.length === 2 && filled.every((box, index) => box === boxes[index]), "bytes must fill the box that holds their place")
+    assert.deepEqual(filled.map(box => box.properties["aria-label"]), ["View Image #1", "Image unavailable: Image #2"])
+    assert.deepEqual(row.images().map(image => image.properties.src), ["data:image/png;base64,first"])
+    assert.deepEqual(row.images().map(image => image.properties.alt), ["[image: shot.png]"])
+    assert.match(row.text(), /640x480/)
+    assert.doesNotMatch(row.text(), /\[image: /)
+  } finally {
+    row.dispose()
+  }
+})
+
+test("a generated picture's row opens by itself once the picture is made, and stays closed after the reader closes it", () => {
+  const running: FrontendToolEntry = { ...command, id: "made-1", name: "generate_image", action: "file_write", status: "streaming", presentation: { name: "Generate image", detail: "art/hero.png" } }
+  const row = fixture.mountToolRow(running)
+  try {
+    assert.equal(row.imageBoxes().length, 0)
+    row.settle({ ...running, status: "completed", imageCount: 1, imageText: "[image: hero.png]" })
+    assert.equal(row.imageBoxes().length, 1)
+    assert.equal(row.hydrationRequests(), 1)
+    row.close()
+    assert.equal(row.imageBoxes().length, 0)
+  } finally {
+    row.dispose()
+  }
+})
+
+// PI-INTERACTION-217, PI-INTERACTION-223: nobody asked for a picture that is off screen.
+test("a row that opens by itself fetches its picture when its box nears the view, and a row that the reader opens fetches at once", () => {
+  const made: FrontendToolEntry = { ...command, id: "made-2", name: "generate_image", action: "file_write", presentation: { name: "Generate image", detail: "art/hero.png" }, imageCount: 1 }
+  heldReports = []
+  try {
+    const row = fixture.mountToolRow(made)
+    try {
+      const [box] = row.imageBoxes()
+      assert.ok(box)
+      assert.equal(row.hydrationRequests(), 0)
+      for (const report of heldReports) report()
+      assert.equal(row.hydrationRequests(), 1)
+      assert.equal(row.imageBoxes()[0], box, "the fetch must keep the box")
+    } finally { row.dispose() }
+    const reopened = fixture.mountToolRow({ ...made, id: "made-3" })
+    try {
+      assert.equal(reopened.hydrationRequests(), 0)
+      reopened.close()
+      reopened.open()
+      assert.equal(reopened.hydrationRequests(), 1)
+    } finally { reopened.dispose() }
+  } finally { heldReports = undefined }
 })

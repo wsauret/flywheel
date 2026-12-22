@@ -586,10 +586,29 @@ export interface LLMClient extends ServingAttempt {
   anticipate?(options: StreamOptions): Promise<Claim | undefined>;
 }
 
-/** One candidate described for one request without opening its provider transport. */
-export interface StagedProviderClient {
+/** The part of a serving attempt that its usage and audit records name, whatever kind of request it serves. */
+export type ServingAttribution = Pick<ServingAttempt, "accessProvider" | "accessProviderCandidate" | "credentialLineage" | "modelFamily" | "model">;
+
+/** What one kind of provider request walks its candidates with: how a candidate would serve it (`attempt`), the
+ *  connected client that sends it, and the outbound revision prepared for that candidate. The walk is one owner for
+ *  every kind (ARCH-PROVIDERS-032): it selects, admits, and settles without reading any of the three. */
+export interface RequestKind {
+  readonly attempt: unknown;
+  readonly client: unknown;
+  readonly prepared: unknown;
+}
+
+/** A conversation request to an agent model, the kind that every type of the walk names by default. */
+export interface ModelRequestKind extends RequestKind {
   readonly attempt: ServingAttempt;
-  connect(): Promise<LLMClient>;
+  readonly client: LLMClient;
+  readonly prepared: PreparedServingRequest;
+}
+
+/** One candidate described for one request without opening its provider transport. */
+export interface StagedProviderClient<Kind extends RequestKind = ModelRequestKind> {
+  readonly attempt: Kind["attempt"];
+  connect(): Promise<Kind["client"]>;
 }
 
 /** A protocol client on a connection that outlives one request's eligibility. It lowers requests on the metadata that
@@ -655,24 +674,24 @@ export interface ProviderResample {
 
 /** The candidate that a request walk selected: its serving attempt, its connected client, and the request that it
  *  prepared for that candidate. */
-export type PreparedCandidate = Readonly<{ attempt: ServingAttempt; client: LLMClient; prepared: PreparedServingRequest }>;
+export type PreparedCandidate<Kind extends RequestKind = ModelRequestKind> = Readonly<{ attempt: Kind["attempt"]; client: Kind["client"]; prepared: Kind["prepared"] }>;
 
 /** One attempt the walk sends on a prepared candidate. `sample` numbers the attempts of one model response from 1,
  *  and grows by one with each resample. `repetitionGuard` is `reasoning_off` on the last attempt that the walk's
  *  resample budget allows and `detect` on every earlier one (`RepetitionGuard`). A history repair changes only
  *  replay, not the model's reasoning effort. */
-export type ServingCandidate = PreparedCandidate & Readonly<{ sample: number; repetitionGuard: RepetitionGuard; historyRepair?: HistoryRepair }>;
+export type ServingCandidate<Kind extends RequestKind = ModelRequestKind> = PreparedCandidate<Kind> & Readonly<{ sample: number; repetitionGuard: RepetitionGuard; historyRepair?: HistoryRepair }>;
 
 /** How one admitted request prepares its outbound revision for a candidate. */
-export interface AdmittedModelRequestPreparation {
+export interface AdmittedModelRequestPreparation<Kind extends RequestKind = ModelRequestKind> {
   readonly signal?: AbortSignal;
   readonly providerOptions?: ProviderRequestOptions;
   /** Prepares each outbound revision before affordability, including settled retries. */
-  readonly prepare: (attempt: ServingAttempt) => PreparedServingRequest | Promise<PreparedServingRequest>;
+  readonly prepare: (attempt: Kind["attempt"]) => Kind["prepared"] | Promise<Kind["prepared"]>;
 }
 
-export interface AdmittedModelRequestRun<T> extends AdmittedModelRequestPreparation {
-  readonly execute: (candidate: ServingCandidate) => Promise<AdmittedModelRequestExecution<T>>;
+export interface AdmittedModelRequestRun<T, Kind extends RequestKind = ModelRequestKind> extends AdmittedModelRequestPreparation<Kind> {
+  readonly execute: (candidate: ServingCandidate<Kind>) => Promise<AdmittedModelRequestExecution<T>>;
   readonly onRetry?: (retry: ProviderRetry) => void;
   readonly onResample?: (resample: ProviderResample) => void;
   /** Brackets an account login wait after execution settles, outside stream deadlines. */
@@ -682,15 +701,15 @@ export interface AdmittedModelRequestRun<T> extends AdmittedModelRequestPreparat
 /** One real request admitted against one immutable candidate capture and its
  * account-bound availability view. Planning and serving through this object
  * cannot re-read request eligibility or bind a different availability owner. */
-export interface AdmittedModelRequest {
+export interface AdmittedModelRequest<Kind extends RequestKind = ModelRequestKind> {
   readonly candidateAttributions: readonly AccessProviderCandidateAttribution[];
-  run<T>(request: AdmittedModelRequestRun<T>): Promise<T>;
+  run<T>(request: AdmittedModelRequestRun<T, Kind>): Promise<T>;
   /** Selects the candidate that `run` would serve the request with first, through the same selection, construction,
    *  affordability check, and connection, and returns it with its prepared request, without serving it. It claims no
    *  recheck lease and records no routing choice, and it waits on a pending recheck as `run` does. Rejects as `run`
    *  does when no candidate can be prepared. */
-  prepare(request: AdmittedModelRequestPreparation): Promise<PreparedCandidate>;
-  plannedAttempt(providerOptions?: ProviderRequestOptions): Promise<ServingAttempt>;
+  prepare(request: AdmittedModelRequestPreparation<Kind>): Promise<PreparedCandidate<Kind>>;
+  plannedAttempt(providerOptions?: ProviderRequestOptions): Promise<Kind["attempt"]>;
 }
 
 
@@ -709,7 +728,7 @@ export interface ModelRequestCapture {
  *  access-provider chain that can serve it. Which provider serves a request
  *  is decided immediately before that request's I/O, so a ModelClient carries
  *  no provider facts of its own. */
-export interface ModelClient {
+export interface ModelClient<Kind extends RequestKind = ModelRequestKind> {
   /** Normalized model name, as every candidate receives it. */
   readonly model: string;
   readonly modelFamily: ModelFamily;
@@ -721,14 +740,14 @@ export interface ModelClient {
    * eligibility or training-route permission serves each later request on
    * that request's capture (ARCH-PROVIDERS-023). Without it, or without its
    * eligibility, the client reads what its builder supplied. */
-  admitRequest(capture?: ModelRequestCapture): Promise<AdmittedModelRequest>;
+  admitRequest(capture?: ModelRequestCapture): Promise<AdmittedModelRequest<Kind>>;
 
   /** Provider facts for work that must be shaped before any request exists
    *  (context budgeting, compaction prompts, subagent model choice): the
    *  candidate the chain would serve a request carrying `providerOptions`
    *  with right now. A request never plans from this; it reads its own
    *  ServingAttempt. `capture` is read as by `admitRequest`. */
-  plannedAttempt(providerOptions?: ProviderRequestOptions, capture?: ModelRequestCapture): Promise<ServingAttempt>;
+  plannedAttempt(providerOptions?: ProviderRequestOptions, capture?: ModelRequestCapture): Promise<Kind["attempt"]>;
 
 }
 

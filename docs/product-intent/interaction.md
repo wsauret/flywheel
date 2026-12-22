@@ -68,7 +68,7 @@ An open file edit shows proposed changes as a diff while input arrives, includin
 
 ## PI-INTERACTION-142: File changes start closed
 
-On every client, edits and writes start as closed rows outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows also start closed and show their details only when opened.
+On every client, edits and writes start as closed rows outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows, except the row of a generated picture, also start closed and show their details only when opened.
 
 ## PI-INTERACTION-211: Tool headers control visibility and bodies control preview length
 
@@ -101,6 +101,10 @@ Tool failures show concise plain-text explanations, not serialized error envelop
 ## PI-INTERACTION-222: A web row says what the agent looked for
 
 On every client, a web row says in words what the agent searched for, opened, or looked for, and counts further operations. A page appears by its title or address, never by an internal reference. The row reads the same live and after the chat reopens.
+
+## PI-INTERACTION-223: Images in tool results preview in their row
+
+A tool result that holds images previews them in its opened row on every client, also after the chat is reopened and after a source file changes. Activating a preview opens the saved image in the viewer. The row of a generated picture starts open. A client that cannot show images names the file.
 
 ## PI-INTERACTION-149: A code-tool script reads as its tool calls
 

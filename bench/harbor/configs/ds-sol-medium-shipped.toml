@@ -26,6 +26,7 @@ disabled_modules = [
   "code-mode",
   "development",
   "experiments",
+  "image-generation",
   "learning",
   "mcp",
   "papercuts",

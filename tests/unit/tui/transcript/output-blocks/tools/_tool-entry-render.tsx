@@ -1,9 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import type { JSX } from "solid-js"
-import type { ToolEntry as ToolEntryType, ToolStreamingText } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import type { ToolStreamingText } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import type { RuntimeConfigView } from "../../../../../../src/protocol/settings/runtime-config-protocol-types.js"
 import { createBlockDisclosureChannel, type BlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
 import type { RowProcessControls } from "../../../../../../src/tui/transcript/output-blocks/stop-affordance.js"
+import type { ToolRenderEntry } from "../../../../../../src/tui/transcript/output-blocks/tool-entry-helpers.js"
 import type { ToolRun } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import type { MutationEvidenceReader } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import type { CapturedFrame, ScrollBoxRenderable } from "@opentui/core"
@@ -33,7 +34,7 @@ export interface RenderToolEntryOptions {
 
 /** Render one ToolEntry under the providers the real transcript gives it. The
  *  block may be a signal accessor so a test can repave it mid-render. */
-export async function renderToolEntry(block: ToolEntryType | (() => ToolEntryType), opts?: RenderToolEntryOptions) {
+export async function renderToolEntry(block: ToolRenderEntry | (() => ToolRenderEntry), opts?: RenderToolEntryOptions) {
   const { ToolEntry } = await import("../../../../../../src/tui/transcript/output-blocks/tools/tool-entry.js")
   return renderInTranscript((createComponent) => createComponent(ToolEntry, {
     get block() { return typeof block === "function" ? block() : block },
@@ -46,10 +47,10 @@ export async function renderToolEntry(block: ToolEntryType | (() => ToolEntryTyp
 
 /** Render several ToolEntry rows in one column, each owning its own evidence, so a
  *  test can observe one row's work or height against its neighbours. */
-export async function renderToolEntries(blocks: readonly ToolEntryType[], opts?: RenderToolEntryOptions) {
+export async function renderToolEntries(blocks: readonly ToolRenderEntry[], opts?: RenderToolEntryOptions) {
   const { ToolEntry } = await import("../../../../../../src/tui/transcript/output-blocks/tools/tool-entry.js")
   return renderInTranscript(() => <box>
-    {blocks.map(block => <ToolEntry block={block} rowControls={rowControls(opts)} />)}
+    {blocks.map(block => <ToolEntry block={block} rowControls={rowControls(opts)} onHydrateBody={opts?.onHydrateBody} />)}
   </box>, opts)
 }
 
@@ -98,7 +99,7 @@ function rowControls(opts: RenderToolEntryOptions | undefined): RowProcessContro
 
 async function renderInTranscript(content: (create: typeof import("solid-js/web").createComponent) => JSX.Element, opts: RenderToolEntryOptions | undefined) {
   const [{ testRender }, { createComponent }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../../helpers/tui-render.js"),
     import("solid-js/web"),
   ])
   const [{ ThemeProvider }, { ScrollPreserveProvider }, { TickPoolProvider }, { BlockDisclosureProvider }, { RowWidthProvider }, { MutationEvidenceProvider }] = await Promise.all([

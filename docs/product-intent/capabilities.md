@@ -78,6 +78,14 @@ Successful scripts can save, load and delete small JSON values on the current br
 
 A script can inspect the input and result types of every tool it can call. Discovery lists only tools available to that agent.
 
+## PI-CAP-030: An agent can make a picture
+
+With the Image generation module on, an agent can create a picture from a description, or from a description and up to five reference pictures. The picture is saved as a file at the path that the agent names, and the agent sees it. An existing file is never replaced. The module is on by default and serves chats on every model. While no connected account can make pictures, the capability is unavailable and gives its reason.
+
+## PI-CAP-031: Pictures are made on request and checked
+
+An agent makes a picture when the person asks for one or gives a task that includes pictures. When a picture would only help, the agent asks first. It checks each result against the request and corrects one thing at a time. For several pictures or many tries, it works in a subagent and returns only the chosen files.
+
 ## PI-CAP-004: Headless runs reach the same MCP servers
 
 A headless chat, the agents of its workflows, its subagents, and a direct headless task can use the project's enabled MCP servers, as an interactive session can. Each run waits for the servers to connect before its first request, but never longer than the connection deadline. A server that needs a sign-in or fails to connect does not stop the run, which names that server on standard error with the command that repairs it. The servers the run starts stop when the run ends.

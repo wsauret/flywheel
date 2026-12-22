@@ -1,11 +1,11 @@
-import type { AgentFactory, AgentOptions, AgentRunResult, OmitAgentOptions, RuntimeToolSurfaces } from "../../../../agent-runtime/types.js";
+import type { AgentFactory, AgentOptions, AgentRunResult, OmitAgentOptions, HostToolSurfaces } from "../../../../agent-runtime/types.js";
 import { createAgentGeneration } from "../../../../agent-runtime/runner/turn-host/host.js";
 
 type BenchmarkAgentOptions = OmitAgentOptions<AgentOptions, "conversation" | "lifecycle" | "runtimeSurfaces">;
 
 export interface BenchmarkAgentInvocation {
   readonly createAgent: AgentFactory;
-  readonly runtimeSurfaces: RuntimeToolSurfaces;
+  readonly runtimeSurfaces: HostToolSurfaces;
   readonly agentOptions: BenchmarkAgentOptions;
   readonly prompt: string;
   readonly signal?: AbortSignal;
