@@ -1,0 +1,16 @@
+bench/evals/src/paired_evals/fargate.py
+  h_4b47e9e4a8b456 12-13,23-29,326,526,537-539,541,545-546,548,572,582-587,599-608,611
+bench/evals/tests/test_fargate.py
+  h_4b47e9e4a8b456 49-50,98-99,229-232,332-333,336-339,341,347-384,524,526-530,544-546,579,688-696,698,718-720,753,758,765
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "aeb58d7549449927a903b402876fcf29760dd2ad",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
