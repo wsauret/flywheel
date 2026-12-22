@@ -1,5 +1,6 @@
 /** Provider model discovery with one first-party then models.dev fallback. */
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Redacted } from "effect";
 import { apiKeyCredential, currentCredentialLineage, type AuthContext, type CapturedSubscriptionCredential, type OAuthPersistencePolicy, type RuntimeCredential, type SubscriptionCredentials, type ProviderModelAccessSnapshot } from "../../auth/auth-context.js";
 import type { CredentialLineages, CredentialSlotClassifier } from "../../auth/store/auth-store-types.js";
@@ -156,6 +157,14 @@ interface AccessProviderModelCatalogs {
 }
 
 type ModelsDevBaselineForListing = (contribution: ModelCatalogContribution) => SharedModelsDevBaseline;
+
+/** Whether two contributions derive the same baseline (`modelsDevBaseline`): they read the same models.dev rows within
+ *  the same limits and name each model in the same way. omp pass and OpenRouter read the same rows but name them
+ *  differently, so neither can take the other's baseline. */
+function sharesBaseline(left: ModelCatalogContribution, right: ModelCatalogContribution): boolean {
+  return left.canonicalizeWireId === right.canonicalizeWireId && left.isFreeWire === right.isFreeWire && left.modelIdentity === right.modelIdentity
+    && isDeepStrictEqual([left.modelsDevCatalogIds, left.limits], [right.modelsDevCatalogIds, right.limits]);
+}
 
 export interface ModelListingClient {
   getModelCatalogs(auth: AuthContext, request?: ModelListingRequest): Promise<AccessProviderModelCatalogs>;
@@ -570,23 +579,12 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
     const subscriptions = auth.subscriptionCredentials ?? captureSubscriptions();
     const configured = [...new Set([...options.providers.getConfigured(auth), ...subscriptions.keys()])];
     const tasks: Array<(signal: AbortSignal) => Promise<{ providerId: AccessProviderId; candidate?: AccessProviderCandidate; result: AccessProviderCandidateModels; refusals?: SavedModelRefusals }>> = [];
-    const baselines = new Map<string, SharedModelsDevBaseline>();
+    const baselines: { readonly contribution: ModelCatalogContribution; readonly baseline: SharedModelsDevBaseline }[] = [];
     const baselineForListing: ModelsDevBaselineForListing = (contribution) => {
-      const { limits } = contribution;
-      const key = JSON.stringify([
-        contribution.modelsDevCatalogIds,
-        limits.responseBytes,
-        limits.canonicalRows,
-        limits.modelIdLength,
-        limits.durableBytes,
-        limits.metadataDepth ?? null,
-        limits.metadataNodes ?? null,
-      ]);
-      let baseline = baselines.get(key);
-      if (baseline === undefined) {
-        baseline = modelsDevBaseline(contribution, options.modelsClient);
-        baselines.set(key, baseline);
-      }
+      const shared = baselines.find((entry) => sharesBaseline(entry.contribution, contribution));
+      if (shared !== undefined) return shared.baseline;
+      const baseline = modelsDevBaseline(contribution, options.modelsClient);
+      baselines.push({ contribution, baseline });
       return baseline;
     };
     const scopedPass: ListingPass = { mode, baselineForListing, onAccessAudit: request.onAccessAudit, recheckAccount: request.recheckAccount, launcher: request.launcher };

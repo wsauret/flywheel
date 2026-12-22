@@ -58,7 +58,7 @@ publishModuleSelectionVocabulary({
   enabledSinceModulesSnapshot: [
     "computer-use", "definition-overrides", "experiments", "mcp", "papercuts", "persistent-mode", "project-notifications", "side-question", "reclaim-storage",
     "provider-anthropic-api", "provider-chatgpt", "provider-claude-agent-sdk", "provider-deepseek", "provider-github-copilot", "provider-google-api",
-    "provider-google-vertex", "provider-openai-api", "provider-opencode-go", "provider-openrouter", "provider-supergrok",
+    "provider-google-vertex", "provider-omp-pass", "provider-openai-api", "provider-opencode-go", "provider-openrouter", "provider-supergrok",
   ],
   // Each is now on by default (`provider-claude-agent-sdk`) or replaced by one
   // that is (`provider-claude-subscription`). Remove after 2027-04-08.

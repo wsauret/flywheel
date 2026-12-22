@@ -363,6 +363,7 @@ test("shares semantically identical baselines across distinct provider contribut
     id: string,
     modelsDevCatalogIds: readonly string[],
     canonicalRows = TEST_CATALOG_LIMITS.canonicalRows,
+    canonicalizeWireId?: (wireModelId: string) => { readonly modelId: string },
   ): AccessProviderDefinition => ({
     ...original,
     id,
@@ -372,6 +373,7 @@ test("shares semantically identical baselines across distinct provider contribut
       ...original.dynamicCatalog!,
       limits: { ...TEST_CATALOG_LIMITS, canonicalRows },
       modelsDevCatalogIds,
+      ...(canonicalizeWireId === undefined ? {} : { canonicalizeWireId }),
     },
   });
   const definitions = [
@@ -379,6 +381,8 @@ test("shares semantically identical baselines across distinct provider contribut
     definition("same-b", ["openai"]),
     definition("different-id", ["anthropic"]),
     definition("different-limit", ["openai"], TEST_CATALOG_LIMITS.canonicalRows - 1),
+    // Two providers can read the same rows under different model identities.
+    definition("different-identity", ["openai"], TEST_CATALOG_LIMITS.canonicalRows, (wireModelId) => ({ modelId: `own-${wireModelId}` })),
   ];
   const calls: string[] = [];
   const client = createModelListingClient({
@@ -406,6 +410,6 @@ test("shares semantically identical baselines across distinct provider contribut
 
   await client.getModelCatalogs(configuredAuth, { mode: "fresh" });
 
-  expect(calls).toHaveLength(3);
-  expect(calls.filter((call) => call.includes("\"openai\"") && call.endsWith(`${TEST_CATALOG_LIMITS.canonicalRows}]`))).toHaveLength(1);
+  expect(calls).toHaveLength(4);
+  expect(calls.filter((call) => call.includes("\"openai\"") && call.endsWith(`${TEST_CATALOG_LIMITS.canonicalRows}]`))).toHaveLength(2);
 });

@@ -47,6 +47,7 @@ export const MODULE_IDS = [
   "provider-google-antigravity",
   "provider-google-api",
   "provider-google-vertex",
+  "provider-omp-pass",
   "provider-openai-api",
   "provider-opencode-go",
   "provider-openrouter",

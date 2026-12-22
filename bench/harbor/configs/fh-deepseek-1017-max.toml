@@ -53,6 +53,7 @@ disabled_modules = [
   "provider-google-antigravity",
   "provider-google-api",
   "provider-google-vertex",
+  "provider-omp-pass",
   "provider-openai-api",
   "provider-chatgpt",
   "provider-supergrok",

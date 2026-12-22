@@ -26,6 +26,13 @@ describe("apiKeyRejectionReason", () => {
     expect(reason("openai_api", "sk-proj-example")).toBeUndefined();
   });
 
+  test("rejects an omp pass key entered for OpenAI, whose prefix it also starts with, and accepts it for omp pass", () => {
+    const rejection = reason("openai_api", "sk-omp-example");
+    expect(rejection).toContain("omp pass API key");
+    expect(rejection).toContain("omp pass Subscription");
+    expect(reason("omp_pass", "sk-omp-example")).toBeUndefined();
+  });
+
   test("accepts unknown key formats so a new provider format never locks out", () => {
     expect(reason("google_api", "totally-new-format")).toBeUndefined();
   });

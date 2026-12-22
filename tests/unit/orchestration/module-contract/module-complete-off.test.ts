@@ -105,6 +105,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
   "provider-google-antigravity": { contributions: { providers: ["google_antigravity"], settings: ["provider-google-antigravity"] } },
   "provider-google-api": { contributions: { providers: ["google_api"] } },
   "provider-google-vertex": { contributions: { providers: ["google_vertex"], settings: ["provider-google-vertex"] } },
+  "provider-omp-pass": { contributions: { providers: ["omp_pass"] } },
   "provider-openai-api": { contributions: { providers: ["openai_api"] } },
   "provider-opencode-go": { contributions: { providers: ["opencode_go"] } },
   "provider-openrouter": { contributions: { providers: ["openrouter"] } },

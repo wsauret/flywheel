@@ -33,7 +33,7 @@ import { CHAT_COMPLETIONS_REASONING_FIELDS, applyAnthropicCacheControl, chatComp
 import { isOpenAIContextLengthMessage } from "../openai/openai-helpers.js";
 import { cacheWriteTokens } from "../openai/openai-usage-normalization.js";
 import { cacheControlFor } from "../anthropic/anthropic-adapter-helpers.js";
-import { clampReasoningEffort, openAIReasoningEffort, supportsThinkingDisable } from "../../../../../infra/providers/llm/models/model-compat.js";
+import { clampReasoningEffort, openAIReasoningEffort, supportsReasoningOff, supportsThinkingDisable } from "../../../../../infra/providers/llm/models/model-compat.js";
 import type { ProviderAvailability } from "../../routing/provider-availability-types.js";
 import { observeProviderTelemetry } from "../../stream/stream-observe.js";
 import { FUNCTION_TOOL_PRESENTATION, immutablePreparedRequest, type ConnectedClient, type LLMClient, type PreparedProviderRequest, type ProviderStreamEvent, type StreamOptions } from "../../types.js";
@@ -201,7 +201,9 @@ function mapChatCompletionsStopReason(finishReason: string): CompletedStopReason
  *  explicit off because several mirrors (gemini, gpt) default reasoning on
  *  as the upstream adapter found; always-thinking models
  *  that reject off get the param omitted. Other endpoints take the flat
- *  OpenAI `reasoning_effort`, omitted when off. Copilot's chat-completions
+ *  OpenAI `reasoning_effort`, omitted when off. omp pass reasons when the param
+ *  is omitted, so off needs an explicit `none` on each model that declares it;
+ *  a model that does not declare it always reasons. Copilot's chat-completions
  *  models reject the param entirely. DeepSeek thinks by default, so off needs
  *  an explicit `thinking: disabled`; it also rejects a named or required
  *  `tool_choice` in thinking mode with a 400, so a forced tool turns thinking
@@ -223,7 +225,8 @@ function chatCompletionsReasoningParams(
     if (wireEffort) return { reasoning: { effort: wireEffort } };
     return supportsThinkingDisable(modelId) ? { reasoning: { effort: "none" } } : {};
   }
-  return wireEffort ? { reasoning_effort: wireEffort } : {};
+  if (wireEffort) return { reasoning_effort: wireEffort };
+  return accessProvider === "omp_pass" && supportsReasoningOff(info) ? { reasoning_effort: "none" } : {};
 }
 
 /** Anthropic served through proxies requires the `tools` param whenever the

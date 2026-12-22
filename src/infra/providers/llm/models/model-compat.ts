@@ -320,7 +320,7 @@ export function geminiThinkingConfigMode(model: string): "level" | "budget" {
   return "budget";
 }
 
-/** OpenAI Responses models that accept `reasoning: {effort: "none"}`. */
+/** Models that declare the `none` effort, so an OpenAI-style request can turn their reasoning off. */
 export function supportsReasoningOff(info: ModelInfo): boolean {
   return info.reasoningEfforts?.includes("none") ?? false;
 }

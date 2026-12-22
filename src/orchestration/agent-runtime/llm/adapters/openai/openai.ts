@@ -44,6 +44,7 @@ export async function createOpenAIAdapter(
     reserveTransportRequest?: (model: string) => void;
     client?: OpenAI; accessProvider?: AccessProviderId;
     candidate?: AccessProviderCandidate;
+    /** Exact catalog transport ID, when `defaultModel` is the canonical model instead of the wire. */ wireModelId?: string;
     /** models.dev namespace selected by the provider contribution. */ catalogId?: string;
     /** Captured ChatGPT compatibility. Null states that admission found no listed models. */
     availableModels?: ReadonlySet<string> | null;
@@ -123,7 +124,7 @@ export async function createOpenAIAdapter(
           log.warn(`Model ${model} does not support reasoning - proceeding without reasoning`);
         }
 
-        const descriptor = prepareOpenAIResponsesRequest({ accessProvider, model, info, isChatGPT, options });
+        const descriptor = prepareOpenAIResponsesRequest({ accessProvider, model, wireModel: overrides.wireModelId, info, isChatGPT, options });
         if (chatGPTTokenAccessor) {
           await chatGPTTokenAccessor.fresh({ signal: options.signal, caller: "model request" });
         }
