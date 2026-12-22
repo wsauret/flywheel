@@ -1,0 +1,32 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 147-151
+src/tui/hooks/overlays/modals/model/use-model-modal.ts
+  h_4b47e9e4a8b456 156,185
+src/tui/modals/model/model-modal-cost.ts
+  h_4b47e9e4a8b456 31-38
+src/tui/modals/model/model-modal-types.ts
+  h_4b47e9e4a8b456 40-43
+src/tui/modals/model/model-modal.tsx
+  h_4b47e9e4a8b456 135-136
+tests/unit/tui/modals/modal-copy-budgets.test.ts
+  h_4b47e9e4a8b456 32
+tests/unit/tui/modals/model/model-modal-cost.test.ts
+  h_4b47e9e4a8b456 8-10,14-20,22,32,48
+tests/unit/tui/modals/model/model-modal-operations.test.ts
+  h_4b47e9e4a8b456 139,155-156
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 27,108,127,185,207
+tests/unit/tui/modals/model/model-modal-scopes.test.ts
+  h_4b47e9e4a8b456 141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "63261a24d4abe6b100ee5d050a5289abb767e75a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
