@@ -85,12 +85,8 @@ jobs:
     timeout-minutes: 45
     env:
       # A hosted runner has four or fewer cores, slower than a development
-      # machine, and shares them with other tenants. The unit suite still
-      # prints its duration, but the 60-second budget does not fail the run,
-      # as on a release machine.
-      TEST_BUDGET: advisory
-      # The default 90-second hang guard assumes a development machine. On a
-      # four-core runner, a healthy run takes longer than that.
+      # machine, and shares them with other tenants, so a healthy unit run
+      # needs more room below the hang guard.
       TEST_HANG_GUARD_SECONDS: "900"
       # Lint and the unit suite keep their own parallelism. A public
       # repository's Linux and Windows runners have 16 GB, above the 10 GB that

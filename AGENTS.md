@@ -110,7 +110,7 @@ Reaching a skill: `action:"load"` returns one skill's instructions and names the
 
 **A dependency change ships whole.** A unit that adds, removes, or upgrades a package commits `package.json` and `bun.lock` together, and its handoff to the user states that checkouts need `bun install`.
 
-**Never set an outer shell or tool timeout on the repository's core `bun run` validation commands, including `test`, `lint`, `check:*`, and their focused variants.** These scripts own their failure aggregation, duration budgets, diagnostics, and hang guards. Let them finish so they can report every failure. If a command does not settle, inspect its live output and process state, then stop it only after identifying the hang; do not use a speculative deadline that can discard the final report.
+**Never set an outer shell or tool timeout on the repository's core `bun run` validation commands, including `test`, `lint`, `check:*`, and their focused variants.** These scripts own their failure aggregation, diagnostics, and hang guards. Let them finish so they can report every failure. If a command does not settle, inspect its live output and process state, then stop it only after identifying the hang; do not use a speculative deadline that can discard the final report.
 
 **`bun run lint`, `bun run test`, every `bun run test:integration:*` mode, and `bun run test:perf` share one validation lane per user per machine.** One of them runs at a time, and a later arrival waits in order. Never bypass the lane by invoking the underlying runners or `bun test` over the whole suite directly.
 
@@ -156,7 +156,7 @@ Fix all errors and warnings from `bun run lint` before moving on unless the fail
 
 Every lint suppression in production code must stay on one line and include `-- <reason>`. A suppression is boundary documentation, not a way to hide debt. Use `boundary:` when an external or runtime boundary makes the exception unavoidable.
 
-Fix slow tests immediately. `bun run test` fails when the suite exceeds the duration budget in `scripts/test-parallel.ts`.
+The unit suite has no runtime limit. Do not measure, report, or optimize its total duration, and do not cut or merge tests to make it faster, unless the person asks. The maintainer audits the suite for bloat separately.
 
 ### TUI Verification
 
