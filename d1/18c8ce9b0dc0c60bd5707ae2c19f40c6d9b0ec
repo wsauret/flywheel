@@ -1,0 +1,62 @@
+bench/README.md
+  h_4b47e9e4a8b456 7,17,56-102
+bench/chat-ab/coding-trial.ts
+  h_4b47e9e4a8b456 1-226
+bench/chat-ab/guidance-capacity.ts
+  h_4b47e9e4a8b456 2,6,86-108,114,117-118,123-124,129,145
+bench/chat-ab/guidance-trial.ts
+  h_4b47e9e4a8b456 1,3,13-14,18,22-25,60,65-66,71,73-76,80,83-84,87-88,123,147
+bench/chat-ab/worker-trial.ts
+  h_4b47e9e4a8b456 1-151
+bench/evals/Dockerfile.coding
+  h_4b47e9e4a8b456 1-56
+bench/evals/coding_cases.json
+  h_4b47e9e4a8b456 1-53
+bench/evals/coding_image.py
+  h_4b47e9e4a8b456 1-112
+bench/evals/guidance_image.py
+  h_4b47e9e4a8b456 40,45,53-54,66-67,100,115-122,133-134,138-156,158,169-177,183
+bench/evals/src/paired_evals/__init__.py
+  h_4b47e9e4a8b456 157,162,232-234,250-252
+bench/evals/src/paired_evals/cli.py
+  h_4b47e9e4a8b456 35,106-114,117-118,164-169,250,258-260
+bench/evals/src/paired_evals/compare.py
+  h_4b47e9e4a8b456 3,9,91,111-116,126-136,142,148-168,189-191,198,200-202,217,232-235,237,239,258,270,274-276
+bench/evals/src/paired_evals/execute.py
+  h_4b47e9e4a8b456 12-13,18,243-244,264,283,289-306,339-341,401-442,457,462,464,466,468,470,473,522-528
+bench/evals/src/paired_evals/grading.py
+  h_4b47e9e4a8b456 9,12-13,23,53-58,61,79-80,83-84,104,109-110,115
+bench/evals/src/paired_evals/planning.py
+  h_4b47e9e4a8b456 10,25-27,141-147,150
+bench/evals/suites/coding.py
+  h_4b47e9e4a8b456 1-430
+bench/evals/suites/coding_worker.py
+  h_4b47e9e4a8b456 1-278
+bench/evals/suites/guidance.py
+  h_4b47e9e4a8b456 29,35,39-42,44,131,134,265,269,273-275,285
+bench/evals/suites/worker_support.py
+  h_4b47e9e4a8b456 1-131
+bench/evals/tests/test_cli.py
+  h_4b47e9e4a8b456 335-336,354-356
+bench/evals/tests/test_coding.py
+  h_4b47e9e4a8b456 1-439
+bench/evals/tests/test_coding_image.py
+  h_4b47e9e4a8b456 1-167
+bench/evals/tests/test_guidance.py
+  h_4b47e9e4a8b456 529,537,541
+tests/unit/bench/chat-ab-coding.test.ts
+  h_4b47e9e4a8b456 2,6,8,15-69
+tests/unit/bench/guidance-score.test.ts
+  h_4b47e9e4a8b456 2,320-333
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d118c8ce9b0dc0c60bd5707ae2c19f40c6d9b0ec",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
