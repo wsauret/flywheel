@@ -29,14 +29,11 @@ type OutputUpdate = {
   readonly changedTools: ReadonlySet<string>
 } & ({
   readonly visibleMessageCount: number
-  /** The session's absolute block count after this update. */
-  readonly blockCount: number
   readonly blocks:
     | { readonly kind: "changes"; readonly changes: readonly ProjectedBlockChange[] }
     | { readonly kind: "resync"; readonly sequenceStart: number; readonly blocks: readonly FrontendOutputBlock[] }
 } | {
   readonly visibleMessageCount?: never
-  readonly blockCount?: never
   readonly blocks?: never
 })
 
@@ -84,8 +81,11 @@ export interface ShippedOutput {
 interface SessionCopies {
   readonly blocks: Map<number, FrontendOutputBlock>
   readonly indexById: Map<string, number>
-  /** The end of the blocks the clients can hold, or undefined before an
-   *  update. A read can raise it past the session's block count. */
+  /** The end of the blocks the clients can hold, or undefined until a resync
+   *  states it. It follows what this owner shipped and what the reads served,
+   *  never the session's block count: the session can remove a block before
+   *  the change that shows it ships, and an end that misses that block would
+   *  leave it in every client. An end that is too high costs one truncation. */
   heldEnd: number | undefined
   visibleMessageCount: number | undefined
   /** The streamed character count the clients hold, or undefined when a
@@ -195,7 +195,6 @@ function measure(copies: SessionCopies, update: OutputUpdate): OutputDelta | und
   const { blocks, truncateTo } = update.blocks.kind === "resync"
     ? measureResync(copies, update.blocks.sequenceStart, update.blocks.blocks)
     : { blocks: measureChanges(copies, update.blocks.changes), truncateTo: undefined }
-  copies.heldEnd = update.blockCount
   const streamingToolTextOps = measureStreaming(copies, update.streamingToolText, update.blocks.kind === "resync" ? undefined : update.changedTools)
   // A count that changed alone still ships: a reseed can move it while every
   // block matches. The first count seen is what the clients' reads hold.
@@ -286,11 +285,13 @@ function measureResync(copies: SessionCopies, sequenceStart: number, blocks: rea
     shipped.push({ kind: "upsert", index, blockId: blockIdentity(block), block })
   }
   const end = sequenceStart + blocks.length
+  const { heldEnd } = copies
+  copies.heldEnd = end
   if (mismatch !== undefined) return { blocks: shipped, truncateTo: mismatch }
   // Every block matched. The clients still hold blocks past the new end when
   // the array got shorter or a read ran ahead, or may hold them when no
-  // count was ever seen.
-  if (copies.heldEnd !== undefined && copies.heldEnd <= end) return { blocks: shipped, truncateTo: undefined }
+  // resync stated the end yet.
+  if (heldEnd !== undefined && heldEnd <= end) return { blocks: shipped, truncateTo: undefined }
   truncateCopies(copies, end)
   return { blocks: shipped, truncateTo: end }
 }
@@ -301,6 +302,7 @@ function measureBlock(copies: SessionCopies, index: number, block: FrontendOutpu
   const blockId = blockIdentity(block)
   const copy = copies.blocks.get(index)
   setCopy(copies, index, block)
+  if (copies.heldEnd !== undefined) copies.heldEnd = Math.max(copies.heldEnd, index + 1)
   // A read in flight can hold any version of the block, so it ships whole.
   if (!copy || blockIdentity(copy) !== blockId || copies.reads > 0) return { kind: "upsert", index, blockId, block }
   const edits = diffValues(editableBlock(copy), editableBlock(block))
@@ -354,6 +356,7 @@ function insertCopy(copies: SessionCopies, index: number, block: FrontendOutputB
     copies.indexById.set(blockIdentity(copy), at + 1)
   }
   setCopy(copies, index, block)
+  if (copies.heldEnd !== undefined) copies.heldEnd = Math.max(copies.heldEnd, index) + 1
 }
 
 /** Extends a text copy as a client does. A copy that the append does not fit

@@ -83,7 +83,6 @@ export function createKeptOutputProjection(deps: KeptOutputProjectionDeps) {
       const streamingToolText = deps.keeper.liveOutput(sessionId)
       deps.shipped.ship(sessionId, {
         visibleMessageCount: sequence.visibleMessageCount,
-        blockCount: sequence.blockCount,
         blocks: { kind: "changes", changes: blocks },
         streamingToolText,
         changedTools,

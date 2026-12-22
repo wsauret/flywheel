@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { createOutputSession } from "../../../../src/orchestration/session-store/output-session.js"
 import { createSessionStore } from "../../../../src/orchestration/session-store/store.js"
 import { createOutputProjection } from "../../../../src/orchestration/app-service/projections/output/output-projection.js"
 import type { AnyBlock, ToolEntry } from "../../../../src/infra/substrate/events/output-blocks.js"
@@ -200,6 +201,8 @@ describe("output projection shipped copies", () => {
     const fake = fakeOutputStore([])
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
+    fake.rewrite([])
+    await projection.flush("chat-long")
     fake.changeBlocks([a, b, c], [insertChange(0, a), insertChange(1, b), insertChange(2, c)])
     await projection.flush("chat-long")
     s.patches.length = 0
@@ -245,6 +248,8 @@ describe("output projection shipped copies", () => {
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped })
     store.openSessionRuntime({ sessionId: "chat-reseed", conversationId: "conv-reseed" })
+    store.updateChatEntry("chat-reseed", { outputBlocks: [], visibleMessageCountSuffix: 0, outputChanges: batch([], true) })
+    await projection.flush("chat-reseed")
     store.updateChatEntry("chat-reseed", { outputBlocks: [textBlock("a")], visibleMessageCountSuffix: 1, outputChanges: batch([insertChange(0, textBlock("a"))]) })
     await projection.flush("chat-reseed")
     s.patches.length = 0
@@ -259,6 +264,8 @@ describe("output projection shipped copies", () => {
     const fake = fakeOutputStore([])
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
+    fake.rewrite([])
+    await projection.flush("chat-long")
     fake.changeStreamingToolText({ old: { content: "old runner" } }, ["old"])
     await projection.flush("chat-long")
     s.patches.length = 0
@@ -349,6 +356,8 @@ describe("output projection shipped copies", () => {
     const fake = fakeOutputStore([])
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
+    fake.rewrite([])
+    await projection.flush("chat-long")
     fake.changeBlocks([a, b, tool("ls")], [insertChange(0, a), insertChange(1, b), insertChange(2, tool("ls"))])
     await projection.flush("chat-long")
 
@@ -367,7 +376,7 @@ describe("output projection shipped copies", () => {
   test("the session's tail read reports what it served, so a later retraction reaches its client", async () => {
     const [a, b, x] = [textBlock("a"), textBlock("b"), textBlock("x")]
     const s = sink()
-    s.shipped.ship("chat-long", { visibleMessageCount: 0, blockCount: 2, blocks: { kind: "changes", changes: [a, b].map((block, index) => ({ kind: "insert", index, blockId: `text:${block.id}`, block })) }, streamingToolText: {}, changedTools: new Set() })
+    s.shipped.ship("chat-long", { visibleMessageCount: 0, blocks: { kind: "changes", changes: [a, b].map((block, index) => ({ kind: "insert", index, blockId: `text:${block.id}`, block })) }, streamingToolText: {}, changedTools: new Set() })
     const reader = asAsyncEventReadSurface(inMemoryEventReader([]))
     const detail = testSessionDetailProjection({
       projectRoot: FIXTURE_EXECUTION_CWD,
@@ -382,9 +391,52 @@ describe("output projection shipped copies", () => {
     const served = await detail.outputWindow("chat-long", { anchor: { kind: "tail" }, maxBlocks: 10, maxBytes: 1024 * 1024 })
     expect(served.range.kind === "ok" ? served.range.blocks : []).toEqual([a, b, x])
 
-    s.shipped.ship("chat-long", { visibleMessageCount: 0, blockCount: 2, blocks: { kind: "resync", sequenceStart: 0, blocks: [a, b] }, streamingToolText: {}, changedTools: new Set() })
+    s.shipped.ship("chat-long", { visibleMessageCount: 0, blocks: { kind: "resync", sequenceStart: 0, blocks: [a, b] }, streamingToolText: {}, changedTools: new Set() })
     expect(deltas(s.patches.slice(position), "chat-long")).toEqual([{ visibleMessageCount: 0, blocks: [], truncateTo: 2 }])
     await detail.dispose()
+  })
+
+  // The runner's row list is live, so it can lose a row while an earlier pass
+  // still projects its blocks.
+  test.each(["the queued message", "a later row"] as const)("a message recalled while %s still projects leaves every client", async (projecting) => {
+    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
+    const s = sink()
+    let gate: { readonly entered: PromiseWithResolvers<void>; readonly release: PromiseWithResolvers<void> } | undefined
+    const projection = createOutputProjection({ ...quietOutputCollaborators(),
+      sessionStore: store,
+      shipped: s.shipped,
+      projector: () => async (block) => { const held = gate; held?.entered.resolve(); await held?.release.promise; return block },
+    })
+    store.openSessionRuntime({ sessionId: "chat-long", conversationId: "conv-recall" })
+    const session = createOutputSession({ sessionId: "chat-long", executionCwd: FIXTURE_EXECUTION_CWD, updateEntry: (patch) => store.updateChatEntry("chat-long", patch) })
+    const queue = (text: string, cell: string) => { session.pushUserMessage(text, 1, { entryId: cell, dispatchIds: [cell], queued: true }); session.flush() }
+    const notice = (id: string) => { session.pushSystemMessage(id, 1, { id }); session.flush() }
+    session.pushUserMessage("first", 1, { entryId: "sent" })
+    session.flush()
+    await projection.flush("chat-long")
+    if (projecting === "a later row") { queue("original", "cell-1"); await projection.flush("chat-long") }
+
+    gate = { entered: Promise.withResolvers(), release: Promise.withResolvers() }
+    if (projecting === "a later row") notice("row-1")
+    else queue("original", "cell-1")
+    const flushed = projection.flush("chat-long")
+    await gate.entered.promise
+    expect(session.withdrawQueued(["cell-1"])).not.toBeNull()
+    session.flush()
+    gate.release.resolve()
+    await flushed
+    gate = undefined
+    await projection.flush("chat-long")
+    queue("edited", "cell-2")
+    notice("row-2")
+    await projection.flush("chat-long")
+
+    const client: MutableOutputView = { blocks: [], streamingToolText: {} }
+    const blockIndex = new Map<string, number>()
+    for (const delta of deltas(s.patches, "chat-long")) expect(applyOutputDelta(client, delta, blockIndex)).toBe(true)
+    expect(client.blocks.map((block) => "id" in block ? block.id : block.kind)).toEqual(["sent", ...(projecting === "a later row" ? ["row-1"] : []), "row-2", "cell-2"])
+    session.dispose()
+    projection.dispose()
   })
 
   test("a resync reads the keeper's tails when it ships, so a tail the keeper settled meanwhile stays removed", async () => {
