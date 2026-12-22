@@ -96,6 +96,9 @@ if (dirty !== "") fail(`the worktree is not clean:\n${dirty}\nrelease from a fre
 const refusal = officialReleaseRefusal(process.env);
 if (refusal !== undefined) fail(refusal);
 
+// A release never ships compatibility code whose month is over (scripts/check-compatibility.ts).
+step("checking for expired compatibility code (bun run check:compatibility)", ["bun", "run", "check:compatibility"]);
+
 // The hosted relay refuses a runtime on any relay protocol version but its
 // own, so a binary is published only while the relay speaks the version the
 // binary does. The relay deploys first (relay/README.md).
