@@ -174,7 +174,9 @@ test.each(["Enter", "Ctrl+C"])("manual sign-in: Enter skips one server, Ctrl+C s
   const send = installedCliNouns().get("mcp")?.machineSetup
   const host = { ...remote.host, openUrl: async () => false }
   if (key === "Enter") {
-    await send?.(local, { ...host, prompt: async () => "" })
+    const questions: string[] = []
+    await send?.(local, { ...host, prompt: async (question) => { questions.push(question); return "" } })
+    expect(questions).toEqual(["Sign in to notes in the browser (Enter: skip) "])
     expect(remote.shown.join(" ")).toContain("skipped")
     expect(remote.shown.join(" ")).toContain("next: copied")
   } else {

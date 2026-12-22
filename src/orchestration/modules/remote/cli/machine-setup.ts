@@ -17,6 +17,7 @@ import { pairingRuntimeId, parsePairingCodeUrl, type Placement } from "../../../
 import { runtimeCommand } from "../../../app-service/runtime-executable.js"
 import type { CliCommandContext, MachineSetupHost } from "../../../module-contract/cli-contribution.js"
 import { releaseFit, REMOTE_HANDOFF_ENV, type ReleaseSide } from "../../../module-contract/terminal-remote.js"
+import { confirm } from "../terminal/confirm.js"
 import { runSsh, shellQuoted, type SshCommand, type SshRun, type SshRunner, type SshTerminal } from "../terminal/ssh-run.js"
 import { openTerminalRelayClient } from "../terminal/terminal-device-store.js"
 import { createProjectFrom, pairedMachineAwake, presenceSettled } from "../terminal/terminal-remote.js"
@@ -38,8 +39,9 @@ export interface MachineSetupDependencies<Client extends SetupClient> extends Pi
   readonly print: (line: string) => void
   readonly error: (line: string) => void
   /** Whether a person can answer questions on this terminal. Without one,
-   *  setup asks nothing: a flag or the answer that Enter gives answers each
-   *  question, and a question with neither stops setup. */
+   *  setup asks nothing: a flag or a default answers each question, and a
+   *  question with neither stops setup. Private files and account settings
+   *  have no default there, so only their flags send them. */
   readonly interactive: boolean
   /** Resolves with the trimmed answer, or with `trim: false` the answer as
    *  typed, and rejects when the person presses Ctrl+C, input ends, or
@@ -119,11 +121,12 @@ interface SetUpProject {
  *  computer's release; without SSH, from the link the machine shows. It then
  *  keeps or clones a repository, signing the machine in to GitHub over
  *  SSH when it cannot read a GitHub repository (PI-REMOTE-039), prepares the
- *  repository, offers to send a profile and settings, and opens the project. Each question has an
- *  example, Enter keeps what a step already has, and a flag answers its
- *  question without asking. With no terminal, setup asks nothing and never
- *  opens the project (PI-REMOTE-040). `--help` or `-h` before the SSH
- *  command prints the setup help. Answers the exit status: 0 when setup
+ *  repository, offers to send a profile and settings, and opens the project.
+ *  Enter answers yes to every yes or no question, every other question says
+ *  what Enter does, and a flag answers its question without asking. With no
+ *  terminal, setup asks nothing and never opens the project
+ *  (PI-REMOTE-040). `--help` or `-h` before the SSH command prints the
+ *  setup help. Answers the exit status: 0 when setup
  *  reached its end or printed its help, or the status of the opened
  *  project's terminal; 1 when a step failed and setup stopped, or the
  *  profile send failed; 2 for a usage error; and the prompt's status when
@@ -168,14 +171,14 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
       deps.print(repositoryToolsCommand("."))
       if (request.copyEnv) deps.error("Copying .env files needs SSH. Run setup again with your SSH command.")
     } else if (project && host && target?.repositoryRoot) {
-      const install = await confirmSetup(deps, `Install the tools for ${project.name} on ${project.machine} and run its commands with mise and direnv?`, true)
+      const install = !deps.interactive || await confirm(deps.prompt, `Install the tools for ${project.name} and run its setup with mise and direnv?`)
       const clone = await localClone(deps.directories, target, deps.runCommand)
       if (clone) localProject = join(clone, relative(target.repositoryRoot, target.root))
       if (clone && (deps.interactive || request.copyEnv)) {
         const files = await environmentFiles(deps.directories, clone, target, deps.runCommand)
         if (files.size > 0) {
           for (const path of files.keys()) deps.print(`  ${path}`)
-          if (request.copyEnv || await confirmSetup(deps, `Copy these .env files and the files they name to ${project.machine}? Existing files stay.`, false)) {
+          if (request.copyEnv || await confirm(deps.prompt, "Copy these files to the machine? Existing files stay.")) {
             await sendSetupFiles(host, [...files.values()].map((read) => read()))
           }
         }
@@ -191,7 +194,7 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
         client.select(project.selection)
       }
     }
-    const profile = named ?? (project && await chooseProfile(project.machine, deps))
+    const profile = named ?? (project && await chooseProfile(deps))
     if (profile && project) {
       clientOpen = false
       sendStatus = await deps.sendProfile(client, project.selection, profile.id)
@@ -200,9 +203,9 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
       sendStatus = 1
     }
     if (host) {
-      const servers = deps.machineSetups?.length ? "tool server settings and static keys, " : ""
-      const question = `Send ${servers}skills and memory${localProject ? " (including this project's)" : ""} to ${runtime.label}? Existing items stay.`
-      if (deps.interactive ? await confirmSetup(deps, question, true) : profile !== undefined) {
+      const servers = deps.machineSetups?.length ? "tool server settings, " : ""
+      const question = `Send ${servers}skills and memory${localProject ? " (with this project's)" : ""} to the machine? Existing items stay.`
+      if (deps.interactive ? await confirm(deps.prompt, question) : profile !== undefined) {
         const local = localProject ? { ...deps.directories, projectRoot: localProject } : deps.directories
         await sendSetupFiles(host, flywheelFiles(local, target?.home ?? await machineHome(host), localProject ? target?.root : undefined, deps.error))
         for (const send of deps.machineSetups ?? []) await send(local, host)
@@ -211,7 +214,7 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
     if (clientOpen) client.close()
     clientOpen = false
     if (!project) return sendStatus
-    if (!request.open || !deps.interactive || !await openNow(project, deps)) {
+    if (!request.open || !deps.interactive || !await confirm(deps.prompt, `Open ${project.name} in this terminal now?`)) {
       deps.print(OPEN_LATER)
       return sendStatus === 0 ? 0 : 1
     }
@@ -240,16 +243,6 @@ function setupHost(ssh: SshCommand, deps: SetupSteps): MachineSetupHost {
     start: (command, terminal, stdin) => deps.runSsh({
       words: [...ssh.words, "-T", command], env: ssh.env, ...(stdin === undefined ? {} : { stdin }),
     }, { ...terminal, ask: askForSsh(deps) }),
-  }
-}
-
-async function confirmSetup(deps: SetupSteps, question: string, defaultYes: boolean): Promise<boolean> {
-  if (!deps.interactive) return defaultYes
-  for (;;) {
-    const answer = (await deps.prompt(`${question} ${defaultYes ? "Press Enter for yes, or type no" : "Type yes, or press Enter for no"}: `)).toLowerCase()
-    if (answer === "") return defaultYes
-    if (answer === "y" || answer === "yes") return true
-    if (answer === "n" || answer === "no") return false
   }
 }
 
@@ -287,14 +280,6 @@ function parseSetupArguments(args: readonly string[]): SetupRequest | "help" | u
   return { open, copyEnv, ...(repository === undefined ? {} : { repository }), ...(profile === undefined ? {} : { profile }) }
 }
 
-async function openNow(project: SetUpProject, deps: SetupSteps): Promise<boolean> {
-  for (;;) {
-    const answer = (await deps.prompt(`Open ${project.name} on ${project.machine} in this terminal now? Press Enter to open it, or type no to finish: `)).toLowerCase()
-    if (answer === "" || answer === "y" || answer === "yes") return true
-    if (answer === "n" || answer === "no") return false
-  }
-}
-
 /** Pairs with the machine, over SSH when the person uses it and otherwise
  *  from the link the machine shows. With no terminal, an SSH command that
  *  did not pair stops setup, because Enter at the link question would take
@@ -312,7 +297,7 @@ async function pairMachine(client: SetupClient, request: SetupRequest, deps: Set
 
 async function askSshCommand(deps: SetupSteps): Promise<SshCommand | undefined> {
   for (;;) {
-    const answer = await deps.prompt(`If you connect to the machine with SSH, type the command you use, for example ${SSH_EXAMPLE}. Press Enter if you do not use SSH: `)
+    const answer = await deps.prompt(`SSH command you use to connect to the machine, for example ${SSH_EXAMPLE} (Enter: no SSH) `)
     if (answer === "") return undefined
     const command = parseSshCommand(answer)
     if (typeof command !== "string") return command
@@ -475,8 +460,8 @@ async function pairFromLink(client: SetupClient, installer: Installer | undefine
   await presenceSettled(client)
   for (;;) {
     const paired = client.snapshot().runtimes
-    const keep = paired.length === 1 ? `, or press Enter to use ${paired[0]?.label}` : paired.length > 1 ? ", or press Enter to choose a machine this computer already uses" : ""
-    const answer = await deps.prompt(`Paste the link that flywheel remote pair shows there (it starts with https://)${keep}: `)
+    const enter = paired.length === 1 ? `use ${paired[0]?.label}` : paired.length > 1 ? "choose a paired machine" : "ask again"
+    const answer = await deps.prompt(`Link that flywheel remote pair shows there, starting with https:// (Enter: ${enter}) `)
     if (answer === "") {
       if (paired.length === 0) continue
       return await chooseMachine(paired, deps)
@@ -494,7 +479,7 @@ async function chooseMachine(paired: readonly RemoteRuntimeSummary[], deps: Setu
   if (only !== undefined && paired.length === 1) return only.runtimeId
   for (;;) {
     for (const [index, runtime] of paired.entries()) deps.print(`  ${index + 1}. ${runtime.label}`)
-    const answer = await deps.prompt(`Which machine? Type its number, for example 1: `)
+    const answer = await deps.prompt("Number of the machine, for example 1 (Enter: ask again) ")
     const chosen = /^\d+$/.test(answer) ? paired[Number(answer) - 1] : undefined
     if (chosen !== undefined) return chosen.runtimeId
   }
@@ -542,7 +527,7 @@ async function chooseProject(client: SetupClient, runtime: RemoteRuntimeSummary,
   let signedIn = false
   let next = repository
   for (;;) {
-    const named = next ?? await askRepository(runtime.label, kept?.projectLabel, deps)
+    const named = next ?? await askRepository(kept?.projectLabel, deps)
     next = undefined
     if (named === "") return kept && keep(kept)
     const wanted = ssh && requestedRepositoryName(named)
@@ -565,7 +550,7 @@ async function chooseProject(client: SetupClient, runtime: RemoteRuntimeSummary,
         continue
       }
       deps.print(reason)
-      if (!await confirmSetup(deps, `Sign ${runtime.label} in to GitHub so that it can read ${named}?`, true)) continue
+      if (deps.interactive && !await confirm(deps.prompt, `The machine cannot read ${named}. Sign it in to GitHub?`)) continue
       const signIn = await signInToGitHub(ssh, runtime.label, { ...deps, askSsh: askForSsh(deps) })
       if (signIn.kind === "failed") {
         if (!deps.interactive) throw new Error(signIn.reason, { cause })
@@ -582,21 +567,20 @@ async function chooseProject(client: SetupClient, runtime: RemoteRuntimeSummary,
 }
 
 /** Enter keeps the existing project or skips project work on an empty machine. */
-async function askRepository(machine: string, kept: string | undefined, deps: SetupSteps): Promise<string> {
+async function askRepository(kept: string | undefined, deps: SetupSteps): Promise<string> {
   if (!deps.interactive) return ""
-  const keep = kept === undefined ? ", or press Enter to skip" : `, or press Enter to keep ${kept}`
-  return await deps.prompt(`Which repository should ${machine} clone? Type owner/repo or a git address, for example ${REPOSITORY_EXAMPLE}${keep}: `)
+  return await deps.prompt(`Repository to clone on the machine, for example ${REPOSITORY_EXAMPLE} (Enter: ${kept === undefined ? "skip" : `keep ${kept}`}) `)
 }
 
 /** Asks which of this computer's auth profiles to send, by name or id, and
  *  answers it, or nothing when the person skips, this computer has none, or
  *  no person is at the terminal. */
-async function chooseProfile(machine: string, deps: SetupSteps): Promise<NamedProfile | undefined> {
+async function chooseProfile(deps: SetupSteps): Promise<NamedProfile | undefined> {
   if (!deps.interactive) return undefined
   const profiles = await deps.profiles()
   if (profiles.length === 0) return undefined
   for (;;) {
-    const answer = await deps.prompt(`Which auth profile of this computer should ${machine} use? Type its name (${profiles.map(({ displayName }) => displayName).join(", ")}), or press Enter to skip: `)
+    const answer = await deps.prompt(`Auth profile to send: ${profiles.map(({ displayName }) => displayName).join(", ")} (Enter: skip) `)
     if (answer === "") return undefined
     const profile = namedProfile(profiles, answer)
     if (profile !== undefined) return profile

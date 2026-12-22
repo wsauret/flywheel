@@ -113,7 +113,7 @@ async function signIn(name: string, host: MachineSetupHost): Promise<void> {
       }
       const opened = await Promise.race([host.openUrl(first).catch(() => false), done])
       if (opened === false) host.print(`MCP ${name}: open this sign-in page in a browser on this computer: ${first}`)
-      void host.prompt?.(`Waiting for ${name}. Press Enter to skip: `, { signal: listening.signal }).then(
+      void host.prompt?.(`Sign in to ${name} in the browser (Enter: skip) `, { signal: listening.signal }).then(
         () => skipped.resolve("skipped"),
         (cause: unknown) => { if (!listening.signal.aborted) skipped.reject(cause) },
       )

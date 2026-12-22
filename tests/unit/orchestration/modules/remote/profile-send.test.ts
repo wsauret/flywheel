@@ -87,6 +87,7 @@ function fakeRuntime(options: { readonly profiles: readonly { readonly id: strin
         queueMicrotask(() => publish({ ...view(), settlement: { kind: "completed", operationId, providerId: "chatgpt" } }))
         return { ok: true }
       },
+      "auth.login.answer": ({ providerId }) => ({ kind: "completed", providerId }),
       "auth.login.cancel": () => ({ ok: true }),
       "provider_models.set_auto_enable": ({ queriedProfileId, queriedEligibilityRevision, target, enabled }) => {
         const refusal = options.rejectDefault?.(queriedEligibilityRevision)
@@ -203,7 +204,7 @@ describe("sending a profile to a paired machine", () => {
       },
     })
     expect(result).toBe(true)
-    expect(prompts).toEqual(interactive ? [expect.stringContaining("Enter to skip")] : [])
+    expect(prompts).toEqual(interactive ? [expect.stringMatching(/ \(Enter: skip\) $/)] : [])
     expect(remote.sent.flatMap((request) => request.type === "auth.login.complete" ? [Redacted.value(request.input)] : [])).toEqual([address])
     expect(printed).toContain("ChatGPT: signed in")
     expect(printed.join(" ")).not.toContain(address)
@@ -224,6 +225,31 @@ describe("sending a profile to a paired machine", () => {
     ])
     expect(opened).toEqual([])
     expect(remote.sent.map((mutation) => mutation.type)).toEqual(["auth.profile.select", "auth.login", "auth.login", "auth.login.cancel"])
+  })
+
+  test.each([
+    { answers: [""], ended: "auth.login.answer" },
+    { answers: ["maybe", "Y"], ended: "auth.login.answer" },
+    { answers: ["n"], ended: "auth.login.cancel" },
+  ])("asks before a paid account replaces the free-plan account, and Enter confirms ($answers)", async ({ answers, ended }) => {
+    const remote = fakeRuntime({ profiles: [], providers: [provider("copilot", "GitHub Copilot", 0)], deviceCodeConfirmation: "This replaces the free-plan account." })
+    const { io, printed } = terminal()
+    const providers: ProfileProvider[] = [{ providerId: "copilot", displayName: "GitHub Copilot", credential: { kind: "sign-in" } }]
+    const pending = [...answers]
+    const questions: string[] = []
+    await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, {
+      ...io,
+      prompt: (question, options) => {
+        questions.push(question)
+        const signal = options?.signal
+        if (signal === undefined) return Promise.resolve(pending.shift() ?? "n")
+        // The wait for the browser stays open until the machine's question ends it.
+        return new Promise((_resolve, reject) => { signal.addEventListener("abort", () => reject(new Error("Closed")), { once: true }) })
+      },
+    })
+    expect(remote.sent.map((mutation) => mutation.type)).toEqual(["auth.profile.create", "auth.login", ended])
+    expect(printed).toContain(ended === "auth.login.answer" ? "GitHub Copilot: signed in" : "GitHub Copilot: skipped: the free-plan account stays")
+    expect(questions).toEqual(["Approve the sign-in in the browser (Enter: skip) ", ...answers.map(() => "This replaces the free-plan account. Replace it? (Enter: yes, n: no) ")])
   })
 
   test("without a terminal, cancels account replacement and reports failure when no sign-in can finish", async () => {

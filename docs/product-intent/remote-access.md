@@ -160,7 +160,7 @@ From the terminal of the machine that holds an auth profile, a person sends that
 
 ## PI-REMOTE-037: A person sets up another machine from their own computer
 
-From their own computer, a person sets up another machine with one command whose questions each show an example. Given the person's SSH command, it installs this computer's release there when needed and pairs, with nothing typed on the machine. Without SSH, it shows what to run there and asks for the link shown there. Enter keeps an existing project or skips project work if there is none. With a project, setup prepares its repository, offers to send a profile, and offers to open it. Without a project, setup can still send account settings over SSH.
+From their own computer, a person sets up another machine with one command. Enter means yes at every yes or no question, and other questions say what it does. Given the SSH command, it installs this computer's release there when needed and pairs, with nothing typed there. Without SSH, it shows what to run there and asks for the link shown there. Enter keeps an existing project or, without one, skips project work. With a project, setup prepares its repository and offers to send a profile and open the project. Without one, it can send account settings over SSH.
 
 ## PI-REMOTE-038: A profile send with no person at the terminal sends what it can
 
@@ -172,7 +172,7 @@ When the machine could not read a GitHub repository and the person gave the SSH 
 
 ## PI-REMOTE-040: An agent can run setup with no terminal
 
-With no terminal, setup asks nothing, so an agent can run it and the person can approve sign-ins in the browser. Setup runs the repository's commands over SSH. Only the private file option sends private repository files. Only the profile option sends a profile and Flywheel settings. Other questions take the answer that Enter gives. A question with no such answer stops setup with the option or input it needs. A question that SSH asks also stops setup. Setup never opens the project, and it says how to open it.
+With no terminal, setup asks nothing, so an agent can run it and the person can approve sign-ins in the browser. Setup runs the repository's commands over SSH. Only the private file option sends private repository files. Only the profile option sends a profile and Flywheel settings. Setup answers the other questions with their defaults. A question with no default stops setup with the option or input it needs. A question that SSH asks also stops setup. Setup never opens the project, and it says how to open it.
 
 ## PI-REMOTE-044: Setup prepares a new or existing repository
 
@@ -180,7 +180,7 @@ Over SSH, setup reuses an existing project for the named repository instead of c
 
 ## PI-REMOTE-045: Private repository files travel only with consent
 
-From a matching local clone, setup lists the ignored environment files and the files they name for copying. Inside the clone, setup copies only ignored files outside generated directories. It shows paths, never contents. One answer permits the copy over SSH, and Enter skips it. The copies are private to the account. Paths inside the clone point into the machine's clone. Other paths under this computer's home point into the machine's home. This includes directories and paths that do not exist yet.
+From a matching local clone, setup lists the ignored environment files and the files they name for copying. Inside the clone, setup copies only ignored files outside generated directories. It shows paths, never contents. One answer permits the copy over SSH, and Enter means yes. The copies are private to the account. Paths inside the clone point into the machine's clone. Other paths under this computer's home point into the machine's home. This includes directories and paths that do not exist yet.
 
 ## PI-REMOTE-046: Setup offers to copy Flywheel settings
 

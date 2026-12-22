@@ -9,6 +9,7 @@ import { authStatusCursor, type AuthOperationConfirmation, type AuthOperationSet
 import { isStaleProviderModelMutation, type ProviderModelTarget, type ProviderModelView } from "../../../../protocol/auth/provider-model-preference-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import { cursorKey } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
+import { confirm } from "./confirm.js"
 
 /** Sending an auth profile to a project runtime on a paired machine
  *  (PI-REMOTE-036). The terminal holds the profile; the runtime on the paired
@@ -216,7 +217,7 @@ async function signIn(runtime: SendRuntime, notices: LoginNotices, terminal: Sen
       await stop()
       return needsPerson(profile)
     }
-    const confirmed = await terminal.prompt(`${ended.message} [y/N] `).then((answer) => /^y(es)?$/i.test(answer), () => false)
+    const confirmed = await confirm(terminal.prompt, `${ended.message} Replace it?`).catch(() => false)
     if (!confirmed) {
       await stop()
       return { kind: "skipped", reason: "the free-plan account stays" }
@@ -228,8 +229,8 @@ async function signIn(runtime: SendRuntime, notices: LoginNotices, terminal: Sen
 /** Asks a flow's question before it starts, and answers undefined when the
  *  person leaves it: Ctrl+C, or an empty answer to a question with no default. */
 async function ask(terminal: SendTerminal, prompt: RuntimeAuthLoginPrompt): Promise<string | undefined> {
-  const hint = prompt.placeholder === undefined ? "" : ` (${prompt.placeholder})`
-  const answer = await terminal.prompt(`${prompt.message}${hint}: `).catch(() => undefined)
+  const example = prompt.placeholder === undefined ? "" : `, for example ${prompt.placeholder}`
+  const answer = await terminal.prompt(`${prompt.message}${example} (Enter: ${prompt.allowEmpty === true ? "leave blank" : "skip"}) `).catch(() => undefined)
   return answer === "" && prompt.allowEmpty !== true ? undefined : answer
 }
 
@@ -250,8 +251,8 @@ async function settledOrLeft(runtime: SendRuntime, notices: LoginNotices, termin
     if (listener) answers.push(listener.address)
     if (terminal.interactive) {
       const question = step.kind === "browser"
-        ? terminal.prompt(`${listener ? BROWSER_LOGIN_COPY.waiting : BROWSER_LOGIN_COPY.paste} Press Enter to skip: `, { secret: true, signal: asking.signal })
-        : terminal.prompt("Waiting for the sign-in. Press Enter to skip it: ", { signal: asking.signal })
+        ? terminal.prompt(`${listener ? BROWSER_LOGIN_COPY.waiting : BROWSER_LOGIN_COPY.paste} (Enter: skip) `, { secret: true, signal: asking.signal })
+        : terminal.prompt("Approve the sign-in in the browser (Enter: skip) ", { signal: asking.signal })
       answers.push(question.then((text) => step.kind === "browser" && text ? Redacted.make(text) : undefined, () => undefined))
     }
     if (answers.length === 0) return await settled

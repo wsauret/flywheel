@@ -92,7 +92,7 @@ export async function signInToGitHub(ssh: SshCommand, machine: string, terminal:
   // A wait that the prompt ends because the sign-in ended first never settles.
   const left = terminal.interactive
     ? device.promise
-        .then(() => terminal.prompt("Waiting for GitHub. Press Enter to stop: ", { signal: waiting.signal }))
+        .then(() => terminal.prompt("Approve the GitHub code in the browser (Enter: skip) ", { signal: waiting.signal }))
         .then(() => "left" as const, () => waiting.signal.aborted ? new Promise<never>(() => {}) : "left" as const)
     : new Promise<never>(() => {})
   try {
