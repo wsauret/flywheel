@@ -1,0 +1,24 @@
+src/orchestration/agent-runtime/llm/history/runtime-reminders.ts
+  h_4b47e9e4a8b456 48-49,128
+src/orchestration/agent-runtime/request/prompt/persona-tool-rules.ts
+  h_4b47e9e4a8b456 54-61,63-64,71
+src/orchestration/agent-runtime/request/tool-notice.ts
+  h_4b47e9e4a8b456 17-18,23
+src/orchestration/modules/subagents/execution/prompts.ts
+  h_4b47e9e4a8b456 122-124
+tests/unit/orchestration/agent-runtime/llm/history/runtime-reminders.test.ts
+  h_4b47e9e4a8b456 213,227-228,231,239
+tests/unit/orchestration/agent-runtime/persona-tool-grants.test.ts
+  h_4b47e9e4a8b456 356-357,359-360,363,372-373,378,393
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7fcead04605de016139bb7ec76461b5fb1bff1e5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
