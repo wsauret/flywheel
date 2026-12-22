@@ -9,8 +9,8 @@ Each trial has numbered attempts. S3 layout under `s3://{bucket}/{prefix}/{run_i
 
 - `request.json`: the request. The controller writes it once before the launch and refuses a different request.
 - `auth-ready`: for an SSM handoff only, the controller prepared the parameter before submitting RunTask.
-- `launch.json`: the controller's authoritative launch state: the task ARN, the launch time, and, once ECS confirmed
-  the stop, the exit code. The controller writes it after RunTask returns and again after the stop.
+- `launch.json`: the controller's authoritative launch state: the task ARN, the launch time, and the terminal record
+  with the exit code, if known. The controller writes it after RunTask returns and again when the attempt finishes.
 - `claim.json`: the worker creates it with a conditional write after it read the request and before it executes, so
   an attempt executes at most once.
 - `artifacts/{path}`: the files that `execute` left in its directory.
@@ -20,10 +20,13 @@ Each trial has numbered attempts. S3 layout under `s3://{bucket}/{prefix}/{run_i
 
 The RunTask client token derives from the attempt location, so every RunTask call for an attempt, also from a later
 controller that lost the launch record, names the same task. A result counts only after ECS confirmed a zero exit
-code. Recovery with the same ids reads the newest attempt: a running task is attached, a result with a confirmed zero
-exit is reused, and a result without one is a failure that is never scored and never executed again. An attempt that
-stopped without a result, also after a cancellation, gives the next attempt. Attempts never touch each other's
-objects.
+code. Normal polling can finish before task `STOPPED` only during `DEPROVISIONING`, when ECS reports the configured
+worker container as `STOPPED` with exit code `0`. Result and artifact checks still apply. A requested stop still
+uses the full task stop check.
+
+Recovery with the same ids reads the newest attempt: a running task is attached, a result with a confirmed zero exit
+is reused, and a result without one is a failure that is never scored and never executed again. An attempt that
+stopped without a result, also after a cancellation, gives the next attempt. Attempts never touch each other's objects.
 
 Permissions: the controller needs `ecs:RunTask`, `ecs:DescribeTasks`, `ecs:StopTask`, `iam:PassRole` for the roles of
 the task definition, and `s3:GetObject`, `s3:PutObject`, and `s3:ListBucket` on the prefix. Without `s3:ListBucket`,
@@ -320,7 +323,7 @@ class Fargate:
         self._ecs = boto3.client("ecs", region_name=config.region, config=_CLIENT)
         self._s3 = boto3.client("s3", region_name=config.region, config=_CLIENT)
         self._admission = anyio.Semaphore(config.max_tasks)
-        self._waiting: dict[str, tuple[float, anyio.Event, list[dict]]] = {}
+        self._waiting: dict[str, tuple[float, anyio.Event, list[dict], bool]] = {}
         self._polling = False
         # Why this controller launches nothing more: a task may run that it does not track.
         self._halted: str | None = None
@@ -520,7 +523,7 @@ class Fargate:
             LOGGER.warning("StopTask failed for task %s: %s", record.arn, type(error).__name__)
         await anyio.to_thread.run_sync(self._discard_auth, attempt)
         with anyio.move_on_after(_STOP_WAIT_SECONDS):
-            stopped = self._stopped(record, await self._watch(record))
+            stopped = self._stopped(record, await self._watch(record, wait_for_task_stop=True))
             try:
                 await anyio.to_thread.run_sync(self._save, attempt, stopped)
             except CloudTrialError as error:
@@ -531,15 +534,18 @@ class Fargate:
         LOGGER.warning("Halted admission: ECS did not confirm that task %s of %s stopped", record.arn, attempt.root)
         return None
 
+    def _worker_container(self, task: dict) -> dict:
+        return next((item for item in task.get("containers", []) if item.get("name") == self._config.container), {})
+
     def _stopped(self, record: _Launch, task: dict) -> _Launch:
-        details = next((item for item in task.get("containers", []) if item.get("name") == self._config.container), {})
+        details = self._worker_container(task)
         reason = f"stop code {task.get('stopCode')}: {task.get('stoppedReason', '')} {details.get('reason', '')}"
         return replace(record, stopped=True, exit_code=details.get("exitCode"), reason=reason.strip())
 
-    async def _watch(self, record: _Launch) -> dict:
-        """Wait until the shared poller sees the task stopped or gone."""
+    async def _watch(self, record: _Launch, *, wait_for_task_stop: bool = False) -> dict:
+        """Wait until the shared poller sees an eligible exit or the task is gone."""
         assert record.arn is not None
-        entry = (record.launched, anyio.Event(), [])
+        entry = (record.launched, anyio.Event(), [], wait_for_task_stop)
         self._waiting[record.arn] = entry
         if not self._polling:
             self._polling = True
@@ -563,7 +569,7 @@ class Fargate:
                 for offset in range(0, len(arns), _DESCRIBE_LIMIT):
                     chunk = arns[offset : offset + _DESCRIBE_LIMIT]
                     try:
-                        stopped, missing = await anyio.to_thread.run_sync(self._describe, chunk)
+                        finished, missing = await anyio.to_thread.run_sync(self._describe, chunk)
                     except CloudTrialError as error:
                         failures += 1
                         if failures == 1:
@@ -573,9 +579,12 @@ class Fargate:
                         LOGGER.info("DescribeTasks recovered after %d failed calls", failures)
                         failures = 0
                     for arn in chunk:
-                        launched, event, outcome = waiting[arn]
-                        if arn in stopped:
-                            outcome.append(stopped[arn])
+                        launched, event, outcome, wait_for_task_stop = waiting[arn]
+                        if arn in finished:
+                            task = finished[arn]
+                            if wait_for_task_stop and task.get("lastStatus") != "STOPPED":
+                                continue
+                            outcome.append(task)
                         elif arn in missing and time.time() - launched > _CONSISTENCY_SECONDS:
                             outcome.append({"stoppedReason": "ECS no longer reports this task"})
                         else:
@@ -587,10 +596,19 @@ class Fargate:
     def _describe(self, arns: list[str]) -> tuple[dict[str, dict], set[str]]:
         with _aws_errors():
             response = self._ecs.describe_tasks(cluster=self._config.cluster, tasks=arns)
-        stopped = {task["taskArn"]: task for task in response.get("tasks", []) if task.get("lastStatus") == "STOPPED"}
+        finished = {}
+        for task in response.get("tasks", []):
+            status = task.get("lastStatus")
+            if status == "DEPROVISIONING":
+                worker = self._worker_container(task)
+                if worker.get("lastStatus") != "STOPPED" or worker.get("exitCode") != 0:
+                    continue
+            elif status != "STOPPED":
+                continue
+            finished[task["taskArn"]] = task
         # Only MISSING says that ECS does not know the task. Any other failure leaves its status unknown.
         failures = response.get("failures", [])
-        return stopped, {failure.get("arn", "") for failure in failures if failure.get("reason") == "MISSING"}
+        return finished, {failure.get("arn", "") for failure in failures if failure.get("reason") == "MISSING"}
 
     def _fetch(self, trial: _Trial, directory: Path) -> dict[str, object]:
         with _aws_errors():

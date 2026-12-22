@@ -46,6 +46,8 @@ AUTH_MARKER = b"synthetic-auth-1d93c"
 AUTH_SECRET = b'{"credential":"' + AUTH_MARKER + b'"}'
 AUTH_PREFIX = "/bench/attempt-auth"
 ATTEMPT = "paired/runs/run-1/a1b2/1/"
+STOPPED_WORKER = {"name": CONFIG.container, "lastStatus": "STOPPED", "exitCode": 0}
+DEPROVISIONING = {"lastStatus": "DEPROVISIONING", "containers": [STOPPED_WORKER]}
 Execute = Callable[[dict[str, object], Path], dict[str, object]]
 
 
@@ -93,6 +95,8 @@ class FakeAws:
         # Answers for the next DescribeTasks calls: "error" fails the call, any other value is the failure reason
         # that ECS reports for every task.
         self.describe_glitches: list[str] = []
+        # Override successive reports for tasks whose worker has exited, before reporting the actual task stop.
+        self.describe_stopped_as: list[dict] = []
         self.reads: list[str] = []
         self.fail_first_put: str | None = None
         self.hold_launch = threading.Event()
@@ -222,6 +226,10 @@ class FakeAws:
         with self._lock:
             glitch = self.describe_glitches.pop(0) if self.describe_glitches else None
             tasks = [json.loads(json.dumps(self.tasks[arn])) for arn in params["tasks"] if arn in self.tasks]
+            if glitch is None:
+                for task in tasks:
+                    if task["lastStatus"] == "STOPPED" and self.describe_stopped_as:
+                        task.update(self.describe_stopped_as.pop(0))
         if glitch == "error":
             return None
         if glitch is not None:
@@ -321,18 +329,59 @@ def test_trial_round_trips_through_one_task_without_payload_in_ecs(aws: FakeAws,
     assert json.loads(aws.objects[key]) == {"case": "c1", "secret": SECRET}
 
 
-def test_rerun_reuses_stored_result_without_launching(aws: FakeAws, tmp_path: Path) -> None:
+@pytest.mark.parametrize("deprovisioning", [False, True], ids=["task-stopped", "task-deprovisioning"])
+def test_rerun_reuses_stored_result_without_launching(aws: FakeAws, tmp_path: Path, deprovisioning: bool) -> None:
     """A later controller recovers the stored result and files instead of paying again, for the same request only."""
     aws.execute = _writes_artifacts
+    terminal = {"lastStatus": "STOPPED"}
+    if deprovisioning:
+        sidecar = {"name": "sidecar", "lastStatus": "STOPPED", "exitCode": 1}
+        aws.describe_stopped_as = [DEPROVISIONING | {"containers": [sidecar, STOPPED_WORKER]}, terminal]
     first = asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "c1"}, tmp_path / "first"))
+    described = aws.operations("DescribeTasks")
 
     again = asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "c1"}, tmp_path / "again"))
     with pytest.raises(ValueError, match="different request"):
         asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "changed"}, tmp_path / "changed"))
 
-    assert again == first
-    assert _files(tmp_path / "again") == _files(tmp_path / "first")
-    assert len(aws.operations("RunTask")) == 1
+    assert again == first == {"answer": "c1", "cost": 0.25}
+    assert (
+        _files(tmp_path / "again")
+        == _files(tmp_path / "first")
+        == {
+            "logs/trace.txt": b"case c1",
+            "answer.json": b"{}",
+        }
+    )
+    assert len(aws.operations("RunTask")) == 1 and not aws.stops
+    assert aws.operations("DescribeTasks") == described
+    assert aws.describe_stopped_as == ([terminal] if deprovisioning else []), "observed an unnecessary task stop"
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        pytest.param(DEPROVISIONING | {"containers": []}, id="missing-containers"),
+        pytest.param(
+            DEPROVISIONING | {"containers": [{"name": CONFIG.container, "exitCode": 0}]}, id="missing-worker-status"
+        ),
+        pytest.param(
+            DEPROVISIONING | {"containers": [{"name": CONFIG.container, "lastStatus": "STOPPED"}]}, id="missing-exit"
+        ),
+        pytest.param(DEPROVISIONING | {"containers": [STOPPED_WORKER | {"name": "sidecar"}]}, id="wrong-container"),
+        pytest.param(DEPROVISIONING | {"lastStatus": "RUNNING"}, id="task-running"),
+        pytest.param(DEPROVISIONING | {"lastStatus": "STOPPING"}, id="task-stopping"),
+        pytest.param(
+            DEPROVISIONING | {"containers": [STOPPED_WORKER | {"lastStatus": "RUNNING"}]}, id="worker-running"
+        ),
+    ],
+)
+def test_trial_waits_for_task_stop_without_early_exit_evidence(aws: FakeAws, tmp_path: Path, report: dict) -> None:
+    """A premature or incomplete ECS report cannot release an already published result."""
+    aws.describe_stopped_as = [report, {"lastStatus": "STOPPED"}]
+
+    assert asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "c1"}, tmp_path)) == {"answer": "c1"}
+    assert not aws.describe_stopped_as, "the task stop was not observed"
 
 
 @pytest.mark.parametrize("lost_record", [False, True])
@@ -472,8 +521,13 @@ def _symlink(request: dict[str, object], directory: Path) -> dict[str, object]:
     return {"answer": "x"}
 
 
-def _killed_after_result(aws: FakeAws) -> None:
+def _killed_after_result(aws: FakeAws, *, deprovisioning: bool = False) -> None:
     aws.container = lambda command: aws.run_worker(command) or 137
+    if deprovisioning:
+        aws.describe_stopped_as = [
+            DEPROVISIONING | {"containers": [STOPPED_WORKER | {"exitCode": 137}]},
+            {"lastStatus": "STOPPED"},
+        ]
 
 
 @pytest.mark.parametrize(
@@ -487,7 +541,9 @@ def _killed_after_result(aws: FakeAws) -> None:
         ),
         pytest.param(lambda aws: setattr(aws, "execute", _raises), ("task", 1), 2, id="nonzero-exit"),
         pytest.param(lambda aws: setattr(aws, "execute", _symlink), ("task", 1), 2, id="refused-symlink"),
-        pytest.param(_killed_after_result, ("task", 137), 1, id="killed-after-result"),
+        pytest.param(
+            lambda aws: _killed_after_result(aws, deprovisioning=True), ("task", 137), 1, id="killed-after-result"
+        ),
         pytest.param(
             lambda aws: _killed_after_result(aws) or setattr(aws, "describe_glitches", ["error", "UNKNOWN", "MISSING"]),
             ("task", 137),
@@ -520,6 +576,7 @@ def test_infrastructure_failures_raise_and_resume_retries_only_without_result(
     assert (caught.value.kind, caught.value.exit_code) == failure
     assert (again.value.kind, again.value.exit_code) == failure
     assert len(aws.operations("RunTask")) == launches
+    assert not aws.describe_stopped_as
     assert not directory.exists() or not _files(directory)
 
 
@@ -628,9 +685,17 @@ def test_artifact_paths_that_name_one_local_file_never_publish_wrong_bytes(aws: 
 
 
 @pytest.mark.parametrize("style", ["asyncio", "anyio"])
-@pytest.mark.parametrize(("phase", "relaunches"), [("launching", True), ("running", True), ("published", False)])
+@pytest.mark.parametrize(
+    ("phase", "exit_code"),
+    [
+        ("launching", None),
+        ("running", None),
+        ("published", 143),
+        pytest.param("published", 0, id="published-clean-exit"),
+    ],
+)
 def test_cancellation_stops_owned_task_and_resume_repeats_only_unpublished_work(
-    aws: FakeAws, tmp_path: Path, phase: str, relaunches: bool, style: str
+    aws: FakeAws, tmp_path: Path, phase: str, exit_code: int | None, style: str
 ) -> None:
     """Cancelling a trial stops its task, also mid-launch; a resume executes it again only when it left no result.
 
@@ -650,7 +715,9 @@ def test_cancellation_stops_owned_task_and_resume_repeats_only_unpublished_work(
     elif phase == "running":
         aws.execute = until_stopped
     else:
-        aws.container = lambda command: aws.run_worker(command) or (aws.stopped.wait(5) and 143)
+        aws.container = lambda command: aws.run_worker(command) or (aws.stopped.wait(5) and exit_code)
+        if exit_code == 0:
+            aws.describe_stopped_as = [DEPROVISIONING, {"lastStatus": "STOPPED"}]
     started = {
         "launching": lambda: aws.operations("RunTask"),
         "running": executing.is_set,
@@ -683,18 +750,19 @@ def test_cancellation_stops_owned_task_and_resume_repeats_only_unpublished_work(
 
     assert aws.stops == list(aws.tasks)
     assert len(aws.stops) == 1
+    assert not aws.describe_stopped_as, "cancellation must wait for the task stop"
     if phase == "launching":
         assert [op for op, _ in aws.parameter_calls] == ["PutParameter", "DeleteParameter"]
         assert not aws.parameters
     aws.container, aws.execute = aws.run_worker, lambda request, directory: {"answer": request["case"]}
-    if relaunches:
+    if exit_code in (None, 0):
         result = asyncio.run(run(Fargate(config), tmp_path / "again"))
         assert result == {"answer": "c1"}
     else:
         with pytest.raises(CloudTrialError) as caught:
             asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "c1"}, tmp_path / "again"))
         assert (caught.value.kind, caught.value.exit_code) == ("task", 143)
-    assert len(aws.operations("RunTask")) == (2 if relaunches else 1)
+    assert len(aws.operations("RunTask")) == (2 if exit_code is None else 1)
 
 
 def test_stuck_task_is_stopped_after_max_task_seconds(aws: FakeAws, tmp_path: Path) -> None:
