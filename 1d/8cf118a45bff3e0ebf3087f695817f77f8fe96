@@ -1,0 +1,22 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 653-656
+src/infra/definitions/agent-assets/session-notes.ts
+  h_4b47e9e4a8b456 25,28-33,35-36,55
+src/orchestration/agent-runtime/tools/sessions/recall.ts
+  h_4b47e9e4a8b456 35,48-54
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 597,599
+tests/unit/orchestration/agent-runtime/session-notes-prompts.test.ts
+  h_4b47e9e4a8b456 6,45-46,66,92-96,128-130,136,140,144-145,147,149-152,173,181,183-185,189-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1d8cf118a45bff3e0ebf3087f695817f77f8fe96",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
