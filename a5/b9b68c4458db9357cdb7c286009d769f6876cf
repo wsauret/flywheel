@@ -1,0 +1,16 @@
+README.md
+  h_4b47e9e4a8b456 5-7,32,46,50-52
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 10,30,74,76-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a5b9b68c4458db9357cdb7c286009d769f6876cf",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
