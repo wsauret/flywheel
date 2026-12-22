@@ -14,47 +14,33 @@ const log = Log.create({ service: "continuation-row-conversion" })
 const EARLIER_CONTINUATION_KIND = "session.planned_continuation"
 
 const WorkflowTarget = Schema.Struct({ kind: Schema.Literal("workflow"), workflowId: Schema.NonEmptyString })
-const SessionTarget = Schema.Struct({ kind: Schema.Literals(["chat", "subagent"]), sessionId: Schema.NonEmptyString })
-const OperationIdentity = {
+const SessionTarget = Schema.Struct({ kind: Schema.Literals(["chat", "subagent", "workflow-agent"]), sessionId: Schema.NonEmptyString })
+const LaunchOperation = Schema.Struct({
   kind: Schema.Literal("workflow.launch"),
   key: Schema.NonEmptyString,
   ownerSessionId: Schema.NonEmptyString,
   bindingId: Schema.NonEmptyString,
-}
-const AddressedOperation = Schema.Struct({ ...OperationIdentity, target: WorkflowTarget })
-const EarlierOperation = Schema.Struct({
-  ...OperationIdentity, targetKind: Schema.Literal("workflow"), targetSessionId: Schema.NonEmptyString,
+  target: WorkflowTarget,
 })
-const decodeEarlierRow = Schema.decodeUnknownResult(Schema.Union([
-  Schema.Struct({ version: Schema.Literal(1), sessionId: Schema.NonEmptyString, runId: Schema.NonEmptyString }),
-  Schema.Struct({
-    version: Schema.Literal(2), sessionId: Schema.NonEmptyString, kind: Schema.Literals(["workflow", "chat", "subagent"]),
-    runId: Schema.optionalKey(Schema.NonEmptyString), handoffId: Schema.optionalKey(Schema.NonEmptyString),
-    operations: Schema.optionalKey(Schema.Array(Schema.Union([AddressedOperation, EarlierOperation]))),
-  }),
-  Schema.Struct({
-    version: Schema.Literal(3),
-    target: Schema.Union([WorkflowTarget, SessionTarget, Schema.Struct({ kind: Schema.Literal("workflow-agent"), sessionId: Schema.NonEmptyString })]),
-    runId: Schema.optionalKey(Schema.NonEmptyString), handoffId: Schema.optionalKey(Schema.NonEmptyString),
-    continuesAt: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-    unserved: Schema.optionalKey(Schema.Struct({ model: Schema.NonEmptyString, reason: Schema.Literals([...CAPACITY_WAIT_REASONS, "turned_off"]) })),
-    operations: Schema.optionalKey(Schema.Array(AddressedOperation)),
-  }),
-]), { onExcessProperty: "error" })
+const decodeEarlierRow = Schema.decodeUnknownResult(Schema.Struct({
+  version: Schema.Literal(3),
+  target: Schema.Union([WorkflowTarget, SessionTarget]),
+  runId: Schema.optionalKey(Schema.NonEmptyString), handoffId: Schema.optionalKey(Schema.NonEmptyString),
+  continuesAt: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  unserved: Schema.optionalKey(Schema.Struct({ model: Schema.NonEmptyString, reason: Schema.Literals([...CAPACITY_WAIT_REASONS, "turned_off"]) })),
+  operations: Schema.optionalKey(Schema.Array(LaunchOperation)),
+}), { onExcessProperty: "error" })
 
 function readEarlierRow(stored: InFlightRecord, id: string) {
   const decoded = decodeEarlierRow(stored.payload)
   if (Result.isFailure(decoded)) return undefined
   const row = decoded.success
-  if (row.version === 1) return row.sessionId === id && row.runId === stored.key ? row : undefined
-  if (stored.key !== id) return undefined
-  if (row.operations?.some((operation) => operation.ownerSessionId !== id)) return undefined
-  if (row.version === 2) return row.sessionId === id && (row.kind === "subagent") === (row.runId !== undefined) ? row : undefined
+  if (stored.key !== id || row.operations?.some((operation) => operation.ownerSessionId !== id)) return undefined
   const owner = row.target.kind === "workflow" ? row.target.workflowId : row.target.sessionId
   return owner === id ? row : undefined
 }
 
-/** Converts the continuation rows that builds before 2026-12-21 wrote. A row
+/** Converts the continuation rows that releases through v0.1.7 wrote. A row
  *  of a capacity wait becomes the wait's own cell. A row of a planned
  *  replacement becomes the state that owes the same work its continuation:
  *  the session is active again, and a workflow has its hosted cell. A row that
@@ -76,12 +62,12 @@ export async function convertContinuationRows(input: {
         log.warn("a continuation row has a shape this release cannot convert; it is left in place", { sessionId: id, version: String(stored.payload.version) })
         continue
       }
-      const capacity = row.version === 3 && row.continuesAt !== undefined
+      const capacity = row.continuesAt !== undefined
         ? { continuesAt: row.continuesAt, unserved: row.unserved }
         : undefined
-      const owed = row.version !== 1 && row.handoffId !== undefined
+      const owed = row.handoffId !== undefined
       if ((capacity !== undefined || owed) && await manager.isPendingDeletion(id)) continue
-      const kind = row.version === 3 ? row.target.kind : row.version === 2 ? row.kind : "subagent"
+      const { kind } = row.target
       if (capacity !== undefined) {
         if (kind !== "workflow" && (await manager.read(id))?.kind === kind) {
           const { continuesAt, unserved } = capacity
@@ -92,7 +78,7 @@ export async function convertContinuationRows(input: {
       } else if (owed && (kind === "chat" || kind === "subagent") && (await manager.read(id))?.kind === kind) {
         await manager.updateLifecycleState(id, "active")
         for (const operation of row.operations ?? []) {
-          const workflowId = "target" in operation ? operation.target.workflowId : operation.targetSessionId
+          const { workflowId } = operation.target
           const launch = (await runs.readOpen(workflowId))?.launchedFrom
           // An unpublished launch still belongs to the conversation writer.
           if (launch?.parentSessionId !== id || launch.toolUseId !== operation.bindingId || await manager.isPendingDeletion(workflowId)) continue

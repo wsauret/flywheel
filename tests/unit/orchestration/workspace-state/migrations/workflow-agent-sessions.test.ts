@@ -175,7 +175,7 @@ test("a workflow from before control facts converts to a degraded run and the wo
   const f = legacyWorkflowFixture(root)
   const usage = f.store.append({ aggregateId: "session:old", sessionId: "old", type: "model.usage.measured", version: 3, actor: "provider", timestamp: 4,
     payload: JSON.parse('{"totalCostUsd":0.1,"billedCostUsd":0.1,"inputTokens":10,"outputTokens":5,"cacheReadTokens":0,"cacheCreateTokens":0,"reasoningTokens":0,"budgetStreamId":"shared"}') })
-  f.store.putInFlight("old", "session.planned_continuation", "old", JSON.parse('{"version":2,"sessionId":"old","kind":"workflow","handoffId":"planned-handoff"}'))
+  f.store.putInFlight("old", "session.planned_continuation", "old", JSON.parse('{"version":3,"target":{"kind":"workflow","workflowId":"old"},"handoffId":"planned-handoff"}'))
   f.store.close()
   // Releases before 2026-07-22 kept workflow progress in the session
   // aggregate and wrote no workflow control facts.
