@@ -1,0 +1,88 @@
+bench/README.md
+  h_4b47e9e4a8b456 17-18
+bench/chat-ab/README.md
+  h_4b47e9e4a8b456 360-412,415,418
+bench/chat-ab/campaign-subject.ts
+  h_4b47e9e4a8b456 187-242,246-272,274-324
+bench/chat-ab/chat-family.ts
+  h_4b47e9e4a8b456 9,22,51
+bench/chat-ab/chat-store.ts
+  h_4b47e9e4a8b456 26,34,38
+bench/chat-ab/guidance-auth.ts
+  h_4b47e9e4a8b456 1-162
+bench/chat-ab/guidance-campaign.ts
+  h_4b47e9e4a8b456 11,16,18-19,29,71
+bench/chat-ab/guidance-capacity.ts
+  h_4b47e9e4a8b456 1-151
+bench/chat-ab/guidance-report.ts
+  h_4b47e9e4a8b456 40-43,47-74
+bench/chat-ab/guidance-trial.ts
+  h_4b47e9e4a8b456 1-244
+bench/chat-ab/guidance.ts
+  h_4b47e9e4a8b456 31
+bench/chat-ab/tasks.ts
+  h_4b47e9e4a8b456 11,263-268,272,299-300,309,311-313,393
+bench/evals/Dockerfile.guidance
+  h_4b47e9e4a8b456 1-42
+bench/evals/guidance_image.py
+  h_4b47e9e4a8b456 1-177
+bench/evals/src/paired_evals/__init__.py
+  h_4b47e9e4a8b456 34-60,221-229,241-244
+bench/evals/src/paired_evals/cli.py
+  h_4b47e9e4a8b456 28,53,66-70,195,201,224,243,246,252
+bench/evals/src/paired_evals/compare.py
+  h_4b47e9e4a8b456 204-209,212
+bench/evals/src/paired_evals/execute.py
+  h_4b47e9e4a8b456 1,12,15,25,27-40,44,47,51,62-117,132-135,137,154,156-185,189,199-211,215-216,224-225,230-236,241-272,305,308,315-323,325-326,328-331,335-354,359,366-367,374-375,387-390,396-413,415-416,418-443
+bench/evals/src/paired_evals/fargate.py
+  h_4b47e9e4a8b456 17-18,69-70,237-240,332,367-373,534-536,605-609,617-626
+bench/evals/src/paired_evals/recovery.py
+  h_4b47e9e4a8b456 1-96
+bench/evals/src/paired_evals/remote.py
+  h_4b47e9e4a8b456 27,98-104
+bench/evals/suites/guidance.py
+  h_4b47e9e4a8b456 1,3-4,7,26,31-34,36,40-42,45,51-54,56-58,101,105-174,177-179,201-202,212,221,224,231-395,398-432,435-448,454-480,501,509-517,546-552,554,567,586-589
+bench/evals/tests/fixture_suite.py
+  h_4b47e9e4a8b456 9-11,14-27,46,48,50-57,76-97,112-114,116-148
+bench/evals/tests/test_cli.py
+  h_4b47e9e4a8b456 3,10,14-18,97-231,324-325
+bench/evals/tests/test_fargate.py
+  h_4b47e9e4a8b456 24,394-423
+bench/evals/tests/test_guidance.py
+  h_4b47e9e4a8b456 7,13,16,18,20-21,23-25,197,202-212,230-231,334-337,363-388,390-405,408-411,413-432,434-694
+bench/evals/tests/test_guidance_image.py
+  h_4b47e9e4a8b456 1-110
+bench/evals/tests/test_recovery.py
+  h_4b47e9e4a8b456 1-145
+bench/evals/tests/test_remote.py
+  h_4b47e9e4a8b456 8,56-64,69,87-94,96-99,103-107
+knip.jsonc
+  h_4b47e9e4a8b456 10
+knip.production.jsonc
+  h_4b47e9e4a8b456 14-15
+package.json
+  h_4b47e9e4a8b456 126
+src/orchestration/app-service/auth/headless/benchmark-auth-file.ts
+  h_4b47e9e4a8b456 257,288-294,304-306,308,329-330,332,336-338,342-347,351-353,441,537
+src/orchestration/modules/development/benchmark/execution/headless-execution.ts
+  h_4b47e9e4a8b456 7,77-82,160,163,252,255-256,276-296,325,330-331,334-343,372,406,434-437
+tests/unit/bench/campaign-subject.test.ts
+  h_4b47e9e4a8b456 3,12,16-43
+tests/unit/bench/guidance-auth.test.ts
+  h_4b47e9e4a8b456 1-144
+tests/unit/bench/guidance-score.test.ts
+  h_4b47e9e4a8b456 2,4,10-11,14-15,17,320-446
+tests/unit/orchestration/modules/development/benchmark/execution/headless-execution.test.ts
+  h_4b47e9e4a8b456 106,120,122,195-199,489-499
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2dfd227d186d80a283c5b3b9db82d3ca76b02b17",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
