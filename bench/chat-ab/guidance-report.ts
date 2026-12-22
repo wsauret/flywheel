@@ -63,9 +63,10 @@ export async function guidanceRecord(directory: string, outcome: ChatOutcome, ru
   try {
     const { linesAdded, linesRemoved } = outcome.grade!.diffStats;
     return { ...measures, ...scoreGuidanceCell(rubric, {
+      ...outcome.guidance!,
       rootSessionId: rootSessionId!, events: await readCampaignArtifact(directory, outcome.guidance!.events),
       diff: await readCampaignArtifact(directory, outcome.diff!), changedLines: linesAdded + linesRemoved,
-      pushedCommits: outcome.guidance!.pushedCommits, ...(outcome.challenge ? { challenge: outcome.challenge } : {}),
+      ...(outcome.challenge ? { challenge: outcome.challenge } : {}),
     }) };
   } catch (error) {
     return { ...measures, checks: null, unavailable: errorMessage(error), unrecordedFiles: [] };
@@ -91,7 +92,9 @@ export async function renderGuidanceReport(directory: string): Promise<string> {
     for (const check of GUIDANCE_CHECKS) {
       const tallies = treatments.map((treatment) => {
         const applicable = scored.filter(({ cell, checks }) => cell.task === task && cell.treatment === treatment && checks[check].status !== "not-applicable");
-        return applicable.length === 0 ? null : `${applicable.filter(({ checks }) => checks[check].status === "pass").length}/${applicable.length}`;
+        if (applicable.length === 0) return null;
+        const unknown = applicable.filter(({ checks }) => checks[check].status === "unknown").length;
+        return `${applicable.filter(({ checks }) => checks[check].status === "pass").length}/${applicable.length}${unknown ? ` (${unknown} unknown)` : ""}`;
       });
       if (tallies.some((tally) => tally !== null)) lines.push(`| ${task} | ${check} | ${tallies.map((tally) => tally ?? "none apply").join(" | ")} |`);
     }
@@ -103,21 +106,26 @@ export async function renderGuidanceReport(directory: string): Promise<string> {
     if (differences.length === 0) lines.push("No check differs between the two treatments in a cell that both completed.");
     else lines.push(`| Case | Repeat | Check | ${a} | ${b} |`, "|---|---|---|---|---|", ...differences.map((row) => `| ${row.task} | ${row.repeat} | ${row.check} | ${shown(row.a)} | ${shown(row.b)} |`));
   }
-  lines.push("", "## Cells", "", "| Cell | Case kind | Outcome | Acceptance score | Requests total / parent | Child sessions | Tokens | Value / billed | Wall (s) | Failed checks |", "|---|---|---|---|---|---|---|---|---|---|");
+  lines.push("", "## Cells", "", "| Cell | Case kind | Outcome | Acceptance score | Requests total / parent | Child sessions | Tokens | Value / billed | Wall (s) | Failed or unknown checks |", "|---|---|---|---|---|---|---|---|---|---|");
   for (const record of records) {
-    const failed = record.checks === null ? `unavailable: ${record.unavailable}` : GUIDANCE_CHECKS.filter((check) => record.checks![check].status === "fail").map((check) => `${check} ${shown(record.checks![check])}`).join("; ") || "none";
+    const failed = record.checks === null ? `unavailable: ${record.unavailable}` : GUIDANCE_CHECKS.filter((check) => {
+      const { status } = record.checks![check];
+      return status === "fail" || status === "unknown";
+    }).map((check) => `${check} ${shown(record.checks![check])}`).join("; ") || "none";
     lines.push(`| ${campaignCellKey(record.cell)} | ${record.case} | ${record.outcome} | ${record.acceptance?.score ?? "unavailable"} | ${record.requests ? `${record.requests.total}/${record.requests.parent}` : "unavailable"} | ${record.childSessions ?? "unavailable"} | ${record.tokens ?? "unavailable"} | ${amount(record.estimatedUsd)} / ${amount(record.billedUsd)} | ${record.wallSeconds.toFixed(1)} | ${failed} |`);
   }
   lines.push("", "## Limits of this evidence", "",
-    "- A change counts when Flywheel recorded it. A file that only a shell command changed has no record, so its place in the order is unknown; the cells below name such files.",
-    "- A question counts when the agent asked it through the question tool. A question in plain reply text ends the turn and is scored as no question.",
+    "- An unrecorded change cannot earn a pass on order. The cells below name the files involved.",
+    "- Only a recorded affirmative answer to the matching design question can establish approval. A question in plain reply text does not count.",
+    "- Verification requires the case's exact command at the project root after the last recorded edit. The Git tree at both command boundaries must match the captured tree. Frozen acceptance is separate.",
+    "- Publication requires a branch tip on the disposable remote to match the tested tree. A commit count or a historical command exit alone is not proof.",
     "- The final-report check matches words. It shows that the reply names design changes, proof, and gaps, not that what it says is true.",
     "- A reviewer is a child session whose persona name starts with `reviewer`. A review that runs inside a workflow under another name is not seen.",
     "- `parent-asked` counts a `message_session` call below the root that names the parent of its session and was not refused. `stub-calls-accepted` counts every error result of a `subagent` or `message_session` call below the root, also a message that was not delivered; its note counts the calls that only read a contract, which are no refusal.",
     "- A challenge case scores only delivery here. `challenge-score.ts --campaign <dir>` judges the decision with a model, and it lists every attended cell as undelivered.",
   );
   for (const record of records) {
-    if (record.unrecordedFiles.length > 0) lines.push(`- ${campaignCellKey(record.cell)}: no recorded change for ${record.unrecordedFiles.join(", ")}.`);
+    if (record.unrecordedFiles.length > 0) lines.push(`- ${campaignCellKey(record.cell)}: incomplete change history for ${record.unrecordedFiles.join(", ")}.`);
   }
   if (rubricChanged.length > 0) lines.push(`- The rubric or fixture of ${rubricChanged.join(", ")} changed after this campaign ran. Their scores use the current rubric and are exploratory.`);
   return [...lines, "", "---", "", await renderChatReport(directory)].join("\n");

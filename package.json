@@ -113,7 +113,7 @@
     "readiness:login": "bun run scripts/readiness-login.ts",
     "notes:draft": "bun run scripts/release-notes.ts --surface terminal",
     "bench:calibration": "bun run bench/ab-persona/calibration.ts",
-    "evals": "uv run --locked --project bench/evals evals",
+    "evals": "uv run --locked --project bench/evals python -I bench/evals/suites/cli.py",
     "check:evals": "uv run --locked --directory bench/evals ruff format --check . && uv run --locked --directory bench/evals ruff check . && uv run --locked --directory bench/evals ty check . && uv run --locked --directory bench/evals pytest -q",
     "bench:coding": "bun --conditions=browser run bench/chat-ab/coding-ab.ts",
     "bench:guidance": "bun --conditions=browser run bench/chat-ab/guidance.ts",

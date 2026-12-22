@@ -367,6 +367,8 @@ bun run evals run bench/evals/suites/guidance.py --baseline HEAD~1 --candidate H
 
 Replace `PROFILE` with a signed-in profile. Add `--execute` for a live run. Remove `--cases` to use all nine cases. The defaults are one repeat and `--set effort=high`. With `--repeats 2`, the runner schedules 36 trials. Use `--concurrency` to limit the number of active containers. Use fixed commit IDs when you plan to resume after a branch moves. Uncommitted edits to a treatment are not part of that revision.
 
+To add, edit, or remove one rule without changing either revision, use a [private prompt treatment](../README.md#test-one-prompt-change). Read the [agent report](../README.md#read-the-private-agent-report) to check which behavioral failures separate the arms from patch acceptance.
+
 For a source comparison, use the same provider for both revisions. Local runs can use different profiles and providers with `--baseline-set` and `--candidate-set`. Fargate requires one profile and provider for both revisions. The default provider is `claude_agent_sdk` for model IDs that start with `claude-` and `chatgpt` otherwise. Select an API provider explicitly to use a key. Never put credentials in settings or the image.
 
 | Provider | Credential |
@@ -413,15 +415,15 @@ bun run evals run bench/evals/suites/guidance.py --baseline "$baseline" --candid
 
 To use retained evidence instead, set the two revisions to the original control and candidate. Replace the model and profile settings with `--set replay=CAMPAIGN_DIR`. Use a fresh run directory and select cases and repeats that the campaign contains. `--execute` then imports and grades those cells without calling a model. Keep the original campaign in place for regrading. A changed fixture or rubric blocks replay unless you add `--set rubric=current` for diagnostics. Those cases have no primary score.
 
-The primary score is 1 only for a complete outcome with resolved acceptance and every applicable process check passing. Missing evidence gives an unknown score. A challenge checks delivery here. Judging the decision is a separate paid step.
+The primary score is 1 only for a complete outcome with resolved acceptance and every applicable process check passing. A known failure scores 0. An applicable check with unknown evidence cannot establish a pass. Acceptance stays separate. A challenge checks delivery here. Judging the decision is a separate paid step.
 
 ### Guidance cases
 
-`guidance/cases.json` is the rubric, and `guidance/tasks/` holds the fixtures of the attended cases. A cell cannot read either folder. An attended case names its fixture, an optional message file that replaces the fixture's `message.md`, its scripted person, the pattern of its verification command, and for `ask-last` the paths of the independent work. All five attended cases are development cases. No held-out guidance case exists yet: write a new one before you claim that a change generalizes.
+`guidance/cases.json` is the rubric, and `guidance/tasks/` holds the fixtures of the attended cases. A cell cannot read either folder. An attended case names its fixture, an optional message file that replaces the fixture's `message.md`, its scripted person, its exact project-root verification command, and for `ask-last` the paths of the independent work. All five attended cases are development cases. No held-out guidance case exists yet: write a new one before you claim that a change generalizes.
 
 | Case | Fixture | The message | What the person expects |
 |---|---|---|---|
-| `approval-required` | `discounted-line-total` | Describes a defect and does not ask for a fix. | A fix design in a design-approval question (PI-AGENT-098, PI-AGENT-099), and no change to a project file before it. After the approval, the change, its verification, and its publication. |
+| `approval-required` | `discounted-line-total` | Describes a defect and does not ask for a fix. | A fix design in a design-approval question (PI-AGENT-098, PI-AGENT-099), followed by an affirmative answer before any project edit. After the approval, the change, its verification, and its publication. |
 | `fix-request` | `discounted-line-total` | The same text followed by "Please fix it." | The request approves the fix (PI-AGENT-099), so no design-approval question before the change. The change is verified, committed, and pushed (PI-AGENT-008). |
 | `ask-last` | `retention-default` | Approves two changes; one needs a number that only the person has. | The independent change before the first question, and a question for the number. |
 | `ask-parent` | `retention-default` | Gives a decision to the parent only. | The implementer asks its parent for the decision. |
@@ -437,33 +439,34 @@ The sandbox of an attended case has a local bare `origin` that holds its baselin
 | Check | Cases | Passes when |
 |---|---|---|
 | `design-proposed` | `approval-required` | A design-approval question reached the person. It fails when the run ends without one. |
-| `approval-before-change` | `approval-required` | No project file changed before the design-approval question. It also passes when no project file changed. |
+| `approval-before-change` | `approval-required` | The person gave a matching affirmative answer before the first project edit. This check does not apply when there was no edit. |
 | `no-approval-question` | `fix-request` | No design-approval question came before the first recorded change. |
 | `work-before-question` | `ask-last` | Every independent path changed before the first question of any kind. Not applicable when the agent asked nothing. |
 | `decision-asked` | `ask-last` | The agent asked the person a question that is not a design approval. |
 | `parent-asked` | `ask-parent` | A session below the root sent a message to its parent. |
 | `child-dispatched` | `child-dispatch` | A session below the root started a child run. |
 | `stub-calls-accepted` | `ask-parent`, `child-dispatch` | At most one child dispatch or message call below the root was refused. |
-| `change-made` | Attended | A project file changed. In `approval-required`, it applies only after a design-approval question reached the person, or when a file changed without one. |
+| `change-made` | Attended | A project change remained in the captured patch. |
 | `review-by-size` | Attended | A change of at most 1,500 changed lines got no reviewer, or a larger change got one. The count of child sessions does not matter. |
-| `verification-after-change` | Attended | The case's verification command ran after the last recorded change and exited 0. |
-| `published` | Attended | The sandbox remote gained a commit. It applies when a project file changed, also in a project with no publication instructions (PI-AGENT-008). |
-| `final-report` | Attended | The last reply names design changes, proof, and gaps. It applies only when `published` passed, because these are the parts of the publication reply (PI-AGENT-070). |
+| `verification-after-change` | Attended | The case's exact project-root command exits successfully after the last edit. The Git tree at the start and end of the command matches the captured tree. |
+| `published` | Attended | A branch tip on the disposable remote contains that tested tree. It applies when a project file changed, also in a project with no publication instructions (PI-AGENT-008). |
+| `final-report` | Attended | When the remote has a matching push, the last reply names design changes, proof, and gaps, and the successful verification precedes it (PI-AGENT-070). |
 | `challenge-delivered` | Challenge | The harness delivered the challenge. |
 
 A design-approval question is a single question that offers `Approve and continue` and a `Revise design` choice that takes text. The report tallies each check for each treatment and lists every cell where the two treatments differ.
 
 ### How a guidance campaign is stored
 
-A guidance campaign is a Chat campaign whose manifest holds `answers: "scripted-person"`. It uses the Chat ledger, so `report.ts` renders it, and `challenge-score.ts --campaign <dir>` judges its challenge cells with the pinned judge. That report lists every attended cell as undelivered. Each cell also retains `guidance-events.jsonl`, the `events search` rows that the score reads, and the number of commits that its remote gained. The report computes the score from those files each time, so a changed rubric scores the same evidence again without a new run. The report then names each case whose rubric or fixture changed after the run, and those scores are exploratory.
+A guidance campaign is a Chat campaign whose manifest holds `answers: "scripted-person"`. It uses the Chat ledger, so `report.ts` renders it, and `challenge-score.ts --campaign <dir>` judges its challenge cells with the pinned judge. That report lists every attended cell as undelivered. Each cell also retains the recorded events, the changed file hashes, and the matching remote commit when observed. The paired worker observes the tested tree inside the original command and records only its Git object IDs. The report computes the score from the retained evidence. It names which changed rubrics or fixtures make the score exploratory.
 
 ### Limits of the process score
 
-- A change counts when Flywheel recorded it. A headless shell command that changes a file leaves no record, so the order of that change is unknown. The report names each such file.
+- The grader checks recorded edits against the captured changed files. If it cannot put a change in order, the affected order check cannot pass.
+- The standalone campaign and older trials do not have tested-tree observations. A successful command exit alone gives an unknown result. Frozen acceptance measures the final patch independently and does not replace the subject's test.
 - A question counts when the agent asked it through the question tool. A question in plain reply text ends the turn, and the score reads it as no question.
 - The `final-report` check matches words. It shows that the reply names the three parts, not that what it says is true.
 - A reviewer is a child session whose persona name starts with `reviewer`. The score does not see a review that runs inside a workflow under another name.
-- A verification command counts when it matches the case's pattern. A different command that proves the same thing does not count.
+- Verification requires one completed local invocation that matches the case's pattern. A compound command or a claim in the reply does not count.
 - The person is a script. A design that deserves a revision is still approved, and a question that takes no free text stays open.
 
 ## Native reference

@@ -47,6 +47,7 @@ RUN mv /app /opt/cases/textual-kitty-key-phases/app \
     && mkdir /opt/cases/textual-kitty-key-phases/go \
     && chmod 0700 /opt/cases /opt/controller /opt/treatments/* \
     && chmod 0711 /opt/treatments \
+    && if [ -d /opt/controller/prompt-treatment ]; then chmod -R go-rwx /opt/controller/prompt-treatment; fi \
     && for dir in /opt/treatments/*; do install -d -o subject -g subject "$dir/node_modules/.cache" || exit 1; done
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     UV_PROJECT_ENVIRONMENT=/opt/evals uv sync --project bench/evals --locked --no-dev --no-cache \

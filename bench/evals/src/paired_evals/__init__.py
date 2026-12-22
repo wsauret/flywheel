@@ -10,11 +10,18 @@ version and its metric definitions. A resume refuses a run whose identity drifte
 content drifted, so that a saved observation is never reused for an input that it did not measure.
 """
 
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
-from typing import Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, TypeAlias
+
+if TYPE_CHECKING:
+    from paired_evals.compare import Report
+    from paired_evals.execute import TrialRow
+    from paired_evals.grading import Grade
+    from paired_evals.planning import Plan
 
 JSON: TypeAlias = None | bool | int | float | str | list["JSON"] | dict[str, "JSON"]
 """A value that `json.dumps` writes without loss."""
@@ -24,11 +31,32 @@ ARMS: tuple[Arm, Arm] = ("baseline", "candidate")
 
 Goal = Literal["higher", "lower", "descriptive"]
 
+ReportCallback: TypeAlias = Callable[[Path, "Report", Mapping[str, "TrialRow"], "Grade", Path], None]
+"""Write a suite's private, versioned agent report for the exact saved grade."""
+
+ComparisonGate: TypeAlias = Callable[[Path, "Plan", Mapping[str, "TrialRow"]], Mapping[str, str] | None]
+"""Return bounded eligibility reasons keyed by code, or None if the suite's gate does not apply."""
+
 _ID_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 
 
 class EvalsError(Exception):
     """A suite or controller refusal the command can show without a traceback."""
+
+
+class TrialFailure(EvalsError):  # noqa: N818 - bounded producer failure signal
+    """Report why an attempt was not measured, without forwarding diagnostics."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        """Bind the producer's non-secret failure kind to a human-readable message."""
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", kind):
+            raise ValueError("invalid trial failure kind")
+        self.kind = kind
+        super().__init__(message)
+
+    def __repr__(self) -> str:
+        """Expose only the kind in the retained Inspect error envelope."""
+        return f"TrialFailure({self.kind!r})"
 
 
 class Throttled(EvalsError):  # noqa: N818 - public signal for an unmeasured trial
@@ -234,6 +262,20 @@ class Suite:
         separate_measured_cost: Report known observation amounts separately from all-attempt totals.
         cloud_auth: Export an access-only snapshot for a new cloud attempt, using the planned trial identity.
             Called only with SSM auth enabled. The suite validates the selection before returning the bytes.
+        report: Optional agent report callback. Receives ``(run_dir, comparison, rows, grade, output)`` after
+            an executed run, executed resume, or grade, including partial results. ``rows`` includes only
+            unique slots with the planned identity, including unmeasured rows. Treat the inputs as read-only.
+            Write a versioned ``index.json`` object and any relative JSON or JSONL details inside the empty
+            staging directory ``output``. Select safe fields rather than copying inputs: observations and error
+            text (including ``comparison["attempts"][i]["failure_reasons"]``) can hold private content.
+            The controller publishes the complete directory and prints the index path. Callback failure does
+            not change the saved grade or verdict.
+        needs_admission: Opt a treatment into durable controller admission evidence.
+        observation_gap: Return a bounded reason for retrying an observation while retaining its evidence.
+        comparison_gate: Check clean saved records for additional comparison requirements. Save the result
+            with the grade so read-only compare never needs to import the suite named by a run.
+        historical_cases: Exact previously planned case inputs the current grader can still read. Only
+            regrading accepts them; choosing case inputs for new runs and resuming always use current cases.
     """
 
     name: str
@@ -253,6 +295,11 @@ class Suite:
     interpretation: str | None = None
     separate_measured_cost: bool = False
     cloud_auth: Callable[[Trial], bytes] | None = None
+    report: ReportCallback | None = None
+    needs_admission: Callable[[Treatment], bool] | None = None
+    observation_gap: Callable[[Observation], str | None] | None = None
+    comparison_gate: ComparisonGate | None = None
+    historical_cases: Sequence[Case] = ()
 
     def __post_init__(self) -> None:
         """Refuse repeated case ids and a concurrency cap below one.

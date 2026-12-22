@@ -13,6 +13,7 @@ import { preparedFlywheelInvocation, type CampaignInvocationCapture, type Campai
 import { validateGuidanceSnapshot } from "./guidance-auth.js";
 import type { GuidanceThrottle } from "./guidance-capacity.js";
 import { REPO_ROOT } from "./harness-paths.js";
+import { openWorkerPromptSource, workerPromptCapture } from "./worker-prompt.js";
 import {
   prepareWorkerOutput, publishWorkerArtifacts, workerCapacity, WorkerCommit, workerProgress, WorkerRequest,
   workerStagedAuth, workerStrict, workerSubjectContext, workerSubjectScope,
@@ -80,7 +81,7 @@ async function executeTrial(
   workspace: string, directory: string, progress: Progress,
 ): Promise<number> {
   const source = join("/opt/treatments", request.revision);
-  await chmod(source, 0o755);
+  const selection = await openWorkerPromptSource(REPO_ROOT, source, request);
   const launcher = await createCliLauncher();
   try {
     let promptStarted = false;
@@ -100,7 +101,10 @@ async function executeTrial(
         if (exit.ownership === "surrendered") wallSeconds = (performance.now() - started) / 1000;
       }, () => clearTimeout(timer));
     });
-    const subject = await workerSubjectContext(isolated, workspace, PROJECT, directory, { GOPATH: "/opt/subject-go" });
+    const subject = await workerSubjectContext(isolated, workspace, PROJECT, directory, {
+      GOPATH: "/opt/subject-go",
+      ...(selection?.nativeProject ? { FLYWHEEL_EVAL_PROJECT_ROOT: PROJECT } : {}),
+    });
     const run = ownedCommandRunner(isolated);
     const git = async (...args: string[]) => {
       const result = await run(["git", "--no-replace-objects", ...args], { cwd: PROJECT, env: subject.env });
@@ -158,8 +162,18 @@ async function executeTrial(
     }
     if (status === null) return failureCodes.subject;
     progress.enter("capture");
-    let patch: Awaited<ReturnType<typeof captureCodingPatch>> | null = null;
+    const audit = workerPromptCapture(request, selection, capture.executions, directory, subject.projectRoot,
+      invocation.searchEvents.bind(undefined, subject));
     let lookupEvidence: Awaited<ReturnType<typeof captureCodingPatch>> | null = null;
+    try {
+      // Store rows contain input and hydrated output from the isolated session tree, including children.
+      const lookup = await audit.search(undefined, AUDIT_EVENTS, join(directory, "lookup-events.jsonl"));
+      lookupEvidence = { path: campaignArtifactReference(directory, lookup.stdout.path), sha256: lookup.stdout.sha256 };
+    } catch {
+      // Keep the committed patch even if the private lookup export failed.
+    }
+    const promptEvidence = await audit.write();
+    let patch: Awaited<ReturnType<typeof captureCodingPatch>> | null = null;
     let patchCollection: "failed" | "timeout" | undefined;
     try {
       patch = await captureCodingPatch(subject, request.base, join(directory, "model.patch"));
@@ -168,15 +182,9 @@ async function executeTrial(
       if (status !== "timeout") return expired ? failureCodes.collectionTimeout : failureCodes.capture;
       patchCollection = expired ? "timeout" : "failed";
     }
-    try {
-      // Store rows contain input and hydrated output from the isolated session tree, including children.
-      const lookup = await invocation.searchEvents(subject, undefined, AUDIT_EVENTS, join(directory, "lookup-events.jsonl"));
-      lookupEvidence = { path: campaignArtifactReference(directory, lookup.stdout.path), sha256: lookup.stdout.sha256 };
-    } catch {
-      if (status !== "timeout") return failureCodes.capture;
-    }
+    if (!lookupEvidence && status !== "timeout") return failureCodes.capture;
     await createJsonFile(join(directory, "trial.json"), JSON.stringify({
-      ...request, ...accounting, status, patch, patchCollection, lookupEvidence,
+      ...request, ...accounting, status, patch, patchCollection, lookupEvidence, promptEvidence,
     }));
     return 0;
   } finally {

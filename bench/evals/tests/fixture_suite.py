@@ -24,6 +24,9 @@ from paired_evals import (
     Trial,
     immutable_reference,
 )
+from paired_evals.compare import Report
+from paired_evals.execute import TrialRow
+from paired_evals.grading import Grade
 from paired_evals.planning import load_suite
 
 HERE = Path(__file__).parent
@@ -95,6 +98,44 @@ def setup(
         log.write(",".join(sorted(pending)) + "\n")
 
 
+def report(run_dir: Path, comparison: Report, rows: Mapping[str, TrialRow], grade: Grade, output: Path) -> None:
+    """Write private fixture evidence, without copying the comparison or grader's raw errors."""
+    (output / "details").mkdir()
+    failures = sorted(comparison["coverage"]["failed"])
+    for key in failures:
+        case, arm, repeat = key.split(":")
+        (output / "details" / f"{case}-{arm}-{repeat}.json").write_text(json.dumps({"key": key}))
+    (output / "index.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "run": run_dir.name,
+                "verdict": comparison["verdict"],
+                "grader": grade["grader"]["version"],
+                "observations": grade["observations"],
+                "graded": sorted(grade["trials"]),
+                "ungraded": sorted(comparison["coverage"]["ungraded"]),
+                "failed": failures,
+                "history": [
+                    {
+                        key: "fixture_error" if "injected infrastructure failure" in error else "unknown"
+                        for key, error in attempt.get("failure_reasons", {}).items()
+                    }
+                    for attempt in comparison["attempts"]
+                ],
+                "measured": {
+                    key: {"identity": row.identity, "record": row.record, "refusals": row.refusals}
+                    for key, row in rows.items()
+                    if row.record is not None
+                },
+            },
+            sort_keys=True,
+        )
+    )
+    if CONFIG.get("report_mode") == "fail":
+        raise ValueError("sensitive reporter error text")
+
+
 suite = Suite(
     name="tiny",
     version=CONFIG["version"],
@@ -113,6 +154,9 @@ suite = Suite(
     validate_plan=validate,
     setup=setup,
 )
+
+if CONFIG.get("report_mode"):
+    suite = replace(suite, report=report)
 
 
 class PreparedRunner:

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from filelock import FileLock, Timeout
 
-from paired_evals import ARMS, Arm, EvalsError, Suite
+from paired_evals import ARMS, Arm, ComparisonGate, EvalsError, Suite
 from paired_evals.fargate import CloudConfig
 from paired_evals.planning import (
     Plan,
@@ -173,10 +173,10 @@ def _render(report: "Report") -> None:
     _write(f"Verdict: {report['verdict']}{reasons}")
 
 
-def _compare(run_dir: Path, grader: str | None, as_json: bool, exact: Path | None = None) -> int:
+def _compare(run_dir: Path, grader: str | None, as_json: bool, legacy_gate: ComparisonGate | None) -> int:
     from paired_evals.compare import compare_run
 
-    report = compare_run(run_dir, grader, exact_grade=exact)
+    report = compare_run(run_dir, grader, legacy_gate=legacy_gate)
     if as_json:
         _write(json.dumps(report, indent=2, sort_keys=True))
     else:
@@ -195,12 +195,41 @@ def _owner(run_dir: Path) -> Generator[None, None, None]:
         raise EvalsError(f"another process owns {run_dir}") from error
 
 
-def _grade(run_dir: Path) -> Path:
-    from paired_evals.grading import grade_run
+def _grade(run_dir: Path, *, render: bool = False, started: float | None = None) -> int:
+    from paired_evals.compare import compare_results
+    from paired_evals.grading import grade_results
 
-    path, wrote = grade_run(run_dir)
-    _write(f"{'Wrote' if wrote else 'Kept existing'} grade {path}")
-    return path
+    graded = grade_results(run_dir)
+    _write(f"{'Wrote' if graded.wrote else 'Kept existing'} grade {graded.path}")
+    if started is not None:
+        _write(f"Elapsed through grading: {time.monotonic() - started:.2f}s")
+    reporter = graded.suite.report
+
+    def compare() -> "Report":
+        return compare_results(
+            run_dir,
+            graded.plan,
+            graded.planned,
+            graded.log,
+            graded.slots,
+            graded.grade,
+            include_failure_reasons=reporter is not None,
+        )
+
+    comparison = compare() if render else None
+    if comparison is not None:
+        _render(comparison)
+    status = 2 if comparison is not None and comparison["verdict"] == "no verdict" else 0
+    if reporter is not None:
+        from paired_evals.reporting import publish_report
+
+        try:
+            index = publish_report(run_dir, reporter, graded, comparison if comparison is not None else compare())
+        except Exception:
+            sys.stderr.write(f"Agent report not written; grade available at {graded.path}\n")
+        else:
+            _write(f"Agent report: {index}")
+    return status
 
 
 def _finish(run_dir: Path, concurrency: int, pending: int, *, rebuild_log: bool = False) -> int:
@@ -211,10 +240,7 @@ def _finish(run_dir: Path, concurrency: int, pending: int, *, rebuild_log: bool 
         _write(f"Running {pending} {'trial' if pending == 1 else 'trials'} in {run_dir}")
     if pending or rebuild_log:
         execute(run_dir, concurrency)
-    grade = _grade(run_dir)
-    if pending:
-        _write(f"Elapsed through grading: {time.monotonic() - started:.2f}s")
-    return _compare(run_dir, None, False, grade)
+    return _grade(run_dir, render=True, started=started if pending else None)
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -247,7 +273,7 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def _resume(args: argparse.Namespace) -> int:
-    from paired_evals.execute import classify_trials, read_trials
+    from paired_evals.execute import classify_trials, read_trials, settled_trials
 
     run_dir = args.run_dir.resolve()
     plan, suite = verify_run(run_dir)
@@ -257,7 +283,7 @@ def _resume(args: argparse.Namespace) -> int:
     log, rows = read_trials(run_dir)
     slots = classify_trials(rows, planned)
     slots.require_compatible()
-    settled = {key for key, row in slots.clean.items() if row.record is not None}
+    settled = settled_trials(slots.clean)
     pending = [key for key in planned if key not in settled]
     if not args.execute:
         _write(f"Dry run: {len(pending)} of {len(planned)} trials would run: {', '.join(pending) or 'none'}.")
@@ -265,7 +291,7 @@ def _resume(args: argparse.Namespace) -> int:
     return _finish(run_dir, concurrency, len(pending), rebuild_log=log is None)
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser(legacy_gate: ComparisonGate | None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="evals",
         description="Paired baseline and candidate evaluations.",
@@ -324,7 +350,7 @@ def _parser() -> argparse.ArgumentParser:
     compare.add_argument("run_dir", type=Path)
     compare.add_argument("--grader", metavar="VERSION", help="use the grade of this grader version")
     compare.add_argument("--json", action="store_true", help="print the report as JSON")
-    compare.set_defaults(handler=lambda args: _compare(args.run_dir.resolve(), args.grader, args.json))
+    compare.set_defaults(handler=lambda args: _compare(args.run_dir.resolve(), args.grader, args.json, legacy_gate))
 
     worker = commands.add_parser("worker", help="ECS entry point for an image with PAIRED_EVALS_SUITE set")
     worker.add_argument("bucket")
@@ -333,16 +359,15 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, legacy_gate: ComparisonGate | None = None) -> int:
     """Runs the ``evals`` command and returns its exit status."""
-    args = _parser().parse_args(argv)
+    args = _parser(legacy_gate).parse_args(argv)
     if args.command != "worker":
         load_suite.cache_clear()
     try:
         if args.command == "grade":
             with _owner(args.run_dir.resolve()):
-                _grade(args.run_dir.resolve())
-            return 0
+                return _grade(args.run_dir.resolve())
         if args.command == "resume" and args.execute:
             with _owner(args.run_dir.resolve()):
                 return _resume(args)

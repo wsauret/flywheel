@@ -27,6 +27,41 @@ Replace `suite.py` with a trusted suite module. Add `--execute` to the first com
 
 `grade` scores retained evidence without running the subjects. `compare` reads the newest saved grade for those observations, or the version selected by `--grader`. Each case has equal weight after averaging repeats. The report names the cases that improved, regressed, or tied. It withholds a verdict if either side lacks any planned primary score. This is a descriptive comparison, not a significance test. Cost and time changes use only pairs where both values are known. A known subtotal excludes unknown charges. `wall_s` measures the work the suite timed. `runner_s` measures the runner call. Summed trial seconds are not elapsed campaign time.
 
+### Test one prompt change
+
+Use the same full Flywheel commit for both arms. In a private JSON file outside the repository, specify one exact rule or group:
+
+```json
+{"target":"project-instructions","before":"","after":"State which acceptance test covers the change."}
+```
+
+Use `project-instructions` for an experimental project instruction group. To change a native project instruction instead, add `projectFile: {"path":"AGENTS.md","text":"<exact original text>"}` to the private JSON. The project-relative path must select one loaded file or imported instruction section. Its full original text pins the input, and the experiment does not alter the fixture. Missing or ambiguous sections, source drift, and changes to import paths are ineligible. Use `chat-body` for prose in the active Chat system prompt, or `engineering-doctrine` for the bundled engineering instructions. For an edit, specify both exact strings. For a removal, set `after` to `""`. For an addition to a native file or bundled prompt, set `before` to `""` and supply the exact `anchor` after which to insert the text. A virtual project group does not take an anchor. The core system asset is not an active target for these workers.
+
+Set `FLYWHEEL_PROMPT_TREATMENT_FILE` to this file and calculate the lowercase SHA-256 of its exact bytes. Substitute those values into this no-spend plan:
+
+```bash
+export FLYWHEEL_PROMPT_TREATMENT_FILE=/private/path/prompt-treatment.json
+revision=$(git rev-parse HEAD)
+prompt_delta=SHA256_OF_PRIVATE_JSON
+bun run evals run bench/evals/suites/guidance.py \
+  --baseline "$revision" --candidate "$revision" --set "prompt_delta=$prompt_delta" \
+  --set model=MODEL --set effort=high --set provider=opencode_go --set auth_profile=PROFILE \
+  --cases approval-required,fix-request --repeats 3 --concurrency 1 \
+  --run-dir bench/evals/results/prompt-guidance
+```
+
+Use `bench/evals/suites/coding.py` with coding case IDs to test the same delta on real coding work. Local execution prepares the matching image. For Fargate, give the corresponding image builder `--revision "$revision" --prompt-delta "$prompt_delta"`. The coding builder also needs `--task-dir`. The default image tag binds the controller, revision, and delta. Pin the built image digest in the private task definition before using `--cloud`. Keep the JSON and image private; the image contains the experimental text. The plan records only its identity. Keep the exact file for a resume.
+
+Pass the same effective `--concurrency` to the original run, its resumes, and any unchanged control. The controller records the admission policy and invocation of each attempt. A balanced plan alone does not prove how the trials ran. Run, resume, and compare retain descriptive measurements but withhold a verdict when the saved policies differ, a prompt receipt does not verify, or the paired root tool surfaces differ. Use `bun run evals compare` for historical Flywheel runs. Older receipts and missing admission evidence cannot establish a matched comparison. Current receipts check native skill load and resource content, including content stored by reference. An unverified new prompt measurement remains pending without deleting its attempt. Dry resume lists those gaps without dispatching a trial.
+
+For a removal, choose an acceptable absolute strict-pass loss before any trial and record it as `allowedLoss` in the private JSON, from 0 to 1. Measure a separate A/A run with the same plan settings, image, cases, repeats, and admission policy, but add `--set prompt_mode=unchanged` and use a separate run directory. Place `agent-report-control.json` in the removal run directory with `{"run":"../unchanged-run"}`, using the actual relative path. Run `grade` to refresh the report. A tie does not establish safety. The assessment requires verified matched prompt and tool evidence, a repeated matched A/A control, no critical regression, and a task-level one-sided 95% upper bound inside the predeclared tolerance. Cases that share a guidance fixture count as one task in that bound.
+
+### Read the private agent report
+
+The coding and guidance suites print `Agent report: .../index.json` after `run --execute`, `resume --execute`, and `grade`, also for incomplete comparisons. Use the path printed by the latest command. Repeating an unchanged grade reuses the same snapshot. `compare` does not write a report.
+
+Start with the losses, coverage, critical checks, and matched-evidence status in the index. Open a case's `detail` path relative to the report directory for all repeats, causes or unknowns, and next checks. Trace and rerun paths resolve from the run directory. Read patch acceptance, process behavior, tokens, time and cost separately. Known recovered-attempt evidence remains separate from the final observation. Keep the report and its referenced evidence private.
+
 ### Use the runner in another project
 
 Run `uv add /path/to/flywheel/bench/evals` from that project, then `uv run evals run --help`. The package contains no Flywheel suite or runtime. Define a module variable `suite` with the [Python API](evals/src/paired_evals/__init__.py). The [test suite example](evals/tests/fixture_suite.py) shows a local runner and an offline grader. The project owns the cases, execution and scoring. Resolve moving references to immutable identities and run those identities. Report a product failure as an observation. Raise an exception when the trial could not be measured. Version the suite when execution changes, each case when its external inputs change, and the grader when scoring changes.

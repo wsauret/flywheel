@@ -11,7 +11,7 @@ export const GUIDANCE_DIR = join(HARNESS_DIR, "guidance");
 
 /** The version of the scoring rules in `guidance-score.ts`. Raise it with every change to how a check is decided: it is
  *  part of each attended case's content identity, so a report of an older campaign says that its scores are exploratory. */
-const GUIDANCE_SCORE_VERSION = 3;
+const GUIDANCE_SCORE_VERSION = 5;
 
 const AttendedFields = {
   id: CampaignId,
@@ -20,7 +20,7 @@ const AttendedFields = {
   /** A file of that fixture that replaces its `message.md`. */
   message: Schema.optionalKey(Schema.NonEmptyString),
   person: Schema.Struct({ designApprovals: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), reply: Schema.optionalKey(Schema.NonEmptyString) }),
-  /** A regular expression that matches the shell command that verifies the change. */
+  /** The exact foreground verification command, run from the project root. */
   verification: Schema.NonEmptyString,
 };
 const CaseSchema = Schema.Union([
@@ -40,7 +40,11 @@ const CaseSchema = Schema.Union([
   Schema.Struct({ id: CampaignId, kind: Schema.Literal("challenge") }),
 ]);
 export type GuidanceCase = typeof CaseSchema.Type;
-export type GuidanceTask = BenchTask & { readonly guidance: GuidanceCase };
+export type GuidanceTask = BenchTask & {
+  readonly guidance: GuidanceCase;
+  /** Version 4 retained rows can be read, but cannot prove which tree the command tested. */
+  readonly historicalContentIdentity?: string;
+};
 
 const CasesSchema = Schema.Struct({ cases: Schema.Array(CaseSchema) });
 
@@ -58,6 +62,12 @@ export async function loadGuidanceCases(ids?: readonly string[]): Promise<Guidan
     const message = guidance.message === undefined ? fixture.message
       : (await readFile(taskPath(fixture.taskDir, guidance.message, `${id}.message`), "utf8")).trim();
     if (!message) throw new Error(`Guidance case ${id} has an empty message`);
-    return { ...fixture, id, message, judgeContext: message, contentIdentity: structuredIdentity({ fixture: fixture.contentIdentity, message, guidance, scoreVersion: GUIDANCE_SCORE_VERSION }), guidance };
+    const content = { fixture: fixture.contentIdentity, message, guidance };
+    const oldContent = { ...content, guidance: { ...guidance, verification: `\\b${guidance.verification}\\b` }, scoreVersion: 4 };
+    return {
+      ...fixture, id, message, judgeContext: message, guidance,
+      contentIdentity: structuredIdentity({ ...content, scoreVersion: GUIDANCE_SCORE_VERSION }),
+      historicalContentIdentity: structuredIdentity(oldContent),
+    };
   }));
 }

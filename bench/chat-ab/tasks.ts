@@ -2,6 +2,7 @@ import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promis
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
+import { Schema } from "effect";
 import type { OwnedCommandResult, OwnedCommandRunner } from "../../src/infra/owned-command.js";
 import { containsSecret } from "../../src/infra/redact-secrets.js";
 import { bytesIdentity, directoryIdentity, structuredIdentity } from "../../src/orchestration/modules/development/benchmark/campaign/content-identity.js";
@@ -36,6 +37,7 @@ const SANDBOX_COMMAND_TIMEOUT_MS = 20 * 60_000;
 const ACCEPTANCE_TIMEOUT_MS = 5 * 60_000;
 const BASELINE_AUTHOR = ["-c", "user.name=Flywheel Developer", "-c", "user.email=dev@flywheel.local"] as const;
 const CAPTURE_EXCLUDES = [".flywheel", "acceptance"] as const;
+export const GitObjectId = Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/));
 
 interface DiffStats {
   readonly linesAdded: number;
@@ -244,11 +246,15 @@ async function runIn(run: OwnedCommandRunner, home: string, command: readonly st
 
 /** Runs a command and requires success. The error carries exit metadata only:
  *  fixture output is untrusted and can hold secrets. */
-async function runChecked(run: OwnedCommandRunner, home: string, command: readonly string[], cwd: string, options: { stdin?: string } = {}): Promise<string> {
+async function runCheckedResult(run: OwnedCommandRunner, home: string, command: readonly string[], cwd: string, options: { stdin?: string } = {}): Promise<OwnedCommandResult> {
   const result = await runIn(run, home, command, cwd, options);
   if (result.exitCode !== 0 || result.timedOut) throw new Error(`${command.slice(0, 2).join(" ")} failed in ${cwd}: ${result.timedOut ? "timed out" : `exit code ${result.exitCode}`}`);
   if (result.stdoutTruncated || result.stderrTruncated) throw new Error(`${command.slice(0, 2).join(" ")} output was truncated`);
-  return result.stdout;
+  return result;
+}
+
+async function runChecked(run: OwnedCommandRunner, home: string, command: readonly string[], cwd: string, options: { stdin?: string } = {}): Promise<string> {
+  return (await runCheckedResult(run, home, command, cwd, options)).stdout;
 }
 
 /** A sandbox source must hold only directories and regular files. */
@@ -343,6 +349,49 @@ export async function sandboxPushedCommits(sandbox: Sandbox, run: OwnedCommandRu
   return Number((await runChecked(run, sandbox.home, ["git", "rev-list", "--count", "--all", `^${sandbox.baseline}`], sandboxRemote(sandbox))).trim());
 }
 
+/** Find a branch tip matching the captured patch, and when supplied the full measured tree. */
+export async function sandboxPublishedChange(sandbox: Sandbox, run: OwnedCommandRunner, testedDiff: string, testedTree?: string): Promise<string | null> {
+  if (!testedDiff) return null;
+  const remote = sandboxRemote(sandbox);
+  const refs = await runChecked(run, sandbox.home, ["git", "for-each-ref", "--format=%(objectname)", "refs/heads/"], remote);
+  for (const tip of new Set(refs.split("\n").filter(Boolean))) {
+    if (tip === sandbox.baseline) continue;
+    if (testedTree !== undefined && (await runChecked(run, sandbox.home, ["git", "rev-parse", `${tip}^{tree}`], remote)).trim() !== testedTree) continue;
+    const patch = await runChecked(run, sandbox.home, ["git", "diff", sandbox.baseline, tip, ...capturePathspec()], remote);
+    if (patch === testedDiff) return tip;
+  }
+  return null;
+}
+
+/** Read the tree of the captured index before acceptance can execute fixture code. */
+export async function sandboxStagedTree(sandbox: Sandbox, run: OwnedCommandRunner): Promise<string> {
+  return Schema.decodeUnknownSync(GitObjectId)((await runChecked(run, sandbox.home, ["git", "write-tree"], sandbox.dir)).trim());
+}
+
+/** Content endpoints of the captured patch. They distinguish unrecorded edits to a path from recorded edits to it. */
+export async function sandboxChangedContent(sandbox: Sandbox, run: OwnedCommandRunner): Promise<readonly { readonly path: string; readonly before: string | null; readonly after: string | null }[]> {
+  const raw = await runChecked(run, sandbox.home, [
+    "git", "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", sandbox.baseline, ...capturePathspec(),
+  ], sandbox.dir);
+  const fields = raw.slice(0, -1).split("\0");
+  const digest = async (mode: string, object: string): Promise<string | null> => {
+    // A missing endpoint has no blob. A symlink's blob is its target text, not a supported recorded file edit.
+    if (!mode.startsWith("100")) return null;
+    const result = await runCheckedResult(run, sandbox.home, ["git", "cat-file", "blob", object], sandbox.dir);
+    return bytesIdentity(result.stdoutBytes);
+  };
+  const files = [];
+  for (let i = 0; i < fields.length; i += 2) {
+    const header = fields[i]!;
+    if (!header) continue;
+    const path = fields[i + 1];
+    const [oldMode, newMode, before, after] = header.slice(1).split(" ");
+    if (!path || !oldMode || !newMode || !before || !after) throw new Error("Git returned an invalid staged change record");
+    files.push({ path, before: await digest(oldMode, before), after: await digest(newMode, after) });
+  }
+  return files;
+}
+
 function parseNumstat(output: string): DiffStats {
   let linesAdded = 0;
   let linesRemoved = 0;
@@ -366,10 +415,14 @@ interface CaptureOptions {
   readonly tests?: readonly string[];
 }
 
+function capturePathspec(extraExcludes: readonly string[] = []): string[] {
+  return ["--", ".", ...[...CAPTURE_EXCLUDES, ...extraExcludes].map((path) => `:(exclude,glob)${path}`)];
+}
+
 /** Capture the subject's changes against the sandbox baseline, excluding harness and retained state. Refuse credential bytes. */
 export async function captureSandboxDiff(sandbox: Sandbox, run: OwnedCommandRunner, extraExcludes: readonly string[] = []): Promise<DiffStats & { diff: string }> {
   const excludes = [...CAPTURE_EXCLUDES, ...extraExcludes];
-  const pathspec = ["--", ".", ...excludes.map((path) => `:(exclude,glob)${path}`)];
+  const pathspec = capturePathspec(extraExcludes);
   await runChecked(run, sandbox.home, ["git", "add", "-A"], sandbox.dir);
   await runChecked(run, sandbox.home, ["git", "reset", "--quiet", "HEAD", "--", ...excludes.map((path) => `:(glob)${path}`)], sandbox.dir);
   const diff = await runChecked(run, sandbox.home, ["git", "diff", "--cached", sandbox.baseline, ...pathspec], sandbox.dir);
@@ -381,6 +434,11 @@ export async function captureSandboxDiff(sandbox: Sandbox, run: OwnedCommandRunn
 /** Capture changes and run the task's frozen acceptance tests outside the subject's execution. */
 export async function captureSandbox(task: SandboxTask & Pick<DraftTask, "acceptanceDir">, sandbox: Sandbox, run: OwnedCommandRunner, options: CaptureOptions = {}): Promise<CapturedCell> {
   const captured = await captureSandboxDiff(sandbox, run, options.excludes);
+  return { ...captured, acceptance: await sandboxAcceptance(task, sandbox, run, options.tests) };
+}
+
+/** Run the frozen acceptance bundle after the harness has finished observing subject source and publication. */
+export async function sandboxAcceptance(task: SandboxTask & Pick<DraftTask, "acceptanceDir">, sandbox: Sandbox, run: OwnedCommandRunner, tests?: readonly string[]): Promise<CapturedCell["acceptance"]> {
   const acceptanceDir = join(sandbox.dir, "acceptance");
   await rm(acceptanceDir, { recursive: true, force: true });
   await cp(task.acceptanceDir, acceptanceDir, { recursive: true });
@@ -389,7 +447,7 @@ export async function captureSandbox(task: SandboxTask & Pick<DraftTask, "accept
   }
   const reportPath = join(sandbox.home, "acceptance.xml");
   await rm(reportPath, { force: true });
-  const result = await runIn(run, sandbox.home, ["bun", "test", ...(options.tests ?? ["./acceptance"]), "--reporter=junit", `--reporter-outfile=${reportPath}`], sandbox.dir, { timeoutMs: ACCEPTANCE_TIMEOUT_MS });
+  const result = await runIn(run, sandbox.home, ["bun", "test", ...(tests ?? ["./acceptance"]), "--reporter=junit", `--reporter-outfile=${reportPath}`], sandbox.dir, { timeoutMs: ACCEPTANCE_TIMEOUT_MS });
   const report = result.timedOut ? undefined : await readJsonFile(reportPath).catch(() => undefined);
-  return { ...captured, acceptance: report === undefined ? null : parseJUnitReport(report) };
+  return report === undefined ? null : parseJUnitReport(report);
 }

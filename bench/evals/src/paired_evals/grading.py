@@ -3,14 +3,15 @@
 import json
 import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from math import isfinite
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
-from paired_evals import Case, EvalsError, Goal, Grader
-from paired_evals.execute import Record, TrialRow, classify_trials, read_trials
-from paired_evals.planning import digest, planned_trials, verify_run
+from paired_evals import Case, EvalsError, Goal, Grader, Suite
+from paired_evals.execute import Record, TrialRow, TrialSlots, classify_trials, read_trials
+from paired_evals.planning import Plan, digest, planned_trials, verify_run
 
 GRADES = "grades"
 
@@ -46,6 +47,21 @@ class Grade(TypedDict):
     observations: str
     graded_at: str
     trials: dict[str, TrialGrade]
+    eligibility: NotRequired[dict[str, str]]
+
+
+@dataclass(frozen=True)
+class GradedRun:
+    """The settled grade and the checked run state used to produce it."""
+
+    plan: Plan
+    suite: Suite
+    planned: dict[str, str]
+    log: str
+    slots: TrialSlots[TrialRow]
+    grade: Grade
+    path: Path
+    wrote: bool
 
 
 def grader_spec(grader: Grader) -> GraderSpec:
@@ -101,12 +117,20 @@ def grade_run(run_dir: Path) -> tuple[Path, bool]:
     Raises:
         EvalsError: The run has no log yet, or a planned case changed since the run was planned.
     """
+    result = grade_results(run_dir)
+    return result.path, result.wrote
+
+
+def grade_results(run_dir: Path) -> GradedRun:
+    """Save or reuse a grade and return the same verified trial slots for downstream reporting."""
     plan, suite = verify_run(run_dir, cases_only=True)
     log, rows = read_trials(run_dir)
     if log is None:
         raise EvalsError(f"{run_dir} has no trials to grade yet")
     spec = grader_spec(suite.grader)
-    clean = list(classify_trials(rows, planned_trials(plan)).clean.values())
+    planned = planned_trials(plan)
+    slots = classify_trials(rows, planned)
+    clean = list(slots.clean.values())
     observed = observations_digest(clean)
     folder = run_dir / GRADES
     cases = {case.id: case for case in suite.cases}
@@ -115,12 +139,15 @@ def grade_run(run_dir: Path) -> tuple[Path, bool]:
         for row in clean
         if row.record is not None
     }
+    eligibility = suite.comparison_gate(run_dir, plan, slots.clean) if suite.comparison_gate else None
     # Recheck external evidence even when the version is unchanged. A repaired grader can replace a failed
     # attempt without erasing it, and repeated identical grades need no additional file.
     prefix = f"{digest(spec)[:12]}-{observed[:12]}"
     previous = max(((read_grade(path)["graded_at"], path) for path in folder.glob(f"{prefix}-*.json")), default=None)
-    if previous is not None and read_grade(previous[1])["trials"] == trials:
-        return previous[1], False
+    if previous is not None:
+        old_grade = read_grade(previous[1])
+        if old_grade["trials"] == trials and old_grade.get("eligibility") == eligibility:
+            return GradedRun(plan, suite, planned, log, slots, old_grade, previous[1], False)
     grade: Grade = {
         "grader": spec,
         "log": log,
@@ -128,6 +155,8 @@ def grade_run(run_dir: Path) -> tuple[Path, bool]:
         "graded_at": datetime.now(UTC).isoformat(timespec="microseconds"),
         "trials": trials,
     }
+    if eligibility is not None:
+        grade["eligibility"] = dict(eligibility)
     folder.mkdir(mode=0o700, exist_ok=True)
     path = folder / f"{prefix}-{digest(grade)[:12]}.json"
     # Interrupted writes must never appear in the set of reusable grades.
@@ -135,7 +164,7 @@ def grade_run(run_dir: Path) -> tuple[Path, bool]:
         staged = Path(staging) / path.name
         staged.write_text(json.dumps(grade, indent=2, sort_keys=True))
         staged.replace(path)
-    return path, True
+    return GradedRun(plan, suite, planned, log, slots, grade, path, True)
 
 
 def read_grade(path: Path) -> Grade:

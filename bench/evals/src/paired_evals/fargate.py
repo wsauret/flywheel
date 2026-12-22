@@ -72,7 +72,7 @@ from botocore.client import BaseClient
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from paired_evals import EvalsError, Throttled, cloud_auth
+from paired_evals import EvalsError, Throttled, TrialFailure, cloud_auth
 
 LOGGER = logging.getLogger(__name__)
 
@@ -125,6 +125,13 @@ class CloudTrialError(Exception):
         self.detail = detail
         self.task_arn = task_arn
         self.exit_code = exit_code
+
+    def __repr__(self) -> str:
+        """Retain the cloud failure kind and observed exit without the task ARN or detail."""
+        detail: str = self.kind
+        if self.kind == "task" and self.exit_code is not None:
+            detail = f"{self.kind}: the task stopped with exit code {self.exit_code}"
+        return f"CloudTrialError({detail!r})"
 
 
 @dataclass(frozen=True)
@@ -336,6 +343,8 @@ class Fargate:
         directory: Path,
         *,
         auth: Callable[[], bytes] | None = None,
+        after_attempt: int = 0,
+        selected_attempt: Callable[[int], None] | None = None,
     ) -> dict[str, object]:
         """Execute one trial in its own task, or recover it from an earlier controller of the same run.
 
@@ -347,6 +356,8 @@ class Fargate:
             request: The JSON request for the worker. It must hold no secret or label.
             directory: The local folder that receives the artifact files of the trial.
             auth: Export the planned snapshot only on a new attempt when the config enables SSM auth.
+            after_attempt: Skip through a completed result that the controller already found unmeasurable.
+            selected_attempt: Receive the exact namespace number after its result and artifacts are fetched.
 
         Returns:
             The result that the worker's `execute` returned.
@@ -356,6 +367,7 @@ class Fargate:
                 stored a different request for the same ids.
             CloudTrialError: When the trial failed for an infrastructure reason. Never score it.
             Throttled: The worker reported a provider refusal instead of a result.
+            TrialFailure: The worker reported a known unmeasured stage.
         """
         for name, value in (("run_id", run_id), ("trial_id", trial_id)):
             if not isinstance(value, str) or not _ID.fullmatch(value):
@@ -365,17 +377,22 @@ class Fargate:
             request = request | {cloud_auth.AUTH_REQUEST: True}
         body = _encode(request)
         async with self._admission:
-            attempt, record = await self._start(root, body, auth)
+            attempt, record = await self._start(root, body, auth, after_attempt)
             if not record.stopped:
                 record = await self._wait(attempt, record)
             failure = record.failure()
             if failure is not None:
                 raise failure
-            return await anyio.to_thread.run_sync(self._fetch, attempt, directory)
+            result = await anyio.to_thread.run_sync(self._fetch, attempt, directory)
+            if selected_attempt is not None:
+                selected_attempt(int(attempt.root.rstrip("/").rsplit("/", 1)[1]))
+            return result
 
-    async def _start(self, root: str, body: bytes, auth: Callable[[], bytes] | None) -> tuple[_Trial, _Launch]:
+    async def _start(
+        self, root: str, body: bytes, auth: Callable[[], bytes] | None, after_attempt: int
+    ) -> tuple[_Trial, _Launch]:
         # The launch runs as its own task, so neither an asyncio nor an AnyIO cancellation loses the task it starts.
-        launch = asyncio.ensure_future(anyio.to_thread.run_sync(self._attempt, root, body, auth))
+        launch = asyncio.ensure_future(anyio.to_thread.run_sync(self._attempt, root, body, auth, after_attempt))
         try:
             return await asyncio.shield(launch)
         except asyncio.CancelledError:
@@ -385,8 +402,10 @@ class Fargate:
                     await self._stop(attempt, record, "paired-evals cancelled this trial")
             raise
 
-    def _attempt(self, root: str, body: bytes, auth: Callable[[], bytes] | None) -> tuple[_Trial, _Launch]:
-        number = 1
+    def _attempt(
+        self, root: str, body: bytes, auth: Callable[[], bytes] | None, after_attempt: int
+    ) -> tuple[_Trial, _Launch]:
+        number = after_attempt + 1
         with _aws_errors():
             while True:
                 attempt = _Trial(self._config.bucket, f"{root}{number}/")
@@ -698,6 +717,11 @@ def work(bucket: str, key: str, execute: Execute) -> None:
             except Throttled as error:
                 s3.put_object(Bucket=bucket, Key=trial.refusal, Body=_encode(error.refusal()))
                 return
+            except TrialFailure as error:
+                s3.put_object(
+                    Bucket=bucket, Key=trial.refusal, Body=_encode({"kind": "worker_failure", "stage": error.kind})
+                )
+                return
             if not isinstance(result, dict):
                 raise ValueError("execute must return a dict")
             _encode({"result": result})
@@ -705,11 +729,14 @@ def work(bucket: str, key: str, execute: Execute) -> None:
         s3.put_object(Bucket=bucket, Key=trial.result, Body=_encode({"result": result, "artifacts": artifacts}))
 
 
-def _parse_refusal(document: bytes) -> Throttled:
+def _parse_refusal(document: bytes) -> Throttled | TrialFailure:
     try:
         data = json.loads(document)
         if isinstance(data, dict) and set(data) == {"kind", "retry_after_s"} and data["kind"] in ("quota", "throttled"):
             return Throttled(data["retry_after_s"], quota=data["kind"] == "quota")
+        if isinstance(data, dict) and set(data) == {"kind", "stage"} and data["kind"] == "worker_failure":
+            if isinstance(data["stage"], str):
+                return TrialFailure(data["stage"], "worker reported an unmeasured stage")
     except (ValueError, OverflowError):
         pass
     raise CloudTrialError("result", "refusal.json is invalid")

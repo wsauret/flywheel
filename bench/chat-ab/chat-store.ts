@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { Schema } from "effect";
+import { GitObjectId } from "./tasks.js";
 import { readJsonFile } from "../../src/orchestration/modules/development/benchmark/campaign/json-lines.js";
 import { AcceptanceRecordSchema } from "./acceptance.js";
 import { EffortSchema } from "../../src/infra/definitions/workflow/workflow-types.js";
@@ -26,9 +27,15 @@ const Manifest = Schema.Struct({
 export const ChatOutcomeSchema = Schema.Struct({
   ...CampaignOutcomeV2Fields,
   grade: ChatGradeSchema,
-  /** The process evidence of a guidance cell: the recorded events that guidance-score.ts reads, and the commits that
-   *  the sandbox's publication remote gained, or null when the cell had no such remote. */
-  guidance: Schema.optionalKey(Schema.Struct({ events: CampaignArtifactSchema, pushedCommits: Schema.NullOr(CampaignCount) })),
+  /** A guidance cell's process evidence. Older records counted commits without verifying their remote content. */
+  guidance: Schema.optionalKey(Schema.Struct({
+    events: CampaignArtifactSchema, pushedCommits: Schema.NullOr(CampaignCount),
+    publishedChange: Schema.optionalKey(Schema.NullOr(GitObjectId)),
+    capturedTree: Schema.optionalKey(GitObjectId),
+    fileChanges: Schema.optionalKey(Schema.Array(Schema.Struct({
+      path: Schema.String, before: Schema.NullOr(CampaignHash), after: Schema.NullOr(CampaignHash),
+    }))),
+  })),
 });
 export type ChatCampaign = typeof Manifest.Type;
 export type ChatOutcome = typeof ChatOutcomeSchema.Type;

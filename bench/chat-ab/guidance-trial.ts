@@ -18,42 +18,52 @@ import { guidanceFamily } from "./guidance-campaign.js";
 import type { GuidanceThrottle } from "./guidance-capacity.js";
 import { loadGuidanceCases, type GuidanceTask } from "./guidance-cases.js";
 import { guidanceRecord, type GuidanceRecord } from "./guidance-report.js";
+import { stageGuidanceVerification } from "./guidance-verification.js";
 import { REPO_ROOT } from "./harness-paths.js";
+import { openWorkerPromptSource, workerPromptCapture } from "./worker-prompt.js";
 import {
   prepareWorkerOutput, publishWorkerArtifacts, workerCapacity, workerProgress, WorkerRequest as Request,
   workerStagedAuth, workerStrict as strict, workerSubjectContext, workerSubjectDirectory, workerSubjectScope, workerSubjectUid,
 } from "./worker-trial.js";
 
 type TrialRequest = typeof Request.Type;
-const Trial = Schema.Struct({ ...Request.fields, record: Schema.Unknown, evidence: CampaignArtifactSchema });
+const Trial = Schema.Struct({
+  ...Request.fields, record: Schema.Unknown, evidence: CampaignArtifactSchema,
+  promptEvidence: Schema.optionalKey(CampaignArtifactSchema),
+});
 const Evidence = Schema.Struct({ requestIdentity: CampaignHash, outcome: ChatOutcomeSchema });
 
 // The caller can report the failing stage without forwarding any subject output or parser errors.
 const failureCodes = { setup: 64, snapshot: 65, preflight: 66, fixture: 67, subject: 68, capture: 69 };
 type Progress = ReturnType<typeof workerProgress<keyof typeof failureCodes>>;
 
-async function taskOf(request: TrialRequest): Promise<GuidanceTask> {
+async function taskOf(request: TrialRequest, historical = false): Promise<GuidanceTask> {
   const [task] = await loadGuidanceCases([request.case]);
-  if (!task || task.contentIdentity !== request.contentIdentity) throw new Error("Guidance case identity changed");
+  if (!task || (task.contentIdentity !== request.contentIdentity && !(historical && task.historicalContentIdentity === request.contentIdentity))) {
+    throw new Error("Guidance case identity changed");
+  }
   return task;
 }
 
 /** Regrade the retained native outcome, not the cached score. All references travel with the directory. */
 export async function gradeGuidanceTrial(directory: string): Promise<GuidanceRecord> {
-  const { evidence, record: _cached, ...request } = Schema.decodeUnknownSync(Trial, strict)(JSON.parse(await readJsonFile(join(directory, "trial.json")) ?? "null"));
+  const { evidence, record: _cached, promptEvidence, ...request } = Schema.decodeUnknownSync(Trial, strict)(JSON.parse(await readJsonFile(join(directory, "trial.json")) ?? "null"));
+  if (Boolean(promptEvidence) !== Boolean(request.prompt)) throw new Error("Guidance prompt evidence is missing");
+  if (promptEvidence) await readCampaignArtifact(directory, promptEvidence);
   const { requestIdentity, outcome } = Schema.decodeUnknownSync(Evidence, strict)(JSON.parse(await readCampaignArtifact(directory, evidence)));
   const { cell } = outcome;
   if (requestIdentity !== structuredIdentity(request) || outcome.status !== "completed" || cell.task !== request.case || cell.treatment !== request.arm || cell.repeat !== request.repeat) {
     throw new Error("Guidance trial identity mismatch");
   }
-  const record = await guidanceRecord(directory, outcome, (await taskOf(request)).guidance);
+  const record = await guidanceRecord(directory, outcome, (await taskOf(request, true)).guidance);
   if (record.checks === null) throw new Error("Guidance evidence is missing or invalid");
   return record;
 }
 
 async function executeTrial(request: TrialRequest, task: GuidanceTask, snapshot: Redacted.Redacted<string>, workspace: string, directory: string, progress: Progress): Promise<GuidanceThrottle | undefined> {
   const source = join("/opt/treatments", request.revision);
-  await chmod(source, 0o755);
+  const selection = await openWorkerPromptSource(REPO_ROOT, source, request);
+  if (task.guidance.kind !== "challenge") await stageGuidanceVerification(source, task.guidance.verification);
   const launcher = await createCliLauncher();
   try {
     const control = ownedCommandRunner(launcher.scope);
@@ -77,7 +87,8 @@ async function executeTrial(request: TrialRequest, task: GuidanceTask, snapshot:
     progress.enter("fixture");
     const sandbox = await family.provision(task, control, workspace, request.arm, "flywheel");
     progress.enter("subject");
-    const subject = await workerSubjectContext(isolated, workspace, sandbox.dir, directory);
+    const subject = await workerSubjectContext(isolated, workspace, sandbox.dir, directory,
+      selection?.nativeProject ? { FLYWHEEL_EVAL_PROJECT_ROOT: sandbox.dir } : {});
     const cell = { treatment: request.arm, task: task.id, repeat: request.repeat };
     const capture: CampaignInvocationCapture = { executions: [], questionArtifacts: new Map(), answered: new Set(), approvals: 0 };
     const capacity = workerCapacity(source, subject);
@@ -89,10 +100,12 @@ async function executeTrial(request: TrialRequest, task: GuidanceTask, snapshot:
       throw new Error("Guidance subject failed");
     }
     progress.enter("capture");
+    const audit = workerPromptCapture(request, selection, capture.executions, directory, subject.projectRoot,
+      invocation.searchEvents.bind(undefined, subject));
     const artifacts: Pick<ChatOutcome, "report" | "diff" | "grade" | "guidance"> = { ...family.emptyCapture(), report: null, diff: null };
     await captureCampaignResult(directory, directory, result, artifacts, () => family.capture(task, sandbox, run, result.handoff, {
       executions: capture.executions, cell, artifactRoot: directory, directory,
-      searchEvents: (id, types, path) => invocation.searchEvents(subject, id, types, path),
+      searchEvents: audit.search,
     }));
     const attempt = { kind: "attempt" as const, attemptId: crypto.randomUUID(), at: new Date().toISOString(), cell, directory: "." };
     const outcome = campaignHeadlessOutcome(directory, attempt, capture.executions, capture.approvals, {
@@ -103,7 +116,8 @@ async function executeTrial(request: TrialRequest, task: GuidanceTask, snapshot:
     const evidence = { path: "outcome.json", sha256: bytesIdentity(bytes) };
     await createJsonFile(join(directory, evidence.path), bytes);
     const record = await guidanceRecord(directory, outcome, task.guidance);
-    await createJsonFile(join(directory, "trial.json"), JSON.stringify({ ...request, record, evidence }));
+    const promptEvidence = await audit.write();
+    await createJsonFile(join(directory, "trial.json"), JSON.stringify({ ...request, record, evidence, promptEvidence }));
   } finally {
     await launcher.dispose();
   }

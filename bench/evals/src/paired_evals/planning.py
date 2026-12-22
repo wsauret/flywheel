@@ -4,16 +4,30 @@ import hashlib
 import importlib.util
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from functools import cache
 from pathlib import Path
-from typing import Literal, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict, TypeVar
 from uuid import uuid4
 
 from paired_evals import ARMS, JSON, Arm, Case, EvalsError, Suite, Treatment
 
 PLAN_FILE = "plan.json"
 FORMAT = 1
+_RESOLUTION: ContextVar[dict[tuple[object, ...], Any] | None] = ContextVar("paired_evals.resolution", default=None)
+_T = TypeVar("_T")
+
+
+def share_resolution(resolve: Callable[..., _T], *args: object) -> _T:
+    """Reuse identical input work only within the current pair of treatment resolutions."""
+    memo = _RESOLUTION.get()
+    if memo is None:
+        return resolve(*args)
+    key = (resolve, *args)
+    if key not in memo:
+        memo[key] = resolve(*args)
+    return memo[key]
 
 
 class SuiteEntry(TypedDict):
@@ -127,17 +141,21 @@ def build_plan(
     if not cases:
         raise EvalsError("the plan selects no cases")
     resolved: dict[Arm, TreatmentEntry] = {}
-    for arm in ARMS:
-        ref, settings = treatments[arm]
-        try:
-            identity = suite.resolve(ref, settings)
-        except Exception as error:
-            raise EvalsError(f"{arm} treatment {ref!r} refused: {error}") from error
-        resolved[arm] = {
-            "ref": ref,
-            "settings": dict(sorted(settings.items())),
-            "identity": identity,
-        }
+    token = _RESOLUTION.set({})
+    try:
+        for arm in ARMS:
+            ref, settings = treatments[arm]
+            try:
+                identity = suite.resolve(ref, settings)
+            except Exception as error:
+                raise EvalsError(f"{arm} treatment {ref!r} refused: {error}") from error
+            resolved[arm] = {
+                "ref": ref,
+                "settings": dict(sorted(settings.items())),
+                "identity": identity,
+            }
+    finally:
+        _RESOLUTION.reset(token)
     entry: SuiteEntry = {"path": str(path), "name": suite.name, "version": suite.version}
     if suite.interpretation is not None:
         entry["interpretation"] = suite.interpretation
@@ -239,7 +257,8 @@ def verify_run(run_dir: Path, *, cases_only: bool = False) -> tuple[Plan, Suite]
     suite_path = Path(plan["suite"]["path"])
     suite = load_suite(suite_path)
     current = {case.id: case_identity(case) for case in suite.cases}
-    drifted = [case["id"] for case in plan["cases"] if current.get(case["id"]) != case]
+    historical = [case_identity(case) for case in suite.historical_cases if case.id in current] if cases_only else []
+    drifted = [case["id"] for case in plan["cases"] if current.get(case["id"]) != case and case not in historical]
     if drifted:
         raise EvalsError(f"case content changed since the run was planned: {', '.join(drifted)}; start a new run")
     if suite.name != plan["suite"]["name"]:

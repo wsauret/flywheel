@@ -34,18 +34,21 @@ import anyio
 
 from paired_evals import JSON, Arm, Case, EvalsError, Grader, Metric, Observation, Suite, Treatment, Trial
 from paired_evals.cloud_auth import HANDOFF_SECONDS, worker_snapshot
+from paired_evals.planning import share_resolution
 
 REPO = Path(__file__).resolve().parents[3]
 NATIVE = REPO / "bench" / "chat-ab"
 _SUPPORT = Path(__file__).with_name("worker_support.py")
 _WORKER = run_path(str(_SUPPORT))
+_IMAGE = run_path(str(REPO / "bench/evals/guidance_image.py"))
+_REPORT = run_path(str(Path(__file__).with_name("flywheel_report.py")))
 BUN = _WORKER["BUN"]
 _snapshot = _WORKER["snapshot"]
 DRIVER = "bench/chat-ab/guidance-trial.ts"
 PROVIDERS = _WORKER["PROVIDERS"]
 NATIVE_IDS: dict[Arm, str] = {"baseline": "control", "candidate": "candidate"}
 SHARED = (("model", "model"), ("effort", "effort"), ("auth_profile", "authProfile"))
-SETTINGS = frozenset({"model", "effort", "auth_profile", "provider", "replay", "rubric"})
+SETTINGS = frozenset({"model", "effort", "auth_profile", "provider", "replay", "rubric", *_WORKER["PROMPT_SETTINGS"]})
 USAGE = ("tokens", "requests", "parent_requests", "child_sessions", "approvals")
 
 
@@ -150,7 +153,7 @@ def _controller() -> str:
     return digest.hexdigest()
 
 
-def _live(revision: str, settings: Mapping[str, str], profile: str | None) -> dict:
+def _live(revision: str, settings: Mapping[str, str], profile: str | None, *, worker: bool = False) -> dict:
     if "rubric" in settings:
         raise EvalsError("rubric=current applies only to a replay")
     model = settings.get("model")
@@ -164,13 +167,23 @@ def _live(revision: str, settings: Mapping[str, str], profile: str | None) -> di
     effort = settings.get("effort", "high")
     if effort not in _IDENTITIES["efforts"]:
         raise EvalsError(f"choose a guidance effort: {', '.join(_IDENTITIES['efforts'])}")
+    prompt = _WORKER["prompt_pin"](REPO, revision, settings, None if worker else _IMAGE["prompt_identity"])
+    if prompt:
+        controller = (
+            (REPO / "controller.sha256").read_text().strip()
+            if worker
+            else share_resolution(_IMAGE["controller_digest"], _IMAGE["HARNESS_CODE"], _IMAGE["HARNESS_DATA"])
+        )
+    else:
+        controller = _controller()
     return {
         "auth_profile": profile,
-        "controller": _controller(),
+        "controller": controller,
         "effort": effort,
         "model": model,
         "provider": provider,
         "revision": revision,
+        **prompt,
     }
 
 
@@ -180,6 +193,8 @@ def _resolve(ref: str, settings: Mapping[str, str]) -> JSON:
     revision = _revision(ref)
     if "replay" not in settings:
         return _live(revision, settings, settings.get("auth_profile") or os.environ.get("FLYWHEEL_AUTH_PROFILE"))
+    if set(settings) & set(_WORKER["PROMPT_SETTINGS"]):
+        raise EvalsError("a native replay cannot select a prompt treatment")
     if "provider" in settings:
         raise EvalsError("a native replay does not select a provider")
     if settings.get("rubric", "current") != "current":
@@ -239,6 +254,7 @@ def _account(treatment: Treatment) -> tuple[str, str]:
 
 
 def _validate_plan(treatments: Mapping[Arm, Treatment], cloud: bool) -> None:
+    _WORKER["validate_prompt_plan"]([_fields(treatment.identity) for treatment in treatments.values()])
     replays = {_fields(treatment.identity).get("replay") for treatment in treatments.values()}
     if len(replays) != 1:
         raise EvalsError("both sides must replay the same native campaign, or both must run live")
@@ -259,11 +275,11 @@ def _resolve_worker(_ref: str, settings: Mapping[str, str], pinned: JSON) -> JSO
     installed = json.loads((REPO / "revisions.json").read_bytes())
     if revision not in installed or not (REPO.parent / "treatments" / revision).is_dir():
         raise EvalsError("the guidance worker image lacks the planned revision")
-    return _live(revision, settings, settings.get("auth_profile") or identity["auth_profile"])
+    return _live(revision, settings, settings.get("auth_profile") or identity["auth_profile"], worker=True)
 
 
-def _image(revisions: set[str]) -> str:
-    return _WORKER["image"](REPO, "guidance", revisions)
+def _image(revisions: set[str], *options: str) -> str:
+    return _WORKER["image"](REPO, "guidance", revisions, *options)
 
 
 def _auth(*args: str) -> bytes:
@@ -302,15 +318,16 @@ async def _launch(request: Path, output: Path, snapshot: bytes, image: str | Non
             69: "evidence capture failed; check the private output directory and available space",
         }.get(code)
         if stage:
-            raise EvalsError(f"guidance {stage}")
-        raise EvalsError(f"guidance trial failed (exit {code})")
+            raise _WORKER["stage_failure"](code, f"guidance {stage}")
+        raise _WORKER["stage_failure"](code, f"guidance trial failed (exit {code})")
 
 
-def _portable(directory: Path, request: dict) -> dict:
+def _portable(directory: Path, request: dict) -> tuple[dict, dict]:
     """Trust only a fresh native score bound to the requested cell and its retained outcome."""
     trial = json.loads((directory / "trial.json").read_bytes())
     if any(trial[key] != value for key, value in request.items()):
         raise EvalsError("guidance evidence does not match the planned trial")
+    prompt = _WORKER["prompt_evidence_binding"](directory, trial, request)
     result = subprocess.run(
         [*BUN, str(NATIVE / "guidance-trial.ts"), "grade", str(directory)],
         cwd=REPO,
@@ -320,7 +337,7 @@ def _portable(directory: Path, request: dict) -> dict:
     )
     if result.returncode:
         raise EvalsError("native guidance evidence is missing or invalid")
-    return json.loads(result.stdout)
+    return json.loads(result.stdout), prompt
 
 
 class _Guidance:
@@ -353,7 +370,14 @@ class _Guidance:
         if replay := _fields(treatments["baseline"].identity).get("replay"):
             _bind(Path(replay), cases, treatments, repeats)
             return
-        self.image = _image({_fields(t.identity)["revision"] for t in treatments.values()})
+        pins = [_fields(treatment.identity) for treatment in treatments.values()]
+        revisions = {pin["revision"] for pin in pins}
+        options = _WORKER["prompt_image_options"](pins[0])
+        self.image = _image(revisions, *options)
+        if options and self.image != "flywheel-guidance:" + _IMAGE["worker_image_digest"](
+            sorted(revisions), pins[0]["controller"], pins[0]["prompt"]["sha256"]
+        ):
+            raise EvalsError("the guidance image does not match the planned controller and delta")
         selected = [_account(value) for arm, value in treatments.items() if arm in pending]
         self.profiles = {
             name: _auth("--resolve-profile", name).decode().strip() for name in dict.fromkeys(p for p, _ in selected)
@@ -389,6 +413,7 @@ class _Guidance:
                 "arm": trial.arm,
                 "repeat": trial.repeat,
                 **{key: identity[key] for key in ("revision", "model", "effort", "provider")},
+                **_WORKER["prompt_trial_fields"](identity),
             }
             worker = self.image is None
             with _WORKER["progress"]("guidance", "task", enabled=worker):
@@ -405,12 +430,20 @@ class _Guidance:
                     path.chmod(0o600)
                     await _launch(path, trial.artifacts, snapshot, self.image)
                 with _WORKER["progress"]("guidance", "verification", enabled=worker):
-                    record = await anyio.to_thread.run_sync(_portable, trial.artifacts, request)
-            binding = {"request": request, "case_identity": request["contentIdentity"]}
+                    record, prompt = await anyio.to_thread.run_sync(_portable, trial.artifacts, request)
+            binding = {
+                "request": request,
+                "case_identity": request["contentIdentity"],
+                **prompt,
+            }
         requests = record["requests"] or {}
         return Observation(
             data={
                 **binding,
+                "guidance_checks": {
+                    name: {key: value for key, value in check.items() if key in ("status", "position", "evidence")}
+                    for name, check in (record["checks"] or {}).items()
+                },
                 "measures": {
                     "outcome": record["outcome"],
                     "tokens": record["tokens"],
@@ -439,8 +472,12 @@ def _grade(case: Case, observation: JSON, artifacts: Path) -> dict[str, float | 
     or when the case's rubric or fixture changed after the cell ran. Usage is what the trial observed.
     """
     data = _fields(observation)
+    prompt_verified = True
     if "request" in data:
-        record = _portable(artifacts, data["request"])
+        record, prompt = _portable(artifacts, data["request"])
+        if data.get("promptEvidence") != prompt.get("promptEvidence"):
+            raise EvalsError("guidance prompt verification changed after the trial")
+        prompt_verified = prompt.get("promptVerified", True)
     else:
         evidence = _evidence(Path(data["campaign"]))
         cell = data["cell"]
@@ -454,16 +491,21 @@ def _grade(case: Case, observation: JSON, artifacts: Path) -> dict[str, float | 
         check: {"pass": 1.0, "fail": 0.0}.get(status or "") for check, status in zip(CHECKS, statuses, strict=True)
     }
     applicable = [value for value in values.values() if value is not None]
+    unknown = statuses.count("unknown")
     acceptance, measures = record["acceptance"], data["measures"]
     exploratory = data["case_identity"] != _content(case)
     passed = None
-    if checks is not None and acceptance is not None and not exploratory:
-        passed = float(acceptance["resolved"] and measures["outcome"] == "complete" and all(applicable))
+    if checks is not None and acceptance is not None and not exploratory and prompt_verified:
+        if not acceptance["resolved"] or measures["outcome"] != "complete" or 0.0 in applicable:
+            passed = 0.0
+        elif not unknown:
+            passed = 1.0
     return values | {
         "passed": passed,
         "process_pass_rate": fmean(applicable) if applicable else None,
         "evidence_unavailable": float(checks is None),
         "checks_not_applicable": None if checks is None else float(statuses.count("not-applicable")),
+        "checks_unknown": None if checks is None else float(unknown),
         "unrecorded_files": None if checks is None else float(len(record["unrecordedFiles"])),
         "exploratory": float(exploratory),
         "acceptance_score": None if acceptance is None else float(acceptance["score"]),
@@ -478,6 +520,7 @@ _SCORER = b"\0".join(
     path.read_bytes()
     for path in (
         Path(__file__),
+        _SUPPORT,
         REPO / DRIVER,
         NATIVE / "guidance-score.ts",
         NATIVE / "guidance-report.ts",
@@ -506,6 +549,7 @@ suite = Suite(
             *(Metric(check, "higher") for check in CHECKS),
             Metric("evidence_unavailable", "lower"),
             Metric("checks_not_applicable", "descriptive"),
+            Metric("checks_unknown", "descriptive"),
             Metric("unrecorded_files", "descriptive"),
             Metric("exploratory", "descriptive"),
             Metric("acceptance_score", "higher"),
@@ -521,4 +565,14 @@ suite = Suite(
     validate_plan=_validate_plan,
     setup=_guidance.setup,
     cloud_auth=_cloud_auth,
+    balance_pair_order=True,
+    report=_REPORT["write_report"],
+    needs_admission=_WORKER["needs_admission"],
+    observation_gap=_WORKER["observation_gap"],
+    comparison_gate=_REPORT["comparison_gate"],
+    historical_cases=[
+        Case(case["id"], previous[:12], {"kind": case["kind"], "contentIdentity": previous})
+        for case in _IDENTITIES["cases"]
+        if (previous := case.get("historicalContentIdentity"))
+    ],
 )

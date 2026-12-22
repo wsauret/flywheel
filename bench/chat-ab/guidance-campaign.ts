@@ -2,13 +2,16 @@ import { join } from "node:path";
 import { BASELINE_ARM_ID, loadArm } from "./arms.js";
 import { campaignArtifactReference } from "./campaign-artifacts.js";
 import { runCampaign, type CampaignDesign, type CampaignFamily, type CampaignRunOptions } from "./campaign-runner.js";
-import { chatFamily } from "./chat-family.js";
+import { chatFamily, chatGrade } from "./chat-family.js";
 import type { ChatCampaign, ChatOutcome } from "./chat-store.js";
 import { GUIDANCE_DIR, loadGuidanceCases, type GuidanceTask } from "./guidance-cases.js";
 import { renderGuidanceReport } from "./guidance-report.js";
 import { GUIDANCE_EVENT_TYPES } from "./guidance-score.js";
 import { HARNESS_DIR } from "./harness-paths.js";
-import { addSandboxRemote, sandboxPushedCommits, type SandboxOwner } from "./tasks.js";
+import {
+  addSandboxRemote, captureSandboxDiff, sandboxAcceptance, sandboxChangedContent, sandboxPublishedChange, sandboxPushedCommits,
+  sandboxStagedTree, type SandboxOwner,
+} from "./tasks.js";
 
 /** A guidance campaign is a Chat campaign whose tasks are guidance cases. An attended case gets a scripted person and
  *  a publication remote, a challenge case runs as a Chat challenge does, and every cell retains the recorded events
@@ -33,13 +36,22 @@ export async function guidanceFamily(design: CampaignDesign, tasks: readonly Gui
       }
     },
     async capture(task, sandbox, run, handoff, context) {
-      const captured = await chat.capture(task, sandbox, run, handoff, context);
       if (!context.searchEvents) throw new Error("Guidance cells need a subject that records events");
-      const events = await context.searchEvents(undefined, GUIDANCE_EVENT_TYPES, join(context.artifactRoot, "guidance-events.jsonl"));
-      return { ...captured, grade: { ...captured.grade, guidance: {
-        events: { path: campaignArtifactReference(context.directory, events.stdout.path), sha256: events.stdout.sha256 },
-        pushedCommits: task.guidance.kind === "challenge" ? null : await sandboxPushedCommits(sandbox, run),
-      } } };
+      const rows = await context.searchEvents(undefined, GUIDANCE_EVENT_TYPES, join(context.artifactRoot, "guidance-events.jsonl"));
+      const events = { path: campaignArtifactReference(context.directory, rows.stdout.path), sha256: rows.stdout.sha256 };
+      if (task.guidance.kind === "challenge") {
+        const captured = await chat.capture(task, sandbox, run, handoff, context);
+        return { ...captured, grade: { ...captured.grade, guidance: { events, pushedCommits: null } } };
+      }
+      const patch = await captureSandboxDiff(sandbox, run);
+      const capturedTree = await sandboxStagedTree(sandbox, run);
+      const guidance = {
+        events, capturedTree, pushedCommits: await sandboxPushedCommits(sandbox, run),
+        publishedChange: await sandboxPublishedChange(sandbox, run, patch.diff, capturedTree),
+        fileChanges: await sandboxChangedContent(sandbox, run),
+      };
+      const acceptance = await sandboxAcceptance(task, sandbox, run);
+      return { diff: patch.diff, grade: { grade: chatGrade(task, { ...patch, acceptance }), guidance } };
     },
     report: renderGuidanceReport,
   };

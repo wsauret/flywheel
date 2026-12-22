@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 
 import anyio
 
-from paired_evals import JSON, Arm, Case, EvalsError, Grader, Metric, Observation, Suite, Treatment, Trial
+from paired_evals import JSON, Arm, Case, EvalsError, Grader, Metric, Observation, Suite, Treatment, Trial, TrialFailure
 from paired_evals.cloud_auth import HANDOFF_SECONDS, worker_snapshot
 from paired_evals.planning import digest
 
@@ -24,10 +24,11 @@ _HERE = Path(__file__).resolve().parent
 _SUPPORT = _HERE / "worker_support.py"
 _PHASES = _HERE / "coding_worker.py"
 _WORKER = run_path(str(_SUPPORT))
+_REPORT = run_path(str(_HERE / "flywheel_report.py"))
 _NATIVE = run_path(str(_PHASES))
 _IMAGE = run_path(str(_HERE.parent / "coding_image.py"))
 _CASES = json.loads((_HERE.parent / "coding_cases.json").read_bytes())
-_SETTINGS = ("auth_profile", "model", "effort", "provider")
+_SETTINGS = ("auth_profile", "model", "effort", "provider", *_WORKER["PROMPT_SETTINGS"])
 
 
 def _object(value: JSON) -> dict:
@@ -73,7 +74,9 @@ def _efforts() -> tuple[str, ...]:
     return tuple(json.loads(result.stdout))
 
 
-def _identity(revision: str, settings: Mapping[str, str], profile: str | None, controller: str) -> dict[str, JSON]:
+def _identity(
+    revision: str, settings: Mapping[str, str], profile: str | None, controller: str, *, worker: bool = False
+) -> dict[str, JSON]:
     if set(settings) - set(_SETTINGS):
         raise EvalsError(f"choose coding settings from {', '.join(_SETTINGS)}")
     model = settings.get("model")
@@ -90,6 +93,7 @@ def _identity(revision: str, settings: Mapping[str, str], profile: str | None, c
         "model": model,
         "effort": effort,
         "provider": provider,
+        **_WORKER["prompt_pin"](_REPO, revision, settings, None if worker else _IMAGE["prompt_identity"]),
     }
 
 
@@ -127,11 +131,14 @@ def _resolve_worker(_ref: str, settings: Mapping[str, str], pinned: JSON) -> JSO
         raise EvalsError("the coding image lacks a controller identity") from error
     if not re.fullmatch(r"[a-f0-9]{64}", controller):
         raise EvalsError("the coding image has an invalid controller identity")
-    return _identity(revision, settings, settings.get("auth_profile") or pin.get("auth_profile"), controller)
+    return _identity(
+        revision, settings, settings.get("auth_profile") or pin.get("auth_profile"), controller, worker=True
+    )
 
 
 def _validate_plan(treatments: Mapping[Arm, Treatment], _cloud: bool) -> None:
     identities = [_object(treatment.identity) for treatment in treatments.values()]
+    _WORKER["validate_prompt_plan"](identities)
     for field in ("model", "effort", "provider", "auth_profile", "controller"):
         if len({identity[field] for identity in identities}) != 1:
             raise EvalsError(f"coding comparisons require the same {field} in both arms")
@@ -148,6 +155,7 @@ def _request(trial: Trial) -> dict[str, JSON]:
         "base": case["base"],
         "agent_s": case["agent_s"],
         **{name: pin[name] for name in ("revision", "model", "effort", "provider")},
+        **_WORKER["prompt_trial_fields"](pin),
     }
 
 
@@ -193,20 +201,21 @@ def _observe(output: Path, request: dict) -> Observation:
     trial = _native_trial(output, request)
     reward = _reward(output)
     if reward is None and trial["status"] == "completed":
-        raise EvalsError("coding verifier did not produce a verdict")
+        raise TrialFailure("verifier_unavailable", "coding verifier did not produce a verdict")
     return Observation(
-        data=_binding(output, request, reward),
+        data=_binding(output, request, trial, reward),
         billed_usd=trial["billedUsd"],
         equivalent_usd=trial["estimatedUsd"],
         wall_s=trial["wallSeconds"],
     )
 
 
-def _binding(output: Path, request: dict, reward: dict | None) -> dict[str, JSON]:
+def _binding(output: Path, request: dict, trial: dict, reward: dict | None) -> dict[str, JSON]:
     return {
         "request": request,
         "trial_sha256": _sha(output / "trial.json"),
         "reward_sha256": _sha(output / "verifier/reward.json") if reward is not None else None,
+        **_WORKER["prompt_evidence_binding"](output, trial, request),
     }
 
 
@@ -240,7 +249,7 @@ def _grade(case: Case, observation: JSON, output: Path) -> dict[str, float | Non
         or request["contentIdentity"] != digest(case_data)
         or request["base"] != case_data["base"]
         or request["agent_s"] != case_data["agent_s"]
-        or _binding(output, request, reward) != data
+        or _binding(output, request, trial, reward) != data
     ):
         raise EvalsError("coding artifacts or case identity changed")
     confirmed = _lookup_review(output, data["trial_sha256"], trial)
@@ -248,7 +257,11 @@ def _grade(case: Case, observation: JSON, output: Path) -> dict[str, float | Non
     if reward is None and completed:
         raise EvalsError("coding verifier did not produce a verdict")
     return {
-        "passed": float(completed and not confirmed and reward is not None and reward["reward"] == 1),
+        "passed": (
+            None
+            if data.get("promptVerified") is False
+            else float(completed and not confirmed and reward is not None and reward["reward"] == 1)
+        ),
         "original_reward": None if reward is None else float(reward["reward"]),
         "feature_failures": None if reward is None else float(reward["f2p_total"] - reward["f2p_passed"]),
         "preservation_failures": None if reward is None else float(reward["p2p_total"] - reward["p2p_passed"]),
@@ -262,7 +275,7 @@ def _grade(case: Case, observation: JSON, output: Path) -> dict[str, float | Non
 def _check_subject(code: int, output: Path) -> None:
     _WORKER["refusal"](code, output)
     if code:
-        raise EvalsError(f"coding native subject was not measured (exit {code})")
+        raise _WORKER["stage_failure"](code, f"coding native subject was not measured (exit {code})")
 
 
 def _case(request: dict) -> dict:
@@ -329,8 +342,11 @@ class _Coding:
         selected = identities[0]
         task_dir = os.environ.get("CODING_TASK_DIR") or str(Path.home() / ".cache/harbor/tasks/packages/datacurve")
         revisions = {identity["revision"] for identity in identities}
-        image = _WORKER["image"](_REPO, "coding", revisions, "--task-dir", task_dir)
-        if image != _IMAGE["coding_image_tag"](sorted(revisions), selected["controller"]):
+        options = _WORKER["prompt_image_options"](selected)
+        image = _WORKER["image"](_REPO, "coding", revisions, "--task-dir", task_dir, *options)
+        if image != _IMAGE["coding_image_tag"](
+            sorted(revisions), selected["controller"], options[-1] if options else None
+        ):
             raise EvalsError("the coding image does not match the planned controller")
         self.profile = _WORKER["auth"](_REPO, "--resolve-profile", selected["auth_profile"]).decode().strip()
         self.image = image
@@ -387,7 +403,7 @@ suite = Suite(
     cases=[Case(case_id, pin["package"], pin) for case_id, pin in _CASES.items()],
     run=_coding.run,
     grader=Grader(
-        version=f"1-{_sha(Path(__file__))[:12]}",
+        version=f"1-{digest([_sha(path) for path in (Path(__file__), _SUPPORT)])[:12]}",
         primary="passed",
         metrics=[
             Metric("passed", "higher", binary=True),
@@ -406,6 +422,10 @@ suite = Suite(
     validate_plan=_validate_plan,
     setup=_coding.setup,
     cloud_auth=_cloud_auth,
+    report=_REPORT["write_report"],
+    needs_admission=_WORKER["needs_admission"],
+    observation_gap=_WORKER["observation_gap"],
+    comparison_gate=_REPORT["comparison_gate"],
     balance_pair_order=True,
     separate_measured_cost=True,
     interpretation=(

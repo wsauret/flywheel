@@ -40,11 +40,23 @@ class RemoteRunner:
 
     async def __call__(self, trial: Trial) -> Observation:
         """Download the trial observation and artifact files for local grading."""
+        observation, _ = await self.measure(trial)
+        return observation
+
+    async def measure(self, trial: Trial, *, after_attempt: int = 0) -> tuple[Observation, int | None]:
+        """Return a downloaded observation and its immutable remote attempt number."""
         request = trial_request(self.suite, trial)
         key = digest(trial_key(trial.case.id, trial.arm, trial.repeat))
         export = self.suite.cloud_auth
+        attempts: list[int] = []
         result = await self.controller.run(
-            self.run_id, key, request, trial.artifacts, auth=partial(export, trial) if export else None
+            self.run_id,
+            key,
+            request,
+            trial.artifacts,
+            auth=partial(export, trial) if export else None,
+            after_attempt=after_attempt,
+            selected_attempt=attempts.append,
         )
         # The transport decoded a JSON object. Observation validates the numeric fields, including explicit nulls.
         return Observation(
@@ -52,7 +64,7 @@ class RemoteRunner:
             billed_usd=cast(float | None, result["billed_usd"]),
             equivalent_usd=cast(float | None, result["equivalent_usd"]),
             wall_s=cast(float | None, result["wall_s"]),
-        )
+        ), attempts[0] if attempts else None
 
 
 def run_worker(bucket: str, key: str) -> None:

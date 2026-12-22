@@ -27,7 +27,9 @@ async function main(argv: readonly string[]): Promise<void> {
   // every case with its content identity and the process checks, and a campaign's identity, manifest, and the score
   // of each completed cell.
   if (flags.has("--identities")) {
-    const cases = (await loadGuidanceCases()).map(({ id, guidance, contentIdentity }) => ({ id, kind: guidance.kind, contentIdentity }));
+    const cases = (await loadGuidanceCases()).map(({ id, guidance, contentIdentity, historicalContentIdentity }) => ({
+      id, kind: guidance.kind, contentIdentity, historicalContentIdentity,
+    }));
     console.log(JSON.stringify({ cases, checks: GUIDANCE_CHECKS, efforts: EFFORT_VALUES }));
     return;
   }

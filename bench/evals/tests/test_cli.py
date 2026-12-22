@@ -82,6 +82,7 @@ def metric(report: dict, name: str) -> dict:
 
 def test_dry_run_is_deterministic_and_spends_nothing(project: Project) -> None:
     """A run without --execute prints the same plan every time and runs and writes nothing."""
+    project.configure(report_mode="write")
     first, second = project.run(), project.run()
     assert first.returncode == 0, first.stderr
     assert first.stdout == second.stdout
@@ -117,7 +118,7 @@ def test_account_hold_leaves_gaps_until_resume(project: Project, hold: dict) -> 
 
 def test_waiting_retry_yields_the_slot_to_another_account(project: Project) -> None:
     """A provider delay blocks only its own account, and retries retain the rejected attempt's files."""
-    project.configure(refusals={"a:baseline:1": [{"retry_after_s": 0.2}]})
+    project.configure(report_mode="write", refusals={"a:baseline:1": [{"retry_after_s": 0.2}]})
     result = project.run(
         "--cases", "a", "--repeats", "1", "--concurrency", "1", "--candidate-set", "account=other", "--execute"
     )
@@ -130,6 +131,8 @@ def test_waiting_retry_yields_the_slot_to_another_account(project: Project) -> N
     assert cost["billed_usd"]["baseline"]["total"] is None and cost["billed_usd"]["candidate"]["total"] == 0
     assert cost["equivalent_usd"]["pairs"] == 0
     assert cost["runner_s"]["baseline"]["total"] >= 0.2
+    index = json.loads(agent_index(result).read_text())
+    assert index["measured"]["a:baseline:1"]["refusals"] == [{"kind": "throttled", "retry_after_s": 0.2}]
 
 
 def test_setup_instance_is_local_to_each_invocation(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -406,3 +409,91 @@ def test_missing_grades_block_the_verdict(project: Project) -> None:
         grade.unlink()
     erased = project.evals("compare", str(project.run_dir))
     assert erased.returncode == 2 and "no grade matches the current observations" in erased.stdout
+
+
+def agent_index(result: subprocess.CompletedProcess[str]) -> Path:
+    """Return the agent index that the command published."""
+    [path] = [
+        line.removeprefix("Agent report: ") for line in result.stdout.splitlines() if line.startswith("Agent report: ")
+    ]
+    return Path(path)
+
+
+def test_agent_report_follows_the_exact_grade_through_recovery(project: Project) -> None:
+    """Publish partial and settled evidence, never attaching an earlier failure detail to the new result."""
+    failed = "a:candidate:1"
+    project.configure(report_mode="write", fail=[failed])
+    first = project.run("--cases", "a", "--repeats", "1", "--execute")
+    assert first.returncode == 2, first.stderr
+    partial = agent_index(first)
+    index = json.loads(partial.read_text())
+    assert index["verdict"] == "no verdict" and index["failed"] == [failed]
+    assert index["history"] == [{failed: "fixture_error"}]
+    assert index["graded"] == ["a:baseline:1"]
+    assert set(index["measured"]) == {"a:baseline:1"}
+    baseline = index["measured"]["a:baseline:1"]
+    assert baseline["identity"] and baseline["record"]["observation"] == {"output": 2}
+    assert json.loads((partial.parent / "details/a-candidate-1.json").read_text()) == {"key": failed}
+    assert "injected infrastructure failure" not in partial.read_text()
+
+    repeated = project.evals("resume", str(project.run_dir), "--execute")
+    assert repeated.returncode == 2 and "Kept existing grade" in repeated.stdout
+    later_partial = agent_index(repeated)
+    assert later_partial != partial
+    later = json.loads(later_partial.read_text())
+    assert later["observations"] == index["observations"]
+    assert later["history"] == [{failed: "fixture_error"}, {failed: "fixture_error"}]
+
+    project.configure(report_mode="write")
+    reports = project.run_dir / "reports"
+    before = set(reports.rglob("*"))
+    assert project.evals("resume", str(project.run_dir)).returncode == 0
+    compared = project.report()
+    assert compared["verdict"] == "no verdict"
+    assert all("failure_reasons" not in attempt for attempt in compared["attempts"])
+    assert set(reports.rglob("*")) == before
+
+    resumed = project.evals("resume", str(project.run_dir), "--execute")
+    assert resumed.returncode == 0, resumed.stderr
+    settled = agent_index(resumed)
+    assert settled != partial
+    recovered = json.loads(settled.read_text())
+    assert recovered["verdict"] == "improved" and recovered["failed"] == []
+    assert recovered["history"] == [{failed: "fixture_error"}, {failed: "fixture_error"}, {}]
+    assert recovered["measured"]["a:baseline:1"] == baseline
+    assert recovered["observations"] != index["observations"]
+    assert list((settled.parent / "details").iterdir()) == []
+    assert json.loads(partial.read_text()) == index
+    assert agent_index(project.evals("grade", str(project.run_dir))) == settled
+
+    project.configure(report_mode="write", grader="g2", broken="a")
+    regraded = project.evals("grade", str(project.run_dir))
+    assert regraded.returncode == 0 and "Wrote grade" in regraded.stdout
+    regraded_index = json.loads(agent_index(regraded).read_text())
+    assert regraded_index["observations"] == recovered["observations"] and regraded_index["grader"] == "g2"
+    assert regraded_index["ungraded"] == ["a:baseline:1", failed] and regraded_index["verdict"] == "no verdict"
+    assert len(project.calls()) == 4
+
+
+def test_agent_report_failure_keeps_grade_and_exit_status(project: Project) -> None:
+    """Discard the partial publication, with no raw reporter error or lost grade."""
+    project.configure(report_mode="fail")
+    result = project.run("--cases", "a", "--repeats", "1", "--execute")
+    assert result.returncode == 0, result.stderr
+    assert "Wrote grade" in result.stdout and "Verdict: improved" in result.stdout
+    assert "Agent report: " not in result.stdout and "Agent report not written" in result.stderr
+    assert "sensitive reporter error text" not in result.stdout + result.stderr
+    assert not list((project.run_dir / "reports").iterdir())
+    assert project.report()["verdict"] == "improved"
+
+    project.configure(report_mode="write")
+    repaired = project.evals("grade", str(project.run_dir))
+    assert repaired.returncode == 0 and "Kept existing grade" in repaired.stdout
+    index = agent_index(repaired)
+    assert index.is_file() and len(project.calls()) == 2
+
+    project.configure(report_mode="fail")
+    failed = project.evals("grade", str(project.run_dir))
+    assert failed.returncode == 0 and "Kept existing grade" in failed.stdout
+    assert "Agent report: " not in failed.stdout and "Agent report not written" in failed.stderr
+    assert list(index.parent.parent.iterdir()) == [index.parent]

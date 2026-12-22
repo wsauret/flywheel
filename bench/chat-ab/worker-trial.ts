@@ -12,12 +12,14 @@ import type { HeadlessBenchmarkExecution } from "../../src/orchestration/modules
 import { CampaignHash, CampaignId } from "./campaign-store.js";
 import type { CampaignSubjectContext } from "./campaign-subject.js";
 import { terminalProviderLimit, watchGuidanceCapacity, type GuidanceThrottle } from "./guidance-capacity.js";
+import { WorkerPrompt } from "./worker-prompt.js";
 
 export const WorkerCommit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 export const WorkerRequest = Schema.Struct({
   case: CampaignId, contentIdentity: CampaignHash, arm: Schema.Literals(["baseline", "candidate"]),
   repeat: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), revision: WorkerCommit,
   model: Schema.NonEmptyString, effort: EffortSchema, provider: Schema.NonEmptyString,
+  controller: Schema.optionalKey(CampaignHash), prompt: Schema.optionalKey(WorkerPrompt),
 });
 export const workerStrict = { onExcessProperty: "error" } as const;
 export const workerSubjectUid = 10001;

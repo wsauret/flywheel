@@ -1,14 +1,14 @@
 """Compares the two sides of a run from its saved trials and grade, without running or grading anything."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from statistics import fmean
 from typing import Literal, NotRequired, TypedDict
 
-from paired_evals import ARMS, Arm, Goal
-from paired_evals.execute import Attempt, Record, classify_trials, history, read_trials
-from paired_evals.grading import GraderSpec, find_grade
-from paired_evals.planning import SuiteEntry, TreatmentEntry, plan_id, planned_trials, read_plan, trial_key
+from paired_evals import ARMS, Arm, ComparisonGate, Goal
+from paired_evals.execute import Attempt, Record, TrialRow, TrialSlots, classify_trials, history, read_trials
+from paired_evals.grading import Grade, GraderSpec, find_grade
+from paired_evals.planning import Plan, SuiteEntry, TreatmentEntry, plan_id, planned_trials, read_plan, trial_key
 
 MeasureName = Literal["billed_usd", "equivalent_usd", "wall_s", "runner_s"]
 MEASURES: tuple[MeasureName, ...] = ("billed_usd", "equivalent_usd", "wall_s", "runner_s")
@@ -26,6 +26,7 @@ class Coverage(TypedDict):
     drifted: list[str]
     unplanned: list[str]
     ungraded: dict[str, str]
+    unsettled: NotRequired[dict[str, str]]
 
 
 class MetricSummary(TypedDict):
@@ -91,6 +92,7 @@ class Report(TypedDict):
     measured_cost: NotRequired[dict[MeasureName, Measure]]
     verdict: Verdict
     reasons: list[str]
+    eligibility: NotRequired[dict[str, str]]
 
 
 def _mean(values: list[float | None]) -> float | None:
@@ -168,7 +170,19 @@ def _cost(planned: dict[str, str], amount: Callable[[str, MeasureName], float | 
     return totals
 
 
-def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade: Path | None = None) -> Report:
+def measured_cost(planned: dict[str, str], rows: Mapping[str, TrialRow]) -> dict[MeasureName, Measure]:
+    """Use only the selected clean observations, regardless of earlier attempt losses."""
+    records = {key: row.record for key, row in rows.items() if row.record is not None}
+    return _cost(planned, lambda key, measure: records[key][measure] if key in records else None)
+
+
+def compare_run(
+    run_dir: Path,
+    grader_version: str | None = None,
+    *,
+    exact_grade: Path | None = None,
+    legacy_gate: ComparisonGate | None = None,
+) -> Report:
     """Compares the candidate with the baseline on every planned case.
 
     A case counts for a metric only when every repeat of both arms has a value. A verdict needs complete
@@ -179,6 +193,7 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
         run_dir: The run directory.
         grader_version: Compare the grade of this grader version instead of the newest grade.
         exact_grade: Select the exact grade just produced by a run or resume.
+        legacy_gate: A trusted caller's gate for saved grades made before eligibility was recorded.
 
     Returns:
         The report, which `json.dumps` writes as is.
@@ -187,8 +202,26 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
     planned = planned_trials(plan)
     log, rows = read_trials(run_dir)
     slots = classify_trials(rows, planned)
+    grade = find_grade(run_dir, list(slots.clean.values()), grader_version, exact_grade) if log else None
+    eligibility = (
+        legacy_gate(run_dir, plan, slots.clean) if legacy_gate and (not grade or "eligibility" not in grade) else None
+    )
+    return compare_results(run_dir, plan, planned, log, slots, grade, legacy_eligibility=eligibility)
+
+
+def compare_results(
+    run_dir: Path,
+    plan: Plan,
+    planned: dict[str, str],
+    log: str | None,
+    slots: TrialSlots[TrialRow],
+    grade: Grade | None,
+    *,
+    include_failure_reasons: bool = False,
+    legacy_eligibility: Mapping[str, str] | None = None,
+) -> Report:
+    """Summarize a checked set of trial slots and the grade of those observations."""
     clean = slots.clean
-    grade = find_grade(run_dir, list(clean.values()), grader_version, exact_grade) if log else None
     grades = grade["trials"] if grade else {}
     records: dict[str, Record] = {key: row.record for key, row in clean.items() if row.record is not None}
     values = {key: grades[key]["metrics"] for key in records if "metrics" in grades.get(key, {})}
@@ -202,6 +235,9 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
         "unplanned": slots.unplanned,
         "ungraded": {key: grades.get(key, {}).get("error", "no grade") for key in records if key not in values},
     }
+    unsettled = {key: record["unsettled"] for key, record in records.items() if "unsettled" in record}
+    if unsettled:
+        coverage["unsettled"] = unsettled
 
     case_ids = [case["id"] for case in plan["cases"]]
     repeats = range(1, plan["repeats"] + 1)
@@ -252,6 +288,11 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
     if primary and primary["unpaired"]:
         count = len(primary["unpaired"])
         reasons.append(f"the primary metric is unknown for {count} {'case' if count == 1 else 'cases'}")
+    if unsettled:
+        reasons.append(f"unsettled observations: {len(unsettled)}")
+    eligibility = (grade or {}).get("eligibility", legacy_eligibility)
+    if eligibility is not None:
+        reasons.extend(eligibility.values())
     verdict: Verdict = "no verdict"
     if not reasons and primary and primary["gain"] is not None:
         verdict = "improved" if primary["gain"] > 0 else "regressed" if primary["gain"] < 0 else "unchanged"
@@ -262,7 +303,7 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
         "treatments": plan["treatments"],
         "repeats": plan["repeats"],
         "log": log,
-        "attempts": history(run_dir),
+        "attempts": history(run_dir, include_failure_reasons=include_failure_reasons),
         "grader": spec,
         "coverage": coverage,
         "metrics": metrics,
@@ -273,4 +314,6 @@ def compare_run(run_dir: Path, grader_version: str | None = None, *, exact_grade
     }
     if plan["suite"].get("separate_measured_cost"):
         report["measured_cost"] = _cost(planned, measured)
+    if eligibility is not None:
+        report["eligibility"] = dict(eligibility)
     return report

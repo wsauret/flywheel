@@ -59,7 +59,7 @@ export interface PreparedCampaignSubject {
   preflight(context: CampaignSubjectContext): Promise<string>;
   record(id: string, settingsIdentity: string): CampaignTreatmentRecord;
   validate(): Promise<void>;
-  searchEvents?(context: CampaignSubjectContext, sessionId: string | undefined, type: string | readonly string[], path: string): ReturnType<typeof captureCampaignEventSearch>;
+  searchEvents?(context: CampaignSubjectContext, sessionId: string | undefined, type: string | readonly string[], path: string, keepLine?: (line: string) => boolean): ReturnType<typeof captureCampaignEventSearch>;
   /** `challenge` is delivered after the first run. `person` answers the questions of a run without a challenge. */
   execute(context: CampaignSubjectContext, message: NonNullable<HeadlessBenchmarkInput["message"]>, capture: CampaignInvocationCapture, challenge?: string, person?: ScriptedPerson): Promise<HeadlessBenchmarkExecution>;
 }
@@ -79,8 +79,27 @@ function controllerWriteDenied(): string[] {
   return [join(REPO_ROOT, "node_modules", ".cache")];
 }
 
+/** Keep the original JSONL lines selected by the artifact owner. */
+export function selectCampaignEventLines(stream: ReadableStream<Uint8Array>, keep: (line: string) => boolean): ReadableStream<Uint8Array> {
+  let pending = "";
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const encoder = new TextEncoder();
+  return stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
+      pending = lines.pop() ?? "";
+      const retained = lines.filter(keep);
+      if (retained.length) controller.enqueue(encoder.encode(`${retained.join("\n")}\n`));
+    },
+    flush(controller) {
+      pending += decoder.decode();
+      if (pending && keep(pending)) controller.enqueue(encoder.encode(pending));
+    },
+  }));
+}
+
 /** Stream one public event search into immutable artifacts before returning to cell cleanup. */
-export async function captureCampaignEventSearch(input: HeadlessBenchmarkInput, sessionId: string | undefined, type: string | readonly string[], path: string) {
+export async function captureCampaignEventSearch(input: HeadlessBenchmarkInput, sessionId: string | undefined, type: string | readonly string[], path: string, keepLine?: (line: string) => boolean) {
   const scope = input.launcher.open();
   let response: { stdout: HeadlessBenchmarkExecution["artifacts"][string]; stderr: HeadlessBenchmarkExecution["artifacts"][string] } | undefined;
   let failure: { cause: unknown } | undefined;
@@ -94,7 +113,7 @@ export async function captureCampaignEventSearch(input: HeadlessBenchmarkInput, 
     reader.stdin?.end();
     const stop = () => { void reader.terminate().catch(() => {}); };
     const pipes = await Promise.allSettled([
-      captureBenchmarkPipe(reader.stdout, path, undefined, stop),
+      captureBenchmarkPipe(reader.stdout && keepLine ? selectCampaignEventLines(reader.stdout, keepLine) : reader.stdout, path, undefined, stop),
       captureBenchmarkPipe(reader.stderr, `${path}.stderr`, undefined, stop),
     ] as const);
     const exit = await reader.exited;
@@ -219,7 +238,7 @@ export function preparedFlywheelInvocation(root: string, settings: SubjectSettin
       return structuredIdentity({ profileId: result.plan.profile.effectiveId, model: chat.model, effort: chat.effort,
         ...(settings.roles ? { roles: settings.roles } : {}), ...(disabledTools ? { disabledTools } : {}), ...(settings.workflowsMode ? { workflowsMode: result.workflowsMode } : {}), ...(family ? { family } : {}) });
     },
-    searchEvents: (context, sessionId, type, path) => captureCampaignEventSearch(input(context), sessionId, type, path),
+    searchEvents: (context, sessionId, type, path, keepLine) => captureCampaignEventSearch(input(context), sessionId, type, path, keepLine),
     async execute(context, message, capture, challenge, person) {
       const subject = input(context);
       const reader = ownedCommandRunner(context.launcher);

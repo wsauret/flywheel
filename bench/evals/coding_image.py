@@ -18,6 +18,7 @@ HARNESS_CODE = (
     *_IMAGE["WORKER_CODE"],
     "bench/evals/suites/coding.py",
     "bench/evals/suites/coding_worker.py",
+    "bench/evals/suites/flywheel_report.py",
     "bench/evals/suites/worker_support.py",
     "bench/evals/coding_image.py",
     "bench/evals/coding_cases.json",
@@ -41,9 +42,14 @@ def controller_identity() -> str:
     return _IMAGE["controller_digest"](HARNESS_CODE, _IMAGE["WORKER_DATA"])
 
 
-def coding_image_tag(revisions: list[str], controller: str) -> str:
+def prompt_identity(revision: str, sha256: str) -> dict:
+    """Bind a coding plan to the same delta validation as the image build."""
+    return _IMAGE["prompt_identity"](revision, sha256)
+
+
+def coding_image_tag(revisions: list[str], controller: str, prompt_delta: str | None = None) -> str:
     """Return the default tag from the inputs already pinned by a coding plan."""
-    return f"flywheel-coding:{_IMAGE['worker_image_digest'](revisions, controller)}"
+    return f"flywheel-coding:{_IMAGE['worker_image_digest'](revisions, controller, prompt_delta)}"
 
 
 def _stage_case(slug: str, pin: _CasePin, task_dir: Path, context: Path | None) -> None:
@@ -64,8 +70,10 @@ def _stage_case(slug: str, pin: _CasePin, task_dir: Path, context: Path | None) 
             target.write_bytes(content)
 
 
-def _prepare(revisions: list[str], task_dir: Path, context: Path | None) -> tuple[str, list[str]]:
-    digest = _IMAGE["prepare_worker_sources"](revisions, context, HARNESS_CODE, _IMAGE["WORKER_DATA"])
+def _prepare(
+    revisions: list[str], task_dir: Path, context: Path | None, prompt_delta: str | None = None
+) -> tuple[str, list[str]]:
+    digest = _IMAGE["prepare_worker_sources"](revisions, context, HARNESS_CODE, _IMAGE["WORKER_DATA"], prompt_delta)
     recipe = context / "controller/bench/evals" if context else HERE
     cases: dict[str, _CasePin] = json.loads((recipe / "coding_cases.json").read_bytes())
     build_args = []
@@ -87,24 +95,28 @@ def main() -> None:
     parser.add_argument("--revision", action="append", type=_IMAGE["pinned_revision"], required=True)
     parser.add_argument("--task-dir", type=Path, required=True, help="root containing <case>/<package SHA>/")
     parser.add_argument("--tag")
+    parser.add_argument("--prompt-delta", help="SHA-256 of FLYWHEEL_PROMPT_TREATMENT_FILE")
     parser.add_argument("--print-tag", action="store_true")
     args = parser.parse_args()
     revisions = sorted(set(args.revision))
     if len(revisions) > 2:
         parser.error("supply at most two treatment revisions")
     task_dir = args.task_dir.resolve()
-    if args.print_tag:
-        default, _ = _prepare(revisions, task_dir, None)
-        tag = args.tag or default
-    else:
-        with TemporaryDirectory() as temp:
-            default, build_args = _prepare(revisions, task_dir, Path(temp))
+    try:
+        if args.print_tag:
+            default, _ = _prepare(revisions, task_dir, None, args.prompt_delta)
             tag = args.tag or default
-            subprocess.run(
-                ["docker", "build", "--platform", "linux/amd64", *build_args, "--tag", tag, temp],
-                check=True,
-                stdout=sys.stderr,
-            )
+        else:
+            with TemporaryDirectory() as temp:
+                default, build_args = _prepare(revisions, task_dir, Path(temp), args.prompt_delta)
+                tag = args.tag or default
+                subprocess.run(
+                    ["docker", "build", "--platform", "linux/amd64", *build_args, "--tag", tag, temp],
+                    check=True,
+                    stdout=sys.stderr,
+                )
+    except _IMAGE["PromptImageError"] as error:
+        parser.error(str(error))
     sys.stdout.write(tag + "\n")
 
 

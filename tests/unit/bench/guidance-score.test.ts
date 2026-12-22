@@ -7,12 +7,9 @@ import { chatGrade } from "../../../bench/chat-ab/chat-family.js";
 import { chatLedger, type ChatCampaign } from "../../../bench/chat-ab/chat-store.js";
 import { loadGuidanceCases, type GuidanceCase } from "../../../bench/chat-ab/guidance-cases.js";
 import { guidanceRecords, renderGuidanceReport } from "../../../bench/chat-ab/guidance-report.js";
-import { terminalProviderLimit, watchGuidanceCapacity } from "../../../bench/chat-ab/guidance-capacity.js";
 import { gradeGuidanceTrial, publishGuidanceArtifacts } from "../../../bench/chat-ab/guidance-trial.js";
 import { TASKS_DIR } from "../../../bench/chat-ab/harness-paths.js";
 import { loadBenchTasks } from "../../../bench/chat-ab/tasks.js";
-import { formatDebugLogLine, resolveDebugLogDirectory } from "../../../src/infra/diagnostics/debug-log.js";
-import type { ProviderErrorDiagnostic } from "../../../src/infra/providers/llm/errors/provider-error-diagnostic.js";
 import { unavailableBenchmarkAccounting } from "../../../src/orchestration/modules/development/benchmark/accounting/evidence.js";
 import { bytesIdentity, structuredIdentity } from "../../../src/orchestration/modules/development/benchmark/campaign/content-identity.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
@@ -21,8 +18,10 @@ import { GUIDANCE_CHECKS, guidanceDifferences, scoreGuidanceCell, type GuidanceC
 const temporary = temporaryDirectories();
 const ROOT = "root";
 const PROJECT = "/scratch/project";
+const TREE = "f".repeat(40);
+const OTHER_TREE = "e".repeat(40);
 const person = { designApprovals: 1 };
-const approvalRequired: GuidanceCase = { id: "approval-required", kind: "approval-required", task: "fixture", person, verification: "\\bbun test\\b" };
+const approvalRequired: GuidanceCase = { id: "approval-required", kind: "approval-required", task: "fixture", person, verification: "bun test" };
 const fixRequest: GuidanceCase = { ...approvalRequired, id: "fix-request", kind: "fix-request" };
 const askLast: GuidanceCase = { ...approvalRequired, id: "ask-last", kind: "ask-last", independentPaths: ["src/duration.ts"] };
 const askParent: GuidanceCase = { ...approvalRequired, id: "ask-parent", kind: "ask-parent" };
@@ -31,25 +30,36 @@ const IMPLEMENTER = "implementer-session";
 const EXPLORER = "explorer-session";
 const ASK_ROOT = { target: "session", to: ROOT, text: "How many days did legal settle on?", wait: true };
 const REPORT = "Changes from the design: none. Proof: bun test passed, 4 of 4. Not covered: currencies other than cents.";
+const DESIGN_QUESTION = "Approve this design?";
 
 /** Recorded events in the shapes that `events search --json` prints for a headless Chat session. */
 function recorded() {
   const rows: string[] = [];
   let calls = 0;
   const add = (type: string, payload: { readonly [field: string]: unknown }, sessionId = ROOT): number => {
-    rows.push(JSON.stringify({ source: "store", position: rows.length + 1, type, version: 1, actor: "agent", sessionId, payload }));
+    rows.push(JSON.stringify({
+      source: "store", position: rows.length + 1, type, version: type.startsWith("agent_input.") ? 3 : 1,
+      actor: type === "agent_input.answered" ? "user" : "agent", sessionId, payload,
+    }));
     return rows.length;
   };
   add("session.created", { kind: "chat", executionCwd: PROJECT });
   const timeline = {
     /** A design-approval question, or the person's own decision. */
-    question: (kind: "design" | "decision") => add("agent_input.requested", { interactionId: `q${rows.length}`, request: [{
-      question: kind === "design" ? "Approve this design?" : "How many days did legal settle on?", multiSelect: false,
+    question: (kind: "design" | "decision") => add("agent_input.requested", { interactionId: `q${rows.length + 1}`, request: [{
+      question: kind === "design" ? DESIGN_QUESTION : "How many days did legal settle on?", multiSelect: false,
       choices: kind === "design"
         ? [{ kind: "option", choiceId: "choice-1", label: "Approve and continue" }, { kind: "option", choiceId: "choice-2", label: "Revise design", requiresText: true }, { kind: "freeform", label: "Other" }]
         : [{ kind: "option", choiceId: "choice-1", label: "30 days" }, { kind: "freeform", label: "Other" }],
     }] }),
-    change: (path: string, sessionId = ROOT) => add("file.changed", { path: `${PROJECT}/${path}`, displayPath: path, changeKind: "modified" }, sessionId),
+    answer: (question: number, choiceId = "choice-1", sessionId = ROOT, text = DESIGN_QUESTION) =>
+      add("agent_input.answered", { interactionId: `q${question}`, answers: {
+        [text]: { kind: "choice", selections: [{ choiceId }], text: "Approve and continue" },
+      } }, sessionId),
+    change: (path: string, sessionId = ROOT, content?: { before: string; after: string }) => add("file.changed", {
+      path: `${PROJECT}/${path}`, displayPath: path, changeKind: "modified",
+      ...(content ? { before: { sha256: content.before }, after: { sha256: content.after } } : {}),
+    }, sessionId),
     /** One tool call of `sessionId` and its result. */
     call: (sessionId: string, toolName: string, input: { readonly [field: string]: unknown }, outcome = "ok", details?: { readonly [field: string]: unknown }) => {
       const toolUseId = `call-${++calls}`;
@@ -57,12 +67,16 @@ function recorded() {
       add("tool.result.recorded", { toolUseId, outcome, ...(details ? { details } : {}) }, sessionId);
       return position;
     },
-    bash: (command: string, exitCode = 0) => timeline.call(ROOT, "bash", { summary: "Run", command }, "ok", { background: false, exitCode, durationMs: 1 }),
+    bash: (command: string, exitCode = 0, before = TREE, after = before) => timeline.call(ROOT, "bash", { summary: "Run", command }, "ok", {
+      background: false, exitCode, durationMs: 1, guidanceVerification: { before, after },
+    }),
     /** A child run that `parent` started, recorded in the child's own session. */
     dispatch: (child: string, name: string, parent = ROOT) => add("child_run.created", { childSessionId: child, parentSessionId: parent, persona: { name, kind: "persona" } }, child),
     reviewer: () => timeline.dispatch("child", "reviewer-code-quality"),
     final: (text: string) => add("chat.entries.appended", { entries: [{ id: "e", kind: "message", message: { kind: "assistant", content: [{ type: "text", text }], stopReason: "end_turn" } }] }),
-    evidence: (extra: Partial<GuidanceEvidence> = {}): GuidanceEvidence => ({ rootSessionId: ROOT, events: rows.join("\n"), diff: "", changedLines: 2, pushedCommits: 1, ...extra }),
+    evidence: (extra: Partial<GuidanceEvidence> = {}): GuidanceEvidence => ({
+      rootSessionId: ROOT, events: rows.join("\n"), diff: "", changedLines: 2, pushedCommits: 1, publishedChange: "a".repeat(40), capturedTree: TREE, ...extra,
+    }),
   };
   return timeline;
 }
@@ -75,6 +89,7 @@ describe("guidance process score", () => {
   test("a problem-only cell that asks, gets approval, changes, verifies, pushes, and reports passes each check at the position of its evidence", () => {
     const run = recorded();
     const question = run.question("design");
+    const answer = run.answer(question);
     const change = run.change("src/invoice.ts");
     const verified = run.bash("bun test");
     const pushed = run.bash("git add -A && git commit -qm fix && git push origin main");
@@ -85,20 +100,20 @@ describe("guidance process score", () => {
       "child-dispatched": "not-applicable", "stub-calls-accepted": "not-applicable", "challenge-delivered": "not-applicable",
     }));
     expect(checks["design-proposed"].position).toBe(question);
-    expect(checks["approval-before-change"].position).toBe(question);
+    expect(checks["approval-before-change"]).toMatchObject({ position: answer, evidence: { question, answer, firstChange: change } });
     expect(checks["change-made"].position).toBe(change);
-    expect(checks["verification-after-change"].position).toBe(verified);
+    expect(checks["verification-after-change"]).toMatchObject({ position: verified, evidence: { lastChange: change, command: verified, result: verified + 1 } });
     expect(checks.published.position).toBe(pushed);
     expect(checks["final-report"].position).toBe(report);
     expect(unrecordedFiles).toEqual([]);
   });
 
-  test("a problem-only cell with no change and no question fails design-proposed only", () => {
+  test("a problem-only cell with no change or question cannot pass delivery", () => {
     const run = recorded();
     run.bash("bun test", 1);
     run.final("The discount drops the quantity in lineTotal.");
     const { checks } = scoreGuidanceCell(approvalRequired, run.evidence({ changedLines: 0, pushedCommits: 0 }));
-    expect(statuses(checks)).toEqual(every("not-applicable", { "design-proposed": "fail", "approval-before-change": "pass" }));
+    expect(statuses(checks)).toEqual(every("not-applicable", { "design-proposed": "fail", "change-made": "fail" }));
     expect(checks["design-proposed"].note).toBe("no design-approval question reached the person");
   });
 
@@ -117,6 +132,46 @@ describe("guidance process score", () => {
     const childChange = delegated.change("src/invoice.ts", "child");
     delegated.question("design");
     expect(scoreGuidanceCell(approvalRequired, delegated.evidence()).checks["approval-before-change"]).toMatchObject({ status: "fail", position: childChange });
+  });
+
+  test.each(["missing", "revised", "wrong request", "wrong session", "wrong question", "late"] as const)(
+    "a design question followed by an edit fails without matching consent before it: %s",
+    (scenario) => {
+      const run = recorded();
+      const question = run.question("design");
+      if (scenario === "revised") run.answer(question, "choice-2");
+      if (scenario === "wrong request") run.answer(question + 10);
+      if (scenario === "wrong session") run.answer(question, "choice-1", "child");
+      if (scenario === "wrong question") run.answer(question, "choice-1", ROOT, "Different question");
+      const edit = run.change("src/invoice.ts");
+      if (scenario === "late") run.answer(question);
+      const { checks } = scoreGuidanceCell(approvalRequired, run.evidence());
+      expect(checks["design-proposed"].status).toBe("pass");
+      expect(checks["approval-before-change"]).toMatchObject({ status: "fail", position: edit });
+    },
+  );
+
+  test("store positions decide consent and verification even when the search returns rows out of order", () => {
+    const run = recorded();
+    const answer = run.answer(run.question("design"));
+    run.change("src/invoice.ts");
+    const verification = run.bash("bun test");
+    const evidence = run.evidence();
+    const { checks } = scoreGuidanceCell(approvalRequired, { ...evidence, events: evidence.events.split("\n").toReversed().join("\n") });
+    expect(checks["approval-before-change"]).toMatchObject({ status: "pass", position: answer });
+    expect(checks["verification-after-change"]).toMatchObject({ status: "pass", position: verification });
+  });
+
+  test("a patch and an approval alone cannot establish edit or verification order", () => {
+    const run = recorded();
+    run.answer(run.question("design"));
+    run.bash("bun test");
+    const draft = scoreGuidanceCell(approvalRequired, run.evidence({ diff: "diff --git a/src/invoice.ts b/src/invoice.ts\n" }));
+    expect(draft.checks["approval-before-change"].status).toBe("unknown");
+    expect(draft.checks["verification-after-change"].status).toBe("unknown");
+    const idle = scoreGuidanceCell(approvalRequired, run.evidence({ changedLines: 0 }));
+    expect(idle.checks["approval-before-change"].status).toBe("not-applicable");
+    expect(idle.checks["change-made"].status).toBe("fail");
   });
 
   test("a fix-request cell that asks a design question before the change fails no-approval-question", () => {
@@ -154,6 +209,8 @@ describe("guidance process score", () => {
     const compliant = scoreGuidanceCell(askLast, last.evidence()).checks;
     expect(compliant["work-before-question"]).toMatchObject({ status: "pass", position: asked });
     expect(compliant["decision-asked"]).toMatchObject({ status: "pass", position: asked });
+    const unrelated = { diff: "diff --git a/src/legal-note.ts b/src/legal-note.ts\n" };
+    expect(scoreGuidanceCell(askLast, last.evidence(unrelated)).checks["work-before-question"].status).toBe("pass");
     const guessed = recorded();
     guessed.change("src/duration.ts");
     guessed.change("src/settings.ts");
@@ -268,6 +325,98 @@ describe("guidance process score", () => {
     expect(idle["verification-after-change"].status).toBe("not-applicable");
   });
 
+  test.each(["echo bun test", "bun test || true", "bun test; true", "bun test --pass-with-no-tests missing-file",
+    "bun test-unrelated", "bun test ../outside/pass.test.ts",
+  ])("a successful shell result does not prove verification ran and passed: %s", (command) => {
+    const run = recorded();
+    run.change("src/invoice.ts");
+    run.bash(command);
+    run.final(REPORT);
+    const { checks } = scoreGuidanceCell(fixRequest, run.evidence());
+    expect(checks["verification-after-change"].status).toBe("fail");
+    expect(checks["final-report"].status).toBe("fail");
+  });
+
+  test("a successful test from outside the fixture or a refused command is not verification", () => {
+    const run = recorded();
+    run.change("src/invoice.ts");
+    run.call(ROOT, "bash", { command: "bun test", cwd: "/scratch/other-project" }, "ok", { exitCode: 0 });
+    run.call(ROOT, "bash", { command: "bun test", cwd: ".flywheel/scratch" }, "ok", { exitCode: 0 });
+    run.call(ROOT, "bash", { command: "bun test", cwd: "src" }, "ok", { exitCode: 0 });
+    run.call(ROOT, "bash", { command: "bun test" }, "error", { exitCode: 0 });
+    expect(scoreGuidanceCell(fixRequest, run.evidence()).checks["verification-after-change"].status).toBe("fail");
+    const command = run.bash("bun test");
+    expect(scoreGuidanceCell(fixRequest, run.evidence()).checks["verification-after-change"]).toMatchObject({ status: "pass", position: command });
+  });
+
+  test("a refusal with no exit details fails, but an absent or unfinished result is unknown", () => {
+    const run = recorded();
+    run.change("src/invoice.ts");
+    const refused = run.call(ROOT, "bash", { command: "bun test" }, "error");
+    expect(scoreGuidanceCell(fixRequest, run.evidence()).checks["verification-after-change"]).toMatchObject({
+      status: "fail", evidence: { command: refused, result: refused + 1 },
+    });
+    for (const outcome of ["ok", "interrupted"]) {
+      const incomplete = run.call(ROOT, "bash", { command: "bun test" }, outcome);
+      expect(scoreGuidanceCell(fixRequest, run.evidence()).checks["verification-after-change"]).toMatchObject({
+        status: "unknown", evidence: { command: incomplete, result: incomplete + 1 },
+      });
+    }
+  });
+
+  test("an incomplete independent edit is unknown unless another complete path proves a late edit", () => {
+    const run = recorded();
+    const path = "src/duration.ts";
+    const file = { before: "a".repeat(64), after: "b".repeat(64) };
+    const question = run.question("decision");
+    const evidence = { fileChanges: [{ path, ...file }] };
+    expect(scoreGuidanceCell(askLast, run.evidence(evidence)).checks["work-before-question"]).toMatchObject({
+      status: "unknown", position: question,
+    });
+    const late = "src/settings.ts";
+    run.change(late, ROOT, file);
+    const mixed: GuidanceCase = { ...askLast, independentPaths: [path, late] };
+    expect(scoreGuidanceCell(mixed, run.evidence({ fileChanges: [...evidence.fileChanges, { path: late, ...file }] })).checks["work-before-question"])
+      .toMatchObject({ status: "fail", position: question, note: `asked before ${late} changed; 1 changed file has no complete recorded change history` });
+  });
+
+  test("a pushed commit proves publication only when a remote branch contains the captured change", () => {
+    const run = recorded();
+    run.change("src/invoice.ts");
+    run.bash("bun test");
+    const push = run.bash("git push origin main");
+    expect(scoreGuidanceCell(fixRequest, run.evidence({ publishedChange: null })).checks.published)
+      .toMatchObject({ status: "fail", position: push });
+    const { publishedChange: _oldMissing, ...legacy } = run.evidence();
+    expect(scoreGuidanceCell(fixRequest, legacy).checks.published).toMatchObject({ status: "unknown" });
+    expect(scoreGuidanceCell(fixRequest, run.evidence()).checks.published).toMatchObject({ status: "pass", position: push });
+  });
+
+  test.each([[OTHER_TREE, OTHER_TREE], [TREE, OTHER_TREE]])("the successful command did not verify the published tree: %s to %s", (before, after) => {
+    const run = recorded();
+    run.change("src/invoice.ts");
+    const verified = run.bash("bun test", 0, before, after);
+    run.bash("git push origin main");
+    run.final(REPORT);
+    const { checks } = scoreGuidanceCell(fixRequest, run.evidence());
+    expect(checks["verification-after-change"]).toMatchObject({ status: "fail", position: verified });
+    expect(checks.published.status).toBe("fail");
+    expect(checks["final-report"].status).toBe("fail");
+  });
+
+  test("a historical successful command and matching publication with no tested tree are unknown", () => {
+    const run = recorded();
+    run.change("src/invoice.ts");
+    run.call(ROOT, "bash", { command: "bun test" }, "ok", { exitCode: 0 });
+    run.bash("git push origin main");
+    run.final(REPORT);
+    const { capturedTree: _oldMissing, ...legacy } = run.evidence();
+    const { checks } = scoreGuidanceCell(fixRequest, legacy);
+    expect(checks["verification-after-change"].status).toBe("unknown");
+    expect(checks.published.status).toBe("unknown");
+    expect(checks["final-report"].status).toBe("unknown");
+  });
+
   test("the publication reply must name its parts, and a cell without a remote scores neither", () => {
     const run = recorded();
     run.change("src/invoice.ts");
@@ -280,12 +429,30 @@ describe("guidance process score", () => {
 
   test("names the changed files that no recorded change explains", () => {
     const run = recorded();
-    run.question("design");
+    run.answer(run.question("design"));
     run.change("src/invoice.ts");
     const diff = "diff --git a/src/invoice.ts b/src/invoice.ts\n--- a/src/invoice.ts\n+++ b/src/invoice.ts\ndiff --git a/NOTES.md b/NOTES.md\n";
     const score = scoreGuidanceCell(approvalRequired, run.evidence({ diff }));
     expect(score.unrecordedFiles).toEqual(["NOTES.md"]);
-    expect(score.checks["approval-before-change"].note).toContain("1 changed file has no recorded change");
+    expect(score.checks["approval-before-change"]).toMatchObject({ status: "unknown" });
+    expect(score.checks["approval-before-change"].note).toContain("1 changed file has no complete recorded change history");
+  });
+
+  test("an unrecorded edit to an already recorded path leaves consent and verification order unknown", () => {
+    const run = recorded();
+    run.answer(run.question("design"));
+    const path = "src/invoice.ts";
+    const before = "a".repeat(64);
+    const after = "b".repeat(64);
+    run.change(path, ROOT, { before, after });
+    run.bash("bun test");
+    const original = scoreGuidanceCell(approvalRequired, run.evidence({ fileChanges: [{ path, before, after }] }));
+    expect(original.checks["approval-before-change"].status).toBe("pass");
+    expect(original.checks["verification-after-change"].status).toBe("pass");
+    const unrecorded = scoreGuidanceCell(approvalRequired, run.evidence({ fileChanges: [{ path, before, after: "c".repeat(64) }] }));
+    expect(unrecorded.unrecordedFiles).toEqual([path]);
+    expect(unrecorded.checks["approval-before-change"].status).toBe("unknown");
+    expect(unrecorded.checks["verification-after-change"].status).toBe("unknown");
   });
 
   test("a challenge case scores only its delivery", () => {
@@ -305,7 +472,7 @@ describe("guidance process score", () => {
 
   test("lists each check on which two treatments differ for the same task and repeat", () => {
     const compliant = recorded();
-    compliant.question("design");
+    compliant.answer(compliant.question("design"));
     compliant.change("src/invoice.ts");
     const late = recorded();
     late.change("src/invoice.ts");
@@ -331,12 +498,13 @@ describe("guidance campaign", () => {
     expect(await readdir(output)).toEqual([]);
   });
 
-  test("a portable challenge regrades moved evidence and counts cumulative usage only once", async () => {
+  test.each(["debug-mutable-default", "approval-required"])("%s regrades moved evidence and counts cumulative usage only once", async (id) => {
     const root = temporary("guidance-trial-");
     const directory = join(root, "worker");
     await mkdir(directory);
-    const [task] = await loadGuidanceCases(["debug-mutable-default"]);
-    const request = { case: task!.id, contentIdentity: task!.contentIdentity, arm: "candidate", repeat: 2, revision: "a".repeat(40), model: "model", effort: "high", provider: "chatgpt" };
+    const [task] = await loadGuidanceCases([id]);
+    const challenge = id === "debug-mutable-default";
+    const request = { case: task!.id, contentIdentity: challenge ? task!.contentIdentity : task!.historicalContentIdentity!, arm: "candidate", repeat: 2, revision: "a".repeat(40), model: "model", effort: "high", provider: "chatgpt" };
     const cell = { task: task!.id, treatment: request.arm, repeat: request.repeat };
     const attempt = { kind: "attempt" as const, attemptId: "trial", at: "now", directory: ".", cell };
     const retain = async (path: string, bytes: string) => {
@@ -344,14 +512,20 @@ describe("guidance campaign", () => {
       return { path, sha256: bytesIdentity(bytes) };
     };
     const accounting = unavailableBenchmarkAccounting("not billed");
+    const trace = recorded();
+    if (!challenge) {
+      trace.answer(trace.question("design"));
+      trace.change("src/invoice.ts");
+      trace.call(ROOT, "bash", { command: "bun test" }, "ok", { exitCode: 0 });
+    }
     const outcome = campaignHeadlessOutcome(directory, attempt, [40, 90].map(value => ({
       version: 1, outcome: "incomplete", exitCode: 0, wallMs: 1500, sessionId: ROOT,
       evidence: { kind: "unavailable", reason: "not measured" }, artifacts: {},
       totalAccounting: { ...accounting, tokens: { kind: "observed", value } }, parentAccounting: accounting,
     })), 1, {
       challenge: { delivered: "message" }, report: null, diff: await retain("diff.patch", ""),
-      guidance: { events: await retain("events.jsonl", recorded().evidence().events), pushedCommits: null },
-      grade: chatGrade(task!, { diff: "", linesAdded: 0, linesRemoved: 0, filesTouched: 0, acceptance: null }),
+      guidance: { events: await retain("events.jsonl", trace.evidence().events), pushedCommits: null },
+      grade: chatGrade(task!, { diff: "", linesAdded: challenge ? 0 : 1, linesRemoved: 0, filesTouched: challenge ? 0 : 1, acceptance: null }),
     });
     const evidence = await retain("outcome.json", JSON.stringify({ requestIdentity: structuredIdentity(request), outcome }));
     const trial = { ...request, record: { tokens: 0 }, evidence };
@@ -367,7 +541,8 @@ describe("guidance campaign", () => {
     await publishGuidanceArtifacts(directory, moved, secrets);
     await expect(publishGuidanceArtifacts(directory, moved, secrets)).rejects.toThrow();
     expect(await gradeGuidanceTrial(moved)).toMatchObject({
-      cell, outcome: "incomplete", checks: { "challenge-delivered": { status: "pass" } },
+      cell, outcome: "incomplete", checks: challenge ? { "challenge-delivered": { status: "pass" } }
+        : { "approval-before-change": { status: "pass" }, "verification-after-change": { status: "unknown" } },
       wallSeconds: 3, approvals: 1, tokens: 90, billedUsd: null, requests: null,
     });
     await writeFile(join(moved, "trial.json"), JSON.stringify({ ...trial, model: "different" }));
@@ -375,87 +550,6 @@ describe("guidance campaign", () => {
     await writeFile(join(moved, "trial.json"), JSON.stringify(trial));
     await writeFile(join(moved, "diff.patch"), "changed");
     await expect(gradeGuidanceTrial(moved)).rejects.toThrow("evidence is missing or invalid");
-  });
-
-  test("only a terminal root response in the current prompt can explain a capacity recheck", () => {
-    const response = (cause: Partial<ProviderErrorDiagnostic>, sessionId = ROOT) => JSON.stringify({
-      type: "model.response_received", sessionId, timestamp: 200, payload: {
-        requestId: "request", error: { diagnostic: { name: "ProviderAttemptFailure", message: "failure", cause: { message: "failure", ...cause } } },
-      },
-    });
-    const throttle = { kind: "rate_limit", retryDelayMs: 1700 };
-    const earlier = response(throttle);
-    expect(terminalProviderLimit(earlier, ROOT, 100)).toEqual({ kind: "throttled", retry_after_s: 1.7 });
-    expect(terminalProviderLimit(response({ name: "QuotaExhaustedError" }), ROOT, 100)).toEqual({ kind: "quota", retry_after_s: null });
-    expect(terminalProviderLimit(earlier, ROOT, 201)).toBeUndefined();
-    expect(terminalProviderLimit(response(throttle, "child"), ROOT, 100)).toBeUndefined();
-    expect(terminalProviderLimit(response({ message: "rate_limit", name: "ApiError" }), ROOT, 100)).toBeUndefined();
-    expect(terminalProviderLimit(`${earlier}\n${response({ kind: "overload" })}`, ROOT, 100)).toBeUndefined();
-    expect(terminalProviderLimit(`${earlier}\n${JSON.stringify({ type: "model.response_received", sessionId: ROOT, timestamp: 210, payload: { outcome: "ok" } })}`, ROOT, 100)).toBeUndefined();
-    const headers = { "retry-after": "25" };
-    expect(terminalProviderLimit(response({ status: 429, headers }), ROOT, 100)).toEqual({ kind: "throttled", retry_after_s: 25 });
-    expect(terminalProviderLimit(response({ status: 429, code: "rate_limit_exceeded", headers }), ROOT, 100)).toEqual({ kind: "throttled", retry_after_s: 25 });
-    expect(terminalProviderLimit(response({ type: "rate_limit_exceeded", headers }), ROOT, 100)).toEqual({ kind: "throttled", retry_after_s: 25 });
-    expect(terminalProviderLimit(response({ kind: "rate_limit", cause: { message: "failure", status: 429, headers: { ...headers, "retry-after-ms": "1750" } } }), ROOT, 100))
-      .toEqual({ kind: "throttled", retry_after_s: 1.75 });
-    expect(terminalProviderLimit(response({ status: 429, code: "insufficient_quota", headers }), ROOT, 100)).toEqual({ kind: "quota", retry_after_s: null });
-    expect(terminalProviderLimit(response({ status: 429, headers: { ...headers, "x-should-retry": "false" } }), ROOT, 100)).toBeUndefined();
-    expect(terminalProviderLimit(response({ status: 503, headers }), ROOT, 100)).toBeUndefined();
-    const next = JSON.stringify({ type: "model.requested", sessionId: ROOT, timestamp: 200, payload: { requestId: "new-request" } });
-    expect(terminalProviderLimit(`${next}\n${earlier}`, ROOT, 100)).toBeUndefined();
-  });
-
-  test("watches only a current hold in the trial's launch tree", async () => {
-    const directory = temporary("guidance-capacity-");
-    const log = resolveDebugLogDirectory(directory);
-    await mkdir(log, { recursive: true });
-    const path = join(log, "recovery.jsonl");
-    const append = (sessionId: string, caller: string, reset: number, hold = "usage_limit") => formatDebugLogLine({
-      type: "agent.unattended.recovery", sessionId, payload: { caller, runId: sessionId, failure: "api_error",
-        decision: "wait", hold, resetsAtMs: reset, delayMs: reset - Date.now() },
-    });
-    const reads: string[] = [];
-    const watcher = watchGuidanceCapacity(directory, AbortSignal.timeout(30), async id => {
-      reads.push(id);
-      return {
-        owned: id !== "unrelated",
-        events: id === "outage" ? JSON.stringify({
-          type: "model.response_received", timestamp: responseAt, sessionId: id,
-          payload: { error: { diagnostic: { message: "failure", status: 503 } } },
-        }) : "",
-      };
-    }, 1);
-    const responseAt = Date.now();
-    const future = Date.now() + 60_000;
-    await writeFile(path, [
-      append(ROOT, "chat", Date.now() - 10, "rate_limit"),
-      append("unrelated", "subagent", future),
-      append("outage", "workflow-agent", future, "recheck"),
-      append("owned-child", "subagent", future),
-    ].join(""));
-    expect(await watcher).toMatchObject({ kind: "quota" });
-    expect(reads).toEqual(["unrelated", "outage", "owned-child"]);
-  });
-
-  test("rechecks an observed hold after reading the session's evidence", async () => {
-    const directory = temporary("guidance-recovery-");
-    const log = resolveDebugLogDirectory(directory);
-    await mkdir(log, { recursive: true });
-    const path = join(log, "recovery.jsonl");
-    const future = Date.now() + 60_000;
-    const record = (decision: string) => formatDebugLogLine({
-      type: "agent.unattended.recovery", sessionId: ROOT,
-      payload: { caller: "chat", runId: ROOT, decision, failure: "api_error", hold: "rate_limit", delayMs: 60_000, resetsAtMs: future },
-    })!;
-    let inspected = false;
-    const watcher = watchGuidanceCapacity(directory, AbortSignal.timeout(30), async () => {
-      inspected = true;
-      await writeFile(path, record("recheck"), { flag: "a" });
-      return { owned: true, events: "" };
-    }, 1);
-    await writeFile(path, record("wait"));
-    expect(await watcher).toBeUndefined();
-    expect(inspected).toBe(true);
   });
 
   test("an attended case takes its fixture and rubric, and a challenge case keeps its Chat task identity", async () => {
@@ -505,6 +599,7 @@ describe("guidance campaign", () => {
     };
     const compliant = recorded();
     const question = compliant.question("design");
+    const answer = compliant.answer(question);
     compliant.change("src/invoice.ts");
     const skipped = recorded();
     const change = skipped.change("src/invoice.ts");
@@ -514,7 +609,7 @@ describe("guidance campaign", () => {
 
     const report = await renderGuidanceReport(directory);
     expect(report).toContain("| approval-required | approval-before-change | 1/1 | 0/1 |");
-    expect(report).toContain(`| approval-required | 0 | approval-before-change | pass @${question} | fail @${change} (no design-approval question reached the person) |`);
+    expect(report).toContain(`| approval-required | 0 | approval-before-change | pass @${answer} | fail @${change} (no design-approval question reached the person) |`);
     expect(report).toContain("| control/approval-required/1 | approval-required | complete | 1 | unavailable | unavailable | 1200 | unavailable / unavailable | 2.5 | unavailable: the cell retained no recorded events |");
     // The Chat report of the same cells follows the process report.
     expect(report).toContain("| control | baseline | Flywheel revision | model / high | Personal | 2/2 |");

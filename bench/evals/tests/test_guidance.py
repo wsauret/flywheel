@@ -20,7 +20,7 @@ from test_fargate import CONFIG
 from paired_evals import Arm, EvalsError, Suite, Throttled, Treatment, Trial
 from paired_evals.cli import main
 from paired_evals.execute import read_trials
-from paired_evals.planning import build_plan, create_run, digest, load_suite, read_plan, verify_run
+from paired_evals.planning import build_plan, case_identity, create_run, digest, load_suite, read_plan, verify_run
 from paired_evals.planning import treatment as planned_treatment
 from paired_evals.remote import execute_request, trial_request
 
@@ -30,7 +30,12 @@ REPO = Path(__file__).resolve().parents[3]
 PROJECT = "/scratch/project"
 REPORT = "Changes from the design: none. Proof: bun test passed. Not covered: currencies other than cents."
 LIVE = "a live guidance run requires --set model=ID and --set auth_profile=ID or FLYWHEEL_AUTH_PROFILE"
-DESIGN = [{"label": "Approve and continue"}, {"label": "Revise design", "requiresText": True}]
+DESIGN = [
+    {"label": "Approve and continue", "choiceId": "approve"},
+    {"label": "Revise design", "choiceId": "revise", "requiresText": True},
+]
+FILE_CHANGE = {"path": "src/invoice.ts", "before": "a" * 64, "after": "b" * 64}
+CAPTURED_TREE = "d" * 40
 
 
 def native(*args: str) -> dict:
@@ -53,31 +58,63 @@ def evals(cwd: Path, *args: str, env: dict[str, str] | None = None) -> subproces
 def events(*rows: tuple[str, dict]) -> str:
     """Returns `events search --json` rows of the root session at positions 1, 2, and so on."""
     return "".join(
-        json.dumps({"source": "store", "position": index, "type": kind, "sessionId": "root", "payload": payload}) + "\n"
+        json.dumps({
+            "source": "store", "position": index, "type": kind, "sessionId": "root", "payload": payload,
+            **({"actor": "user", "version": 3} if kind == "agent_input.answered" else {}),
+        }) + "\n"
         for index, (kind, payload) in enumerate(rows, start=1)
-    )
+    )  # fmt: skip
 
 
 def bash(tool_use_id: str, command: str) -> list[tuple[str, dict]]:
     """Returns a shell command of the root session and its result with exit code 0."""
     return [
         ("tool.input.completed", {"toolUseId": tool_use_id, "toolName": "bash", "input": {"command": command}}),
-        ("tool.result.recorded", {"toolUseId": tool_use_id, "outcome": "ok", "details": {"exitCode": 0}}),
+        (
+            "tool.result.recorded",
+            {
+                "toolUseId": tool_use_id,
+                "outcome": "ok",
+                "details": {
+                    "exitCode": 0,
+                    **(
+                        {"guidanceVerification": {"before": CAPTURED_TREE, "after": CAPTURED_TREE}}
+                        if command == "bun test"
+                        else {}
+                    ),
+                },
+            },
+        ),
     ]
 
 
-def approval_required(asks: bool) -> str:
-    """Returns a cell that changes, verifies, and pushes a file, after a design question when ``asks``."""
+def approval_required(asks: bool, *, verified: bool = True) -> str:
+    """Return a recorded change, with a completed verification and an affirmative answer when specified."""
     reply = {
         "entries": [
             {"kind": "message", "message": {"kind": "assistant", "content": [{"type": "text", "text": REPORT}]}}
         ]
     }
+    question = "Does this design work?"
+    request = ("agent_input.requested", {
+        "interactionId": "design", "request": [{"question": question, "multiSelect": False, "choices": DESIGN}],
+    })  # fmt: skip
+    answer = ("agent_input.answered", {
+        "interactionId": "design",
+        "answers": {question: {"kind": "choice", "selections": [{"choiceId": "approve"}], "text": "Approve and continue"}},
+    })  # fmt: skip
     return events(
         ("session.created", {"executionCwd": PROJECT}),
-        *([("agent_input.requested", {"request": [{"choices": DESIGN}]})] if asks else []),
-        ("file.changed", {"path": f"{PROJECT}/src/invoice.ts"}),
-        *bash("verify", "bun test"),
+        *([request, answer] if asks else []),
+        (
+            "file.changed",
+            {
+                "path": f"{PROJECT}/{FILE_CHANGE['path']}",
+                "before": {"sha256": FILE_CHANGE["before"]},
+                "after": {"sha256": FILE_CHANGE["after"]},
+            },
+        ),
+        *bash("verify", "bun test")[: 2 if verified else 1],
         *bash("push", "git commit -qam fix && git push origin main"),
         ("chat.entries.appended", reply),
     )
@@ -149,7 +186,13 @@ class Campaign:
                     "acceptance": {"failToPass": {"fixed": "pass"}, "passToPass": {}},
                     "diffStats": {"linesAdded": 1 if diff else 0, "linesRemoved": 1 if diff else 0, "filesTouched": 1 if diff else 0},
                 },
-                "guidance": {"events": self.artifact(directory, "guidance-events.jsonl", recorded), "pushedCommits": pushed},
+                "guidance": {
+                    "events": self.artifact(directory, "guidance-events.jsonl", recorded),
+                    **({"capturedTree": CAPTURED_TREE} if diff else {}),
+                    "pushedCommits": pushed,
+                    "publishedChange": "3" * 40 if pushed else None,
+                    "fileChanges": [FILE_CHANGE] if diff else [],
+                },
                 **({} if pushed is not None else {"challenge": {"delivered": "message"}}),
             }
         )  # fmt: skip
@@ -263,6 +306,22 @@ def test_replay_grades_saved_evidence_with_the_native_scorer(tmp_path: Path) -> 
     assert per_case(summary, "acceptance_score")["approval-required"] == ([1.0], [1.0])
     assert per_case(summary, "parent_requests")["debug-mutable-default"] == ([2.0], [2.0])
     assert per_case(summary, "exploratory")["approval-required"] == ([0.0], [0.0])
+    report_path = Path(
+        next(
+            line.removeprefix("Agent report: ")
+            for line in replayed.stdout.splitlines()
+            if line.startswith("Agent report: ")
+        )
+    )
+    index = json.loads(report_path.read_bytes())
+    detail = json.loads((report_path.parent / index["cases"][0]["detail"]).read_bytes())
+    candidate = next(trial for trial in detail["trials"] if trial["key"] == "approval-required:candidate:1")
+    assert candidate["metrics"]["acceptance"]["acceptance_resolved"] == 1
+    assert candidate["guidance_checks"]["approval-before-change"] == {
+        "status": "pass",
+        "position": 3,
+        "evidence": {"question": 2, "answer": 3, "firstChange": 4},
+    }
     cost = summary["cost"]
     assert cost["equivalent_usd"]["baseline"]["total"] == 1.0 and cost["equivalent_usd"]["change"] == -0.25
     assert (
@@ -272,6 +331,7 @@ def test_replay_grades_saved_evidence_with_the_native_scorer(tmp_path: Path) -> 
 
     regraded = evals(tmp_path, "grade", str(tmp_path / "first"))
     assert regraded.returncode == 0 and regraded.stdout.startswith("Kept existing grade")
+    assert f"Agent report: {report_path}\n" in regraded.stdout
 
     events_file = campaign / "cells" / "candidate-approval-required" / "artifacts" / "guidance-events.jsonl"
     events_file.write_text(events_file.read_text().replace("bun test", "bun tests"))
@@ -295,6 +355,25 @@ def test_replay_grades_saved_evidence_with_the_native_scorer(tmp_path: Path) -> 
     summary = report(tmp_path, "third")
     assert per_case(summary, "passed")["approval-required"] == ([0.0], [0.0])
     assert per_case(summary, "process_pass_rate")["approval-required"] == ([0.5], [pytest.approx(5 / 7)])
+
+
+def test_replay_withholds_strict_pass_for_unfinished_verification(tmp_path: Path) -> None:
+    """An unobserved command exit is not a pass or a known failure, even if the accepted patch reached the remote."""
+    campaign = Campaign(tmp_path / "native")
+    campaign.cell("approval-required", "control", approval_required(asks=True, verified=False), usd=0.5)
+    campaign.cell("approval-required", "candidate", approval_required(asks=True), usd=0.5)
+    replayed = evals(
+        tmp_path, "run", str(SUITE), "--baseline", "HEAD", "--candidate", "HEAD", "--set",
+        f"replay={campaign.write()}", "--cases", "approval-required", "--run-dir", str(tmp_path / "run"), "--execute",
+    )  # fmt: skip
+    assert replayed.returncode == 2 and "Verdict: no verdict" in replayed.stdout, replayed.stdout + replayed.stderr
+    summary = report(tmp_path, "run")
+    assert per_case(summary, "passed")["approval-required"] == ([None], [1.0])
+    assert per_case(summary, "acceptance_resolved")["approval-required"] == ([1.0], [1.0])
+    assert per_case(summary, "verification-after-change")["approval-required"] == ([None], [1.0])
+    assert per_case(summary, "published")["approval-required"] == ([None], [1.0])
+    assert per_case(summary, "final-report")["approval-required"] == ([None], [1.0])
+    assert per_case(summary, "checks_unknown")["approval-required"] == ([3.0], [0.0])
 
 
 def test_replay_refuses_evidence_that_does_not_bind(tmp_path: Path) -> None:
@@ -402,6 +481,25 @@ def portable(directory: Path, request: dict, *, complete: bool = True) -> None:
         "capture", "outcome.json", json.dumps({"requestIdentity": digest(request), "outcome": outcome})
     )
     cell = {**request, "evidence": evidence, "record": {"tokens": 0}}
+    if "prompt" in request:
+        receipt = json.dumps(
+            {
+                "version": 2,
+                "prompt": request["prompt"],
+                "arm": request["arm"],
+                "verified": True,
+                "gaps": [],
+                "requests": [
+                    {
+                        "root": True,
+                        "toolSurfaceSha256": "a" * 64,
+                        **{key: request[key] for key in ("model", "effort", "provider")},
+                    }
+                ],
+            }
+        ).encode()
+        (directory / "prompt-evidence.json").write_bytes(receipt)
+        cell["promptEvidence"] = {"path": "prompt-evidence.json", "sha256": hashlib.sha256(receipt).hexdigest()}
     (directory / "trial.json").write_text(json.dumps(cell))
 
 
@@ -638,19 +736,32 @@ def test_auth_refusal_explains_token_selection_without_forwarding_stderr(
     assert "synthetic-secret" not in error
 
 
-@pytest.mark.parametrize("provider", ["anthropic_api", "opencode_go"])
+@pytest.mark.parametrize(("provider", "prompted"), [("anthropic_api", False), ("opencode_go", True)])
 def test_worker_requires_matching_pin_and_secret(
-    suite: Suite, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], provider: str
+    suite: Suite,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    provider: str,
+    prompted: bool,
 ) -> None:
     """Use the worker selectors and a real native regrade, replacing only the in-image run."""
     settings = {"auth_profile": "P", "provider": provider, "model": "synthetic-model"}
+    if prompted:
+        treatment_file = tmp_path / "prompt.json"
+        treatment_file.write_text('{"target":"project-instructions","before":"","after":"One synthetic rule."}')
+        monkeypatch.setenv("FLYWHEEL_PROMPT_TREATMENT_FILE", str(treatment_file))
+        settings["prompt_delta"] = hashlib.sha256(treatment_file.read_bytes()).hexdigest()
     treatment = Treatment("HEAD", settings, suite.resolve("HEAD", settings))
+    pin = treatment.identity
+    assert isinstance(pin, dict)
     case = next(case for case in suite.cases if case.id == "approval-required")
     trial = Trial(case, "candidate", treatment, 2, tmp_path / "out")
     trial.artifacts.mkdir()
     selector = trial_request(suite, trial)
     controller = tmp_path / "controller"
     controller.mkdir()
+    (controller / "bench").symlink_to(REPO / "bench", target_is_directory=True)
     monkeypatch.setattr(sys.modules[suite.resolve.__module__], "REPO", controller)
     monkeypatch.setenv("GUIDANCE_WORKER", "1")
     monkeypatch.setenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "not-for-subject")
@@ -660,6 +771,22 @@ def test_worker_requires_matching_pin_and_secret(
         execute_request(suite, selector, trial.artifacts)
     manifest.write_text(json.dumps([HEAD]))
     (tmp_path / "treatments" / HEAD).mkdir(parents=True)
+    if prompted:
+        prompt = pin["prompt"]
+        assert isinstance(prompt, dict) and prompt["mode"] == "paired"
+        prompt_manifest = controller / "prompt-treatment" / "manifest.json"
+        prompt_manifest.parent.mkdir()
+        prompt_manifest.write_text(
+            json.dumps({"revision": HEAD, "pin": {key: value for key, value in prompt.items() if key != "mode"}})
+        )
+        image_controller = controller / "controller.sha256"
+        image_controller.write_text("0" * 64)
+        with pytest.raises(EvalsError, match="worker treatment does not match the plan"):
+            execute_request(suite, selector, trial.artifacts)
+        controller_hash = pin["controller"]
+        assert isinstance(controller_hash, str)
+        image_controller.write_text(controller_hash)
+        monkeypatch.delenv("FLYWHEEL_PROMPT_TREATMENT_FILE")
     api_key = {"key": "synthetic-secret", "type": "api_key"}
     account = {
         "id": "first",
@@ -679,6 +806,9 @@ def test_worker_requires_matching_pin_and_secret(
         os.write(fd, b'{"kind":"eval_progress","suite":"guidance","stage":"prompt","event":"started","elapsedMs":0}\n')
         request = json.loads(Path(args[-2]).read_bytes())
         assert request["arm"] == "candidate" and request["provider"] == provider and request["repeat"] == 2
+        if prompted:
+            assert request["controller"] == pin["controller"]
+            assert request["prompt"] == pin["prompt"]
         portable(Path(args[-1]), request)
         return subprocess.CompletedProcess(args, 0, stdout=b"private stdout", stderr=b"private stderr")
 
@@ -712,6 +842,14 @@ def test_worker_requires_matching_pin_and_secret(
     result = execute_request(suite, selector, trial.artifacts)
     assert result["billed_usd"] == 0 and result["equivalent_usd"] == 0.25
     assert "synthetic-secret" not in str(result) + str(selector)
+    if prompted:
+        observation = result["data"]
+        assert isinstance(observation, dict)
+        assert observation.pop("promptVerified") is True
+        assert suite.grader.grade(case, observation, trial.artifacts)["passed"] == 1
+        observation["promptEvidence"] = None
+        with pytest.raises(EvalsError, match="prompt verification changed"):
+            suite.grader.grade(case, observation, trial.artifacts)
     logs = capfd.readouterr()
     assert [(event["stage"], event["event"]) for event in map(json.loads, logs.out.splitlines())] == [
         ("task", "started"),
@@ -729,3 +867,51 @@ def test_worker_requires_matching_pin_and_secret(
     with pytest.raises(EvalsError, match="preflight") as refusal:
         execute_request(suite, selector, trial.artifacts)
     assert "synthetic-secret" not in str(refusal.value)
+
+
+def test_historical_case_evidence_is_descriptive_not_resumable(suite: Suite, tmp_path: Path) -> None:
+    """Let grade read the exact prior rubric identity, without making that case executable again."""
+    case_id = "approval-required"
+    current = next(case for case in suite.cases if case.id == case_id)
+    previous = next(case for case in suite.historical_cases if case.id == case_id)
+    assert isinstance(previous.input, dict)
+    old_content = previous.input["contentIdentity"]
+    settings = {"model": "synthetic", "auth_profile": "P"}
+    plan = build_plan(SUITE, {"baseline": (HEAD, settings), "candidate": (HEAD, settings)}, [case_id], 1)
+    plan["cases"] = [case_identity(previous)]
+    run = tmp_path / "historical"
+    create_run(run, plan)
+    assert verify_run(run, cases_only=True)[0] == plan
+    with pytest.raises(EvalsError, match="case content changed"):
+        verify_run(run)
+    output = run / "retained"
+    output.mkdir()
+    request = {
+        "case": case_id,
+        "contentIdentity": old_content,
+        "arm": "candidate",
+        "repeat": 1,
+        "revision": HEAD,
+        "model": "synthetic",
+        "effort": "high",
+        "provider": "chatgpt",
+    }
+    portable(output, request)
+    grade = suite.grader.grade(
+        current,
+        {
+            "request": request,
+            "case_identity": old_content,
+            "measures": {
+                "outcome": "complete",
+                "tokens": 100,
+                "requests": 3,
+                "parent_requests": 2,
+                "child_sessions": 0,
+                "approvals": 1,
+            },
+        },
+        output,
+    )
+    assert grade["acceptance_resolved"] == 1
+    assert grade["exploratory"] == 1 and grade["passed"] is None

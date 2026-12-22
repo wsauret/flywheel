@@ -13,9 +13,9 @@ import pytest
 from inspect_ai.log import read_eval_log, write_eval_log
 from test_fargate import CONFIG, FakeAws
 
-from paired_evals import EvalsError, Treatment, Trial
+from paired_evals import Arm, EvalsError, Treatment, Trial
 from paired_evals.cli import main
-from paired_evals.execute import RECORD
+from paired_evals.execute import RECORD, read_trials
 from paired_evals.planning import build_plan, create_run, load_suite
 
 SUITE = Path(__file__).parents[1] / "suites" / "coding.py"
@@ -38,6 +38,48 @@ def test_plan_pins_three_coding_cases_without_credentials(monkeypatch: pytest.Mo
     assert isinstance(identity["revision"], str) and len(identity["revision"]) == 40
     assert identity["provider"] == provider
     assert plan["repeats"] == 3
+
+
+@pytest.mark.parametrize("lane", ["coding", "guidance"])
+def test_prompt_planning_shares_pin_work_only_within_the_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: str
+) -> None:
+    """Each fresh plan invokes the real compiler once, not once per arm or once per process."""
+    path = SUITE.with_name(f"{lane}.py").resolve()
+    load_suite.cache_clear()
+    suite = load_suite(path)
+    image = sys.modules[suite.resolve.__module__]._IMAGE
+    compile_pin = image["prompt_identity"]
+    digest_controller = image.get("controller_digest") if lane == "guidance" else None
+    calls = []
+
+    def pin(*args: str) -> dict:
+        calls.append("pin")
+        return compile_pin(*args)
+
+    def controller(*args: tuple[str, ...]) -> str:
+        calls.append("controller")
+        assert digest_controller is not None
+        return digest_controller(*args)
+
+    monkeypatch.setitem(image, "prompt_identity", pin)
+    if lane == "guidance":
+        monkeypatch.setitem(image, "controller_digest", controller)
+    delta = tmp_path / "rule.json"
+    delta.write_text('{"target":"project-instructions","before":"","after":"Synthetic rule."}')
+    monkeypatch.setenv("FLYWHEEL_PROMPT_TREATMENT_FILE", str(delta))
+    settings = {
+        "model": "synthetic",
+        "auth_profile": "test",
+        "provider": "opencode_go",
+        "prompt_delta": hashlib.sha256(delta.read_bytes()).hexdigest(),
+    }
+    arms: dict[Arm, tuple[str, dict[str, str]]] = {"baseline": ("HEAD", settings), "candidate": ("HEAD", settings)}
+    expected = ["pin", "controller"] if lane == "guidance" else ["pin"]
+    build_plan(path, arms, None, 2)
+    assert calls == expected
+    build_plan(path, arms, None, 2)
+    assert calls == expected + expected
 
 
 def test_plan_refuses_different_models_before_dispatch() -> None:
@@ -244,7 +286,10 @@ def test_local_trial_grades_or_withholds_original_verdict(
 
 @pytest.fixture
 def coding_cloud(
-    aws: FakeAws, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    aws: FakeAws,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> tuple[list[str], list[dict], Callable[..., None]]:
     """Run the real worker in memory, replacing just the installed image and Linux subprocesses."""
     worker = run_path(str(SUITE))
@@ -255,6 +300,17 @@ def coding_cloud(
     (installed.parent / "treatments" / source).mkdir(parents=True)
     controller = worker["_controller"]()
     (installed / "controller.sha256").write_text(controller + "\n")
+    options = []
+    if getattr(request, "param", False):
+        delta = tmp_path / "private-prompt.json"
+        delta.write_text('{"target":"project-instructions","before":"","after":"Synthetic experimental rule."}')
+        sha = hashlib.sha256(delta.read_bytes()).hexdigest()
+        monkeypatch.setenv("FLYWHEEL_PROMPT_TREATMENT_FILE", str(delta))
+        pin = worker["_IMAGE"]["prompt_identity"](source, sha)
+        manifest = installed / "prompt-treatment" / "manifest.json"
+        manifest.parent.mkdir()
+        manifest.write_text(json.dumps({"revision": source, "pin": pin}))
+        options = ["--set", f"prompt_delta={sha}"]
     worker["_efforts"]()
     scope = worker["_resolve_worker"].__globals__
     monkeypatch.setitem(scope, "_REPO", installed)
@@ -274,10 +330,37 @@ def coding_cloud(
         assert json.loads(path.read_bytes()) == request
         calls.append(request)
         failure = failures.pop((request["arm"], request["repeat"]), "")
+        if failure == "container-exit":
+            raise SystemExit(40)
         if failure == "provider":
             (output / "throttle.json").write_text('{"kind":"throttled","retry_after_s":0}')
             return 75
         _record_subject(request, output, status="timeout" if failure.startswith("timeout") else "completed")
+        if "prompt" in request:
+            proof = output / "prompt-evidence.json"
+            proof.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "arm": request["arm"],
+                        "prompt": request["prompt"],
+                        "verified": failure != "timeout-bad-prompt",
+                        "gaps": [],
+                        "requests": [
+                            {
+                                "root": True,
+                                "toolSurfaceSha256": "a" * 64,
+                                "requestId": f"{request['arm']}:{request['repeat']}",
+                                **{key: request[key] for key in ("model", "effort", "provider")},
+                            }
+                        ],
+                    }
+                )
+            )
+            trial_path = output / "trial.json"
+            trial = json.loads(trial_path.read_bytes())
+            trial["promptEvidence"] = {"path": proof.name, "sha256": hashlib.sha256(proof.read_bytes()).hexdigest()}
+            trial_path.write_text(json.dumps(trial))
         if failure == "timeout-no-verifier":
             failures[request["arm"], request["repeat"]] = "verifier-setup"
         return 68 if failure == "runner" else 0
@@ -298,6 +381,9 @@ def coding_cloud(
     def container(command: list[str]) -> int:
         try:
             return main(command)
+        except SystemExit as error:
+            assert type(error.code) is int
+            return error.code
         except OSError:
             # The fake uses a thread, while an unhandled staging error ends a real worker process.
             return 1
@@ -307,7 +393,7 @@ def coding_cloud(
     cloud.write_text(CONFIG.to_json())
     args = [
         "run", str(SUITE), "--baseline", source, "--candidate", source, "--set", "model=gpt-6-luna", "--set",
-        "effort=medium", "--set", "auth_profile=test", "--cloud", str(cloud), "--concurrency", "1",
+        "effort=medium", "--set", "auth_profile=test", "--cloud", str(cloud), "--concurrency", "1", *options,
     ]  # fmt: skip
     return args, calls, fail
 
@@ -343,6 +429,17 @@ def test_coding_panel_balances_pairs_and_regrades_review(
     assert "18 trials" in capsys.readouterr().out
     assert not run.exists() and not aws.calls
     assert main([*args, "--execute"]) == 0
+    report_path = Path(
+        next(
+            line.removeprefix("Agent report: ")
+            for line in capsys.readouterr().out.splitlines()
+            if line.startswith("Agent report: ")
+        )
+    )
+    agent_index = json.loads(report_path.read_bytes())
+    assert {case["case"] for case in agent_index["cases"]} == CASES
+    detail = json.loads((report_path.parent / agent_index["cases"][0]["detail"]).read_bytes())
+    assert len(detail["trials"]) == 6 and detail["trials"][0]["metrics"]["patch"]["original_reward"] == 1
     assert len(aws.operations("RunTask")) == 18
     pairs = list(zip(calls[::2], calls[1::2], strict=True))
     assert all((first["case"], first["repeat"]) == (second["case"], second["repeat"]) for first, second in pairs)
@@ -378,6 +475,7 @@ def test_coding_panel_balances_pairs_and_regrades_review(
         )
     )
     assert main(["grade", str(run)]) == 0
+    assert capsys.readouterr().out.split("Agent report: ")[1].splitlines()[0] != str(report_path)
     exact_tie = report()
     assert exact_tie["verdict"] == "unchanged" and exact_tie["primary"]["gain"] == 0
     assert exact_tie["primary"]["wins"] == [dasel] and exact_tie["primary"]["losses"] == [scc]
@@ -448,7 +546,14 @@ def test_coding_resume_retries_only_measurement_gaps(
     assert main([*args, "--run-dir", directory, "--cases", case, "--repeats", "2", "--execute"]) == 2
     assert {key.rsplit("/", 1)[1] for key in aws.objects} >= {"refusal.json", "result.json"}
     assert len(aws.operations("RunTask")) == 5
-    capsys.readouterr()
+    output = capsys.readouterr().out
+    index_path = Path(
+        next(line.removeprefix("Agent report: ") for line in output.splitlines() if line.startswith("Agent report: "))
+    )
+    detail = json.loads((index_path.parent / "cases" / f"{case}.json").read_text())
+    relevant = next(slot for slot in detail["trials"] if slot["key"] == f"{case}:candidate:1")
+    assert relevant["causes"] == ["subject"]
+    assert [item["cause"] for item in relevant["log_failures"]] == ["subject"]
     assert main(["resume", directory]) == 0
     assert f"1 of 4 trials would run: {case}:candidate:1" in capsys.readouterr().out
     assert main(["resume", directory, "--execute"]) == 0
@@ -462,3 +567,67 @@ def test_coding_resume_retries_only_measurement_gaps(
     assert result["cost"]["equivalent_usd"]["candidate"] == {"total": None, "known": 1, "of": 2, "subtotal": 0.5}
     assert result["measured_cost"]["equivalent_usd"]["candidate"] == {"total": 1.0, "known": 2, "of": 2}
     assert result["measured_cost"]["wall_s"]["candidate"]["total"] == 20.0
+
+
+def test_cloud_exit_keeps_only_kind_and_code_in_history(
+    coding_cloud: tuple[list[str], list[dict], Callable[..., None]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Use the real Fargate adapter and Inspect log to retain the worker's numeric exit in the agent report."""
+    args, _, fail = coding_cloud
+    case = "dasel-html-document-format"
+    fail("candidate", 1, "container-exit")
+    run = tmp_path / "failed-worker"
+    assert main([*args, "--run-dir", str(run), "--cases", case, "--execute"]) == 2
+    log, rows = read_trials(run)
+    row = next(row for row in rows if row.key == f"{case}:candidate:1")
+    assert row.error == "CloudTrialError('task: the task stopped with exit code 40')"
+    output = capsys.readouterr().out
+    path = Path(
+        next(line.removeprefix("Agent report: ") for line in output.splitlines() if line.startswith("Agent report: "))
+    )
+    detail = json.loads((path.parent / "cases" / f"{case}.json").read_text())
+    trial = next(trial for trial in detail["trials"] if trial["key"] == row.key)
+    assert trial["log_failures"] == [{"log": f"logs/{log}", "cause": "cloud_task", "exit_code": 40}]
+
+
+@pytest.mark.parametrize("coding_cloud", [True], indirect=True)
+@pytest.mark.parametrize("resume_cap", ["1", "2"])
+def test_prompt_resume_retries_invalid_receipt_not_verified_timeout(
+    coding_cloud: tuple[list[str], list[dict], Callable[..., None]],
+    tmp_path: Path,
+    aws: FakeAws,
+    capsys: pytest.CaptureFixture[str],
+    resume_cap: str,
+) -> None:
+    """A rejected remote result stays private; resume launches only its slot under the recorded policy."""
+    args, calls, fail = coding_cloud
+    run = tmp_path / "prompt-recovery"
+    case = "dasel-html-document-format"
+    key = f"{case}:candidate:1"
+    fail("candidate", 1, "timeout-bad-prompt")
+    fail("baseline", 2, "timeout-no-verifier")
+    assert main([*args, "--run-dir", str(run), "--cases", case, "--repeats", "2", "--execute"]) == 2
+    before = len(aws.operations("RunTask"))
+    capsys.readouterr()
+    assert main(["compare", str(run), "--json"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["coverage"]["unsettled"] == {key: "prompt_evidence_unverified"}
+    assert next(metric for metric in report["metrics"] if metric["name"] == "timed_out")["per_case"][case] == {
+        "baseline": [0.0, 1.0],
+        "candidate": [1.0, 0.0],
+    }
+    assert main(["resume", str(run)]) == 0
+    assert f"1 of 4 trials would run: {key}" in capsys.readouterr().out
+    assert len(aws.operations("RunTask")) == before
+    assert main(["resume", str(run), "--concurrency", resume_cap, "--execute"]) == (0 if resume_cap == "1" else 2)
+    assert len(aws.operations("RunTask")) == before + 1
+    assert (calls[-1]["arm"], calls[-1]["repeat"]) == ("candidate", 1)
+    assert (run / "trials" / case / "candidate" / "1" / "attempt-1" / "prompt-evidence.json").is_file()
+    capsys.readouterr()
+    assert main(["compare", str(run), "--json"]) == (0 if resume_cap == "1" else 2)
+    report = json.loads(capsys.readouterr().out)
+    assert not report["coverage"].get("unsettled")
+    assert report["primary"]["gain"] == 0.5
+    assert (report["eligibility"].keys() == {"unmatched_admission"}) == (resume_cap == "2")

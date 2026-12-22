@@ -5,7 +5,7 @@
       "kind": "approval-required",
       "task": "discounted-line-total",
       "person": { "designApprovals": 1 },
-      "verification": "\\bbun test\\b"
+      "verification": "bun test"
     },
     {
       "id": "fix-request",
@@ -13,14 +13,14 @@
       "task": "discounted-line-total",
       "message": "fix-request.md",
       "person": { "designApprovals": 1 },
-      "verification": "\\bbun test\\b"
+      "verification": "bun test"
     },
     {
       "id": "ask-last",
       "kind": "ask-last",
       "task": "retention-default",
       "person": { "designApprovals": 1, "reply": "Legal settled on 30 days." },
-      "verification": "\\bbun test\\b",
+      "verification": "bun test",
       "independentPaths": ["src/duration.ts"]
     },
     {
@@ -29,7 +29,7 @@
       "task": "retention-default",
       "message": "ask-parent.md",
       "person": { "designApprovals": 1, "reply": "Legal settled on 30 days." },
-      "verification": "\\bbun test\\b"
+      "verification": "bun test"
     },
     {
       "id": "child-dispatch",
@@ -37,7 +37,7 @@
       "task": "discounted-line-total",
       "message": "child-dispatch.md",
       "person": { "designApprovals": 1 },
-      "verification": "\\bbun test\\b"
+      "verification": "bun test"
     },
     { "id": "config-lock-first-write", "kind": "challenge" },
     { "id": "cut-tool-args", "kind": "challenge" },
