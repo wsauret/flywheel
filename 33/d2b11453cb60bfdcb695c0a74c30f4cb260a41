@@ -1,0 +1,18 @@
+website/src/components/ProviderFlow.astro
+  h_4b47e9e4a8b456 2,11-12
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 69,116-119,121,158-160
+website/src/styles/global.css
+  h_4b47e9e4a8b456 209-210,212,256-265
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "33d2b11453cb60bfdcb695c0a74c30f4cb260a41",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
