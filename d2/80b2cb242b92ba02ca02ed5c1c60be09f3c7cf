@@ -1,0 +1,276 @@
+AGENTS.md
+  h_4b47e9e4a8b456 88
+README.md
+  h_4b47e9e4a8b456 67
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 23,127,189,191
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 100,102,164,168
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 191
+docs/architecture.md
+  h_4b47e9e4a8b456 95,107
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 107
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 441
+src/infra/substrate/events/agent-loop-events.ts
+  h_4b47e9e4a8b456 49-51,106-107
+src/orchestration/agent-runtime/loop/agent-loop-input.ts
+  h_4b47e9e4a8b456 57-59,61
+src/orchestration/agent-runtime/loop/agent-loop-wait.ts
+  h_4b47e9e4a8b456 5-6,27-42
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 17,19,146,152-154,168-169,200-206,208,210-212,411,498
+src/orchestration/agent-runtime/loop/closure/agent-loop-closure.ts
+  h_4b47e9e4a8b456 8-67,78,85
+src/orchestration/agent-runtime/runner/unattended-recovery.ts
+  h_4b47e9e4a8b456 41-42,147,162,166,263,355,362
+src/orchestration/agent-runtime/tools/sessions/handoff-tool-schema.ts
+  h_4b47e9e4a8b456 24-26
+src/orchestration/agent-runtime/tools/sessions/handoff-tool.ts
+  h_4b47e9e4a8b456 9,15,31,287-291,304-306
+src/orchestration/app-service/account/account-project-registry.ts
+  h_4b47e9e4a8b456 10,14,25,35-38,42,48-50,78-79,246-250,253,306-312,318-320,325-327,330,341-347
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 74-75,103,209,298,332-336,689
+src/orchestration/app-service/account/projects/project-control-client.ts
+  h_4b47e9e4a8b456 20,37,59,620-621,627-630,672-675,677-678,684,690
+src/orchestration/app-service/account/projects/project-control-interrupt.ts
+  h_4b47e9e4a8b456 1-86
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 20-21,29,31,77-83,177,281,290-296,299,350,444-446,448-450,452-461,463,511,573-580
+src/orchestration/app-service/account/replacement-handoffs.ts
+  h_4b47e9e4a8b456 1,6-7,12,20,56-64,95-96,101,103-156,224,245-246,248-256,258,262-319,340-343,345-350,352,355-357,360,362-363,367,404-438,440-448,451,454-455,458-461
+src/orchestration/app-service/executor/execution/capacity-wait-continuation.ts
+  h_4b47e9e4a8b456 8-9
+src/orchestration/app-service/executor/execution/project-execution-composition.ts
+  h_4b47e9e4a8b456 20
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 97-100,567,583,739
+src/orchestration/app-service/executor/execution/project-executor-lifecycle.ts
+  h_4b47e9e4a8b456 12,117
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 219,225
+src/orchestration/app-service/executor/execution/replacement-continuation.ts
+  h_4b47e9e4a8b456 1-2,9-10,13,26,34-36,41-42,44-45,121,124-126,128,135-140,147-152,194-195,201,208-217
+src/orchestration/app-service/executor/project-executor-client.ts
+  h_4b47e9e4a8b456 214-215,362,730-732,734-737
+src/orchestration/app-service/executor/project-executor-generations.ts
+  h_4b47e9e4a8b456 11-12,18,88-89,98-99,102-113,158-165,172-174,267,326-344,357-361,365-367,393-394,418-425,439,450-455,457,481-483,628,667-668,671
+src/orchestration/app-service/executor/project-executor-protocol.ts
+  h_4b47e9e4a8b456 141-142,166
+src/orchestration/app-service/project-state/project-state-operation.ts
+  h_4b47e9e4a8b456 5,42-43,73-79,87,90-133
+src/orchestration/app-service/project-state/project-state-protocol.ts
+  h_4b47e9e4a8b456 19,27,74,120-124,139,268,493,521-529,542,581
+src/orchestration/app-service/project-state/project-state-sessions.ts
+  h_4b47e9e4a8b456 24,234,249-250,300,342,352-356,432,461-462,465,607,633-636
+src/orchestration/app-service/project-state/project-state-worker-spawner.ts
+  h_4b47e9e4a8b456 24,80
+src/orchestration/app-service/project-state/worker/project-recovery-tasks.ts
+  h_4b47e9e4a8b456 1-27
+src/orchestration/app-service/project-state/worker/project-state-recovery.ts
+  h_4b47e9e4a8b456 3,6-8,20,29-30,36-49,64-65,84-85,108-117,124,142,152,155-162,165-172,191,193,204-210,212-213,230-265,268,270,272-308,313,342,344-365,369-370,373,384,396-446,471-473,480,500-520,549-587,601,603-611,613,691,695-701,706-707,709,713
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 17,19,45,48,182-183,189,191,295-298,300-318,341-342,422-423,429,431-434,436-442,535,571
+src/orchestration/app-service/project-state/worker/session-recovery-gate.ts
+  h_4b47e9e4a8b456 14-16,24-25,38-39,42-44,47-48,52-54,58,67-72,74-77,91-100,102,127-129,151,153-158
+src/orchestration/app-service/supervisor/actor/session-continuation.ts
+  h_4b47e9e4a8b456 8-10,65,71,106-122,132-134
+src/orchestration/app-service/supervisor/runtime-supervisor-types.ts
+  h_4b47e9e4a8b456 126-127,253,259-261
+src/orchestration/app-service/supervisor/runtime-supervisor.ts
+  h_4b47e9e4a8b456 1,21-22,219-232,306,408-411,415,455,488-490,544-548,581-590,611-615,624-625,627-628
+src/orchestration/chat/controls.ts
+  h_4b47e9e4a8b456 59,128,130
+src/orchestration/chat/host-ports.ts
+  h_4b47e9e4a8b456 45
+src/orchestration/chat/lifecycle/runner-lifecycle.ts
+  h_4b47e9e4a8b456 35-36,238-240,325,327,662
+src/orchestration/chat/runner-types.ts
+  h_4b47e9e4a8b456 28
+src/orchestration/chat/turn-mailbox.ts
+  h_4b47e9e4a8b456 200-203
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 612-613
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 28,281
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 53-54,337,339,425-435,462
+src/orchestration/modules/subagents/execution/control/child-session.ts
+  h_4b47e9e4a8b456 14,18
+src/orchestration/modules/subagents/execution/control/direct-child-control.ts
+  h_4b47e9e4a8b456 6-7
+src/orchestration/modules/subagents/execution/session-authority.ts
+  h_4b47e9e4a8b456 17-18,245,254-259,261-266,282
+src/orchestration/modules/subagents/history/open-run-candidates.ts
+  h_4b47e9e4a8b456 1-23
+src/orchestration/modules/subagents/history/subagent-run-recovery.ts
+  h_4b47e9e4a8b456 14
+src/orchestration/modules/workflows/host-collection.ts
+  h_4b47e9e4a8b456 9,52,72,82
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 324,691-693
+src/orchestration/session/control/capacity-wait.ts
+  h_4b47e9e4a8b456 32-33
+src/orchestration/session/control/chat-session-run-evidence.ts
+  h_4b47e9e4a8b456 8,36,103-105,108-113,197-203,338
+src/orchestration/session/control/child-continuation.ts
+  h_4b47e9e4a8b456 78
+src/orchestration/session/control/child-session-run-evidence.ts
+  h_4b47e9e4a8b456 7
+src/orchestration/session/control/children/restored-child-work.ts
+  h_4b47e9e4a8b456 1-60
+src/orchestration/session/control/messaging/session-input-delivery.ts
+  h_4b47e9e4a8b456 8,26,248-252,261-269
+src/orchestration/session/control/messaging/session-messaging.ts
+  h_4b47e9e4a8b456 9
+src/orchestration/session/control/messaging/workflow-addressing.ts
+  h_4b47e9e4a8b456 1,10,99-123,145-149
+src/orchestration/session/control/planned-session-continuation.ts
+  h_4b47e9e4a8b456 1,4-5,12,21-25,29,64-65,88,94,98-104,109-111,128-134,141-152,159-160,163-164,208-210,268-282,350-351,360-400,446,477-481,483,502,505-529,532-568,581-601,604-610,612-617,620-622,625-627,637,660-661,675,682,705-706,714,727-728,732,736,806
+src/orchestration/session/conversation/transcript/entry-rows.ts
+  h_4b47e9e4a8b456 11,88
+src/orchestration/session/conversation/tree/conversation-tree-storage.ts
+  h_4b47e9e4a8b456 12-13,401-404,559-561,574-595
+src/orchestration/session/conversation/tree/conversation-tree.ts
+  h_4b47e9e4a8b456 4-5,10,30-36,340-353,358-360,363-365,389-393,400,402-405,407-428,439-447,450-451,458-459,467
+src/orchestration/session/conversation/tree/interrupted-turn-summary.ts
+  h_4b47e9e4a8b456 199,202,223-225
+src/orchestration/session/conversation/tree/planned-continuation-cell.ts
+  h_4b47e9e4a8b456 1-225
+src/orchestration/session/conversation/turn-end-record.ts
+  h_4b47e9e4a8b456 186-187,191-192,198-200,207-209,228-229,254-255,312,316-322,344-345,491-493,573,600-601,604,615,631,639-640,645,668,671,683,692-693,696,741-742,746-749,751,784,797,825,878-880,913-914,1082-1084,1086-1105,1108-1110,1112-1117,1119
+src/orchestration/session/history/execution-cell-transfer.ts
+  h_4b47e9e4a8b456 8
+src/orchestration/session/manager.ts
+  h_4b47e9e4a8b456 32,115,585,588
+src/orchestration/session/pid-lock.ts
+  h_4b47e9e4a8b456 1-2,6,8,83-99,104-105,126-161
+src/orchestration/session/publication/session-lifecycle-publication.ts
+  h_4b47e9e4a8b456 1,28-34,79,85,97
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 3-4,55-56,261-262,266-274,359,523,587-590
+src/orchestration/workflow-host/execution/agent-inputs.ts
+  h_4b47e9e4a8b456 11-12,33,357,360-361,363-368
+src/orchestration/workflow-host/execution/agent-prior-context.ts
+  h_4b47e9e4a8b456 74-76
+src/orchestration/workflow-host/execution/factory.ts
+  h_4b47e9e4a8b456 5,52,230,247-256
+src/orchestration/workflow-host/execution/runner.ts
+  h_4b47e9e4a8b456 146
+src/orchestration/workflow-host/host-collection.ts
+  h_4b47e9e4a8b456 7,19
+src/orchestration/workflow-host/lifecycle/controller.ts
+  h_4b47e9e4a8b456 3,103-104,316,426,433
+src/tui/hooks/sessions/create-session-creator.ts
+  h_4b47e9e4a8b456 78-80
+src/workflows/vm/recovery/recovery-fold.ts
+  h_4b47e9e4a8b456 402-409
+tests/helpers/project-recovery.ts
+  h_4b47e9e4a8b456 13,23
+tests/integration/local/_replacement-harness.ts
+  h_4b47e9e4a8b456 433-434,445-447,452-454,467
+tests/integration/local/_replacement-provider.ts
+  h_4b47e9e4a8b456 20,34,65-66,126-127,157,248,276,356-357
+tests/integration/local/chat-workflow-interrupt-resume.test.ts
+  h_4b47e9e4a8b456 1,11,14,16,18,35,103,109,140-151,186,198,269,365-367,370-371,384-391,486,489,501-515,517,519,521-522,525,528,530-532,536,573,578,581-583,589-590,594-596,600
+tests/integration/local/project-lane-failure-recovery.test.ts
+  h_4b47e9e4a8b456 286-287,296-298
+tests/integration/local/replacement-continuation.test.ts
+  h_4b47e9e4a8b456 288,331,333-344,349,354,357-360,362,364,367-368,370-376,378-381,384-391,472,478-481,530-532,574-575
+tests/integration/local/replacement-edges.test.ts
+  h_4b47e9e4a8b456 6,38-86,88,95,101,115-117,140,154
+tests/integration/local/replacement-recovery.test.ts
+  h_4b47e9e4a8b456 19-20,91,109,252,256,302-310,317,332-335,338-340,352,355,369
+tests/integration/local/subagent-interrupt-resume.test.ts
+  h_4b47e9e4a8b456 1,11,14,16-17,93,101,104,114,121,124,128,134,158,282-283,336-339,344-351,448-449,455,461,464-468,476-487,491-498,503-523
+tests/unit/orchestration/app-service/_executor-generations-fixture.ts
+  h_4b47e9e4a8b456 8,147,159-160,163
+tests/unit/orchestration/app-service/_project-control-client-fixture.ts
+  h_4b47e9e4a8b456 113
+tests/unit/orchestration/app-service/_project-executor-fixture.ts
+  h_4b47e9e4a8b456 7,62,72,132,203,267
+tests/unit/orchestration/app-service/_project-state-worker-fixture.ts
+  h_4b47e9e4a8b456 69
+tests/unit/orchestration/app-service/_replacement-person-interrupt-fixture.ts
+  h_4b47e9e4a8b456 1-255
+tests/unit/orchestration/app-service/account/projects/project-control-client.test.ts
+  h_4b47e9e4a8b456 4,134-188
+tests/unit/orchestration/app-service/account/replacement-handoffs.test.ts
+  h_4b47e9e4a8b456 3,9-13,47,81-94,96-290,543,546,550-551,555-562,564-577
+tests/unit/orchestration/app-service/executor/execution/capacity-wait-continuation.test.ts
+  h_4b47e9e4a8b456 7-8
+tests/unit/orchestration/app-service/executor/execution/replacement-continuation.test.ts
+  h_4b47e9e4a8b456 14-15,47,56,62-63,70-71,79-88,94,96,109,432-433,449,455-460,463,469,475,494,584-586,589-590,642
+tests/unit/orchestration/app-service/executor/project-executor-client.test.ts
+  h_4b47e9e4a8b456 19-23,34,423-429
+tests/unit/orchestration/app-service/executor/project-executor-generations.test.ts
+  h_4b47e9e4a8b456 492-502
+tests/unit/orchestration/app-service/executor/project-executor-recovery-witness.test.ts
+  h_4b47e9e4a8b456 1-16
+tests/unit/orchestration/app-service/project-control-interrupt.test.ts
+  h_4b47e9e4a8b456 47
+tests/unit/orchestration/app-service/project-control-settlement.test.ts
+  h_4b47e9e4a8b456 94
+tests/unit/orchestration/app-service/project-state/worker/_project-state-recovery-lane-fixture.ts
+  h_4b47e9e4a8b456 1-109
+tests/unit/orchestration/app-service/project-state/worker/project-state-recovery-lane.test.ts
+  h_4b47e9e4a8b456 1-2,4-6,10-13,15,26-27,30,101-161,163-185,187-192,275-278,287,299-300,304-305,445-550,554,560,563
+tests/unit/orchestration/app-service/project-state/worker/project-state-recovery.test.ts
+  h_4b47e9e4a8b456 6,11-12,15-17,21-22,257-260,284-293,367-534
+tests/unit/orchestration/app-service/project-state/worker/project-state-workflow-recovery.test.ts
+  h_4b47e9e4a8b456 1-86
+tests/unit/orchestration/app-service/project-state/worker/session-recovery-gate.test.ts
+  h_4b47e9e4a8b456 141,146,149,151-154,156-158
+tests/unit/orchestration/app-service/projections/session-detail-projection.test.ts
+  h_4b47e9e4a8b456 15-16
+tests/unit/orchestration/app-service/replacement-person-interrupt.test.ts
+  h_4b47e9e4a8b456 2,4,9,11-14,20-32,34-57,220,222,226,228,252-275,410,428-430
+tests/unit/orchestration/app-service/replacement-workflow-interrupt.test.ts
+  h_4b47e9e4a8b456 1-104
+tests/unit/orchestration/app-service/runtime-supervisor-replacement.test.ts
+  h_4b47e9e4a8b456 3,7-12,25-77,142-166,317,319-325,328-329,331-333
+tests/unit/orchestration/app-service/session-detail-messaging.test.ts
+  h_4b47e9e4a8b456 7
+tests/unit/orchestration/app-service/workflow-view-protocol-projection.test.ts
+  h_4b47e9e4a8b456 28-29
+tests/unit/orchestration/chat/chat-session-restored-wait.test.ts
+  h_4b47e9e4a8b456 33,59-71,73,191,195,254-258,271,288,295,313
+tests/unit/orchestration/modules/subagents/subagent-child-recovery.test.ts
+  h_4b47e9e4a8b456 21,183-185
+tests/unit/orchestration/modules/subagents/subagent-child-sessions.test.ts
+  h_4b47e9e4a8b456 19-20
+tests/unit/orchestration/modules/subagents/subagent-process-control.test.ts
+  h_4b47e9e4a8b456 8-9
+tests/unit/orchestration/modules/workflows/tool-summary.test.ts
+  h_4b47e9e4a8b456 14-15
+tests/unit/orchestration/session/control/children/restored-child-work.test.ts
+  h_4b47e9e4a8b456 1-71
+tests/unit/orchestration/session/control/planned-session-continuation.test.ts
+  h_4b47e9e4a8b456 30
+tests/unit/orchestration/session/conversation-block-projection-turn-ends.test.ts
+  h_4b47e9e4a8b456 39-42
+tests/unit/orchestration/session/turn-end-record.test.ts
+  h_4b47e9e4a8b456 2,58-72,364-365
+tests/unit/orchestration/workflow-host/_workflow-agent-interruption-fixture.ts
+  h_4b47e9e4a8b456 1-232
+tests/unit/orchestration/workflow-host/workflow-agent-interruption.test.ts
+  h_4b47e9e4a8b456 2,6,27,46,95,118,263,341
+tests/unit/orchestration/workflow-host/workflow-agent-recovery.test.ts
+  h_4b47e9e4a8b456 1-152
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d280b2cb242b92ba02ca02ed5c1c60be09f3c7cf",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
