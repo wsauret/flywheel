@@ -1,0 +1,36 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 631,645,647
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 7,149-150,156
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 19,232,240
+webview/src/app/transcript/blocks/turn-features.test.ts
+  h_4b47e9e4a8b456 2,4
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 6
+webview/src/app/transcript/render-ownership-loader-fixture.ts
+  h_4b47e9e4a8b456 32
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 5,47-74
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 10,639-647
+webview/src/client/session/residents/tool-runs.test.ts
+  h_4b47e9e4a8b456 174
+webview/src/client/session/residents/turn-folds.test.ts
+  h_4b47e9e4a8b456 4,9,77-78,93,118
+webview/src/client/session/residents/turn-folds.ts
+  h_4b47e9e4a8b456 44,77-78
+webview/src/styles/transcript.css
+  h_4b47e9e4a8b456 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ac0a00c21b1ab38f5c46c08f3d6aeaad7a8d11cc",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
