@@ -1,0 +1,382 @@
+src/orchestration/agent-runtime/llm/routing/failover-client.ts
+  h_4b47e9e4a8b456 64,68,74,78,93-94,116-118,172-174,192,195,202-203,266,293,303,307,314,330,344,346,373,377,392,407,419,430,440,463-468,470,473-475,482,488,508,514,528-530,539,546,564,640-643,664,666,755
+src/infra/substrate/output/tools/displays/generate-image.ts
+  h_4b47e9e4a8b456 1-10
+tests/unit/bench/benchmark-invocation.test.ts
+  h_4b47e9e4a8b456 3,101
+src/orchestration/modules/development/benchmark/chat-routing-run.ts
+  h_4b47e9e4a8b456 3,47
+src/orchestration/modules/image-generation/module.ts
+  h_4b47e9e4a8b456 1-54
+tests/unit/bench/campaign-tool-evidence.test.ts
+  h_4b47e9e4a8b456 39-46
+src/orchestration/modules/development/definitions/skills/session-debugging/SKILL.md
+  h_4b47e9e4a8b456 16
+tests/unit/orchestration/agent-runtime/subagent/_fixtures.ts
+  h_4b47e9e4a8b456 12,300
+src/orchestration/modules/code-mode/invocation-runner.ts
+  h_4b47e9e4a8b456 224,235,247,282-283,396-399
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 172
+tests/unit/orchestration/agent-runtime/persona-tool-grants.test.ts
+  h_4b47e9e4a8b456 6,290
+src/orchestration/session/metadata/catalog/session-generation-statistics.ts
+  h_4b47e9e4a8b456 13-14,24,101,113
+src/orchestration/modules/development/benchmark/scoring/judge.ts
+  h_4b47e9e4a8b456 6,88
+tests/unit/orchestration/session/diagnostics/execution-evidence.test.ts
+  h_4b47e9e4a8b456 140-143,180
+webview/src/styles/question-image.css
+  h_4b47e9e4a8b456 6-13,25-28
+src/orchestration/app-service/projections/output/transcript-queries.ts
+  h_4b47e9e4a8b456 114-115,130,137
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 6,35,142,151,154-155,164-165,393,426
+src/orchestration/agent-runtime/llm/provider-request-audit.ts
+  h_4b47e9e4a8b456 2,17,106-113,137,184-189,256
+bench/harbor/configs/ds-opus-medium-shipped.toml
+  h_4b47e9e4a8b456 31
+src/orchestration/agent-runtime/request/request-kernel.ts
+  h_4b47e9e4a8b456 15,72
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 275
+tests/unit/orchestration/modules/image-generation/image-requests.test.ts
+  h_4b47e9e4a8b456 1-262
+tests/unit/orchestration/modules/image-generation/tool.test.ts
+  h_4b47e9e4a8b456 1-173
+tests/unit/tui/transcript/output-blocks/tools/tool-images.test.ts
+  h_4b47e9e4a8b456 1-117
+tests/unit/orchestration/agent-runtime/llm/routing/provider-availability-coordination.test.ts
+  h_4b47e9e4a8b456 27-28
+src/tui/transcript/output-blocks/tool-entry-helpers.ts
+  h_4b47e9e4a8b456 7
+docs/privacy.md
+  h_4b47e9e4a8b456 56,76-77
+tests/unit/orchestration/app-service/projections/output/transcript-find.test.ts
+  h_4b47e9e4a8b456 36-40
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 42
+src/protocol/rpc/acp.ts
+  h_4b47e9e4a8b456 440
+tests/unit/orchestration/app-service/transcript-tool-images.test.ts
+  h_4b47e9e4a8b456 1-147
+tests/unit/orchestration/modules/code-mode/code.test.ts
+  h_4b47e9e4a8b456 240,262
+tests/unit/orchestration/modules/experiments/guards/tool-execution-gate.test.ts
+  h_4b47e9e4a8b456 12,154-175
+tests/integration/orchestration/modules.test.ts
+  h_4b47e9e4a8b456 397
+src/orchestration/agent-runtime/request/usage/attempt-settlement.ts
+  h_4b47e9e4a8b456 1-45
+src/orchestration/agent-runtime/llm/routing/client-factory.ts
+  h_4b47e9e4a8b456 36-37,293,328-355,421
+src/protocol/client/chat/message-sender.ts
+  h_4b47e9e4a8b456 27
+tests/unit/tui/transcript/output-blocks/tools/_tool-entry-render.tsx
+  h_4b47e9e4a8b456 3,7,37,50,53,102
+src/orchestration/app-service/projections/output/transcript-find.ts
+  h_4b47e9e4a8b456 164
+tests/unit/orchestration/agent-runtime/llm/_provider-chain-harness.ts
+  h_4b47e9e4a8b456 9-10
+src/orchestration/modules.ts
+  h_4b47e9e4a8b456 17,40,61
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 75
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 14,62,239-241,259-261,296
+src/orchestration/agent-runtime/llm/routing/provider-affordability.ts
+  h_4b47e9e4a8b456 10,13,18-19
+src/protocol/runtime/module-ids.ts
+  h_4b47e9e4a8b456 37
+src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.ts
+  h_4b47e9e4a8b456 27,89
+src/orchestration/session/conversation/transcript/display-sources.ts
+  h_4b47e9e4a8b456 9,44-45,57-59,62
+tests/unit/orchestration/agent-runtime/loop/agent-loop-tool-finalization.test.ts
+  h_4b47e9e4a8b456 473-488
+docs/architecture.md
+  h_4b47e9e4a8b456 230
+tests/unit/protocol/client/chat/transcript/transcript-store.test.ts
+  h_4b47e9e4a8b456 133-145
+src/orchestration/app-service/projections/output/output-sequence.ts
+  h_4b47e9e4a8b456 77
+tests/unit/infra/substrate/output/projector/structured-event-tool-results.test.ts
+  h_4b47e9e4a8b456 78-91
+tests/unit/orchestration/agent-runtime/workflow-agent-prompt-prefix.test.ts
+  h_4b47e9e4a8b456 2,55
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 311
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 222
+src/orchestration/session/runtime-facts/provider-request-audit-facts.ts
+  h_4b47e9e4a8b456 8,364-374,483
+docs/terminology.md
+  h_4b47e9e4a8b456 104-105
+bench/harbor/configs/tb-board-deepseek-high.toml
+  h_4b47e9e4a8b456 29
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-error-classification.test.ts
+  h_4b47e9e4a8b456 305-312
+bench/harbor/configs/tb-mini-openai.toml
+  h_4b47e9e4a8b456 20
+src/orchestration/session/conversation/transcript/branch-history-builder.ts
+  h_4b47e9e4a8b456 1,13-15
+tests/unit/orchestration/agent-runtime/subagent/execute-general.test.ts
+  h_4b47e9e4a8b456 18,61,179
+src/orchestration/session/conversation/transcript/tool-result-display-meta.ts
+  h_4b47e9e4a8b456 38-39
+tests/unit/orchestration/agent-runtime/tools/edit/streaming-edit-validation.test.ts
+  h_4b47e9e4a8b456 1,213
+tests/unit/orchestration/agent-runtime/request-owned-fallback.test.ts
+  h_4b47e9e4a8b456 34,224,252
+tests/unit/orchestration/modules/subagents/_subagent-child-fixtures.ts
+  h_4b47e9e4a8b456 21,113-114
+bench/harbor/configs/tb-luna-high-shipped.toml
+  h_4b47e9e4a8b456 26
+src/orchestration/modules/development/benchmark/execution/invocation.ts
+  h_4b47e9e4a8b456 1,8
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 943-981,1573,1626
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 33,60,105,123
+tests/unit/orchestration/modules/image-generation/_image-requests-harness.ts
+  h_4b47e9e4a8b456 1-94
+scripts/prompt-assembly.ts
+  h_4b47e9e4a8b456 154
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 71,105-108
+scripts/capability-terms.ts
+  h_4b47e9e4a8b456 83
+bench/harbor/configs/ds-neon-medium-shipped.toml
+  h_4b47e9e4a8b456 31
+tests/unit/infra/substrate/output/nested-fact-projection.test.ts
+  h_4b47e9e4a8b456 87-119
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-model-selection.test.ts
+  h_4b47e9e4a8b456 2,119,223
+src/orchestration/agent-runtime/loop/tool-calls/finalized-result-bounds.ts
+  h_4b47e9e4a8b456 1-75
+tests/helpers/agent-runner.ts
+  h_4b47e9e4a8b456 1,30
+webview/src/app/transcript/blocks/tools/tool-settlement-fixture.tsx
+  h_4b47e9e4a8b456 8,23,32,52-54
+src/protocol/session/execution-evidence.ts
+  h_4b47e9e4a8b456 22-23
+src/orchestration/app-service/projections/output/frontend-output-blocks.ts
+  h_4b47e9e4a8b456 58,74
+tests/helpers/module-runtime-services.ts
+  h_4b47e9e4a8b456 1,43-44
+src/orchestration/agent-runtime/request/usage/runtime-usage.ts
+  h_4b47e9e4a8b456 5-6,11-12,20-21,27,43,48-50,52-64
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 355-358
+src/orchestration/session/history/checkpointed-images.ts
+  h_4b47e9e4a8b456 1-22
+tests/unit/infra/providers/llm/models/openai-pricing.test.ts
+  h_4b47e9e4a8b456 62-78,80-84
+tests/unit/orchestration/agent-runtime/tree-host-key.test.ts
+  h_4b47e9e4a8b456 21,221
+src/orchestration/config/models/access-provider-registry.ts
+  h_4b47e9e4a8b456 6,16,61,67,72,81
+src/tui/transcript/output-blocks/tools/tool-row-body.ts
+  h_4b47e9e4a8b456 49
+src/protocol/transcript/transcript-protocol-types.ts
+  h_4b47e9e4a8b456 98
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 92,336
+bench/prompt/native.ts
+  h_4b47e9e4a8b456 209
+src/orchestration/session/conversation/transcript/tool-result-meta.ts
+  h_4b47e9e4a8b456 18,668,679
+src/infra/providers/llm/models/openai-pricing.ts
+  h_4b47e9e4a8b456 4,14,29-35,77-110,117,125-126,129,133-149,158-161
+bench/chat-ab/campaign-tool-evidence.ts
+  h_4b47e9e4a8b456 31-32
+tests/unit/orchestration/agent-runtime/request/shared-tree.test.ts
+  h_4b47e9e4a8b456 21,80,239-240
+tests/unit/orchestration/app-service/headless/acp-chat.test.ts
+  h_4b47e9e4a8b456 64-65
+tests/unit/orchestration/agent-runtime/request/prompt/capability-checks.test.ts
+  h_4b47e9e4a8b456 17,158,188
+tests/unit/orchestration/modules/provider-openai-api/image-client.test.ts
+  h_4b47e9e4a8b456 1-62
+src/orchestration/agent-runtime/llm/routing/account-requests.ts
+  h_4b47e9e4a8b456 1-95
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 32-33,197-200,474
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-chatgpt-adapter.test.ts
+  h_4b47e9e4a8b456 7-8
+src/orchestration/modules/provider-openai-api/image-client.ts
+  h_4b47e9e4a8b456 1-49
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 183-186,189,220
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 5,7,338-339
+tests/unit/orchestration/agent-runtime/_runner-options.ts
+  h_4b47e9e4a8b456 6
+src/orchestration/session/conversation/transcript/transcript-projection.ts
+  h_4b47e9e4a8b456 28,68-70,417,421-430,445,449-465,610-614
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 406
+tests/unit/orchestration/chat/lifecycle/session-engines-claude.test.ts
+  h_4b47e9e4a8b456 15,129
+src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.ts
+  h_4b47e9e4a8b456 420
+src/orchestration/agent-runtime/runner/factory.ts
+  h_4b47e9e4a8b456 9,24-25,35,53,60,150-160,164,293
+tests/unit/orchestration/app-service/_derived-chat-history.ts
+  h_4b47e9e4a8b456 1-66
+src/infra/substrate/runtime-facts/runtime-fact-mapper.ts
+  h_4b47e9e4a8b456 6,381
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 133-136
+src/orchestration/session/diagnostics/provider-request-audit-recorder.ts
+  h_4b47e9e4a8b456 5,172-176
+src/orchestration/agent-runtime/llm/routing/image-route.ts
+  h_4b47e9e4a8b456 1-69
+src/orchestration/session/conversation/transcript/conversation-block-projection.ts
+  h_4b47e9e4a8b456 1,3,10,251-255,434-440,443-445,447,449,453,654,727
+tests/unit/orchestration/modules/development/module.test.ts
+  h_4b47e9e4a8b456 17,158-159
+bench/harbor/configs/tb-luna-high-agent-types.toml
+  h_4b47e9e4a8b456 21
+src/orchestration/session/diagnostics/execution-evidence.ts
+  h_4b47e9e4a8b456 87,101
+src/orchestration/modules/image-generation/tool.ts
+  h_4b47e9e4a8b456 1-213
+src/orchestration/agent-runtime/llm/types.ts
+  h_4b47e9e4a8b456 589-602,604-611,677,683,686,690,693-694,704,706,711-712,731,743,750
+tests/unit/orchestration/app-service/projections/output/frontend-output-blocks.test.ts
+  h_4b47e9e4a8b456 101-105
+src/orchestration/agent-runtime/request/module-services/module-runtime-services.ts
+  h_4b47e9e4a8b456 32,38,94-95,97,125,148,150,226
+src/tui/transcript/output-blocks/tools/visible-fetch.ts
+  h_4b47e9e4a8b456 1-25
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.ts
+  h_4b47e9e4a8b456 18,29,50,553,555,558-559
+tests/unit/orchestration/config/config-module-settings-persistence.test.ts
+  h_4b47e9e4a8b456 122,126,321,325,361-362,396,475
+src/orchestration/agent-runtime/runner/runtime-assembly.ts
+  h_4b47e9e4a8b456 16,19,57,151
+src/orchestration/agent-runtime/tools/dispatch/tool-registry.ts
+  h_4b47e9e4a8b456 199
+src/orchestration/modules/image-generation/image-requests.ts
+  h_4b47e9e4a8b456 1-228
+tests/unit/orchestration/config/policy/module-policy.test.ts
+  h_4b47e9e4a8b456 279
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 81-88
+src/orchestration/agent-runtime/tools/read/forwarded-images.ts
+  h_4b47e9e4a8b456 41,43,46
+webview/src/app/transcript/blocks/message/message.tsx
+  h_4b47e9e4a8b456 92
+tests/unit/orchestration/agent-runtime/subagent/execute-construction.test.ts
+  h_4b47e9e4a8b456 7,138
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 24,33-34,402,413,436-437,572,595,644,649
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 456-458,545-559,565,569,610
+bench/harbor/configs/luna-high-agent-types.toml
+  h_4b47e9e4a8b456 21
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-request-audit.test.ts
+  h_4b47e9e4a8b456 2,54,168
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-usage-settlement.test.ts
+  h_4b47e9e4a8b456 2,137,231,325,432
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 3,6,10,36,44,51,98-101,112-113,124-125,179,191,260,289,293-300,443,496,517
+src/infra/substrate/output/tools/tool-display-registry.ts
+  h_4b47e9e4a8b456 31,69
+src/orchestration/modules/image-generation/definitions/skills/image-generation/SKILL.md
+  h_4b47e9e4a8b456 1-55
+src/infra/substrate/output/tools/row-images.ts
+  h_4b47e9e4a8b456 1-38
+tests/unit/orchestration/workflow-host/worker-opening-turn.test.ts
+  h_4b47e9e4a8b456 16,42
+src/protocol/transcript/transcript-protocol-schemas.ts
+  h_4b47e9e4a8b456 94-95
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 345-347,349
+bench/harbor/configs/fh-deepseek-1017-max.toml
+  h_4b47e9e4a8b456 46
+tests/unit/orchestration/agent-runtime/subagent/pause.test.ts
+  h_4b47e9e4a8b456 18,62
+src/orchestration/session/diagnostics/provider-request-audit-projection.ts
+  h_4b47e9e4a8b456 66,301-311
+tests/unit/orchestration/app-service/transcript-protocol-content-deferral.test.ts
+  h_4b47e9e4a8b456 12
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 303-306
+tests/helpers/account-requests.ts
+  h_4b47e9e4a8b456 1-17
+bench/harbor/configs/ds-sol-medium-shipped.toml
+  h_4b47e9e4a8b456 29
+src/protocol/transcript/frontend-output-block-metrics.ts
+  h_4b47e9e4a8b456 22
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 42-47
+bench/harbor/trial-store-analysis.ts
+  h_4b47e9e4a8b456 67-68
+src/infra/substrate/output/projector/output-tool-projector.ts
+  h_4b47e9e4a8b456 2,25,407,410-419
+bench/harbor/configs/tb-board-deepseek-low.toml
+  h_4b47e9e4a8b456 29
+src/orchestration/app-service/projections/session-detail-projection.ts
+  h_4b47e9e4a8b456 45,190-200
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 13,308
+src/orchestration/agent-runtime/llm/routing/routing-decisions.ts
+  h_4b47e9e4a8b456 1-53
+webview/src/app/transcript/blocks/block-disclosure.ts
+  h_4b47e9e4a8b456 14-15
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-bash-readiness.test.ts
+  h_4b47e9e4a8b456 2,54
+src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.ts
+  h_4b47e9e4a8b456 25,32,59
+bench/harbor/configs/tb-mini-claude.toml
+  h_4b47e9e4a8b456 23
+tests/unit/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.test.ts
+  h_4b47e9e4a8b456 130,182
+tests/unit/orchestration/modules/subagents/subagent-child-cost.test.ts
+  h_4b47e9e4a8b456 2,41
+src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.ts
+  h_4b47e9e4a8b456 10,46-47,201,276,374
+tests/unit/orchestration/agent-runtime/runner-prestart.test.ts
+  h_4b47e9e4a8b456 6,77,325
+webview/src/app/transcript/blocks/text/tool-output.tsx
+  h_4b47e9e4a8b456 13-15
+tests/unit/orchestration/agent-runtime/runner/runtime-stream-events.test.ts
+  h_4b47e9e4a8b456 9,44
+src/orchestration/modules/development/diagnostics/step-efficiency-projection.ts
+  h_4b47e9e4a8b456 124-125
+tests/unit/orchestration/agent-runtime/request/request-tool-surface.test.ts
+  h_4b47e9e4a8b456 564
+bench/harbor/configs/haiku-high-agent-types.toml
+  h_4b47e9e4a8b456 23
+src/orchestration/session/runtime-facts/provider-request-audit-types.ts
+  h_4b47e9e4a8b456 241-249,394-403,519-520
+src/orchestration/session/history/finalized-tool-result-checkpoint-schema.ts
+  h_4b47e9e4a8b456 76-79
+tests/unit/orchestration/agent-runtime/_runtime-assembly-harness.ts
+  h_4b47e9e4a8b456 2,71
+src/orchestration/modules/experiments/guards/tool-execution-gate.ts
+  h_4b47e9e4a8b456 9-11,38,44-52
+webview/src/app/transcript/blocks/message/image-boxes.tsx
+  h_4b47e9e4a8b456 1-36
+src/infra/providers/llm/tool-output-part-schema.ts
+  h_4b47e9e4a8b456 23,29-44
+src/orchestration/modules/provider-openai-api/module.ts
+  h_4b47e9e4a8b456 2,12,73-88,92,104
+src/cli/events/event-search-format.ts
+  h_4b47e9e4a8b456 95-96,197-202
+webview/src/app/transcript/blocks/tools/tool-settlement.test.ts
+  h_4b47e9e4a8b456 9-10,13-17,182-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "48fd294c3806247c7257afe3bbbbbc747812ec12",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
