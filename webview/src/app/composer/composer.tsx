@@ -150,7 +150,7 @@ export function Composer(props: {
 
   function openHistory(): void {
     const rows = historyRows(history.read(), handle.insertText, state().busy || state().localSubmissions.length ? () => {
-      if (!recallLocal()) void recallQueued().then(found => { if (!found) client.report("info", "No pending message to recall.") })
+      if (!recallLocal()) recallQueued(() => client.report("info", "No pending message to recall."))
     } : undefined)
     if (!rows.length) client.report("info", "No history for this project on this device yet.")
     else attachMenu.show("History", rows)
@@ -411,18 +411,24 @@ export function Composer(props: {
   }
 
   /** The message the runtime is holding for the next turn, recalled into the
-   *  composer for editing. Up on an empty draft while the agent is working, the
-   *  way the terminal does it; when nothing was queued, Up falls through to
-   *  history. */
-  async function recallQueued(): Promise<boolean> {
+   *  composer for editing. `nothingQueued` runs only when no message waits,
+   *  in this call unless the runtime had to say so, and never for a message
+   *  that stays, which the action reports (PI-INTERACTION-227). */
+  function recallQueued(nothingQueued: () => void): void {
     const source = state().sessionId
-    if (client.actions.working(actionKey("recall-queued", source))) return true
+    if (client.actions.working(actionKey("recall-queued", source))) return
+    const answer = client.actions.recallQueued()
+    if (!(answer instanceof Promise)) {
+      if (answer.kind === "history") nothingQueued()
+      return
+    }
     setStarted({ runs: (sessionId) => client.actions.working(actionKey("recall-queued", sessionId)), label: "Recalling the queued message…" })
-    const input = await client.actions.recallQueued()
-    if (input === undefined) return source !== state().sessionId || draft().length > 0
-    drafts.recall(source, input)
-    if (source === state().sessionId) composer?.focus()
-    return true
+    void answer.then((recalled) => {
+      if (recalled.kind === "input") {
+        drafts.recall(source, recalled.input)
+        if (source === state().sessionId) composer?.focus()
+      } else if (recalled.kind === "history" && source === state().sessionId && draft().length === 0) nothingQueued()
+    })
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -454,16 +460,10 @@ export function Composer(props: {
       return
     }
     if (event.key === "ArrowUp" && atHistoryEdge(composer, "up")) {
-      if (draft().length === 0 && attachments.items().length === 0 && recallLocal()) {
+      if (draft().length === 0) {
         event.preventDefault()
-        return
-      }
-      if (draft().length === 0 && state().busy) {
-        event.preventDefault()
-        void recallQueued().then((recalled) => { if (!recalled) moveHistory(1) })
-        return
-      }
-      if (moveHistory(1)) event.preventDefault()
+        if (attachments.items().length > 0 || !recallLocal()) recallQueued(() => { moveHistory(1) })
+      } else if (moveHistory(1)) event.preventDefault()
       return
     }
     if (event.key === "ArrowDown" && atHistoryEdge(composer, "down") && moveHistory(-1)) event.preventDefault()

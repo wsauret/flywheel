@@ -83,6 +83,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const blocks = createMemo(() => shown().blocks)
   const hasBefore = createMemo(() => shown().hasBefore)
   const [showThinking, setShowThinking] = createSignal(false)
+  const [recalledSubmissions, setRecalledSubmissions] = createSignal<ClientViewState["recalledSubmissions"]>(new Set())
   const [sessionId, setSessionId] = createSignal("")
   const [atRest, setAtRest] = createSignal(false)
   const [tailCanGrow, setTailCanGrow] = createSignal(false)
@@ -98,7 +99,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     memory.presentation ??= { transcript: createWebTranscript(), turnFolds: createTurnFolds() }
     return memory.presentation
   })
-  const unfoldedView = createMemo(() => presentation()?.transcript(blocks(), showThinking()) ?? { rows: [], pendingQuestion: false })
+  const unfoldedView = createMemo(() => presentation()?.transcript(blocks(), showThinking(), recalledSubmissions()) ?? { rows: [], pendingQuestion: false })
   const view = createMemo(() => {
     const session = sessionId()
     return presentation()?.turnFolds(unfoldedView(), atRest(), (id) => {
@@ -122,6 +123,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const presentFrame = (frame: ClientViewState, window: PresentedWindow) => batch(() => {
     setShown(window)
     setShowThinking(frame.settings?.showThinking === true)
+    setRecalledSubmissions(frame.recalledSubmissions)
     setSessionId(frame.sessionId ?? "")
     setBodies(frame.bodies)
     setGroups(frame.groups)

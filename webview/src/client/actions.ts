@@ -7,7 +7,7 @@ import type { CommandOutcome } from "../../../src/protocol/commands/command-cata
 import type { CommandRoute } from "./commands/command-choices.js"
 import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { FrontendMutation, ProtocolChatAttachment, SessionTitlePatch } from "../../../src/protocol/runtime/app-service-types.js"
-import type { LocalRecall } from "../../../src/protocol/client/chat/chat-submissions.js"
+import type { LocalRecall, QueuedRecall } from "../../../src/protocol/client/chat/chat-submissions.js"
 import { retiredWorkflowCommandRefusal } from "../../../src/protocol/commands/slash-command.js"
 import { routeSlashToken, UNKNOWN_COMMAND_NOTICE, type SlashRoute } from "../../../src/protocol/client/commands/slash-route.js"
 import { offCommandRefusal } from "../../../src/protocol/client/commands/off-command.js"
@@ -120,6 +120,8 @@ export interface ClientActions {
   readonly mutationEvidence: MutationEvidenceReader | undefined
   hydrateGroup(groupBlockId: string): void
   dismissNotice(scope: string): void
+  /** The session's queued recall. It reports the notice of a message that
+   *  stays, and it never rejects: a failed recall is reported and `kept`. */
   readonly recallQueued: RuntimeSession["recallQueued"]
   /** Up and a message's Edit control: takes the message `entryId` names, or
    *  the newest one that did not go through, out of the transcript for the
@@ -425,10 +427,24 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       if (recalled?.kind === "waiting") deps.report("info", recalled.notice)
       return recalled
     },
-    recallQueued: () => join(actionKey("recall-queued", selected()), () => session.recallQueued().catch((cause: unknown) => {
-      deps.report("warning", `Flywheel could not recall the queued message: ${describeFailure(cause)}`)
-      return undefined
-    })),
+    recallQueued: () => {
+      const say = <Recall extends QueuedRecall>(recall: Recall): Recall => {
+        if (recall.kind === "kept" && recall.notice !== undefined) deps.report("info", recall.notice)
+        return recall
+      }
+      const key = actionKey("recall-queued", selected())
+      const recall = async (answer: Promise<QueuedRecall>): Promise<QueuedRecall> => {
+        try {
+          return say(await answer)
+        } catch (cause) {
+          deps.report("warning", `Flywheel could not recall the queued message: ${describeFailure(cause)}`)
+          return { kind: "kept" }
+        }
+      }
+      if (ledger.has(key)) return join(key, async () => recall(Promise.resolve(session.recallQueued())))
+      const answer = session.recallQueued()
+      return answer instanceof Promise ? join(key, () => recall(answer)) : say(answer)
+    },
     applySetting(action) {
       const { row, write } = settingKeys(action, session.settings)
       const sessionId = session.sessionId

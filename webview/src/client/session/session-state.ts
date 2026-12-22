@@ -151,4 +151,7 @@ export interface SessionState {
   /** The open session's sent messages the runtime has not shown back yet,
    *  oldest first. The array changes identity only when its entries change. */
   readonly localSubmissions: readonly LocalChatSubmission[]
+  /** The recalled messages, whose queued rows no longer show
+   *  (`ChatSubmissions.recalled`). */
+  readonly recalledSubmissions: ReadonlySet<string>
 }

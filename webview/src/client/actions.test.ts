@@ -506,14 +506,27 @@ describe("action owner", () => {
     const recall = deferred()
     let recalls = 0
     const { actions } = actionsFixture({
-      recallQueued: async () => { recalls += 1; await recall.promise; return { text: "queued words" } },
+      recallQueued: async () => { recalls += 1; await recall.promise; return { kind: "input", input: { text: "queued words" } } },
     })
     const recalled = [actions.recallQueued(), actions.recallQueued()]
     assert.equal(recalls, 1)
     assert.equal(actions.working(actionKey("recall-queued", "chat-1")), true)
     recall.resolve()
-    assert.deepEqual(await Promise.all(recalled), [{ text: "queued words" }, { text: "queued words" }])
+    assert.deepEqual(await Promise.all(recalled), [{ kind: "input", input: { text: "queued words" } }, { kind: "input", input: { text: "queued words" } }])
     assert.equal(actions.working(actionKey("recall-queued", "chat-1")), false)
+  })
+
+  test("a recall that keeps the message says why once, and a failed one keeps its warning", async () => {
+    for (const [recallQueued, report] of [
+      [() => ({ kind: "kept", notice: "The agent has it." }), "The agent has it."],
+      [async () => ({ kind: "kept", notice: "The agent has it." }), "The agent has it."],
+      [async () => { throw new Error("broken connection") }, "Flywheel could not recall the queued message: broken connection"],
+    ] satisfies [RuntimeSession["recallQueued"], string][]) {
+      const { actions, reports } = actionsFixture({ recallQueued })
+      assert.equal((await actions.recallQueued()).kind, "kept")
+      assert.deepEqual(reports, [report])
+      assert.equal(actions.working(actionKey("recall-queued", "chat-1")), false)
+    }
   })
 
   test("a write in order waits for the running writes of its queue, and a failure does not stop the next", async () => {

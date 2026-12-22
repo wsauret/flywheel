@@ -1,5 +1,6 @@
 import type { TextareaRenderable } from "@opentui/core"
 import type { ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
+import type { QueuedRecall, QueuedRecallAnswer } from "../../../protocol/client/chat/chat-submissions.js"
 import type { TextEntryKeyEvent } from "../../terminal/keymap/text-entry.js"
 
 /** Move down one displayed row, or to the end if there is no row below.
@@ -12,15 +13,16 @@ export function handleComposerDown(prompt: TextareaRenderable, key: TextEntryKey
   return true
 }
 
-/** Returns false for native editor movement. At column one the main composer
- * opens history, after pending input gets priority in an empty prompt. */
+/** Returns false for native editor movement. At column one Up opens history,
+ * after pending input gets priority in an empty prompt. A recall that waits
+ * for the runtime goes to `settle`, which opens history only when the recall
+ * answers `history`. */
 export function handleComposerUp(prompt: TextareaRenderable, key: TextEntryKeyEvent, input: {
   readonly ready: boolean
-  readonly active: boolean
   readonly local?: () => { readonly kind: "input"; readonly input: ChatInputLike } | { readonly kind: "waiting" } | null
-  readonly queued?: () => ChatInputLike | null | Promise<ChatInputLike | null>
+  readonly queued?: () => QueuedRecallAnswer
   readonly restore: (input: ChatInputLike) => void
-  readonly settle: (input: ChatInputLike | null | Promise<ChatInputLike | null>) => void
+  readonly settle: (recall: Promise<QueuedRecall>) => void
   readonly history?: () => void
 }): boolean {
   const empty = prompt.plainText.length === 0
@@ -36,8 +38,9 @@ export function handleComposerUp(prompt: TextareaRenderable, key: TextEntryKeyEv
     const local = input.local?.()
     if (local?.kind === "input") { input.restore(local.input); return true }
     if (local?.kind === "waiting") return true
-    const queued = input.active ? input.queued?.() : null
-    if (queued) { input.settle(queued); return true }
+    const queued = input.queued?.()
+    if (queued instanceof Promise) { input.settle(queued); return true }
+    if (queued?.kind === "kept") return true
   }
   if (!input.history) return false
   input.history()

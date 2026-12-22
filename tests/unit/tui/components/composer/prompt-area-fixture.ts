@@ -1,4 +1,3 @@
-import type { ChatInputLike } from "../../../../../src/infra/substrate/events/chat-input.js"
 import type { QuestionBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import type { LocalRecall } from "../../../../../src/protocol/client/chat/chat-submissions.js"
 import type { ComposerHandle, ComposerProps } from "../../../../../src/tui/components/composer/composer-types.js"
@@ -29,7 +28,7 @@ interface MountOptions {
   readonly foregroundId: () => string | undefined
   readonly agentState?: () => "idle" | "active"
   readonly history?: PromptHistoryHook
-  readonly onRecallQueued?: () => ChatInputLike | null | Promise<ChatInputLike | null>
+  readonly onRecallQueued?: ComposerProps["onRecallQueued"]
   readonly onRecallLocal?: () => LocalRecall | null
   readonly onSubmit?: ComposerProps["onSubmit"]
   readonly projectShell?: ComposerProps["projectShell"]

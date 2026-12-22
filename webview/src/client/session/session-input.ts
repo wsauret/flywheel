@@ -1,6 +1,6 @@
 import type { FrontendMutation, ProtocolChatAttachment, SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { AgentInputAnswer } from "../../../../src/protocol/session/question-protocol-types.js"
-import { createChatSubmissions, type ChatSubmissionResult, type ChatSubmissions, type LocalChatSubmission, type LocalRecall, type UnsentChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
+import { createChatSubmissions, type ChatSubmissionResult, type ChatSubmissions, type ChatSubmissionsDeps, type LocalChatSubmission, type LocalRecall, type QueuedRecallAnswer, type UnsentChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { lostWithLane } from "../../../../src/protocol/client/runtime/connection-failures.js"
 import { dispatchInterrupt, resumeMutation, resumeNotice, sessionControls, stopMutation } from "../../../../src/protocol/client/work/session-controls.js"
@@ -64,8 +64,9 @@ export interface SessionInput {
   /** Releases a foreground bash hold so the turn continues while the command
    *  keeps running. */
   detachBash(toolUseId: string): Promise<void>
-  /** The message the runtime is holding for the next turn, if any. */
-  recallQueued(): Promise<ChatInput | undefined>
+  /** Up on an empty box, after `recallLocal`, by the rule every client shares
+   *  (`ChatSubmissions.recallQueued`). */
+  recallQueued(): QueuedRecallAnswer
 }
 
 export function createSessionInput(options: {
@@ -83,6 +84,8 @@ export function createSessionInput(options: {
   /** The session's block count this page knows now, which places a message
    *  the runtime accepted in its transcript. */
   readonly position: (id: string) => number | undefined
+  /** The session's transcript window, which shows what is queued. */
+  readonly transcript: NonNullable<ChatSubmissionsDeps["transcript"]>
   /** Whether a model provider can serve a send, by the one shared rule. */
   readonly providerSetup: () => ProviderSetup
   /** Settles once the first auth read answers or fails. */
@@ -193,7 +196,7 @@ export function createSessionInput(options: {
     if (result.ok) options.refreshStatus(sessionId)
     return result
   }
-  const submissions = createChatSubmissions({ dispatch: deliver, resend, lanes: connection, position: options.position, ...(options.unsent === undefined ? {} : { unsent: options.unsent }) })
+  const submissions = createChatSubmissions({ dispatch: deliver, resend, lanes: connection, position: options.position, transcript: options.transcript, ...(options.unsent === undefined ? {} : { unsent: options.unsent }) })
   /** A refusal rejects for the action boundary to report. A message that
    *  waits for the connection is no failure, so it reports nothing. */
   const submit = async (sessionId: string, input: ChatInput): Promise<void> => {
@@ -236,13 +239,10 @@ export function createSessionInput(options: {
     recallLocal(entryId) {
       return submissions.recallLocal(options.selected() ?? NEW_CHAT_ENTRIES, entryId) ?? undefined
     },
-    async recallQueued() {
+    recallQueued() {
       const sessionId = options.selected()
-      if (sessionId === undefined) return undefined
-      const queued = await submissions.recallQueued(sessionId, () => connection.query({ type: "recallQueuedMessage", sessionId }))
-      if (queued === null) return undefined
-      const input = typeof queued === "string" ? { text: queued } : queued
-      return input.text || input.attachments?.length ? input : undefined
+      if (sessionId === undefined) return { kind: "history" }
+      return submissions.recallQueued(sessionId, () => connection.query({ type: "recallQueuedMessage", sessionId }))
     },
     // Each control is async, so a refusal reaches its caller as a rejection.
     async interrupt(targets) { await interruptRow(controlledRow("interrupt"), targets) },

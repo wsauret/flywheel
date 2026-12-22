@@ -22,6 +22,7 @@ import { normalizedPrintableText, resolveTextEntryAction } from "../../terminal/
 import { ComposerBody, ComposerFrame, composerBodyGeometry } from "./frame/composer-frame.js"
 import { createPromptBorderChunks } from "./frame/composer-border-labels.js"
 import type { ComposerProps } from "./composer-types.js"
+import type { QueuedRecall } from "../../../protocol/client/chat/chat-submissions.js"
 import { handleComposerDown, handleComposerUp } from "./composer-recall.js"
 
 export function Composer(props: ComposerProps) {
@@ -379,25 +380,25 @@ export function Composer(props: ComposerProps) {
     submitPrepared(v, promptAttachments.toSubmission(v), originFgId)
   }
 
-  /** Recall resolves asynchronously; when nothing was queued, fall through to
-   *  the history popup so Up on an empty prompt always browses history.
+  /** Settles a recall that asked the runtime. It opens history only when the
+   *  recall says so, never for a message that stays (PI-INTERACTION-227).
    *
    *  Recall is destructive at the runtime, so a settlement that no longer owns
    *  the buffer must not drop the message: it merges into the draft of the
    *  session it came from, and reloads that draft only if it is still live. */
   async function restoreRecalledInput(
-    recalled: ChatInputLike | null | Promise<ChatInputLike | null>,
+    recall: Promise<QueuedRecall>,
     originSessionId: string,
     originRevision: number,
   ): Promise<void> {
-    const input = await recalled
+    const recalled = await recall
     const stillOwns = draftOwnerId() === originSessionId && promptRevision === originRevision
-    if (!input) {
-      if (stillOwns && (promptRef.current()?.plainText ?? "").length === 0) historyPopup.open()
+    if (recalled.kind !== "input") {
+      if (recalled.kind === "history" && stillOwns && (promptRef.current()?.plainText ?? "").length === 0) historyPopup.open()
       return
     }
-    if (stillOwns) { restoreInput(input); return }
-    mergeIntoDraft(input, originSessionId)
+    if (stillOwns) { restoreInput(recalled.input); return }
+    mergeIntoDraft(recalled.input, originSessionId)
   }
 
   /** Returns input that left the prompt to the draft of the session it came
@@ -451,9 +452,9 @@ export function Composer(props: ComposerProps) {
       return
     }
     if (key.name === "up" && handleComposerUp(prompt, key, {
-      ready: true, active: props.agentState() === "active",
+      ready: true,
       local: props.onRecallLocal, queued: props.onRecallQueued, restore: restoreInput,
-      settle: (recalled) => { void restoreRecalledInput(recalled, draftOwnerId(), promptRevision) },
+      settle: (recall) => { void restoreRecalledInput(recall, draftOwnerId(), promptRevision) },
       history: () => historyPopup.open(),
     })) key.preventDefault?.()
     if (key.name === "down" && handleComposerDown(prompt, key)) key.preventDefault?.()

@@ -226,6 +226,7 @@ function ShellLayout(props: FlywheelShellProps) {
             const controls = processControls(id)
             return <OutputWindow
               localSubmissions={composer.submissions.pending(id)}
+              recalledSubmissions={composer.submissions.recalled()}
               layoutSlot={transcriptLayout(id)}
               transcript={signals.outputTranscript()} running={signals.agentState() === "active"}
               covered={overlay.isOpen()}

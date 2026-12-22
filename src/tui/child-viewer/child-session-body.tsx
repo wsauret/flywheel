@@ -24,6 +24,7 @@ import { createPromptBorderChunks } from "../components/composer/frame/composer-
 import { InitialMessageProvider } from "../transcript/output-blocks/messages/user-message-block.js"
 import type { UserMessageBlock } from "../../infra/substrate/events/output-blocks.js"
 import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat-input.js"
+import type { QueuedRecallAnswer } from "../../protocol/client/chat/chat-submissions.js"
 import { useWrappedLineCount } from "../terminal/text.js"
 
 /** A hidden composer keeps its draft. Sending resolves true only after runtime acceptance. */
@@ -33,7 +34,8 @@ export interface ChildMessaging {
   readonly shown: Accessor<boolean>
   send(input: ChatInput): Promise<boolean>
   readonly sessionId?: Accessor<string | undefined>
-  recall?(): Promise<ChatInputLike | null>
+  /** Without it, Up opens history. */
+  recall?(): QueuedRecallAnswer
   returnToParent?(sourceSessionId: string, input: ChatInputLike): void
 }
 
@@ -82,6 +84,8 @@ export interface ChildSessionBodyProps {
   readonly header: JSX.Element
   readonly navigation: JSX.Element
   readonly messaging: ChildMessaging
+  /** The recalled messages, whose queued rows no longer show. */
+  readonly recalledSubmissions?: ReadonlySet<string>
   readonly placeholder: string
   readonly initialMessageLabel?: (block: UserMessageBlock) => string
   readonly controls: Accessor<{
@@ -152,6 +156,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
             transcript={surface.transcript}
             layoutSlot={props.layoutSlot}
             sessionIntro={{ ...props.sessionIntro, sessionKind: kind, availableWidth: () => props.width }}
+            recalledSubmissions={props.recalledSubmissions}
             running={surface.agentState() === "active"}
             command={outputCommand()}
             showThinking={props.showThinking()}

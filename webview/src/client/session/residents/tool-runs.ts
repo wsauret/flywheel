@@ -7,6 +7,7 @@ import type { StatusView } from "../../../../../src/protocol/session/status-prot
 import { foldTranscript, stretchKey, toolActivity, toolProcess } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { agentGroupClockRuns } from "../../../../../src/protocol/client/work/agent-group-summary.js"
 import { messageDisclosureEntry } from "../../../../../src/protocol/client/chat/message-sender.js"
+import { shownQueuedRows } from "../../../../../src/protocol/client/chat/chat-submissions.js"
 
 declare const presented: unique symbol
 
@@ -175,12 +176,13 @@ function toolGroupOf(stretch: ToolStretch, keptKeys: ReadonlySet<string>): ToolG
 }
 
 /** The rows the web transcript mounts: the model's rows with each stretch
- *  presented as one group, then the queued messages in place at the tail.
+ *  presented as one group, then the queued messages in place at the tail,
+ *  without the `recalled` ones.
  *  A group keeps a key from `keptKeys` while it holds the block that key
  *  names. */
-export function presentWebTranscript(model: TranscriptModel, keptKeys: ReadonlySet<string> = new Set()): TranscriptView<PresentedWebBlock | ToolGroup> {
+export function presentWebTranscript(model: TranscriptModel, keptKeys: ReadonlySet<string> = new Set(), recalled: ReadonlySet<string> = new Set()): TranscriptView<PresentedWebBlock | ToolGroup> {
   const rows: (PresentedWebBlock | ToolGroup)[] = model.rows.map((row) => row.kind === "toolStretch" ? toolGroupOf(row, keptKeys) : presentBlock(row))
-  for (const pending of model.pendingBlocks) rows.push(presentBlock(pending))
+  for (const pending of shownQueuedRows(model.pendingBlocks, recalled)) rows.push(presentBlock(pending))
   return { rows, pendingQuestion: model.pendingQuestion }
 }
 
@@ -192,8 +194,8 @@ export function presentWebTranscript(model: TranscriptModel, keptKeys: ReadonlyS
  *  session, not the coordinates of a window read. */
 export function createWebTranscript() {
   let keys: ReadonlySet<string> = new Set()
-  return (blocks: readonly FrontendOutputBlock[], showThinking: boolean | undefined): TranscriptView<PresentedWebBlock | ToolGroup> => {
-    const view = presentWebTranscript(foldTranscript(blocks, showThinking), keys)
+  return (blocks: readonly FrontendOutputBlock[], showThinking: boolean | undefined, recalled?: ReadonlySet<string>): TranscriptView<PresentedWebBlock | ToolGroup> => {
+    const view = presentWebTranscript(foldTranscript(blocks, showThinking), keys, recalled)
     const shownKeys = new Set<string>()
     for (const row of view.rows) if (row.kind === "toolGroup") shownKeys.add(row.id)
     keys = shownKeys

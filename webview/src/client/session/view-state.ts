@@ -110,6 +110,8 @@ export interface ClientViewState {
   /** Messages sent into the open session that the runtime has not shown back
    *  yet. The transcript shows them after `blocks`, as queued. */
   readonly localSubmissions: readonly LocalChatSubmission[]
+  /** The recalled messages, whose queued rows in `blocks` no longer show. */
+  readonly recalledSubmissions: ReadonlySet<string>
   /** Absolute index of `blocks[0]`, or null while nothing is resident. */
   readonly startBlockIndex: number | null
   /** Changes when a read replaces the resident window outright. */
@@ -396,6 +398,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     modules: session.modules,
     blocks,
     localSubmissions: session.localSubmissions,
+    recalledSubmissions: session.recalledSubmissions,
     startBlockIndex: transcript?.view.startBlockIndex ?? null,
     windowGeneration: transcript?.windowGeneration ?? 0,
     streamingToolText: transcript?.view.streamingToolText ?? {},

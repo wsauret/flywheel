@@ -53,7 +53,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
   const { openActiveModelPicker, openWorkflowModels, openBackgroundModal, openSessionsModal, openThemeModal } = deps.overlays.modals
   const viewer: Parameters<typeof createChildViewerOpener>[0]["viewer"] = (sessionId) => ({
     createSurface: services.createSessionSurface,
-    appService: deps.appService, submissions: { send: composer.submissions.sendWithReceipt, recallQueued: composer.submissions.recallQueued },
+    appService: deps.appService, submissions: { send: composer.submissions.sendWithReceipt, recallQueued: composer.submissions.recallQueued, recalled: composer.submissions.recalled },
     modelLabel: () => sessionServingLabel(signals.roleView(sessionId)),
     onOpenModel: (agentName) => {
       const slot = signals.roleView(sessionId)?.serving?.slot

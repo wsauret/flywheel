@@ -173,14 +173,34 @@ describe("terminal chat submissions", () => {
     }
   })
 
-  it("says why a queued recall fails and resolves null, in the runtime's words for a refusal and in plain words for a lost lane", async () => {
+  it("says once that the agent has a queued message, and republishes the recalled rows to reactive readers with the reply", async () => {
+    const reports: string[] = []
+    const queued = { kind: "userMessage" as const, id: "row", content: "words", timestamp: 1, pending: true, injected: false, submissionIds: ["a"] }
+    const submissions = createTerminalChatSubmissions({
+      lanes: NO_LANES, dispatch: async () => ({ ok: true }), transcript: () => ({ blocks: [queued], hasNewer: false }),
+      report: (message, variant) => reports.push(`${variant}: ${message}`),
+    })
+    expect(await submissions.recallQueued("s", async () => null)).toMatchObject({ kind: "kept" })
+    expect(reports).toEqual(["info: The agent already has this message, so it cannot be recalled."])
+    await createRoot(async (dispose) => {
+      const recalled = createMemo(() => [...submissions.recalled()])
+      expect(recalled()).toEqual([])
+      await submissions.recallQueued("s", async () => ({ text: "words", submissionIds: ["a"] }))
+      expect(recalled()).toEqual(["a"])
+      dispose()
+    })
+    expect(reports).toHaveLength(1)
+    submissions.dispose()
+  })
+
+  it("says why a queued recall fails and keeps the message, in the runtime's words for a refusal and in plain words for a lost lane", async () => {
     const reports: string[] = []
     const submissions = createTerminalChatSubmissions({ lanes: NO_LANES, dispatch: async () => ({ ok: true }), report: (message, variant) => reports.push(`${variant}: ${message}`) })
-    expect(await submissions.recallQueued("s", async () => ({ text: "queued words" }))).toEqual({ text: "queued words" })
+    expect(await submissions.recallQueued("s", async () => ({ text: "queued words" }))).toEqual({ kind: "input", input: { text: "queued words" } })
     expect(reports).toEqual([])
-    expect(await submissions.recallQueued("s", async () => { throw new Error("database is locked") })).toBeNull()
+    expect(await submissions.recallQueued("s", async () => { throw new Error("database is locked") })).toEqual({ kind: "kept" })
     expect(reports).toEqual(["warning: Flywheel could not recall the queued message: database is locked"])
-    expect(await submissions.recallQueued("s", async () => { throw new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1000 }) }) })).toBeNull()
+    expect(await submissions.recallQueued("s", async () => { throw new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1000 }) }) })).toEqual({ kind: "kept" })
     expect(reports).toEqual([
       "warning: Flywheel could not recall the queued message: database is locked",
       "warning: Flywheel could not recall the queued message: the connection to Flywheel dropped before it answered",

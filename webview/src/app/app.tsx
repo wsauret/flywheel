@@ -160,11 +160,12 @@ export function App(props: AppProps) {
   // token, and rebuilding the frame for each one spends more time in the
   // projection than in the renderer.
   let pending: ReturnType<typeof setTimeout> | undefined
-  let painted = { sessionId: props.session.sessionId, opening: props.session.opening, localSubmissions: props.session.localSubmissions }
+  const immediate = () => ({ sessionId: props.session.sessionId, opening: props.session.opening, localSubmissions: props.session.localSubmissions, recalledSubmissions: props.session.recalledSubmissions })
+  let painted = immediate()
   const paint = (): void => {
     if (pending !== undefined) clearTimeout(pending)
     pending = undefined
-    painted = { sessionId: props.session.sessionId, opening: props.session.opening, localSubmissions: props.session.localSubmissions }
+    painted = immediate()
     setState(projectFrame(props.session))
     publishSummary()
   }
@@ -173,7 +174,7 @@ export function App(props: AppProps) {
     // in the tap that asked for it, so the pane answers in the frame the
     // finger lifts.
     const moved = props.session.sessionId !== painted.sessionId || props.session.opening !== painted.opening
-    if (moved || props.session.localSubmissions !== painted.localSubmissions) { paint(); return }
+    if (moved || props.session.localSubmissions !== painted.localSubmissions || props.session.recalledSubmissions !== painted.recalledSubmissions) { paint(); return }
     if (pending !== undefined) return
     pending = setTimeout(paint, 16)
   })

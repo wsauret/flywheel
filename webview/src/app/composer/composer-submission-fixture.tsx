@@ -2,6 +2,7 @@ import { createComponent, createRoot, createSignal } from "solid-js"
 import type { FrontendActivity, FrontendMutation, ProtocolChatAttachment } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { createClientActions } from "../../client/actions.js"
+import type { QueuedRecall } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { DraftKeptRefusal } from "../../client/session/session-input.js"
 import { createCommandRoster } from "../../client/commands/command-choices.js"
 import type { RuntimeCommandCatalog } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
@@ -58,7 +59,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     revision: 1,
     builtInCommands: [
       { id: "restart", title: "Restart", description: "Restart Flywheel", aliases: [], opens: "restart" },
-      { id: "effort", title: "Model and effort", description: "The model of the transcript in view", aliases: [], opens: "models", target: { kind: "transcript-in-view" }, menu: { group: "top", rank: 20 } },
+      { id: "effort", title: "Effort", description: "The model of the transcript in view", aliases: [], opens: "models", target: { kind: "transcript-in-view" }, menu: { group: "top", rank: 20 } },
       { id: "model", title: "Models", description: "Every role's model", aliases: [], opens: "models", menu: { group: "top", rank: 30 } },
       { id: "status", title: "Status", description: "Show Flywheel's status", aliases: [], opens: "status", menu: { group: "top", rank: 100 } },
       { id: "bg", title: "Background work", description: "The chat's background work", aliases: [], opens: "background", menu: { group: "top", rank: 200 } },
@@ -138,6 +139,9 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   let held: (() => void)[] | undefined
   const answered = () => (held === undefined ? Promise.resolve() : new Promise<void>((resolve) => { held?.push(resolve) }))
   let recalls = 0
+  // What the submissions owner answers Up: history at once until a test
+  // queues a message, and then this answer from the runtime.
+  let queuedRecall: QueuedRecall | undefined
   // The session each interrupt reached, in order.
   const interrupts: (string | undefined)[] = []
   const interruptTargets: (readonly string[] | undefined)[] = []
@@ -167,10 +171,11 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       return recalled === undefined ? undefined : { kind: "input" as const, input: recalled }
     },
     invokeCommand: async (_sessionId, name, args) => { commands.push({ name, args }); await answered(); return options.stale ? { kind: "stale" } : { kind: "none" } },
-    recallQueued: async () => {
+    recallQueued: () => {
+      const answer = queuedRecall
+      if (answer === undefined) return { kind: "history" }
       recalls += 1
-      await answered()
-      return { text: "queued words\n[File #1 a.txt]", attachments: [{ marker: "[File #1 a.txt]", mediaType: "text/plain", name: "a.txt", data: "YQ==" }] }
+      return answered().then(() => answer)
     },
     recordCommandUse: async () => {},
     answer: async (toolUseId, answers) => { questionAnswers.push({ toolUseId, answers }) },
@@ -366,8 +371,10 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       },
       hold() { held = [] },
       async answer() { const waiting = held ?? []; held = undefined; for (const resolve of waiting) resolve(); await settle() },
-      /** The agent works, so Up on an empty composer recalls the queued message. */
+      /** The agent works. */
       work: () => setState((current) => ({ ...current, busy: true })),
+      /** The transcript shows a queued message, which Up asks the runtime for. */
+      queue(answer: QueuedRecall = { kind: "input", input: { text: "queued words\n[File #1 a.txt]", attachments: [{ marker: "[File #1 a.txt]", mediaType: "text/plain", name: "a.txt", data: "YQ==" }] } }) { queuedRecall = answer },
       publishActivity: setActivity,
       activityText: () => nodes(root).filter(node => node.properties.class === "activity-status").map(textContent).join(""),
       placeholder: () => field().properties.placeholder,

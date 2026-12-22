@@ -64,6 +64,7 @@ for (const switched of [false, true]) test(`History restores a queued file besid
   const mounted = mountComposerSubmission()
   try {
     mounted.work()
+    mounted.queue()
     mounted.hold()
     mounted.openAttachments()
     mounted.pickMenu("History")

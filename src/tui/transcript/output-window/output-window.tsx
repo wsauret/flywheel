@@ -37,7 +37,7 @@ import { createTranscriptWindowProjector, targetTimelineRow, type TranscriptWind
 import { TranscriptViewport } from "./output-window-viewport.js"
 import { createMountedRowRegistry, createSlotSignal, type TranscriptLayoutSlot } from "./output-window-scroll.js"
 import { SessionIntroBlock, type SessionIntroProps } from "../welcome-notice.js"
-import { undeliveredNotice, type LocalChatSubmission } from "../../../protocol/client/chat/chat-submissions.js"
+import { shownQueuedRows, undeliveredNotice, type LocalChatSubmission } from "../../../protocol/client/chat/chat-submissions.js"
 import { UserMessageBlock } from "../output-blocks/messages/user-message-block.js"
 import { Button } from "../../components/controls/button.js"
 import { returnToLatestLabel, unseenMessageCount } from "../../../protocol/client/chat/transcript/return-to-latest.js"
@@ -78,6 +78,8 @@ interface OutputWindowProps {
   /** Follows the role and status readings of the children the cards show. */
   ensureChildViews?: (sessionIds: readonly string[]) => void
   localSubmissions?: readonly LocalChatSubmission[]
+  /** The recalled messages, whose queued rows no longer show (`ChatSubmissions.recalled`). */
+  recalledSubmissions?: ReadonlySet<string>
   /** How the terminal reports the wheel; the host terminal's when absent. */
   wheel?: WheelProfile
   /** The find bar's matcher, whose matches the transcript paints, and the
@@ -155,7 +157,11 @@ export function OutputWindow(props: OutputWindowProps) {
   // slot for the same reason as introRows: a 0-row spacer on remount shrinks
   // the scroll extent for one frame and the restored offset paints clamped.
   const [pendingRows, setPendingRows] = createSlotSignal(layoutSlot, "pendingRows")
-  const hasPending = () => projection().pendingBlocks.length > 0 || (props.localSubmissions?.length ?? 0) > 0
+  const queuedBlocks = createMemo(() => {
+    const { pendingBlocks } = projection()
+    return props.recalledSubmissions === undefined ? pendingBlocks : shownQueuedRows(pendingBlocks, props.recalledSubmissions)
+  })
+  const hasPending = () => queuedBlocks().length > 0 || (props.localSubmissions?.length ?? 0) > 0
   // The row-width channel: blocks that wrap their own content (tool lists)
   // seed their wrap width from the shared row width instead of discovering it
   // per mount through a post-mount resize (a blank line that re-wraps a frame
@@ -469,7 +475,7 @@ export function OutputWindow(props: OutputWindowProps) {
                 contentOptions={{ minHeight: 0 }}
                 verticalScrollbarOptions={{ visible: false }}
                 scrollY scrollX={false} stickyScroll stickyStart="bottom">
-              <Index each={projection().pendingBlocks}>
+              <Index each={queuedBlocks()}>
                 {(block) => (
                   <BlockRenderer
                     block={block()}

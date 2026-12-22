@@ -132,6 +132,23 @@ describe("SessionEventAdapter", () => {
     }
   })
 
+  it.each([
+    ["submission", { submissionIds: ["first"] }],
+    ["held cell", { dispatchIds: ["cell-first"] }],
+  ])("keeps a later message queued when the agent reads the one its %s names (PI-INTERACTION-227)", (_, identity) => {
+    const bus = new EventBus()
+    const emit = createEmit(bus)
+    const patches: ChatEntryPatch[] = []
+    adapter = chatAdapter(patches)
+    connect(bus, adapter)
+    for (const id of ["first", "second"]) emit("agent.message.injected", { sessionId: "s1", data: { message: id, origin: "user", pending: true, submissionIds: [id], dispatchIds: [`cell-${id}`] } })
+    emitRuntime(emit, "s1", { type: "model.user_message.recorded", data: { type: "model.user_message.recorded", message: { content: "first", origin: "user", ...identity } } })
+    expect(patches.findLast((patch) => patch.outputBlocks)?.outputBlocks).toEqual([
+      expect.objectContaining({ content: "first", pending: false }),
+      expect.objectContaining({ content: "second", pending: true }),
+    ])
+  })
+
   it("shows compaction only for the main agent", () => {
     const bus = new EventBus()
     const emit = createEmit(bus)

@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { createSignal } from "solid-js"
 import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
 import type { ChatInput, ChatInputLike } from "../../../../../src/infra/substrate/events/chat-input.js"
+import type { QueuedRecall } from "../../../../../src/protocol/client/chat/chat-submissions.js"
 import { createHistory, mountPrompt, typeAsHuman } from "./prompt-area-fixture.js"
 
 function deferred<T>() {
@@ -69,7 +70,7 @@ describe("Composer vertical movement and recall", () => {
       agentState: () => "active",
       history: createHistory(["earlier history entry"]),
       onRecallLocal: () => { recalls.push("local"); return null },
-      onRecallQueued: () => { recalls.push("queued"); return null },
+      onRecallQueued: () => { recalls.push("queued"); return { kind: "history" } },
     })
     try {
       await result.renderOnce()
@@ -84,7 +85,7 @@ describe("Composer vertical movement and recall", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("recalls a queued message into the prompt on Up while active", async () => {
+  it.each(["active", "idle"] as const)("recalls a queued message into the prompt on Up while %s", async (agentState) => {
     const [foregroundId] = createSignal<string | undefined>("chat-1")
     const draftCache = createDraftCache()
     const image = { marker: "[Image #1]", mediaType: "image/png", data: "abc" }
@@ -93,8 +94,8 @@ describe("Composer vertical movement and recall", () => {
     const result = await mountPrompt({
       draftCache,
       foregroundId,
-      agentState: () => "active",
-      onRecallQueued: () => recalled,
+      agentState: () => agentState,
+      onRecallQueued: async () => ({ kind: "input", input: recalled }),
       onSubmit: (input) => { submitted = input; return true },
     })
 
@@ -156,7 +157,7 @@ describe("Composer vertical movement and recall", () => {
       agentState: () => "active",
       history: createHistory(["earlier history entry"]),
       onRecallLocal: () => { asked += 1; return { kind: "waiting", notice: "waits" } },
-      onRecallQueued: () => { queuedRecalls += 1; return null },
+      onRecallQueued: () => { queuedRecalls += 1; return { kind: "history" } },
     })
     try {
       await result.renderOnce()
@@ -169,10 +170,46 @@ describe("Composer vertical movement and recall", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it.each([
+    ["at once", () => ({ kind: "kept" as const })],
+    ["after the runtime answers", async () => ({ kind: "kept" as const })],
+  ])("leaves the prompt empty and history closed when the agent already has the message, known %s (PI-INTERACTION-227)", async (_, onRecallQueued) => {
+    const draftCache = createDraftCache()
+    const result = await mountPrompt({
+      draftCache, foregroundId: () => "chat-1", agentState: () => "active",
+      history: createHistory(["the sent message"]), onRecallQueued,
+    })
+    try {
+      await result.renderOnce()
+      result.mockInput.pressArrow("up")
+      await Bun.sleep(0)
+      await result.renderOnce()
+      expect(draftCache.hasDraft("chat-1")).toBe(false)
+      expect(result.captureCharFrame()).not.toContain("the sent message")
+    } finally { result.renderer.destroy() }
+  })
+
+  it.each([
+    ["nothing is queued", () => ({ kind: "history" as const })],
+    ["the runtime holds nothing the client could not see", async () => ({ kind: "history" as const })],
+  ])("opens history when %s", async (_, onRecallQueued) => {
+    const result = await mountPrompt({
+      draftCache: createDraftCache(), foregroundId: () => "chat-1", agentState: () => "active",
+      history: createHistory(["earlier history entry"]), onRecallQueued,
+    })
+    try {
+      await result.renderOnce()
+      result.mockInput.pressArrow("up")
+      await Bun.sleep(0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("earlier history entry")
+    } finally { result.renderer.destroy() }
+  })
+
   it("keeps a recalled message with its own session when recall settles after a session switch", async () => {
     const [foregroundId, setForegroundId] = createSignal<string | undefined>("chat-1")
     const draftCache = createDraftCache()
-    const recall = deferred<ChatInputLike | null>()
+    const recall = deferred<QueuedRecall>()
     const result = await mountPrompt({
       draftCache,
       foregroundId,
@@ -190,7 +227,7 @@ describe("Composer vertical movement and recall", () => {
       await typeAsHuman(result.mockInput, "typed in chat two")
       await result.renderOnce()
 
-      recall.resolve({ text: "queued for chat one" })
+      recall.resolve({ kind: "input", input: { text: "queued for chat one" } })
       await Bun.sleep(0)
       await result.renderOnce()
 
@@ -206,7 +243,7 @@ describe("Composer vertical movement and recall", () => {
   it("merges a recalled message after the same prompt was typed into", async () => {
     const [foregroundId] = createSignal<string | undefined>("chat-1")
     const draftCache = createDraftCache()
-    const recall = deferred<ChatInputLike | null>()
+    const recall = deferred<QueuedRecall>()
     const result = await mountPrompt({
       draftCache,
       foregroundId,
@@ -221,7 +258,7 @@ describe("Composer vertical movement and recall", () => {
       await typeAsHuman(result.mockInput, "typed while recalling")
       await result.renderOnce()
 
-      recall.resolve({ text: "queued earlier" })
+      recall.resolve({ kind: "input", input: { text: "queued earlier" } })
       await Bun.sleep(0)
       await result.renderOnce()
 
@@ -237,7 +274,7 @@ describe("Composer vertical movement and recall", () => {
   it("does not open the history browser when an empty recall settles after a session switch", async () => {
     const [foregroundId, setForegroundId] = createSignal<string | undefined>("chat-1")
     const draftCache = createDraftCache()
-    const recall = deferred<ChatInputLike | null>()
+    const recall = deferred<QueuedRecall>()
     const result = await mountPrompt({
       draftCache,
       foregroundId,
@@ -255,7 +292,7 @@ describe("Composer vertical movement and recall", () => {
       await Bun.sleep(0)
       await result.renderOnce()
 
-      recall.resolve(null)
+      recall.resolve({ kind: "history" })
       await Bun.sleep(0)
       await result.renderOnce()
 

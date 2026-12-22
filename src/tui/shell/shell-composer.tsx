@@ -176,7 +176,7 @@ export function ShellComposer(props: {
         }}
         onRecallQueued={() => {
           const sessionId = signals.foregroundId()
-          return sessionId ? composer.submissions.recallQueued(sessionId, () => services.appService.query({ type: "recallQueuedMessage", sessionId })) : null
+          return sessionId ? composer.submissions.recallQueued(sessionId, () => services.appService.query({ type: "recallQueuedMessage", sessionId })) : { kind: "history" }
         }}
         onAnswerQuestion={(toolUseId, answers) => composer.chat.answerQuestion(toolUseId, answers)}
         onCancelQuestion={(toolUseId) => composer.chat.cancelQuestion(toolUseId)}

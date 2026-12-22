@@ -38,6 +38,14 @@ const UNCONFIRMED_COMMAND = "Flywheel did not confirm that the command arrived. 
  *  client shows both as queued and offers no Edit control for either. */
 const WAITING_RECALL = "Flywheel is still sending this message, so you cannot edit it now. If the connection is down, Flywheel sends it when the connection returns."
 
+/** What Up says about a queued message that the agent has read, or that the
+ *  runtime no longer holds for recall. */
+const TAKEN_RECALL = "The agent already has this message, so it cannot be recalled."
+
+/** How long after the agent reads a queued message the first Up still means
+ *  that message, because the person can press it before they see the change. */
+const JUST_READ_MS = 2_000
+
 function undelivered(delivery: ChatSubmissionDelivery): boolean {
   return delivery.kind === "failed" || delivery.kind === "unconfirmed"
 }
@@ -93,6 +101,22 @@ type ChatSendOutcome =
 export type LocalRecall =
   | { readonly kind: "input"; readonly input: ChatInput }
   | { readonly kind: "waiting"; readonly notice: string }
+
+/** What Up does about a session's queued messages (PI-INTERACTION-227).
+ *  `input` returns to the prompt, and its row is already hidden. `kept`
+ *  leaves the prompt as it is and opens no history: `notice` says why, or is
+ *  absent when another recall runs or a failure was reported. Only `history`
+ *  opens prompt history. */
+export type QueuedRecall =
+  | { readonly kind: "input"; readonly input: ChatInput }
+  | QueuedKept
+
+type QueuedKept =
+  | { readonly kind: "kept"; readonly notice?: string }
+  | { readonly kind: "history" }
+
+/** A recall answers at once unless it has to ask the runtime. */
+export type QueuedRecallAnswer = QueuedKept | Promise<QueuedRecall>
 
 /** A message the runtime has not answered, as a client hands it to the
  *  client that replaces it: a reloaded page or a restarted terminal shows it
@@ -161,6 +185,10 @@ export interface ChatSubmissionsDeps {
   /** The session's block count as this client knows it now, or undefined
    *  when it reads no transcript of that session. */
   readonly position?: (sessionId: string) => number | undefined
+  /** The session's resident transcript window, or undefined while this client
+   *  holds none. `hasNewer` says that the window ends before the live end, so
+   *  it cannot show whether a message is queued. */
+  readonly transcript?: (sessionId: string) => { readonly blocks: readonly FrontendOutputBlock[]; readonly hasNewer: boolean } | undefined
   readonly context?: () => ChatSubmissionContext
   /** Receives one account per abnormal submission. Without it, no timing is kept. */
   readonly feedback?: (feedback: ChatSubmissionFeedback) => void
@@ -196,15 +224,21 @@ export interface ChatSubmissions {
    *  names, or else the newest entry the runtime refused or did not confirm,
    *  out of the transcript and answers its input. When the named entry, or
    *  with none named any entry, is on its way, answers why it stays. Null
-   *  when neither applies, and the client then asks the runtime's queued
-   *  recall. */
+   *  when neither applies, and the client then calls `recallQueued`. */
   recallLocal(sessionId: string, entryId?: string): LocalRecall | null
-  /** Runs the runtime's recall and retires the entries it withdrew. */
-  recallQueued(sessionId: string, query: () => Promise<ChatInputLike | null>): Promise<ChatInputLike | null>
+  /** Up on an empty prompt, after `recallLocal`. Runs `query`, the runtime's
+   *  recall, only while a message of the person shows as queued or the client
+   *  cannot see whether one is. A withdrawn message joins `recalled` and
+   *  leaves the local entries before the answer resolves. Rejects with the
+   *  query's error, which leaves the message queued. */
+  recallQueued(sessionId: string, query: () => Promise<ChatInputLike | null>): QueuedRecallAnswer
+  /** The keys of recalled messages whose queued rows the transcript can still
+   *  hold, for `shownQueuedRows`. The set is replaced on every change. */
+  recalled(): ReadonlySet<string>
   /** The session's entries, oldest first. The array is replaced on every
    *  change and never mutated, so a client can compare it by identity. */
   pending(sessionId: string | undefined): readonly LocalChatSubmission[]
-  /** Calls `listener` after every change to any session's entries. */
+  /** Calls `listener` after every change to any session's entries or to `recalled`. */
   subscribe(listener: () => void): () => void
   /** The messages on their way or waiting, oldest first in each session,
    *  for the client that replaces this one. */
@@ -235,6 +269,21 @@ const SENT: ChatSendOutcome = Object.freeze({ kind: "sent" })
 const WAITS: ChatSendOutcome = Object.freeze({ kind: "waiting" })
 const NONE_BLOCKS: readonly FrontendOutputBlock[] = Object.freeze([])
 const SLOW_MS = 1_000
+
+type MessageRow = Extract<FrontendOutputBlock, { readonly kind: "userMessage" }>
+
+/** What names a message row: its submissions, or its own id when its sender,
+ *  such as a client that keeps no local entries, named none. */
+function rowKeys(row: Pick<MessageRow, "id" | "submissionIds">): readonly string[] {
+  return row.submissionIds?.length ? row.submissionIds : [row.id]
+}
+
+/** The queued rows a client shows: all but the recalled ones, which the
+ *  runtime's transcript can hold for a moment after their text is back in the
+ *  prompt (PI-INTERACTION-227). */
+export function shownQueuedRows<Row extends Pick<MessageRow, "id" | "submissionIds">>(rows: readonly Row[], recalled: ReadonlySet<string>): readonly Row[] {
+  return recalled.size === 0 ? rows : rows.filter((row) => !rowKeys(row).some((key) => recalled.has(key)))
+}
 
 /** Which transcript change delivered blocks, for delivery diagnostics. */
 export type ChatAdoption = "deltas" | "carried" | `window.${Extract<TranscriptChange, { readonly kind: "window" }>["reason"]}`
@@ -283,9 +332,19 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
   /** Sessions whose waiting entries go out now, one at a time. */
   const flushing = new Set<string>()
   let lane = 0
+  /** The person's messages shown as queued, by row key, with their session. */
+  let queued = new Map<string, string>()
+  /** The recalled messages, by row key, with their session. */
+  let withdrawn = new Map<string, string>()
+  let recalled: ReadonlySet<string> = new Set()
+  /** When the agent last read a message shown as queued, by session. */
+  const readAt = new Map<string, number>()
+  /** Sessions whose recall waits for the runtime. */
+  const recalling = new Set<string>()
 
   for (const handed of deps.unsent ?? []) {
     sent.add(handed.id)
+    queued.set(handed.id, handed.sessionId)
     attempted.add(handed.id)
     sessions.set(handed.sessionId, [...(sessions.get(handed.sessionId) ?? NONE), { id: handed.id, input: handed.input, timestamp: handed.timestamp, delivery: WAITING }])
   }
@@ -337,6 +396,62 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       if (entry !== undefined) return { owner, entry }
     }
     return undefined
+  }
+
+  /** The part of `keys` whose row or local entry this client still holds, so
+   *  a key goes with its row or its session. */
+  function resident(keys: ReadonlyMap<string, string>): Map<string, string> {
+    const rows = new Set<string>()
+    for (const sessionId of new Set(keys.values())) {
+      for (const block of deps.transcript?.(sessionId)?.blocks ?? NONE_BLOCKS) if (block.kind === "userMessage") for (const key of rowKeys(block)) rows.add(key)
+    }
+    return new Map([...keys].filter(([key]) => rows.has(key) || find(key) !== undefined))
+  }
+
+  /** Follows one message row of the person from queued to read. */
+  function follow(sessionId: string, row: MessageRow): void {
+    const keys = rowKeys(row)
+    if (!row.pending) {
+      for (const key of keys) if (queued.delete(key)) readAt.set(sessionId, now())
+      return
+    }
+    const arrived = keys.filter((key) => !queued.has(key) && !recalled.has(key))
+    if (arrived.length === 0) return
+    queued = resident(queued)
+    for (const key of arrived) queued.set(key, sessionId)
+  }
+
+  /** The person's queued rows that the resident window shows, oldest first. */
+  function queuedRows(sessionId: string): readonly MessageRow[] {
+    const rows = (deps.transcript?.(sessionId)?.blocks ?? NONE_BLOCKS).flatMap((block) => block.kind === "userMessage" && block.pending && block.from === undefined ? [block] : [])
+    return shownQueuedRows(rows, recalled)
+  }
+
+  /** Why a message shown as queued stays when the runtime holds none to
+   *  recall; undefined when none shows as queued. */
+  function queuedNotice(sessionId: string): string | undefined {
+    const entries = sessions.get(sessionId) ?? NONE
+    if (queuedRows(sessionId).length > 0 || entries.some(({ delivery, carried }) => delivery.kind === "accepted" && carried?.pending !== false)) return TAKEN_RECALL
+    return entries.some(({ delivery }) => onItsWay(delivery)) ? WAITING_RECALL : undefined
+  }
+
+  /** Takes a message the runtime withdrew out of everything this client
+   *  shows. The runtime withdraws the latest message, so an input that names
+   *  no submission is the latest row that names none. */
+  function withdraw(sessionId: string, input: ChatInput): void {
+    const unnamed = input.submissionIds?.length ? undefined : queuedRows(sessionId).findLast((row) => !row.submissionIds?.length)
+    const keys = unnamed === undefined ? input.submissionIds ?? [] : rowKeys(unnamed)
+    if (keys.length === 0) return
+    withdrawn = resident(withdrawn)
+    for (const key of keys) {
+      withdrawn.set(key, sessionId)
+      queued.delete(key)
+      sent.delete(key)
+    }
+    recalled = new Set(withdrawn.keys())
+    settle(sessionId, keys, "withdrawn")
+    remove(sessionId, new Set(keys))
+    for (const listener of listeners) listener()
   }
 
   /** Records the delivery of entry `id` wherever it now is. An entry that
@@ -502,6 +617,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       }
       const waits = behindWaiting(sessionId)
       sent.add(id)
+      queued.set(id, sessionId)
       write(sessionId, [...(sessions.get(sessionId) ?? NONE), { id, input: submitted, timestamp: Date.now(), delivery: waits ? WAITING : SENDING }])
       // Waiting entries go out on the next lane, and a flush that runs now
       // takes this one after them.
@@ -512,12 +628,14 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       if (moving === undefined || from === to) return
       sessions.delete(from)
       for (const timing of timings.values()) if (timing.sessionId === from) timing.sessionId = to
+      for (const [key, owner] of queued) if (owner === from) queued.set(key, to)
       write(to, [...(sessions.get(to) ?? NONE), ...moving])
     },
     observe(sessionId, blocks, window, via) {
       if (via === "carried") { acknowledge(blocks); return }
       const confirmed = new Set<string>()
       for (const block of blocks) {
+        if (block.kind === "userMessage" && block.from === undefined) follow(sessionId, block)
         if (block.kind === "userMessage") for (const id of block.submissionIds ?? []) {
           confirmed.add(id)
           if (!block.pending) sent.delete(id)
@@ -573,17 +691,32 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       const onTheWay = named ?? entries.find((candidate) => onItsWay(candidate.delivery))
       return onTheWay !== undefined && onItsWay(onTheWay.delivery) ? { kind: "waiting", notice: WAITING_RECALL } : null
     },
-    async recallQueued(sessionId, query) {
-      const input = await query()
-      // A successful runtime withdrawal can precede transcript adoption. Its
-      // correlation retires the local entry even if recovery never sees that row.
-      if (input && typeof input !== "string" && input.submissionIds?.length) {
-        settle(sessionId, input.submissionIds, "withdrawn")
-        for (const id of input.submissionIds) sent.delete(id)
-        remove(sessionId, new Set(input.submissionIds))
-      }
-      return input
+    recallQueued(sessionId, query) {
+      if (recalling.has(sessionId)) return { kind: "kept" }
+      const read = readAt.get(sessionId)
+      readAt.delete(sessionId)
+      const shown = queuedNotice(sessionId)
+      const notice = shown ?? (read !== undefined && now() - read < JUST_READ_MS ? TAKEN_RECALL : undefined)
+      const nothing: QueuedKept = notice === undefined ? { kind: "history" } : { kind: "kept", notice }
+      if (shown === undefined && deps.transcript?.(sessionId)?.hasNewer === false) return nothing
+      recalling.add(sessionId)
+      return (async (): Promise<QueuedRecall> => {
+        try {
+          const answer = await query()
+          if (answer === null) {
+            // The person now knows, so the reading that follows is not news.
+            for (const [key, owner] of queued) if (owner === sessionId) queued.delete(key)
+            return nothing
+          }
+          const input = typeof answer === "string" ? { text: answer } : answer
+          withdraw(sessionId, input)
+          return { kind: "input", input }
+        } finally {
+          recalling.delete(sessionId)
+        }
+      })()
     },
+    recalled: () => recalled,
     pending: (sessionId) => (sessionId === undefined ? undefined : sessions.get(sessionId)) ?? NONE,
     subscribe(listener) {
       listeners.add(listener)

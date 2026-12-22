@@ -6,8 +6,10 @@ import { PasteEvent } from "@opentui/core"
 import { createSignal, For } from "solid-js"
 import { useKeyboard } from "@opentui/solid"
 import { testRender } from "../../../helpers/tui-render.js"
+import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 import { ChildSessionViewer, createChildSessionViewerInput as createInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
 import { createTerminalChatSubmissions } from "../../../../src/tui/hooks/create-chat-submissions.js"
+import type { QueuedRecall } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { createComposerReturns } from "../../../../src/protocol/client/chat/composer-returns.js"
 import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
 import { normalizeChatInput, type ChatInput, type ChatInputLike } from "../../../../src/infra/substrate/events/chat-input.js"
@@ -138,7 +140,7 @@ describe("child session viewer input owner", () => {
     const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
       <ChildSessionViewer {...childBodyProps()} sessionId="child" input={input} createSurface={() => surface}
         active={() => true} focused={() => true} appService={{ dispatch: async () => { throw new Error("viewer bypassed its submission owner") }, query: async () => { throw new Error("unexpected query") } }}
-        submissions={{ send: submissions.sendWithReceipt, recallQueued: submissions.recallQueued }}
+        submissions={{ send: submissions.sendWithReceipt, recallQueued: submissions.recallQueued, recalled: submissions.recalled }}
         onClose={() => {}} showToast={() => {}} compactionThreshold={() => undefined} />
     </TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
     renders.push(render)
@@ -173,6 +175,37 @@ describe("child session viewer input owner", () => {
       expect(claims).toEqual([[id]])
       expect(appended).toEqual(["unread guidance"])
       coordinator.dispose()
+    } finally { submissions.dispose() }
+  })
+  it.each(["recalled", "taken"] as const)("shows a queued message either in the transcript or in the prompt, never both (%s, PI-INTERACTION-227)", async (outcome) => {
+    const queued = { kind: "userMessage" as const, id: "row", content: "queued guidance", timestamp: 1, pending: true, injected: false, submissionIds: ["a"] }
+    const reports: string[] = []
+    // The transcript never changes here: the runtime's own delta lags behind the reply.
+    const submissions = createTerminalChatSubmissions({
+      lanes: { onLane: () => () => {} }, dispatch: async () => ({ ok: true }), report: (message) => { reports.push(message) },
+      transcript: () => ({ blocks: [queued], hasNewer: false }),
+    })
+    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
+    const surface = viewerSurface("subagent", { transcript: transcriptOf([queued]) })
+    const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
+      <ChildSessionViewer {...childBodyProps()} sessionId="child" input={input} createSurface={() => surface}
+        active={() => true} focused={() => true}
+        appService={{ dispatch: async () => { throw new Error("unexpected dispatch") }, query: runtimeQuery({ recallQueuedMessage: () => outcome === "recalled" ? { text: "queued guidance", submissionIds: ["a"] } : null }) }}
+        submissions={{ send: submissions.sendWithReceipt, recallQueued: submissions.recallQueued, recalled: submissions.recalled }}
+        onClose={() => {}} showToast={() => {}} compactionThreshold={() => undefined} />
+    </TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
+    renders.push(render)
+    try {
+      await render.flush()
+      expect(render.captureCharFrame()).toContain("queued guidance")
+      input.onKey({ name: "up" })
+      await Bun.sleep(0)
+      await render.flush()
+      expect(input.text()).toBe(outcome === "recalled" ? "queued guidance" : "")
+      const frame = render.captureCharFrame()
+      expect(frame.match(/queued guidance/g)).toHaveLength(1)
+      expect(frame).not.toContain("earlier message")
+      expect(reports).toEqual(outcome === "recalled" ? [] : ["The agent already has this message, so it cannot be recalled."])
     } finally { submissions.dispose() }
   })
   it.each([true, false])("waits for the send receipt before returning the finished viewer draft (accepted=%s)", async (accepted) => {
@@ -330,28 +363,28 @@ describe("child session viewer input owner", () => {
     expect(submit).not.toHaveBeenCalled()
   })
   it("recalls unread input on empty first-row Up and preserves intervening edits", async () => {
-    const recalled = Promise.withResolvers<{ text: string } | null>()
+    const recalled = Promise.withResolvers<QueuedRecall>()
     const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async () => true })
     const recall = mock(() => recalled.promise)
     input.bindMessaging({ admits: () => true, shown: () => true, send: async () => true, sessionId: () => "child", recall })
     input.onKey({ name: "up" })
     input.onPaste("new draft")
-    recalled.resolve({ text: "queued words" })
+    recalled.resolve({ kind: "input", input: { text: "queued words" } })
     await Bun.sleep(0)
     expect(input.text()).toBe("new draft\n\nqueued words")
     input.onKey({ name: "up" })
     expect(recall).toHaveBeenCalledTimes(1)
   })
-  it("opens history only after an empty unread recall and inserts without sending", async () => {
+  it("opens history only after a recall that answers history and inserts without sending", async () => {
     const send = mock(async () => true)
     const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: send })
-    const pending = Promise.withResolvers<null>()
+    const pending = Promise.withResolvers<QueuedRecall>()
     input.bindMessaging({ admits: () => true, shown: () => true, send, recall: () => pending.promise })
     input.onKey({ name: "up" })
     const render = renders.at(-1)!
     await render.flush()
     expect(render.captureCharFrame()).not.toContain("earlier message")
-    pending.resolve(null)
+    pending.resolve({ kind: "history" })
     await render.flush()
     expect(render.captureCharFrame()).toContain("earlier message")
     input.onKey({ name: "return" })
@@ -359,14 +392,14 @@ describe("child session viewer input owner", () => {
     expect(send).not.toHaveBeenCalled()
   })
   it("returns a recall that settles after finish to the parent draft", async () => {
-    const recalled = Promise.withResolvers<{ text: string } | null>()
+    const recalled = Promise.withResolvers<QueuedRecall>()
     const moved: string[] = []
     const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async () => true })
     input.bindMessaging({ admits: () => true, shown: () => true, send: async () => true, sessionId: () => "child", recall: () => recalled.promise,
       returnToParent: (_id, value) => { moved.push(typeof value === "string" ? value : value.text) } })
     input.onKey({ name: "up" })
     input.finish()
-    recalled.resolve({ text: "recalled words" })
+    recalled.resolve({ kind: "input", input: { text: "recalled words" } })
     await Bun.sleep(0)
     expect(moved).toEqual(["recalled words"])
     expect(input.text()).toBe("")
@@ -421,13 +454,13 @@ describe("child session viewer input owner", () => {
     expect(chat).toEqual(["Y2hhdA=="])
   })
   it("recalls a queued message with its images after the draft's own, renumbered past them", async () => {
-    const recalled = Promise.withResolvers<ChatInput | null>()
+    const recalled = Promise.withResolvers<QueuedRecall>()
     const sent: ChatInput[] = []
     const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async (message) => { sent.push(message); return true } })
     input.bindMessaging({ admits: () => true, shown: () => true, send: async (message) => { sent.push(message); return true }, sessionId: () => "child", recall: () => recalled.promise })
     input.onKey({ name: "up" })
     input.onPaste("", imagePaste(Buffer.from("mine")))
-    recalled.resolve({ text: "[Image #1] queued", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "cXVldWVk" }] })
+    recalled.resolve({ kind: "input", input: { text: "[Image #1] queued", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "cXVldWVk" }] } })
     await Bun.sleep(0)
     expect(input.text()).toBe("[Image #1]\n\n[Image #2] queued")
     input.submit()

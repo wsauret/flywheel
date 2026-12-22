@@ -72,6 +72,18 @@ describe("mounted render ownership", () => {
     } finally { mounted.dispose() }
   })
 
+  test("a recalled message leaves the queued rows while the runtime's transcript still holds it (PI-INTERACTION-227)", () => {
+    const queued = (id: string): FrontendOutputBlock => ({ kind: "userMessage", id: `row-${id}`, content: `queued ${id}`, timestamp: 1, pending: true, injected: false, submissionIds: [id] })
+    const mounted = mountToolGroup([queued("first"), queued("second")])
+    try {
+      const first = mounted.rows()[0]?.node
+      assert.match(mounted.text(), /queued first[\s\S]*queued second/)
+      mounted.publish({ recalledSubmissions: new Set(["second"]) })
+      assert.doesNotMatch(mounted.text(), /queued second/)
+      assert.deepEqual(mounted.rows().map(row => row.node), [first])
+    } finally { mounted.dispose() }
+  })
+
   test("token-only publications do not reread settled time labels", () => {
     const blocks: FrontendOutputBlock[] = Array.from({ length: 100 }, (_, i) => ({ kind: "text", id: `timed-${i}`, timestamp: i * 1000, content: "Settled" }))
     const mounted = mountTimedRows(blocks)

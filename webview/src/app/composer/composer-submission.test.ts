@@ -344,10 +344,39 @@ test("a pending slash command stays with its chat and a repeat joins it", async 
   } finally { mounted.dispose() }
 })
 
-test("Up recalls the queued message under one action that shows at the composer, and a repeat joins it", async () => {
+test("Up leaves the box empty and says why when the agent already has the queued message (PI-INTERACTION-227)", async () => {
+  const mounted = mountComposerSubmission({ caret: "end" })
+  try {
+    mounted.publishSent(["the sent message"])
+    mounted.work()
+    mounted.queue({ kind: "kept", notice: "The agent already has this message, so it cannot be recalled." })
+    mounted.key("ArrowUp")
+    await mounted.settle()
+    assert.equal(mounted.text(), "")
+    assert.deepEqual(mounted.reports, ["The agent already has this message, so it cannot be recalled."])
+    // Only a recall that found nothing the page could not see opens history.
+    mounted.queue({ kind: "history" })
+    mounted.key("ArrowUp")
+    await mounted.settle()
+    assert.equal(mounted.text(), "the sent message")
+  } finally { mounted.dispose() }
+})
+
+test("Up opens history in the same key press when nothing is queued, also while the agent works", () => {
+  const mounted = mountComposerSubmission({ caret: "end" })
+  try {
+    mounted.publishSent(["an earlier message"])
+    mounted.work()
+    mounted.key("ArrowUp")
+    assert.equal(mounted.text(), "an earlier message")
+    assert.equal(mounted.recalls(), 0)
+  } finally { mounted.dispose() }
+})
+
+test("Up recalls the queued message of an idle agent under one action that shows at the composer, and a repeat joins it", async () => {
   const mounted = mountComposerSubmission()
   try {
-    mounted.work()
+    mounted.queue()
     mounted.hold()
     mounted.key("ArrowUp")
     assert.equal(mounted.placeholder(), "Recalling the queued message…")

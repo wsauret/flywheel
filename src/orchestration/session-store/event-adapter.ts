@@ -63,7 +63,11 @@ export class SessionEventAdapter implements SessionOutputSink {
     if (passThrough(event)) {
       output.dispatchRuntimeEvent(toRuntimeEvent(event), event.timestamp)
       if (event.type === "model.user_message.recorded" && event.data.message?.origin === "user") {
-        output.drainQueued()
+        // A later message still waits in the mailbox and can be recalled, so
+        // only the rows this message names are read (PI-INTERACTION-227). A
+        // message that names none reads every queued row.
+        const { submissionIds, dispatchIds } = event.data.message
+        output.drainQueued(submissionIds?.length || dispatchIds?.length ? { submissionIds, dispatchIds } : undefined)
         output.flush()
       }
       return

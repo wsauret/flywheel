@@ -15,7 +15,7 @@ import { sessionHeaderParts } from "../hooks/state/create-header-display.js"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET, sessionViewerBodyHeight, sessionViewerWidth } from "../components/modal/modal-frame.js"
 import { bindStyledTextContent } from "../context/find/reactive-text.js"
 import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyInput, type ChildSessionBodyProps } from "./child-session-body.js"
-import { normalizeChatInput, type ChatInput } from "../../infra/substrate/events/chat-input.js"
+import type { ChatInput } from "../../infra/substrate/events/chat-input.js"
 import { handleComposerDown, handleComposerUp } from "../components/composer/composer-recall.js"
 import type { ChatSubmissions } from "../../protocol/client/chat/chat-submissions.js"
 import { personShellCommand } from "../../protocol/client/chat/person-shell.js"
@@ -215,26 +215,24 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
         return
       }
       if (event.name === "up" && prompt && handleComposerUp(prompt, event, {
-        ready: messaging.ready?.() ?? true, active: true,
-        queued: () => {
-          const owner = messaging
-          const sessionId = owner.sessionId?.()
-          return owner.recall?.().then((recalled) => {
-            if (!recalled) return null
-            if (finished || sessionId !== messaging.sessionId?.()) { if (sessionId) owner.returnToParent?.(sessionId, recalled); return null }
-            return recalled
-          }) ?? null
-        },
+        ready: messaging.ready?.() ?? true,
+        queued: () => messaging.recall?.() ?? { kind: "history" },
         restore: () => {},
         history: () => editor?.historyPopup.open(),
-        settle: (pending) => {
-          const owner = editor
-          void Promise.resolve(pending).then((recalled) => {
-            if (!recalled) {
-              if (!finished && owner === editor && messaging.shown() && !draftText()) owner?.historyPopup.open()
+        settle: (recall) => {
+          const asked = editor
+          const owner = messaging
+          const sessionId = owner.sessionId?.()
+          void recall.then((recalled) => {
+            if (recalled.kind !== "input") {
+              if (recalled.kind === "history" && !finished && asked === editor && messaging.shown() && !draftText()) asked?.historyPopup.open()
               return
             }
-            const input = normalizeChatInput(recalled)
+            const { input } = recalled
+            if (finished || sessionId !== messaging.sessionId?.()) {
+              if (sessionId) owner.returnToParent?.(sessionId, input)
+              return
+            }
             const current = draftText()
             const merged = mergeComposerDrafts(
               { text: current, pastes: [], attachments: attachments.serialize(current) },
@@ -270,11 +268,11 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
 }
 
 export interface ChildSessionViewerProps extends Omit<ChildSessionBodyProps,
-  "surface" | "width" | "height" | "header" | "navigation" | "messaging" | "placeholder" | "controls" | "input" | "agentKind"> {
+  "surface" | "width" | "height" | "header" | "navigation" | "messaging" | "placeholder" | "controls" | "input" | "agentKind" | "recalledSubmissions"> {
   createSurface: (sessionId: () => string | undefined) => SessionSurface
   input: ChildSessionViewerInput
   appService: Pick<RuntimeClient, "dispatch" | "query">
-  submissions: Pick<ChatSubmissions, "send" | "recallQueued">
+  submissions: Pick<ChatSubmissions, "send" | "recallQueued" | "recalled">
   onClose: () => void
   showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success"; duration?: number }) => void
   compactionThreshold: Accessor<number | undefined>
@@ -348,7 +346,7 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
     return true
   }
   return <ModalFrame title={summary()?.title || "Child session"} width={width()} onClose={props.onClose}>
-    <ChildSessionBody {...props} agentKind="subagent" surface={surface} width={contentWidth()} height={height()}
+    <ChildSessionBody {...props} recalledSubmissions={props.submissions.recalled()} agentKind="subagent" surface={surface} width={contentWidth()} height={height()}
       messaging={{ admits: messageable, shown: messageable, send, sessionId: () => props.sessionId,
         ready: props.inputReady,
         returnToParent: props.returnDraft ? (id, input) => {

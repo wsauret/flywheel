@@ -35,6 +35,7 @@ export function createShellComposer(deps: { readonly appService: AttachedRuntime
     unsent: deps.launchState === undefined ? [] : launchOutbox(deps.launchState),
     report: (message, variant) => services.showToast({ message, variant }),
     position: (sessionId) => { const range = services.transcripts.visibleRange(sessionId); return range !== undefined && snapshotSeeded(range) ? range.totalBlocks : undefined },
+    transcript: (sessionId) => { const range = services.transcripts.visibleRange(sessionId); return range !== undefined && snapshotSeeded(range) ? { blocks: range.blocks, hasNewer: range.window.hasAfter } : undefined },
     context: () => ({ health: signals.runtimeHealth().kind, foregroundId: signals.foregroundId() }),
   })
   // The mounted prompt replaces this handle; until then a draft goes to the cache.

@@ -5,7 +5,7 @@ import type { ChatInput, ChatInputLike } from "../../../infra/substrate/events/c
 import type { ProjectShell } from "../../../infra/substrate/person-shell.js"
 import type { QuestionBlock } from "../../../infra/substrate/events/output-blocks.js"
 import type { AgentInputAnswer } from "../../../protocol/session/question-protocol-types.js"
-import type { LocalRecall } from "../../../protocol/client/chat/chat-submissions.js"
+import type { LocalRecall, QueuedRecallAnswer } from "../../../protocol/client/chat/chat-submissions.js"
 import type { DraftCache } from "./create-draft-cache.js"
 import type { PromptHistoryHook } from "./create-composer-history.js"
 import type { Clipboard } from "../../terminal/clipboard.js"
@@ -80,7 +80,8 @@ export interface ComposerProps {
   onAttachmentWarning: (message: string) => void
   /** Return false to retain input that no command or session accepted. */
   onSubmit: (input: ChatInput) => ComposerSubmitResult
-  onRecallQueued?: () => ChatInputLike | null | Promise<ChatInputLike | null>
+  /** Up on an empty prompt asks this next. The caller shows any notice. */
+  onRecallQueued?: () => QueuedRecallAnswer
   /** Up on an empty prompt asks this first: a message that did not go
    *  through comes back for editing, and a message that waits for the
    *  connection stays, with the caller saying why. Either way Up ends here. */

@@ -20,7 +20,7 @@ test("Interrupt and Resume say why when no session is open or its row has not lo
     row: () => undefined,
     refreshStatus: async () => {},
     hold: async () => ({ kind: "held" }),
-    newChat: async () => "created", created: () => false, position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    newChat: async () => "created", created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
   })
 
   await assert.rejects(input.interrupt(), /No session is open to interrupt/)
@@ -90,7 +90,7 @@ test("the first message to a created chat goes to it at once, without a read of 
   const input = createSessionInput({
     connection, selected: () => undefined, row: () => undefined, refreshStatus: async () => {},
     hold: async (id) => { holds.push(id); return { kind: "missing" } },
-    newChat: async () => "created", created: () => false, position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    newChat: async () => "created", created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
   })
   await input.send("hello")
   assert.deepEqual(dispatched.map((command) => ({ type: command.type, sessionId: sessionIdOf(command) })), [{ type: "session.send", sessionId: "created" }])
@@ -104,10 +104,10 @@ test("queued recall returns the file even when there are no words", async () => 
   const input = createSessionInput({
     connection: { ...base, query }, selected: () => "chat", row: () => undefined, refreshStatus: () => {},
     hold: async () => ({ kind: "held" }), newChat: async () => "created", created: () => false,
-    position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
   })
   try {
-    assert.deepEqual(await input.recallQueued(), { text: "", attachments: [attachment] })
+    assert.deepEqual(await input.recallQueued(), { kind: "input", input: { text: "", attachments: [attachment] } })
   } finally { input.submissions.dispose() }
 })
 
@@ -117,7 +117,7 @@ test("messages to one session go out in the order they were sent, though the fir
   let known = false
   const input = createSessionInput({
     connection, selected: () => "child", row: () => (known ? CHILD : undefined), refreshStatus: async () => {},
-    hold: () => detail.promise, newChat: async () => "created", created: () => false, position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    hold: () => detail.promise, newChat: async () => "created", created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
   })
   const first = input.send("first")
   // The session's row arrives by another way before the first read answers.
@@ -135,7 +135,7 @@ test("a message to a session the pane has left reads its admission once and keep
     connection, selected: () => "child", row: () => undefined, refreshStatus: async () => {},
     // The pane moved on while the detail read, so its hold was released.
     hold: async (id) => { holds.push(id); return { kind: "released" } },
-    newChat: async () => "created", created: () => false, position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    newChat: async () => "created", created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
   })
   await input.send("focus on tests")
   assert.deepEqual(holds, ["child"])
@@ -202,7 +202,7 @@ test("a member's ordinary controls address only that member", async () => {
   const input = createSessionInput({
     connection, selected: () => "member", row: () => ({ ...MEMBER, id: "member" }),
     refreshStatus: () => {}, hold: async () => ({ kind: "held" }), newChat: async () => "created",
-    created: () => false, position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
   })
   await input.interrupt()
   await input.resume()
@@ -220,7 +220,7 @@ test("Resume answers the starting notice only when the runtime answered that the
   const input = createSessionInput({
     connection, selected: () => "child", row: () => ({ ...CHILD, admittedActions: ["subagent.resume"] }),
     refreshStatus: () => {}, hold: async () => ({ kind: "held" }), newChat: async () => "created",
-    created: () => false, position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
   })
   assert.equal(await input.resume(), "Resume was accepted. The work is starting.")
   starting = false

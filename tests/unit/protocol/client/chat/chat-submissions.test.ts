@@ -32,6 +32,8 @@ function submissionsOf(deps: Omit<ChatSubmissionsDeps, "lanes">) {
 /** Lets every settled promise run its continuations. */
 const drainMicrotasks = async () => { for (let turn = 0; turn < 10; turn++) await Promise.resolve() }
 
+const TAKEN_RECALL = "The agent already has this message, so it cannot be recalled."
+
 describe("shared chat submissions", () => {
   it("output that carries a message past the window marks its entry as the runtime shows it, and a refusal after it still returns the message for editing", async () => {
     const answer = Promise.withResolvers<ChatSubmissionResult>()
@@ -159,7 +161,7 @@ describe("shared chat submissions", () => {
     expect(submissions.pending("s")).toHaveLength(1)
     const recalled = { text: "same", submissionIds: ids, attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "bytes" }] }
     request.resolve(recalled)
-    expect(await recalling).toEqual(recalled)
+    expect(await recalling).toEqual({ kind: "input", input: recalled })
     expect(submissions.pending("s").map((entry) => entry.id)).toEqual([retainedId])
     expect(ids.map(submissions.ownsSubmission)).toEqual([false, false])
     expect(submissions.ownsSubmission(retainedId)).toBe(true)
@@ -183,8 +185,12 @@ describe("shared chat submissions", () => {
   it("retains local rows when runtime recall has no correlated input or fails", async () => {
     const submissions = submissionsOf({ dispatch: async () => ({ ok: true }) })
     await submissions.send("s", { text: "same" })
-    for (const result of [null, "same", { text: "same" }]) {
-      expect(await submissions.recallQueued("s", async () => result)).toEqual(result)
+    for (const [result, answer] of [
+      [null, { kind: "kept", notice: TAKEN_RECALL }],
+      ["same", { kind: "input", input: { text: "same" } }],
+      [{ text: "same" }, { kind: "input", input: { text: "same" } }],
+    ] as const) {
+      expect(await submissions.recallQueued("s", async () => result)).toEqual(answer)
       expect(submissions.pending("s")).toHaveLength(1)
     }
     await expect(submissions.recallQueued("s", async () => { throw new Error("Disconnected") })).rejects.toThrow("Disconnected")
@@ -221,7 +227,7 @@ describe("shared chat submissions", () => {
     const sending = submissions.send("s", { text: "hello" })
     const id = submissions.pending("s")[0]!.id
     expect(submissions.pending("s")[0]?.input.submissionIds).toEqual([id])
-    expect(await submissions.recallQueued("s", async () => ({ text: "hello", submissionIds: [id] }))).toEqual({ text: "hello", submissionIds: [id] })
+    expect(await submissions.recallQueued("s", async () => ({ text: "hello", submissionIds: [id] }))).toEqual({ kind: "input", input: { text: "hello", submissionIds: [id] } })
     expect(submissions.pending("s")).toHaveLength(0)
     settle({ ok: true })
     await sending

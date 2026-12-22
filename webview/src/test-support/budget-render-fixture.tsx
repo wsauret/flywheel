@@ -74,6 +74,7 @@ function state(budget: BudgetSummary = LOADING_BUDGET, health: RuntimeHealth = {
     modules: EMPTY_MODULES,
     blocks: [],
     localSubmissions: [],
+    recalledSubmissions: new Set(),
     streamingToolText: {},
     bodies: {},
     visibleMessageCount: 0,
