@@ -1,0 +1,30 @@
+src/infra/substrate/store/conversation-recall-search.ts
+  h_4b47e9e4a8b456 18-23,297,303,305,375-376,378-402
+src/orchestration/agent-runtime/tools/sessions/recall.ts
+  h_4b47e9e4a8b456 11-13,34,55,67,72-73,122,157-160,163-164,168-170
+src/orchestration/session/conversation-records/conversation-recall.ts
+  h_4b47e9e4a8b456 13,49,54,64-65,68
+src/orchestration/session/conversation-records/project-recall.ts
+  h_4b47e9e4a8b456 21,60,77-78,92,94,108
+src/orchestration/session/conversation-records/recall-reads.ts
+  h_4b47e9e4a8b456 235,239
+src/protocol/transcript/conversation-recall.ts
+  h_4b47e9e4a8b456 10-11,68,99-103
+tests/unit/infra/substrate/store/conversation-recall-search.test.ts
+  h_4b47e9e4a8b456 291,302-321
+tests/unit/orchestration/agent-runtime/tools/sessions/recall/recall-tool.test.ts
+  h_4b47e9e4a8b456 75,77-80,82-88,121,123,136,141
+tests/unit/orchestration/session/conversation-records/conversation-recall.test.ts
+  h_4b47e9e4a8b456 296,307-321,444-445
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "73a43cfae2b1b767be1b7ec9cf09f5b44848eeaf",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
