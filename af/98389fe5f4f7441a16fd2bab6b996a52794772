@@ -1,0 +1,16 @@
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-module.ts
+  h_4b47e9e4a8b456 79
+src/orchestration/modules/provider-claude-agent-sdk/definitions/skills/claude-artifact/SKILL.md
+  h_4b47e9e4a8b456 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "af98389fe5f4f7441a16fd2bab6b996a52794772",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
