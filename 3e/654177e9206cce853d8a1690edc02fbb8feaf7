@@ -1,0 +1,106 @@
+bench/harbor/configs/ds-neon-medium-shipped.toml
+  h_4b47e9e4a8b456 31,50
+bench/harbor/configs/ds-opus-medium-shipped.toml
+  h_4b47e9e4a8b456 31,50
+bench/harbor/configs/ds-sol-medium-shipped.toml
+  h_4b47e9e4a8b456 29,48
+bench/harbor/configs/fh-deepseek-1017-max.toml
+  h_4b47e9e4a8b456 46,63
+bench/harbor/configs/haiku-high-agent-types.toml
+  h_4b47e9e4a8b456 23,42
+bench/harbor/configs/luna-high-agent-types.toml
+  h_4b47e9e4a8b456 21,40
+bench/harbor/configs/tb-board-deepseek-high.toml
+  h_4b47e9e4a8b456 29,46
+bench/harbor/configs/tb-board-deepseek-low.toml
+  h_4b47e9e4a8b456 29,46
+bench/harbor/configs/tb-luna-high-agent-types.toml
+  h_4b47e9e4a8b456 21,40
+bench/harbor/configs/tb-luna-high-shipped.toml
+  h_4b47e9e4a8b456 26,45
+bench/harbor/configs/tb-mini-claude.toml
+  h_4b47e9e4a8b456 23,42
+bench/harbor/configs/tb-mini-openai.toml
+  h_4b47e9e4a8b456 20,39
+bench/prompt/native.ts
+  h_4b47e9e4a8b456 209
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 311
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 325-329
+docs/privacy.md
+  h_4b47e9e4a8b456 58,64-72
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 684-687
+docs/terminology.md
+  h_4b47e9e4a8b456 176
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 187-192
+src/infra/providers/llm/access/stencil-cloud.ts
+  h_4b47e9e4a8b456 1-4
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 20,23,257-259,362
+src/orchestration/agent-runtime/tools/bash/execution/bash-compressor.ts
+  h_4b47e9e4a8b456 29-30,32-33,55-59,64-67,78-91,105-149,158-161,169-170,178,185-187
+src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.ts
+  h_4b47e9e4a8b456 8,12-13,412-413,416-420,425-457,484-488,492,503,505,511
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 16,196-197
+src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.ts
+  h_4b47e9e4a8b456 14-29,68-70
+src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.ts
+  h_4b47e9e4a8b456 23,205
+src/orchestration/agent-runtime/tools/kernel-tool-deps.ts
+  h_4b47e9e4a8b456 43
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 145-155
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 18,418-420
+src/orchestration/modules.ts
+  h_4b47e9e4a8b456 28,40,61
+src/orchestration/modules/bash/module.ts
+  h_4b47e9e4a8b456 7,17-23,59,70
+src/orchestration/modules/provider-omp-pass/module.ts
+  h_4b47e9e4a8b456 7,16
+src/orchestration/modules/provider-omp-pass/usage-reader.ts
+  h_4b47e9e4a8b456 5
+src/orchestration/modules/spotlight/module.ts
+  h_4b47e9e4a8b456 1-12
+src/orchestration/modules/spotlight/ranker.ts
+  h_4b47e9e4a8b456 1-120
+src/protocol/runtime/module-ids.ts
+  h_4b47e9e4a8b456 61
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1592,1650
+tests/integration/orchestration/modules.test.ts
+  h_4b47e9e4a8b456 397
+tests/unit/orchestration/agent-runtime/request/request-tool-surface.test.ts
+  h_4b47e9e4a8b456 564
+tests/unit/orchestration/agent-runtime/tools/bash/execution/bash-compressor.test.ts
+  h_4b47e9e4a8b456 2,117-174
+tests/unit/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.test.ts
+  h_4b47e9e4a8b456 4-6,239-273
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 10,23-26,295-360
+tests/unit/orchestration/config/config-module-settings-persistence.test.ts
+  h_4b47e9e4a8b456 122,126,321,325,361-362,396,475
+tests/unit/orchestration/config/policy/module-policy.test.ts
+  h_4b47e9e4a8b456 279
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 125
+tests/unit/orchestration/modules/spotlight/module.test.ts
+  h_4b47e9e4a8b456 1-50
+tests/unit/orchestration/modules/spotlight/ranker.test.ts
+  h_4b47e9e4a8b456 1-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3e654177e9206cce853d8a1690edc02fbb8feaf7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
