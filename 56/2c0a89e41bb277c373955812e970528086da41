@@ -1,0 +1,36 @@
+bench/README.md
+  h_4b47e9e4a8b456 64-75
+bench/chat-ab/campaign-subject.ts
+  h_4b47e9e4a8b456 201,203,209
+bench/chat-ab/coding-trial.ts
+  h_4b47e9e4a8b456 17,29,110,115,119,160,195,198,206,217,221,224
+bench/chat-ab/guidance-trial.ts
+  h_4b47e9e4a8b456 23,33,72,77,79,84,91,119,122,130,152,157,162
+bench/chat-ab/worker-trial.ts
+  h_4b47e9e4a8b456 1,25-76
+bench/evals/suites/coding.py
+  h_4b47e9e4a8b456 296-297,343,367
+bench/evals/suites/coding_worker.py
+  h_4b47e9e4a8b456 91-93,96-97,100
+bench/evals/suites/guidance.py
+  h_4b47e9e4a8b456 293,393-408
+bench/evals/suites/worker_support.py
+  h_4b47e9e4a8b456 4,7-8,10-11,22-73
+bench/evals/tests/test_guidance.py
+  h_4b47e9e4a8b456 643,677-679,683,711,715-723
+src/orchestration/modules/development/benchmark/execution/headless-execution.ts
+  h_4b47e9e4a8b456 59,62-66,69-112,130-131,202,268,327,347-348
+tests/unit/orchestration/modules/development/benchmark/execution/headless-execution.test.ts
+  h_4b47e9e4a8b456 92-93,96-97,163,172,193,197-198,307-342,547-549
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "562c0a89e41bb277c373955812e970528086da41",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
