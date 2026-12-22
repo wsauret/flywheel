@@ -45,9 +45,11 @@ export interface SessionActionEvidence {
 }
 
 /** The parent a session answers to, read from its launch: the parent session
- *  and, when the launch names one, the tool call Stop terminates. */
-export function parentIdentity(launchedFrom: SessionLaunchedFrom | undefined): Pick<SessionRow, "parentSessionId" | "parentToolUseId"> {
-  if (launchedFrom === undefined) return {}
+ *  and, when the launch names one, the tool call Stop terminates. A chat has
+ *  none: its `launchedFrom` names the chat it was forked from, which is
+ *  ancestry and not a parent (ARCH-SESSIONS-013). */
+export function parentIdentity({ kind, launchedFrom }: { readonly kind: ReplayedSession["kind"]; readonly launchedFrom?: SessionLaunchedFrom }): Pick<SessionRow, "parentSessionId" | "parentToolUseId"> {
+  if (kind === "chat" || launchedFrom === undefined) return {}
   return {
     parentSessionId: launchedFrom.parentSessionId,
     ...(launchedFrom.toolUseId !== undefined ? { parentToolUseId: launchedFrom.toolUseId } : {}),
@@ -133,8 +135,7 @@ export function mergeListMetadata(row: CatalogRowPresentation, metadata: Durable
     lastUpdated: metadata.lastUpdated,
     executionCwd: metadata.executionCwd,
     ...(metadata.createdAt !== undefined ? { createdAt: metadata.createdAt } : {}),
-    ...(metadata.parentSessionId !== undefined ? { parentSessionId: metadata.parentSessionId } : {}),
-    ...(metadata.launchedFrom?.toolUseId !== undefined ? { parentToolUseId: metadata.launchedFrom.toolUseId } : {}),
+    ...parentIdentity(metadata),
     ...(metadata.childSessionIds !== undefined ? { childSessionIds: metadata.childSessionIds } : {}),
   }
   const totals: CatalogTotalsDraft = {
