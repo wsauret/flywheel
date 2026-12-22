@@ -1,0 +1,46 @@
+.githooks/commit-msg
+  h_4b47e9e4a8b456 1-8
+AGENTS.md
+  h_4b47e9e4a8b456 27,111,115,125-128,143,159,167,202,226,232,245,256,259,287
+CONTRIBUTING.md
+  h_4b47e9e4a8b456 76,118,124,164
+docs/architecture-intent/structure.md
+  h_4b47e9e4a8b456 127
+package.json
+  h_4b47e9e4a8b456 81-82,111
+scripts/aggregate-reads.ts
+  h_4b47e9e4a8b456 21-22,31-33,39-40,42-45
+scripts/check-diagnostics-registry.ts
+  h_4b47e9e4a8b456 3-6,17-20,25-40,42-45,48-54,56-63,65-75,79-82,85-92,94,96-101,103-110,112-114,117-118,121-132,135-147
+scripts/check-module-containment.ts
+  h_4b47e9e4a8b456 17-18,31,220-221,243,253,324,339,354,359
+scripts/check-owned-process-launches.ts
+  h_4b47e9e4a8b456 934-947,949-952
+scripts/check-projection-registry.ts
+  h_4b47e9e4a8b456 18-19
+scripts/commit-contract.ts
+  h_4b47e9e4a8b456 7-10,123
+scripts/lint-parallel.ts
+  h_4b47e9e4a8b456 15
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 175-179
+tests/integration/scripts/commit-msg-hook.test.ts
+  h_4b47e9e4a8b456 1-55
+tests/unit/scripts/check-diagnostics-registry.test.ts
+  h_4b47e9e4a8b456 1-71
+tests/unit/scripts/check-module-containment.test.ts
+  h_4b47e9e4a8b456 34-35,38-39
+tests/unit/scripts/check-owned-process-launches.test.ts
+  h_4b47e9e4a8b456 4,64-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "786f1eb0278ad10df68f39cf6516ad8eef751410",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
