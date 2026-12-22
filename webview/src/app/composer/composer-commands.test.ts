@@ -56,12 +56,15 @@ test("Tab completes a label prefix to its token, then Enter opens that surface",
 test("Enter opens the ranked surface for search terms and exact tokens", () => {
   const mounted = mountComposerSubmission()
   try {
+    // The token "compact" holds the text; the title "Active profile" starts with it.
+    mounted.type("/ac")
+    assert.deepEqual(mounted.selected(), ["Compact conversation"])
     for (const [query, label, surface] of [
       ["/credentials", "Authentication", "providers"],
       ["/offered models", "Available models", "provider-models"],
       ["/search", "Find in transcripts", "find"],
       ["/model", "Models", "models"],
-      ["/effort", "Model and effort", "model"],
+      ["/effort", "Effort", "model"],
     ] as const) {
       mounted.type(query)
       assert.deepEqual(mounted.selected(), [label], query)

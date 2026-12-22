@@ -128,7 +128,7 @@
       },
       {
         "command": "flywheel.pickModel",
-        "title": "Flywheel: Model and effort"
+        "title": "Flywheel: Effort"
       },
       {
         "command": "flywheel.showUsage",

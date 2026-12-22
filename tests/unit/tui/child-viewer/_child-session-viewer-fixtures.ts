@@ -69,7 +69,7 @@ export function viewerComposer(overrides: Partial<ViewerComposerHost> = {}): Vie
   return {
     keymap: createKeymap().keymap,
     slashCatalog: () => [
-      { id: "effort", value: "/effort", title: "Model and effort" },
+      { id: "effort", value: "/effort", title: "Effort" },
       { id: "settings", value: "/settings", title: "Settings", aliases: ["config"], footer: "/settings /config" },
       { id: "help", value: "/help", title: "Commands" },
     ],

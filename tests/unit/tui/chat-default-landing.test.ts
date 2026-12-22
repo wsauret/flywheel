@@ -214,7 +214,7 @@ describe("no-session commands", () => {
 })
 
 describe("Published command surfaces", () => {
-  it("/model opens Models and /effort opens Model and effort of the transcript in view", () => {
+  it("/model opens Models and /effort opens Effort of the transcript in view", () => {
     const { deps, handleComposerSubmit } = createHarness()
 
     handleComposerSubmit("/model")

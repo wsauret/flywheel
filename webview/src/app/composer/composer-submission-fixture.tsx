@@ -58,7 +58,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     revision: 1,
     builtInCommands: [
       { id: "restart", title: "Restart", description: "Restart Flywheel", aliases: [], opens: "restart" },
-      { id: "effort", title: "Model and effort", description: "The model of the transcript in view", aliases: [], opens: "models", target: { kind: "transcript-in-view" }, menu: { group: "top", rank: 20 } },
+      { id: "effort", title: "Effort", description: "The model of the transcript in view", aliases: [], opens: "models", target: { kind: "transcript-in-view" }, menu: { group: "top", rank: 20 } },
       { id: "model", title: "Models", description: "Every role's model", aliases: [], opens: "models", menu: { group: "top", rank: 30 } },
       { id: "status", title: "Status", description: "Show Flywheel's status", aliases: [], opens: "status", menu: { group: "top", rank: 100 } },
       { id: "bg", title: "Background work", description: "The chat's background work", aliases: [], opens: "background", menu: { group: "top", rank: 200 } },
