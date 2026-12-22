@@ -442,18 +442,18 @@ test("Back during a held chat model save keeps the sheet open", async () => {
     await mounted.ready()
     assert.equal(mounted.mutations().length, 1)
     assert.equal(mounted.closed(), 0)
-    assert.match(mounted.text(), /Model and effort: Session A/)
+    assert.match(mounted.text(), /Effort: Session A/)
     assert.match(mounted.text(), /This chat · Personal/)
   } finally {
     mounted.dispose()
   }
 })
 
-test("Model and effort names the agent in view and saves its seat under that name", async () => {
+test("Effort names the agent in view and saves its seat under that name", async () => {
   const mounted = mountModelsSheet("model", { sessionKind: "subagent" })
   try {
     await mounted.ready()
-    assert.match(mounted.text(), /Model and effort: Session A/)
+    assert.match(mounted.text(), /Effort: Session A/)
     mounted.resolveOptions("kept-model")
     await mounted.ready()
     mounted.click("kept-model")
@@ -465,7 +465,7 @@ test("Model and effort names the agent in view and saves its seat under that nam
   }
 })
 
-test("Model and effort offers the effort of the model in force and writes a picked effort once", async () => {
+test("Effort offers the effort of the model in force and writes a picked effort once", async () => {
   const mounted = mountModelsSheet("model", { efforts: true })
   try {
     await mounted.ready()

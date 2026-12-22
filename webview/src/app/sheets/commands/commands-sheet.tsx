@@ -4,7 +4,7 @@ import { Key } from "@solid-primitives/keyed"
 import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { usesPerCommand } from "../../../../../src/protocol/client/commands/command-menu.js"
 import { COMMAND_MENU_SECTIONS } from "../../../client/commands/command-choices.js"
-import { searchSettings } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { searchCommands } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { useClient } from "../../client-context.js"
 import { offeredCommandGroups } from "./surfaces.js"
 import { Sheet, SheetRow } from "../sheet.js"
@@ -38,7 +38,7 @@ export function CommandsSheet(props: { readonly onPick?: (name: string) => void 
       command, label: command.title, topic: "", description: command.description,
       tokens: [command.id, ...command.aliases],
     }))
-    return searchSettings(rows, query).map(row => row.command)
+    return searchCommands(rows, query).map(row => row.command)
   }
   const groups = createMemo(() => {
     const catalog = offeredCommandGroups(client)

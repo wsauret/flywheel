@@ -9,6 +9,6 @@ credential is stored by Flywheel on this machine and is never sent anywhere
 except to that provider.
 
 You can connect more than one and switch between them later with
-**Flywheel: Model and effort**.
+**Flywheel: Effort**.
 
 Flywheel itself lives at [github.com/wsauret/flywheel](https://github.com/wsauret/flywheel).

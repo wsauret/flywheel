@@ -288,7 +288,7 @@ describe("searchConversationRecall", () => {
   })
 
   test("ranks the denser match first and highlights a distant match in the second excerpt", async () => {
-    const prefix = Array.from({ length: 80 }, (_, index) => `prefix${index}`).join(" ")
+    const prefix = Array.from({ length: 300 }, (_, index) => `prefix${index}`).join(" ")
     appendChat(CONVERSATION_ID, [userEntry("a", null, `${prefix} kafka trailing context`), userEntry("b", "a", "kafka kafka kafka kafka")])
     await withIndexedDb((db) => {
       const hits = searchConversationRecall(db, { conversationId: CONVERSATION_ID, match: "kafka", limit: 5 })
@@ -296,6 +296,26 @@ describe("searchConversationRecall", () => {
       expect(hits[1]?.snippet).toContain("[kafka]")
       expect(hits[1]?.snippet).toStartWith("...")
       expect(hits[1]?.snippet).not.toContain("prefix0")
+    })
+  })
+
+  test("a snippet shows about 1,000 characters around the most different matched words, in whole words", async () => {
+    const filler = Array.from({ length: 400 }, (_, index) => `filler${index}`).join(" ")
+    const answer = `the consumer lag was 4182 ${"x".repeat(300)} after the kafka deploy`
+    appendChat(CONVERSATION_ID, [
+      userEntry("a", null, `kafka kafka kafka ${filler} ${answer} ${filler}`),
+      userEntry("b", "a", "\u{1F600}".repeat(1_500) + " kafka!"),
+    ])
+    await withIndexedDb((db) => {
+      const snippets = new Map(searchConversationRecall(db, { conversationId: CONVERSATION_ID, match: buildFtsMatch("kafka lag deploy"), limit: 5 }).map((hit) => [hit.entryId, hit.snippet]))
+      const snippet = snippets.get("a") ?? ""
+      expect(snippet).toContain("the consumer [lag] was 4182")
+      expect(snippet).toContain("after the [kafka] [deploy]")
+      expect(snippet).toMatch(/^\.\.\.filler\d+ .* filler\d+\.\.\.$/)
+      expect(snippet.length).toBeGreaterThanOrEqual(1_000)
+      expect(snippet.length).toBeLessThan(1_100)
+      // Text without spaces is cut at a character count, which can part a surrogate pair.
+      expect(snippets.get("b")?.isWellFormed()).toBe(true)
     })
   })
 
