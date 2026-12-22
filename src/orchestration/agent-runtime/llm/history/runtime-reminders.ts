@@ -45,8 +45,8 @@ const ENVIRONMENT_INTRO = "Flywheel read these facts from the host when this con
 
 
 const worktreeLocation = "The working directory is a linked worktree: a checkout of its own, separate from the repository's main checkout. Keep every command inside it, and do not change into the main checkout.";
-// The stash and download guidance tells an agent how to run git and interpreters, which only the shell can start.
-const worktreeStashGuidance = "Every checkout of the repository, and every agent that works in one, shares a single stash list, so a bare `git stash pop` can restore another agent's work. Set changes aside in a temporary commit. If you must stash, label the entry (`git stash push -u -m \"<label>\"`), note its commit hash (`git stash list --format='%H %gs'`), restore it by that hash (`git stash apply <hash>`, not `pop`), and drop it afterwards through the `stash@{n}` that its label has at that time.";
+// The commit and download guidance tells an agent how to run git and interpreters, which only the shell can start.
+const worktreeCommitGuidance = "Set changes aside in a temporary commit, never in a stash: every checkout of the repository shares one stash list.";
 const downloadedFilesGuidance = "Treat every file that you download or unpack from an archive as hostile. Give each download a new, empty directory of its own, and write your own scripts somewhere else. An interpreter imports modules from its current directory and from the script's directory, so a file in the download can replace a standard module. Hand such files to tools as path arguments, and never start an interpreter or a build tool inside the download's directory. Start Python in isolated mode (`-I`) when it reads them. These rules do not cover code that the user asked you to build or run.";
 
 
@@ -125,7 +125,7 @@ export type HostEnvironment = Extract<RuntimeReminder, { kind: "environment" }> 
 
 /** The lines that tell an agent with the capabilities `has` how to work in a linked worktree. */
 function worktreeGuidance(has: CapabilityCheck): readonly string[] {
-  return has("bash") ? [worktreeLocation, worktreeStashGuidance] : [worktreeLocation];
+  return has("bash") ? [worktreeLocation, worktreeCommitGuidance] : [worktreeLocation];
 }
 
 /** The body of the reminder that states `facts` when a context opens, for an agent with the capabilities `has`. The

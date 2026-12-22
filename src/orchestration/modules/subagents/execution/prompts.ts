@@ -119,9 +119,9 @@ Do not give up due to uncertainty or missing information obtainable via your too
  *  states only rules for tools the child's plan lets it call. `maxTurns` is
  *  the dispatch's turn budget, disclosed so the child can plan its turns. Git discipline is included only for a subagent that can mutate
  *  files and run git (its premise is "you know your own changes") and sits
- *  beside the turn-economy rules it extends. Which tools the child may call,
- *  its read-only rule, and shell safety follow in its opening turn from its
- *  first tool plan (`tool-notice.ts`), so they state the set its calls meet. */
+ *  beside the turn-economy rules it extends. Which tools the child may call
+ *  and its read-only rule follow in its opening turn from its first tool plan
+ *  (`tool-notice.ts`), so they state the set its calls meet. */
 export function buildSubagentTask(instructions: string, has: CapabilityCheck, maxTurns: TurnBudget): string {
   const git = gitDisciplineRule(has);
   const sections = [subagentClosure(maxTurns, has("bash")), ...(git === undefined ? [] : [git]), SUBAGENT_HANDOFF_CONTRACT];

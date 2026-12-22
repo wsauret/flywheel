@@ -14,14 +14,13 @@ function toolNoticeEntryId(conversationId: string): string {
 /** What an agent that shares its chat tree's agent host may do, from its
  *  first tool plan: every agent of the tree is advertised the same tools, so
  *  the notice names the advertised tools whose calls this agent's plan
- *  refuses, with the read-only rule that its shell enforces (`readOnly`) and
- *  the shell rule when it may call its shell (`toolGrantRules`). Undefined
- *  when the plan refuses no advertised tool. */
+ *  refuses, with the read-only rule that its shell enforces (`readOnly`,
+ *  `toolGrantRules`). Undefined when the plan refuses no advertised tool. */
 export function toolNotice(request: Pick<ReturnType<RequestToolSurfaceOwner["current"]>, "tools" | "usableToolNames" | "registrationIdentities">, readOnly: boolean): string | undefined {
   const advertised = [...request.tools.keys()];
   const usable = advertised.filter((name) => request.usableToolNames.has(request.registrationIdentities.get(name) ?? name));
   if (usable.length === advertised.length) return undefined;
-  return toolGrantRules(usable, advertised, { readOnly, shell: request.usableToolNames.has("bash") }).join("\n\n");
+  return toolGrantRules(usable, advertised, readOnly).join("\n\n");
 }
 
 /** Commits the notice once into a durable conversation's opening turn and

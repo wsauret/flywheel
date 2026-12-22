@@ -353,15 +353,14 @@ describe("persona tool grants", () => {
 
   it("names the shorter of the usable and the refused lists", () => {
     const advertised = ["read", "list", "search", "edit", "write", "bash"];
-    const writer = { readOnly: false, shell: false };
-    expect(toolGrantRules(["read", "list"], advertised, writer)[0]).toBe("## Tools\n\nYou may call these tools: read, list. A call to any other tool is refused.");
-    expect(toolGrantRules(["read", "list", "search", "edit", "write"], advertised, writer)[0]).toBe("## Tools\n\nThese listed tools do not work for you: bash. Do not call them; a call is refused.");
+    expect(toolGrantRules(["read", "list"], advertised, false)[0]).toBe("## Tools\n\nYou may call these tools: read, list. A call to any other tool is refused.");
+    expect(toolGrantRules(["read", "list", "search", "edit", "write"], advertised, false)[0]).toBe("## Tools\n\nThese listed tools do not work for you: bash. Do not call them; a call is refused.");
     // A tie and a grant of every advertised tool keep the usable list.
-    expect(toolGrantRules(["read", "list", "search"], advertised, writer)[0]).toBe("## Tools\n\nYou may call these tools: read, list, search. A call to any other tool is refused.");
-    expect(toolGrantRules(advertised, advertised, writer)[0]).toBe(`## Tools\n\nYou may call these tools: ${advertised.join(", ")}. A call to any other tool is refused.`);
+    expect(toolGrantRules(["read", "list", "search"], advertised, false)[0]).toBe("## Tools\n\nYou may call these tools: read, list, search. A call to any other tool is refused.");
+    expect(toolGrantRules(advertised, advertised, false)[0]).toBe(`## Tools\n\nYou may call these tools: ${advertised.join(", ")}. A call to any other tool is refused.`);
   });
 
-  it("states the read-only and shell rules from the agent's authority, whatever name its edit and shell tools carry", () => {
+  it("states the read-only rule from the agent's authority, whatever name its edit and shell tools carry", () => {
     // A patch-contract model is advertised edit as apply_patch and bash as exec.
     const advertised = ["read", "apply_patch", "exec", "write", "web"];
     const request = {
@@ -370,13 +369,13 @@ describe("persona tool grants", () => {
       registrationIdentities: new Map([["apply_patch", "edit"], ["exec", "bash"]]),
     };
     const headings = (readOnly: boolean) => toolNotice(request, readOnly)?.split("\n\n").filter((line) => line.startsWith("## "));
-    expect(headings(false)).toEqual(["## Tools", "## Safety"]);
-    expect(headings(true)).toEqual(["## Tools", "## Read-Only", "## Safety"]);
+    expect(headings(false)).toEqual(["## Tools"]);
+    expect(headings(true)).toEqual(["## Tools", "## Read-Only"]);
     expect(toolNotice(request, false)).toContain("These listed tools do not work for you: write, web.");
   });
 
   it("tells an agent that may call no tool to answer in text", () => {
-    expect(toolGrantRules([], ["read", "bash"], { readOnly: false, shell: false })[0]).toBe("## Tools\n\nCall no tools. Every tool call is refused; answer in text.");
+    expect(toolGrantRules([], ["read", "bash"], false)[0]).toBe("## Tools\n\nCall no tools. Every tool call is refused; answer in text.");
   });
 
   it("refuses exactly the advertised tools that the opening notice does not let the agent call, including code and the MCP tools behind it", async () => {
@@ -391,7 +390,7 @@ describe("persona tool grants", () => {
       granted: { tools: new Set(["read", "list"]), ambient: true },
     });
     const advertised = [...planned.tools.keys()];
-    const notice = toolGrantRules([...planned.usable], advertised, { readOnly: false, shell: false })[0] ?? "";
+    const notice = toolGrantRules([...planned.usable], advertised, false)[0] ?? "";
     const allowed = /You may call these tools: (.*)\. A call to any other tool is refused\./.exec(notice)?.[1]?.split(", ");
     if (!allowed) throw new Error(`Unexpected notice: ${notice}`);
     const refusing: string[] = [];

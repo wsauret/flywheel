@@ -210,7 +210,7 @@ test("a route that takes over a turn after another route's partial output states
   expect(haiku([...history.slice(0, -1), { kind: "assistant", content: "Done." }], "/scratch")).toEqual([]);
 });
 
-test("worktree changes round-trip and include stash guidance only with shell access", () => {
+test("worktree changes round-trip and include commit guidance only with shell access", () => {
   const reminders = shellReminders("claude-sonnet-4-6", 200_000);
   const linked = temporaryDirectory("claude-reminder-parse-");
   const before = join(linked, "project (was old)");
@@ -224,10 +224,11 @@ test("worktree changes round-trip and include stash guidance only with shell acc
   const moving: ConversationMessage[] = [...outside, { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: "Move." }];
   const [entered] = reminders(moving, before);
   expect(parsed(entered, "/scratch/outside")).toEqual({ kind: "environment-update", workingDirectory: before, isWorktree: true, isGitRepo: true });
-  expect(entered?.content).toContain("git stash apply <hash>");
+  expect(entered?.content).toContain("temporary commit");
+  expect(entered?.content).not.toContain("git stash");
   const [unshelled] = reminders(moving, before, NO_SHELL);
   expect(unshelled?.content).toContain("The working directory is a linked worktree");
-  expect(unshelled?.content).not.toContain("git stash");
+  expect(unshelled?.content).not.toContain("temporary commit");
   expect(parsed(unshelled, "/scratch/outside")).toEqual(parsed(entered, "/scratch/outside"));
   const inside = [...moving, entered!];
   expect(reminders(inside, before)).toEqual([]);
@@ -235,7 +236,7 @@ test("worktree changes round-trip and include stash guidance only with shell acc
   expect(parsed(moved, before)).toEqual({ kind: "environment-update", workingDirectory: nested });
   expect(parsed(moved)).toEqual({ kind: "environment-update", workingDirectory: nested });
   const [exited] = reminders([...inside, { kind: "user", origin: "human", content: "Leave." }], "/scratch/outside");
-  expect(exited?.content).not.toContain("git stash");
+  expect(exited?.content).not.toContain("temporary commit");
   expect(parsed(exited, before)).toEqual({ kind: "environment-update", workingDirectory: "/scratch/outside", isWorktree: false, isGitRepo: false });
   for (const other of ["Today's date is 2026-10-07.", "<system-reminder>\nRemember the plan.\n</system-reminder>", "<system-reminder>\n# Runtime environment\nWorking directory: /scratch\n</system-reminder>"]) {
     expect(parseRuntimeReminder(other)).toBeUndefined();
