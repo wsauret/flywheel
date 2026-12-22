@@ -17,6 +17,9 @@ import { createSessionFactWriter } from "../../../../src/orchestration/session/p
 import { conversationPromptBaselines, promptContextOpening, readConversationPromptBaseline } from "../../../../src/orchestration/session/conversation-records/conversation-prompt-baseline"
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures"
 import { countStateRequests } from "../../../helpers/state-requests"
+import { testSessionDetailProjection } from "../../../helpers/session-detail-projection"
+import { projectSessionCatalogRow } from "../../../../src/orchestration/session/control/session-catalog-row"
+import { chatEntry } from "../app-service/_frontend-projection-fixtures"
 
 function message(id: string, parentId: string | null, kind: "user" | "assistant", content: string) {
   return {
@@ -378,6 +381,17 @@ describe("SessionManager.forkChat", () => {
     expect(target.lifecycleState).toBe("inactive")
     expect(target.executionCwd).toBe(source.executionCwd)
     expect(target.launchedFrom).toEqual({ parentSessionId: sourceSessionId })
+    // A fork is a top-level chat: its source is ancestry, so no row that a
+    // client reads names it as the parent (ARCH-SESSIONS-013).
+    const [listed] = (await manager.listForIds([targetSessionId])).sessions.map((row) => projectSessionCatalogRow(row))
+    expect(listed).toMatchObject({ id: targetSessionId, kind: "chat" })
+    expect(listed).not.toHaveProperty("parentSessionId")
+    const projectionReader = asAsyncEventReadSurface(store)
+    const details = testSessionDetailProjection({ projectRoot: deps.projectRoot, sessionStore: { get: () => chatEntry() }, manager, reader: projectionReader, projectionReader })
+    const { view } = await details.sessionDetail(targetSessionId)
+    await details.dispose()
+    expect(view).toMatchObject({ source: "live", row: { id: targetSessionId, kind: "chat" } })
+    expect(view).not.toHaveProperty("row.parentSessionId")
     expect(target.authProfileId).toBe("profile-a")
     expect(target.roleAssignments).toEqual(source.roleAssignments)
     expect(target.conversationId).not.toBe(source.conversationId)

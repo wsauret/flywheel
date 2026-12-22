@@ -234,7 +234,7 @@ function projectLiveHistorySessionView(
     lastUpdated: metadata.lastUpdated,
     ...(metadata.createdAt !== undefined ? { createdAt: metadata.createdAt } : {}),
     ...(metadata.childSessionIds !== undefined ? { childSessionIds: metadata.childSessionIds } : {}),
-    ...parentIdentity(metadata.launchedFrom),
+    ...parentIdentity(metadata),
   }, totals)
   const base = {
     source: "live" as const,
