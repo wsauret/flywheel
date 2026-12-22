@@ -1,0 +1,30 @@
+AGENTS.md
+  h_4b47e9e4a8b456 32
+CONTRIBUTING.md
+  h_4b47e9e4a8b456 15
+docs/architecture.md
+  h_4b47e9e4a8b456 565-566
+package.json
+  h_4b47e9e4a8b456 105
+scripts/check-compatibility.ts
+  h_4b47e9e4a8b456 1-69
+scripts/readiness.ts
+  h_4b47e9e4a8b456 334
+scripts/release.ts
+  h_4b47e9e4a8b456 99-101
+tests/unit/scripts/check-compatibility.test.ts
+  h_4b47e9e4a8b456 1-19
+tests/unit/scripts/readiness.test.ts
+  h_4b47e9e4a8b456 163,198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "82420cf16e320187a9b748dc0b227f7769a9465a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
