@@ -1,5 +1,5 @@
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
-import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js";
+import { PersistenceWriteRefused, type InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
@@ -85,8 +85,9 @@ export interface ConversationTreeWriter {
    *  enqueues after this call, as a runtime cut's settling tools do. The
    *  returned message is the record as the conversation reads now, which is
    *  what lands unless more of the turn arrives first; a parked loop, which
-   *  has already enqueued all of its turn, holds it as its own history. */
-  commitTurnEnd(by: TurnInterruption): Promise<ConversationMessage>;
+   *  has already enqueued all of its turn, holds it as its own history.
+   *  In-flight changes travel with the record, including when it queues. */
+  commitTurnEnd(by: TurnInterruption, inFlight?: readonly InFlightWrite[]): Promise<ConversationMessage>;
   /** Commit held input only while idle, after finalized-result and interruption
    * recovery. Active turns reject rather than buffer. Append failures propagate. */
   commitQueuedUserInput(cell: QueuedUserInputCell): Promise<QueuedUserInputCommitResult>;
@@ -180,7 +181,7 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
 
   async function prepareIdleCommit(): Promise<void> {
     await deps.recoverFinalizedToolResults?.();
-    await tree.recordInterruptedTurn("crash", { ownsBackgroundNotification: deps.ownsBackgroundNotification, ownsQueuedUserInput: deps.ownsQueuedUserInput });
+    await tree.recordInterruptedTurn({ ownsBackgroundNotification: deps.ownsBackgroundNotification, ownsQueuedUserInput: deps.ownsQueuedUserInput });
   }
 
   async function commitUserTurn(message: ConversationMessage, id?: string): Promise<string | null> {
@@ -212,16 +213,22 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     await deps.holdBehindQuestion(commit.message, commit.id);
   }
 
-  async function commitTurnEnd(by: TurnInterruption): Promise<ConversationMessage> {
+  async function commitTurnEnd(by: TurnInterruption, inFlight: readonly InFlightWrite[] = []): Promise<ConversationMessage> {
     const id = turnEndEntryId(interruptedTurnEnd(by), crypto.randomUUID());
     // Held before the branch read, so held records keep the order they were
     // asked for: a person's interrupt of a turn the runtime cut is the last
     // turn end even when the cut's read of the branch is slower.
     const holding = phase !== "idle";
-    if (holding) held.push({ turnEnd: by, id });
+    if (holding) held.push({ turnEnd: by, id, inFlight });
     const uncommitted = pending.map(({ message }) => tailEntry(message));
     const record = turnEndRecord(by, [...await tree.getBranchTail(cutDecision(uncommitted)), ...uncommitted]);
-    if (!holding) await tree.appendMessage(record, id);
+    if (!holding) {
+      if (inFlight.length === 0) await tree.appendMessage(record, id);
+      else {
+        const outcome = await tree.appendMessages([record], [id], inFlight);
+        if (outcome.kind === "notCommitted") throw outcome.cause;
+      }
+    }
     return record;
   }
 
@@ -364,11 +371,19 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     // The first record's read decides every later record of the batch: the
     // walk of each later one stops at the record before it.
     let committed: readonly TurnEndEntry[] | undefined;
+    const inFlight: InFlightWrite[] = (options.finalizedCheckpointSwaps ?? []).map((swap) => ({
+      op: "swap",
+      kind: swap.kind,
+      key: swap.key,
+      expectedRaw: swap.expectedRaw,
+      payload: null,
+    }));
     for (const notice of releasedHeld) {
       if ("turnEnd" in notice) {
         const uncommitted = batch.map((message, index) => tailEntry(message, ids[index]));
         committed ??= await tree.getBranchTail(cutDecision(uncommitted));
         batch.push(turnEndRecord(notice.turnEnd, [...committed, ...uncommitted]));
+        inFlight.push(...notice.inFlight);
       } else {
         batch.push(notice.message);
       }
@@ -377,13 +392,7 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     closeAbandonedCalls(exchange, batch, ids, options.protectedToolUseIds ?? new Set());
     if (batch.length > 0) {
       const keyedIds = await notificationEntryIds(batch, ids);
-      const outcome = await tree.appendMessages(batch, keyedIds, (options.finalizedCheckpointSwaps ?? []).map((swap) => ({
-        op: "swap" as const,
-        kind: swap.kind,
-        key: swap.key,
-        expectedRaw: swap.expectedRaw,
-        payload: null,
-      })));
+      const outcome = await tree.appendMessages(batch, keyedIds, inFlight);
       switch (outcome.kind) {
         case "committed":
           releaseNotifications(batch);
@@ -471,7 +480,7 @@ function heldEntryKey(message: Extract<ConversationMessage, { kind: "user" }>): 
  *  turn-end record whose text waits for the results that land ahead of it. */
 type HeldCommit =
   | { readonly message: ConversationMessage; readonly id?: string }
-  | { readonly turnEnd: TurnInterruption; readonly id: string };
+  | { readonly turnEnd: TurnInterruption; readonly id: string; readonly inFlight: readonly InFlightWrite[] };
 
 function turnEndRecord(by: TurnInterruption, tail: readonly TurnEndEntry[]): ConversationMessage {
   return { kind: "user", content: interruptedTurnMessage(by, cutRunningToolCall(tail)), origin: "system" };

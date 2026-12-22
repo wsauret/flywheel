@@ -15,7 +15,7 @@ import { Log } from "../../../../src/infra/diagnostics/log.js"
 import { accountServeSocketPath } from "../../../../src/infra/platform/files/paths.js"
 import { createPersistentProcessManager } from "../../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import { createAccountProjectRegistry } from "../../../../src/orchestration/app-service/account/account-project-registry.js"
-import { claimProjectServing } from "../../../../src/orchestration/app-service/account/projects/project-serving-lane.js"
+import { claimProjectServing } from "../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
 import { ServeLifetime } from "../../../../src/orchestration/app-service/account/serve-lifetime.js"
 import type { AccountUpdates } from "../../../../src/orchestration/update/account-updates.js"
 import * as accountRelay from "../../../../src/orchestration/modules/remote/account-relay-service.js"
@@ -67,7 +67,7 @@ describe("a start of the account service", () => {
     const { directories, userDataRoot, projectRoot, projectId } = await accountWithProject("fw-serve-admit-")
     // The test holds the project in the other lane, so the open that
     // proceeds is refused at its claim and opens nothing.
-    const releaseOtherLane = await claimProjectServing(projectRoot, lane === "installed" ? "dev" : "installed")
+    const otherLane = await claimProjectServing(projectRoot, lane === "installed" ? "dev" : "installed")
     // The listen confirms the start's count, so the record no longer counts it.
     const listened = () => !("unlistened" in JSON.parse(startRecordText(userDataRoot)))
     // Whether the start record had confirmed the start when each began.
@@ -102,7 +102,7 @@ describe("a start of the account service", () => {
     } finally {
       manager.releaseAll()
       write.mockRestore()
-      releaseOtherLane()
+      otherLane.release()
     }
   }, 15_000)
 

@@ -4,7 +4,7 @@ import type { Runner } from "../agent-runtime/runner/runner-types.js"
 import type { AgentInputAnswers } from "../../protocol/session/question-protocol-types.js"
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
 import type { HeldBackgroundNotification } from "../session/conversation/queued-background-notifications.js"
-import type { ControlInterruption, PlannedCutInterrupt, RuntimeInterruption } from "../session/conversation/turn-end-record.js"
+import type { ControlInterruption, ExitCutInterrupt, RuntimeInterruption } from "../session/conversation/turn-end-record.js"
 import type { HeldRetainedOperation } from "../module-contract/module-seams.js"
 import type { DeliveryOutcome, LiveRecipientState } from "../session/message-disposition.js"
 import type { BackgroundWorkTracking } from "../session/control/background-work/background-work.js"
@@ -21,6 +21,9 @@ export interface ChatRunner extends Runner, PooledRunner {
   /** Cuts the running turn and any running tool call and hands the turn to
    *  the person: the one resumable cut. False when nothing runs. */
   interrupt(): boolean
+  /** The save point of the current person's cut, even after the chat shows
+   *  idle. A pending question keeps its existing durable wait instead. */
+  readonly pendingPersonInterrupt?: Promise<void>
   /** Continues the interrupted turn or step from where it stopped, with no
    *  new message; false when nothing is interrupted or the runner ended.
    *  `announce` is false after a planned replacement's unseen cut, so the
@@ -78,32 +81,23 @@ export interface ChatRunner extends Runner, PooledRunner {
   resumeCommitted(): boolean
   /** See `ChatPorts.awaitOwedCapacity`. */
   awaitOwedCapacity(): Promise<boolean>
-  /** Whether a planned replacement would cut a turn now: a turn runs,
-   *  parked on background work included, and no one has cut it. A turn that
-   *  waits on a question is the person's, so no stop cuts it and its
-   *  question stays open. `interruptForReplacement` and a `replacement`
-   *  `prepareForShutdown` cut exactly this turn. Only the runner can answer: the session's published activity
+  /** Whether the runtime's stop would cut a turn now: a turn runs, parked on
+   *  background work included, and no one has cut it. A turn that waits on a
+   *  question is the person's, so no stop cuts it and its question stays
+   *  open. Only the runner can answer: the session's published activity
    *  reads idle once a turn's logical end is reported, and the loop can run
    *  a further request after that, such as the reply nudge that follows a
    *  silent launch of a background command. */
   holdsRunningTurn(): boolean
   /** The runtime's stop: a running turn ends as the runtime's interrupt
-   *  `by`, which a Resume continues, and an idle runner shelves its queued
-   *  input. A `replacement` stop ends the turn as the planned cut does. */
+   *  `by`, which its continuation or a Resume continues, and an idle runner
+   *  shelves its queued input. */
   prepareForShutdown(by: RuntimeInterruption): void
-  /** A planned replacement's cut: interrupts the running turn by the
-   *  runtime, including one parked on background work. The
-   *  caller moves held foreground commands to the background before this
-   *  cut, so it ends no command. Resolves when the turn is durable. True
-   *  when it interrupted a running turn. */
-  interruptForReplacement(): Promise<boolean>
-  /** An interrupt by `by` of the turn a planned replacement's cut ended,
-   *  which a successor still owes: nothing runs to cut, so it records the
-   *  turn end that names `by` over the cut and shows it as `interrupt`
-   *  does. Resolves once the record is durable, or, while the cut turn
-   *  still unwinds, once the record is queued behind that turn's own; or at
-   *  once with why it recorded nothing. */
-  interruptPlannedCut(by: ControlInterruption): Promise<PlannedCutInterrupt>
+  /** An interrupt by `by` of the turn that an exit cut and that the runtime
+   *  still owes: nothing runs to cut, so it records the turn end that names
+   *  `by` over the cut and shows it as `interrupt` does. Resolves once the
+   *  record is durable, or at once with why it recorded nothing. */
+  interruptExitCut(by: ControlInterruption): Promise<ExitCutInterrupt>
   terminateBackgroundWork(toolUseId: string): void
   releaseForegroundBash(toolUseId: string): boolean
   /** A planned replacement's move of every held foreground command, a

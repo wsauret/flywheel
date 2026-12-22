@@ -9,6 +9,7 @@ import { temporaryDirectories } from "../../../helpers/directories.js"
 import { makeWorkflowDeps } from "../workflow-host/_workflow-controller-fixtures.js"
 import { plainAgentTree } from "../../../helpers/workflow-view.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
+import { isHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 
 const dirs = temporaryDirectories()
 let context: ReturnType<typeof createSessionStoreTestContext>
@@ -16,6 +17,7 @@ let hosts: ReturnType<typeof createWorkflowHosts>
 let factory: ReturnType<typeof spyOn<typeof runnerModule, "createWorkflowRunner">>
 let calls: string[]
 let done: PromiseWithResolvers<WorkflowResult>
+let hostedBeforePrepare: boolean | undefined
 let disposing: PromiseWithResolvers<void>
 let disposeWait: Promise<void> | undefined
 let disposeError: Error | undefined
@@ -27,9 +29,13 @@ beforeEach(() => {
   disposing = Promise.withResolvers<void>()
   disposeWait = undefined
   disposeError = undefined
+  hostedBeforePrepare = undefined
   const runner: WorkflowRunner = {
     sessionId: "workflow",
-    prepare: async () => null,
+    prepare: async () => {
+      hostedBeforePrepare = await isHostedWorkflow(context.runtime.runSync(EventReaderService), "workflow")
+      return null
+    },
     run: () => done.promise,
     readQueue: async () => ({ attempts: [], tree: plainAgentTree([]), cursor: 0, status: "running", mutationLog: [] }),
     abort: async (cause) => { calls.push(`abort:${cause}`); done.resolve({ completed: false, attemptsCompleted: 0, attemptsTotal: 0, cost: 0, tokens: 0 }) },
@@ -45,8 +51,7 @@ beforeEach(() => {
     cut: async () => undefined,
     handBack: async () => ({ kind: "not_parked" }),
     continueHeldMessages: async () => {},
-    interruptForReplacement: async () => false,
-    interruptPlannedCut: async () => "ended",
+    interruptForExit: async () => {},
     stepModuleRuntimes: async () => undefined,
     stepBackgroundTasks: () => undefined,
     releaseForegroundBash: () => false,
@@ -60,12 +65,14 @@ beforeEach(() => {
   hosts = createWorkflowHosts({
     runtime: context.runtime,
     projectionReader: context.runtime.runSync(EventReaderService),
+    writer: context.runtime.runSync(EventStoreWriterService),
+    served: true,
     attachChildProjection: async () => { throw new Error("No agent starts in a collection lifecycle test") },
   })
 })
 
 afterEach(async () => {
-  await hosts.disposeAll(() => "runtime").catch(() => {})
+  await hosts.disposeAll("runtime").catch(() => {})
   factory.mockRestore()
   await context.cleanup()
 })
@@ -96,17 +103,29 @@ it("claims one host for concurrent start and resume and rejects another start wh
 it("disposes a prepared host before rejecting a publication failure", async () => {
   const release = Promise.withResolvers<void>()
   disposeWait = release.promise
+  let rejected = false
   const starting = hosts.start({ ...options(), onPrepared: () => { throw new Error("publication rejected") } })
-  await disposing.promise
-  expect(hosts.isRunning("workflow")).toBe(false)
-  release.resolve()
+  starting.catch(() => { rejected = true })
+  try {
+    await disposing.promise
+    expect(hosts.get("workflow")).toBeUndefined()
+    await expect(hosts.start(options())).rejects.toThrow("already has a live or draining host")
+    expect(rejected).toBe(false)
+  } finally {
+    release.resolve()
+  }
   await expect(starting).rejects.toThrow("publication rejected")
+  expect(hosts.isRunning("workflow")).toBe(false)
 })
 
 it("holds removal until acknowledgement and disposal both finish", async () => {
   const release = Promise.withResolvers<void>()
   disposeWait = release.promise
-  await hosts.start({ ...options(), onRunnerDone: () => { calls.push("acknowledged") } })
+  const input = options()
+  const reader = context.runtime.runSync(EventReaderService)
+  expect(await isHostedWorkflow(reader, input.sessionId)).toBe(false)
+  await hosts.start({ ...input, onRunnerDone: () => { calls.push("acknowledged") } })
+  expect(hostedBeforePrepare).toBe(true)
   let settled = false
   const aborting = hosts.abort("workflow", "person").then((result) => { settled = true; return result })
   await disposing.promise
@@ -138,25 +157,31 @@ it("routes background termination to the exact aggregate host", async () => {
   expect(calls).toEqual(["terminate:target"])
 })
 
-it("removes a completed host only after durable acknowledgement and disposal", async () => {
+it("drops a completed host and its hosted record only after acknowledgement and disposal", async () => {
   const release = Promise.withResolvers<void>()
   disposeWait = release.promise
   const finished = Promise.withResolvers<void>()
   hosts.onChange(() => { if (!hosts.allIds().length) finished.resolve() })
-  await hosts.start({ ...options(), onRunnerDone: () => { calls.push("acknowledged") } })
+  const input = options()
+  const reader = context.runtime.runSync(EventReaderService)
+  await hosts.start({ ...input, onRunnerDone: () => { calls.push("acknowledged") } })
   done.resolve({ completed: true, attemptsCompleted: 1, attemptsTotal: 1, cost: 0, tokens: 0 })
-  await disposing.promise
-  expect(hosts.allIds()).toEqual(["workflow"])
-  release.resolve()
+  try {
+    await disposing.promise
+    expect(hosts.allIds()).toEqual(["workflow"])
+    expect(await isHostedWorkflow(reader, input.sessionId)).toBe(true)
+  } finally { release.resolve() }
   await finished.promise
   expect(calls).toEqual(["acknowledged", "dispose"])
+  expect(await isHostedWorkflow(reader, input.sessionId)).toBe(false)
 })
 
-it("disposeAll aborts all aggregate hosts with the cause it names for each and refuses new starts", async () => {
+it("disposeAll cuts the host for exit, keeps its hosted record, and refuses new starts", async () => {
   const input = options()
   await hosts.start(input)
-  await hosts.disposeAll((id) => id === input.sessionId ? "replacement" : "runtime")
-  expect(calls).toContain("abort:replacement")
+  await hosts.disposeAll("exit")
+  expect(calls).toContain("abort:exit")
   expect(calls).toContain("dispose")
+  expect(await isHostedWorkflow(context.runtime.runSync(EventReaderService), input.sessionId)).toBe(true)
   await expect(hosts.start(input)).rejects.toThrow("closed")
 })

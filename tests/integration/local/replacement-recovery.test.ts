@@ -276,7 +276,9 @@ describe("process recovery across two projects", () => {
       if (!predecessor) throw new Error("no predecessor identity record")
       predecessorTree = await serviceTree(predecessor.pid)
       for (const [project, chat] of [[projectA, chatA], [projectB, chatB]] as const) {
-        expect(liveHolders(project, SERVING_GATE)).toEqual([predecessor.pid])
+        // The service and its executor of the project hold it.
+        expect(liveHolders(project, SERVING_GATE)).toHaveLength(2)
+        for (const pid of liveHolders(project, SERVING_GATE)) expect(predecessorTree).toContain(pid)
         const generationHolders = liveHolders(project, GENERATION_GATE)
         expect(generationHolders.length).toBeGreaterThan(0)
         for (const pid of generationHolders) expect(predecessorTree).toContain(pid)
@@ -322,7 +324,8 @@ describe("process recovery across two projects", () => {
       expect(predecessorTree).not.toContain(successor.pid)
       expect(isProcessAlive(successor.pid)).toBe(true)
       for (const [project, chat, key] of [[projectA, chatA, "a"], [projectB, chatB, "b"]] as const) {
-        expect(liveHolders(project, SERVING_GATE)).toEqual([successor.pid])
+        expect(liveHolders(project, SERVING_GATE)).toContain(successor.pid)
+        for (const pid of liveHolders(project, SERVING_GATE)) expect(predecessorTree).not.toContain(pid)
         // The executor registers its generation hold once it has opened the
         // store, so the tree is read beside the holders, not before them.
         const generationHolders = await until(`project ${key} generation held under the successor`, () => Promise.resolve(liveHolders(project, GENERATION_GATE)), (holders) => holders.length > 0)
@@ -362,8 +365,7 @@ describe("process recovery across two projects", () => {
       expect(readRuntimeIdentity(accountServeRecordPath(userDataRoot, LANE))?.pid).toBe(successor.pid)
       const heldTree = await serviceTree(successor.pid)
       for (const project of [projectA, projectB]) {
-        expect(liveHolders(project, SERVING_GATE)).toEqual([successor.pid])
-        for (const pid of liveHolders(project, GENERATION_GATE)) expect(heldTree).toContain(pid)
+        for (const gate of [SERVING_GATE, GENERATION_GATE]) for (const pid of liveHolders(project, gate)) expect(heldTree).toContain(pid)
       }
 
       // With both chats idle, a cutover request finds nothing to hold and

@@ -9,9 +9,12 @@ import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-id
 import { launchRuntimeClient } from "../../../src/cli/account-service/runtime-launch.js"
 import { SERVE_EXIT } from "../../../src/cli/account-service/serve-contract.js"
 import { serveLaneFor } from "../../../src/infra/platform/cli-subprocess.js"
-import { accountEventStoreDbFile, accountServeRecordPath, accountServeSocketPath, accountServeTokenPath, CURRENT_BUILD_LINK, resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
+import { accountServeRecordPath, accountServeSocketPath, accountServeTokenPath, CURRENT_BUILD_LINK, resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
 import { isSqliteBusyError } from "../../../src/infra/platform/files/sqlite-durability.js"
 import { openReadonlyEventReader } from "../../../src/infra/substrate/store/sqlite-event-store.js"
+import { asAsyncEventReadSurface } from "../../../src/infra/substrate/store/event-store-types.js"
+import { FLYWHEEL_DIR_NAME } from "../../../src/infra/platform/files/directory-authorities.js"
+import { listOwedWork } from "../../../src/orchestration/session/control/owed-work.js"
 import { createAccountAttachResponseReader, encodeAccountAttach } from "../../../src/protocol/runtime/account-attach.js"
 import type { FrontendOutputBlock, RuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
 import { defaultRoleSlots } from "../../../src/orchestration/config/models/role-selection.js"
@@ -25,9 +28,7 @@ import { MODEL, startReplacementProvider, TASKS, type ReplacementProvider, type 
 
 // The isolated account service is started through this process's bun, so it serves this process's lane.
 export const LANE = serveLaneFor(process.execPath)
-const CONTINUATION_KIND = "session.planned_continuation"
 const COMMAND_HANDOVER_KIND = "session.command_handover"
-const HANDOFF_KIND = "account.replacement_handoff"
 
 /** Each step has one budget so a stalled step names itself. */
 const STEP_MS = 30_000
@@ -80,6 +81,19 @@ export function readStoreFile<T>(file: string, read: (reader: ReturnType<typeof 
     // Synchronous, because every reader of the harness is: the other
     // process finishes its switch within milliseconds.
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, STORE_RETRY_MS)
+  }
+}
+
+/** The sessions and workflow runs of a project whose work the runtime owes
+ *  its continuation, as the product reads them from the store. */
+export async function owedWork(projectRoot: string): Promise<readonly string[]> {
+  const store = openReadonlyEventReader(resolveEventStoreDbFile(projectRoot))
+  try {
+    const { owed, unread } = await listOwedWork(asAsyncEventReadSurface(store), async () => {})
+    if (unread.length > 0) throw new AggregateError(unread.map(({ error }) => error), "owed work could not be read")
+    return owed.map((work) => work.kind === "workflow" ? work.workflowId : work.sessionId).sort()
+  } finally {
+    store.close()
   }
 }
 
@@ -251,7 +265,7 @@ export function requestAccountCutover(userDataRoot: string): Promise<"busy" | "r
 }
 
 /** One isolated account home with its fixture provider, the installed build
- *  its service reads, and the service's handoff state as a test reads it. */
+ *  its service reads, and what a service left as a test reads it. */
 export function createReplacementHarness(name: string) {
   // Canonical, because the service address is a hash of the account data root
   // string, and the temporary directory can be reached through a link.
@@ -362,12 +376,9 @@ export function createReplacementHarness(name: string) {
   const readStore = <T>(projectRoot: string, read: (reader: ReturnType<typeof openReadonlyEventReader>) => T): T =>
     readStoreFile(resolveEventStoreDbFile(projectRoot), read)
 
-  /** The live continuation rows of each session in a project's store. */
-  const continuationRows = (projectRoot: string, sessionIds: readonly string[]): Map<string, readonly { readonly [key: string]: unknown }[]> =>
-    readStore(projectRoot, (reader) => new Map(sessionIds.map((sessionId) => [sessionId, reader.readInFlight(sessionId, CONTINUATION_KIND).map((row) => row.payload)])))
-
-  /** Every continuation row a project's store holds, by session. */
-  const allContinuationSessions = (projectRoot: string): readonly string[] => readStore(projectRoot, (reader) => reader.sessionsWithInFlight(CONTINUATION_KIND))
+  /** Whether the last service left the project with something for the next
+   *  one to open it for. */
+  const leftOpen = (projectRoot: string): boolean => fs.existsSync(path.join(projectRoot, FLYWHEEL_DIR_NAME, "project-serving.open"))
 
   /** Every session of a project's store that holds a command handover row. */
   const handoverSessions = (projectRoot: string): readonly string[] => readStore(projectRoot, (reader) => reader.sessionsWithInFlight(COMMAND_HANDOVER_KIND))
@@ -426,8 +437,8 @@ export function createReplacementHarness(name: string) {
 
   /** Takes the write lock of `projectRoot`'s store, as another writer
    *  would, until the answer is called. The project's service reads the
-   *  store meanwhile, and each of its writes waits, so a cut that must write
-   *  a continuation row there cannot settle until then. */
+   *  store meanwhile, and each of its writes waits, so a stop that must
+   *  record a turn's end there cannot settle until then. */
   const lockStore = (projectRoot: string): (() => void) => {
     const db = new Database(resolveEventStoreDbFile(projectRoot))
     // The service may be writing when the test asks for the lock.
@@ -442,17 +453,6 @@ export function createReplacementHarness(name: string) {
     }
   }
 
-  /** The lane stores both the planned cut and each executor generation here.
-   * A live successor has a generation even after it retires the planned cut. */
-  const accountRows = (): readonly { readonly [key: string]: unknown }[] => {
-    const file = accountEventStoreDbFile(userDataRoot)
-    if (!fs.existsSync(file)) return []
-    return readStoreFile(file, (reader) => reader.readInFlight(`serve:${LANE}`, HANDOFF_KIND).map((row) => row.payload))
-  }
-  const handoffRows = () => accountRows().filter((row) => row.ownerStamps === undefined)
-  const generationRows = (projectRoot: string) => accountRows().filter((row) =>
-    row.ownerStamps !== undefined && Array.isArray(row.projectRoots) && row.projectRoots.includes(projectRoot))
-
   fs.mkdirSync(userDataRoot, { recursive: true })
   writeAccountConfig()
   setInstalledBuild("build-old", "0.9.0")
@@ -464,7 +464,7 @@ export function createReplacementHarness(name: string) {
     useChatModel: writeAccountConfig,
     setInstalledBuild, activateCurrentLink, makeProject, requestCutover, serviceListening, serviceIdentity,
     stopAccountService, killAccountServiceUncleanly, startSuccessor, replace, attach, attachWhileDraining,
-    readStore, toolUseIdFor, continuationRows, allContinuationSessions, handoverSessions, entriesCarrying, conversationEntryIds, handoffRows, generationRows, executorOf, lockStore,
+    readStore, toolUseIdFor, owedWork, leftOpen, handoverSessions, entriesCarrying, conversationEntryIds, executorOf, lockStore,
     async dispose(): Promise<void> {
       await stopAccountService()
       provider.stop()

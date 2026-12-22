@@ -4,8 +4,8 @@
  *
  * The unit that crosses a planned replacement is the running command: its
  * output is a log file and its exit status belongs to its own supervisor, so
- * neither moves. A host that closes for the replacement, in its executor's
- * stop or at the replacement's pause of it, writes one handover row per
+ * neither moves. A host that closes during its executor's stop for the
+ * replacement writes one handover row per
  * running command, tells the command's supervisor to hold the command alone,
  * and drops its registry entry. The host that the next build constructs for
  * the same conversation adopts each row's command into its registry, where
@@ -59,14 +59,10 @@ export interface CommandHandoverAuthority {
    *  channel, and whose build its supervisor holds live. */
   readonly userDataRoot: string
   readonly lane: ServeLane
-  /** The planned replacement this executor has heard, if any: the handoff
-   *  every row it writes names. Hearing it decides nothing by itself. */
-  handoffId(): string | undefined
-  /** Whether this executor's stop for the heard handoff has begun. Every host
-   *  that closes from then on closes for the replacement and hands its
-   *  commands over; a host that closes before it ends them, unless the
-   *  replacement's pause marked it. */
-  stopping(): boolean
+  /** Whether this executor's stop for a planned replacement has begun. Every
+   *  host that closes from then on hands its commands to the next build; a
+   *  host that closes at any other time ends them. */
+  handsOver(): boolean
   /** The container of the command of `stored`, which the executor's keeper
    *  gives up to the caller when it holds that command, once an adoption of
    *  it the keeper has under way finishes. The row still stands for the
@@ -111,12 +107,11 @@ interface KeeperCommandHost extends CommandHandoverScope {
  *  that ended first, or whose supervisor did not take it, ends here, and its
  *  completion is held for its conversation as its row retires. */
 export async function handOverCommands(host: CommandHandoverScope, commands: readonly ManagedCommand[]): Promise<void> {
-  const handoffId = host.authority.handoffId()
-  if (handoffId === undefined) return
-  await Promise.all(commands.map((command) => handOverCommand(host, handoffId, command)))
+  if (!host.authority.handsOver()) return
+  await Promise.all(commands.map((command) => handOverCommand(host, command)))
 }
 
-async function handOverCommand(host: CommandHandoverScope, handoffId: string, command: ManagedCommand): Promise<void> {
+async function handOverCommand(host: CommandHandoverScope, command: ManagedCommand): Promise<void> {
   const owned = command.owned
   if (owned === undefined) return
   const startedAt = performance.now()
@@ -124,7 +119,7 @@ async function handOverCommand(host: CommandHandoverScope, handoffId: string, co
   // One record per command, with the evidence of the decision and never the
   // command's text or output.
   const record = (outcome: string, reason?: string): void => {
-    const fields = { processId: command.meta.id, sessionId, pid: owned.pid, handoffId, outcome, ms: Math.round(performance.now() - startedAt), ...(reason === undefined ? {} : { reason }) }
+    const fields = { processId: command.meta.id, sessionId, pid: owned.pid, outcome, ms: Math.round(performance.now() - startedAt), ...(reason === undefined ? {} : { reason }) }
     if (reason === undefined) log.info("handed a command to the next build", fields)
     else log.warn("a command could not be handed to the next build; it ends with this runtime", fields)
   }
@@ -142,7 +137,6 @@ async function handOverCommand(host: CommandHandoverScope, handoffId: string, co
       reader: authority.projectionReader,
       writer: authority.writer,
       row: {
-        handoffId,
         sessionId,
         conversationId: host.conversationId,
         processId: command.meta.id,
@@ -261,7 +255,7 @@ async function adoptCommand(host: CommandHandoverHost, stored: StoredCommandHand
     }
   }
   log.info("adopted a handed-over command", {
-    processId: row.processId, sessionId: row.sessionId, pid: row.pid, handoffId: row.handoffId, holder: host.holder,
+    processId: row.processId, sessionId: row.sessionId, pid: row.pid, holder: host.holder,
     outcome: adoption.kind, ...(fromKeeper ? { from: "keeper" } : {}), row: rowState, ms: Math.round(performance.now() - startedAt),
   })
   return undefined

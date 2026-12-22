@@ -11,8 +11,8 @@ import { createConversationTree } from "../../../../../src/orchestration/session
 import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { createSessionManager, type SessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { authorizePlannedSessionContinuation, retirePlannedSessionContinuation } from "../../../../../src/orchestration/session/control/planned-session-continuation.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
+import { HOSTED_WORKFLOW_IN_FLIGHT_KIND, putHostedWorkflow } from "../../../../../src/orchestration/session/control/hosted-workflow-cell.js"
+import { interruptOwedWork } from "../../../../../src/orchestration/session/control/owed-work.js"
 import { loadQueueSnapshotFromReader } from "../../../../../src/workflows/vm/recovery/workflow-view.js"
 import { frontendAttempts, readWorkflowRunRecords } from "../../../../../src/orchestration/session/metadata/frontend-attempts.js"
 import { workflowCard, workflowCardCut, workflowCardSettled } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
@@ -288,10 +288,10 @@ describe("workflow card summaries", () => {
     expect((await later).summaries.get("workflow-tool")?.status).toBe("completed")
   })
 
-  /** The launched workflow as a planned replacement leaves it: its agent
+  /** The launched workflow as a served runtime leaves it on exit: its agent
    *  started, the cut recorded in the agent's conversation, and the abort
    *  returned the attempt to pending under paused control. */
-  async function cutByReplacement(reader: AsyncEventStateReadSurface) {
+  async function cutByExit(reader: AsyncEventStateReadSurface) {
     const writer = asAsyncEventWriter(store)
     const attemptId = (await loadQueueSnapshotFromReader(reader, "workflow-child"))?.attempts[0]?.id
     if (attemptId === undefined) throw new Error("expected an attempt")
@@ -304,48 +304,40 @@ describe("workflow card summaries", () => {
     ] } } })
     const tree = await createConversationTree({ conversationId: "step-conversation", sessionId: "workflow-child", store: reader, writer })
     await tree.appendMessage({ kind: "user", content: "Review the change.", origin: "human" })
-    const cut = interruptedTurnEnd("replacement")
+    const cut = interruptedTurnEnd("exit")
     await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(cut.pausedBy, false), origin: "system" }, turnEndEntryId(cut, "cut"))
     return tree
   }
-  test("a workflow that a planned replacement paused reads running while its successor owes it the continuation, and interrupted once a refused resume retires the row", async () => {
+  test.each(["runtime", "person"] as const)("a workflow cut by an exit reads as running until %s interrupts it", async (by) => {
     const { parent } = await parentWithChildren()
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
     const summaries = createWorkflowToolSummaryReader(reader, parent)
-    const tree = await cutByReplacement(reader)
+    const tree = await cutByExit(reader)
+    tree.dispose()
     expect((await measuredCard(summaries))?.status).toBe("paused")
 
-    await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { kind: "workflow", workflowId: "workflow-child" }, handoffId: "handoff" } })
+    await putHostedWorkflow(writer, "workflow-child")
     store.append({ ...childControl, type: "queue.state.changed", version: 1, timestamp: 44_000, payload: { status: "paused", cursor: 0 } })
     const owed = await measuredCard(summaries)
     expect(owed).toMatchObject({ status: "active" })
     expect(owed?.card?.phases).toMatchObject([{ key: "work:phase", state: "running", agents: [{ state: "running" }] }])
 
-    // A refused resume commits nothing: only the retired row says the run waits for a person again.
-    await retirePlannedSessionContinuation({ reader, writer, sessionId: "workflow-child" })
-    const refused = await summaries.replay()
-    expect([...refused.changedToolUseIds]).toEqual(["workflow-tool"])
-    expect(refused.summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: "runtime" })
-
-    // A person's interrupt over the cut still names the person while a successor owes the run.
-    await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { kind: "workflow", workflowId: "workflow-child" }, handoffId: "handoff-2" } })
-    const end = interruptedTurnEnd("person")
-    await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(end.pausedBy, false), origin: "system" }, turnEndEntryId(end, "person"))
-    tree.dispose()
-    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: "person" })
+    expect(await interruptOwedWork({ reader, writer, manager, id: "workflow-child", by })).toBe(true)
+    const interrupted = await summaries.replay()
+    expect([...interrupted.changedToolUseIds]).toEqual(["workflow-tool"])
+    expect(interrupted.summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: by })
   })
 
   test.each([
     ["first", "ends"],
     ["later", "ends"],
-    // The racing read fails at the read that the retirement raced.
+    // The racing read fails after the interrupt commits.
     ["later", "fails"],
-  ] as const)("a refused resume that retires the row while the %s read of an owed card runs, and that read %s, shows the run interrupted on the next read", async (read, outcome) => {
+  ] as const)("a workflow interrupted during the %s read of its card stays interrupted after that read %s", async (read, outcome) => {
     const { parent } = await parentWithChildren()
     const base = asAsyncEventReadSurface(store)
-    // Holds the next read of the child's continuation rows after it read
-    // them, until the test releases it.
+    // Holds the next read of the child's hosted cell after the store answered it.
     let hold: { readonly reached: () => void; readonly release: Promise<void> } | undefined
     let failRacingRead = false
     const reader: AsyncEventStateReadSurface = {
@@ -353,7 +345,7 @@ describe("workflow card summaries", () => {
       async readInFlight(id, kind, keyPrefix) {
         const rows = await base.readInFlight(id, kind, keyPrefix)
         const held = hold
-        if (held && id === "workflow-child" && kind === PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND) {
+        if (held && id === "workflow-child" && kind === HOSTED_WORKFLOW_IN_FLIGHT_KIND) {
           hold = undefined
           held.reached()
           await held.release
@@ -364,9 +356,9 @@ describe("workflow card summaries", () => {
     }
     const writer = asAsyncEventWriter(store)
     const summaries = createWorkflowToolSummaryReader(reader, parent)
-    const tree = await cutByReplacement(reader)
+    const tree = await cutByExit(reader)
     tree.dispose()
-    await authorizePlannedSessionContinuation({ reader, writer, continuation: { target: { kind: "workflow", workflowId: "workflow-child" }, handoffId: "handoff" } })
+    await putHostedWorkflow(writer, "workflow-child")
     if (read === "later") {
       // A measured card holds its members' totals, which the next read advances.
       expect((await measuredCard(summaries))?.status).toBe("active")
@@ -376,11 +368,11 @@ describe("workflow card summaries", () => {
     const reached = new Promise<void>((resolve) => { hold = { reached: resolve, release: new Promise((done) => { release = done }) } })
     const racing = summaries.replay()
     await reached
-    await retirePlannedSessionContinuation({ reader, writer, sessionId: "workflow-child" })
+    expect(await interruptOwedWork({ reader: base, writer, manager, id: "workflow-child", by: "runtime" })).toBe(true)
     failRacingRead = outcome === "fails"
     release()
     if (outcome === "fails") await expect(racing).rejects.toThrow("store read failed")
-    else expect((await racing).summaries.get("workflow-tool")?.status).toBe("active")
+    else expect((await racing).summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: "runtime" })
     expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: "runtime" })
   })
 

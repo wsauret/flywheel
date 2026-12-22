@@ -35,10 +35,15 @@ export async function cutChat(fixtureState: ReturnType<typeof laneFixture>, name
   if (session?.kind !== "chat") throw new Error("expected chat")
   const tree = await tryOpenConversationTree({ sessionId, conversationId: session.conversationId, store: reader, writer: store })
   if (!tree) throw new Error("missing tree")
+  const facts = createSessionFactWriter({ sessionId, writer: store })
   try {
     const asked = await tree.appendMessages([{ kind: "user", content: "unfinished", origin: "human" }])
     if (asked.kind !== "committed") throw asked.cause
-  } finally { tree.dispose() }
+    await facts.record({ type: "chat.turn.started", version: 1, actor: "flywheel", payload: { conversationId: session.conversationId } })
+  } finally {
+    facts.dispose()
+    tree.dispose()
+  }
   removeOwnerPid(sessionId, directories.projectRoot)
   return { sessionId, conversationId: session.conversationId }
 }

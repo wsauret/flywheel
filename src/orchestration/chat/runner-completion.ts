@@ -1,12 +1,23 @@
 import { failureTerminal, type AgentRunTerminal, type AgentToolInput } from "../agent-runtime/types.js"
 import { PersistenceWriteRefused } from "../../infra/substrate/store/event-store-types.js"
+import type { ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js"
 import type { ChatTurnEnding as ProtocolChatTurnEnding } from "../../protocol/session/chat-settlement-protocol-types.js"
 
 /** Owns the logical turn's durability barrier independently of runner attempts. */
-export function createChatTurnDurability(endTurn: () => Promise<void>, onFailure: (error: unknown) => void) {
+export function createChatTurnDurability(input: {
+  readonly endTurn: () => Promise<void>
+  readonly onFailure: (error: unknown) => void
+  readonly personCut: () => boolean
+  readonly writePersonInterrupt: () => Promise<ConversationMessage>
+}) {
   let durable = Promise.resolve()
   let turnSettlement: PromiseWithResolvers<void> | undefined
   let settlement: Pick<PromiseWithResolvers<void>, "resolve" | "reject"> | undefined
+  let personInterrupt: Promise<ConversationMessage> | undefined
+  const recordPersonInterrupt = (): Promise<ConversationMessage> => {
+    personInterrupt ??= input.writePersonInterrupt()
+    return personInterrupt
+  }
   const settle = (error?: unknown): void => {
     const pending = settlement
     if (!pending) return
@@ -18,6 +29,7 @@ export function createChatTurnDurability(endTurn: () => Promise<void>, onFailure
     begin(): void {
       turnSettlement ??= Promise.withResolvers<void>()
       if (settlement) return
+      personInterrupt = undefined
       const pending = Promise.withResolvers<void>()
       durable = pending.promise
       void durable.catch(() => {})
@@ -31,13 +43,21 @@ export function createChatTurnDurability(endTurn: () => Promise<void>, onFailure
       pending?.resolve()
     },
     awaitDurable: () => durable,
+    recordPersonInterrupt,
     async end(): Promise<void> {
+      const pending = settlement
+      const personCut = input.personCut()
       try {
-        await endTurn()
-        settle()
+        // Startup, a capacity wait, and shutdown can end a cut turn without
+        // parking its loop. The accepted interrupt outlives the loop either way.
+        if (personCut) await recordPersonInterrupt()
+        await input.endTurn()
+        // An interrupt can cut a background wait while its earlier save
+        // point drains. That drain cannot acknowledge the later cut.
+        if (settlement === pending && (personCut || !input.personCut())) settle()
       } catch (error) {
-        onFailure(error)
-        settle(error)
+        input.onFailure(error)
+        if (settlement === pending) settle(error)
         throw error
       }
     },

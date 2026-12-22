@@ -86,7 +86,7 @@ describe("waits outlive the run", () => {
   // The successor resumes the waiter before the chat it waits on, and the
   // child's resume holds the chat's runner first. The hold runs no turn of
   // the chat, so the chat has not yielded.
-  for (const [label, end] of [["a planned replacement cut", interruptedTurnEnd("replacement")], ["an unexpected exit ended", { reason: "crash" }]] as const satisfies readonly (readonly [string, TurnEnd])[]) {
+  for (const [label, end] of [["a served runtime stop cut", interruptedTurnEnd("exit")], ["an unexpected exit ended", { reason: "crash" }]] as const satisfies readonly (readonly [string, TurnEnd])[]) {
     test(`a restored wait on a chat whose last turn ${label} after it read the message stays open while a hold parks the chat, and its reply ends the wait once`, async () => {
       const here = project()
       const addressee = await here.manager.createChat({ name: "Addressee" })

@@ -1,6 +1,6 @@
 import { readAppVersion } from "../../../infra/update/distribution/app-version.js"
 import { ownBuildId } from "../../../infra/update/live-builds.js"
-import { readCapturedFacts, type InFlightSwap } from "../../../infra/substrate/store/event-store-types.js"
+import { readCapturedFacts } from "../../../infra/substrate/store/event-store-types.js"
 import { errorMessage as extractErrorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import { chatInputText, type ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
@@ -100,8 +100,7 @@ type RestartWorkflowResult =
  *  agents that it runs again. */
 type WorkflowResumeStart =
   | { readonly explicit: StoppedBy; readonly window?: ResumeWindow; readonly turnBudget?: TurnBudget }
-  | { readonly wake: "planned"; readonly authority?: InFlightSwap }
-  | { readonly wake: Exclude<WorkflowWake, WorkflowDeliveryAddress | "planned"> }
+  | { readonly wake: Exclude<WorkflowWake, WorkflowDeliveryAddress> }
 
 type TerminalControl =
   | { readonly kind: "open" }
@@ -334,7 +333,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
       // A capacity wake continues the waiting agents inside the live run, and
       // only them, so an agent whose wait outlived an earlier wake's start
       // continues at its own time (PI-MODEL-039).
-      if (wake !== undefined && wake !== "planned") {
+      if (wake !== undefined && wake !== "exit") {
         return { kind: "resumed", sessionId, continued: workflowHosts.get(sessionId)?.continueCapacity(wake.capacity) ?? new Set() }
       }
       // A person can start the successor's owed work first. Its live runner
@@ -423,14 +422,12 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     // The commit point of a new run. Its preparation commits the run's
     // control, so it comes after this point.
     window?.commit()
-    const authority = start && "authority" in start ? start.authority : undefined
     try {
       await workflowHosts.start({
         sessionId,
         workflow: admission.workflow,
         startMode: "operator_resume",
         wake: wake ?? address,
-        ...(authority === undefined ? {} : { continuationAuthority: authority }),
         ...(explicit === undefined ? {} : { explicitResume: explicit.turnBudget === undefined ? {} : { turnBudget: explicit.turnBudget } }),
         description,
         executionCwd,

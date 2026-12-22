@@ -63,7 +63,7 @@ export async function cleanup(): Promise<void> {
   cleanupProjectRoots()
   const dirs = new Set<string>()
   for (const ctx of contexts.splice(0)) {
-    await ctx.workflowHosts.disposeAll(() => "runtime")
+    await ctx.workflowHosts.disposeAll("runtime")
     await ctx.runtime.dispose()
     dirs.add(ctx.baseDir)
   }

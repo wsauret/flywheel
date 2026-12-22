@@ -29,32 +29,232 @@ function restartedExecutorDispatch(restarted: Promise<void>, executed: ExecutedT
 }
 
 describe("account project control interrupts", () => {
-  test("an interrupt ends the executor only once it is proven wedged, and names the session it interrupts", async () => {
+  test.each([true, false])("workflow Interrupt reaches the resolved attempt while paused (initially paused: %s)", async (initiallyPaused) => {
     const f = fixture()
-    const client = createProjectControlClient(f.options)
-    let answered = false
-    const interrupted = client.dispatch({ type: "chat.interrupt", sessionId: "one" }).then((result) => { answered = true; return result })
-    await Bun.sleep(20)
-    expect(answered).toBe(false)
-    expect(f.terminated).toEqual([])
-    f.wedged()
-    expect(await interrupted).toEqual({ ok: true, sessionId: "one" })
-    expect(f.terminated).toEqual([{ kind: "interrupt", sessionId: "one" }])
-    const workflow = client.dispatch({ type: "workflow.interrupt", workflowId: "two" })
-    await Bun.sleep(1)
-    f.wedged()
-    expect(await workflow).toEqual({ kind: "interrupt", interrupted: true })
-    expect(f.terminated).toEqual([{ kind: "interrupt", sessionId: "one" }, { kind: "interrupt", workflowInterrupt: { workflowId: "two", by: "person" } }])
-    await client.close()
+    const executor = privateExecutor()
+    const interrupts: unknown[] = []
+    const forwarded: unknown[] = []
+    const recovering = Promise.withResolvers<void>()
+    const recovered = Promise.withResolvers<void>()
+    if (initiallyPaused) f.pauseExecution()
+    const client = createProjectControlClient({
+      ...f.options,
+      state: { ...f.options.state, sessions: {
+        ...f.options.state.sessions,
+        async interruptOwed(id, attemptIds) {
+          interrupts.push({ id, attemptIds })
+          return true
+        },
+      } },
+      executor: {
+        ...executor.client,
+        dispatch: async (command) => {
+          forwarded.push(command)
+          f.pauseExecution()
+          throw new Error("generation ended")
+        },
+      },
+      awaitGenerationRecovery: async () => { recovering.resolve(); await recovered.promise },
+      generationRecovered: () => recovered.promise,
+      resolveWorkflowInterrupt: async (id, targets) => {
+        expect({ id, targets }).toEqual({ id: "flow", targets: ["left"] })
+        return { ok: true, attemptIds: ["left-1"] }
+      },
+    })
+    try {
+      const command = { type: "workflow.interrupt", workflowId: "flow", targets: ["left"] } as const
+      const result = client.dispatch(command)
+      await recovering.promise
+      expect(f.waitingInterrupts()).toBe(1)
+      expect(interrupts).toEqual([])
+      recovered.resolve()
+      expect(await result).toEqual({ kind: "interrupt", interrupted: true })
+      expect(interrupts).toEqual([{ id: "flow", attemptIds: ["left-1"] }])
+      expect(forwarded).toEqual(initiallyPaused ? [] : [command])
+      expect(f.waitingInterrupts()).toBe(0)
+    } finally {
+      recovered.resolve()
+      await client.close()
+      await executor.bus.clear()
+    }
   })
 
-  test("an interrupt the executor refuses carries its reason back, never escalates, and raises nothing", async () => {
+  test("chat Interrupt retries a detached channel and reaches the executor that a restart makes ready", async () => {
+    const executor = privateExecutor()
+    const f = fixture()
+    const restart = Promise.withResolvers<void>()
+    const waitingForSuccessor = Promise.withResolvers<void>()
+    const calls: string[] = []
+    const client = createProjectControlClient({
+      ...f.options,
+      executor: { ...executor.client, dispatch: runtimeDispatch({
+        "chat.interrupt": async ({ sessionId }) => {
+          calls.push(sessionId)
+          if (calls.length === 1) throw new ProjectExecutionChannelDetached(new Error("channel closed"))
+          if (calls.length === 2) {
+            f.pauseExecution(true)
+            throw new Error("generation ended")
+          }
+          waitingForSuccessor.resolve()
+          await restart.promise
+          return { ok: true, sessionId }
+        },
+      }) },
+    })
+    try {
+      const result = client.dispatch({ type: "chat.interrupt", sessionId: "chat" })
+      await waitingForSuccessor.promise
+      expect(f.waitingInterrupts()).toBe(1)
+      expect(f.interruptsAtRest).toEqual([])
+      f.resumeExecution()
+      restart.resolve()
+      expect(await result).toEqual({ ok: true, sessionId: "chat" })
+      expect(calls).toEqual(["chat", "chat", "chat"])
+      expect(f.waitingInterrupts()).toBe(0)
+    } finally {
+      restart.resolve()
+      await client.close()
+      await executor.bus.clear()
+    }
+  })
+
+  test("a successor that becomes ready during workflow target resolution receives the interrupt", async () => {
+    const f = fixture()
+    f.pauseExecution()
+    const resolving = Promise.withResolvers<void>()
+    const targets = Promise.withResolvers<void>()
+    const executor = privateExecutor()
+    const forwarded: unknown[] = []
+    const client = createProjectControlClient({
+      ...f.options,
+      resolveWorkflowInterrupt: async () => {
+        resolving.resolve()
+        await targets.promise
+        return { ok: true, attemptIds: ["step-1"] }
+      },
+      executor: { ...executor.client, dispatch: runtimeDispatch({
+        "workflow.interrupt": async (command) => {
+          forwarded.push(command)
+          return { kind: "interrupt", interrupted: true }
+        },
+      }) },
+    })
+    try {
+      const command = { type: "workflow.interrupt", workflowId: "flow", targets: ["step"] } as const
+      const reply = client.dispatch(command)
+      await resolving.promise
+      f.resumeExecution()
+      targets.resolve()
+      expect(await reply).toEqual({ kind: "interrupt", interrupted: true })
+      expect(forwarded).toEqual([command])
+      expect(f.interruptsAtRest).toEqual([])
+    } finally {
+      targets.resolve()
+      await client.close()
+      await executor.bus.clear()
+    }
+  })
+
+  test("a closing project refuses an in-flight interrupt without resending it", async () => {
+    const f = fixture()
+    const entered = Promise.withResolvers<void>()
+    const refused = Promise.withResolvers<void>()
+    const executor = privateExecutor()
+    let closing = false
+    let calls = 0
+    const client = createProjectControlClient({
+      ...f.options,
+      executionClosing: () => closing,
+      executor: { ...executor.client, dispatch: runtimeDispatch({
+        "chat.interrupt": async () => {
+          calls += 1
+          // Bound the probe if dispatch retries while ownership is unchanged.
+          if (calls > 1) f.resumeExecution()
+          entered.resolve()
+          await refused.promise
+          throw new Error("This project is closing.")
+        },
+      }) },
+    })
+    try {
+      const reply = client.dispatch({ type: "chat.interrupt", sessionId: "chat" })
+      await entered.promise
+      f.pauseExecution(true)
+      closing = true
+      refused.resolve()
+      expect(await reply).toEqual({ ok: false, error: "This project is closing." })
+      expect(calls).toBe(1)
+      expect(f.waitingInterrupts()).toBe(0)
+    } finally {
+      refused.resolve()
+      await client.close()
+      await executor.bus.clear()
+    }
+  })
+
+  test("a failed recovery is the workflow Interrupt answer, but the interrupt still applies after recovery", async () => {
+    const f = fixture()
+    f.pauseExecution()
+    const recovered = Promise.withResolvers<void>()
+    const applied = Promise.withResolvers<string>()
+    const client = createProjectControlClient({
+      ...f.options,
+      awaitGenerationRecovery: async () => { throw new Error("could not recover the generation") },
+      generationRecovered: () => recovered.promise,
+      state: { ...f.options.state, sessions: {
+        ...f.options.state.sessions,
+        async interruptOwed(id) { applied.resolve(id); return true },
+      } },
+    })
+    try {
+      expect(await client.dispatch({ type: "workflow.interrupt", workflowId: "flow" })).toEqual({
+        kind: "interrupt", interrupted: false, reason: "could not recover the generation",
+      })
+      expect(f.waitingInterrupts()).toBe(1)
+      recovered.resolve()
+      expect(await applied.promise).toBe("flow")
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+      expect(f.waitingInterrupts()).toBe(0)
+    } finally {
+      recovered.resolve()
+      await client.close()
+    }
+  })
+
+  test("a live interrupt registers as waiting until the executor answers", async () => {
+    const executor = privateExecutor()
+    const received = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<void>()
+    const f = fixture({ ...executor.client, dispatch: runtimeDispatch({
+      "chat.interrupt": async (command) => {
+        received.resolve()
+        await answer.promise
+        return { ok: true, sessionId: command.sessionId }
+      },
+    }) })
+    const client = createProjectControlClient(f.options)
+    try {
+      const interrupted = client.dispatch({ type: "chat.interrupt", sessionId: "one" })
+      await received.promise
+      expect(f.waitingInterrupts()).toBe(1)
+      expect(f.interruptsAtRest).toEqual([])
+      answer.resolve()
+      expect(await interrupted).toEqual({ ok: true, sessionId: "one" })
+      expect(f.waitingInterrupts()).toBe(0)
+    } finally {
+      answer.resolve()
+      await client.close()
+      await executor.bus.clear()
+    }
+  })
+
+  test("an interrupt the executor refuses carries its reason back and releases its waiter without a project alert", async () => {
     const executor = privateExecutor()
     const f = fixture({ ...executor.client, dispatch: async () => { throw new Error("execution request capacity exceeded") } })
     const client = createProjectControlClient(f.options)
     expect(await client.dispatch({ type: "chat.interrupt", sessionId: "one" })).toEqual({ ok: false, error: "execution request capacity exceeded" })
     expect(await client.dispatch({ type: "workflow.interrupt", workflowId: "one" })).toEqual({ kind: "interrupt", interrupted: false, reason: "execution request capacity exceeded" })
-    expect(f.terminated).toEqual([])
+    expect(f.waitingInterrupts()).toBe(0)
     expect(f.failures).toEqual([])
     await client.close()
     await executor.bus.clear()
@@ -67,7 +267,7 @@ describe("account project control interrupts", () => {
     expect(await client.dispatch({ type: "chat.interrupt", sessionId: "one" })).toEqual({ ok: true, sessionId: "one" })
     expect(await client.dispatch({ type: "subagent.interrupt", sessionId: "child" })).toEqual({ ok: true })
     expect(executor.commands).toEqual([])
-    expect(f.terminated).toEqual([])
+    expect(f.waitingInterrupts()).toBe(0)
     await client.close()
     await executor.bus.clear()
   })
@@ -94,7 +294,7 @@ describe("account project control interrupts", () => {
     expect(await answer).toEqual(interrupted)
     // Nothing reaches an executor, and none is ended.
     expect(executor.commands).toEqual([])
-    expect(f.terminated).toEqual([])
+    expect(f.waitingInterrupts()).toBe(0)
     await client.close()
     await executor.bus.clear()
   })
@@ -123,7 +323,7 @@ describe("account project control interrupts", () => {
     const interrupt = client.dispatch({ type: "chat.interrupt", sessionId: "one" })
     expect(await interrupt).toEqual({ ok: true, sessionId: "one" })
     expect(executor.commands).toEqual([{ type: "chat.interrupt", sessionId: "one" }])
-    expect(f.terminated).toEqual([])
+    expect(f.waitingInterrupts()).toBe(0)
     await client.close()
     await executor.bus.clear()
   })
@@ -141,12 +341,14 @@ describe("account project control interrupts", () => {
     const client = createProjectControlClient({ ...f.options, executionPaused: () => paused, restartScheduled: () => paused })
     const sent = client.dispatch({ type: "session.send", sessionId: "one", input: "hello" })
     const interrupt = client.dispatch({ type: "chat.interrupt", sessionId: "one" })
+    expect(f.waitingInterrupts()).toBe(1)
+    expect(executed.turn).toBe("none")
     paused = false
     restarted.resolve()
     expect(await sent).toEqual({ ok: true, sessionId: "one" })
     expect(await interrupt).toEqual({ ok: true, sessionId: "one" })
     expect(executed.turn).toBe("interrupted")
-    expect(f.terminated).toEqual([])
+    expect(f.waitingInterrupts()).toBe(0)
     await client.close()
     await executor.bus.clear()
   })
@@ -169,25 +371,7 @@ describe("account project control interrupts", () => {
     expect(await sent).toEqual({ ok: true, sessionId: "one" })
     expect(await interrupt).toEqual({ ok: true, sessionId: "one" })
     expect(executed.turn).toBe("interrupted")
-    expect(f.terminated).toEqual([])
-    await client.close()
-    await executor.bus.clear()
-  })
-
-  test("an interrupt waiting on a send that is never answered resolves once the generation is proven wedged", async () => {
-    // The generation the restart starts accepts the send and then stops
-    // answering. The interrupt's escalation is armed while it waits for the
-    // send, so the wedge ends that generation and the interrupt holds.
-    const executor = privateExecutor()
-    const f = fixture(executor.client)
-    const client = createProjectControlClient({ ...f.options, executionPaused: () => true, restartScheduled: () => true })
-    void client.dispatch({ type: "session.send", sessionId: "one", input: "hello" })
-    const interrupt = client.dispatch({ type: "chat.interrupt", sessionId: "one" })
-    await Bun.sleep(1)
-    f.wedged()
-    expect(await interrupt).toEqual({ ok: true, sessionId: "one" })
-    expect(f.terminated).toEqual([{ kind: "interrupt", sessionId: "one" }])
-    expect(executor.commands).toEqual([{ type: "session.send", sessionId: "one", input: "hello" }])
+    expect(f.waitingInterrupts()).toBe(0)
     await client.close()
     await executor.bus.clear()
   })
@@ -208,7 +392,7 @@ describe("account project control interrupts", () => {
     })
     const executor = privateExecutor()
     const f = fixture({ ...executor.client, dispatch })
-    const client = createProjectControlClient({ ...f.options, executionPaused: () => paused, awaitGenerationRecovery: () => recovered.promise })
+    const client = createProjectControlClient({ ...f.options, executionPaused: () => paused, awaitGenerationRecovery: () => recovered.promise, generationRecovered: () => recovered.promise })
     let settled: unknown
     const interrupt = client.dispatch({ type: "chat.interrupt", sessionId: "one" }).then((result) => { settled = result; return result })
     await dispatched.promise
@@ -219,7 +403,8 @@ describe("account project control interrupts", () => {
     expect(settled).toBeUndefined()
     recovered.resolve()
     expect(await interrupt).toEqual({ ok: true, sessionId: "one" })
-    expect(f.terminated).toEqual([])
+    expect(f.interruptsAtRest).toEqual([{ id: "one" }])
+    expect(f.waitingInterrupts()).toBe(0)
     expect(f.failures).toEqual([])
     await client.close()
     await executor.bus.clear()
@@ -240,7 +425,7 @@ describe("account project control interrupts", () => {
     const f = fixture({ ...executor.client, dispatch })
     const client = createProjectControlClient(f.options)
     expect(await client.dispatch({ type: "chat.interrupt", sessionId: "one" })).toEqual({ ok: true, sessionId: "one" })
-    expect(f.terminated).toEqual([])
+    expect(f.waitingInterrupts()).toBe(0)
     await client.close()
     await executor.bus.clear()
   })

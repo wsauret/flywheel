@@ -16,7 +16,7 @@ import { TASKS, toolResult } from "./_replacement-provider.js"
 import { answerChoice, childOf, createReplacementHarness, LANE, launchWorkflow, openChat, parentCard, sessionRow, sessionStatus, startHeldChat, systemRows, until, workflowMember, workflowParent, workflowState } from "./_replacement-harness.js"
 
 const harness = createReplacementHarness("replacement-continuation")
-const { tmp: TMP, accountHome, userDataRoot, provider, makeProject, setInstalledBuild, requestCutover, serviceListening, stopAccountService, killAccountServiceUncleanly, startSuccessor, replace, continuationRows, allContinuationSessions, handoverSessions, entriesCarrying, conversationEntryIds, handoffRows, lockStore, useChatModel, toolUseIdFor } = harness
+const { tmp: TMP, accountHome, userDataRoot, provider, makeProject, setInstalledBuild, requestCutover, serviceListening, stopAccountService, killAccountServiceUncleanly, startSuccessor, replace, owedWork, leftOpen, handoverSessions, entriesCarrying, conversationEntryIds, lockStore, useChatModel, toolUseIdFor } = harness
 const SERVING_GATE = `project-serving.${LANE}.lock`
 
 /** Whether the child's latest run completed after exactly one resume, read
@@ -78,6 +78,8 @@ interface ReplacementSessions {
   readonly stepMember: string
   readonly stepChild: string
   readonly followUp: string
+  /** The chats that launched `workflow` and `stepParent` and wait for them. */
+  readonly launchers: readonly string[]
   readonly shell: string
   readonly person: string
 }
@@ -95,7 +97,7 @@ afterAll(async () => {
 }, 60_000)
 
 describe("planned interruption and automatic continuation", () => {
-  test("a replacement waits for no shell command, interrupts everything else with its handoff, hands the running command over, and the successor resumes exactly that work with no client attached", async () => {
+  test("a replacement waits for no shell command, interrupts everything else, hands the running command over, and the successor resumes exactly that work with no client attached", async () => {
     const projectA = makeProject("project-a")
     const projectB = makeProject("project-b")
     prepareWorkspaceState({ accountHome, userDataRoot, projectRoot: projectA }).generation.release()
@@ -151,7 +153,8 @@ describe("planned interruption and automatic continuation", () => {
       const person = await startHeldChat(b, provider, "person")
       expect(await b.dispatch({ type: "chat.interrupt", sessionId: person })).toMatchObject({ ok: true })
       await until("person interrupt recorded", () => sessionRow(b, person), (row) => row.admittedActions.includes("chat.resume"))
-      sessions = { chat, parent, child, ask, workflow, stepParent, stepMember, stepChild, followUp, shell, person }
+      const launchers = [await workflowParent(a, workflow), await workflowParent(a, stepParent)]
+      sessions = { chat, parent, child, ask, workflow, stepParent, stepMember, stepChild, followUp, launchers, shell, person }
 
       // A newer build is installed, and the foreground command still runs.
       // Nothing delays the replacement: the cutover answers at once, and the
@@ -166,29 +169,14 @@ describe("planned interruption and automatic continuation", () => {
       await Promise.allSettled([firstA.dispose(), firstB.dispose()])
     }
 
-    // Each interrupted session holds one continuation row with the handoff
-    // id, the person's interrupt and the open question hold none, and the
-    // account's handoff row names both projects.
-    const [handoff, ...otherHandoffs] = handoffRows()
-    expect(otherHandoffs).toEqual([])
-    if (!handoff) throw new Error("no handoff row")
-    expect(Array.isArray(handoff.projectRoots) ? [...handoff.projectRoots].sort() : handoff.projectRoots).toEqual([projectA, projectB].sort())
-    const rowsA = continuationRows(projectA, [sessions.chat, sessions.child, sessions.ask, sessions.workflow, sessions.stepParent, sessions.stepChild, sessions.followUp, sessions.parent])
-    for (const [sessionId, kind] of [
-      [sessions.chat, "chat"], [sessions.child, "subagent"], [sessions.workflow, "workflow"],
-      [sessions.stepParent, "workflow"], [sessions.stepChild, "subagent"], [sessions.followUp, "chat"],
-    ] as const) {
-      expect(rowsA.get(sessionId)).toEqual([expect.objectContaining({ version: 3, target: kind === "workflow" ? { kind, workflowId: sessionId } : { kind, sessionId }, handoffId: handoff.handoffId })])
-    }
-    // A turn that waits on a question is the person's, not running work, so
-    // the cut leaves its question open (PI-REMOTE-020).
-    expect(rowsA.get(sessions.ask)).toEqual([])
-    // The parent waiting on its child is cut in silence and continues on the
-    // successor, where it waits for the child's result again.
-    expect(rowsA.get(sessions.parent)).toEqual([expect.objectContaining({ version: 3, target: { sessionId: sessions.parent, kind: "chat" }, handoffId: handoff.handoffId })])
-    const rowsB = continuationRows(projectB, [sessions.shell, sessions.person])
-    expect(rowsB.get(sessions.shell)).toEqual([expect.objectContaining({ version: 3, target: { sessionId: sessions.shell, kind: "chat" }, handoffId: handoff.handoffId })])
-    expect(rowsB.get(sessions.person)).toEqual([])
+    // Each interrupted session is owed its continuation. The person's
+    // interrupt is not, nor the open question: a turn that waits on a question
+    // is the person's, not running work, so the stop leaves its question open
+    // (PI-REMOTE-020). The parent waiting on its child is cut in silence and
+    // continues on the successor, where it waits for the child's result again.
+    expect(await owedWork(projectA)).toEqual([sessions.chat, sessions.child, sessions.workflow, sessions.stepParent, sessions.stepChild, sessions.followUp, sessions.parent, ...sessions.launchers].sort())
+    expect(await owedWork(projectB)).toEqual([sessions.shell])
+    expect([leftOpen(projectA), leftOpen(projectB)]).toEqual([true, true])
     // The command outlived the old service on its own supervisor, and one
     // handover row carries it to the successor.
     expect(() => process.kill(shellPid, 0)).not.toThrow()
@@ -208,7 +196,6 @@ describe("planned interruption and automatic continuation", () => {
     await until("children continued", async () => [provider.trace("child").requests, provider.trace("stepChild").requests], (counts) => counts.every((count) => count >= 2))
     await until("follow-up continued", async () => provider.trace("followUp").requests, (count) => count === 2)
     await until("step woke on its child's result", async () => provider.trace("stepParent").requests, (count) => count >= 3)
-    await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
     // The child under the step resumed once and finished before its step
     // sent its next request; the step went on in its own conversation from
     // its restored wait, never resumed by a message and never started again.
@@ -276,8 +263,8 @@ describe("planned interruption and automatic continuation", () => {
       expect(person.admittedActions).toContain("chat.resume")
       expect(await systemRows(secondB.client, sessions.person)).toContain("Interrupted")
       expect(provider.trace("person").continued).toBe(0)
-      expect(allContinuationSessions(projectA)).toEqual([])
-      expect(allContinuationSessions(projectB)).toEqual([])
+      expect(await owedWork(projectA)).toEqual([])
+      expect(await owedWork(projectB)).toEqual([])
       for (const key of ["chat", "workflow", "shell"] as const) expect(provider.trace(key).continued).toBe(1)
       for (const key of ["ask", "stepParent"] as const) expect(provider.trace(key).continued).toBe(0)
     } finally {
@@ -285,7 +272,7 @@ describe("planned interruption and automatic continuation", () => {
     }
   }, 300_000)
 
-  test("a crash during a planned continuation retries the cut request once without repeating either project's handoff", async () => {
+  test("a crash during a planned continuation retries the cut request once without repeating either project's work", async () => {
     // Two projects, one interrupted chat each. The successor continues each
     // project on its own, and project D's store is locked while it starts, so
     // a kill on the first continued request lands after it resumed project C
@@ -304,8 +291,8 @@ describe("planned interruption and automatic continuation", () => {
     } finally {
       await Promise.allSettled([firstC.dispose(), firstD.dispose()])
     }
-    expect(continuationRows(projectC, [firstChat]).get(firstChat)).toHaveLength(1)
-    expect(continuationRows(projectD, [secondChat]).get(secondChat)).toHaveLength(1)
+    expect(await owedWork(projectC)).toEqual([firstChat])
+    expect(await owedWork(projectD)).toEqual([secondChat])
 
     const continuedEntered = provider.holdContinuedRequests()
     const releaseD = lockStore(projectD)
@@ -316,18 +303,14 @@ describe("planned interruption and automatic continuation", () => {
     } finally {
       releaseD()
     }
-    // The resumed session's row went once its resume settled, before the
-    // resumed turn's request; the other project's row and the handoff remain
-    // for the next start.
+    // The next start finds the first chat's second cut as a crash; the other
+    // project still owes its first continuation.
     expect(provider.trace("first").continued).toBe(1)
     expect(provider.trace("second").continued).toBe(0)
-    expect(allContinuationSessions(projectC)).toEqual([])
-    expect(allContinuationSessions(projectD)).toEqual([secondChat])
-    expect(handoffRows()).toHaveLength(1)
+    expect(await owedWork(projectD)).toEqual([secondChat])
 
     provider.answerContinuedRequests()
     await startSuccessor(TMP)
-    await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
     await until("the next start recovered the cut request", async () => provider.trace("first").crashContinuations, (count) => count === 1)
     await until("second continued by the next start", async () => provider.trace("second").continued, (count) => count === 1)
     for (const [project, chat] of [[projectC, firstChat], [projectD, secondChat]] as const) {
@@ -342,8 +325,8 @@ describe("planned interruption and automatic continuation", () => {
     }
     expect(provider.trace("first")).toMatchObject({ requests: 3, continued: 1, crashContinuations: 1, crashRecorded: 1 })
     expect(provider.trace("second")).toMatchObject({ requests: 2, continued: 1, crashContinuations: 0, crashRecorded: 0 })
-    expect(allContinuationSessions(projectC)).toEqual([])
-    expect(allContinuationSessions(projectD)).toEqual([])
+    expect(await owedWork(projectC)).toEqual([])
+    expect(await owedWork(projectD)).toEqual([])
   }, 240_000)
 
   test("an ordinary graceful stop ends the foreground command and only the next start continues both turns once without a client", async () => {
@@ -366,13 +349,8 @@ describe("planned interruption and automatic continuation", () => {
     }
     expect(await serviceListening()).toBe(false)
     expect(handoverSessions(project)).toEqual([])
-    expect(handoffRows()).toEqual([])
-    const generation = harness.generationRows(project)
-    expect(generation).toEqual([expect.objectContaining({ handoffId: expect.any(String), projectRoots: [project] })])
-    expect([...allContinuationSessions(project)].sort()).toEqual([chat, shell].sort())
-    for (const rows of continuationRows(project, [chat, shell]).values()) {
-      expect(rows).toEqual([expect.objectContaining({ handoffId: generation[0]?.handoffId })])
-    }
+    expect(await owedWork(project)).toEqual([chat, shell].sort())
+    expect(leftOpen(project)).toBe(true)
     for (const key of ["stop", "stopShell"] as const) expect(provider.trace(key).requests).toBe(1)
 
     await startSuccessor(TMP)
@@ -387,8 +365,7 @@ describe("planned interruption and automatic continuation", () => {
         expect(provider.trace(key)).toMatchObject({ requests: 2, runtimeRecorded: 1, continued: 1, crashRecorded: 0, crashContinuations: 0 })
       }
       expect(provider.commandLaunchCount("stop-shell-1")).toBe(1)
-      expect(allContinuationSessions(project)).toEqual([])
-      await until("the stopped generation retired", async () => harness.generationRows(project), (rows) => rows.length === 1 && rows[0]?.handoffId !== generation[0]?.handoffId)
+      expect(await owedWork(project)).toEqual([])
     } finally {
       await second.dispose()
     }
@@ -517,7 +494,6 @@ describe("planned interruption and automatic continuation", () => {
     provider.releaseCommand(commandId)
     await until(`${key} successor received completed output`, async () => provider.trace(key).successorCompletedCommand, (count) => count > 0)
     expect(provider.trace(key).lastBody?.split("fixture-command-finished").length).toBe(2)
-    await until("handoff retired", async () => handoffRows().length, (count) => count === 0)
     expect(handoverSessions(project)).toEqual([])
     expect(provider.commandLaunchCount(commandId)).toBe(1)
     expect(provider.trace(key).commandLaunches).toBe(1)
@@ -560,7 +536,7 @@ describe("planned interruption and automatic continuation", () => {
     }
     // The paused step is not resumed, and its running command was handed over.
     expect(alive(shellPid)).toBe(true)
-    expect(continuationRows(project, [workflow]).get(workflow)).toEqual([])
+    expect(await owedWork(project)).not.toContain(workflow)
     expect(handoverSessions(project)).toEqual([member])
 
     provider.continueOnSuccessor("pausedStep")
@@ -622,7 +598,7 @@ describe("planned interruption and automatic continuation", () => {
       expect(await client.query({ type: "updateSnapshot" })).toBeDefined()
       const service = readRuntimeIdentity(accountServeRecordPath(userDataRoot, LANE))
       if (!service) throw new Error("no service identity record")
-      expect(sharedHoldersIn(flywheel, SERVING_GATE).pids).toEqual([service.pid])
+      expect(sharedHoldersIn(flywheel, SERVING_GATE).pids).toContain(service.pid)
     } finally {
       await attached?.dispose()
       flywheel.close()

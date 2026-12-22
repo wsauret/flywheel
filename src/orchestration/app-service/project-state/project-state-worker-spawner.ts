@@ -21,7 +21,7 @@ export interface ProjectStateWorkerSpawner {
   acquire(): ProjectStateClient
 }
 
-export function spawnProjectStateWorker(directories: ProjectDirectories, executionCwd: string, workerUrl: string | URL, onStartupStep?: (reached: StartupReached) => void, standby?: Pick<ProjectStateStandby, "take">, predecessorPids?: readonly number[], recovery?: ProjectStateWorkerInit["recovery"]): ProjectStateWorkerSpawner {
+export function spawnProjectStateWorker(directories: ProjectDirectories, executionCwd: string, workerUrl: string | URL, onStartupStep?: (reached: StartupReached) => void, standby?: Pick<ProjectStateStandby, "take">, continues = false): ProjectStateWorkerSpawner {
   const spawn = createBoundedWorkerSpawner("project-state")
   let active = false
   const acquire = (): ProjectStateClient => {
@@ -76,8 +76,7 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
       flywheel: "state.init",
       directories,
       executionCwd,
-      predecessorPids,
-      ...(recovery ? { recovery } : {}),
+      continues,
       port: channel.port2,
     }
     worker.postMessage(init, [channel.port2])

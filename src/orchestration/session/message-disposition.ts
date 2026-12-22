@@ -21,8 +21,9 @@ export type DeliveryOutcome =
   | { readonly status: "held"; readonly reason: "interrupted" | "no_reader" | "wake_limit" | "awaiting_answer"; readonly confirmedSubmissionIds?: readonly string[] }
   | { readonly status: "refused"; readonly reason: "settled" | "deleted" | "not_found" | "self" | "handing_off" }
 
-/** The state of a recipient as delivery reads it. */
-export type RecipientState = LiveRecipientState | "planned_cut" | "settled" | "deleted" | "not_found"
+/** The state of a recipient as delivery reads it. An exit of the runtime cut
+ *  an `exit_cut` recipient, and the runtime continues it. */
+export type RecipientState = LiveRecipientState | "exit_cut" | "settled" | "deleted" | "not_found"
 
 /** How a session reads to a caller of `list_sessions`. */
 export type SessionListState = "running" | "handing_off" | "idle" | "interrupted" | "closed" | "settled"
@@ -34,7 +35,7 @@ export function listState(state: RecipientState): SessionListState | undefined {
     case "running":
     case "waiting_on_work":
     case "between_steps":
-    case "planned_cut": return "running"
+    case "exit_cut": return "running"
     case "handing_off": return "handing_off"
     case "idle":
     case "awaiting_answer": return "idle"
@@ -65,7 +66,7 @@ export function messageDisposition(input: {
     case "settled": return { status: "refused", reason: "settled" }
     case "handing_off": return { status: "refused", reason: "handing_off" }
     case "running":
-    case "planned_cut":
+    case "exit_cut":
     case "between_steps": return { status: "delivered", startsTurn: false }
     case "idle":
     case "waiting_on_work":

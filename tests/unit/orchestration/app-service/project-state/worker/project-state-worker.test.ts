@@ -18,6 +18,7 @@ import { buildDurableSubagentCreated, buildSubagentPrompted } from "../../../../
 import { loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import { prepareSessionFactAppend } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { buildSessionContent } from "../../../../../../src/infra/substrate/session-content.js"
+import { CAPACITY_WAIT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/control/capacity-wait-cell.js"
 
 afterEach(closeFixtures)
 
@@ -30,7 +31,7 @@ describe("project state worker scheduler", () => {
     let previousImage = ""
     const { client, manager } = await fixture(undefined, async ({ manager: seedManager }) => {
       previousImage = await seedManager.createChat({ name: "previous image", initialState: "active" })
-    }, false, [process.pid])
+    })
     expect(await manager.read(previousImage)).toMatchObject({ lifecycleState: "inactive" })
     const held = await manager.createChat({ name: "current owner", initialState: "active" })
     await client.execution({ kind: "generation.admit", projectId: "p", generation: 1 })
@@ -125,9 +126,10 @@ describe("project state worker scheduler", () => {
     const changes: SessionMetadataChange[] = []
     const unsubscribe = client.sessions.subscribe((change) => changes.push(change))
     try {
-      for (const kind of ["workflow.launch", "session.planned_continuation"]) {
+      for (const kind of ["workflow.launch", CAPACITY_WAIT_IN_FLIGHT_KIND]) {
         const before = changes.length
-        const item = { sessionId: "s", events: [], inFlight: [{ op: "swap" as const, kind, key: "pending", expectedRaw: null, payload: { version: 1 } }] }
+        const payload = kind === CAPACITY_WAIT_IN_FLIGHT_KIND ? { version: 1, continuesAt: 12_345 } : { version: 1 }
+        const item = { sessionId: "s", events: [], inFlight: [{ op: "swap" as const, kind, key: "pending", expectedRaw: null, payload }] }
         expect(await client.control({ kind: "append", item })).toMatchObject({ kind: "stored", settlements: [{ kind: "stored" }] })
         expect(changes.slice(before)).toEqual([{ kind: "changed", sessionIds: ["s"] }])
         expect(await client.control({ kind: "append", item })).toMatchObject({ kind: "stored", settlements: [{ kind: "rejected" }] })
@@ -160,18 +162,6 @@ describe("project state worker scheduler", () => {
     expect(store.read({ aggregateId: "session:s" }).map((row) => row.payload)).toEqual([
       { generation: 1 }, { account: true }, { generation: 2 },
     ])
-  })
-
-  test("a recovery hears which sessions a person was interrupting when the account ended the generation", async () => {
-    const recovered: (readonly string[])[] = []
-    const { client } = await fixture(async (ids) => { recovered.push(ids) })
-    await client.execution({ kind: "generation.admit", projectId: "p", generation: 1 })
-    await client.execution({ kind: "generation.close", projectId: "p", generation: 1 })
-    expect(await client.execution({ kind: "generation.recover", projectId: "p", generation: 1, interruptedSessionIds: ["one"] })).toEqual({ kind: "ok" })
-    await client.execution({ kind: "generation.admit", projectId: "p", generation: 2 })
-    await client.execution({ kind: "generation.close", projectId: "p", generation: 2 })
-    await client.execution({ kind: "generation.recover", projectId: "p", generation: 2 })
-    expect(recovered).toEqual([["one"], []])
   })
 
   test("a recovery that cannot write fails as a write, and only unreadable history refuses as unsafe", async () => {
@@ -357,7 +347,7 @@ describe("project state read and write boundary", () => {
       conversationId: "new-conversation",
       name: "new",
     })).resolves.toBe("new-chat")
-    await expect(client.sessions.recoverStaleSessions()).resolves.toBe(1)
+    await expect(client.sessions.recoverOrphanedRuns()).resolves.toBe(1)
     expect(loadSubagentRunsFromEvents(store.read({
       aggregateId: "session:orphan",
       types: SUBAGENT_RUN_FACT_TYPES,

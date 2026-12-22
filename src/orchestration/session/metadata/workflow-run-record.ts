@@ -4,10 +4,10 @@ import type { WorkflowCapabilityBoundary, WorkflowLaunchBindingSchema, WorkflowR
 
 /** The control authority of an interrupter: a person, then the parent
  *  agent, then the runtime and every other cause. A lower rank wins. */
-export const interruptRank = (by: TurnInterruption): number => by === "person" ? 0 : by === "agent" ? 1 : 2
+export const interruptRank = (by: TurnInterruption | WorkflowRunCut["by"]): number => by === "person" ? 0 : by === "agent" ? 1 : 2
 
 /** Selects one cut with person-first control authority; equal actors retain their original evidence. */
-export function strongestInterrupt<T extends { readonly by: TurnInterruption }>(cuts: readonly (T | undefined)[]): T | undefined {
+export function strongestInterrupt<T extends { readonly by: TurnInterruption | WorkflowRunCut["by"] }>(cuts: readonly (T | undefined)[]): T | undefined {
   return cuts.filter((cut): cut is T => cut !== undefined).toSorted((a, b) => interruptRank(a.by) - interruptRank(b.by))[0]
 }
 import type { TurnInterruption } from "../conversation/turn-end-record.js"

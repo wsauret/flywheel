@@ -31,7 +31,7 @@ describe("project recovery of a chat whose question waits", () => {
     await holdQueuedBackgroundNotification(writer, sessionId, conversationId, "<background-command id=\"cmd-1\">finished</background-command>", "command:cmd-1")
     removeOwnerPid(sessionId, directories.projectRoot)
 
-    const recovery = await recoverProject({ directories, reader, writer }, "ownerless")
+    const recovery = await recoverProject({ directories, reader, writer })
 
     expect(recovery.sessionIds).toEqual([sessionId])
     expect(recovery.degraded).toEqual([])

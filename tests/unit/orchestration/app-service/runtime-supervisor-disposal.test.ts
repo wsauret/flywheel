@@ -117,15 +117,16 @@ describe("RuntimeSupervisor disposal", () => {
 
   // A stop decides an empty chat by whether a client holds the project as it
   // stops, never by whether a replacement planned it (PI-INTERACTION-075).
-  const stops = [{ planned: "an ordinary stop", handoff: undefined }, { planned: "a planned replacement's stop", handoff: "handoff-1" }]
-  const stoppingSupervisor = (clientsHold: boolean, handoff: string | undefined) => createRuntimeSupervisor({
+  const stops = [{ planned: "an ordinary stop", handsOver: false }, { planned: "a planned replacement's stop", handsOver: true }]
+  const stoppingSupervisor = (clientsHold: boolean, handsOver: boolean) => createRuntimeSupervisor({
     ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }),
     clientsHold: () => clientsHold,
-    replacementHandoff: () => handoff,
+    beginStop: () => handsOver,
+    served: true,
   })
 
-  test.each(stops)("$planned that no client holds the project through tombstones empty shells and deactivates committed ones in the same pass", async ({ handoff }) => {
-    const supervisor = stoppingSupervisor(false, handoff)
+  test.each(stops)("$planned that no client holds the project through tombstones empty shells and deactivates committed ones in the same pass", async ({ handsOver }) => {
+    const supervisor = stoppingSupervisor(false, handsOver)
     const blankId = await supervisor.openSessionRuntime()
     const committedId = await supervisor.openSessionRuntime()
     await expect(supervisor.sendChat(committedId, "keep me")).resolves.toEqual({ ok: true })
@@ -137,8 +138,8 @@ describe("RuntimeSupervisor disposal", () => {
     expect(ctx.sessionStore.allIds()).toEqual([])
   })
 
-  test.each(stops)("$planned that a client holds the project through keeps an empty shell for the tab that attaches it again", async ({ handoff }) => {
-    const supervisor = stoppingSupervisor(true, handoff)
+  test.each(stops)("$planned that a client holds the project through keeps an empty shell for the tab that attaches it again", async ({ handsOver }) => {
+    const supervisor = stoppingSupervisor(true, handsOver)
     const blankId = await supervisor.openSessionRuntime()
     // The tab's keeper attached the runner; the person has typed nothing.
     await supervisor.ensureChatRunner(blankId)

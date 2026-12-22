@@ -23,8 +23,7 @@ import { foldWorkflowMemberTotals, readHeldWorkflowMemberTotals, readWorkflowMem
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
 import { workflowMembershipReader, type WorkflowMember } from "../../../session/metadata/workflow-membership.js"
 import { readAttemptStarts, servedAttempts, type AttemptStarts } from "../../../../workflows/vm/host/attempt-conversations.js"
-import { awaitsPlannedContinuation, onPlannedContinuationRetired } from "../../../session/control/planned-session-continuation.js"
-import { readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
+import { awaitsContinuation } from "../../../session/control/owed-work.js"
 import type { ToolExecutionEntry } from "../../../session/runtime-facts/tool-execution-types.js"
 import { createAggregateWatch } from "./aggregate-watch.js"
 import { createFinalCards } from "./final-cards.js"
@@ -51,7 +50,6 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
   // every member advances.
   const watch = createAggregateWatch(reader)
   const finals = createFinalCards(reader, watch)
-  const continuationEvidence = { reader, projectionReader: reader, manager: { read: (id: string) => readSessionMetadata(reader, id) } }
   const summaries = new Map<string, ToolHistorySummary>()
   // Every card that states no proven entry, as its last read found it.
   const cards = new Map<string, CardEntry>()
@@ -91,14 +89,11 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
   // asks again, and an unmoved head has nothing new to read.
   let readThrough = -1
   // Children that the next read visits although no fact moved them: a
-  // final card whose entry a measurement built, and the card of a run whose
-  // planned continuation retired, which moves no aggregate, so a refused
-  // resume shows the run interrupted again.
+  // final card whose entry a measurement built.
   const dirty = new Set<string>()
-  const offRetired = onPlannedContinuationRetired(reader, (childId) => { dirty.add(childId) })
   // A transcript refresh asks again while a slow read runs; the refreshes
   // that wait share the next read, so a burst reads the children once more.
-  return { replay: createReadQueue(replay).read, dispose: offRetired }
+  return { replay: createReadQueue(replay).read }
 
   // A read consumes what moved the cards it visits, so a read that fails
   // leaves them to the next one.
@@ -278,8 +273,8 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
     const current = queue?.attempts[queue.cursor]?.lastConversationId
     const [agentTurnEnd, owed] = await Promise.all([
       current === undefined ? undefined : readChatTurnEnd(reader, current),
-      // Only control that a planned replacement paused can be owed.
-      queue?.status === "paused" ? awaitsPlannedContinuation(continuationEvidence, childId) : false,
+      // Only control that the runtime's stop paused reads as at rest while it is owed.
+      queue?.status === "paused" ? awaitsContinuation(reader, childId) : false,
     ])
     const cardState = evidence.unreadable ? UNREADABLE_PROGRESS_STATE : workflowCardState(owed ? "running" : queue?.status, agentTurnEnd, run.cut?.by)
     const summary: UntotalledSummary = {

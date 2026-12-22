@@ -1,4 +1,3 @@
-import { Schema } from "effect"
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
 import { resolveWorkflowAgentTarget, resolveWorkflowTargets, workflowAddresses, type WorkflowAddress, type WorkflowTargetResolution } from "../../../../protocol/client/work/workflow/workflow-addresses.js"
 import { workflowTreeIndex } from "../../../../protocol/client/work/workflow/workflow-outline.js"
@@ -7,7 +6,6 @@ import { addressReachesAgent, type AddressedAgent, type WorkflowMessageAddress }
 import { loadQueueSnapshotFromReader } from "../../../../workflows/vm/recovery/workflow-view.js"
 import type { WorkflowView } from "../../../../workflows/view/types.js"
 import type { WorkflowDeliveryAddress } from "../../conversation/addressed-workflow-messages.js"
-import type { ControlInterruption } from "../../conversation/turn-end-record.js"
 import { frontendAttempts } from "../../metadata/frontend-attempts.js"
 import { startedAgents } from "../../../../workflows/vm/host/host-commit-controller.js"
 import { attemptNodeIdOf } from "../../../../workflows/control-facts/graph-types.js"
@@ -96,29 +94,31 @@ export function workflowTargetRefusal(resolution: Extract<WorkflowTargetResoluti
  *  person sends from, which names that agent's item or named agent. */
 export type WorkflowTargets = readonly string[] | { readonly attemptId: string }
 
-/** The actor and exact coverage retained if the executor cannot answer.
- * Omitted attempts mean the whole run, including the space between attempts. */
-export const WorkflowInterruptSelectionSchema = Schema.Struct({
-  workflowId: Schema.NonEmptyString,
-  by: Schema.Literals(["person", "agent"]),
-  attemptIds: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
-})
-export type WorkflowInterruptSelection = typeof WorkflowInterruptSelectionSchema.Type
-
-/** Resolves an interrupt once against committed control before routing can lose the executor. */
+/** The started attempts that a person's interrupt of `targets` cuts, or
+ *  nothing for the whole run, read once from committed control before routing
+ *  can lose the executor. */
 export async function resolveWorkflowInterrupt(
   reader: AsyncEventStateReadSurface,
   workflowId: string,
-  by: ControlInterruption,
   targets?: readonly string[],
-): Promise<{ readonly ok: true; readonly selection: WorkflowInterruptSelection } | { readonly ok: false; readonly refusal: string }> {
-  if (!targets?.length) return { ok: true, selection: { workflowId, by } }
+): Promise<{ readonly ok: true; readonly attemptIds?: readonly string[] } | { readonly ok: false; readonly refusal: string }> {
+  if (!targets?.length) return { ok: true }
   const queue = await loadQueueSnapshotFromReader(reader, workflowId)
   const resolved = deliveryAddress(queue, targets, "interrupt")
   if (!resolved.ok) return resolved
-  const [first, ...rest] = startedAgents(queue).filter(({ agent }) => addressReachesAgent(resolved.address.addressedTo, agent))
-  if (first === undefined) return { ok: false, refusal: "No agents were interrupted." }
-  return { ok: true, selection: { workflowId, by, attemptIds: [first.attemptId, ...rest.map(({ attemptId }) => attemptId)] } }
+  const attemptIds = attemptsReached(queue, resolved.address)
+  return attemptIds.length === 0 ? { ok: false, refusal: "No agents were interrupted." } : { ok: true, attemptIds }
+}
+
+function attemptsReached(queue: WorkflowView | null, address: WorkflowDeliveryAddress): readonly string[] {
+  return startedAgents(queue).filter(({ agent }) => addressReachesAgent(address.addressedTo, agent)).map(({ attemptId }) => attemptId)
+}
+
+/** The started attempts that `address` reaches, or nothing when it reaches
+ *  the whole run. */
+export async function workflowAttemptsReached(reader: AsyncEventStateReadSurface, workflowId: string, address: WorkflowDeliveryAddress): Promise<readonly string[] | undefined> {
+  if (address.addressedTo.some(({ _tag }) => _tag === "workflow")) return undefined
+  return attemptsReached(await loadQueueSnapshotFromReader(reader, workflowId), address)
 }
 
 /** A person's message from the agent view of an attempt that its agent no

@@ -134,73 +134,53 @@ export function decodeProjectExecutorInitialization(value: unknown): ProjectExec
 const ReplacementStateSchema: Schema.Codec<ReplacementState> = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("none") }),
   Schema.Struct({ kind: Schema.Literal("requested"), blockers: Schema.Array(ReplacementBlockerSchema) }),
-  Schema.Struct({ kind: Schema.Literal("draining"), handoffId: NonEmptyString }),
+  Schema.Struct({ kind: Schema.Literal("draining") }),
 ])
 
 /** Lifecycle commands cannot execute arbitrary commands or advertise runtime success.
- *  `start` supplies the recovery handoff recorded for this generation.
- *  A planned replacement supplies its own handoff instead at the cut.
  *  `stop` says whether a client holds the project as it stops: each tab such
  *  a client shows attaches its session again, so the stop keeps an empty
  *  chat for it (ARCH-RUNTIME-024).
  *  `blockers` asks for the executor's replacement blockers under a request id;
- *  `replacement` tells the executor the account's current replacement state.
- *  The two handoff commands are a planned replacement's halves (ARCH-SESSIONS-039):
- *  `interrupt_for_replacement` cuts everything running with continuation
- *  authority for the handoff, and `continue_after_replacement`, sent to the
- *  successor's executor, resumes every session that handoff authorized. Each
- *  is answered by a `handoff` event under its id once the work is settled.
+ *  `replacement` tells the executor the account's current replacement state:
+ *  a stop after `draining` hands the running commands to the next build.
  *  `login_shell_path` hands down the PATH the account's login-shell probe
  *  found, whenever it arrives, so the executor never probes again.
  *  `capacity_wake_recorded` answers the executor's `capacity_wake` under its
  *  id once the account store holds the wake, or with the store's error.
- *  `continue_capacity_waits` asks the executor to continue every capacity
- *  wait no run of it holds (ARCH-SESSIONS-039); a `capacity_continued` event
+ *  `continue_saved_work` asks the executor to continue what the project
+ *  saved: commands that an earlier build handed over, work that an exit cut,
+ *  and due capacity waits (ARCH-SESSIONS-039). A `saved_work_continued` event
  *  under its id answers it.
  *  `processor_holds` is the complete set of this executor's containers that
  *  processor admission holds (ARCH-TOOLS-051), each with the number of heavy
  *  containers of every project that wait before it, sent whenever the set
  *  changes and again on every reattach. */
-const PROJECT_EXECUTOR_COMMAND_KINDS = ["start", "start_chat_default", "stop", "blockers", "replacement", "interrupt_for_replacement", "continue_after_replacement", "capacity_wake_recorded", "continue_capacity_waits", "login_shell_path", "processor_holds"] as const
+const PROJECT_EXECUTOR_COMMAND_KINDS = ["start", "start_chat_default", "stop", "blockers", "replacement", "capacity_wake_recorded", "continue_saved_work", "login_shell_path", "processor_holds"] as const
 const ProjectExecutorCommandSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("start"), chatDefault: RuntimeChatDefaultSchema, recoveryHandoffId: Schema.optionalKey(NonEmptyString) }),
+  Schema.Struct({ kind: Schema.Literal("start"), chatDefault: RuntimeChatDefaultSchema }),
   Schema.Struct({ kind: Schema.Literal("start_chat_default") }),
   Schema.Struct({ kind: Schema.Literal("stop"), clientsHold: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("blockers"), id: PositiveInteger }),
   Schema.Struct({ kind: Schema.Literal("replacement"), state: ReplacementStateSchema }),
-  Schema.Struct({ kind: Schema.Literals(["interrupt_for_replacement", "continue_after_replacement"]), id: PositiveInteger, handoffId: NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("capacity_wake_recorded"), id: PositiveInteger, error: Schema.optionalKey(NonEmptyString) }),
-  Schema.Struct({ kind: Schema.Literal("continue_capacity_waits"), id: PositiveInteger }),
+  Schema.Struct({ kind: Schema.Literal("continue_saved_work"), id: PositiveInteger }),
   Schema.Struct({ kind: Schema.Literal("login_shell_path"), path: NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("processor_holds"), held: Schema.Array(Schema.Struct({ token: NonEmptyString, ahead: NonNegativeInteger })) }),
 ])
-/** The rows a planned replacement's handoff holds in one project for the
- *  successor, as its executor's stop counted them: one continuation row per
- *  session to resume, one handover row per command to adopt. */
-const SuccessorRowsSchema = Schema.Struct({
-  continuations: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  handovers: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-})
-export type SuccessorRows = typeof SuccessorRowsSchema.Type
 
 /** `process` names the executor's own pid, once, as its first lifecycle
  *  event: the account names that pid in the record of an unexpected exit and
  *  keeps the executor's log files by it.
  *  `blockers` answers a request by its id, or reports a change with no id
- *  while a replacement is requested. `handoff` answers a handoff command with
- *  the sessions it interrupted or resumed, or with why it could not.
- *  `stopped` answers a stop; after a planned replacement's cut it counts the
- *  continuation rows and the handover rows the handoff holds in the project,
- *  so the account keeps the project in the handoff row when there is work to
- *  continue or a command to adopt, and names a project the phone held awake
- *  that hands commands over.
+ *  while a replacement is requested. `stopped` answers a stop.
  *  `capacity_wake` names the earliest continue time of the capacity waits
  *  the project owes (ARCH-SESSIONS-039), or null for none, under a request
  *  id that `capacity_wake_recorded` answers: before an agent writes the row
  *  of its wait, after a wait is withdrawn, and once the executor's start
  *  continued the waits an earlier executor left. The account opens the
  *  project at that time and asks it to continue them.
- *  `capacity_continued` answers `continue_capacity_waits`: how many due
+ *  `saved_work_continued` answers `continue_saved_work`: how many due
  *  waits are still owed by a continuation that could not start, the
  *  project's earliest owed time, and the earliest time of a wait the
  *  continuation left for later, at which the account wakes the project next.
@@ -216,13 +196,11 @@ const ProjectExecutorEventSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("process"), pid: PositiveInteger }),
   Schema.Struct({ kind: Schema.Literal("ready") }),
   Schema.Struct({ kind: Schema.Literal("heartbeat") }),
-  Schema.Struct({ kind: Schema.Literal("stopped"), successorRows: Schema.optionalKey(SuccessorRowsSchema) }),
+  Schema.Struct({ kind: Schema.Literal("stopped") }),
   Schema.Struct({ kind: Schema.Literal("failed"), reason: NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("blockers"), id: Schema.optionalKey(PositiveInteger), blockers: Schema.Array(ReplacementBlockerSchema) }),
-  Schema.Struct({ kind: Schema.Literal("handoff"), id: PositiveInteger, sessionIds: Schema.Array(NonEmptyString) }),
-  Schema.Struct({ kind: Schema.Literal("handoff"), id: PositiveInteger, error: NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("capacity_wake"), id: PositiveInteger, at: Schema.NullOr(NonNegativeInteger) }),
-  Schema.Struct({ kind: Schema.Literal("capacity_continued"), id: PositiveInteger, pending: NonNegativeInteger, at: Schema.NullOr(NonNegativeInteger), next: Schema.NullOr(NonNegativeInteger) }),
+  Schema.Struct({ kind: Schema.Literal("saved_work_continued"), id: PositiveInteger, pending: NonNegativeInteger, at: Schema.NullOr(NonNegativeInteger), next: Schema.NullOr(NonNegativeInteger) }),
   Schema.Struct({ kind: Schema.Literal("processor_claims"), claims: Schema.Array(Schema.Struct({ token: NonEmptyString, pid: PositiveInteger, order: NonNegativeInteger, exempt: Schema.Boolean })) }),
   Schema.Struct({ kind: Schema.Literal("command_failed"), command: Schema.optionalKey(Schema.Literals(PROJECT_EXECUTOR_COMMAND_KINDS)), id: Schema.optionalKey(PositiveInteger), reason: NonEmptyString }),
 ])

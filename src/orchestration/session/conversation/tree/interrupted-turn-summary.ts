@@ -48,10 +48,6 @@ export interface InterruptedWorkScope {
   readonly closingToolUseIds?: readonly string[]
 }
 
-/** Why the turn never reached its save point: the owning process died, or
- *  the user interrupted it and Flywheel ended that process to stop it. */
-export type InterruptedTurnReason = "crash" | "interrupted"
-
 interface ToolCall {
   readonly toolName: string
   readonly modelRequestId: string
@@ -196,10 +192,8 @@ export function hasInterruptedWork(work: InterruptedWork): boolean {
  *  standing order to "continue where you left off" would be wrong. The list is
  *  capped because this is orientation, not an inventory, and the tool timeline
  *  holds the rest. */
-export function interruptedWorkMessage(work: InterruptedWork, reason: InterruptedTurnReason = "crash", interruptedBy?: "agent"): string {
-  const parts = [reason === "crash"
-    ? "The process running this turn exited before the turn finished."
-    : `${interruptedBy === "agent" ? "The parent agent" : "The user"} interrupted this turn before it finished, and the process running it was ended to stop it.`]
+export function interruptedWorkMessage(work: InterruptedWork): string {
+  const parts = ["The process running this turn exited before the turn finished."]
   if (work.finishedTools.length > 0) parts.push(`Tools that finished: ${summarize(work.finishedTools)}.`)
   if (work.unconfirmedTools.length > 0) {
     parts.push(`Tools that were called but whose results were lost, so they may not have run: ${summarize(work.unconfirmedTools)}.`)
@@ -220,8 +214,8 @@ export function interruptedWorkMessage(work: InterruptedWork, reason: Interrupte
  *  record already there. Exactly-once without a lock: the id settles a
  *  concurrent double-write, and the boundary moving on the record's own
  *  commit settles every later interruption. */
-export function interruptedTurnEntryId(boundary: number, reason: InterruptedTurnReason = "crash", recovery = false, leafId?: string, interruptedBy?: "agent"): string {
-  const end: TurnEnd = reason === "interrupted" ? { reason: "paused", pausedBy: interruptedBy ?? "person" } : { reason, ...(recovery ? { recovery: true } : {}) }
+export function interruptedTurnEntryId(boundary: number, recovery = false, leafId?: string): string {
+  const end: TurnEnd = { reason: "crash", ...(recovery ? { recovery: true } : {}) }
   return turnEndEntryId(end, new Bun.CryptoHasher("sha256").update(`interrupted-turn:${boundary}${leafId === undefined ? "" : `:${leafId}`}`).digest("hex").slice(0, 8))
 }
 

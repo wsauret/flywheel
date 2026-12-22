@@ -14,9 +14,9 @@ function harness(refusal: string | undefined, blockers: () => Promise<readonly [
   const events: string[] = []
   const replacement = createReplacementOwner({
     blockers: async () => { events.push("blockers read"); return blockers() },
-    handOff: async () => { events.push("handed off") },
     retire: () => { events.push("retired") },
   })
+  replacement.subscribe((state) => { if (state.kind === "draining") events.push("draining") })
   const restart = createServiceRestart({ lane: "dev", refusal: () => refusal, replacement })
   return { events, replacement, restart }
 }
@@ -29,7 +29,7 @@ test("a restart with a starter is answered once the drain begins and before the 
   events.push("answered")
   await Bun.sleep(5)
 
-  expect(events).toEqual(["blockers read", "handed off", "answered", "retired"])
+  expect(events).toEqual(["blockers read", "draining", "answered", "retired"])
   expect(replacement.state).toMatchObject({ kind: "draining" })
   replacement.dispose()
 })

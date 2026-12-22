@@ -856,7 +856,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
       if (prepared.kind === "delete") {
         await ctx.executeChildSessionDeletion(await ctx.manager.admitDeletion(sessionId))
       } else {
-        await finalizeDisposition(ctx, sessionId, prepared)
+        await endActor(() => finalizeDisposition(ctx, sessionId, prepared))
       }
     },
     runtimeState() {

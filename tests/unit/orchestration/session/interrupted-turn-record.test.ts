@@ -97,7 +97,7 @@ describe("the record of an interrupted turn", () => {
     await writer.commitUserTurn("fix the parser");
     writer.beginTurn();
     await writer.recordCanonicalMessage(assistantToolUseMessage("call-1"));
-    await writer.commitTurnEnd("replacement");
+    await writer.commitTurnEnd("exit");
     await writer.recordCanonicalMessage(interruptedResult("call-1"));
     await writer.endTurn();
     const landed = await landedRecord({ reason: "paused", pausedBy: "runtime", planned: true });
@@ -114,7 +114,7 @@ describe("the record of an interrupted turn", () => {
     expect(record.content).toBe(await landedRecord({ reason: "paused", pausedBy: "runtime" }));
   });
 
-  it("keeps the user interrupt last even when the earlier replacement reads the branch more slowly", async () => {
+  it("keeps the user interrupt last even when the earlier exit cut reads the branch more slowly", async () => {
     await writer.commitUserTurn("fix the parser");
     writer.beginTurn();
     const readTail = ConversationTree.prototype.getBranchTail;
@@ -123,7 +123,7 @@ describe("the record of an interrupted turn", () => {
       await slowRead.promise;
       return readTail.call(this, decides);
     });
-    const cut = writer.commitTurnEnd("replacement");
+    const cut = writer.commitTurnEnd("exit");
     try {
       await writer.commitTurnEnd("person");
     } finally {

@@ -2,7 +2,7 @@ import { createMessagePortProcessEndpoint, type InternalProcessEndpoint, type li
 import { createLauncherScope, type GuardianControl, type GuardianLoss, type OwnershipClosure } from "../../../../src/infra/process-supervisor.js"
 import type { OwnedProcessExit } from "../../../../src/infra/supervision/launch/owned-subprocess.js"
 import type { TerminationCause } from "../../../../src/infra/process/container/process-container.js"
-import { createProjectExecutorClient } from "../../../../src/orchestration/app-service/executor/project-executor-client.js"
+import { createProjectExecutorClient, type ProjectExecutorClient } from "../../../../src/orchestration/app-service/executor/project-executor-client.js"
 import type { ProcessorAdmission } from "../../../../src/orchestration/app-service/executor/processor-governor.js"
 import { decodeProjectExecutorCommand, decodeProjectExecutorInitialization, encodeProjectExecutorCredential, type ProjectExecutorCommand } from "../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
 import { createProjectStateClient } from "../../../../src/orchestration/app-service/project-state/project-state-client.js"
@@ -59,9 +59,9 @@ async function settle(): Promise<void> {
 /** One project executor client over in-memory channels, a scripted executor
  *  on their far side, and a launcher whose container exits on command. */
 export function fixture(options: {
-  prepareRecovery?: (executorPid: number | undefined) => Promise<string>
   earlySupervisorDiagnostic?: ProcessDiagnosticRecord
-  stopDeadlineMs?: number; terminateWaits?: boolean; supervisorCannotRun?: boolean; readyAnswer?: Promise<void>; stopAnswer?: Promise<void>; stopSuccessorRows?: { readonly continuations: number; readonly handovers: number }; heartbeatIntervalMs?: number; blockersFailure?: string; blockersUnanswered?: boolean; handoffFailure?: string; guardianCloses?: OwnershipClosure[]; reattachDeadlineMs?: number; diagnostics?: boolean; rejectState?: boolean; wedged?: boolean; wrongCredential?: boolean; startupFailure?: boolean; executorPid?: number; projectRoot?: string; admission?: Promise<void>; guardianAdmission?: Promise<void>; guardianEntered?: () => void; listenerReady?: Promise<void>; chatDefaultStarted?: () => void; chatDefault?: RuntimeChatDefault; loginShellPath?: LoginShellPath; processorAdmission?: ProcessorAdmission } = {}) {
+  savedWork?: () => ReturnType<ProjectExecutorClient["continueSavedWork"]>
+  stopDeadlineMs?: number; terminateWaits?: boolean; supervisorCannotRun?: boolean; readyAnswer?: Promise<void>; stopAnswer?: Promise<void>; heartbeatIntervalMs?: number; blockersFailure?: string; blockersUnanswered?: boolean; guardianCloses?: OwnershipClosure[]; reattachDeadlineMs?: number; diagnostics?: boolean; rejectState?: boolean; wedged?: boolean; wrongCredential?: boolean; startupFailure?: boolean; executorPid?: number; projectRoot?: string; admission?: Promise<void>; guardianAdmission?: Promise<void>; guardianEntered?: () => void; listenerReady?: Promise<void>; chatDefaultStarted?: () => void; chatDefault?: RuntimeChatDefault; loginShellPath?: LoginShellPath; processorAdmission?: ProcessorAdmission } = {}) {
   const clock = manualClock()
   type Connection = { readonly peer: InternalProcessEndpoint<unknown, unknown>; readonly local: InternalProcessEndpoint<unknown, unknown> }
   const servers = new Map<string, () => Connection>()
@@ -73,6 +73,7 @@ export function fixture(options: {
   const loginShellPaths: string[] = []
   const processorHolds: Parameters<Parameters<ProcessorAdmission["join"]>[0]["send"]>[0][] = []
   const blockersRequests: number[] = []
+  const savedWorkRequests: number[] = []
   const launched = Promise.withResolvers<void>()
   const credentialsDelivered = Promise.withResolvers<void>()
   let launchCommand: readonly string[] | undefined
@@ -85,6 +86,14 @@ export function fixture(options: {
   let output: ReadableStreamDefaultController<Uint8Array> | undefined
   const stderr = options.diagnostics ? new ReadableStream<Uint8Array>({ start(controller) { output = controller } }) : undefined
   const endOutput = (): void => { try { output?.close() } catch { /* already closed */ } }
+  async function answerSavedWork(peer: Connection["peer"], id: number): Promise<void> {
+    savedWorkRequests.push(id)
+    const result = await Promise.resolve().then(() => options.savedWork?.() ?? { pending: 0, at: null, next: null }).then(
+      (answer) => ({ kind: "saved_work_continued", id, ...answer }),
+      (error: unknown) => ({ kind: "command_failed", command: "continue_saved_work", id, reason: String(error) }),
+    )
+    await peer.send(result)
+  }
   const listen: typeof listenInternalProcessChannel = (input) => {
     servers.set(input.path, () => {
       const pair = new MessageChannel()
@@ -138,7 +147,7 @@ export function fixture(options: {
           if (command.kind === "start_chat_default") options.chatDefaultStarted?.()
           if (command.kind === "stop" && !options.wedged) {
             await options.stopAnswer
-            await peer.send({ kind: "stopped", ...(options.stopSuccessorRows === undefined ? {} : { successorRows: options.stopSuccessorRows }) })
+            await peer.send({ kind: "stopped" })
           }
           if (command.kind === "blockers") {
             blockersRequests.push(command.id)
@@ -147,11 +156,7 @@ export function fixture(options: {
               ? { kind: "blockers", id: command.id, blockers: [] }
               : { kind: "command_failed", command: "blockers", id: command.id, reason: options.blockersFailure })
           }
-          if (command.kind === "interrupt_for_replacement" || command.kind === "continue_after_replacement") {
-            await peer.send(options.handoffFailure !== undefined
-              ? { kind: "command_failed", command: command.kind, id: command.id, reason: options.handoffFailure }
-              : { kind: "handoff", id: command.id, sessionIds: [`${command.kind}-session`] })
-          }
+          if (command.kind === "continue_saved_work") await answerSavedWork(peer, command.id)
         })
         if (options.executorPid !== undefined) void peer.send({ kind: "process", pid: options.executorPid })
         void peer.send({ kind: "heartbeat" })
@@ -209,6 +214,7 @@ export function fixture(options: {
     lifecyclePeer: () => connectionByKind.get("lifecycle")?.peer,
     /** The id of each blockers request the executor was sent, in order. */
     blockersRequests,
+    savedWorkRequests,
     /** What the launched executor was told in its initialization. */
     initialization: () => initialization,
     /** Settles once the executor process is launched. */
@@ -257,6 +263,7 @@ export function fixture(options: {
           if (command?.kind === "login_shell_path") loginShellPaths.push(command.path)
           if (command?.kind === "processor_holds") processorHolds.push(command.held)
           if (command?.kind === "blockers") await peer.send({ kind: "blockers", id: command.id, blockers: [] })
+          if (command?.kind === "continue_saved_work") await answerSavedWork(peer, command.id)
           if (command?.kind === "stop") await peer.send({ kind: "stopped" })
         })
       }
@@ -264,7 +271,6 @@ export function fixture(options: {
     acquire: () => createProjectExecutorClient({
       admit: () => options.admission ?? Promise.resolve(),
       projectId: "project", projectLabel: "project", generation: 1,
-      ...(options.prepareRecovery ? { prepareRecovery: options.prepareRecovery } : {}),
       directories: { userDataRoot: "/account/.flywheel", accountHome: "/account", projectRoot: options.projectRoot ?? "/project", executionCwd: "/project/sub" },
       endpoints: { control: "control", state: "state", output: "output", lifecycle: "lifecycle" },
       launcher: { scope, guardian, startGuardian: async () => {} }, listen, clock,

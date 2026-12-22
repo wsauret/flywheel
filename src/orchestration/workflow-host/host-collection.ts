@@ -4,19 +4,18 @@ import type { WorkflowView } from "../../workflows/view/types.js"
 import type { SessionManager } from "../session/manager.js"
 import type { AdmittedWorkflowDeps } from "../agent-runtime/runner/workflow-deps.js"
 import type { EventStoreRuntime } from "../../infra/substrate/store/event-store-effect.js"
-import type { AsyncEventStateReadSurface, InFlightSwap } from "../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js"
 import type { AttachChildSessionProjection } from "../module-contract/module-seams.js"
 import type { StoppedBy } from "../../protocol/runtime/app-service-types.js"
 import type { WorkflowInterruption } from "../session/conversation/turn-end-record.js"
 import type { WorkflowCompletionAcknowledgement, WorkflowResult, WorkflowWake, WorkflowRunner } from "./runner-types.js"
 
 /** Admitted inputs of an aggregate host. Started attempts publish their own sessions. */
-interface WorkflowStartOptions {
+export interface WorkflowStartOptions {
   wake?: WorkflowWake
   sessionId: string
   workflow: WorkflowDefinition
   startMode: "launch" | "operator_resume"
-  continuationAuthority?: InFlightSwap
   /** Set only on the start of an explicit Resume, by a person or the parent
    *  agent. It lifts the run's spent workflow budget limits (PI-AGENT-041),
    *  and its `turnBudget` is the budget of the agents that it reopens
@@ -43,12 +42,23 @@ export interface WorkflowRunnerFactoryOptions extends Omit<WorkflowStartOptions,
   onCoreCompleted?: (result: WorkflowResult) => Promise<WorkflowCompletionAcknowledgement>
 }
 
+/** The host closed while preparing, before it could hand off to the runner. */
+export class WorkflowStartClosed extends Error {
+  constructor(workflowId: string, readonly by: WorkflowInterruption) {
+    super(`Workflow ${workflowId} was released during preparation`)
+  }
+}
+
 /** Executor-owned host resources. Durable ownership and status stay in workflow facts. */
 export interface WorkflowHosts {
-  onChange(listener: () => void): () => void
+  onChange(listener: (workflowId: string) => void): () => void
   start(options: WorkflowStartOptions): Promise<string>
+  /** Reserves a fresh served host before `publish` writes the run with its
+   *  hosted duty. Both publication and preparation are joined on close. */
+  startServedLaunch?(workflowId: string, publish: () => Promise<void>, prepare: () => Promise<WorkflowStartOptions>): Promise<string>
   get(workflowId: string): WorkflowRunner | undefined
   allIds(): readonly string[]
+  /** A run is owned here once its host starts preparing. `get` reaches the runner once prepared. */
   isRunning(workflowId: string): boolean
   /** Resolves once the teardown of the run's host ends, at once when none
    *  runs. A host that tears down belongs to a run that ended. */
@@ -59,6 +69,6 @@ export interface WorkflowHosts {
   /** Aborts the run with `cause` and releases its host. */
   remove(workflowId: string, cause: WorkflowInterruption): Promise<void>
   refreshDeps(): Promise<void>
-  /** Closes the collection and aborts every run with the cause `causeOf` names for it. */
-  disposeAll(causeOf: (workflowId: string) => WorkflowInterruption): Promise<void>
+  /** Closes the collection and aborts every run with `cause`. */
+  disposeAll(cause: WorkflowInterruption): Promise<void>
 }

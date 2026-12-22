@@ -33,3 +33,20 @@ export function createOrderedLane(onIdle?: () => void): OrderedLane {
     contended: () => waiting > 0,
   }
 }
+
+/** One ordered lane for each key, which exists only while a task of the key
+ *  is queued. */
+export interface KeyedLanes {
+  run<T>(key: string, task: () => T | PromiseLike<T>): Promise<T>
+}
+
+export function createKeyedLanes(): KeyedLanes {
+  const lanes = new Map<string, OrderedLane>()
+  return {
+    run(key, task) {
+      const lane = lanes.get(key) ?? createOrderedLane(() => { lanes.delete(key) })
+      lanes.set(key, lane)
+      return lane.run(task)
+    },
+  }
+}

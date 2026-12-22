@@ -162,9 +162,10 @@ describe("chat turn stops", () => {
       try {
         await send(chat, "Go.")
         await until("the request", () => chat.model.requests.length === 1)
-        expect(await chat.supervisor.interruptSession(chat.sessionId, "person")).toBe(true)
-        // The scripted model ignores the abort signal, so its request ends here.
+        const interrupt = chat.supervisor.interruptSession(chat.sessionId, "person")
+        // The scripted model ignores the abort signal, so release it before awaiting the cut.
         gate.resolve()
+        expect(await interrupt).toBe(true)
         await until("the interrupt's park", async () => await runner(chat).messageState() === "interrupted")
         await quiesce()
         expect(stops(chat)).toEqual([])

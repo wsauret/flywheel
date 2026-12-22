@@ -492,7 +492,8 @@ describe("subagent Stop", () => {
     let unregister: (() => void) | undefined
     try {
       await child.stop(undefined, async () => {
-        await child.manager.publishActivation(child.childSessionId, [prepareSessionFactAppend(child.childSessionId, buildSubagentResumed({ childRunId: child.childRunId, authorizationId: "resume", continuation: 1 }))])
+        const expectedSeq = await child.reader.aggregateSeq(`session:${child.childSessionId}`) + 1
+        await child.manager.publishActivation(child.childSessionId, [prepareSessionFactAppend(child.childSessionId, buildSubagentResumed({ childRunId: child.childRunId, authorizationId: "resume", continuation: 1 }))], expectedSeq)
         unregister = registerTestChildRun(child.reader, {
           sessionId: child.childSessionId, runId: child.childRunId, parentSessionId: child.parentSessionId,
           parentConversationId: "parent-conversation", parentToolCallId: child.toolUseId,

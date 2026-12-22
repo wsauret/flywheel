@@ -131,8 +131,8 @@ describe("WorkflowController", () => {
       expect(start.mock.calls[1]?.[0].wake).toEqual(address)
       await controller.resumeWorkflow("saved-workflow")
       expect(start.mock.calls[2]?.[0].wake).toEqual(WHOLE_WORKFLOW)
-      await controller.resumeWorkflow("saved-workflow", WHOLE_WORKFLOW, { wake: "planned" })
-      expect(start.mock.calls[3]?.[0].wake).toBe("planned")
+      await controller.resumeWorkflow("saved-workflow", WHOLE_WORKFLOW, { wake: "exit" })
+      expect(start.mock.calls[3]?.[0].wake).toBe("exit")
     })
 
     it("hands back a named live agent while a sibling runs, and a capacity wake continues only the waiting agents of the live run", async () => {
@@ -147,7 +147,7 @@ describe("WorkflowController", () => {
       const address: WorkflowDeliveryAddress = { addressedTo: [{ _tag: "agent", nodeId: "agent", definitionId: "agent" }], label: "step agent" }
       expect(await controller.resumeWorkflow("live", address)).toEqual({ kind: "resumed", sessionId: "live" })
       expect(handBack).toHaveBeenCalledWith(address, {})
-      expect(await controller.resumeWorkflow("live", WHOLE_WORKFLOW, { wake: "planned" })).toEqual({ kind: "already_running", sessionId: "live" })
+      expect(await controller.resumeWorkflow("live", WHOLE_WORKFLOW, { wake: "exit" })).toEqual({ kind: "already_running", sessionId: "live" })
       expect(handBack).toHaveBeenCalledTimes(1)
       // A capacity wake continues only the waiting agents inside the live run, and says which continued.
       expect(await controller.resumeWorkflow("live", WHOLE_WORKFLOW, { wake: { capacity: new Set(["waiting", "not-opened"]) } })).toEqual({ kind: "resumed", sessionId: "live", continued: new Set(["waiting"]) })

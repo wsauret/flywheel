@@ -6,10 +6,9 @@ import { readOutcomeRecord, writeOutcomeRecord } from "../../../../../../src/inf
 import { EventStoreWriterService } from "../../../../../../src/infra/substrate/store/event-store-effect.js"
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { createCommandKeeper } from "../../../../../../src/orchestration/app-service/runtime/command-keeper.js"
-import { composeExecutorCommandHandover, sweepCommandHandovers, type ChatHostAttach } from "../../../../../../src/orchestration/app-service/executor/execution/executor-command-handover.js"
+import { adoptHandedOverCommands, composeExecutorCommandHandover } from "../../../../../../src/orchestration/app-service/executor/execution/executor-command-handover.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND, type CommandHandoverRow } from "../../../../../../src/orchestration/session/command-handover.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
-import { authorizePlannedSessionContinuation } from "../../../../../../src/orchestration/session/control/planned-session-continuation.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, type SupervisorTestContext } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { fakeContainer, handedOverRow } from "../../../agent-runtime/_command-handover-fixtures.js"
 
@@ -39,7 +38,7 @@ describe("the adoption sweep of a later executor generation", () => {
    *  says: still serving its channel, which answers the adoption, or ended
    *  with the record it kept. Answers the keeper the sweep gave the rest to. */
   async function sweep(attached: string[], running: (row: { readonly pid: number }) => boolean = () => false) {
-    const supervisor: ChatHostAttach["supervisor"] = {
+    const supervisor: Parameters<typeof adoptHandedOverCommands>[0]["supervisor"] = {
       activateSession: async () => true,
       ensureChatRunner: async (sessionId) => ({ adoptHandedOver: async () => { attached.push(sessionId) } }),
     }
@@ -51,7 +50,7 @@ describe("the adoption sweep of a later executor generation", () => {
         spawnOwned: async () => { throw new Error("nothing is launched") },
       },
     })
-    await sweepCommandHandovers({ ...handover, manager: ctx.manager, supervisor })
+    await adoptHandedOverCommands({ ...handover, manager: ctx.manager, supervisor, signal: new AbortController().signal })
     return keeper
   }
 
@@ -100,11 +99,8 @@ describe("the adoption sweep of a later executor generation", () => {
     await keeper.close()
   })
 
-  // The one that retires a row publishes, so the sweep needs no knowledge of
-  // which host a resume will construct.
-  test("settles the row of a session a successor still owes its continuation, and holds its one completion for the resumed host", async () => {
+  test("settles a handed-over command with no outcome record and holds its completion for the next host", async () => {
     await storeRow(stepRow({ recordPath: join(ctx.baseDir, "absent.outcome.json") }))
-    await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(ctx.store), writer: writer(), continuation: { target: { kind: "workflow", workflowId: "workflow-1" }, handoffId: "handoff-1" } })
 
     await sweep([])
 

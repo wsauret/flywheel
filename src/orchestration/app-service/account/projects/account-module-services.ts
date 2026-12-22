@@ -45,10 +45,9 @@ export interface AccountModuleService {
   /** Settles this module's dormant project resources before a live owner starts. */
   prepareProject?(projectRoot: string): Promise<void>
   /** The module's Keep Awake For Phone references, one per project a phone
-   *  woke. `held` answers whether it holds one for a project, which a planned
-   *  replacement's cut records for a project that hands commands over; `hold`
-   *  takes one for an open project until the project closes, which the
-   *  successor does for a project its handoff names so. */
+   *  woke. `held` answers whether the project's serving marker must keep it
+   *  across a stop. `hold` takes it again when the service opens a project
+   *  whose marker names it. */
   readonly phoneKeepAwake?: { held(projectRoot: string): boolean; hold(projectRoot: string): Promise<void> }
   /** Serves one request that a client sends this module on an account
    *  attach, which opens no project: sends each answer through `answer` and

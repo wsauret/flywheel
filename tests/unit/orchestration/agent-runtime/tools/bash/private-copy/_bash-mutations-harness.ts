@@ -125,7 +125,7 @@ export function bashMutationHarness(createDirectory: (prefix: string) => string)
     const launch = mutationSpawnProbe(mutate, () => launched.owned, mergeFile);
     const launching = createBackgroundExecutionOwner(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }), {
       ...conversation, holder: "conversation", deliver: async () => {},
-      authority: handoverAuthority({ reader: store, writer, stopping: true }),
+      authority: handoverAuthority({ reader: store, writer, handsOver: true }),
     });
     await createBashDefinition({
       shell: launching.shell,

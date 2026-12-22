@@ -179,7 +179,7 @@ Not: Claiming atomic publication across the file system and the store.
 
 ## ARCH-SUBSTRATE-032: Recovery claims at open and repairs lazily behind a write gate
 
-At project open or generation close, the state Worker claims recovery owed by proven-gone owners without replaying conversation history. It pauses affected active sessions and preserves capacity waits. One gate repairs each owed session before its first append or guarding read. Remaining repairs run in the background. Other sessions check ownership and pending work at load and may defer repair until first dependent use. With verified restore points, reopening and recovery read changes, requested windows and relevant evidence. Missing or stale proof requires rebuilding from the log. Unreadable sessions stay paused.
+At project open or generation close, the state Worker identifies recovery from proven-gone owners without writing or replaying conversation history. Sessions stay active until repaired and then rest unless they continue. One gate repairs each session before its first append or guarding read. Remaining repairs run in the background. Other sessions check ownership and pending work at load and may defer repair until first dependent use. With verified restore points, recovery reads changes, requested windows, and relevant evidence. Missing or stale proof requires rebuilding from the log. Unreadable sessions do not continue.
 
 ## ARCH-SUBSTRATE-036: Accepted input is durable before a reader sees it
 
@@ -224,7 +224,7 @@ The notification journal replays its aggregate strictly and stops on malformed f
 
 ## ARCH-SUBSTRATE-044: Crash recovery invents no turn and gives no standing orders
 
-An incomplete assistant message from a dead process stays canonical history at a continuation or tail boundary, without an invented user turn. Its interruption record separates tools with a recorded result from tools that were only called, and a turn that stopped on a question gets no such record. Restored queued user words return as user entries, and restored background notifications return as model-visible system entries. Only recorded continuation authority (ARCH-SESSIONS-039) continues a recovered turn, never a history entry.
+An incomplete assistant message from a dead process stays canonical history at a continuation or tail boundary, without an invented user turn. Its interruption record separates tools with a recorded result from tools that were only called, and a turn that stopped on a question gets no such record. Restored queued user words return as user entries, and restored background notifications return as model-visible system entries. Saved execution state decides whether a recovered turn continues. A history entry cannot start it on its own (ARCH-SESSIONS-039).
 Because: Claiming that a call without a recorded result ran would steer the resuming model to skip work that never happened, and a standing order to continue would outlive its turn.
 
 ## ARCH-SUBSTRATE-045: The kernel orders migrations and modules transform

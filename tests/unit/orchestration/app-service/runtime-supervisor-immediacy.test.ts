@@ -112,7 +112,8 @@ describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () =>
         releaseForegroundBash: id => controller.release(id), transferForegroundForReplacement: () => controller.transferForReplacement(),
       },
     })
-    const supervisor = createRuntimeSupervisor({ ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }), replacementHandoff: () => "handoff" })
+    const supervisor = createRuntimeSupervisor({ ...supervisorBaseDeps(ctx), served: true, beginStop: () => true })
+    let stop: Promise<void> | undefined
     try {
       const hold = controller.register("toolu_bash")
       expect(ctx.sessionStore.get(sessionId)?.activeForegroundBashToolCallIds).toEqual(["toolu_bash"])
@@ -123,15 +124,15 @@ describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () =>
       hold.cleanup()
 
       const held = controller.register("toolu_replaced")
-      const cut = supervisor.interruptForReplacement("handoff")
+      stop = supervisor.disposeAll()
       await expect(held.released).resolves.toBe("replacement")
       expect(ctx.sessionStore.get(sessionId)?.activeForegroundBashToolCallIds).toEqual([])
       held.cleanup()
-      await cut
+      await stop
     } finally {
       unregister()
       controller.dispose()
-      await supervisor.disposeAll()
+      await (stop ?? supervisor.disposeAll())
     }
   })
 
@@ -252,23 +253,58 @@ describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () =>
     expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("inactive")
   })
 
-  test("disposeAll shelves every session's turn before it joins any settlement", async () => {
+  test("a stop shelves every turn and ends each runner before it writes that session's outcome", async () => {
     const order: string[] = []
-    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId, {
-      interrupt: () => { order.push(`interrupt:${deps.sessionId}`); return true },
+    const disposals = new Map<string, PromiseWithResolvers<void>>()
+    const finishDisposal = Promise.withResolvers<void>()
+    const deps = supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async ({ sessionId }) => mockRunner(sessionId, {
+      interrupt: () => { order.push(`interrupt:${sessionId}`); return true },
       // The teardown verb, not interrupt: only Escape records user intent.
-      prepareForShutdown: () => { order.push(`shelve:${deps.sessionId}`) },
-      dispose: async () => { order.push(`dispose:${deps.sessionId}`) },
-    }))
+      prepareForShutdown: () => { order.push(`shelve:${sessionId}`) },
+      dispose: async () => {
+        disposals.get(sessionId)?.resolve()
+        await finishDisposal.promise
+        order.push(`disposed:${sessionId}`)
+      },
+    }) })
+    const supervisor = createRuntimeSupervisor({
+      ...deps, clientsHold: () => true, served: true,
+      manager: {
+        ...ctx.manager,
+        async updateChatMetadata(id, metadata) {
+          order.push(`metadata:${id}`)
+          await ctx.manager.updateChatMetadata(id, metadata)
+        },
+        async updateLifecycleState(id, state) {
+          order.push(`${state}:${id}`)
+          await ctx.manager.updateLifecycleState(id, state)
+        },
+      },
+    })
     const first = await supervisor.openSessionRuntime()
     await supervisor.ensureChatRunner(first)
     const second = await supervisor.openSessionRuntime()
     await supervisor.ensureChatRunner(second)
+    order.length = 0
+    for (const id of [first, second]) {
+      disposals.set(id, Promise.withResolvers<void>())
+      ctx.sessionStore.updateChatEntry(id, { providerConversationId: `provider-${id}` })
+    }
 
-    await supervisor.disposeAll()
+    const stop = supervisor.disposeAll()
+    try {
+      await Promise.all([...disposals.values()].map(({ promise }) => promise))
+      expect(order.toSorted()).toEqual([`shelve:${first}`, `shelve:${second}`].toSorted())
+      for (const id of [first, second]) expect((await ctx.manager.read(id))?.lifecycleState).toBe("active")
+    } finally {
+      finishDisposal.resolve()
+      await stop
+    }
 
-    expect(order.slice(0, 2).toSorted()).toEqual([`shelve:${first}`, `shelve:${second}`].toSorted())
-    expect(order.slice(2).toSorted()).toEqual([`dispose:${first}`, `dispose:${second}`].toSorted())
+    for (const id of [first, second]) {
+      expect(order.filter((step) => step.endsWith(`:${id}`))).toEqual([`shelve:${id}`, `disposed:${id}`, `metadata:${id}`, `inactive:${id}`])
+      expect(await ctx.manager.read(id)).toMatchObject({ lifecycleState: "inactive", providerConversationId: `provider-${id}` })
+    }
   })
 
   test("a failed session-store disposal does not skip the sessions' own settlement", async () => {

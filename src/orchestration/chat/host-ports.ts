@@ -50,6 +50,7 @@ export interface ChatPorts {
    *  time (PI-MODEL-039). False when nothing is owed ahead, a turn runs, or
    *  the runner has ended. */
   awaitOwedCapacity(): Promise<boolean>
+  /** Cuts the turn by the person, including a turn still starting or waiting for capacity. */
   interruptGeneration(): boolean
   /** Whether a turn runs in the turn slot and no one cut it: from its start
    *  until the loop parks with its turn answered and nothing running for it,

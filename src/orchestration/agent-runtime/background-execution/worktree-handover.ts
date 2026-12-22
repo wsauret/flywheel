@@ -21,11 +21,11 @@ const log = Log.create({ service: "command-handover" });
 
 export const CREATED_WORKTREES_IN_FLIGHT_KIND = "session.created_worktrees";
 
-/** Writes the record for the next build, when this host closes for a heard
- *  handoff and its commands created a worktree. Never rejects: a record that
+/** Writes the record for the next build, when this host closes for a
+ *  planned replacement and its commands created a worktree. Never rejects: a record that
  *  cannot be written costs only the reminder. */
 export async function handOverCreatedWorktrees(host: CommandHandoverScope, worktrees: readonly CreatedWorktree[]): Promise<void> {
-  if (worktrees.length === 0 || host.authority.handoffId() === undefined) return;
+  if (worktrees.length === 0 || !host.authority.handsOver()) return;
   try {
     await host.authority.writer.putInFlight(host.sessionId, CREATED_WORKTREES_IN_FLIGHT_KIND, host.conversationId, { version: 2, conversationId: host.conversationId, worktrees });
     log.info("handed the created-worktree record to the next build", { sessionId: host.sessionId, conversationId: host.conversationId, count: worktrees.length });

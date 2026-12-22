@@ -19,12 +19,12 @@ describe("AccountService monotonic lifecycle", () => {
     let disposals = 0
     const service = createAccountService({
       canonicalizeProjectRoot: (root) => root,
-      claimProject: async () => { events.push("claim"); return () => { events.push("release") } },
+      claimProject: async () => { events.push("claim"); return { continues: false, release() { events.push("release") }, leave() {} } },
       recordTrustedAttach: async () => {},
-      openProject: async (_root, _phase, _exclusive, ownership) => {
+      openProject: async (_root, _phase, _claim, own) => {
         opens++
         const runtime = { dispose: async () => { events.push("dispose"); if (++disposals === 1) throw rollback } }
-        ownership.own(runtime)
+        own(runtime)
         if (opens === 1) throw transport
         return runtime
       },
@@ -52,9 +52,9 @@ describe("AccountService monotonic lifecycle", () => {
     let disposals = 0
     const service = createAccountService({
       canonicalizeProjectRoot: (root) => root,
-      claimProject: async () => { events.push("claim"); return () => { events.push("release") } },
+      claimProject: async () => { events.push("claim"); return { continues: false, release() { events.push("release") }, leave() {} } },
       recordTrustedAttach: async () => {},
-      openProject: async (root, _phase, _exclusive, ownership) => {
+      openProject: async (root, _phase, _claim, own) => {
         const runtime = createProjectRuntime({
           projectRoot: root,
           idleGraceMs: 1,
@@ -72,7 +72,7 @@ describe("AccountService monotonic lifecycle", () => {
             if (++disposals === 1) throw rollback
           },
         })
-        ownership.own(runtime)
+        own(runtime)
         await startup.promise
         return runtime
       },
@@ -98,19 +98,19 @@ describe("AccountService monotonic lifecycle", () => {
     }
   })
 
-  test.each([true, false])("a project claim is held through close and passes exclusive=%s to open", async (exclusive) => {
+  test.each([true, false])("a project claim is held through close and passes continues=%s to open", async (continues) => {
     const events: string[] = []
     const service = createAccountService({
       canonicalizeProjectRoot: (root) => root,
-      claimProject: async (root) => { events.push(`claim ${root}`); return Object.assign(() => { events.push(`release ${root}`) }, { exclusive }) },
-      openProject: async (root, _phase, exclusiveClaim) => { events.push(`open ${root} ${exclusiveClaim}`); return { dispose: async () => { events.push(`dispose ${root}`) } } },
+      claimProject: async (root) => { events.push(`claim ${root}`); return { continues, release() { events.push(`release ${root}`) }, leave() {} } },
+      openProject: async (root, _phase, claim) => { events.push(`open ${root} ${claim.continues}`); return { dispose: async () => { events.push(`dispose ${root}`) } } },
       recordTrustedAttach: async () => {},
     })
     service.openAdmission()
     await service.open("/project")
-    expect(events).toEqual(["claim /project", `open /project ${exclusive}`])
+    expect(events).toEqual(["claim /project", `open /project ${continues}`])
     await service.close("/project")
-    expect(events).toEqual(["claim /project", `open /project ${exclusive}`, "dispose /project", "release /project"])
+    expect(events).toEqual(["claim /project", `open /project ${continues}`, "dispose /project", "release /project"])
   })
 
   test("a refused claim rejects the open without opening anything, and a failed open releases its claim", async () => {
@@ -121,7 +121,7 @@ describe("AccountService monotonic lifecycle", () => {
       claimProject: async (root) => {
         if (refuse) throw new Error(`${root} is open in the dev lane (pid 4242)`)
         events.push("claim")
-        return () => { events.push("release") }
+        return { continues: false, release() { events.push("release") }, leave() {} }
       },
       openProject: async () => { events.push("open"); throw new Error("no runtime today") },
       recordTrustedAttach: async () => {},
@@ -188,7 +188,7 @@ describe("AccountService monotonic lifecycle", () => {
     let releases = 0
     const service = createAccountService({
       canonicalizeProjectRoot: (root) => root,
-      claimProject: async () => () => { releases++ },
+      claimProject: async () => ({ continues: false, release() { releases++ }, leave() {} }),
       openProject: async () => {
         opens += 1
         return { dispose: async () => { disposals += 1; if (disposals === 1) throw new Error("release failed") } }

@@ -60,17 +60,13 @@ export type ReplacementBlockerReason = ReplacementBlocker["reason"]
  *  - `requested`: a successor waits, and `blockers` names every call and
  *    every opening or recovering project that delays it. New work is
  *    admitted as usual.
- *  - `draining`: nothing delays it any more. The handoff `handoffId` has
- *    begun: its row is recorded, the running work is being cut under it, and
- *    the service stops once the cut settles or its limit passes, so the
- *    successor can take over. Every executor that serves from then on hears this id,
- *    and its stop gives work admitted after the cut the same continuation
- *    authority and hands over every running command. A drain is not
- *    cancelled. */
+ *  - `draining`: nothing delays it any more, and the service stops, so the
+ *    successor can take over. The stop of every executor that hears it hands
+ *    over the running commands. A drain is not cancelled. */
 export type ReplacementState =
   | { readonly kind: "none" }
   | { readonly kind: "requested"; readonly blockers: readonly ReplacementBlocker[] }
-  | { readonly kind: "draining"; readonly handoffId: string }
+  | { readonly kind: "draining" }
 
 /** Whether this blocker delays a replacement rather than being interrupted
  *  or handed over by it. */
@@ -103,6 +99,7 @@ const log = Log.create({ service: "replacement-blockers" })
 type SessionStatus = Pick<StatusView, "activity" | "activeForegroundBashToolCallIds" | "activeBackgroundCommands">
 
 interface ExecutorBlockerDeps {
+  readonly continuing: () => boolean
   readonly runningWorkflows: () => readonly string[]
   readonly projectRoot: string
   readonly projectLabel: string
@@ -179,6 +176,7 @@ async function collectReplacementBlockers(deps: ExecutorBlockerDeps): Promise<Re
   for (const sessionId of deps.keptSessions()) {
     if (!blockers.some((blocker) => blocker.sessionId === sessionId)) blockers.push({ ...project, sessionId, reason: "shell" })
   }
+  if (deps.continuing()) blockers.push({ ...project, reason: "turn" })
   if (deps.inFlightCalls() > 0) blockers.push({ ...project, reason: "call" })
   return blockers
 }
@@ -263,6 +261,11 @@ export interface ReplacementReportDeps {
   readonly listForIds: ExecutorBlockerDeps["listForIds"]
   readonly runningChildren: ExecutorBlockerDeps["runningChildren"]
   readonly keptSessions: ExecutorBlockerDeps["keptSessions"]
+  /** Whether the executor continues saved work now, which is running work
+   *  that no session shows yet. */
+  readonly continuing: ExecutorBlockerDeps["continuing"]
+  /** Told when the account's replacement drains, which its stop then ends. */
+  readonly onDraining: () => void
   /** The executor's session store, whose resident chats the report reads. */
   readonly sessionStore: Pick<SessionStore, "allIds" | "get">
   /** The service whose status views and admission gate the report reads. */
@@ -276,13 +279,6 @@ export interface ReplacementReport {
    *  starts or stops this executor's change watch and publishes nothing to
    *  clients: a waiting replacement is invisible (PI-REMOTE-020). */
   set(state: ReplacementState): void
-  /** The handoff of the account's cut, once this executor has heard it: from
-   *  the `draining` state, or from the cut itself, which can reach this
-   *  executor before that state does. A drain is not cancelled, so the id
-   *  stays heard. */
-  handoffId(): string | undefined
-  /** The cut of `handoffId` has reached this executor. */
-  hear(handoffId: string): void
   /** Told, coalesced, when this project's blockers may have changed while a
    *  replacement is held. */
   onChange(listener: () => void): () => void
@@ -296,7 +292,6 @@ export function createReplacementReport(deps: ReplacementReportDeps): Replacemen
   const projectLabel = deps.projectLabel ?? (basename(deps.projectRoot) || deps.projectRoot)
   const listeners = new Set<() => void>()
   let stopWatch: (() => void) | undefined
-  let heard: string | undefined
   // A store that stays unreadable fails every question, so its first failure
   // records and the repeats count until a read succeeds or the window closes.
   const unreadable = coalesceRepeats<string>({
@@ -316,7 +311,7 @@ export function createReplacementReport(deps: ReplacementReportDeps): Replacemen
   return {
     blockers: () => collectReplacementBlockers({
       projectRoot: deps.projectRoot, projectLabel,
-      listActive: deps.listActive, listForIds: deps.listForIds, runningChildren: deps.runningChildren, keptSessions: deps.keptSessions,
+      listActive: deps.listActive, listForIds: deps.listForIds, runningChildren: deps.runningChildren, keptSessions: deps.keptSessions, continuing: deps.continuing,
       runningWorkflows: deps.runningWorkflows,
       residents: () => residentChats(deps.sessionStore),
       statuses: async (sessionIds) => new Map((await deps.client.query({ type: "statusSnapshot", sessionIds })).views.map((entry) => [entry.sessionId, entry.view ?? undefined])),
@@ -324,7 +319,7 @@ export function createReplacementReport(deps: ReplacementReportDeps): Replacemen
       storeHealth,
     }),
     set(state) {
-      if (state.kind === "draining") heard = state.handoffId
+      if (state.kind === "draining") deps.onDraining()
       // Changes are watched only while the account holds a replacement: the
       // idle reaper reads blockers on its own clock and needs no reports.
       if (state.kind === "none") return stop()
@@ -333,8 +328,6 @@ export function createReplacementReport(deps: ReplacementReportDeps): Replacemen
         notify: () => { for (const listener of listeners) listener() },
       })
     },
-    handoffId: () => heard,
-    hear(handoffId) { heard = handoffId },
     onChange(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

@@ -4,7 +4,7 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../infra/diagnostics/operation-log.js"
 import type { PublishedWorkflowLaunch } from "../../agent-runtime/tools/definitions/workflow-tool.js"
 import type { RetainedOperationCell, RetainedOperationCommitResult } from "../../module-contract/module-seams.js"
-import { WorkflowParentRefusal } from "../../session/control/children/child-session-publication.js"
+import { WorkflowParentRefusal, type WorkflowPublication } from "../../session/control/children/child-session-publication.js"
 import { turnEndEntryId } from "../../session/conversation/turn-end-record.js"
 import { workflowRunReader, workflowRunWriter, type FirstPartyModuleComposition } from "../../module-contract/module-catalog.js"
 import { executionCwdFromSession, requireSessionExecutionCwd } from "../../session/metadata/session-execution-directory.js"
@@ -15,7 +15,7 @@ import type { SessionManager } from "../../session/manager.js"
 import type { SessionAuthAdmission } from "../../auth/session-auth-profile.js"
 import type { buildWorkflowDefinitionLineageFacts } from "./definition-lineage.js"
 import { bindWorkflowDepsToSession, type AdmittedWorkflowDeps, type WorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
-import type { WorkflowHosts } from "../host-collection.js"
+import { WorkflowStartClosed, type WorkflowHosts, type WorkflowStartOptions } from "../host-collection.js"
 import type { WorkflowLaunchLifecycle } from "./launch-lifecycle.js"
 import type { WorkflowLaunchOperation } from "./launch-operation-contract.js"
 import type { ModelWorkflowLaunchOrigin, ModelWorkflowLaunchRequest, WorkflowApprovalBinding } from "./launch-origin.js"
@@ -208,7 +208,7 @@ export function createWorkflowLaunchPipeline(
   }
 
   /** One decision record per launch decision: ids and kinds only (F099). */
-  function decide(decision: "accepted" | "refused" | "committed" | "retained" | "start-failed", fields: {
+  function decide(decision: "accepted" | "refused" | "committed" | "retained" | "start-failed" | "start-closed", fields: {
     readonly childSessionId?: string
     readonly parentSessionId?: string
     readonly operationId?: string
@@ -225,46 +225,32 @@ export function createWorkflowLaunchPipeline(
     return { error: refusal.error, ...(refusal.problems === undefined ? {} : { problems: refusal.problems }), ...(refusal.recovery === undefined ? {} : { recovery: refusal.recovery }) }
   }
 
-  /** Starts a published child. Failure reconciliation waits for the parent's
-   * writer, so its settlement is separate from the dispatch that writer joins.
-   * A model call keeps the detached policy because it can wait on this start. */
-  async function startChild(input: { readonly childSessionId: string; readonly description: string; readonly launch: PreparedLaunch; readonly fields: Parameters<typeof decide>[1] }) {
-    const { childSessionId: sessionId, launch } = input
-    const tracked = await lifecycle.track(sessionId, launch.workflowName, "new")
-    try {
-      const run = await runs.read(sessionId)
-      if (!run) throw new Error(`Workflow not found: ${sessionId}`)
-      const executionCwd = executionCwdFromSession(run, sessionId, projectRoot)
-      await deps.authAdmission.admitWorkflow(sessionId)
-      await workflowHosts.start({
-        sessionId,
-        workflow: launch.workflow,
-        startMode: "launch",
-        description: input.description,
-        executionCwd,
-        projectRoot,
-        manager,
-        workflowDeps: bindWorkflowDepsToSession(launch.workflowDeps, {
-          capture: async () => (await deps.authAdmission.admitWorkflow(sessionId)).workflowDeps,
-          current: () => deps.authAdmission.currentWorkflow(sessionId).workflowDeps,
-        }),
-        onSessionName: (labels) => {
-          void settings.update(sessionId, (current) => ({ ...current, ...labels, name: labels.label }), "generated")
-            .catch((error: unknown) => recordBackgroundFailure(log, "record generated workflow name", { workflowId: sessionId }, error))
-        },
-        onCoreCompleted: lifecycle.notifyOriginCoreCompleted,
-        onInterruptionChanged: lifecycle.notifyInterruption,
-        onRunnerDone: lifecycle.handleRunnerDone,
-        onRunnerError: lifecycle.handleRunnerError,
-      })
-    } catch (error) {
-      decide("start-failed", input.fields)
-      const settlement = lifecycle.handleStartFailure(sessionId, error).catch((failure: unknown) => {
-        recordBackgroundFailure(log, "settle workflow start failure", { sessionId }, failure)
-      })
-      return { tracked, settlement }
+  async function prepareChild(sessionId: string, description: string, launch: PreparedLaunch): Promise<WorkflowStartOptions> {
+    const run = await runs.read(sessionId)
+    if (!run) throw new Error(`Workflow not found: ${sessionId}`)
+    const executionCwd = executionCwdFromSession(run, sessionId, projectRoot)
+    await deps.authAdmission.admitWorkflow(sessionId)
+    return {
+      sessionId,
+      workflow: launch.workflow,
+      startMode: "launch",
+      description,
+      executionCwd,
+      projectRoot,
+      manager,
+      workflowDeps: bindWorkflowDepsToSession(launch.workflowDeps, {
+        capture: async () => (await deps.authAdmission.admitWorkflow(sessionId)).workflowDeps,
+        current: () => deps.authAdmission.currentWorkflow(sessionId).workflowDeps,
+      }),
+      onSessionName: (labels) => {
+        void settings.update(sessionId, (current) => ({ ...current, ...labels, name: labels.label }), "generated")
+          .catch((error: unknown) => recordBackgroundFailure(log, "record generated workflow name", { workflowId: sessionId }, error))
+      },
+      onCoreCompleted: lifecycle.notifyOriginCoreCompleted,
+      onInterruptionChanged: lifecycle.notifyInterruption,
+      onRunnerDone: lifecycle.handleRunnerDone,
+      onRunnerError: lifecycle.handleRunnerError,
     }
-    return { tracked }
   }
 
   /** The resolver of one model launch's source. A workflow file resolves
@@ -319,25 +305,53 @@ export function createWorkflowLaunchPipeline(
     const unclaimed = await approval.claim(approvalSource)
     if (unclaimed) return refuse({ reasonKind: "origin", ...unclaimed }, fields)
     const { launch } = preparation
-    let childSessionId: string
-    try {
-      childSessionId = await publishWorkflow({
+    const childSessionId = launch.workflowId
+    const committed = { ...fields, childSessionId }
+    let published = false
+    let tracked: Awaited<ReturnType<WorkflowLaunchLifecycle["track"]>> | undefined
+    const publish = async (host?: WorkflowPublication["host"]) => {
+      await publishWorkflow({
         manager,
-        workflowId: launch.workflowId,
+        workflowId: childSessionId,
+        ...(host === undefined ? {} : { host }),
         prepared: launch.prepared,
         launchedFrom: { parentSessionId, conversationId: origin.conversationId, workflowDefinitionId: launch.workflow.id, description: request.description, toolUseId: origin.toolUseId },
         ...(launch.capabilityBoundary ? { capabilityBoundary: launch.capabilityBoundary } : {}),
         ...(request.summary !== undefined ? { summary: request.summary } : {}),
         executionCwd: launch.executionCwd,
       })
-    } catch (error) {
-      if (error instanceof WorkflowParentRefusal) return refuse({ reasonKind: "parent", error: error.message }, fields)
-      log.warn("workflow publish error", { workflowDefinitionId: launch.workflow.id, error: errorMessage(error), errorDetail: errorDetail(error) })
-      return refuse({ reasonKind: "publication", error: `Workflow publish error: ${errorMessage(error)}` }, fields)
+      published = true
+      decide("committed", committed)
     }
-    const committed = { ...fields, childSessionId }
-    decide("committed", committed)
-    const { tracked } = await startChild({ childSessionId, description: request.description, launch, fields: committed })
+    const prepareStart = async () => {
+      tracked = await lifecycle.track(childSessionId, launch.workflowName, "new")
+      return prepareChild(childSessionId, request.description, launch)
+    }
+    try {
+      if (workflowHosts.startServedLaunch) {
+        await workflowHosts.startServedLaunch(childSessionId, () => publish("fresh-served"), prepareStart)
+      } else {
+        await publish()
+        await workflowHosts.start(await prepareStart())
+      }
+    } catch (error) {
+      if (!published) {
+        if (error instanceof WorkflowParentRefusal) return refuse({ reasonKind: "parent", error: error.message }, fields)
+        log.warn("workflow publish error", { workflowDefinitionId: launch.workflow.id, error: errorMessage(error), errorDetail: errorDetail(error) })
+        return refuse({ reasonKind: "publication", error: `Workflow publish error: ${errorMessage(error)}` }, fields)
+      }
+      if (error instanceof WorkflowStartClosed && error.by !== "runtime") {
+        decide("start-closed", { ...committed, reasonKind: error.by })
+      } else {
+        if (!tracked) throw error
+        decide("start-failed", committed)
+        // Reconciliation waits for the parent's writer, which can be waiting on this launch.
+        void lifecycle.handleStartFailure(childSessionId, error).catch((failure: unknown) => {
+          recordBackgroundFailure(log, "settle workflow start failure", { sessionId: childSessionId }, failure)
+        })
+      }
+    }
+    if (!tracked) throw new Error(`Workflow launch has no parent tracking: ${childSessionId}`)
     return {
       workflowId: childSessionId,
       parentSessionId,

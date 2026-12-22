@@ -11,7 +11,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreReadSurface
 import type { SessionMetadataChange } from "../../../../src/orchestration/session/manager.js"
 import { deleteRetiredFamilyChunk, deleteSupersededStep, dropRetiredEventStoreIndexes, incrementalVacuumStep } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { testDirectories } from "../../../helpers/directories.js"
-import { openProjectState, recoverOwedSessions } from "../../../helpers/project-recovery.js"
+import { openProjectState, recoverOpenedProject, recoverOwedSessions } from "../../../helpers/project-recovery.js"
 
 export const cleanup: (() => Promise<void>)[] = []
 
@@ -34,7 +34,7 @@ export async function closeFixtures(): Promise<void> {
 }
 
 export async function fixture(
-  observeRecovery: (interruptedSessionIds: readonly string[]) => Promise<void> = async () => {},
+  observeRecovery: () => Promise<void> = async () => {},
   seed: ((input: {
     readonly store: ReturnType<typeof createSqliteEventStore>
     readonly reader: EventStoreReadSurface
@@ -42,7 +42,7 @@ export async function fixture(
     readonly directory: string
   }) => Promise<void>) | undefined = undefined,
   rejectFullMetadataReads = false,
-  startupPredecessorPids: readonly number[] = [],
+  continuesAtOpen = false,
   options: { readonly commitWindow?: boolean } = {},
 ) {
   const directory = mkdtempSync(join(tmpdir(), "state-worker-"))
@@ -66,10 +66,10 @@ export async function fixture(
   const writer = asAsyncEventWriter(store)
   const writerLane = createEventStoreWriterLane(store)
   const directories = testDirectories(directory)
-  const state = openProjectState({ directories, dbFile: path, reader: asAsyncEventReadSurface(reader), writer, predecessorPids: startupPredecessorPids })
+  const state = openProjectState({ directories, dbFile: path, reader: asAsyncEventReadSurface(reader), writer })
   const { manager, sessions } = state
   await seed?.({ store, reader, manager, directory })
-  await recoverOwedSessions(state, "ownerless")
+  await recoverOpenedProject(state, continuesAtOpen)
   const sessionListeners = new Set<(change: SessionMetadataChange) => void>()
   const storedNotifications: (readonly StoredFact[])[] = []
   let stagingError: Error | undefined
@@ -81,9 +81,9 @@ export async function fixture(
   let failNextStored = false
   const service = createProjectStateService({
     reader,
-    recover: async (interruptedSessionIds) => {
-      await recoverOwedSessions(state, "closed-generation", interruptedSessionIds)
-      await observeRecovery(interruptedSessionIds)
+    recover: async () => {
+      await recoverOwedSessions(state, true)
+      await observeRecovery()
     },
     owedRecoveries: () => [],
     settleRecovery: async () => {},

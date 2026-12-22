@@ -109,7 +109,7 @@ describe("a step's command handover", () => {
     const row = handedOverRow(dir, { sessionId, conversationId: CONVERSATION })
     await Bun.write(row.logPath, "fixture-command-finished\n")
     store.putInFlight(sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, row)
-    const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store), heard: false, adopt: () => ({ kind: "adopted", owned: container.owned }) })
+    const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store), adopt: () => ({ kind: "adopted", owned: container.owned }) })
     const inputs = workflowAgentInputs(authority.projectionReader, WORKFLOW)
     const delivered: string[] = []
     let runningAtRequest: readonly string[] | undefined
@@ -145,12 +145,12 @@ describe("a step's command handover", () => {
   it.each([
     ["hands its running command over at a close in its executor's stop for a heard handoff", true, [expect.stringMatching(/^handOver /)], ["toolu_step"]],
     ["ends its running command when it completes after its executor heard a handoff and before the stop", false, ["terminate"], []],
-  ] as const)("%s", async (_name, stopping, closeEvents, handedOver) => {
+  ] as const)("%s", async (_name, handsOver, closeEvents, handedOver) => {
     const dir = temporary("step-command-handover-")
     const store = await agentStore(dir)
     const events: string[] = []
     const container = fakeContainer(events, "handed_over")
-    const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store), stopping })
+    const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store), handsOver })
     const worker = handoverWorker(dir, (options) => {
       const done = Promise.withResolvers<Awaited<Agent["done"]>>()
       return {
@@ -234,8 +234,8 @@ describe("a step's loop notices", () => {
   })
 
   // The continuation has no Resume input, so the run takes the open wait of
-  // the turn that the planned cut ended between its requests.
-  it("a planned cut in the middle of a turn continues its open wait through the workflow worker", async () => {
+  // the turn that the exit cut ended between its requests.
+  it("an exit cut in the middle of a turn continues its open wait through the workflow worker", async () => {
     const dir = temporary("worker-continued-wait-")
     const store = await agentStore(dir)
     const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
@@ -248,8 +248,8 @@ describe("a step's loop notices", () => {
       await tree.appendMessage({ kind: "toolResult", toolUseId: "wait-command", content: [{ type: "text", text: "Wait acknowledged." }] })
       await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "read-1", name: "read", input: { path: "notes.md" } }] })
       await tree.appendMessage({ kind: "toolResult", toolUseId: "read-1", content: [{ type: "text", text: "notes" }] })
-      const end = interruptedTurnEnd("replacement")
-      await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, "planned-cut"))
+      const end = interruptedTurnEnd("exit")
+      await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, "exit-cut"))
     } finally { setSystemTime() }
     tree.dispose()
     const stop = new AbortController()

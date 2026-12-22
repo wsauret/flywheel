@@ -16,8 +16,7 @@ import { resolveSessionDir } from "../../../../../src/infra/platform/files/paths
 import type { AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
 import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
 import { reconcileChildSessionCompletions } from "../../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
-import { interruptChildForReplacement } from "../../../../../src/orchestration/session/control/planned-session-continuation.js"
-import { readPlannedSessionContinuationAsync } from "../../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
+import { readOwedWork } from "../../../../../src/orchestration/session/control/owed-work.js"
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { publishTestWorkflow } from "../../session/_session-manager-fixtures.js"
@@ -403,7 +402,7 @@ describe("subagent child-session runtime", () => {
     await harness.close()
   })
 
-  test("retries a model failure once in the same child and continues a planned replacement on the same run", async () => {
+  test("retries a model failure once in the same child and continues after an exit on the same run", async () => {
     const runResults: Array<PromiseWithResolvers<AgentRunResult>> = []
     const runnerCalls: AgentOptions[] = []
     const harness = createHarness((options) => {
@@ -463,31 +462,30 @@ describe("subagent child-session runtime", () => {
     ])
 
     await tool.execute(
-      { persona: "delegator", description: "continued-child", rationale: TEST_RATIONALE, prompt: "continue after replacement" },
+      { persona: "delegator", description: "continued-child", rationale: TEST_RATIONALE, prompt: "continue after an exit" },
       { ...context, toolUseId: "continued-tool" },
     )
     const children = await childIds(harness.manager, root.sessionId)
     const continuedChild = children.find((id) => id !== retryChild)
-    if (!continuedChild) throw new Error("expected planned-continuation child")
+    if (!continuedChild) throw new Error("expected child to continue")
     const originalRun = runs(harness.store, continuedChild)[0]
     expect(originalRun).toBeDefined()
     appendUsage(harness.store, continuedChild, 200, 20, 0.02)
 
     const running = liveChildRuns(harness.reader)
     expect(running).toHaveLength(1)
-    for (const control of running) await interruptChildForReplacement({ projectionReader: asAsyncEventReadSurface(harness.store), writer: harness.writer, control, handoffId: "handoff-test" })
-    expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(harness.store), continuedChild)).toMatchObject({ runId: originalRun?.childRunId })
-    await harness.manager.updateLifecycleState(continuedChild, "inactive")
+    for (const control of running) await control.child.interrupt("exit")
+    expect(await readOwedWork(harness.reader, continuedChild)).toMatchObject({ kind: "subagent", sessionId: continuedChild })
     const resumedPriorMs = (await readSessionDurationFromReader(asAsyncEventReadSurface(harness.store), continuedChild)).accumulatedActiveMs
     harness.rejectNextActivation()
     const refusedResume = await tool.processResume(continuedChild,
       { ...context, toolUseId: "failed-resume-command" },
     )
     expect(refusedResume.outcome).toBe("error")
-    expect(await harness.manager.read(continuedChild)).toMatchObject({ lifecycleState: "inactive" })
+    expect(await harness.manager.read(continuedChild)).toMatchObject({ lifecycleState: "active" })
     expect(runs(harness.store, continuedChild)[0]?.status).toBe("paused")
     expect(runs(harness.store, continuedChild)[0]?.continuationCount).toBeUndefined()
-    expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(harness.store), continuedChild)).toMatchObject({ runId: originalRun?.childRunId })
+    expect(await readOwedWork(harness.reader, continuedChild)).toMatchObject({ kind: "subagent", sessionId: continuedChild })
     const resume = await tool.processResume(continuedChild,
       { ...context, toolUseId: "resume-command" },
     )
@@ -510,7 +508,7 @@ describe("subagent child-session runtime", () => {
     const continuedSummaries = await createSubagentToolSummaryReader(asAsyncEventReadSurface(harness.store), root.sessionId).replay()
     const continued = continuedSummaries.summaries.get("continued-tool")
     expect((continued && await continuedSummaries.measure(continued))?.totalTokens).toBe(253)
-    expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(harness.store), continuedChild)).toBeNull()
+    expect(await readOwedWork(harness.reader, continuedChild)).toBeUndefined()
     await harness.close()
   })
 

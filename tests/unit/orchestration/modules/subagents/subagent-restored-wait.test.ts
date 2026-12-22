@@ -64,11 +64,11 @@ test.each(["runtime", "person"] as const)("a %s cut supplies the saved wait poli
   } finally { stop.abort(); task.resolve({ status: "completed", content: "" }); await host.close(); await harness.close() }
 })
 
-// A planned replacement cut the child between the requests of a turn whose
+// The runtime exit cut the child between the requests of a turn whose
 // earlier wait call still holds; the continuation has no Resume input, so
 // the run itself takes the wait with its original deadline, answers the cut
 // batch, and parks waiting.
-test("a planned cut in the middle of a child's turn continues its open wait through the continuation", async () => {
+test("an exit cut in the middle of a child's turn preserves its open wait when the run continues", async () => {
   const harness = createHarness(heldRunner().createAgent)
   const root = await createRoot(harness.manager)
   const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
@@ -86,8 +86,8 @@ test("a planned cut in the middle of a child's turn continues its open wait thro
     await tree.appendMessage({ kind: "toolResult", toolUseId: "wait-command", content: [{ type: "text", text: "Wait acknowledged." }] })
     await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "read-1", name: "read", input: { path: "notes.md" } }] })
     await tree.appendMessage({ kind: "toolResult", toolUseId: "read-1", content: [{ type: "text", text: "notes" }] })
-    const end = interruptedTurnEnd("replacement")
-    await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, "planned-cut"))
+    const end = interruptedTurnEnd("exit")
+    await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, "exit-cut"))
   } finally { setSystemTime(); tree.dispose() }
   const stop = new AbortController()
   const parked = Promise.withResolvers<string>()

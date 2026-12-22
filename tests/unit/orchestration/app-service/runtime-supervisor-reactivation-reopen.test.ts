@@ -4,14 +4,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ManagedRuntime } from "effect"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
-import { EventReaderService, EventStoreLive, LocalEventStoreService } from "../../../../src/infra/substrate/store/event-store-effect.js"
+import { EventReaderService, EventStoreLive, EventStoreWriterService, LocalEventStoreService } from "../../../../src/infra/substrate/store/event-store-effect.js"
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { isVisibleMessageBlock, type AnyBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
-import { createContinuationLanes } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
+import { createKeyedLanes } from "../../../../src/infra/async/ordered-lane.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection.js"
 import { createSessionStore } from "../../../../src/orchestration/session-store/store.js"
@@ -43,9 +43,9 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
       const store = runtime.runSync(LocalEventStoreService)
       const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
       const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-      const workflowHosts = createWorkflowHosts({ runtime, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
+      const workflowHosts = createWorkflowHosts({ runtime, writer: runtime.runSync(EventStoreWriterService), served: false, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
       const supervisor = createRuntimeSupervisor({
-        ...supervisorBaseDeps({ baseDir, runtime, store, manager, sessionStore, workflowHosts, continuationLanes: createContinuationLanes() }, sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }),
+        ...supervisorBaseDeps({ baseDir, runtime, store, manager, sessionStore, workflowHosts, lanes: createKeyedLanes() }, sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }),
         sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store) }),
       })
       return { runtime, store, manager, sessionStore, supervisor }
@@ -118,7 +118,7 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
     const store = runtime.runSync(LocalEventStoreService)
     const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
     const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const workflowHosts = createWorkflowHosts({ runtime, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
+    const workflowHosts = createWorkflowHosts({ runtime, writer: runtime.runSync(EventStoreWriterService), served: false, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
     const sessionId = await manager.createChat({ id: "cold-parent", name: "Cold parent", initialState: "inactive" })
     const session = await manager.read(sessionId)
     if (session?.kind !== "chat") throw new Error("missing durable chat")
@@ -128,7 +128,7 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
     let runnerStarts = 0
     let reconciliations = 0
     const supervisor = createRuntimeSupervisor({
-      ...supervisorBaseDeps({ baseDir, runtime, store, manager, sessionStore, workflowHosts, continuationLanes: createContinuationLanes() }, sessionStore, {
+      ...supervisorBaseDeps({ baseDir, runtime, store, manager, sessionStore, workflowHosts, lanes: createKeyedLanes() }, sessionStore, {
         createRunner: async (deps) => {
           runnerStarts += 1
           return mockRunner(deps.sessionId)
@@ -170,12 +170,12 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
     const store = runtime.runSync(LocalEventStoreService)
     const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
     const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const workflowHosts = createWorkflowHosts({ runtime, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
+    const workflowHosts = createWorkflowHosts({ runtime, writer: runtime.runSync(EventStoreWriterService), served: false, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
     const sessionId = await manager.createChat({ id: "live-exchange", name: "Live exchange", initialState: "inactive" })
     const session = await manager.read(sessionId)
     if (session?.kind !== "chat") throw new Error("missing durable chat")
     const supervisor = createRuntimeSupervisor({
-      ...supervisorBaseDeps({ baseDir, runtime, store, manager, sessionStore, workflowHosts, continuationLanes: createContinuationLanes() }, sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }),
+      ...supervisorBaseDeps({ baseDir, runtime, store, manager, sessionStore, workflowHosts, lanes: createKeyedLanes() }, sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }),
       sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store) }),
     })
     const commit = async (message: ConversationMessage) => {
@@ -286,7 +286,7 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
     const store = runtime.runSync(LocalEventStoreService)
     const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
     const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const workflowHosts = createWorkflowHosts({ runtime, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
+    const workflowHosts = createWorkflowHosts({ runtime, writer: runtime.runSync(EventStoreWriterService), served: false, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
     const sessionId = await manager.createChat({ id: "open-chat", name: "Open chat", initialState: "inactive" })
     const session = await manager.read(sessionId)
     if (session?.kind !== "chat") throw new Error("missing durable chat")
@@ -304,7 +304,7 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
       sessionStore.updateChatEntry(sessionId, { outputBlocks: runnerBlocks, visibleMessageCountSuffix: runnerBlocks.filter(isVisibleMessageBlock).length })
     }
     const supervisor = createRuntimeSupervisor({
-      ...supervisorBaseDeps({ baseDir, runtime, store, manager, sessionStore, workflowHosts, continuationLanes: createContinuationLanes() }, sessionStore, {
+      ...supervisorBaseDeps({ baseDir, runtime, store, manager, sessionStore, workflowHosts, lanes: createKeyedLanes() }, sessionStore, {
         createRunner: async (deps) => mockRunner(deps.sessionId, { seedDisplayBlocks: (blocks) => { runnerBlocks = [...blocks] } }),
       }),
       sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store) }),

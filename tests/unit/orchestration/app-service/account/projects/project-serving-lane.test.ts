@@ -1,24 +1,20 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { processHolders } from "../../../../../../src/infra/process/process-holder.js"
-import { openContainedDirectory, openExistingContainedDirectory } from "../../../../../../src/infra/platform/files/descriptor-directory.js"
+import { openContainedDirectory } from "../../../../../../src/infra/platform/files/descriptor-directory.js"
 import { acquireLockSyncIn, releaseLockIn } from "../../../../../../src/infra/process/locks/ownership-file-lock.js"
 import { createPersistentProcessManager } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js"
-import { claimHeadlessProjectExecution, claimProjectServing } from "../../../../../../src/orchestration/app-service/account/projects/project-serving-lane.js"
+import { createAccountService } from "../../../../../../src/orchestration/app-service/account/account-service.js"
+import { claimHeadlessProjectExecution, claimProjectServing, leftOpen } from "../../../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
+import { temporaryDirectories } from "../../../../../helpers/directories.js"
 
-let root: string | undefined
-afterEach(() => {
-  if (root) rmSync(root, { recursive: true, force: true })
-  root = undefined
-})
+const temporaryRoot = temporaryDirectories()
 
 function project(): string {
-  root = mkdtempSync(join(tmpdir(), "fw-lane-claim-"))
-  const projectRoot = join(root, "project")
+  const projectRoot = join(temporaryRoot("fw-lane-claim-"), "project")
   mkdirSync(projectRoot)
   return projectRoot
 }
@@ -36,34 +32,58 @@ function holdAsAnotherProcess(projectRoot: string, lane: "dev" | "installed" | "
 }
 
 describe("one lane per open project", () => {
-  test("handoff releases only the sole holder, including same-process holders", async () => {
+  test.each([false, true])("marks a project before opening it and keeps the marker on stop only if work is left (%s)", async (owed) => {
     const projectRoot = project()
-    const outgoing = await claimProjectServing(projectRoot, "dev")
-    const successor = await claimProjectServing(projectRoot, "dev")
-    expect(successor.exclusive).toBe(false)
-    expect(await outgoing.releaseForHandoff(() => true)).toBe(false)
-    successor()
-    expect(await outgoing.releaseForHandoff(() => true)).toBe(true)
-    const exclusive = await claimProjectServing(projectRoot, "dev")
-    expect(exclusive.exclusive).toBe(true)
-    exclusive()
-    outgoing()
+    const marker = join(projectRoot, ".flywheel", "project-serving.open")
+    const service = createAccountService({
+      canonicalizeProjectRoot: (root) => root,
+      claimProject: (root) => claimProjectServing(root, "installed"),
+      async openProject(_root, _step, claim) {
+        expect(JSON.parse(readFileSync(marker, "utf8"))).toEqual({ lane: "installed" })
+        expect(claim.continues).toBe(false)
+        return { async dispose() { claim.leave(owed ? {} : undefined) } }
+      },
+      recordTrustedAttach: async () => {},
+    })
+    expect(existsSync(marker)).toBe(false)
+    service.openAdmission()
+    try {
+      await service.open(projectRoot)
+    } finally {
+      await service.dispose()
+    }
+    expect(existsSync(marker)).toBe(owed)
   })
 
-  test("a successor registering during the handoff decision waits for the atomic release", async () => {
+  test.each([false, true])("a failed open restores the previous marker bytes, if any (%s)", async (previous) => {
     const projectRoot = project()
-    const outgoing = await claimProjectServing(projectRoot, "dev")
-    const directory = openExistingContainedDirectory(projectRoot, [".flywheel"])!
-    const gate = acquireLockSyncIn(directory, "project-execution.lock")
-    const decision = outgoing.releaseForHandoff(() => true)
-    const successor = claimProjectServing(projectRoot, "dev", 0)
-    releaseLockIn(directory, gate)
-    directory.close()
-    expect(await decision).toBe(true)
-    const claim = await successor
-    expect(claim.exclusive).toBe(true)
-    claim()
+    const marker = join(projectRoot, ".flywheel", "project-serving.open")
+    const before = '{ "lane": "installed", "awakeForPhone": true }\n'
+    if (previous) {
+      mkdirSync(join(projectRoot, ".flywheel"), { mode: 0o700 })
+      writeFileSync(marker, before)
+    }
+    const service = createAccountService({
+      canonicalizeProjectRoot: (root) => root,
+      claimProject: (root) => claimProjectServing(root, "dev"),
+      async openProject(_root, _step, claim, own) {
+        own({ async dispose() { claim.leave({}) } })
+        expect(claim.continues).toBe(previous)
+        expect(JSON.parse(readFileSync(marker, "utf8"))).toEqual({ lane: "dev" })
+        throw new Error("failed to open project state")
+      },
+      recordTrustedAttach: async () => {},
+    })
+    service.openAdmission()
+    try {
+      await expect(service.open(projectRoot)).rejects.toThrow("failed to open project state")
+      expect(existsSync(marker)).toBe(previous)
+      if (previous) expect(readFileSync(marker, "utf8")).toBe(before)
+    } finally {
+      await service.dispose()
+    }
   })
+
   for (const lane of ["dev", "installed"] as const) {
     test(`the ${lane} lane refuses a headless execution holder`, async () => {
       const projectRoot = project()
@@ -73,7 +93,7 @@ describe("one lane per open project", () => {
       writeFileSync(holder, JSON.stringify({ pid: process.pid, owner: "headless" }))
       await expect(claimProjectServing(projectRoot, lane)).rejects.toThrow(`is open in headless execution (pid ${process.pid})`)
       rmSync(holder)
-      ;(await claimProjectServing(projectRoot, lane))()
+      ;(await claimProjectServing(projectRoot, lane)).release()
     })
   }
 
@@ -81,21 +101,29 @@ describe("one lane per open project", () => {
     const projectRoot = project()
     const releaseDev = await claimProjectServing(projectRoot, "dev")
     await expect(claimProjectServing(projectRoot, "installed")).rejects.toThrow(`is open in the dev lane (pid ${process.pid})`)
-    releaseDev()
+    releaseDev.release()
     const releaseInstalled = await claimProjectServing(projectRoot, "installed")
     await expect(claimProjectServing(projectRoot, "dev")).rejects.toThrow(`is open in the installed lane (pid ${process.pid})`)
-    releaseInstalled()
+    releaseInstalled.release()
     expect(readdirSync(join(projectRoot, ".flywheel")).filter((name) => name.startsWith("project-serving"))).toEqual([])
   })
 
-  test("a holder whose process is gone never blocks", async () => {
+  test("a crash leaves the project open even though its dead holders block neither lane", async () => {
     const projectRoot = project()
     const flywheel = join(projectRoot, ".flywheel")
     mkdirSync(flywheel, { mode: 0o700 })
     writeFileSync(join(flywheel, `project-serving.dev.lock.shared.${randomUUID()}`), JSON.stringify({ pid: 2_147_483_000, owner: "stale" }))
     writeFileSync(join(flywheel, `project-serving.installed.lock.shared.${randomUUID()}`), JSON.stringify({ pid: 2_147_483_001, owner: "stale" }))
-    ;(await claimProjectServing(projectRoot, "installed"))()
-    expect(readdirSync(flywheel).filter((name) => name.startsWith("project-serving"))).toEqual([])
+    writeFileSync(join(flywheel, "project-serving.open"), JSON.stringify({ lane: "installed", awakeForPhone: true }))
+    expect(await leftOpen(projectRoot, "installed", new AbortController().signal)).toMatchObject({ awakeForPhone: true })
+    const claim = await claimProjectServing(projectRoot, "installed")
+    try {
+      expect(claim.continues).toBe(true)
+      expect(readdirSync(flywheel).filter((name) => name.includes(".shared."))).toHaveLength(1)
+    } finally {
+      claim.leave(undefined)
+      claim.release()
+    }
   })
 
   // The kernel gives a freed pid to the next process: a holder whose pid now
@@ -108,7 +136,7 @@ describe("one lane per open project", () => {
     const { boot } = processHolders.own() ?? expect.unreachable("the kernel did not give this test process its identity")
     const recycled = { pid: process.pid, owner: "recycled", v: 1, start: "1", ...(boot === undefined ? {} : { boot }) }
     writeFileSync(join(flywheel, `project-serving.dev.lock.shared.${randomUUID()}`), JSON.stringify(recycled))
-    ;(await claimProjectServing(projectRoot, "installed"))()
+    ;(await claimProjectServing(projectRoot, "installed")).release()
     expect(readdirSync(flywheel).filter((name) => name.startsWith("project-serving"))).toEqual([])
   })
 
@@ -133,39 +161,33 @@ describe("one lane per open project", () => {
     await Bun.sleep(20)
     expect(claimed).toBe(false)
     predecessor.release()
-    const release = await claim
+    const opened = await claim
     expect(claimed).toBe(true)
-    expect(release.exclusive).toBe(true)
-    release()
+    opened.release()
   })
 
-  test("a same-lane holder still alive past the wait bound no longer holds the project back", async () => {
+  test("a same-lane holder still alive at the wait bound refuses the open", async () => {
     const projectRoot = project()
     const predecessor = holdAsAnotherProcess(projectRoot, "installed")
-    const release = await claimProjectServing(projectRoot, "installed", 10)
-    expect(release.exclusive).toBe(false)
-    release()
-    predecessor.release()
+    try {
+      await expect(claimProjectServing(projectRoot, "installed", 0)).rejects.toThrow(`has not released ${projectRoot} (pid ${predecessor.pid})`)
+      expect(existsSync(join(projectRoot, ".flywheel", "project-serving.open"))).toBe(false)
+    } finally {
+      predecessor.release()
+    }
   })
 
-  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("an unreadable same-lane holder prevents exclusive acquisition and the outgoing skip", async () => {
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("an unreadable same-lane holder refuses the open until it releases", async () => {
     const projectRoot = project()
     const predecessor = holdAsAnotherProcess(projectRoot, "dev")
     chmodSync(predecessor.file, 0)
-    const started = Date.now()
-    const release = await claimProjectServing(projectRoot, "dev", 10)
     try {
-      expect(release.exclusive).toBe(false)
-      expect(Date.now() - started).toBeGreaterThanOrEqual(10)
-      expect(await release.releaseForHandoff(() => true)).toBe(false)
+      await expect(claimProjectServing(projectRoot, "dev", 0)).rejects.toThrow("its record cannot be read")
+    } finally {
       chmodSync(predecessor.file, 0o600)
       predecessor.release()
-      expect(await release.releaseForHandoff(() => true)).toBe(true)
-    } finally {
-      if (existsSync(predecessor.file)) chmodSync(predecessor.file, 0o600)
-      predecessor.release()
-      release()
     }
+    ;(await claimProjectServing(projectRoot, "dev")).release()
   })
 })
 
@@ -185,7 +207,7 @@ describe("exclusive headless project execution", () => {
       const projectRoot = project()
       const serving = await claimProjectServing(projectRoot, lane)
       await expect(claimHeadlessProjectExecution(projectRoot)).rejects.toThrow(`is open in the ${lane} lane (pid ${process.pid})`)
-      serving()
+      serving.release()
       ;(await claimHeadlessProjectExecution(projectRoot))()
     })
   }
@@ -222,7 +244,7 @@ describe("exclusive headless project execution", () => {
     const { boot } = processHolders.own() ?? expect.unreachable("the kernel did not give this test process its identity")
     const recycled = { pid: process.pid, owner: "recycled", v: 1, start: "1", ...(boot === undefined ? {} : { boot }) }
     writeFileSync(holder.file, JSON.stringify(recycled))
-    ;(await claimProjectServing(projectRoot, "dev"))()
+    ;(await claimProjectServing(projectRoot, "dev")).release()
     expect(existsSync(holder.file)).toBe(false)
     writeFileSync(holder.file, JSON.stringify(recycled))
     ;(await claimHeadlessProjectExecution(projectRoot))()
@@ -241,21 +263,26 @@ describe("exclusive headless project execution", () => {
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1)
       expect(results.filter((result) => result.status === "rejected")).toHaveLength(1)
       for (const result of results) {
-        if (result.status === "fulfilled") result.value()
+        if (result.status === "fulfilled") {
+          if (typeof result.value === "function") result.value()
+          else result.value.release()
+        }
       }
       expect(readdirSync(join(projectRoot, ".flywheel"))).toEqual([])
     })
   }
 
-  test("failed runtime assembly retains ownership until process death", async () => {
+  test("an unattended headless run retains ownership on failed assembly without leaving a serving marker", async () => {
     const projectRoot = project()
     const runtimeModule = await import("../../../../../../src/orchestration/app-service/executor/execution/project-execution-runtime.js")
-    const assembly = spyOn(runtimeModule, "assembleProjectRuntime").mockImplementation(async () => {
+    using assembly = spyOn(runtimeModule, "assembleProjectRuntime").mockImplementation(async () => {
       await expect(claimHeadlessProjectExecution(projectRoot)).rejects.toThrow("is open in headless execution")
+      expect(existsSync(join(projectRoot, ".flywheel", "project-serving.open"))).toBe(false)
       throw new Error("assembly failed")
     })
     const { runHeadlessChat } = await import("../../../../../../src/orchestration/app-service/headless/run-headless-chat.js")
     const records: string[] = []
+    const manager = createPersistentProcessManager()
     try {
       const code = await runHeadlessChat({
         projectRoot, executionCwd: projectRoot, accountHome: projectRoot, userDataRoot: join(projectRoot, "account"),
@@ -266,8 +293,9 @@ describe("exclusive headless project execution", () => {
           open() { return this },
           close: async () => ({ settled: true as const }),
         },
-        persistentProcesses: createPersistentProcessManager().client(),
+        persistentProcesses: manager.client(),
         allowPersistentProcesses: false,
+        unattended: true,
         input: [],
         write: async (line) => { records.push(line) },
       })
@@ -276,8 +304,9 @@ describe("exclusive headless project execution", () => {
       expect(records).toEqual([])
       await expect(claimHeadlessProjectExecution(projectRoot)).rejects.toThrow("is open in headless execution")
       await expect(claimProjectServing(projectRoot, "dev")).rejects.toThrow("is open in headless execution")
+      expect(existsSync(join(projectRoot, ".flywheel", "project-serving.open"))).toBe(false)
     } finally {
-      assembly.mockRestore()
+      manager.releaseAll()
     }
   })
 })

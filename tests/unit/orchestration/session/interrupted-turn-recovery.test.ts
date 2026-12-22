@@ -229,7 +229,7 @@ describe("a turn a dead process left unfinished", () => {
     submit("parent", 2);
 
     const resumed = await reopenContextStore();
-    await resumed.recordInterruptedTurn("crash", { ownerDead: true });
+    await resumed.recordInterruptedTurn({ ownerDead: true });
     const messages = (await resumed.buildContext()).messages;
     expect(messages.map(message => message.kind)).toEqual(["user", "assistant", "toolResult", "user"]);
     const notice = String(messages.at(-1)?.content);

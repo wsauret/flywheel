@@ -373,11 +373,11 @@ describe("workflow live protocol projection", () => {
         await treeA.appendMessages(toolUse("a-1"))
         expect(agents(await latest())).toEqual({ a: { operations: 1, revision: 0 }, b: { operations: 0, revision: 0 } })
 
-        // A planned replacement that cuts an agent in a process wait leaves
+        // An exit that cuts an agent in a process wait leaves
         // it running: its successor continues the wait.
         await treeA.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "a-wait", name: "process", input: { action: "wait" } }] })
         await treeA.appendMessage({ kind: "toolResult", toolUseId: "a-wait", content: [{ type: "text", text: "Waiting." }] })
-        const planned = interruptedTurnEnd("replacement")
+        const planned = interruptedTurnEnd("exit")
         await treeA.appendMessage({ kind: "user", content: interruptedTurnMessage(planned.pausedBy, false), origin: "system" }, turnEndEntryId(planned, "planned"))
         expect(agents(await latest()).a).toEqual({ operations: 2, revision: 0 })
 

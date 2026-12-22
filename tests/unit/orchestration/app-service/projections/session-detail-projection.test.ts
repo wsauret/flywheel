@@ -12,8 +12,9 @@ import { durableRow } from "../_frontend-projection-fixtures.js"
 import { buildDurableSubagentCreated, buildSubagentPaused } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { createConversationTree, tryOpenConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId, type TurnInterruption, CONTINUATION_MESSAGES } from "../../../../../src/orchestration/session/conversation/turn-end-record.js"
-import { authorizePlannedSessionContinuation, retirePlannedSessionContinuation } from "../../../../../src/orchestration/session/control/planned-session-continuation.js"
-import { PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/tree/planned-continuation-cell.js"
+import { dropCapacityWait, putCapacityWait } from "../../../../../src/orchestration/session/control/capacity-wait-cell.js"
+import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
+import { buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import type { ChatSessionEntry } from "../../../../helpers/session-entries.js"
 import type { SessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
@@ -26,7 +27,6 @@ import { createOutputSession } from "../../../../../src/orchestration/session-st
 import { branchBlocks } from "../../../../helpers/branch-blocks.js"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { publishTestWorkflow, startTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
-import { createWorkflowDetailReader } from "../../../../../src/orchestration/modules/workflows/protocol/detail.js"
 import { testSessionDetailProjection } from "../../../../helpers/session-detail-projection.js"
 
 function createSessionDetailProjection(deps: Omit<Parameters<typeof testSessionDetailProjection>[0], "reader" | "projectionReader"> & {
@@ -371,46 +371,44 @@ describe("history query status projection", () => {
   })
 })
 
-describe("detail of a session a planned replacement cut", () => {
-  /** A chat whose last turn ended with the interrupt `by`, holding a
-   *  continuation row of a handoff when `owed`. */
-  function cutChat(by: TurnInterruption, owed: boolean): EventStoreReadSurface {
+describe("detail of a session after an interruption", () => {
+  function detail(by: TurnInterruption, lifecycle: "active" | "inactive", liveEntry?: ChatSessionEntry) {
     const timestamp = "2026-09-25T00:00:00.000Z"
     const facts: StoredFact[] = [{
-      id: "c-1", position: 1, seq: 0, aggregateId: "conversation:conv-1", sessionId: "chat-1", timestamp: 1, actor: "flywheel",
+      ...buildSessionMetadataAppend("chat-1", buildSessionCreatedFact(metadata(lifecycle))),
+      id: "created", position: 1, seq: 0,
+    }, {
+      id: "c-1", position: 2, seq: 0, aggregateId: "conversation:conv-1", sessionId: "chat-1", timestamp: 2, actor: "flywheel",
       type: "chat.entries.appended", version: 1,
       payload: { conversationId: "conv-1", entries: [
         { kind: "message", id: "u-1", parentId: null, timestamp, message: { kind: "user", content: "fix it" } },
         { kind: "message", id: turnEndEntryId(interruptedTurnEnd(by), "k"), parentId: "u-1", timestamp, message: { kind: "user", content: interruptedTurnMessage(interruptedTurnEnd(by).pausedBy, true), origin: "system" } },
       ] },
     }]
-    const row = { version: 2, sessionId: "chat-1", kind: "chat", handoffId: "handoff-1" }
-    return {
-      ...inMemoryEventReader(facts),
-      readInFlight: (sessionId, kind) => owed && sessionId === "chat-1" && kind === PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND
-        ? [{ kind: PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, key: "chat-1", payload: row, raw: JSON.stringify(row) }]
-        : [],
-    }
-  }
-
-  function detail(reader: EventStoreReadSurface, liveEntry?: ChatSessionEntry) {
-    return createSessionDetailProjection({ projectRoot: FIXTURE_EXECUTION_CWD, sessionStore: { get: () => liveEntry }, manager: { read: async () => metadata("active") }, reader })
+    return createSessionDetailProjection({ projectRoot: FIXTURE_EXECUTION_CWD, sessionStore: { get: () => liveEntry }, manager: { read: async () => metadata(lifecycle) }, reader: inMemoryEventReader(facts) })
   }
 
   test("shows the session waiting while a successor owes it the continuation, whether or not a runner holds it", async () => {
-    for (const history of [detail(cutChat("replacement", true)), detail(cutChat("replacement", true), entry([]))]) {
-      expect((await history.sessionDetail("chat-1")).view?.status).toMatchObject({ activity: "waiting", settledOutputPosition: null })
-      await history.dispose()
+    for (const liveEntry of [undefined, entry([])]) {
+      const history = detail("exit", "active", liveEntry)
+      try {
+        expect((await history.sessionDetail("chat-1")).view?.status).toMatchObject({ activity: "waiting", settledOutputPosition: null })
+      } finally {
+        await history.dispose()
+      }
     }
   })
 
   test("shows a person's interrupt, and a cut no successor owes, at rest", async () => {
-    const byPerson = detail(cutChat("person", true))
-    const unowed = detail(cutChat("replacement", false), entry([]))
-    expect((await byPerson.sessionDetail("chat-1")).view?.status.activity).toBe("absent")
-    expect((await unowed.sessionDetail("chat-1")).view?.status.activity).toBe("idle")
-    await byPerson.dispose()
-    await unowed.dispose()
+    const byPerson = detail("person", "active")
+    const unowed = detail("exit", "inactive", entry([]))
+    try {
+      expect((await byPerson.sessionDetail("chat-1")).view?.status.activity).toBe("absent")
+      expect((await unowed.sessionDetail("chat-1")).view?.status.activity).toBe("idle")
+    } finally {
+      await byPerson.dispose()
+      await unowed.dispose()
+    }
   })
 })
 
@@ -418,27 +416,25 @@ type SessionMetadata = NonNullable<Awaited<ReturnType<SessionManager["read"]>>>
 
 describe("controls of a session a successor owes its continuation", () => {
   const tmp = temporaryDirectories()
-  const HANDOFF = "handoff-1"
 
   function openStore() {
     const projectRoot = tmp("fw-owed-detail-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
-    return { projectRoot, store, writer: asAsyncEventWriter(store) }
+    return { store, writer: asAsyncEventWriter(store) }
   }
 
-  /** Records a turn of `conversationId` and the runtime's planned cut of it. */
+  /** Records a turn of `conversationId` and its exit cut. */
   async function cutTurn(store: LocalSqliteEventStore, writer: AsyncEventWriter, sessionId: string, conversationId: string): Promise<void> {
     const options = { conversationId, sessionId, store: asAsyncEventReadSurface(store), writer }
     const tree = await tryOpenConversationTree(options) ?? await createConversationTree(options)
-    const end = interruptedTurnEnd("replacement")
+    const end = interruptedTurnEnd("exit")
     await tree.appendMessage({ kind: "user", content: "Do the work.", origin: "human" })
     await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(end.pausedBy, false), origin: "system" }, turnEndEntryId(end, "cut"))
     tree.dispose()
   }
 
   /** The detail a client reads once the service that cut the session has
-   *  released it: no runner holds it, and the successor has recovered it
-   *  as inactive. */
+   *  released it: no runner holds it. */
   async function detailOf(store: LocalSqliteEventStore, sessionId: string, session: SessionMetadata): Promise<RuntimeSessionDetailResult> {
     const history = createSessionDetailProjection({ projectRoot: FIXTURE_EXECUTION_CWD, sessionStore: { get: () => undefined }, manager: { read: async () => session }, reader: store })
     try {
@@ -457,6 +453,8 @@ describe("controls of a session a successor owes its continuation", () => {
   test("a child the cut paused offers its Interrupt, not its Resume", async () => {
     const { store, writer } = openStore()
     try {
+      const session = { ...subagentMetadata("active"), conversationId: "child-conversation" }
+      await writer.append(buildSessionMetadataAppend("child", buildSessionCreatedFact(session)))
       await writer.append(prepareSessionFactAppend("child", buildDurableSubagentCreated({
         childSessionId: "child",
         childRunId: "run",
@@ -475,33 +473,15 @@ describe("controls of a session a successor owes its continuation", () => {
         parentDepth: 0,
         description: "child",
       })))
-      await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(store), writer, continuation: { target: { sessionId: "child", kind: "subagent" }, handoffId: HANDOFF, runId: "run" } })
       await cutTurn(store, writer, "child", "child-conversation")
       await writer.append(prepareSessionFactAppend("child", buildSubagentPaused({ childRunId: "run", pausedBy: "runtime" })))
 
-      const detail = await detailOf(store, "child", { ...subagentMetadata("inactive"), conversationId: "child-conversation" })
+      const detail = await detailOf(store, "child", session)
 
       expect(detail.view?.status.activity).toBe("waiting")
       expect(detail.view?.row.admittedActions).toContain("subagent.interrupt")
+      expect(detail.view?.row.admittedActions).not.toContain("subagent.resume")
       expect(offered(detail)).toBe("interrupt")
-    } finally {
-      store.close()
-    }
-  })
-
-  test("a workflow in the successor admits Interrupt before its duty resumes it", async () => {
-    const { projectRoot, store, writer } = openStore()
-    try {
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
-      const workflowId = await publishTestWorkflow(manager)
-      const memberId = await startTestWorkflowMember(manager, store, workflowId)
-      const member = await manager.read(memberId)
-      if (member?.kind !== "workflow-agent") throw new Error("Missing member")
-      await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(store), writer, continuation: { target: { workflowId, kind: "workflow" }, handoffId: HANDOFF } })
-      await cutTurn(store, writer, memberId, member.conversationId)
-
-      const detail = await createWorkflowDetailReader({ projectRoot, reader: asAsyncEventReadSurface(store), manager })(workflowId)
-      expect(detail?.admittedActions).toContain("workflow.interrupt")
     } finally {
       store.close()
     }
@@ -519,19 +499,19 @@ describe("controls of a session a successor owes its continuation", () => {
       }
     }
     try {
-      await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(store), writer, continuation: { target: { sessionId: "chat-1", kind: "chat" }, continuesAt } })
+      await putCapacityWait(writer, { sessionId: "chat-1", continuesAt })
       const waiting = [{ title: "Waiting for model capacity", message: `No provider can run the model of agent "Chat" now. The agent continues at ${new Date(continuesAt).toLocaleString()}.`, retry: undefined, wait: { agentName: "Chat", continuesAt } }]
-      // A row that a build before 2026-11-19 wrote names no model, and its notice names none.
+      // A wait without a recorded model names none.
       expect(await notices()).toEqual(waiting)
       expect(await notices(entry([]))).toEqual(waiting)
-      await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(store), writer, continuation: { target: { sessionId: "chat-1", kind: "chat" }, continuesAt, unserved: { model: "claude-opus-5.5", reason: "spent" } } })
+      await putCapacityWait(writer, { sessionId: "chat-1", continuesAt, unserved: { model: "claude-opus-5.5", reason: "spent" } })
       expect(await notices()).toEqual([{
         title: "Waiting for model capacity",
         message: `claude-opus-5.5 cannot serve agent "Chat" now: its usage limit is spent. The agent continues at ${new Date(continuesAt).toLocaleString()}.`,
         retry: undefined, wait: { agentName: "Chat", continuesAt, model: "claude-opus-5.5", reason: "spent" },
       }])
 
-      await retirePlannedSessionContinuation({ reader: asAsyncEventReadSurface(store), writer, sessionId: "chat-1", capacity: true })
+      await dropCapacityWait(writer, "chat-1")
       expect(await notices()).toEqual([])
       expect(await notices(entry([]))).toEqual([])
     } finally {
@@ -546,14 +526,14 @@ describe("controls of a session a successor owes its continuation", () => {
       const tree = await createConversationTree(options)
       await tree.appendMessage({ kind: "user", content: "Do the work.", origin: "human" })
       tree.dispose()
-      await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(store), writer, continuation: { target: { sessionId: "chat-1", kind: "chat" }, continuesAt: Date.now() + 60_000 } })
+      await putCapacityWait(writer, { sessionId: "chat-1", continuesAt: Date.now() + 60_000 })
 
       const waiting = await detailOf(store, "chat-1", metadata("inactive"))
       expect(waiting.view?.status.activity).toBe("waiting")
       expect(waiting.view?.row.admittedActions).toEqual(["chat.interrupt", "session.delete"])
       expect(offered(waiting)).toBe("interrupt")
 
-      await retirePlannedSessionContinuation({ reader: asAsyncEventReadSurface(store), writer, sessionId: "chat-1", capacity: true })
+      await dropCapacityWait(writer, "chat-1")
       expect(offered(await detailOf(store, "chat-1", metadata("inactive")))).toBe("resume")
     } finally {
       store.close()
@@ -563,10 +543,11 @@ describe("controls of a session a successor owes its continuation", () => {
   test("a chat in the successor, before its duty resumes it, offers its Interrupt, not its Resume", async () => {
     const { store, writer } = openStore()
     try {
-      await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(store), writer, continuation: { target: { sessionId: "chat-1", kind: "chat" }, handoffId: HANDOFF } })
+      const session = metadata("active")
+      await writer.append(buildSessionMetadataAppend("chat-1", buildSessionCreatedFact(session)))
       await cutTurn(store, writer, "chat-1", "conv-1")
 
-      const detail = await detailOf(store, "chat-1", metadata("inactive"))
+      const detail = await detailOf(store, "chat-1", session)
 
       expect(detail.view?.status.activity).toBe("waiting")
       expect(detail.view?.row.admittedActions).toEqual(["chat.interrupt", "session.delete"])

@@ -24,12 +24,21 @@ import type { AnyBlock } from "../../../../../../src/infra/substrate/events/outp
 import type { StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { NO_CHANGED_TOOLS, type OutputChangeBatch } from "../../../../../../src/infra/substrate/output/output-block-delta.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
+import { awaitsContinuation } from "../../../../../../src/orchestration/session/control/owed-work.js"
+import { putCapacityWait } from "../../../../../../src/orchestration/session/control/capacity-wait-cell.js"
+import { returnUnreadHumanInput } from "../../../../../../src/orchestration/session/control/messaging/composer-returns.js"
+import { holdQueuedUserInput, readUnreadMessages } from "../../../../../../src/orchestration/session/conversation/queued-user-inputs.js"
+import { createRuntimeSupervisor } from "../../../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import type { BackgroundWorkResult } from "../../../../../../src/orchestration/session/control/background-work/background-work-types.js"
-import { entry, flush, NOTHING_OWED, sink, store, until } from "../../_status-projection-fixtures.js"
+import { entry, flush, NOTHING_OWED, owing, sink, store, until } from "../../_status-projection-fixtures.js"
 import { makeMockOwnedProcess } from "../../../agent-runtime/tools/bash/_bash-fixtures.js"
+import { publishTestSubagent } from "../../../session/_session-manager-fixtures.js"
+import { countStateRequests } from "../../../../../helpers/state-requests.js"
 import { processSettled } from "../../../../../helpers/process-settled.js"
 import { quietOutputCollaborators } from "../../../../../helpers/output-projection-deps.js"
 import { freshProcessorClaims } from "../../../../../helpers/processor-claims.js"
+import { mockRunner, supervisorBaseDeps } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
+import { append, cutChat, recordTurnEnd, userTurn, withProject } from "../../_session-recovery-fixture.js"
 
 const dbDirectory = mkdtempSync(join(tmpdir(), "fw-status-projection-"))
 const dbFile = join(dbDirectory, "flywheel.sqlite")
@@ -40,6 +49,84 @@ afterAll(async () => {
 })
 
 describe("status projection", () => {
+  test.each(["exit cut", "capacity wait"] as const)("publishes a chat with no runner as waiting for its %s, then removes its status on Interrupt", async (kind) => {
+    await withProject(async (ctx, writer) => {
+      const { sessionId, conversationId } = await cutChat(ctx, writer)
+      if (kind === "capacity wait") {
+        await recordTurnEnd(ctx, writer, sessionId, conversationId, "runtime")
+        await putCapacityWait(writer, { sessionId, continuesAt: Date.now() + 60_000 })
+      }
+      const reader = ctx.runtime.runSync(EventReaderService)
+      const out = sink()
+      const projection = createStatusProjection({
+        ...NOTHING_OWED, sessionStore: ctx.sessionStore, publish: out.publish, outputPosition: out.outputPosition,
+        flushOutput: async () => {}, onStored: ctx.store.onStored,
+        awaitsContinuation: (id) => awaitsContinuation(reader, id),
+      })
+      const supervisor = createRuntimeSupervisor(supervisorBaseDeps(ctx))
+      try {
+        expect(await projection.snapshot(sessionId)).toMatchObject({ activity: "waiting" })
+        expect(out.patches.at(-1)?.payload).toMatchObject({ kind: "status.updated", status: { activity: "waiting" } })
+
+        expect(await supervisor.interruptSession(sessionId, "person")).toBe(true)
+
+        await until("the removed status to publish", () => out.patches.at(-1)?.payload.kind === "status.removed")
+      } finally {
+        projection.dispose()
+        await supervisor.disposeAll()
+      }
+    })
+  })
+
+  test.each([1, 40])("a returned notice and renames do not reread idle continuation (%i notices)", async (noticeCount) => {
+    await withProject(async (ctx, writer) => {
+      const reader = ctx.runtime.runSync(EventReaderService)
+      const requests = countStateRequests(reader)
+      const supervisor = createRuntimeSupervisor(supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }))
+      const out = sink()
+      const projection = createStatusProjection({
+        ...NOTHING_OWED, sessionStore: ctx.sessionStore, publish: out.publish, outputPosition: out.outputPosition,
+        flushOutput: async () => {}, onStored: ctx.store.onStored,
+        awaitsContinuation: (id) => awaitsContinuation(requests.reader, id),
+      })
+      try {
+        const sessionId = await supervisor.openSessionRuntime({ name: "Original" })
+        const session = await ctx.manager.read(sessionId)
+        if (session?.kind !== "chat") throw new Error("missing chat")
+        const { conversationId } = session
+        await append(ctx, writer, sessionId, conversationId, userTurn)
+        await append(ctx, writer, sessionId, conversationId, { kind: "assistant", content: "Done." })
+        const childId = await publishTestSubagent(ctx.manager, ctx.baseDir, "child", sessionId, conversationId)
+        for (let index = 0; index < noticeCount; index += 1) {
+          await holdQueuedUserInput(writer, childId, { target: "conversation", conversationId: "child-conversation" }, {
+            text: `Input ${index}`, producer: { kind: "human" }, submissionIds: [`input-${index}`],
+          })
+        }
+        const cells = await readUnreadMessages(reader, childId)
+        const returned = (start: number, end?: number) => returnUnreadHumanInput({ reader, writer }, { sessionId: childId, name: "Child" }, cells.slice(start, end))
+        await returned(0, -1)
+        await supervisor.ensureChatRunner(sessionId)
+        expect(await projection.snapshot(sessionId)).toMatchObject({ activity: "idle" })
+        requests.take()
+        out.patches.length = 0
+
+        await returned(-1)
+        await flush()
+        expect(requests.take()).toHaveLength(0)
+
+        for (const title of ["Renamed", "Renamed again"]) {
+          expect(await supervisor.renameSession(sessionId, { title })).toBe(true)
+          await flush()
+          expect(requests.take()).toHaveLength(0)
+          expect(out.patches).toHaveLength(0)
+        }
+      } finally {
+        projection.dispose()
+        await supervisor.disposeAll()
+      }
+    })
+  })
+
   test("ignores budget changes and coalesces streaming changes into one status patch", async () => {
     const s = store({ "chat-1": entry() })
     const out = sink()
@@ -373,43 +460,6 @@ describe("status projection", () => {
 })
 
 describe("status of a session a planned replacement cut", () => {
-  /** A runtime in which a successor owes a continuation to each session in
-   *  `owed`, and whose store holds the rows of the commands `handedOver`
-   *  names by session. */
-  function owing(owed: Set<string>, handedOver = new Map<string, StatusView["activeBackgroundCommands"]>(), storedWaits = new Map<string, readonly { sessionId: string; name: string; openedAtMs: number; isParent: boolean }[]>()) {
-    const stored = new Set<(facts: readonly StoredFact[]) => void>()
-    const keptListeners = new Set<(sessionId: string) => void>()
-    let reads = 0
-    return {
-      deps: {
-        awaitsContinuation: async (sessionId: string) => { reads += 1; return owed.has(sessionId) },
-        recordedActiveMs: async () => 4_000,
-        onStored(listener: (facts: readonly StoredFact[]) => void) {
-          stored.add(listener)
-          return () => { stored.delete(listener) }
-        },
-        handedOver: {
-          commands: async (sessionId: string) => handedOver.get(sessionId) ?? [],
-          liveCommands: (sessionId: string) => handedOver.get(sessionId),
-          onChange(listener: (sessionId: string) => void) {
-            keptListeners.add(listener)
-            return () => { keptListeners.delete(listener) }
-          },
-        },
-        replyWaits: { ...NOTHING_OWED.replyWaits, addressees: async (sessionId: string) => storedWaits.get(sessionId) ?? [] },
-        processorHolds: NOTHING_OWED.processorHolds,
-      },
-      handedOverChanged(sessionId: string): void {
-        for (const listener of keptListeners) listener(sessionId)
-      },
-      reads: () => reads,
-      store(sessionId: string): void {
-        const fact: StoredFact = { id: `fact-${sessionId}`, position: 1, seq: 0, aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, actor: "flywheel", type: "chat.entries.appended", version: 1, payload: {} }
-        for (const listener of stored) listener([fact])
-      },
-    }
-  }
-
   test.each([false, true])("a session at rest that a successor will continue shows waiting, with no settlement barrier, until nothing owes it (background work: %s)", async (waitingOnBackgroundWork) => {
     const owed = new Set(["chat-1"])
     const successor = owing(owed)
@@ -446,6 +496,14 @@ describe("status of a session a planned replacement cut", () => {
       ["chat-1", { kind: "status.updated", status: expect.objectContaining({ activity: "waiting" }) }],
     ])
     expect(successor.reads()).toBe(readsAtRest + 1)
+
+    // A resume can start and rest before the store projects its active state.
+    s.set("chat-1", entry({ runnerState: "streaming", streamPhase: "thinking" }))
+    owed.delete("chat-1")
+    successor.store("chat-1")
+    s.set("chat-1", entry({ runnerState: "idle" }))
+    await flush()
+    expect(out.patches.at(-1)?.payload).toMatchObject({ kind: "status.updated", status: { activity: "idle" } })
     projection.dispose()
   })
 

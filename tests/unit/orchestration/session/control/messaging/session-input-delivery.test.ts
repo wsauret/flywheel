@@ -27,8 +27,8 @@ function fromSession(sessionId: string, hop = 0, toolUseId = "call-1"): SessionI
 }
 
 describe("messageDisposition", () => {
-  test("a planned continuation or a gap between steps accepts input without starting a turn", () => {
-    expect(messageDisposition({ state: "planned_cut", origin: "session", hop: 0, self: false })).toEqual({ status: "delivered", startsTurn: false })
+  test("work owed its continuation or a gap between steps accepts input without starting a turn", () => {
+    expect(messageDisposition({ state: "exit_cut", origin: "session", hop: 0, self: false })).toEqual({ status: "delivered", startsTurn: false })
     expect(messageDisposition({ state: "between_steps", origin: "human", hop: 0, self: false })).toEqual({ status: "delivered", startsTurn: false })
   })
 

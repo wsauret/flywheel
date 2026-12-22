@@ -16,7 +16,7 @@ import type { ChatSessionDeps, ChatSessionState } from "../types.js"
 import type { ChatPorts } from "../host-ports.js"
 import { createForegroundBashHoldController } from "../../session/control/background-work/foreground-bash-hold.js"
 import type { RetryState } from "../../agent-runtime/llm/retry-budget.js"
-import type { AgentRunResult, AgentRunTerminal } from "../../agent-runtime/types.js"
+import type { AgentRunResult } from "../../agent-runtime/types.js"
 import type { AgentLoopMaintenance } from "../../agent-runtime/agent-loop-types.js"
 import { ChatTurnMailbox } from "../turn-mailbox.js"
 import { createChatTurnSlot, type ChatTurnLease } from "../turn-slot.js"
@@ -33,8 +33,7 @@ import { readChatTurnEndEvidence } from "../../session/control/chat-session-run-
 import { createChatWaitState } from "../runner-wait-state.js"
 import { watchNoticeRow } from "../../../infra/substrate/events/watch-notices.js"
 import { restoreChildWork } from "../../session/control/children/restored-child-work.js"
-import { readPlannedSessionContinuationAsync } from "../../session/conversation/tree/planned-continuation-cell.js"
-import { waitsForPerson } from "../../session/conversation/turn-end-record.js"
+import { isAutomaticCut, waitsForPerson } from "../../session/conversation/turn-end-record.js"
 import { NO_MODULE_RUNTIMES, type ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
 import { createIdleCompaction } from "../idle-compaction.js"
 import { createChatInvocationCompletion, createChatTurnDurability, type ChatTurnEnding } from "../runner-completion.js"
@@ -57,7 +56,7 @@ interface RunningChatTurn {
   /** A maintenance start's decision: whether the last turn waits for the person. */
   readonly maintenance?: Promise<AgentLoopMaintenance>
   /** The start consumes a Resume, which continues the open wait of a turn
-   *  that a planned replacement cut (`AgentLifecycleCallbacks.continuedWait`).
+   *  that an exit cut (`AgentLifecycleCallbacks.continuedWait`).
    *  A maintenance start that parks for the person carries it as well, for
    *  the Resume that the parked loop consumes. */
   readonly resumes?: true
@@ -99,7 +98,11 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     readLastTurnWaitsForPerson: async () => waitsForPerson((await readChatTurnEndEvidence(deps.infra.projectionReader, deps.conversationId, { restoreWait: true }))?.turnEnd),
   })
   const capacity = createChatCapacityWait({ sessionId, conversationId: deps.conversationId, unattended: deps.rootChatCompletion?.unattended === true, eventStore: deps.infra.eventStore, onNotice: (operation) => { emit("agent.notice.changed", { sessionId, data: { operation } }) } })
-  const durability = createChatTurnDurability(() => deps.treeWriter.endTurn(), (error) => deps.onTreeFailure(error))
+  const durability = createChatTurnDurability({
+    endTurn: () => deps.treeWriter.endTurn(), onFailure: deps.onTreeFailure,
+    personCut: () => wait.turnCut()?.kind === "interrupted" && !deps.treeWriter.holdsForQuestion(),
+    writePersonInterrupt: () => deps.treeWriter.commitTurnEnd("person"),
+  })
   // How the last turn ended, until the chat accepts input or starts a turn (`ChatPorts.lastTurnEnding`).
   let lastTurnEnding: ChatTurnEnding | undefined
   // A run that no person reads records no stop for the person (ARCH-SESSIONS-051).
@@ -181,10 +184,6 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     moduleHosts.onTurnCompleted(runtimeConfig?.moduleSections)
   }
 
-  function setCurrentTurnConnectionState(turn: RunningChatTurn, next: ConnectionState): void {
-    if (isLiveTurn(turn)) setConnectionState(next)
-  }
-
   async function buildRunnerContextOptions(
     turn: RunningChatTurn,
     providerConversationId?: string,
@@ -232,11 +231,11 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     // A maintenance start parks where the last turn ended (`decideMaintenance`).
     const maintenance = turn.maintenance ? await turn.maintenance : undefined
     // A start that parks for the person or consumes their Resume carries
-    // the open wait that a Resume of a planned cut continues.
+    // the open wait that a Resume of an exit cut continues.
     const restored = maintenance || turn.resumes
       ? await readChatTurnEndEvidence(deps.infra.projectionReader, deps.conversationId, { restoreWait: true }) : undefined
     const parked = maintenance && !maintenance.personWait ? restored?.restoredWait : undefined
-    const planned = parked && !parked.parkOnly && !parked.recovery && (await readPlannedSessionContinuationAsync(deps.infra.projectionReader, sessionId))?.handoffId !== undefined
+    const planned = parked && !parked.parkOnly && !parked.recovery && isAutomaticCut(restored?.turnEnd.end)
     const restoredWait = parked && planned ? { ...parked, planned } : parked
     const continuedWait = maintenance?.personWait || turn.resumes ? restored?.continuedWait : undefined
     if (!isLiveTurn(turn)) throw new AgentTurnAborted()
@@ -254,6 +253,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
       ...requestOptions.send(selectedModel, engines.chat),
       conversation: requestOptions.conversation({
         providerSessionKey: providerConversationId, priorMessages: treeContext.messages, isLive: () => isLiveTurn(turn),
+        recordInterruption: durability.recordPersonInterrupt,
         onAssistantMessage: (message) => { moduleHosts.noteAssistantMessage(message.content) },
       }),
       ...(requestContext ? { requestContext } : {}),
@@ -316,7 +316,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           }
           return completeCurrentModelTurn(turn, runtimeConfig)
         },
-        onConnectionState: (next) => { setCurrentTurnConnectionState(turn, next) },
+        onConnectionState: (next) => { if (isLiveTurn(turn)) setConnectionState(next) },
         onRuntimeAssembled: async ({ modules }) => {
           moduleRuntimes = modules
           for (const listener of runtimeListeners) {
@@ -358,8 +358,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     }
     lease.signal.addEventListener("abort", observeStartupInterrupt, { once: true })
     durability.begin()
-    const userInitiated = opts.source !== "background"
-    if (userInitiated && opts.purpose !== "maintenance") wait.clearStall()
+    if (opts.source !== "background" && opts.purpose !== "maintenance") wait.clearStall()
 
     if (opts.skipLogicalStart !== true) {
       emit("agent.logical_turn.started", {
@@ -400,10 +399,6 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         return captured
       }
 
-      // Clean exits read as a finished turn; failures and mid-turn kills read as paused work.
-      const detachStatus = (terminal: AgentRunTerminal): "completed" | "paused" =>
-        state.ended || terminal.kind === "completed" || terminal.kind === "budget_exhausted" ? "completed" : "paused"
-
       let result: AgentRunResult | undefined
       // How a run that failed or that the provider refused ended its turn.
       let runEnding: ChatTurnEnding | undefined
@@ -424,7 +419,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           onContextStarted: () => { runnerStarted = true },
           message,
           resilience: {
-            setConnectionState: (next) => { setCurrentTurnConnectionState(turn, next) },
+            setConnectionState: (next) => { if (isLiveTurn(turn)) setConnectionState(next) },
             pushSystemMessage: (msg, level) => {
               if (!isLiveTurn(turn)) return
               session.pushSystemMessage(msg, Date.now(), { level })
@@ -453,18 +448,14 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           },
         })
         if (!ownsRunningTurn(turn)) return
-        // A startup interrupt has no parked loop to record the person's cut,
-        // and neither has an interrupt that cut a capacity wait.
-        if ((capacity.takeCutInterrupt() !== undefined || (!runnerStarted && turn.lease.signal.aborted)) && !state.ended) {
-          await deps.treeWriter.commitTurnEnd("person")
-        }
         // The runner is done: pending assistant/tool_result entries become
         // durable as one batch before any next provider request observes
         // them via `buildContext`, and the writer is idle for the next one.
         runEnding = await turn.completion.finish(result.terminal, durability.end)
         lastTurnEnding = runEnding ?? lastTurnEnding
         if (result.terminal.kind === "stream_stalled") wait.stall()
-        state.detachRunner(session, detachStatus(result.terminal))
+        const completed = state.ended || result.terminal.kind === "completed" || result.terminal.kind === "budget_exhausted"
+        state.detachRunner(session, completed ? "completed" : "paused")
       } catch (err) {
         if (!ownsRunningTurn(turn)) return
         if (err instanceof PersistenceWriteRefused && result?.terminal.kind !== "local_persistence_error") {
@@ -682,7 +673,12 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
       // A turn that waits for capacity runs no generation: the interrupt cuts
       // the wait, and the turn ends with the person's turn end. Both run.
       const interrupted = [capacity.cutWait("person"), generation.interruptGeneration()].includes(true)
-      if (interrupted) emit("agent.turn.interrupted", { sessionId, data: {} })
+      if (interrupted) {
+        // A background wait may already have settled its last save point.
+        if (wait.turnCut() === undefined) durability.begin()
+        wait.cut("person")
+        emit("agent.turn.interrupted", { sessionId, data: {} })
+      }
       return interrupted
     },
     get turnRunning() { return wait.turnRunning() },

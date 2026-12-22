@@ -42,21 +42,17 @@ test("replacement travels the lifecycle channel: the state down, blockers up", (
   const blocker = { projectRoot: "/a", projectLabel: "a", sessionId: "a-1", sessionTitle: "Ask", reason: "question" as const }
   expect(decodeProjectExecutorCommand({ kind: "blockers", id: 3 })).toEqual({ kind: "blockers", id: 3 })
   expect(decodeProjectExecutorCommand({ kind: "replacement", state: { kind: "requested", blockers: [blocker] } })).toEqual({ kind: "replacement", state: { kind: "requested", blockers: [blocker] } })
-  expect(decodeProjectExecutorCommand({ kind: "replacement", state: { kind: "draining", handoffId: "h1" } })).toEqual({ kind: "replacement", state: { kind: "draining", handoffId: "h1" } })
-  // A drain always names the handoff whose cut every executor continues at its stop.
-  expect(decodeProjectExecutorCommand({ kind: "replacement", state: { kind: "draining" } })).toBeUndefined()
+  expect(decodeProjectExecutorCommand({ kind: "replacement", state: { kind: "draining" } })).toEqual({ kind: "replacement", state: { kind: "draining" } })
   expect(decodeProjectExecutorCommand({ kind: "replacement", state: { kind: "requested" } })).toBeUndefined()
   expect(decodeProjectExecutorCommand({ kind: "status", id: 1 })).toBeUndefined()
   expect(decodeProjectExecutorEvent({ kind: "blockers", id: 3, blockers: [blocker] })).toEqual({ kind: "blockers", id: 3, blockers: [blocker] })
   expect(decodeProjectExecutorEvent({ kind: "blockers", blockers: [] })).toEqual({ kind: "blockers", blockers: [] })
   expect(decodeProjectExecutorEvent({ kind: "blockers", blockers: [{ ...blocker, reason: "sleeping" }] })).toBeUndefined()
   expect(decodeProjectExecutorEvent({ kind: "status", id: 1, hasLiveWork: false })).toBeUndefined()
-  // A stop after a cut counts the handoff's continuation and handover rows;
-  // an ordinary stop counts none.
-  expect(decodeProjectExecutorEvent({ kind: "stopped", successorRows: { continuations: 2, handovers: 1 } })).toEqual({ kind: "stopped", successorRows: { continuations: 2, handovers: 1 } })
   expect(decodeProjectExecutorEvent({ kind: "stopped" })).toEqual({ kind: "stopped" })
-  expect(decodeProjectExecutorEvent({ kind: "stopped", successorRows: { continuations: 0, handovers: -1 } })).toBeUndefined()
-  expect(decodeProjectExecutorEvent({ kind: "stopped", successorRows: { continuations: 2 } })).toBeUndefined()
+  expect(decodeProjectExecutorCommand({ kind: "continue_saved_work", id: 4 })).toEqual({ kind: "continue_saved_work", id: 4 })
+  expect(decodeProjectExecutorEvent({ kind: "saved_work_continued", id: 4, pending: 2, at: null, next: 3_000 })).toEqual({ kind: "saved_work_continued", id: 4, pending: 2, at: null, next: 3_000 })
+  expect(decodeProjectExecutorEvent({ kind: "saved_work_continued", id: 4, pending: -1, at: null, next: null })).toBeUndefined()
 })
 
 function initialization(auth: ReturnType<typeof createProjectExecutorAuthenticator>, control: ReturnType<typeof auth.issue>["credential"]) {

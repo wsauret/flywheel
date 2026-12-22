@@ -73,6 +73,7 @@ function executor(held: Executor = {}) {
   const entries = new Map(Object.entries(residents).map(([sessionId, activity]) => [sessionId, residentChat(activity)]))
   const report = createReplacementReport({
     ...PROJECT, ...catalog(), runningChildren: () => [], runningWorkflows: () => [], keptSessions: () => [], ...reads,
+    continuing: () => false, onDraining: () => {},
     sessionStore: { allIds: () => [...entries.keys()], get: (sessionId) => entries.get(sessionId) },
     client: {
       admission,

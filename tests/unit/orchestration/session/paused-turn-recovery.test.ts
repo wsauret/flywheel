@@ -42,7 +42,7 @@ describe("a turn that ends by an interrupt or dies before its first tool call", 
     writer.enqueueMessage(assistantMessage("I have started on"));
 
     const recovering = await attachingProcess(ctx);
-    await recovering.recordInterruptedTurn("crash", { ownerDead: true });
+    await recovering.recordInterruptedTurn({ ownerDead: true });
 
     const record = (await recovering.getBranch()).at(-1);
     expect(record?.kind === "message" && String(record.message.content)).toContain("exited before the turn finished");
@@ -64,7 +64,7 @@ describe("a turn that ends by an interrupt or dies before its first tool call", 
     await tree.appendMessage(pausedRecord(), turnEndEntryId({ reason: "paused", pausedBy: "person" }, "k"));
 
     const recovering = await attachingProcess(ctx);
-    await recovering.recordInterruptedTurn("crash", { ownerDead: true });
+    await recovering.recordInterruptedTurn({ ownerDead: true });
 
     const branch = await recovering.getBranch();
     expect(branch.map((entry) => entry.kind === "message" ? turnEndOfEntry(entry)?.reason : undefined)).toEqual([undefined, "paused"]);
@@ -81,7 +81,7 @@ describe("a turn that ends by an interrupt or dies before its first tool call", 
     recordSessionFact("tool.result.recorded", { toolUseId: "dispatch-1", outcome: "interrupted" });
 
     const recovering = await attachingProcess(ctx);
-    await recovering.recordInterruptedTurn("crash", { ownerDead: true });
+    await recovering.recordInterruptedTurn({ ownerDead: true });
 
     const branch = await recovering.getBranch();
     expect(branch.map((entry) => entry.kind === "message" ? turnEndOfEntry(entry) : undefined)).toEqual([undefined, { reason: "paused", pausedBy: "runtime" }]);

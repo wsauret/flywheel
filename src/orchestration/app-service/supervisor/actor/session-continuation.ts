@@ -5,9 +5,7 @@ import type { ChatRunner } from "../../../chat/runner-types.js"
 import type { HeldRetainedOperation } from "../../../module-contract/module-seams.js"
 import { entryActivity } from "../../../session-store/activity.js"
 import { readChatTurnEnd } from "../../../session/control/chat-session-run-evidence.js"
-import { authorizesConversationBoundary, conversationContinuationBoundary, readPlannedSessionContinuationAsync } from "../../../session/conversation/tree/planned-continuation-cell.js"
-import { CONTINUATION_MESSAGES, isResumableTurnEnd, isVisibleTurnEnd } from "../../../session/conversation/turn-end-record.js"
-import { tryOpenConversationTree } from "../../../session/conversation/tree/conversation-tree-handle.js"
+import { isResumableTurnEnd, isVisibleTurnEnd } from "../../../session/conversation/turn-end-record.js"
 import { reconcileAgentInput } from "../../../session/history/agent-input-reconciliation.js"
 import { activateDurableChat, chatExchangeOwner, refreshOpenChatDisplay } from "./session-reactivation.js"
 import type { SessionMutation, SessionRuntimeActorContext } from "./session-runtime-actor-types.js"
@@ -103,23 +101,6 @@ export function createSessionContinuation(
     await ctx.projectionReader.settleBefore?.([sessionId])
     const turnEnd = (await readChatTurnEnd(ctx.projectionReader, entry.conversationId))?.end
     if (!isResumableTurnEnd(turnEnd)) return refused("Nothing to resume: the last turn finished, or the person ended it")
-    const authority = turnEnd?.reason === "crash" ? await readPlannedSessionContinuationAsync(ctx.projectionReader, sessionId) : null
-    if (authority?.boundary?.kind === "question" && authority.boundary.conversationId === entry.conversationId) {
-      const { conversationId } = entry
-      const started = continueCommitted(async (runner) => {
-        const tree = await tryOpenConversationTree({ conversationId, sessionId, store: ctx.projectionReader, writer: ctx.eventWriter })
-        if (!tree) return false
-        try {
-          const tail = await tree.getBranchTail()
-          if (!owner.admitsWork() || !authorizesConversationBoundary(authority, conversationContinuationBoundary(conversationId, tail))) return false
-          // Keep the answer in its exchange. Commit the continued wake after
-          // runner admission and before releasing the input held behind it.
-          await tree.appendMessage({ kind: "user", origin: "system", content: CONTINUATION_MESSAGES.unexpected_exit })
-          return owner.admitsWork() && runner.resumeCommitted()
-        } finally { tree.dispose() }
-      })
-      return async () => await started() ? { ok: true } : { ok: false, reason: "The runner did not continue the answered question" }
-    }
     if ((await owner.backgroundNotifications.drainHeld(entry)).landed) await refreshOpenChatDisplay(ctx, sessionId)
     const recovered = activation.status === "opened" ? activation
       : await reconcileAgentInput({ conversationId: entry.conversationId, sessionId, store: ctx.projectionReader, projectionReader: ctx.projectionReader, writer: ctx.eventWriter, exchangeOwner: chatExchangeOwner(ctx, sessionId) })
@@ -129,7 +110,7 @@ export function createSessionContinuation(
     // question after the result (ARCH-SESSIONS-050). A runner that a stalled
     // stream handed to the person refuses that continuation; its turn
     // started and landed the input, so the person's Resume continues it.
-    const recovery = turnEnd?.reason === "crash" && turnEnd.recovery && authority?.handoffId !== undefined
+    const recovery = turnEnd?.reason === "crash" && turnEnd.recovery === true
     const started = continueCommitted((runner) => (recovered.completedLeaf && runner.resumeCommitted())
       || runner.resume({ announce: isVisibleTurnEnd(turnEnd), ...(recovery ? { recovery: true } : {}) }))
     return async () => await started() ? { ok: true } : { ok: false, reason: "The runner did not resume the turn" }

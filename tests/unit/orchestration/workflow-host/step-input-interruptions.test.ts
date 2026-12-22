@@ -124,13 +124,13 @@ test("initialization records uncut evidence and restores only non-reached contro
   expect(a.takeOpeningInterrupt()).toBeUndefined()
 })
 
-test("planned wake preserves each control park, and replacement cannot downgrade parent or person authority", () => {
-  const { inputs, open } = fixture("planned")
+test("an exit wake preserves each control park, and an exit cannot downgrade parent or person authority", () => {
+  const { inputs, open } = fixture("exit")
   const a = open(0, "person")
   const b = open(1, "agent")
   expect(a.interrupt("agent")).toBe(false)
-  expect(a.interrupt("replacement")).toBe(false)
-  expect(b.interrupt("replacement")).toBe(false)
+  expect(a.interrupt("exit")).toBe(false)
+  expect(b.interrupt("exit")).toBe(false)
   expect(a.takeOpeningInterrupt()).toEqual({ by: "person", timestamp: 25 })
   expect(b.takeOpeningInterrupt()).toEqual({ by: "agent", timestamp: 25 })
   expect(inputs.resume(WHOLE_WORKFLOW)).toHaveLength(2)
@@ -203,7 +203,7 @@ test("a grouped hand-back subtracts both addressed leaves from a whole cut", () 
 const pausedByPerson = { end: { reason: "paused", pausedBy: "person" }, recorded: true } as const
 
 test("a person's message that lands before a re-entered agent reads its durable cut continues the agent", () => {
-  const { inputs, attempts } = fixture("planned")
+  const { inputs, attempts } = fixture("exit")
   const a = inputs.open(attempts[0]!)
   expect(inputs.evidence(attempts[0]!.attemptId)).toBeUndefined()
   inputs.deliver({ text: "continue", dispatchIds: ["cell"] }, { status: "delivered", startsTurn: true })
@@ -217,7 +217,7 @@ test("a person's message that lands before a re-entered agent reads its durable 
 })
 
 test("an addressed hand-back before initialization continues only the agents its address reaches", () => {
-  const { inputs, attempts } = fixture("planned")
+  const { inputs, attempts } = fixture("exit")
   const [a, b] = [inputs.open(attempts[0]!), inputs.open(attempts[1]!)]
   inputs.resume(item(1))
   a.initialize(attempts[0]!.agent, pausedByPerson, 25)
@@ -227,7 +227,7 @@ test("an addressed hand-back before initialization continues only the agents its
 })
 
 test("a person's interrupt after a hand-back that lands before a re-entered agent reads its durable cut opens its first generation interrupted, once", async () => {
-  const { inputs, attempts } = fixture("planned")
+  const { inputs, attempts } = fixture("exit")
   const a = inputs.open(attempts[0]!)
   expect(await inputs.handOver([{ text: "retained", dispatchIds: ["retained"] }], () => true, { status: "delivered", startsTurn: true })).toBe(1)
   expect(inputs.interrupt(WHOLE_WORKFLOW, "person")).toBe(true)

@@ -117,7 +117,7 @@ describe("account relay service", () => {
       claimProject: stage === "claim" ? async () => {
         claims += 1
         await opening.promise
-        return () => {}
+        return { continues: false, release() {}, leave() {} }
       } : undefined,
       async openProject(projectRoot) {
         openCalls += 1

@@ -33,29 +33,29 @@ function fact(sessionId: string, type: string): EventStoreAppend {
 }
 
 describe("session recovery gate", () => {
-  test("a late result informs deferred repair but cannot overtake a replacement's interruption claim", async () => {
+  test("a late result informs deferred repair but cannot overtake an exit's recovery claim", async () => {
     const { lane, committed } = recordingLane()
-    const gate = createSessionRecoveryGate(async ({ sessionId, cause }) => {
-      await lane.append(fact(sessionId, cause))
+    const gate = createSessionRecoveryGate(async ({ sessionId, onUse }) => {
+      await lane.append(fact(sessionId, onUse ? "repair.deferred" : "repair.claimed"))
     })
     lane.admitWritesThrough(gate.admission)
     for (const sessionId of ["loaded", "replaced"]) {
-      gate.owe([{ sessionId, cause: "crash", onUse: "gone" }])
-      if (sessionId === "replaced") gate.owe([{ sessionId, cause: "interrupted" }])
+      gate.owe([{ sessionId, onUse: "gone" }])
+      if (sessionId === "replaced") gate.owe([{ sessionId }])
       await gate.append({ sessionId, events: [fact(sessionId, "tool.result.recorded")] }, lane.appendWriteItem)
       await lane.append(fact(sessionId, "next.turn"))
     }
-    expect(committed).toEqual(["tool.result.recorded", "crash", "next.turn", "interrupted", "tool.result.recorded", "next.turn"])
+    expect(committed).toEqual(["tool.result.recorded", "repair.deferred", "next.turn", "repair.claimed", "tool.result.recorded", "next.turn"])
   })
 
   test("a write that depends on no history, guard read included, passes a repair deferred to first use but not a claimed recovery", async () => {
     const { lane, committed } = recordingLane()
-    const gate = createSessionRecoveryGate(async ({ sessionId, cause }) => {
-      await lane.append(fact(sessionId, cause))
+    const gate = createSessionRecoveryGate(async ({ sessionId, onUse }) => {
+      await lane.append(fact(sessionId, onUse ? "repair.deferred" : "repair.claimed"))
     })
     lane.admitWritesThrough(gate.admission)
-    const reader = settlingGuardReads({ aggregateSeq: async (_aggregateId: string) => committed.length }, gate)
-    gate.owe([{ sessionId: "deferred", cause: "crash", onUse: "gone" }, { sessionId: "claimed", cause: "interrupted" }])
+    const reader = settlingGuardReads({ aggregateSeq: async (_aggregateId: string) => committed.length, settleBefore: async () => {} }, gate)
+    gate.owe([{ sessionId: "deferred", onUse: "gone" }, { sessionId: "claimed" }])
     for (const sessionId of ["deferred", "claimed"]) {
       await gate.withoutRepair([sessionId], async () => {
         await reader.aggregateSeq(`session:${sessionId}`)
@@ -65,7 +65,7 @@ describe("session recovery gate", () => {
     expect(gate.owed()).toEqual(["deferred"])
 
     await lane.append(fact("deferred", "next.turn"))
-    expect(committed).toEqual(["roles.snapshotted", "interrupted", "roles.snapshotted", "crash", "next.turn"])
+    expect(committed).toEqual(["roles.snapshotted", "repair.claimed", "roles.snapshotted", "repair.deferred", "next.turn"])
     expect(gate.owed()).toEqual([])
   })
 
@@ -77,14 +77,14 @@ describe("session recovery gate", () => {
       await lane.append(fact(owed.sessionId, "crash.recorded"))
     })
     lane.admitWritesThrough(gate.admission)
-    gate.owe([{ sessionId: "cut", cause: "crash" }])
+    gate.owe([{ sessionId: "cut" }])
 
     await lane.append(fact("other", "other.write"))
     await lane.append(fact("cut", "next.write"))
     await lane.append(fact("cut", "later.write"))
 
     expect(committed).toEqual(["other.write", "crash.recorded", "next.write", "later.write"])
-    expect(recovered).toEqual([{ sessionId: "cut", cause: "crash" }])
+    expect(recovered).toEqual([{ sessionId: "cut" }])
     expect(gate.owed()).toEqual([])
   })
 
@@ -99,7 +99,7 @@ describe("session recovery gate", () => {
       await lane.append(fact(sessionId, `${sessionId}.crash`))
     })
     lane.admitWritesThrough(gate.admission)
-    gate.owe([{ sessionId: "child", cause: "crash" }, { sessionId: "parent", cause: "crash" }])
+    gate.owe([{ sessionId: "child" }, { sessionId: "parent" }])
 
     // The child's recovery starts first; the parent's waits behind it in the chain.
     const child = gate.settle(["child"])
@@ -130,7 +130,7 @@ describe("session recovery gate", () => {
       else await lane.append(fact(sessionId, `${sessionId}.crash`))
     })
     lane.admitWritesThrough(gate.admission)
-    gate.owe([{ sessionId: "workflow", cause: "crash" }, { sessionId: "parent", cause: "crash" }])
+    gate.owe([{ sessionId: "workflow" }, { sessionId: "parent" }])
 
     const settled = gate.settle(["workflow"]).then(() => "settled")
     expect(await Promise.race([settled, Bun.sleep(20).then(() => "held")])).toBe("settled")
@@ -146,7 +146,7 @@ describe("session recovery gate", () => {
       if (attempts === 1) throw new Error("database is locked")
     })
     lane.admitWritesThrough(gate.admission)
-    gate.owe([{ sessionId: "retry", cause: "crash" }])
+    gate.owe([{ sessionId: "retry" }])
 
     await expect(lane.append(fact("retry", "first.write"))).rejects.toThrow("database is locked")
     expect(gate.owed()).toEqual(["retry"])
@@ -166,8 +166,8 @@ describe("session recovery gate", () => {
       sequences.set(`session:${sessionId}`, (sequences.get(`session:${sessionId}`) ?? 0) + 1)
     })
     lane.admitWritesThrough(gate.admission)
-    gate.owe([{ sessionId: "cut", cause: "crash" }])
-    const reader = settlingGuardReads({ aggregateSeq: async (aggregateId: string) => sequences.get(aggregateId) ?? 0 }, gate)
+    gate.owe([{ sessionId: "cut" }])
+    const reader = settlingGuardReads({ aggregateSeq: async (aggregateId: string) => sequences.get(aggregateId) ?? 0, settleBefore: async () => {} }, gate)
 
     expect(await reader.aggregateSeq("session:cut")).toBe(1)
     expect(await reader.aggregateSeq("project:any")).toBe(0)

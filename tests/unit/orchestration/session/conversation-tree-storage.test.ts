@@ -211,7 +211,7 @@ describe("appendEntries", () => {
   })
 
   it("an executor's append folds its own facts and their tool content from the commit window", async () => {
-    const state = await fixture(undefined, undefined, false, [], { commitWindow: true })
+    const state = await fixture(undefined, undefined, false, false, { commitWindow: true })
     const execution = await createProjectExecutionState(state.client)
     const storage = await ConversationTreeStorage.create({ conversationId, sessionId, now: nextTimestamp, store: execution.eventReader, writer: execution.eventWriter })
     try {

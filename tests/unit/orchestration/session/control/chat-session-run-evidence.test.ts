@@ -32,12 +32,14 @@ describe("chat session admission from turn-end evidence", () => {
     expect(chatSessionActions("chat", "inactive", { end: { reason: "crash" }, recorded: true })).toEqual(["chat.resume", "session.delete"])
   })
 
-  test("a chat's wait that an unexpected exit or an ordinary stop cut admits Resume while open, because its attach parks the turn only; a planned cut and a workflow agent keep their admission", () => {
+  test("a chat's wait admits Resume after a cut that does not continue by itself", () => {
     const cutWhileWaiting = (end: TurnEnd) => ({ end, recorded: true, backgroundWait: true }) as const
     expect(chatSessionActions("chat", "active", cutWhileWaiting({ reason: "crash" }))).toEqual(["chat.interrupt", "chat.resume", "session.delete"])
     expect(chatSessionActions("chat", "active", cutWhileWaiting(interruptedTurnEnd("runtime")))).toEqual(["chat.interrupt", "chat.resume", "session.delete"])
-    // The successor that a planned cut authorizes continues the wait itself.
-    expect(chatSessionActions("chat", "active", cutWhileWaiting(interruptedTurnEnd("replacement")))).toEqual(["chat.interrupt", "session.delete"])
+    // A served stop and a repaired crash can leave a wait that continues by itself.
+    for (const end of [interruptedTurnEnd("exit"), { reason: "crash", recovery: true }] as const) {
+      expect(chatSessionActions("chat", "active", cutWhileWaiting(end), true)).toEqual(["chat.interrupt", "session.delete"])
+    }
     // A workflow agent restores its wait only under a Resume or a continuation.
     expect(chatSessionActions("workflow-agent", "active", cutWhileWaiting({ reason: "crash" }))).toEqual(["chat.interrupt", "session.delete"])
     expect(chatSessionActions("workflow-agent", "inactive", cutWhileWaiting({ reason: "crash" }))).toEqual(["chat.resume", "session.delete"])
@@ -146,7 +148,7 @@ describe("chat turn-end read", () => {
       const counter = countStateRequests(reader)
       const costs: number[] = []
       for (let cut = 0; cut < 20; cut += 1) {
-        const end = interruptedTurnEnd("replacement")
+        const end = interruptedTurnEnd("exit")
         await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, String(cut)))
         expect((await readChatTurnEnd(counter.reader, "wait"))?.end).toEqual(end)
         costs.push(counter.take().length)
@@ -177,7 +179,7 @@ describe("chat turn-end read", () => {
       // Only the open cell of its call tells a message_session call that waits from one that does not.
       await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "ask", name: "message_session", input: { to: "peer", wait: true } }] })
       await tree.appendMessage({ kind: "toolResult", toolUseId: "ask", content: [{ type: "text", text: "Waiting." }] })
-      const end = interruptedTurnEnd("replacement")
+      const end = interruptedTurnEnd("exit")
       await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, "cut"))
       expect(await readChatTurnEnd(counter.reader, "asks")).toEqual({ end, recorded: true })
       expect(inFlightReads()).toBe(1)

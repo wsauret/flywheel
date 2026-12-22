@@ -35,10 +35,6 @@ export interface OutputProjectionDeps {
   /** A projector for one pass of the session (`TranscriptProjectionCache.projector`). */
   readonly projector: (sessionId: string) => (block: AnyBlock) => Promise<AnyBlock>
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
-  /** Each retirement of a session's continuation row
-   *  (`onPlannedContinuationRetired`), which commits no fact: a card that
-   *  read its child as owed reads it again. */
-  readonly onContinuationRetired: (listener: (sessionId: string) => void) => () => void
   readonly sessionStore: SessionStore
   readonly keptOutput: Pick<CommandKeeper, "liveOutput">
   /** The one publisher of the output cursor and owner of what the session's
@@ -405,7 +401,6 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     const relinked = new Set(events.flatMap((event) => event.type === CHILD_LINKED_FACT_TYPE ? [event.sessionId] : []))
     refreshParents([...sessionIds].flatMap((id) => [id, storedWorkflowCard(id)]), renamed, relinked)
   })
-  const unsubscribeRetired = deps.onContinuationRetired((sessionId) => { refreshParents([sessionId]) })
   // A client reads the blocks below the runtime view from history, and no
   // drained change ships them again. Each workflow card such a read served is
   // linked and held here, so it follows its workflow as a card of the view
@@ -450,7 +445,6 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       disposed = true
       unsubscribe()
       unsubscribeStored()
-      unsubscribeRetired()
       unsubscribeServed()
       parentsByChild.clear()
       rowsByNamedSession.clear()

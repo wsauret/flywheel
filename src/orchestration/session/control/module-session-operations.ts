@@ -20,13 +20,6 @@ export function installedChildSessionHistory(modules: readonly FirstPartyModule[
   return history
 }
 
-/** Installed module owners that can prove deterministic continuation work. */
-export function retainedOperationContinuations() {
-  return installedModules().flatMap((module) =>
-    (module.retainedOperations ?? []).flatMap((operation) =>
-      operation.continuation ? [operation.continuation] : []))
-}
-
 export function installedSessionAdmission() {
   return installedModules().flatMap((module) => module.sessionAdmission ? [module.sessionAdmission] : [])
 }
