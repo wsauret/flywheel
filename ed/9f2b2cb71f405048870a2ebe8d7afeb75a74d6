@@ -1,0 +1,20 @@
+website/src/components/SiteHeader.astro
+  h_4b47e9e4a8b456 3-10,19,24
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 11,32,54-78,98,101-106,109-110,112-117,138-155,206-211,216-221,223-226
+website/src/styles/global.css
+  h_4b47e9e4a8b456 150-151,154,259
+website/tests/site-output.test.ts
+  h_4b47e9e4a8b456 20-24,31-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ed9f2b2cb71f405048870a2ebe8d7afeb75a74d6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
