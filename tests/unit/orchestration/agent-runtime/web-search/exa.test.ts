@@ -13,10 +13,10 @@ function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 
-interface SeenBody { [key: string]: unknown; contents?: { highlights?: { query?: string } } }
+interface SeenBody { [key: string]: unknown; urls?: string[]; contents?: { highlights?: { query?: string } } }
 interface SeenRequest { url: string; body: SeenBody; headers: { [key: string]: string } }
 
-/** An Exa provider whose fetch is scripted per endpoint. */
+/** An Exa provider whose fetch is scripted per endpoint, and per page when `contents` is a function of its URL. */
 function exaWith(responses: { search?: unknown; contents?: unknown; status?: number }, seen: SeenRequest[] = []) {
   return createExaWebSearch(() => Redacted.make("test-key"), {
     retryDelayMs: 1,
@@ -28,7 +28,8 @@ function exaWith(responses: { search?: unknown; contents?: unknown; status?: num
         headers: Object.fromEntries(new Headers(init?.headers).entries()),
       });
       if (responses.status) return new Response("", { status: responses.status });
-      return jsonResponse(String(url).endsWith("/contents") ? responses.contents : responses.search);
+      if (!String(url).endsWith("/contents")) return jsonResponse(responses.search);
+      return jsonResponse(typeof responses.contents === "function" ? responses.contents(body.urls?.[0]) : responses.contents);
     }, { preconnect: fetch.preconnect }),
   });
 }
@@ -94,19 +95,56 @@ describe("exa web search provider", () => {
     expect(clickFetch?.body.urls).toEqual(["https://linked-1/"]);
   });
 
-  it("refuses an unknown ref with an actionable error", async () => {
-    const exa = exaWith({ contents: CONTENTS_BODY });
-    await expect(exa.run({ open: [{ ref_id: "search99" }] }, { retrievalSessionId: "s6" })).rejects.toThrow('unknown ref_id "search99"');
+  it("reports an unknown ref, a rejected key, and a search body without results as the failure of the operation", async () => {
+    const failure = async (responses: Parameters<typeof exaWith>[0], command: Parameters<WebSearchProvider["run"]>[0]) =>
+      (await exaWith(responses).run(command, { retrievalSessionId: "s6" })).outcomes.map((outcome) => outcome.failure);
+    expect(await failure({ contents: CONTENTS_BODY }, { open: [{ ref_id: "search99" }] })).toEqual([expect.stringContaining("Use a ref_id from earlier results, or a full URL")]);
+    expect(await failure({ contents: CONTENTS_BODY }, { click: [{ ref_id: "view9", id: 0 }] })).toEqual([expect.stringContaining("is not open in this session")]);
+    expect(await failure({ status: 401 }, { search_query: [{ q: "x" }] })).toEqual([expect.stringContaining("Exa API key was rejected")]);
+    // An invented "no results" would be false evidence.
+    expect(await failure({ search: { data: [] } }, { search_query: [{ q: "x" }] })).toEqual([expect.stringContaining("without a results collection")]);
   });
 
-  it("maps a rejected key to a clear error", async () => {
-    const exa = exaWith({ status: 401 });
-    await expect(exa.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s7" })).rejects.toThrow("Exa API key was rejected");
+  // ARCH-TOOLS-071
+  it("keeps the operations that worked and states why each other one failed", async () => {
+    const page = (url: string) => ({ results: [{ url, title: "Contents API - Exa", text: "statuses" }], statuses: [{ id: url, status: "success", source: "cached" }] });
+    const failed = (id: string, httpStatusCode: number, tag: string) => ({ results: [], statuses: [{ id, status: "error", error: { httpStatusCode, tag } }] });
+    const exa = exaWith({ search: SEARCH_BODY, contents: (url: string) => {
+      if (url === "https://example.com/missing") return failed(url, 404, "CRAWL_NOT_FOUND");
+      if (url === "https://slow.dev/") return failed(url, 408, "CRAWL_LIVECRAWL_TIMEOUT");
+      if (url === "https://empty.dev/") return { results: [] };
+      if (url === "https://down.dev/") throw new TypeError("Unable to connect");
+      return page(url);
+    } });
+    const urls = ["https://example.com/missing", "https://slow.dev/", "https://empty.dev/", "https://down.dev/", "https://exa.ai/docs"];
+    const response = await exa.run({ search_query: [{ q: "alpha" }], open: urls.map((ref_id) => ({ ref_id })), find: [{ ref_id: "search1", pattern: "statuses" }] }, { retrievalSessionId: "partial" });
+    expect(response.results).toHaveLength(2);
+    expect(response.output).toContain("L0: statuses");
+    expect(response.outcomes.map(({ operation, ...outcome }) => ({ kind: operation.kind, ...outcome }))).toEqual([
+      { kind: "search_query" },
+      { kind: "open", url: "https://example.com/missing", failure: "page not found (404)" },
+      { kind: "open", url: "https://slow.dev/", failure: "crawl livecrawl timeout (408)" },
+      { kind: "open", url: "https://empty.dev/", failure: "Exa returned no content" },
+      { kind: "open", url: "https://down.dev/", failure: "api.exa.ai could not be reached: Unable to connect" },
+      { kind: "open", title: "Contents API - Exa", url: "https://exa.ai/docs" },
+      { kind: "find", title: "Contents API - Exa", url: "https://a/" },
+    ]);
   });
 
-  it("throws on a 2xx search body without a results collection", async () => {
-    const exa = exaWith({ search: { data: [] } });
-    await expect(exa.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s8" })).rejects.toThrow("without a results collection");
+  it("names the page behind a link whose fetch failed", async () => {
+    const exa = exaWith({ contents: (url: string) => url === "https://a/" ? CONTENTS_BODY : { results: [], statuses: [{ id: url, status: "error", error: { httpStatusCode: 404, tag: "CRAWL_NOT_FOUND" } }] } });
+    const { outcomes } = await exa.run({ open: [{ ref_id: "https://a/" }], click: [{ ref_id: "https://a/", id: 1 }] }, { retrievalSessionId: "link" });
+    expect(outcomes[1]).toMatchObject({ url: "https://linked-1/", failure: "page not found (404)" });
+  });
+
+  it("aborts the whole call on its signal instead of reporting a failed operation", async () => {
+    const stop = new AbortController();
+    const exa = exaWith({ contents: (url: string) => {
+      if (url !== "https://b/") return CONTENTS_BODY;
+      stop.abort();
+      throw new DOMException("The operation was aborted.", "AbortError");
+    } });
+    await expect(exa.run({ open: [{ ref_id: "https://a/" }, { ref_id: "https://b/" }] }, { retrievalSessionId: "abort", signal: stop.signal })).rejects.toThrow("aborted");
   });
 
   it("find on an unopened search ref fetches the page once and reuses it for click", async () => {
@@ -146,7 +184,7 @@ describe("web search provider selection", () => {
       available,
       run: async () => {
         ran.push(id);
-        return { results: [] };
+        return { results: [], outcomes: [] };
       },
     };
   }

@@ -40,6 +40,13 @@ import { unusedSessionMessaging } from "../../../../../helpers/child-session-con
 import { asRecord } from "../../../../../../src/infra/guards/record.js";
 import { promptOptions } from "../../../../../helpers/prompt-capabilities.js";
 
+/** The inputs that the short forms of the dispatch and message tools state (ARCH-CONTEXT-038). */
+const TEXT = { type: "string" };
+const TEXTS = { type: "array", items: TEXT };
+const SHORT_SCHEMAS = {
+  subagent: { type: "object", properties: { persona: TEXT, description: TEXT, rationale: TEXT, prompt: TEXT, fork: { type: "boolean" }, cwd: TEXT, images: TEXTS, max_llm_calls: { anyOf: [{ type: "integer" }, TEXT] } }, additionalProperties: true },
+  message_session: { type: "object", properties: { target: TEXT, to: TEXT, text: TEXT, images: TEXTS, targets: TEXTS, wait: { type: "boolean" } }, additionalProperties: true },
+};
 const STATIC_TOOL_NAMES = ["bash", "read", "write", "edit", "search", "list"];
 /** A messaging authority the planner only has to see. */
 const sessionMessaging = unusedSessionMessaging();
@@ -359,7 +366,7 @@ describe("planToolExposure", () => {
     const purpose = { kind: "unattended-chat" } as const;
     const kernel = { capabilities: ALL_CAPABILITIES, sessions: sessionMessaging, purpose, unattendedTree: true } as const;
     const granted = (await plan(kernel, [["subagents", subagentsRuntime()]])).tools.get("subagent");
-    expect(granted?.inputSchema).toEqual({ type: "object", properties: {}, additionalProperties: true });
+    expect(granted?.inputSchema).toEqual(SHORT_SCHEMAS.subagent);
     expect(granted?.promptGuidelines).toBeUndefined();
     for (const part of ["# Subagents", '"persona"']) expect(granted?.contract?.()).toContain(part);
 
@@ -367,13 +374,15 @@ describe("planToolExposure", () => {
     expect([refused?.description, refused?.inputSchema, refused?.contract]).toEqual([granted?.description, granted?.inputSchema, undefined]);
     const result = await executePreparedTool(prepareToolCall({ id: "c", name: "subagent", input: {} }, new Map([["subagent", refused!]]), admitEveryTool), makeContext());
     expect([result.outcome, String(result.content).includes("Contract of the subagent tool.")]).toEqual(["error", false]);
+    // The types that the short form states never turn the refusal into a correction of the input.
+    const mistyped = await executePreparedTool(prepareToolCall({ id: "c", name: "subagent", input: { images: { a: 1 } } }, new Map([["subagent", refused!]]), admitEveryTool), makeContext());
+    expect(mistyped).toEqual(result);
   });
 
   // ARCH-CONTEXT-038: the tree's attendance and the agent's place fix the form. The root of an attended tree keeps
   // both tools in full form; every agent below it, which the tree's host serves, and every agent of an unattended
   // tree gets the one line that names the required inputs.
   it("offers subagent and message_session in full form only to the root of an attended tree", async () => {
-    const SHORT_SCHEMA = { type: "object", properties: {}, additionalProperties: true };
     const lines = {
       subagent: "Launch a subagent for a focused subtask in an isolated context. Required inputs: persona, rationale, prompt. Call with {} to read its full contract first.",
       message_session: "Send one message to another session, such as your parent or a child that you started. Required inputs: target, to. Call with {} to read its full contract first.",
@@ -384,13 +393,13 @@ describe("planToolExposure", () => {
       return Object.entries(lines).map(([name, line]) => {
         const tool = tools.get(name);
         if (!tool) throw new Error(`expected the planned tool ${name}`);
-        return { name, line, short: tool.shortForm === true, description: tool.description, schema: tool.inputSchema };
+        return { name, line, short: tool.shortForm === true, description: tool.description, schema: tool.inputSchema, shortSchema: name === "subagent" ? SHORT_SCHEMAS.subagent : SHORT_SCHEMAS.message_session };
       });
     };
 
     for (const tool of await forms({ purpose: { kind: "interactive-chat" } })) {
       expect(tool.short, tool.name).toBe(false);
-      expect(tool.schema, tool.name).not.toEqual(SHORT_SCHEMA);
+      expect(tool.schema, tool.name).not.toEqual(tool.shortSchema);
     }
     for (const kernel of [
       { purpose: child, treeHosted: true },
@@ -400,7 +409,7 @@ describe("planToolExposure", () => {
       for (const tool of await forms(kernel)) {
         expect(tool.short, `${kernel.purpose.kind} ${tool.name}`).toBe(true);
         expect(tool.description).toBe(tool.line);
-        expect(tool.schema).toEqual(SHORT_SCHEMA);
+        expect(tool.schema).toEqual(tool.shortSchema);
       }
     }
   });
@@ -591,7 +600,8 @@ describe("every registered tool schema", () => {
     const emptyCall = (name: string) => prepareToolCall({ id: name, name, input: {} }, tools, admitEveryTool).validationResult;
     for (const [name, inputs] of Object.entries(requiredInputs)) {
       expect(tools.get(name)?.description, name).toEndWith(` Required inputs: ${inputs}. Call with {} to read its full contract first.`);
-      expect(tools.get(name)?.inputSchema, name).toEqual({ type: "object", properties: {}, additionalProperties: true });
+      expect(tools.get(name)?.inputSchema, name).toMatchObject({ type: "object", additionalProperties: true });
+      expect(tools.get(name)?.inputSchema, name).not.toHaveProperty("required");
       expect(emptyCall(name), name).toMatchObject({ outcome: "ok", details: { contractRead: true } });
     }
     expect(tools.get("run_experiment")?.inputSchema).toBe(runExperimentSchema);

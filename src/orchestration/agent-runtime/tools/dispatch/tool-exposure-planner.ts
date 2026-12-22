@@ -300,13 +300,13 @@ function grants(granted: ToolGrant | undefined, registration: RegisteredTool): b
 
 /** A tool the agent sees but may not call. Its advertised fields are the
  *  definition's, and its call returns the refusal before any body runs. A
- *  short-form tool keeps its short form but gives no contract, and its open
- *  schema admits every call to the refusal. */
+ *  short-form tool keeps its short form but gives no contract, and it admits
+ *  every input to the refusal. */
 function refusedTool(tool: AdvertisedTool, refusal: string): RuntimeTool {
   const { prepareAdmission: _admission, reservedPaths: _paths, contract: _contract, ...advertised } = tool;
   return {
     ...advertised,
-    ...tool.shortForm ? { inputValidationSchema: undefined } : {},
+    ...tool.shortForm ? { inputValidationSchema: { type: "object", additionalProperties: true } } : {},
     isConcurrencySafe: true,
     executionPolicy: async () => refusal,
     execute: async () => ({ content: refusal, outcome: "error" }),

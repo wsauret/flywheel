@@ -3,14 +3,22 @@ import { boundProviderDetail, classifyApiError } from "../../providers/llm/error
 import type { LlmToolOutputPart } from "../../providers/llm/tool-output-part-schema.js";
 import type { AgentFailureDisplay } from "../events/output-blocks.js";
 
-// Sanitized here so every error display path (agent, row, standalone) gets
-// clean text: failing commands are exactly when colored stderr shows up.
+/** The lines that lead a result to tell the agent how Flywheel read its call: `describeInputRepair` and each tool's own
+ *  repairs write a `Note: ` line, and the path repairs write a bracketed one. */
+const INPUT_NOTES = /^(?:(?:Note: .*|\[(?:Path '|Read symbol '|Search arguments were supplied to read;).*\])(?:\n|$))+/;
+
+/** The failure that a result states after its notes about the input, which a person never reads as the failure
+ *  (PI-INTERACTION-148). Text that holds nothing else stays, because then it is the failure. */
+function withoutInputNotes(text: string): string {
+  return text.replace(INPUT_NOTES, "") || text;
+}
+
+/** The first text part that states more than how the input was read. Dispatch leads a result of several parts with its
+ *  notes as a part of their own. Sanitized here so every error display path (agent, row, standalone) gets
+ *  clean text: failing commands are exactly when colored stderr shows up. */
 export function extractErrorText(content: LlmToolOutputPart[] | undefined): string | undefined {
-  if (!content) return undefined;
-  for (const part of content) {
-    if (part.type === "text") return sanitizeExternalText(part.text);
-  }
-  return undefined;
+  const texts = (content ?? []).flatMap((part) => part.type === "text" ? [sanitizeExternalText(part.text)] : []);
+  return texts.find((text) => text.replace(INPUT_NOTES, "") !== "") ?? texts[0];
 }
 
 /** Row summary for a blocked (wait-state) tool result: the message's first
@@ -44,8 +52,12 @@ const DETAIL_MAX_LEN = 60;
 // code ("ENOENT: "), the trailing fs syscall clause (", open '<path>'"), and a trailing
 // parenthetical ("(marked *)") are dropped too, leaving just the readable cause.
 const LEAD_RE = /^.{0,48}?\b(?:failed|errored|error|rejected|denied)\b(?:\s*[:—]|[^:—]*?'[^']*'[^:—]*[:—])\s*/i;
+// The lead of a failed web operation, as the web tool writes it. Its row names the operation and its page, so only the
+// reason is left to state, and the lead can hold a reference that no row shows (PI-INTERACTION-222). It goes before the
+// sentence is cut, because a quoted query can hold a sentence end.
+const WEB_LEAD_RE = /^Could not (?:search for|open|find|follow link) (?:"[^"]*"|[^"])+?: /;
 function headline(text: string): string {
-  const line = text.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
+  const line = (text.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "").replace(WEB_LEAD_RE, "");
   const boundary = line.search(/[.!?](?:\s|$)/);
   let sentence = (boundary >= 0 ? line.slice(0, boundary) : line).trim();
   for (let prev = ""; sentence !== prev; ) {
@@ -71,7 +83,7 @@ function capitalize(text: string): string {
 // added — that would just restate the verb. Self-contained messages (unavailable tool, rejected
 // sensitive path) keep their own framing; everything else is distilled to the bare cause.
 export function launderToolError(text: string): string {
-  let rawError = text;
+  let rawError = withoutInputNotes(text);
   if (rawError.trimStart().startsWith("{")) {
     try {
       const envelope: unknown = JSON.parse(rawError);
@@ -124,8 +136,9 @@ const FORMATTED_API_FAILURE = /^(?:Authentication failed|Account confirmation re
  * reuse the canonical provider classifier; generic dispatch failures keep their
  * concrete cause and receive one safe next step. */
 export function formatAgentFailureDisplay(rawError: string): AgentFailureDisplay {
-  const providerMatch = rawError.match(SUBAGENT_PROVIDER_FAILURE);
-  const cause = providerMatch?.[1]?.replace(RUNNER_GUIDANCE, "").trim() ?? rawError;
+  const failure = withoutInputNotes(rawError);
+  const providerMatch = failure.match(SUBAGENT_PROVIDER_FAILURE);
+  const cause = providerMatch?.[1]?.replace(RUNNER_GUIDANCE, "").trim() ?? failure;
   if (providerMatch && FORMATTED_API_FAILURE.test(cause)) {
     const copy = classifyApiError(cause);
     const tokenBudget = cause.match(TOKEN_BUDGET);

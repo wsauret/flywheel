@@ -9,7 +9,8 @@ import type { AuthContext } from "../../../../../src/infra/providers/auth/auth-c
 import { createWebTool } from "../../../../../src/orchestration/agent-runtime/tools/web.js";
 import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modules/module-runtime.js";
 import { planToolExposure } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
-import { testKernelToolDeps } from "../../../../helpers/request-tool-surface.js";
+import { executePreparedTool, prepareToolCall } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
+import { admitEveryTool, testKernelToolDeps } from "../../../../helpers/request-tool-surface.js";
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import type { ModuleId } from "../../../../../src/orchestration/module-contract/module-catalog.js";
 import type { RuntimeToolInput, DispatchedToolContext } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
@@ -32,7 +33,7 @@ function authContext(chatgptConfigured: boolean): AuthContext {
 function capability(overrides?: Partial<WebSearchPort>): WebSearchPort {
   return {
     available: () => true,
-    run: async () => ({ results: [] }),
+    run: async () => ({ results: [], outcomes: [] }),
     ...overrides,
   };
 }
@@ -88,6 +89,7 @@ describe("web tool execution", () => {
         { refId: "turn0search0", title: "Bun", url: "https://bun.com/", snippet: "A fast runtime" },
         ...Array.from({ length: 11 }, (_, i) => ({ url: `https://r${i}/` })),
       ],
+      outcomes: [{ operation: { kind: "search_query", q: "bun" } }],
     };
     const tool = createWebTool(capability({ run: async () => response }));
     const result = await tool.execute({ search_query: [{ q: "bun" }] }, context());
@@ -98,6 +100,72 @@ describe("web tool execution", () => {
     expect(result.content).toContain("10. https://r8/");
     expect(result.content).not.toContain("https://r9/");
     expect(result.content).toContain("(2 lower-ranked results omitted; refine the query to surface others)");
+  });
+});
+
+// ARCH-TOOLS-071, PI-INTERACTION-222
+describe("web operation outcomes", () => {
+  const search = { kind: "search_query", q: "exa contents" } as const;
+  const openRef = { kind: "open", ref_id: "search4" } as const;
+  const openUrl = { kind: "open", ref_id: "https://example.com/missing" } as const;
+  const missing = { operation: openUrl, url: "https://example.com/missing", failure: "page not found (404)" };
+  const run = (response: WebSearchResponse) => createWebTool(capability({ run: async () => response }))
+    .execute({ search_query: [{ q: search.q }], open: [{ ref_id: openRef.ref_id }] }, context());
+
+  it("keeps what worked, leads with each failed operation, and names the page of the first operation", async () => {
+    const result = await run({ results: [], output: "Contents API text", outcomes: [
+      { operation: openRef, title: "Contents API - Exa", url: "https://exa.ai/docs" }, missing,
+      { operation: { kind: "find", ref_id: "view5", pattern: "status" }, failure: "the page is not accessible" },
+      { operation: { kind: "click", ref_id: "view5", id: 3 }, url: "https://a.com/x", failure: "crawl timeout (408)" },
+    ] });
+    expect(result).toEqual({ outcome: "ok", details: { targetName: "Contents API - Exa" }, content: [
+      "Could not open https://example.com/missing: page not found (404).",
+      'Could not find "status" in view5: the page is not accessible.',
+      "Could not follow link 3 in view5 to https://a.com/x: crawl timeout (408).",
+      "",
+      "Contents API text",
+    ].join("\n") });
+  });
+
+  it("fails only when every operation failed", async () => {
+    expect(await run({ results: [], outcomes: [{ operation: search, failure: "Exa returned 500" }, missing] })).toEqual({
+      outcome: "error", content: 'Could not search for "exa contents": Exa returned 500.\nCould not open https://example.com/missing: page not found (404).',
+    });
+    // The row of a call that starts with a page names that page by its address when it has no title.
+    expect(await run({ results: [], outcomes: [missing] })).toMatchObject({ outcome: "error", details: { targetName: "https://example.com/missing" } });
+    // A search without hits worked, and the row of a call that starts with a search names no page.
+    expect(await run({ results: [], outcomes: [{ operation: search }, missing] })).toEqual({
+      outcome: "ok", content: 'Could not open https://example.com/missing: page not found (404).\n\nNo results for "exa contents".',
+    });
+  });
+});
+
+describe("web call conversion", () => {
+  /** One call as dispatch runs it, with the command that reached the provider. */
+  async function dispatched(input: RuntimeToolInput) {
+    const commands: unknown[] = [];
+    const planned = await plan(capability({ run: async (command) => { commands.push(command); return { results: [], output: "page", outcomes: [{ operation: { kind: "search_query", q: "x" } }] }; } }));
+    const result = await executePreparedTool(prepareToolCall({ id: "call", name: "web", input }, planned.tools, admitEveryTool), context());
+    return { commands, result };
+  }
+
+  it("runs a call that names its one operation in an action field, and tells the agent how it was read", async () => {
+    expect(await dispatched({ action: "search", query: "bun release notes" })).toEqual({
+      commands: [{ search_query: [{ q: "bun release notes" }] }],
+      result: { outcome: "ok", content: 'Note: `action: "search"` with `query` was read as one entry of `search_query`.\npage' },
+    });
+    expect(await dispatched({ action: "open", url: "https://a.com/x" })).toEqual({
+      commands: [{ open: [{ ref_id: "https://a.com/x" }] }],
+      result: { outcome: "ok", content: 'Note: `action: "open"` with `url` was read as one entry of `open`.\npage' },
+    });
+  });
+
+  it("refuses a call whose operation is not clear and returns the contract", async () => {
+    for (const input of [{ action: "search", url: "https://a.com/x" }, { action: "search", query: "x", open: [{ ref_id: "search1" }] }, { action: "open", url: "" }, { action: "find", query: "x" }]) {
+      const { commands, result } = await dispatched(input);
+      expect(commands).toEqual([]);
+      expect(result).toMatchObject({ outcome: "error", content: expect.stringContaining("Contract of the web tool.") });
+    }
   });
 });
 
@@ -112,8 +180,8 @@ describe("web provider request capture", () => {
     const search = createWebSearch({
       preference: "exa",
       providers: [
-        provider("chatgpt", () => true, async () => { ran.push("chatgpt"); return { results: [] }; }),
-        provider("exa", () => exaAvailable, async () => { ran.push("exa"); return { results: [] }; }),
+        provider("chatgpt", () => true, async () => { ran.push("chatgpt"); return { results: [], outcomes: [] }; }),
+        provider("exa", () => exaAvailable, async () => { ran.push("exa"); return { results: [], outcomes: [] }; }),
       ],
     });
 
@@ -129,7 +197,7 @@ describe("web provider request capture", () => {
     const search = createWebSearch({
       preference: "exa",
       providers: [
-        provider("chatgpt", () => true, async () => { fallbackCalls += 1; return { results: [] }; }),
+        provider("chatgpt", () => true, async () => { fallbackCalls += 1; return { results: [], outcomes: [] }; }),
         provider("exa", () => true, async () => { throw new WebSearchError("exa request failed"); }),
       ],
     });
@@ -255,6 +323,63 @@ describe("chatgpt web search boundary", () => {
     const response = await createWebTool(search).execute({ open: [{ ref_id: "https://x/" }] }, context());
     expect(response).toEqual({ outcome: "ok", content: "ok" });
     expect(statuses).toHaveLength(0);
+  });
+
+  /** One section of the backend's `output` text: its page line, its citation line, and its body. */
+  const section = (page: string, ref: string, header: string, body: string) => `${page}\n\ue200cite\ue202${ref}\ue201 [wordlim: 200] ${header}\n${body}`;
+  /** The backend starts the hyphens straight after the text of a section, not on a line of their own. */
+  const separator = `${"-".repeat(80)}\n`;
+  const bunView = { type: "text_result", domain: "bun.com", ref_id: "turn1view0", snippet: "Total lines: 2980", title: "Bun 1.5 | Bun Blog", url: "https://bun.com/blog/release-notes/bun-v1.5.0" };
+  const bunSection = section("Bun 1.5 | Bun Blog (https://bun.com/blog/release-notes/bun-v1.5.0)", "turn1view0", 'Crawled: today; Content type: text/html; Source: open({"ref_id":"turn0search0","lineno":null}); Total lines: 2980', "L46: Bun 1.5");
+  const missingSection = (ref: string, source: string) => section("Internal Error ()", ref, `Source: ${source}; `, "URL https://stencil.so/terms is not accessible via this tool.");
+
+  // ARCH-TOOLS-071: the backend answers 200 and marks a page it could not read only as an "Internal Error" entry.
+  it("keeps the page that opened and names the missing one, never as Internal Error", async () => {
+    const search = injectedSearch(async () => jsonResponse({
+      results: [bunView, { type: "text_result", ref_id: "turn1view1", title: "Internal Error" }],
+      output: [bunSection, missingSection("turn1view1", 'open({"ref_id":"https://stencil.so/terms","lineno":null})')].join(separator),
+    }));
+    const result = await createWebTool(search).execute({ open: [{ ref_id: "turn0search0" }, { ref_id: "https://stencil.so/terms" }] }, context());
+    expect(result).toMatchObject({ outcome: "ok", details: { targetName: "Bun 1.5 | Bun Blog" } });
+    expect(result.content).toStartWith("Could not open https://stencil.so/terms: the page is not accessible.\n\nResults (open by ref_id or URL):\n\n1. Bun 1.5 | Bun Blog [turn1view0]");
+    expect(result.content).not.toContain("2. Internal Error");
+    expect(result.content).toContain("L46: Bun 1.5");
+  });
+
+  it("fails a call whose pages all failed, with the reason of each", async () => {
+    const snippet = "Unable to resolve open call due to invalid ref_id argument";
+    const search = injectedSearch(async () => jsonResponse({
+      results: [{ type: "text_result", ref_id: "turn5view0", snippet, title: "Internal Error" }, { type: "text_result", ref_id: "turn5view1", title: "Internal Error" }],
+      output: [section("Internal Error ()", "turn5view0", snippet, `L0: ${snippet}`), missingSection("turn5view1", 'open({"ref_id":"turn0search3","lineno":null})')].join(separator),
+    }));
+    const result = await createWebTool(search).execute({ open: [{ ref_id: "turn9search9" }, { ref_id: "turn0search3" }] }, context());
+    expect(result).toEqual({ outcome: "error", content: [
+      "Could not open turn9search9: the reference is not known in this session. Use a ref_id from earlier results, or a full URL.",
+      "Could not open https://stencil.so/terms: the page is not accessible.",
+    ].join("\n") });
+  });
+
+  it("matches each page to the call that its section states when operations of several kinds share a call", async () => {
+    const search = injectedSearch(async () => jsonResponse({
+      results: [
+        { type: "text_result", ref_id: "turn1search0", title: "Bun", url: "https://bun.com/" },
+        { type: "text_result", ref_id: "turn1view0", title: "Internal Error" },
+        { type: "text_result", ref_id: "turn1view1", title: "Bun docs", url: "https://bun.com/docs" },
+        { type: "text_result", ref_id: "turn1view2", title: "Internal Error", snippet: "Unable to resolve click call due to invalid arguments" },
+      ],
+      output: [
+        missingSection("turn1view0", 'find({"ref_id":"turn0view0","pattern":"a})b"})'),
+        section("Bun docs (https://bun.com/docs)", "turn1view1", 'Source: open({"ref_id":"turn0search0","lineno":null}); Total lines: 3', "L0: docs"),
+        section("Internal Error ()", "turn1view2", "Unable to resolve click call due to invalid arguments", "L0: x"),
+      ].join(separator),
+    }));
+    const { outcomes } = await search.run({ search_query: [{ q: "bun" }], open: [{ ref_id: "turn0search0" }], find: [{ ref_id: "turn0view0", pattern: "a})b" }], click: [{ ref_id: "turn0view0", id: 99 }] }, { retrievalSessionId: "s" });
+    expect(outcomes).toEqual([
+      { operation: { kind: "search_query", q: "bun" } },
+      { operation: { kind: "open", ref_id: "turn0search0" }, title: "Bun docs", url: "https://bun.com/docs" },
+      { operation: { kind: "find", ref_id: "turn0view0", pattern: "a})b" }, url: "https://stencil.so/terms", failure: "the page is not accessible" },
+      { operation: { kind: "click", ref_id: "turn0view0", id: 99 }, failure: "Unable to resolve click call due to invalid arguments" },
+    ]);
   });
 
   it("reports auth rejection and rate limiting as web tool errors", async () => {

@@ -119,7 +119,7 @@ it("Google settles dispatch before SDK invocation and rejection prevents invocat
 
 it("declares the short-form open schema and the custom tool's function description in one Google request", async () => {
   streamChunks = [{ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "ok" }] } }], usageMetadata: USAGE }];
-  const schema = { type: "object", properties: {}, additionalProperties: true };
+  const schema = { type: "object", properties: { open: { type: "array", items: { type: "object", additionalProperties: true } }, response_length: { type: "string" } }, additionalProperties: true };
   const applyPatch = {
     name: "apply_patch",
     description: "A FREEFORM tool",

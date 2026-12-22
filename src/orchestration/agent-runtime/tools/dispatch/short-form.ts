@@ -1,15 +1,42 @@
 /**
- * The short form of a rarely used tool (ARCH-CONTEXT-038): its real name, one line, and an open object schema. The
- * planner gives a tool this form once per tree, so every agent and request of the tree sends the same tool bytes. The
+ * The short form of a rarely used tool (ARCH-CONTEXT-038): its real name, one line, and an open object schema that
+ * states only the name and type of each input. The planner gives a tool this form once per tree, so every agent and request of the tree sends the same tool bytes. The
  * tool's full contract, which is its description, guidelines, examples, and schema, reaches the model only as the
  * result of a call to the tool (ARCH-TOOLS-058).
  */
 
 import type { AdvertisedTool, RuntimeTool } from "../types.js";
+import { compiledSchema, type SchemaNode } from "../input/validate-input.js";
 
-/** One `type: "object"` root that admits any arguments (ARCH-TOOLS-003). Dispatch validates a call against the full
- *  schema, which the short form keeps as its validation schema. */
-const SHORT_FORM_SCHEMA = { type: "object", properties: {}, additionalProperties: true } as const;
+/** The short schema of each tool schema. A plan that builds a tool again keeps the tool's schema object, so its short
+ *  form keeps one schema object too, and a request reuses the bytes that it materialized from that object. */
+const shortSchemas = new WeakMap<object, RuntimeTool["inputSchema"]>();
+
+/** The type of one input and of its list items, without descriptions, members, or limits. Each object states that it is
+ *  open, because the Google Antigravity engine closes an object that does not. A list keeps its item type, because some
+ *  endpoints refuse a list without one. An input that declares no type states none. */
+function typeOnly({ branches, types, type, enum: members, items }: SchemaNode): RuntimeTool["inputSchema"] {
+  if (branches) return { anyOf: branches.map(typeOnly) };
+  if (types) return { type: types };
+  switch (type) {
+    case "object": return { type, additionalProperties: true };
+    case "array": return { type, items: typeOnly(items ?? {}) };
+    case undefined: return members?.every((member) => typeof member === "string") ? { type: "string" } : {};
+    default: return { type };
+  }
+}
+
+/** One `type: "object"` root that names each input with its type and admits any further argument (ARCH-TOOLS-003).
+ *  Dispatch validates a call against the full schema, which the short form keeps as its validation schema. */
+function shortSchema(schema: RuntimeTool["inputSchema"]): RuntimeTool["inputSchema"] {
+  let short = shortSchemas.get(schema);
+  if (short === undefined) {
+    const inputs = Object.entries(compiledSchema(schema).properties ?? {});
+    short = { type: "object", properties: Object.fromEntries(inputs.map(([name, input]) => [name, typeOnly(input)])), additionalProperties: true };
+    shortSchemas.set(schema, short);
+  }
+  return short;
+}
 
 const CONTRACT_HINT = "Call with {} to read its full contract first.";
 
@@ -45,7 +72,7 @@ export function shortFormTool<Tool extends AdvertisedTool>(tool: Tool, summary: 
     livePromptGuidelines: undefined,
     promptExamples: undefined,
     contractReference: undefined,
-    inputSchema: SHORT_FORM_SCHEMA,
+    inputSchema: shortSchema(tool.inputSchema),
     inputValidationSchema: schema,
     shortForm: true,
     contract: () => renderToolContract(tool),

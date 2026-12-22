@@ -317,3 +317,8 @@ Because: An external schema can give a shared key another unit.
 ## ARCH-TOOLS-070: A supervisor names the processes it ends at natural exit
 
 A supervisor's natural-exit termination decision names each process that it ends by process ID and executable name, never by arguments. The launcher returns these names with the exit status, so the tool that ran the command reports them.
+
+## ARCH-TOOLS-071: A web call keeps each operation that worked
+
+A web call can hold several operations. Its result keeps each operation that worked and names each one that failed, with the reason. The call fails only when all of its operations failed. This rule is the same for every retrieval provider.
+Because: One missing page otherwise discards the searches and pages that the same call already paid for.

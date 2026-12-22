@@ -13,6 +13,8 @@ import { FrontendOutputBlockSchema } from "../../../../src/protocol/transcript/t
 import { TreeBlockProjection } from "../../../../src/orchestration/session/conversation/transcript/conversation-block-projection"
 import { branchBlocks } from "../../../helpers/branch-blocks"
 import { projectFrontendOutputBlocks } from "../../../../src/orchestration/app-service/projections/output/frontend-output-blocks"
+import { OutputToolProjector } from "../../../../src/infra/substrate/output/projector/output-tool-projector.js"
+import { StructuredOutputBuilder } from "../../../../src/infra/substrate/output/projector/structured-output-builder.js"
 import { summaryHistory } from "../../../helpers/tool-summaries.js"
 
 const CWD = resolve("/scratch/project")
@@ -423,6 +425,34 @@ describe("tree -> output blocks re-projection", () => {
     const base = lazy.snapshot()[0]
     if (base?.kind !== "tool" || named?.kind !== "tool") throw new Error("expected tool blocks")
     expect(lazy.toolBlockReader(base).read({ targetName: "Plan the release" })).toEqual(named)
+  })
+
+  // PI-INTERACTION-222, PI-INTERACTION-148
+  it("reads a web call's row and its failure the same live and reopened", () => {
+    const missing = "Could not open https://example.com/missing: page not found (404)."
+    const cases = [
+      { sent: { open: '[{"ref_id":"search4"},{"ref_id":"search9"}]' }, read: { open: [{ ref_id: "search4" }, { ref_id: "search9" }] }, targetName: "Contents API - Exa", detail: "Open Contents API - Exa +1 more" },
+      { sent: { find: '[{"ref_id":"view5","pattern":"statuses"}]' }, read: { find: [{ ref_id: "view5", pattern: "statuses" }] }, targetName: "Contents API - Exa", detail: 'Find "statuses" in Contents API - Exa' },
+      { sent: { action: "open", url: "https://a.com/x" }, read: { open: [{ ref_id: "https://a.com/x" }] }, detail: "Open a.com/x" },
+      { sent: { open: '[{"ref_id":"search4"}]' }, read: { open: [{ ref_id: "search4" }] }, targetName: "https://example.com/missing", failure: `Note: the text value of \`open\` was read as a list.\n${missing}`, detail: "Open example.com/missing", errorMessage: "Page not found" },
+    ]
+    for (const { sent, read, targetName, failure, detail, errorMessage } of cases) {
+      const content = [{ type: "text" as const, text: failure ?? "page text" }]
+      const [reopened] = project([
+        entry({ kind: "assistant", content: [{ type: "tool_use", id: "toolu_web", name: "web", input: sent }] }),
+        entry({ kind: "toolResult", toolUseId: "toolu_web", content, ...(failure ? { isError: true } : {}) }),
+      ], { toolResultMeta: new Map([["toolu_web", targetName ? { targetName } : {}]]) })
+      // A live call streams its input and then states it as dispatch read it.
+      const builder = new StructuredOutputBuilder()
+      const live = new OutputToolProjector(builder, { executionCwd: CWD })
+      live.handleToolUse({ type: "tool-use", toolUseId: "toolu_web", name: "web", input: {}, timestamp: 1 })
+      live.handleToolInputComplete("toolu_web", "web", read, 1)
+      live.resolveToolResult("toolu_web", failure ? "error" : "ok", content, "render", targetName ? { targetName } : undefined)
+
+      const row = { kind: "tool", status: failure ? "error" : "completed", presentation: { name: "Web", detail }, ...(errorMessage ? { errorMessage } : {}) }
+      expect(reopened).toMatchObject(row)
+      expect(builder.getBlocks()[0]).toMatchObject(row)
+    }
   })
 
   it("derives historical presentation from successful durable machine invocations", () => {

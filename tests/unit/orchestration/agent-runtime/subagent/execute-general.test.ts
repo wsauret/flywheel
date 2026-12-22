@@ -52,7 +52,7 @@ describe("subagent tool — general agent dispatch", () => {
     const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
     const sessionDir = tempSessionDir();
     const deps = generalDeps({ sessionDir, createRunner: factory });
-    const webSearchCapability = { available: () => true, run: async () => ({ results: [] }) };
+    const webSearchCapability = { available: () => true, run: async () => ({ results: [], outcomes: [] }) };
     const webSearch = () => webSearchCapability;
     const moduleServices = NO_MODULE_SERVICES;
     const launcher = refusingLauncher;
@@ -172,7 +172,7 @@ describe("subagent tool — general agent dispatch", () => {
   it("fork seeds a persona child with the parent snapshot while keeping its own prompt and tools", async () => {
     const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
     const sessionDir = tempSessionDir();
-    const webSearchCapability = { available: () => true, run: async () => ({ results: [] }) };
+    const webSearchCapability = { available: () => true, run: async () => ({ results: [], outcomes: [] }) };
     const webSearch = () => webSearchCapability;
     const moduleServices = NO_MODULE_SERVICES;
     const deps = generalDeps({ sessionDir, createRunner: factory, inheritableRuntimeSurfaces: { webSearch, moduleServices } });

@@ -151,9 +151,9 @@ describe("immutable prepared provider requests", () => {
     expect(sharedCap.params.max_tokens).toBe(1_500);
   });
 
-  // A short-form tool's open object root (ARCH-CONTEXT-038) reaches every endpoint unchanged.
+  // A short-form tool's open object root with the type of each input (ARCH-CONTEXT-038) reaches every endpoint unchanged.
   test("Anthropic, Completions, and Responses send a short-form tool's open object schema unchanged", async () => {
-    const schema = { type: "object", properties: {}, additionalProperties: true };
+    const schema = { type: "object", properties: { open: { type: "array", items: { type: "object", additionalProperties: true } }, response_length: { type: "string" } }, additionalProperties: true };
     const withShortForm: StreamOptions = { ...directOptions, tools: [{ name: "web", description: "Research the web.", input_schema: schema }] };
     const anthropic = prepareAnthropicRequest({ accessProvider: "anthropic_api", model: "claude-test", wireModel: "claude-test", info, options: withShortForm });
     const completions = await chatCompletionsRequestBody({ accessProvider: "openai_api", model: "gpt-test", info, options: withShortForm });

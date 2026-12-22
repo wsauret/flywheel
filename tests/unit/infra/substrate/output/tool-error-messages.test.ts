@@ -85,6 +85,23 @@ describe("launderToolError", () => {
     expect(launderToolError(raw)).toBe("Unknown tool 'write'");
   });
 
+  // PI-INTERACTION-148
+  test.each([
+    ["Note: the text value of `open` was read as a list.\nNote: tool 'Web' was read as 'web'.\nEdit failed: 6 anchors do not match.", "6 anchors do not match"],
+    ["[Path 'a.ts' does not exist in the execution directory; using '/p/a.ts' under the project root instead.]\nFailed to read '/p/a.ts': EACCES: permission denied, open '/p/a.ts'.", "Permission denied"],
+    ["Note: `operations` was read as a list.\n" + JSON.stringify({ success: false, error: "old_text cannot be empty." }), "Old_text cannot be empty"],
+    ["[Errno 2] No such file or directory", "[Errno 2] No such file or directory"],
+    ["Note: the server is offline.", "Note: the server is offline"],
+  ])("states the failure, never how the call was read: %s", (raw, shown) => {
+    expect(launderToolError(raw)).toBe(shown);
+  });
+
+  test("keeps only the reason of a failed web operation, because its row names the page", () => {
+    expect(launderToolError("Could not open https://bun.com/blog/release-notes/bun-v1.5.0: page not found (404).\nCould not open search9: the page is not accessible.")).toBe("Page not found");
+    expect(launderToolError('Could not search for "what is bun? note: fast": Exa returned 500.')).toBe("Exa returned 500");
+    expect(launderToolError("Could not reach the server: connection refused")).toBe("Could not reach the server: connection refused");
+  });
+
   test("caps an overlong handoff rejection at 60 characters", () => {
     const raw = "Your `summary` value contains an embedded tag (`</invoke>`), which means the entire handoff collapsed into a single argument.";
     expect(launderToolError(raw)).toBe("Your `summary` value contains an embedded tag (`</invoke>`)…");
@@ -97,6 +114,11 @@ describe("formatAgentFailureDisplay", () => {
     const failure = formatAgentFailureDisplay(formatToolInputProblems("subagent", [problem]));
 
     expect(failure.message).toBe(`Invalid input: ${problem}`);
+  });
+
+  test("classifies a provider failure that follows a note about the input", () => {
+    const failure = "Subagent 'explorer' failed: Authentication failed: the OpenAI API key was rejected.";
+    expect(formatAgentFailureDisplay(`Note: the text value of \`fork\` was read as a boolean.\n${failure}`)).toEqual(formatAgentFailureDisplay(failure));
   });
 });
 
@@ -113,5 +135,12 @@ describe("extractErrorText", () => {
       { type: "text" as const, text: "not the first" },
     ];
     expect(extractErrorText(content)).toBe("found it");
+  });
+
+  // Dispatch leads a result that has several parts with its notes as a part of their own.
+  test("passes over a part that only notes how the input was read", () => {
+    const note = { type: "text" as const, text: "Note: the text value of `ids` was read as a list." };
+    expect(extractErrorText([note, { type: "text", text: "Server refused the query." }])).toBe("Server refused the query.");
+    expect(extractErrorText([note])).toBe(note.text);
   });
 });

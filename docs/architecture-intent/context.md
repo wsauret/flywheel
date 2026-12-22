@@ -91,8 +91,8 @@ Not: narrowing an agent's tool set by persona instead of refusing ungranted call
 
 ## ARCH-CONTEXT-038: A tree offers rarely used tools in a fixed short form
 
-A tool that a tree's agents rarely call can carry a short form: its name, one line, and an open object schema. The tree's attendance and the agent's place, at the root or below it, fix once which tools take their short form. So the root sends the same tool bytes on every request, and every agent and request below the root sends the same tool bytes. The full contract, which is the tool's description, guidelines, examples, and schema, reaches the model only as the result of a call to that tool. The tool list never changes during a run.
-Because: tools come first in a cached request, so a definition added mid-run resends the whole context uncached.
+A tool that a tree's agents rarely call can carry a short form: its name, one line, and an open object schema that states only the name and type of each input. The tree's attendance and the agent's place, at the root or below it, fix once which tools take it. So all requests of the root send the same tool bytes, and so do all agents below it. The full contract, which is the tool's description, guidelines, examples, and schema, reaches the model only through a call to that tool. The tool list never changes during a run.
+Because: tools come first in a cached request, so a definition added mid-run resends the whole context uncached, and a model that sees no input type sends a list as text.
 Not: mounting a full definition on first use.
 
 ## ARCH-CONTEXT-039: The persona catalog follows the dispatch tool's form

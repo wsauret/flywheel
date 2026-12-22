@@ -71,7 +71,7 @@ describe("resolveTrackedToolResult", () => {
   it("names the recipient even when message delivery fails", () => {
     const builder = new StructuredOutputBuilder();
     builder.pushStandaloneToolEntry({ kind: "tool", id: "message-1", name: "message_session", presentation: { name: "Message to", detail: "3f2a-parent" }, timestamp: 1, status: "pending" });
-    resolveTrackedToolResult(builder, { kind: "standalone", toolName: "message_session", streamsInput: false }, "message-1", "error", textContent("Delivery failed."), { targetName: "Plan the\nrelease" });
+    resolveTrackedToolResult(builder, { kind: "standalone", toolName: "message_session", streamsInput: false, input: { to: "3f2a-parent" } }, "message-1", "error", textContent("Delivery failed."), { targetName: "Plan the\nrelease" });
     expect(toolBlock(builder).presentation).toEqual({ name: "Message to", detail: "Plan the release" });
   });
 
@@ -96,7 +96,7 @@ describe("resolveTrackedToolResult", () => {
   it("settles a message that its recipient holds as waiting, with the line its result states", () => {
     const builder = new StructuredOutputBuilder();
     builder.pushStandaloneToolEntry({ kind: "tool", id: "message-1", name: "message_session", presentation: { name: "Message to", detail: "3f2a-parent" }, timestamp: Date.now(), status: "pending" });
-    resolveTrackedToolResult(builder, { kind: "standalone", toolName: "message_session", streamsInput: false }, "message-1", "ok", textContent("Held for 3f2a-parent."), { targetName: "Plan", statusMessage: "Held: nothing runs it now." });
+    resolveTrackedToolResult(builder, { kind: "standalone", toolName: "message_session", streamsInput: false, input: { to: "3f2a-parent" } }, "message-1", "ok", textContent("Held for 3f2a-parent."), { targetName: "Plan", statusMessage: "Held: nothing runs it now." });
     expect(toolBlock(builder)).toMatchObject({ status: "blocked", statusMessage: "Held: nothing runs it now.", presentation: { detail: "Plan" } });
   });
 

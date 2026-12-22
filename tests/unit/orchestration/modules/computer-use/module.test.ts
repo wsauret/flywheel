@@ -41,7 +41,7 @@ describe("Computer use", () => {
     const chat = await plan({ capabilities, purpose: { kind: "unattended-chat" }, unattendedTree: true }, runtimes)
     const tool = chat.tools.get("computer")
     expect(chat.usable.has("computer")).toBe(true)
-    expect(tool?.inputSchema).toEqual({ type: "object", properties: {}, additionalProperties: true })
+    expect(tool?.inputSchema).toMatchObject({ type: "object", properties: { action: { type: "string" }, x: { type: "number" }, foreground: { type: "boolean" } }, additionalProperties: true })
     const chatAdmission = await requestAdmission(chat.tools)
     const contract = await executePreparedTool(prepareToolCall({ name: "computer", id: "help", input: {} }, chat.tools, chatAdmission), makeContext())
     expect(contract.content).toContain("Contract of the computer tool.")

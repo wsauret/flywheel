@@ -72,7 +72,7 @@ async function webRouting(): Promise<object> {
     available: () => available,
     run: async () => {
       calls.push(id);
-      return { results: [] };
+      return { results: [], outcomes: [] };
     },
   });
   const preferred = createWebSearch({ preference: "exa", providers: [provider("chatgpt", true), provider("exa", true)] });

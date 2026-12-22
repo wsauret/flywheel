@@ -68,7 +68,7 @@ export function materializeImmediateTool(
     ...(runCategoryOverride ? { runCategoryOverride } : {}),
     status: contract.isOptimistic ? "completed" : "pending",
   };
-  const tracked = placeToolRow(options.builder, entry, name, contract.streamingInput !== undefined);
+  const tracked = placeToolRow(options.builder, entry, name, contract.streamingInput !== undefined, input);
   if (tracked) options.trackedTools.set(toolUseId, tracked);
 }
 
@@ -112,7 +112,7 @@ function materializeStandaloneMutation(
     ...entryProps,
   });
   if (idx >= 0) {
-    trackedTools.set(toolUseId, { kind: "standalone", toolName: name, streamsInput: contract.streamingInput !== undefined });
+    trackedTools.set(toolUseId, { kind: "standalone", toolName: name, streamsInput: contract.streamingInput !== undefined, ...(streaming ? {} : { input }) });
     if (streaming) streamingToolIds.add(toolUseId);
   }
 }
@@ -145,7 +145,7 @@ function materializeToolRow(
     ...(pending.runCategoryOverride ? { runCategoryOverride: pending.runCategoryOverride } : {}),
   };
 
-  const tracked = placeToolRow(builder, entry, name, contract.streamingInput !== undefined);
+  const tracked = placeToolRow(builder, entry, name, contract.streamingInput !== undefined, streaming ? undefined : input);
   if (tracked) {
     trackedTools.set(toolUseId, tracked);
     if (streaming) streamingToolIds.add(toolUseId);
@@ -169,6 +169,7 @@ export function finalizeStreamingTool(
   const wasStreaming = streamingToolIds.delete(toolUseId);
   const tracked = wasStreaming ? trackedTools.get(toolUseId) : undefined;
   if (!tracked || tracked.kind === "agent") return;
+  trackedTools.set(toolUseId, { ...tracked, input });
 
   const name = tracked.toolName;
   const contract = getToolDisplay(name);
@@ -320,7 +321,7 @@ function toolEntryFields(
 }
 
 /** Place one tool row as its own transcript block. */
-function placeToolRow(builder: StructuredOutputBuilder, entry: ToolEntry, name: string, streamsInput: boolean): PlacedTool | null {
+function placeToolRow(builder: StructuredOutputBuilder, entry: ToolEntry, name: string, streamsInput: boolean, input: JsonFields | undefined): PlacedTool | null {
   const index = builder.pushStandaloneToolEntry(entry);
-  return index >= 0 ? { kind: "standalone", toolName: name, streamsInput } : null;
+  return index >= 0 ? { kind: "standalone", toolName: name, streamsInput, ...(input ? { input } : {}) } : null;
 }

@@ -33,7 +33,7 @@ export interface ToolResultDisplayMeta {
   /** Canonical artifact of the durable mutation the tool published, from its
    *  result or, for a mutating command that settled later, its settled record. */
   readonly mutationEvidence?: MutationEvidence
-  /** The display name of the session the call addressed, whatever its outcome. */
+  /** The name of the session or web page the call addressed, whatever its outcome. */
   readonly targetName?: string
   /** The line of an ok result whose work now waits, such as a held message:
    *  its row settles as waiting with this line. */

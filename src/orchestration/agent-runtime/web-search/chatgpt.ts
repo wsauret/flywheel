@@ -19,10 +19,11 @@ import { loadAuthStoreWithDiagnostics } from "../../../infra/providers/auth/stor
 import { isCredentialCollection, type CredentialSlotClassifier } from "../../../infra/providers/auth/store/auth-store-types.js";
 import { canonicalSubscriptionAccount, type ProviderConnection } from "../../../infra/providers/auth/auth-context.js";
 import { isRecord } from "../../../infra/guards/record.js";
+import { readJsonValue } from "../../../infra/providers/llm/json-parse.js";
 import { CHATGPT_BACKEND_API_BASE, credentialToStoredTokens, storedTokensToCredential } from "../../../infra/providers/auth/openai/openai-auth-types.js";
 import { createChatGPTTokenAccessor, getConnectionChatGPTTokenAccessor } from "../llm/adapters/openai/openai-chatgpt.js";
 import { postJson } from "./http.js";
-import { WebSearchError, type WebSearchProvider, type WebSearchResponse, type WebSearchResult } from "./types.js";
+import { UNKNOWN_REFERENCE, webOperations, WebSearchError, type WebOperation, type WebOperationOutcome, type WebSearchCommand, type WebSearchProvider, type WebSearchResponse, type WebSearchResult } from "./types.js";
 
 const SEARCH_ENDPOINT = `${CHATGPT_BACKEND_API_BASE}/alpha/search`;
 /** The backend serves this alpha endpoint only to a client user agent that it recognizes. */
@@ -120,7 +121,7 @@ export function createChatGptWebSearch(authDir: string, classifySlot: Credential
       if (!isRecord(responseBody)) {
         throw new WebSearchError("the search backend returned an unreadable response body");
       }
-      return normalizeResponse(responseBody);
+      return normalizeResponse(command, responseBody);
     },
   };
 }
@@ -128,7 +129,7 @@ export function createChatGptWebSearch(authDir: string, classifySlot: Credential
 /** Permissive external-boundary normalization: keep the fields that read as
  *  results, drop the rest. The caller has already proven the body is a
  *  record; an unrecognized shape is an empty response, not a crash. */
-function normalizeResponse(record: ExternalResponseObject): WebSearchResponse {
+function normalizeResponse(command: WebSearchCommand, record: ExternalResponseObject): WebSearchResponse {
   const results: WebSearchResult[] = [];
   if (Array.isArray(record.results)) {
     for (const item of record.results) {
@@ -143,8 +144,65 @@ function normalizeResponse(record: ExternalResponseObject): WebSearchResponse {
       if (Object.keys(result).length > 0) results.push(result);
     }
   }
+  const output = typeof record.output === "string" ? record.output : "";
   return {
-    ...(typeof record.output === "string" && record.output.length > 0 ? { output: record.output } : {}),
-    results,
+    ...(output.length > 0 ? { output } : {}),
+    results: results.filter((result) => !failedPage(result)),
+    outcomes: operationOutcomes(command, results, output),
   };
+}
+
+/** The backend answers 200 for a page that it could not read, and marks it only by this title on an entry without a URL. */
+function failedPage(result: WebSearchResult): boolean {
+  return result.title === "Internal Error" && result.url === undefined;
+}
+
+/** The head of one page's section in `output`: the ref id that the backend minted for the open, find, or click, the rest
+ *  of its citation line, which states the call, and the line after it. The ref stands between the backend's private-use
+ *  citation marks. A search hit has another kind of ref. */
+const PAGE_SECTION = /\u{e202}(turn\d+view\d+)\u{e201}(.*\n?.*)/gu;
+
+/** One outcome for each operation. Each page operation has one view entry in `results` and one section in `output`,
+ *  which states the call that it answers. A search, and an operation that the response states nothing about, worked:
+ *  the backend fails a whole request with its HTTP status. */
+function operationOutcomes(command: WebSearchCommand, results: readonly WebSearchResult[], output: string): WebOperationOutcome[] {
+  const sections = new Map(Array.from(output.matchAll(PAGE_SECTION), ([, ref = "", section = ""]) => [ref, section]));
+  const operations = webOperations(command);
+  const unanswered: WebOperation[] = operations.filter((operation) => operation.kind !== "search_query");
+  const answers = new Map<WebOperation, Omit<WebOperationOutcome, "operation">>();
+  for (const result of results) {
+    if (result.refId === undefined || !/^turn\d+view\d+$/.test(result.refId)) continue;
+    const section = sections.get(result.refId) ?? "";
+    const operation = answeredOperation(unanswered, section);
+    if (operation === undefined) break;
+    unanswered.splice(unanswered.indexOf(operation), 1);
+    answers.set(operation, failedPage(result) ? pageFailure(result, section) : {
+      ...(result.title ? { title: result.title } : {}),
+      ...(result.url ? { url: result.url } : {}),
+    });
+  }
+  return operations.map((operation) => ({ operation, ...answers.get(operation) }));
+}
+
+/** The operation that a section answers: the one whose arguments it states, as in
+ *  `Source: open({"ref_id":"turn0search0","lineno":null})`, else the first of the kind it states, because entries of one
+ *  kind keep the order of the call. A section that states no kind answers the first operation that is left. */
+function answeredOperation(operations: readonly WebOperation[], section: string): WebOperation | undefined {
+  const source = /Source: (?:open|find|click)\((\{.*\})\)/.exec(section)?.[1];
+  const stated = source === undefined ? undefined : readJsonValue(source)?.value;
+  const kind = /(?:Source: |Unable to resolve )(open|find|click)\b/.exec(section)?.[1];
+  const sameKind = operations.filter((operation) => operation.kind === kind);
+  const matches = (operation: WebOperation) => {
+    const fields: ExternalResponseObject = { ...operation };
+    return isRecord(stated) && Object.entries(stated).every(([name, value]) => value === null || fields[name] === value);
+  };
+  return sameKind.find(matches) ?? sameKind[0] ?? operations[0];
+}
+
+/** Why the backend could not read a page, and the page's URL when the section states it. */
+function pageFailure(result: WebSearchResult, section: string): Omit<WebOperationOutcome, "operation"> {
+  const url = /^URL (\S+) is not accessible/m.exec(section)?.[1];
+  if (url !== undefined) return { url, failure: "the page is not accessible" };
+  if (result.snippet?.includes("invalid ref_id")) return { failure: UNKNOWN_REFERENCE };
+  return { failure: result.snippet ?? "the page could not be read" };
 }

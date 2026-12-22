@@ -1,10 +1,11 @@
 /**
  * Shared HTTP posting for web search providers: JSON POST with a bounded
- * timeout, retry on transient gateway statuses, and WebSearchError for
- * timeouts. Status semantics stay with each provider; this module only owns
+ * timeout, retry on transient gateway statuses, and WebSearchError for a
+ * timeout or a failed connection. Status semantics stay with each provider; this module only owns
  * the mechanics every provider repeats.
  */
 
+import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import { WebSearchError } from "./types.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -37,10 +38,11 @@ export async function postJson(endpoint: string, options: PostJsonOptions): Prom
     try {
       response = await fetchImpl(endpoint, { method: "POST", headers: options.headers, body: options.body, signal });
     } catch (error) {
+      if (options.signal?.aborted) throw error;
       if (error instanceof DOMException && error.name === "TimeoutError") {
         throw new WebSearchError(`web search timed out after ${REQUEST_TIMEOUT_MS / 1000}s`);
       }
-      throw error;
+      throw new WebSearchError(`${new URL(endpoint).host} could not be reached: ${errorMessage(error)}`);
     }
     if (!TRANSIENT_STATUS.has(response.status) || attempt > MAX_TRANSIENT_RETRIES) return response;
     await Bun.sleep(retryDelayMs * attempt);

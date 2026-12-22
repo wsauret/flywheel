@@ -6,7 +6,7 @@ import { createToolGate } from "../../../../../../src/orchestration/modules/prov
 const READ_SCHEMA = { type: "object" as const, properties: { path: { type: "string" } }, required: ["path"] };
 const BASH_SCHEMA = { type: "object" as const, properties: { command: { type: "string" } } };
 // A short-form tool's open object root (ARCH-CONTEXT-038).
-const SHORT_FORM_SCHEMA = { type: "object" as const, properties: {}, additionalProperties: true };
+const SHORT_FORM_SCHEMA = { type: "object" as const, properties: { open: { type: "array", items: { type: "object", additionalProperties: true } } }, additionalProperties: true };
 const TOOLS = [
   { name: "read", description: "Reads a file.", inputSchema: READ_SCHEMA },
   { name: "bash", description: "Runs a command.", inputSchema: BASH_SCHEMA },

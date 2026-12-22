@@ -257,6 +257,40 @@ describe("tool dispatch", () => {
     expect(await runTool(toolCall("lenient", { value: 3 }), makeContext(), new Map([[lenient.name, lenient]]))).toEqual({ content: "ran", outcome: "ok" });
   });
 
+  // ARCH-CONTEXT-038: a model that sees no input type sends a list as text. An endpoint can close an object that does
+  // not say it is open, so each object says so.
+  it("advertises only the name and type of each input of a short-form tool", () => {
+    const inputSchema = {
+      type: "object",
+      properties: {
+        open: { type: "array", description: "Pages.", maxItems: 3, items: { type: "object", properties: { ref_id: { type: "string" } }, required: ["ref_id"], additionalProperties: false } },
+        path: { description: "One path or a list.", anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+        limit: { type: ["integer", "null"], minimum: 1 },
+        mode: { enum: ["fast", "slow"] },
+        metrics: { type: "object", additionalProperties: { type: "number" } },
+        any: { description: "Any value." },
+      },
+      required: ["open"],
+      additionalProperties: false,
+    };
+    const full: RuntimeTool = { name: "probe", action: "ui_meta", description: "Probe.", inputSchema, isConcurrencySafe: true, execute: async () => ({ content: "ran", outcome: "ok" }) };
+    const short = shortFormTool(full, "Probe things.").inputSchema;
+    expect(short).toEqual({
+      type: "object",
+      properties: {
+        open: { type: "array", items: { type: "object", additionalProperties: true } },
+        path: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+        limit: { type: ["integer", "null"] },
+        mode: { type: "string" },
+        metrics: { type: "object", additionalProperties: true },
+        any: {},
+      },
+      additionalProperties: true,
+    });
+    // One schema object for each tool schema, so a request that plans the tool again holds its materialized schema.
+    expect(shortFormTool({ ...full }, "Probe things.").inputSchema).toBe(short);
+  });
+
   it("reports missing required parameters before executing the tool", async () => {
     const ctx = makeContext();
     const result = await runTool(toolCall("read", {}), ctx, testBaseTools());

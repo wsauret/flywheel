@@ -9,7 +9,7 @@
  * `find`, and extracted link lists for `click`.
  *
  * External boundary in both directions: responses are normalized
- * permissively and every failure surfaces as a WebSearchError. The API key
+ * permissively and every failure surfaces as the outcome of its operation. The API key
  * accessor is read at call time (auth store override first, then env, via
  * AuthContext) and the key goes only into the request header.
  */
@@ -18,7 +18,7 @@ import { Redacted } from "effect";
 import { isRecord } from "../../../infra/guards/record.js";
 import { postJson } from "./http.js";
 import { createRetrievalStore, MAX_DOCUMENT_CHARS, type RetrievalDocument, type RetrievalSession } from "./retrieval-session.js";
-import { WebSearchError, type ResponseLength, type WebSearchCommand, type WebSearchProvider, type WebSearchQuery, type WebSearchResponse, type WebSearchResult } from "./types.js";
+import { UNKNOWN_REFERENCE, webOperations, WebSearchError, type ResponseLength, type WebOperation, type WebOperationOutcome, type WebSearchCommand, type WebSearchProvider, type WebSearchQuery, type WebSearchResponse, type WebSearchResult } from "./types.js";
 
 const SEARCH_ENDPOINT = "https://api.exa.ai/search";
 const CONTENTS_ENDPOINT = "https://api.exa.ai/contents";
@@ -115,7 +115,7 @@ export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | und
    *  /contents only when the URL was not opened in this session yet. */
   async function ensureDocument(session: RetrievalSession, refId: string, signal: AbortSignal | undefined): Promise<{ document: RetrievalDocument; viewRef: string }> {
     const url = session.resolveUrl(refId);
-    if (!url) throw new WebSearchError(`unknown ref_id "${refId}": use a ref_id from earlier results in this session, or a full URL`);
+    if (!url) throw new WebSearchError(UNKNOWN_REFERENCE);
     const cached = session.document(url);
     if (cached) return { document: cached, viewRef: refId };
     const body = await post(CONTENTS_ENDPOINT, {
@@ -125,7 +125,7 @@ export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | und
     }, signal);
     const entry = Array.isArray(body.results) ? body.results.find(isRecord) : undefined;
     const text = entry && typeof entry.text === "string" ? entry.text : undefined;
-    if (text === undefined) throw new WebSearchError(`Exa returned no content for ${url}`);
+    if (text === undefined) throw new WebSearchError(contentsFailure(body));
     const links = entry && isRecord(entry.extras) && Array.isArray(entry.extras.links)
       ? entry.extras.links.filter(<Value>(link: Value): link is Value & string => typeof link === "string").slice(0, MAX_LINKS)
       : [];
@@ -138,31 +138,17 @@ export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | und
     return { document, viewRef: session.saveDocument(document) };
   }
 
-  async function open(session: RetrievalSession, refId: string, lineno: number | undefined, length: ResponseLength, signal: AbortSignal | undefined): Promise<string> {
+  /** Visits the page of one operation: an open or a followed link renders it, a find lists its matching lines. A find
+   *  against a page that is not open yet fetches it first, as the server-side harness does. */
+  async function visitPage(session: RetrievalSession, operation: PageOperation, length: ResponseLength, signal: AbortSignal | undefined): Promise<{ document: RetrievalDocument; text: string }> {
+    const refId = operation.kind === "click" ? linkTarget(session, operation) : operation.ref_id;
     const { document, viewRef } = await ensureDocument(session, refId, signal);
-    return renderDocument(document, viewRef, lineno ?? 0, length);
-  }
-
-  async function find(session: RetrievalSession, refId: string, pattern: string, signal: AbortSignal | undefined): Promise<string> {
-    // A find against a not-yet-opened ref fetches the page first, mirroring
-    // the server-side harness where find implies the document.
-    const { document } = await ensureDocument(session, refId, signal);
-    const needle = pattern.toLowerCase();
-    const matches: string[] = [];
-    for (const [index, line] of document.lines.entries()) {
-      if (matches.length >= MAX_FIND_MATCHES) break;
-      if (line.toLowerCase().includes(needle)) matches.push(`L${index}: ${line.trim()}`);
-    }
-    const heading = `find "${pattern}" in ${document.title ?? document.url} (${document.url})`;
-    return matches.length > 0 ? `${heading}\n${matches.join("\n")}` : `${heading}\nNo matches.`;
-  }
-
-  async function click(session: RetrievalSession, refId: string, linkId: number, length: ResponseLength, signal: AbortSignal | undefined): Promise<string> {
-    const document = session.document(refId);
-    if (!document) throw new WebSearchError(`unknown ref_id "${refId}": click needs a page opened earlier in this session`);
-    const target = document.links[linkId];
-    if (target === undefined) throw new WebSearchError(`page ${refId} has no link ${linkId}; open it to see the numbered link list`);
-    return open(session, target, undefined, length, signal);
+    return {
+      document,
+      text: operation.kind === "find"
+        ? renderMatches(document, operation.pattern)
+        : renderDocument(document, viewRef, operation.kind === "open" ? operation.lineno ?? 0 : 0, length),
+    };
   }
 
   return {
@@ -174,24 +160,68 @@ export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | und
       const length = command.response_length ?? "medium";
       const results: WebSearchResult[] = [];
       const sections: string[] = [];
-      for (const query of command.search_query ?? []) {
-        results.push(...await search(session, query, options.signal));
-      }
-      for (const operation of command.open ?? []) {
-        sections.push(await open(session, operation.ref_id, operation.lineno, length, options.signal));
-      }
-      for (const operation of command.click ?? []) {
-        sections.push(await click(session, operation.ref_id, operation.id, length, options.signal));
-      }
-      for (const operation of command.find ?? []) {
-        sections.push(await find(session, operation.ref_id, operation.pattern, options.signal));
+      const outcomes: WebOperationOutcome[] = [];
+      for (const operation of webOperations(command)) {
+        try {
+          if (operation.kind === "search_query") {
+            results.push(...await search(session, operation, options.signal));
+            outcomes.push({ operation });
+          } else {
+            const { document, text } = await visitPage(session, operation, length, options.signal);
+            sections.push(text);
+            outcomes.push({ operation, url: document.url, ...(document.title ? { title: document.title } : {}) });
+          }
+        } catch (error) {
+          options.signal?.throwIfAborted();
+          if (!(error instanceof WebSearchError)) throw error;
+          const url = operation.kind === "search_query" ? undefined : pageUrl(session, operation);
+          outcomes.push({ operation, ...(url === undefined ? {} : { url }), failure: error.message });
+        }
       }
       return {
         results,
+        outcomes,
         ...(sections.length > 0 ? { output: sections.join("\n\n") } : {}),
       };
     },
   };
+}
+
+type PageOperation = Exclude<WebOperation, { kind: "search_query" }>;
+
+/** The URL behind a numbered link of a page that this session opened. */
+function linkTarget(session: RetrievalSession, { ref_id, id }: Extract<WebOperation, { kind: "click" }>): string {
+  const document = session.document(ref_id);
+  if (!document) throw new WebSearchError("the page that holds the link is not open in this session. Open it first");
+  const target = document.links[id];
+  if (target === undefined) throw new WebSearchError(`the page has no link ${id}. Open it to see the numbered link list`);
+  return target;
+}
+
+/** The URL of the page that an operation names, as far as this session knows it. */
+function pageUrl(session: RetrievalSession, operation: PageOperation): string | undefined {
+  return operation.kind === "click" ? session.document(operation.ref_id)?.links[operation.id] : session.resolveUrl(operation.ref_id);
+}
+
+/** Why a contents response of one page holds no page. Exa answers 200 and states the failure in `statuses`. */
+function contentsFailure(body: ExternalObject): string {
+  const status = Array.isArray(body.statuses) ? body.statuses.find(isRecord) : undefined;
+  const error = isRecord(status?.error) ? status.error : {};
+  const code = typeof error.httpStatusCode === "number" ? error.httpStatusCode : undefined;
+  if (code === 404) return "page not found (404)";
+  const reason = typeof error.tag === "string" ? error.tag.toLowerCase().replaceAll("_", " ") : "Exa returned no content";
+  return code === undefined ? reason : `${reason} (${code})`;
+}
+
+function renderMatches(document: RetrievalDocument, pattern: string): string {
+  const needle = pattern.toLowerCase();
+  const matches: string[] = [];
+  for (const [index, line] of document.lines.entries()) {
+    if (matches.length >= MAX_FIND_MATCHES) break;
+    if (line.toLowerCase().includes(needle)) matches.push(`L${index}: ${line.trim()}`);
+  }
+  const heading = `find "${pattern}" in ${document.title ?? document.url} (${document.url})`;
+  return matches.length > 0 ? `${heading}\n${matches.join("\n")}` : `${heading}\nNo matches.`;
 }
 
 function renderDocument(document: RetrievalDocument, viewRef: string, lineno: number, length: ResponseLength): string {

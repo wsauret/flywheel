@@ -3,7 +3,7 @@ import { redactSecrets } from "../../../redact-secrets.js";
 import { AgentFailureDisplaySchema, TOOL_PREVIEW_LINE_LIMIT, type AgentFailureDisplay, type ToolEntry } from "../../events/output-blocks.js";
 import { isDeliveryConfirmationText } from "../notify/delivery-confirmation.js";
 import type { LlmToolOutputPart } from "../../../providers/llm/tool-output-part-schema.js";
-import { contractReadRow, getToolDisplay } from "../tools/tool-display-registry.js";
+import { contractReadRow, getToolDisplay, resolveToolRowPresentation } from "../tools/tool-display-registry.js";
 import { ordinaryToolRow } from "../tools/invocation-body.js";
 import type { ToolDisplay } from "../tools/types.js";
 import { sanitizeExternalText } from "../control-characters.js";
@@ -268,9 +268,10 @@ function shownResultText(text: string): string | undefined {
   return shown.trim().length > 0 ? shown : undefined;
 }
 
-/** The display name of the session a call addressed, which its result states
- *  under `details.targetName`. The call itself carries only the session id.
- *  Exported for the derived-history tool-result meta reader. */
+/** The name of what a call addressed, which its result states under
+ *  `details.targetName`: the display name of a session, or the title or URL of
+ *  a web page. The call itself carries only an id. The display of the tool
+ *  places the name in the row, live and reopened (PI-INTERACTION-222). Exported for the derived-history tool-result meta reader. */
 export function resultTargetName(details: unknown): string | undefined {
   const name = asRecord(details)?.targetName;
   return typeof name === "string" ? singleLine(sanitizeExternalText(name)) || undefined : undefined;
@@ -292,11 +293,10 @@ export function resultReadContract(details: unknown): boolean {
 }
 
 /** Patches the presentation of a row from what its result states. */
-function presentResult(builder: StructuredOutputBuilder, tracked: PlacedTool, toolUseId: string, patch: (row: ToolEntry) => Partial<ToolEntry>): void {
+function presentResult(builder: StructuredOutputBuilder, tracked: PlacedTool, toolUseId: string, stated: Partial<ToolEntry>): void {
   if (tracked.kind !== "standalone") return;
   const index = builder.toolBlockIndex(toolUseId);
-  const block = index === undefined ? undefined : builder.getBlocks()[index];
-  if (index !== undefined && block?.kind === "tool") builder.patchTool(index, patch(block));
+  if (index !== undefined && builder.getBlocks()[index]?.kind === "tool") builder.patchTool(index, stated);
 }
 
 export function resolveTrackedToolResult(
@@ -332,11 +332,10 @@ export function resolveTrackedToolResult(
       break;
   }
   const targetName = resultTargetName(details);
-  if (targetName !== undefined) presentResult(builder, tracked, toolUseId, (row) => ({ presentation: { ...row.presentation, detail: targetName } }));
-  if (outcome === "ok" && resultReadContract(details)) {
-    const read = contractReadRow(tracked.toolName);
-    presentResult(builder, tracked, toolUseId, () => read);
+  if (targetName !== undefined && tracked.kind === "standalone" && tracked.input) {
+    presentResult(builder, tracked, toolUseId, resolveToolRowPresentation(tracked.toolName, tracked.input, executionCwd, { targetDescription: targetName }));
   }
+  if (outcome === "ok" && resultReadContract(details)) presentResult(builder, tracked, toolUseId, contractReadRow(tracked.toolName));
 }
 
 function resolveAgentResult(
