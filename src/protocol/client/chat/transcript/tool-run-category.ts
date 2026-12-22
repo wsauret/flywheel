@@ -4,7 +4,7 @@ import { canonicalize } from "../../../../infra/providers/canonical-name.js"
 import { fileName, readHeading, SKILL_ROW_NAMES, withoutSelector } from "../../../../infra/substrate/output/tools/tool-row-header.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
-import { isShellMutationEntry } from "./file-change-body.js"
+import { isShellMutationEntry, landedNothing } from "./file-change-body.js"
 import type { StretchMember } from "./transcript-model.js"
 import { isReviewNoticeEntry, isSkillChangeEntry, isStretchNoticeEntry } from "../../../transcript/notice-rows.js"
 import { skillChangePresentation } from "../../../transcript/review-notice.js"
@@ -28,10 +28,12 @@ function shellEdit(tool: GroupTool): boolean {
 }
 
 /** A person's commands, file changes, handoffs and provisional questions sit outside routine calls.
+ * A file change or handoff that failed and landed nothing is a routine call (PI-INTERACTION-224).
  * Agent cards and the actual questions are separate block kinds. */
 export function toolRunCategoryFor(tool: GroupTool): ToolRunCategory | null {
-  if (shellEdit(tool) || tool.fileChangeKind || tool.action === "file_edit" || tool.action === "file_write") return null
-  if (tool.personShell || tool.action === "handoff_write") return null
+  if (shellEdit(tool) || tool.personShell) return null
+  const produces = tool.fileChangeKind || tool.action === "file_edit" || tool.action === "file_write" || tool.action === "handoff_write"
+  if (produces && !(tool.status === "error" && landedNothing(tool.mutationEvidence))) return null
   if (tool.action === "ask_user" && (tool.status === "pending" || tool.status === "streaming")) return null
   if (tool.runCategoryOverride) return tool.runCategoryOverride
   // A lookup of the code tool's contract explores rather than runs a script.

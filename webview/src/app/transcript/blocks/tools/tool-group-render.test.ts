@@ -53,6 +53,28 @@ describe("tool groups", () => {
     } finally { mounted.dispose() }
   })
 
+  // PI-INTERACTION-224
+  test("a refused launch states its whole reason once, open or closed, beside ordinary failed rows", () => {
+    const launch: FrontendOutputBlock = {
+      kind: "agentGroup", containerKind: "subagent", id: "launch", toolUseId: "launch", label: "Explorer", description: "Find the loader", children: [], totalToolCount: 0, timestamp: 2,
+      status: "error", failure: { title: "Subagent failed", message: "The launch was refused.", guidance: "Retry later.", detail: "Add a rationale." },
+    }
+    const failed = (id: string, name: string, action: "file_edit" | "file_write" | "handoff_write", detail: string, fileChangeKind?: "replace" | "create") =>
+      ({ ...tool({ id, name, action, presentation: { name, detail }, fileChangeKind }), status: "error" as const, errorMessage: `${name} refused` })
+    const children = [bash("before"), launch, failed("e", "Edit", "file_edit", "src/a.ts", "replace"), failed("w", "Write", "file_write", "src/b.ts", "create"), failed("h", "Handoff", "handoff_write", "Checks passed")]
+    assert.match(textOf(renderGroup(children)), /Ran a command, used 4 tools \(4 failed\)/)
+    for (const collapsed of [true, false]) {
+      const open = renderGroup(children, { reopened: true, collapsed })
+      const text = textOf(open)
+      assert.match(text, /Subagent\[Explorer\] Find the loader.*The launch was refused\.\s+Add a rationale\./s)
+      assert.equal(text.match(/The launch was refused/g)?.length, 1)
+      assert.doesNotMatch(text, /Retry later/)
+      assert.match(text, /Edita\.ts.*Edit refused.*Writeb\.ts.*Write refused.*HandoffChecks passed.*Handoff refused/s)
+      assert.equal(open.match(/status-error/g)?.length, 4)
+      assert.doesNotMatch(open, /agent-group-block/)
+    }
+  })
+
   test("received messages count inside one command group and disclose in their original order", () => {
     const incoming = { kind: "userMessage" as const, id: "received", content: "Use main.ts", timestamp: 2, pending: false, injected: false,
       from: { sessionId: "sender", name: "Sender", relation: "sibling" as const, personWords: "Keep tests green" } }

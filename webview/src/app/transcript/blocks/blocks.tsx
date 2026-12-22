@@ -5,6 +5,7 @@ import { useClientExtensions } from "../../client-extensions.js"
 import { ClientContext } from "../../client-context.js"
 import { PROCESSOR_WAIT_NOTE, toolActivity, toolProcess, waitsForProcessor, type ProcessStatus } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { reviewNoticeEntry, watchDeliveryWindow, watchRowView } from "../../../../../src/protocol/transcript/notice-rows.js"
+import { isRefusedLaunchEntry } from "../../../../../src/protocol/transcript/refused-launch.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import type { RoleAssignmentView } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import { parseSessionLink } from "../../../../../src/protocol/client/session/session-links.js"
@@ -456,7 +457,8 @@ export function createToolPresentation(props: ToolProps) {
     )
 
   const diffBody = () => hydrated()?.diff ?? props.entry.diff
-  const contentBody = () => hidesMessageOutput()
+  // The error line of a refused launch wraps, so it states the whole reason and leaves nothing to open.
+  const contentBody = () => hidesMessageOutput() || isRefusedLaunchEntry(props.entry)
     ? undefined
     : props.streaming?.content ?? hydrated()?.content ?? props.entry.content
   const invocationBody = () => hydrated()?.invocationBody ?? props.entry.invocationBody
@@ -552,7 +554,7 @@ export function createToolPresentation(props: ToolProps) {
         <div class="watch-outcome" classList={{ "tool-error": props.entry.status === "error" || (props.entry.exitCode ?? 0) !== 0 }}>{outcome()}</div>
       }</Show>
       <Show when={!props.readRun && props.entry.status === "error" && props.entry.name !== "message_session"}>
-        <div class="tool-error">{"errorMessage" in props.entry ? props.entry.errorMessage : ""}</div>
+        <div class="tool-error">{isRefusedLaunchEntry(props.entry) ? props.entry.content : "errorMessage" in props.entry ? props.entry.errorMessage : ""}</div>
       </Show>
       {/* A call whose work waits, such as a held message, did not fail: its
           line is a notice, as the terminal colors it. */}

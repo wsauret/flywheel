@@ -68,7 +68,7 @@ An open file edit shows proposed changes as a diff while input arrives, includin
 
 ## PI-INTERACTION-142: File changes start closed
 
-On every client, edits and writes start as closed rows outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows, except the row of a generated picture, also start closed and show their details only when opened.
+On every client, an edit or write that is running or changed a file is a closed row outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows, except the row of a generated picture, also start closed and show their details only when opened.
 
 ## PI-INTERACTION-211: Tool headers control visibility and bodies control preview length
 
@@ -140,7 +140,11 @@ Every client shows the same messages, calls, results, subagents, and selected th
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-On every client, consecutive reads, listings, searches, agent shell commands, benchmarks, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. Edit, Write and Handoff appear as standalone tool rows. Handoff shows the first nonempty line of its summary when present. Conversation messages, visible thoughts, questions, agent cards and standalone rows separate groups. Each row inside an open group names its tool. The terminal heading shows no duration.
+On every client, consecutive reads, listings, searches, agent shell commands, benchmarks, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. An Edit, Write or Handoff that runs or succeeds appears as a standalone tool row. Handoff shows the first nonempty line of its summary when present. Conversation messages, visible thoughts, questions, agent cards and standalone rows separate groups. Each row inside an open group names its tool. The terminal heading shows no duration.
+
+## PI-INTERACTION-224: A failed call joins its tool group
+
+On every client, a call that fails without changing a file or starting a child joins the tool group around it, and the heading counts it as failed. This covers edits, writes, handoffs, questions, and subagent or workflow launches. Its row names the tool, its subject and the reason. In the terminal, the closed row of a refused launch takes one line, and opening it shows the whole reason.
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 

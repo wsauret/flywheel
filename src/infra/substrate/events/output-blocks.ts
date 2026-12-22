@@ -218,6 +218,9 @@ const ToolEntrySchema = Schema.Union([
   })),
 ])
 
+/** The description of a subagent whose launch has not stated its goal yet. */
+export const INITIALIZING_DESCRIPTION = "Initializing…"
+
 const ContainerBaseSchema = Schema.Struct({
   kind: Schema.Literal("agentGroup"),
   id: Schema.String,

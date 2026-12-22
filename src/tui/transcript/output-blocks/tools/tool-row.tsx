@@ -7,6 +7,7 @@ import { StyledText, blink, bold as stBold, fg as stFg, type BoxRenderable, type
 import { displayWidth } from "@tui/terminal/text.js"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
 import { isStretchNoticeEntry, watchDeliveryWindow } from "../../../../protocol/transcript/notice-rows.js"
+import { isRefusedLaunchEntry } from "../../../../protocol/transcript/refused-launch.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { FindBlockScope } from "@tui/context/find/find-highlight.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
@@ -24,11 +25,11 @@ import { WatchFindContext, WatchVisibilityContext } from "@tui/context/transcrip
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
 import { useRenderer } from "@opentui/solid"
 import { batch, createEffect, createMemo, Show, useContext } from "solid-js"
-import { chunkDisplayWidth, wrapToolRowChunks } from "./tool-row-wrap.js"
+import { chunkDisplayWidth, truncateChunks, wrapToolRowChunks } from "./tool-row-wrap.js"
 import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
-import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation, rowWritePolicy } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationRunning, rowPresentation, rowWritePolicy, selectFileChangeBody } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { mergeableRead, readRowLabel, readSummaryLabel } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { splitLines } from "../markdown/format-token.js"
 import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
@@ -111,7 +112,10 @@ export function ToolRow(props: ToolRowProps) {
   const presentation = createMemo(() => {
     const tool = props.tool
     if (tool.watchCommand) return tool.presentation
-    if (!mergeableRead(tool)) return rowPresentation(tool, active())
+    if (!mergeableRead(tool)) {
+      const row = rowPresentation(tool, active())
+      return { ...row, detail: fileChangeHeading(tool, selectFileChangeBody(tool, undefined)) ?? row.detail }
+    }
     return { name: props.readSection ? "" : tool.presentation.name, detail: outputExpanded() ? readRowLabel(tool) : readSummaryLabel(tool) }
   })
   const outputLines = createMemo(() => {
@@ -261,7 +265,9 @@ export function ToolRow(props: ToolRowProps) {
     const control = activeProcessControl()
     if (control !== undefined) suffix.push(...processControlChunks(theme, control.label))
     if (avail === 0) return []
-    const wrapped = wrapToolRowChunks(prefixChunks(), body.detail, avail, continuationChunks(), props.tool.runCategoryOverride === "execute" ? 2 : undefined, suffix)
+    const wrapped = isRefusedLaunchEntry(props.tool)
+      ? [...truncateChunks([...prefixChunks(), ...body.detail].map(singleLineChunk), avail - chunkDisplayWidth(suffix), stFg(theme.textMuted)("…")), ...suffix]
+      : wrapToolRowChunks(prefixChunks(), body.detail, avail, continuationChunks(), props.tool.runCategoryOverride === "execute" ? 2 : undefined, suffix)
     // When the hover rail continues below this row's first line (wrapped
     // continuation lines, or an expanded output body), a terminating corner
     // becomes a tee so the bracket stays connected. At rest the last row has
@@ -454,6 +460,10 @@ export function ToolRow(props: ToolRowProps) {
   )
 }
 
+function singleLineChunk(chunk: TextChunk): TextChunk {
+  return { ...chunk, text: chunk.text.replace(/\s+/g, " ") }
+}
+
 function toolBodyChunks(
   tool: ToolRenderEntry,
   theme: TuiTheme,
@@ -478,7 +488,11 @@ function toolBodyChunks(
       ? theme.error : tool.exitCode === 0 ? theme.success : theme.textMuted
     status.push(stFg(color)(` ·\u00a0${label.replace(" ", "\u00a0")}`))
     if (tool.executionCwd) status.push(stFg(theme.textMuted)(` ·\u00a0${tool.executionCwd}`))
-  } else if (!watch?.outcome) appendToolExitAndError(status, tool, theme)
+  } else if (!watch?.outcome) {
+    // The one line of a refused launch keeps its chevron whole, so its reason
+    // joins the detail, which the width cuts (PI-INTERACTION-224).
+    appendToolExitAndError(isRefusedLaunchEntry(tool) ? detail : status, tool, theme)
+  }
   const suffix = state.interrupted ? interruptedToolChunks(status, theme, state) : disclosureToolChunks(status, theme, state)
   if (suffix.length > 0 && detail.length > 0 && !suffix[0]?.text.startsWith(" ")) suffix.unshift(stFg(theme.text)(" "))
   return {
@@ -490,12 +504,13 @@ function toolBodyChunks(
 function toolDetailChunks(tool: ToolRenderEntry, theme: TuiTheme, linkUri: string | undefined, detailFallback: string | undefined): TextChunk[] {
   const detail = tool.presentation.detail || detailFallback
   if (!detail) return []
-  // Nested Code Mode rows carry `[key=value, ...]` input summaries, and a
-  // notice's row carries prose, not a command line: route both by the row,
-  // not by the registry's fallback action for a name it does not know.
+  // Nested Code Mode rows carry `[key=value, ...]` input summaries, and the
+  // rows of a notice and a refused launch carry prose, not a command line:
+  // route them by the row, not by the registry's fallback action for a name
+  // it does not know.
   const styled = tool.runCategoryOverride === "execute"
     ? highlightExecuteInputs(detail.replace(/\s+/g, " "), theme)
-    : highlightToolDetail(isStretchNoticeEntry(tool) ? "ui_meta" : getToolDisplay(tool.name).action, detail, theme, tool.linkUri)
+    : highlightToolDetail(isStretchNoticeEntry(tool) || isRefusedLaunchEntry(tool) ? "ui_meta" : getToolDisplay(tool.name).action, detail, theme, tool.linkUri)
   return linkUri ? linkifyChunks(styled, linkUri) : styled
 }
 
