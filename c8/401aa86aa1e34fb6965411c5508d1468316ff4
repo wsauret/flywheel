@@ -1,0 +1,46 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 129-132
+src/infra/providers/llm/usage/subscription-usage.ts
+  h_4b47e9e4a8b456 163-185,188-189
+src/orchestration/modules/provider-claude-agent-sdk/account-usage.ts
+  h_4b47e9e4a8b456 1
+src/orchestration/modules/provider-claude-agent-sdk/usage-reader.ts
+  h_4b47e9e4a8b456 2-3,68-69,72
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 3,524-527,534-540,546,558,565-567,612,619
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 10,95,105-107,109-114,135,137,139-142,206,263,266-283,289
+tests/unit/infra/subscription-usage-store.test.ts
+  h_4b47e9e4a8b456 51,58-59,63,65
+tests/unit/infra/subscription-usage.test.ts
+  h_4b47e9e4a8b456 22-40
+tests/unit/orchestration/auth/subscription-spend-consent/subscription-spend-consent-service.test.ts
+  h_4b47e9e4a8b456 143,148-151,156,162,171-173
+tests/unit/orchestration/modules/provider-claude-agent-sdk/module.test.ts
+  h_4b47e9e4a8b456 462-463
+tests/unit/orchestration/subscription-usage-provider-readers.test.ts
+  h_4b47e9e4a8b456 171,201,205,208-209,211-215,353,371,507,516,519
+tests/unit/protocol/modules/subscription-usage-history-series.test.ts
+  h_4b47e9e4a8b456 34-44
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 35-77
+webview/src/modules/subscription-usage/sheet.test.tsx
+  h_4b47e9e4a8b456 5,11-49
+webview/src/modules/subscription-usage/sheet.tsx
+  h_4b47e9e4a8b456 225,309
+webview/src/modules/subscription-usage/usage-format.test.ts
+  h_4b47e9e4a8b456 100-101,105-123
+webview/src/modules/subscription-usage/usage-format.ts
+  h_4b47e9e4a8b456 2,39,48,63-64,66,69,143,168-171,204,216,218,220,222
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c8401aa86aa1e34fb6965411c5508d1468316ff4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
