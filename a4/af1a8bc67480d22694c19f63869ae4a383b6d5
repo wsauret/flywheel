@@ -1,0 +1,20 @@
+bench/chat-ab/README.md
+  h_4b47e9e4a8b456 358-371,374,381-382,398-400
+bench/chat-ab/guidance.ts
+  h_4b47e9e4a8b456 8-9,13,17,19,25-47
+bench/evals/suites/guidance.py
+  h_4b47e9e4a8b456 1-333
+bench/evals/tests/test_guidance.py
+  h_4b47e9e4a8b456 1-385
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a4af1a8bc67480d22694c19f63869ae4a383b6d5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
