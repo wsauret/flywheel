@@ -1,0 +1,26 @@
+.github/workflows/ci.yml
+  h_4b47e9e4a8b456 88-89
+AGENTS.md
+  h_4b47e9e4a8b456 113,159
+CONTRIBUTING.md
+  h_4b47e9e4a8b456 83
+scripts/release.ts
+  h_4b47e9e4a8b456 178-179
+scripts/test-durations.ts
+  h_4b47e9e4a8b456 5
+scripts/test-parallel.ts
+  h_4b47e9e4a8b456 153,472-478,482,518,548,579,608
+tests/unit/scripts/test-parallel.test.ts
+  h_4b47e9e4a8b456 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ce585fe8c8a0e89b2c060085928cf4662b7c6700",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
