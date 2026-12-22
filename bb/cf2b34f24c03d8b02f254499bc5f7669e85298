@@ -1,0 +1,26 @@
+src/protocol/client/chat/transcript/paging/history.ts
+  h_4b47e9e4a8b456 14-19,22,29-35,42,55,60,71-92,134,156-160,195-197,199-201,204-205,209-217,219-220,222,224-251,260,269-277,281,293
+src/protocol/client/chat/transcript/transcript-store.ts
+  h_4b47e9e4a8b456 13,145-152,197,281-283,327,462-465,548-551,657,696-697,789-792,807
+src/tui/hooks/transcript/create-background-hydration.ts
+  h_4b47e9e4a8b456 26,29-32,55
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 51,560-563,677,683-688
+src/tui/transcript/transcript-store/transcript-mount.ts
+  h_4b47e9e4a8b456 32
+tests/unit/tui/hooks/_output-transcript-cache-fixtures.ts
+  h_4b47e9e4a8b456 207-211,253-254
+tests/unit/tui/hooks/create-output-transcript-cache-failed-reads.test.ts
+  h_4b47e9e4a8b456 1-2,5-7,12-29,49,63,65,70,77-245
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bbcf2b34f24c03d8b02f254499bc5f7669e85298",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
