@@ -1,0 +1,92 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 28-34,259
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 34,64
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 150,244-248
+docs/architecture.md
+  h_4b47e9e4a8b456 199,233,263,265-270
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 301-309,867-871
+docs/terminology.md
+  h_4b47e9e4a8b456 24-25
+src/cli/commands/kill.ts
+  h_4b47e9e4a8b456 6,305-306
+src/infra/environment/flywheel-checkout.ts
+  h_4b47e9e4a8b456 1-19
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 23-24,37-42,47,60,83,115,208,273-282,295-297,367-371
+src/orchestration/app-service/account/projects/idle-store-reclaim.ts
+  h_4b47e9e4a8b456 8-10,19-27,30-32,39-43,53-60,62-67,82-86,88-90,104-125,128,132-139,144-145,148-153,155,177-187
+src/orchestration/app-service/account/projects/project-control-client.ts
+  h_4b47e9e4a8b456 39,89-92,625-648,654
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 48,207,210-211,213,215,219,223-230,528,544
+src/orchestration/app-service/account/projects/project-storage.ts
+  h_4b47e9e4a8b456 13-19,22,65-70,181,183-184,195-197
+src/orchestration/app-service/background/runtime-maintenance-owner.ts
+  h_4b47e9e4a8b456 28-30,52,155,204,206,208
+src/orchestration/app-service/background/runtime-maintenance-worker.ts
+  h_4b47e9e4a8b456 14,28-32,52-53,57,107,186-192,202,215,221
+src/orchestration/app-service/project-state/project-state-client.ts
+  h_4b47e9e4a8b456 85-87,530
+src/orchestration/app-service/project-state/project-state-operation.ts
+  h_4b47e9e4a8b456 60-63
+src/orchestration/app-service/project-state/project-state-protocol.ts
+  h_4b47e9e4a8b456 506,576
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 199-200,581,685,689,698
+src/orchestration/modules/learning/skills/skill-load-stats.ts
+  h_4b47e9e4a8b456 2,115-117,183-187,190-196,198-200,208-214
+src/orchestration/modules/workflows.ts
+  h_4b47e9e4a8b456 262
+src/orchestration/session/persistence/storage/deleted-session-erase.ts
+  h_4b47e9e4a8b456 1-235
+src/orchestration/session/persistence/storage/event-store-maintenance.ts
+  h_4b47e9e4a8b456 401,429-430,596
+src/orchestration/workspace-state/store-reclaim.ts
+  h_4b47e9e4a8b456 10,17-20,97-103,118,127
+src/protocol/modules.ts
+  h_4b47e9e4a8b456 117-121
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 440
+src/protocol/protocol-module.ts
+  h_4b47e9e4a8b456 109-111
+src/workflows/skills/skill-facts.ts
+  h_4b47e9e4a8b456 97-99
+tests/unit/orchestration/app-service/_project-state-worker-fixture.ts
+  h_4b47e9e4a8b456 13,101
+tests/unit/orchestration/app-service/_served-project-state-fixture.ts
+  h_4b47e9e4a8b456 11,50
+tests/unit/orchestration/app-service/account/projects/idle-store-reclaim.test.ts
+  h_4b47e9e4a8b456 2,6,9-10,15-16,22,31-32,34,43-52,63,69,72,76,80,84,89,93,99,108,117-119,121-124,134-176,178-221,223-259,262-275,278-286
+tests/unit/orchestration/app-service/account/projects/project-control-client.test.ts
+  h_4b47e9e4a8b456 2,575-604
+tests/unit/orchestration/app-service/background/runtime-maintenance-worker.test.ts
+  h_4b47e9e4a8b456 20-21,60,68,133-168,192,199,216
+tests/unit/orchestration/app-service/project-state/project-execution-state.test.ts
+  h_4b47e9e4a8b456 44
+tests/unit/orchestration/app-service/project-state/project-state-channel.test.ts
+  h_4b47e9e4a8b456 151
+tests/unit/orchestration/app-service/project-state/worker/_project-state-recovery-lane-fixture.ts
+  h_4b47e9e4a8b456 106
+tests/unit/orchestration/modules/learning/skills/skill-load-stats.test.ts
+  h_4b47e9e4a8b456 7-8,10-11,22-23,70,328-364
+tests/unit/orchestration/modules/reclaim-storage/service.test.ts
+  h_4b47e9e4a8b456 1-2,6,66-74,128,135-136,158,163,169-173,177-178,180
+tests/unit/orchestration/session/persistence/storage/deleted-session-erase.test.ts
+  h_4b47e9e4a8b456 1-263
+tests/unit/orchestration/workspace-state/store-reclaim.test.ts
+  h_4b47e9e4a8b456 3-4,12-14,78-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "983ed79dc409d251caf273dd0d5b4978735cfc3c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
