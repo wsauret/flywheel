@@ -21,6 +21,8 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **catalog**: a published read-only list projected for display. Retires as collective nouns: roster, specs, descriptors.
 - **migration**: a versioned rewrite of historical facts or files that isolates failure per session and never rewrites or deletes bytes it cannot parse.
 - **content row**: one row of the session-scoped `tool_content` table, holding the canonical bytes of one distinct large tool text, keyed by session id and sha256. It commits in the same atomic append as the first fact that references it and is deleted with its session.
+- **deletion marker**: the one fact that records the deletion of a session or a workflow run (`session.deleted`, `workflow.run.deleted`). It stays for the life of the store, so the id is never used again. Synonym in code comments: tombstone.
+- **erase**: the permanent delete of a deleted session's other facts from the event store, which idle reclaim and Reclaim storage do. Deleting a session records its deletion marker and removes the session from every client; the erase comes later. A prune deletes rows that newer rows replaced, never a session.
 - **tool-content reference**: the `{ sha256, bytes, preview }` shape a durable fact or chat entry stores in place of large inline tool text. Resolving a reference to its sha256-verified exact text at a durable read seam is **hydration**; the word is distinct from fold and replay and does not revive the retired rehydrate.
 
 ### Workflow

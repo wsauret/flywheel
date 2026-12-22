@@ -298,7 +298,15 @@ A workflow's launching call stays pending while the workflow runs or has interru
 
 ## PI-INTERACTION-088: Deleting a chat deletes the work it owns
 
-Deleting a parent chat stops and deletes its workflows, their agent sessions, and its other owned child sessions, including nested descendants and workflows whose agents have not started. Independent forks remain intact. Deleting a session removes it and its owned work from every client. Its recorded conversation, including provider reasoning, stays in the project's database, where the events search command can read it, until that database is removed.
+Deleting a parent chat stops and deletes its workflows, their agent sessions, and its other owned child sessions, including nested descendants and workflows whose agents have not started. Independent forks remain intact. Deleting a session removes it and its owned work from every client.
+
+## PI-INTERACTION-228: A deleted chat is erased from the disk
+
+Flywheel permanently erases the recorded conversation and work of a deleted chat, its subagents, and its workflows from the project's database, and nothing can read them again. This starts by itself the next time the project runs no work, and it covers chats deleted in earlier releases. A subagent or workflow deleted on its own is erased with its chat, so the chat's totals stay right. Reported papercuts and the history of memories and skills stay.
+
+## PI-INTERACTION-229: A Flywheel source checkout keeps deleted chats
+
+In a project that is a checkout of Flywheel's own source, a deleted chat leaves every client, but its recorded conversation stays in the project's database, where the events search command can read it. Every Flywheel build follows this rule.
 
 ## PI-INTERACTION-023: A chat can fork without changing its source
 
@@ -856,7 +864,11 @@ Close chat is the close command, which acts on the chat in front in every client
 
 ## PI-INTERACTION-181: The service gives back store space while a project is idle
 
-While a project runs no work, the Flywheel service deletes stored values that newer values replaced and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it. A store that an older release created gives space back this way only after one rebuild. When such a store is smaller than 2 GiB, the service rebuilds it by itself once, while the project is idle and the disk has room, and shows no notification. A larger store is rebuilt when the person runs Reclaim storage.
+While a project runs no work, the Flywheel service erases deleted chats, deletes stored values that newer values replaced, and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it.
+
+## PI-INTERACTION-230: An older store is rebuilt once while nobody uses the project
+
+A store that an older release created needs one rebuild before it can shrink a little at a time. The service rebuilds it by itself, without a notification, once the project has run no work and nobody has used it for 10 minutes. It does so only when the store holds less than 8 GiB of live data and the disk has room. A person who returns during the rebuild waits until it ends. A larger store is rebuilt when the person runs Reclaim storage.
 
 ## PI-INTERACTION-182: Reclaim storage frees a project's space on request
 

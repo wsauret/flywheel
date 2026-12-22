@@ -5,9 +5,9 @@ import type { ReplacementBlocker } from "../../executor/replacement-blockers.js"
 const log = Log.create({ service: "idle-store-reclaim" })
 
 /** The least time between the starts of two idle reclaim runs of one
- *  project. Turns end many times an hour, and the space one turn frees is
- *  small, so one run an hour keeps the store close to its live size without
- *  a run after every turn. */
+ *  project that no deletion asked for. Turns end many times an hour, and the
+ *  space one turn frees is small, so one run an hour keeps the store close to
+ *  its live size without a run after every turn. */
 export const IDLE_RECLAIM_INTERVAL_MS = 60 * 60_000
 
 /** How long after a check that found work the owner checks again by itself.
@@ -16,18 +16,31 @@ export const IDLE_RECLAIM_INTERVAL_MS = 60 * 60_000
  *  read of the executor's blockers each time. */
 export const IDLE_RECLAIM_RECHECK_MS = 5 * 60_000
 
+/** How long after the last deletion its run is due. The call that deletes is
+ *  itself running work until it returns, and a person or automatic deletion
+ *  often deletes several chats in a row, which one run then covers. */
+export const IDLE_RECLAIM_DELETION_SETTLE_MS = 5_000
+
+/** How long no client may have asked for an action before the older store of
+ *  an idle project is rebuilt, which closes the project (ARCH-RUNTIME-091). */
+export const AUTOMATIC_CONVERSION_QUIET_MS = 10 * 60_000
+
 /** One admitted idle reclaim run, as the maintenance queue hands it back. */
 interface IdleReclaimRun {
-  readonly settled: Promise<void>
+  /** Resolves when nothing of the run remains: true when it did all its
+   *  work, false when it was withdrawn or failed. */
+  readonly settled: Promise<boolean>
   withdraw(): Promise<void>
 }
 
 interface IdleStoreReclaimOptions {
   /** What runs in the project now; empty means idle. */
   readonly blockers: () => Promise<readonly ReplacementBlocker[]>
-  /** Starts the store's automatic conversion when it is due; answers whether
-   *  it started. A started conversion closes the project, so it takes the
-   *  place of the idle run and the owner starts nothing more. */
+  /** When a client last asked for an action, or the project opened. */
+  readonly lastClientAction: () => number
+  /** Starts the store's automatic conversion when the store needs one;
+   *  answers whether it started. Asked at most once. A started conversion
+   *  closes the project, so the owner starts nothing more. */
   readonly convert: () => boolean
   /** Queues one idle reclaim run. */
   readonly start: () => IdleReclaimRun
@@ -37,15 +50,21 @@ interface IdleStoreReclaimOptions {
 }
 
 export interface IdleStoreReclaim {
-  /** Reads whether the project is idle now: starts a run when it is and the
-   *  last run started at least the interval ago, and withdraws the running
-   *  one when work started. Checks run one at a time, and a check asked for
-   *  while one runs runs once after it. Once asked, the owner keeps checking
-   *  by itself: again after the recheck time while work runs, and when the
-   *  interval since the last start ends, so the order in which the project
-   *  becomes ready and idle does not decide whether a run starts. An idle
-   *  check first offers the store's automatic conversion. */
+  /** Reads whether the project is idle now: starts a run when it is and one
+   *  is due, and withdraws the running one when work started. Checks run one
+   *  at a time, and a check asked for while one runs runs once after it. Once
+   *  asked, the owner keeps checking by itself: again after the recheck time
+   *  while work runs, and when the next run or the conversion is due, so the
+   *  order in which the project becomes ready and idle does not decide
+   *  whether a run starts. Once a run has finished, an idle check that also
+   *  finds no recent client action offers the store's conversion. */
   check(): void
+  /** The project stored facts. Work stores facts as it starts, so while a run
+   *  runs this checks, which withdraws it; otherwise it does nothing. */
+  factsStored(): void
+  /** A deletion of a session or a workflow is stored: a run is due as soon as
+   *  the deletions settle, whenever the last one started. */
+  deletionStored(): void
   /** Admits no run from now on and joins the one that runs. */
   dispose(): Promise<void>
 }
@@ -60,8 +79,15 @@ export function createIdleStoreReclaim(options: IdleStoreReclaimOptions): IdleSt
     timer.unref?.()
     return () => { clearTimeout(timer) }
   })
-  let lastStart: number | undefined
+  let runDueAt = 0
+  /** A deletion that no run covers yet asked for the next run. */
+  let deletionWaits = false
+  /** A deletion arrived since the current check read the blockers. */
+  let deletedDuringCheck = false
   let running: IdleReclaimRun | undefined
+  /** Work withdrew the running run. */
+  let cut = false
+  let conversion: "after-a-run" | "due" | "offered" = "after-a-run"
   let checking: Promise<void> | undefined
   let again = false
   let disposed = false
@@ -75,36 +101,58 @@ export function createIdleStoreReclaim(options: IdleStoreReclaimOptions): IdleSt
       check()
     }, delayMs)
   }
-  const untilInterval = (): number => lastStart === undefined ? 0 : Math.max(0, lastStart + IDLE_RECLAIM_INTERVAL_MS - now())
+  const conversionDueAt = (): number => conversion === "due" ? options.lastClientAction() + AUTOMATIC_CONVERSION_QUIET_MS : Infinity
+  const untilNext = (): number => Math.max(0, Math.min(runDueAt, conversionDueAt()) - now())
+
+  function start(): void {
+    const forDeletion = deletionWaits
+    deletionWaits = false
+    cut = false
+    runDueAt = now() + IDLE_RECLAIM_INTERVAL_MS
+    const run = options.start()
+    running = run
+    void run.settled.then((finished) => {
+      running = undefined
+      if (finished && conversion === "after-a-run") conversion = "due"
+      // The rest of an erase that a deletion asked for does not wait out the
+      // interval. A newer deletion already set when the next run is due.
+      if (cut && forDeletion && !deletionWaits) {
+        deletionWaits = true
+        runDueAt = now()
+      }
+      later(untilNext())
+    })
+  }
 
   async function decide(): Promise<void> {
+    deletedDuringCheck = false
     const blockers = await options.blockers()
     if (disposed) return
     if (blockers.length > 0) {
-      void running?.withdraw()
-      if (running === undefined) later(Math.max(IDLE_RECLAIM_RECHECK_MS, untilInterval()))
+      if (running !== undefined) {
+        cut = true
+        void running.withdraw()
+        return
+      }
+      // The call that stored a deletion during this check can be all that
+      // blocks, so the settle time of that deletion decides.
+      later(deletedDuringCheck ? untilNext() : Math.max(IDLE_RECLAIM_RECHECK_MS, untilNext()))
       return
     }
     // A run's end arms the next check.
     if (running !== undefined) return
+    if (now() >= runDueAt) {
+      start()
+      return
+    }
     // Called in the same task as the blockers' answer, so nothing in this
     // loop starts work between the idle answer and the close.
-    if (options.convert()) {
-      converting = true
-      return
+    if (now() >= conversionDueAt()) {
+      conversion = "offered"
+      converting = options.convert()
+      if (converting) return
     }
-    if (untilInterval() > 0) {
-      later(untilInterval())
-      return
-    }
-    lastStart = now()
-    const run = options.start()
-    running = run
-    void run.settled.then(() => {
-      if (running !== run) return
-      running = undefined
-      later(untilInterval())
-    })
+    later(untilNext())
   }
 
   function check(): void {
@@ -126,6 +174,17 @@ export function createIdleStoreReclaim(options: IdleStoreReclaimOptions): IdleSt
 
   return {
     check,
+    factsStored() {
+      if (running !== undefined && !cut) check()
+    },
+    deletionStored() {
+      if (disposed || converting) return
+      deletionWaits = true
+      deletedDuringCheck = true
+      runDueAt = now() + IDLE_RECLAIM_DELETION_SETTLE_MS
+      // The end of a run and the answer of a check each arm the next check.
+      if (running === undefined && checking === undefined) later(untilNext())
+    },
     async dispose() {
       disposed = true
       cancelLater?.()

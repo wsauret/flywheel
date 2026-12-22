@@ -10,15 +10,16 @@ import type { StorageReclaimOutcome, StorageReclaimPreview } from "../../../../p
 
 const log = Log.create({ service: "storage-reclaim" })
 
-/** The largest store the service converts to incremental auto-vacuum by
- *  itself. A conversion is a full VACUUM with the project closed, and below
- *  this size it ends within about half a minute: a 1.95 GiB store with
- *  1.5 GiB live took 22 s on a loaded Mac. A larger store converts only when
- *  the person runs Reclaim storage. */
-export const AUTOMATIC_CONVERSION_MAX_STORE_BYTES = 2 * 1024 ** 3
+/** The least live data that keeps the service from converting a store to
+ *  incremental auto-vacuum by itself (ARCH-RUNTIME-091). A conversion is a
+ *  full VACUUM with the project closed, and its time follows the data it
+ *  copies: 3.8 GB live took 242 s on a heavily loaded Mac, and 1.5 GiB took
+ *  22 s on a loaded one. A store with this much or more converts only when the
+ *  person runs Reclaim storage. */
+export const AUTOMATIC_CONVERSION_MAX_LIVE_BYTES = 8 * 1024 ** 3
 
 /** Who started a Reclaim storage run: the person's command, or the service's
- *  automatic conversion of a small store from an older release. */
+ *  automatic conversion of a store from an older release. */
 type ReclaimTrigger = "command" | "automatic"
 
 /** The last Reclaim storage run of a project, which the account keeps across
@@ -61,11 +62,12 @@ export interface ProjectStorage {
   preview(): StorageReclaimPreview
   /** Converts a store that an older release created to incremental
    *  auto-vacuum through the command's own run, without a notification: only
-   *  once per open, only when the live usage shows a store under
-   *  `AUTOMATIC_CONVERSION_MAX_STORE_BYTES` not in incremental mode, and only
-   *  when the space check the command refuses on passes. The caller asks only
-   *  while the project runs no work. Answers whether the run started. */
-  convertIfSmall(): boolean
+   *  once per open, only when the live usage shows a store not in incremental
+   *  mode with less than `AUTOMATIC_CONVERSION_MAX_LIVE_BYTES` of live data,
+   *  and only when the space check the command refuses on passes. The caller
+   *  asks only after an idle reclaim run finished, while the project runs no
+   *  work and nobody uses it. Answers whether the run started. */
+  convertOlderStore(): boolean
   /** Starts the reclaim when the space check passes; a refusal changes nothing. */
   reclaim(): { readonly kind: "started" } | { readonly kind: "refused"; readonly message: string }
 }
@@ -176,10 +178,10 @@ export function createProjectStorage(dbPath: string, host: StorageReclaimHost | 
         ...(refusal === undefined ? {} : { refusal }),
       }
     },
-    convertIfSmall() {
+    convertOlderStore() {
       if (!host?.claimAutomaticTry() || usage === undefined || usage.incremental) return false
-      if (usage.storeBytes >= AUTOMATIC_CONVERSION_MAX_STORE_BYTES) {
-        log.debug("automatic store conversion skipped", { dbPath, reason: "store-size", storeBytes: usage.storeBytes })
+      if (usage.liveBytes >= AUTOMATIC_CONVERSION_MAX_LIVE_BYTES) {
+        log.debug("automatic store conversion skipped", { dbPath, reason: "live-size", storeBytes: usage.storeBytes, liveBytes: usage.liveBytes })
         return false
       }
       // The usage the last job reported is enough here: the run reads the
@@ -190,9 +192,9 @@ export function createProjectStorage(dbPath: string, host: StorageReclaimHost | 
         return false
       }
       // The close this starts makes an open that arrives meanwhile wait on
-      // the storage-reclaim step, as for the command. That wait is acceptable
-      // because the project was idle, the store is small, so the VACUUM ends
-      // within about half a minute, and it happens once per store.
+      // the storage-reclaim step, as for the command (PI-INTERACTION-230).
+      // That wait is rare: nobody used the project for a while, and it
+      // happens once per store.
       return host.start("automatic") === "started"
     },
     reclaim() {

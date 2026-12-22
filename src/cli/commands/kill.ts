@@ -3,6 +3,7 @@ import * as path from "node:path"
 
 import type { AccountDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { ServeLane } from "../../infra/platform/cli-subprocess.js"
+import { checkoutKind } from "../../infra/environment/flywheel-checkout.js"
 import { accountServeRecordPath, accountServeSocketPath, accountServeStartLockPath } from "../../infra/platform/files/paths.js"
 import { emptyContainers, processContainer, type ManagedContainer } from "../../infra/process/container/process-container.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
@@ -145,9 +146,6 @@ const SOURCE_ENTRIES: readonly (readonly (string | RegExp)[])[] = [
 /** How Linux names the running executable when a process re-enters itself,
  *  which a source run's command supervisor does through Bun. */
 const REENTERED_EXECUTABLE = "/proc/self/exe"
-
-/** The package name a Flywheel checkout declares. */
-const CHECKOUT_PACKAGE_NAME = "flywheel-tui"
 
 function programName(token: string): string {
   const base = token.split(/[\\/]/).pop() ?? token
@@ -301,21 +299,11 @@ export interface KillDependencies {
   readonly guardianSweepMs: number
 }
 
-/** Whether `root` is a Flywheel source checkout: its package declares the
- *  name. A root that cannot be read is not one. */
-function isFlywheelCheckout(root: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"))
-    return typeof parsed === "object" && parsed !== null && "name" in parsed && parsed.name === CHECKOUT_PACKAGE_NAME
-  } catch {
-    return false
-  }
-}
-
 const DEFAULTS: KillDependencies = {
   listProcesses,
   containerFor: processContainer,
-  isFlywheelCheckout,
+  // Only a proven checkout names a process as Flywheel's to end.
+  isFlywheelCheckout: (root) => checkoutKind(root) === "flywheel",
   selfPid: process.pid,
   sleep: Bun.sleep,
   isProcessAlive,

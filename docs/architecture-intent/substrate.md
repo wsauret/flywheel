@@ -147,7 +147,7 @@ Not: Storing in-flight progress as fact revisions with a later terminal fact tha
 
 ## ARCH-SUBSTRATE-025: Every fact family declares its retention shape
 
-Every durable fact family declares in one registry whether it is history or replace-only. Read surfaces consult a history family's settled rows. They consult only a replace-only family's newest row, and its superseded rows are pruned as loss-free dead weight. A terminal fact that enriches the record is history. One that only makes earlier rows unreachable marks an in-flight hold, which does not belong in the log. An undeclared family is a defect, so no family accumulates by omission.
+Every durable fact family declares in one registry whether it is history or replace-only, and whether its facts outlive the deletion of their session. Read surfaces consult a history family's settled rows. They consult only a replace-only family's newest row, and its superseded rows are pruned as loss-free dead weight. A terminal fact that enriches the record is history. One that only makes earlier rows unreachable marks an in-flight hold, which does not belong in the log. An undeclared family is a defect, so no family accumulates by omission.
 
 ## ARCH-SUBSTRATE-026: Retired-data deletion is bounded and never compacts beside a live project
 
@@ -241,3 +241,8 @@ Not: An appended statement fact per rewrite, which representation-only passes an
 
 A writer that records many conversation entries splits them into bounded facts in one atomic write. A read that asks for one fact always receives it, also when the fact is larger than the request budget. A stored-fact broadcast is sent in bounded ordered chunks.
 Because: One fact larger than a read or message budget stops every fold of its aggregate and every scan that crosses it.
+
+## ARCH-SUBSTRATE-050: Erasing a deleted session keeps its identity
+
+Facts of a deleted chat are erased in bounded state operations, newest first, only after its whole deletion has settled. Deletion markers, sequence records, and families declared to outlive a session stay. So a deleted id is never reused, and a reader between two steps sees a deleted session, never a damaged one.
+Not: Deleting the whole aggregate, which holds the write lock for the whole cascade and frees the id.

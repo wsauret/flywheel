@@ -259,7 +259,7 @@ export const workflowsModule = {
     },
   },
   runtimeInvocationTool: WORKFLOW_RUNTIME_INVOCATION_TOOL,
-  // A deleted workflow keeps its chat facts but loses its tool content, like a deleted session.
+  // A deleted workflow loses its tool content at once and its facts with its chat's erase, like a deleted session.
   conversationDeletionFacts: ["workflow.run.deleted"] satisfies readonly WorkflowRunFact["type"][],
   sessionDeletion: {
     kind: "workflow",

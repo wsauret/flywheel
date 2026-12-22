@@ -82,6 +82,9 @@ interface ProjectStateUpkeep {
   pruneRetiredFamilyChunk(eventType: string): Promise<number>
   /** Drops the indexes the schema retired; answers how many it dropped. */
   dropRetiredIndexes(): Promise<number>
+  /** Erases rows of the named deleted sessions for one step; answers the
+   *  rows deleted, 0 when they hold nothing more to erase. */
+  eraseDeletedSessionsStep(sessionIds: readonly string[]): Promise<number>
   /** Deletes one planned page of superseded rows; answers the rows deleted. */
   pruneSupersededStep(eventType: string, positions: readonly number[]): Promise<number>
   /** Gives at most `pages` free pages back; answers the pages freed. */
@@ -524,6 +527,7 @@ export function createProjectStateClient(
     upkeep: {
       pruneRetiredFamilyChunk: (eventType) => maintenance({ kind: "maintenance.prune-retired", eventType }),
       dropRetiredIndexes: () => maintenance({ kind: "maintenance.drop-retired-indexes" }),
+      eraseDeletedSessionsStep: (sessionIds) => maintenance({ kind: "maintenance.erase-deleted", sessionIds }),
       pruneSupersededStep: (eventType, positions) => maintenance({ kind: "maintenance.prune-superseded", eventType, positions }),
       incrementalVacuumStep: (pages) => maintenance({ kind: "maintenance.incremental-vacuum", pages }),
       async retireFinalizedCheckpointPage(plan) {
