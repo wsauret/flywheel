@@ -1,0 +1,16 @@
+website/src/scripts/sketch.ts
+  h_4b47e9e4a8b456 7,9,135
+website/src/styles/global.css
+  h_4b47e9e4a8b456 160-161,166-167,177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "54c5b05e6877fc22a69b57a58853ebf76a633ecf",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
