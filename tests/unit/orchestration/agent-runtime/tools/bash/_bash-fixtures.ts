@@ -5,6 +5,8 @@ import { createBackgroundWorkRegistry, type BackgroundWorkRegistry } from "../..
 import { createForegroundBashHoldController, type ForegroundBashHoldController } from "../../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { createShellRuntime } from "../../../../../../src/orchestration/agent-runtime/background-execution/shell-runtime.js";
 import { executeDispatchedTool } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
+import { startManagedCommand, type ManagedCommand } from "../../../../../../src/orchestration/agent-runtime/tools/bash/execution/managed-command.js";
+import type { HeldTime } from "../../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js";
 import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
 import { prepareToolCall } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
 import type { BashOperations, RuntimeTool, RuntimeToolInput, ToolContext, ToolDispatchContext, ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
@@ -186,4 +188,29 @@ export function bashExecution(
   foregroundBashHold: ForegroundBashHoldController = createForegroundBashHoldController(() => {}),
 ) {
   return { shell: createShellRuntime(tasks).client, foregroundBashHold };
+}
+
+/** A command that `tasks` tracks and that never ends. Without a `logPath` it
+ *  has written nothing. */
+export async function unendingCommand(tasks: BackgroundWorkRegistry, input: {
+  readonly id: string;
+  readonly startedAtMs: number;
+  readonly description?: string;
+  readonly summary?: string;
+  readonly toolUseId?: string;
+  readonly logPath?: string;
+  readonly watch?: true;
+  readonly heldTime?: HeldTime;
+}): Promise<ManagedCommand> {
+  const command = startManagedCommand({
+    source: { owned: makeMockOwnedProcess({ exited: new Promise(() => {}) }) },
+    processId: input.id, description: input.description ?? `${input.id} command`, ...(input.summary === undefined ? {} : { summary: input.summary }),
+    logPath: input.logPath ?? "/scratch/never-written.log", startedAtMs: input.startedAtMs,
+    identity: input.toolUseId === undefined ? {} : { toolUseId: input.toolUseId }, registry: tasks,
+    ...(input.heldTime ? { heldTime: input.heldTime } : {}),
+    ...(input.watch ? { watch: { position: 0, events: 0 } } : {}),
+    tailStopSignal: AbortSignal.abort(), executionOutputThrottleMs: 0, postExitDrainGraceMs: 0,
+  });
+  await command.track();
+  return command;
 }

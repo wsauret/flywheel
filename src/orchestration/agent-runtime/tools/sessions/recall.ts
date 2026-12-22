@@ -1,3 +1,4 @@
+import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js";
 import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
 import {
   parseRecallTime,
@@ -55,16 +56,16 @@ export function createRecallTool(recall: RecallPort): RuntimeTool {
       "Search with 2 to 4 key words. Results show each entry's id, #coordinate, and the text around its match; expand reads entries by either one, and from with count reads on from one. " +
       "Scope project searches the project's earlier chats, action list lists them, and conversation reads one of them.",
     inputSchema: RECALL_INPUT_SCHEMA,
-    async execute(input: RuntimeToolInput, _context: ToolContext): Promise<ToolResult> {
-      return executeRecallTool(recall, input);
+    async execute(input: RuntimeToolInput, context: ToolContext): Promise<ToolResult> {
+      return executeRecallTool(recall, input, context.signal);
     },
   };
 }
 
-async function executeRecallTool(recall: RecallPort, input: RuntimeToolInput): Promise<ToolResult> {
+async function executeRecallTool(recall: RecallPort, input: RuntimeToolInput, signal: AbortSignal | undefined): Promise<ToolResult> {
   const parsed = parseRecallInput(input);
   if ("error" in parsed) return { content: parsed.error, outcome: "error" };
-  const result = await recall(parsed);
+  const result = await awaitWithAbortSignal(recall(parsed), signal);
   if (result.refusal !== undefined) return { content: result.refusal, outcome: "error" };
   if (result.chats !== undefined) return { content: listRecallResult(parsed, result), outcome: "ok" };
   const conversation = result.conversation ? `Chat session:${result.conversation.sessionId}${result.conversation.title ? ` "${result.conversation.title}"` : ""}\n\n` : "";

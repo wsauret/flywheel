@@ -17,6 +17,7 @@ import { rankForegroundLines, settledForegroundResult } from "./bash-output-tail
 import { buildBackgroundScript, scriptExtension, shellInvocation } from "../bash-script.js";
 import { BACKGROUND_COMMAND_FILE_PREFIX } from "../../../../../infra/platform/files/paths.js";
 import { landingEvidence, settledLandingOutput, startManagedCommand } from "./managed-command.js";
+import { runningCommandFacts, runningCommandQuestion } from "./running-command-check.js";
 import { toolCallIdentity, type ToolResult } from "../../types.js";
 import type { ManagedShellExecutionOptions, OwnedSpawn, ProjectMutationLanding } from "./shell-runtime-types.js";
 import type { ProcessorClaims } from "./processor-claims.js";
@@ -199,7 +200,6 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     releaseReason = first;
     await managed.track().finally(() => foregroundHold?.cleanup());
   }
-  const hold = releaseReason === "runtime_cap" ? heldTime.hold() : undefined;
   return {
     content: [
       releaseReason
@@ -207,15 +207,15 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
         : options.watch
           ? `Running in background as watch ${processId}${options.summary === undefined ? "" : `, shown to the person as "${options.summary}"`}. Each line it writes arrives as a watch_event notification while it runs, and a watch_ended notification says how it ended and how many events it delivered; start it again to continue.\n${WATCH_RUNNING_RULES}`
           : `Running in background as managed process ${processId}.`,
-      // The cap passed because the command waits its turn, not because it is
-      // slow, so the agent learns how long the wait can be (PI-AGENT-052).
-      ...(hold ? [`It waits for processor time, with ${hold.ahead} ${hold.ahead === 1 ? "command" : "commands"} ahead of it.`] : []),
       ...(options.watch ? [] : ["A background_command_notification with the exit code and log tail will arrive when it exits."]),
       // The session waits on every tracked command (ARCH-TOOLS-031). A server
       // that dies with the runtime, or a pattern kill that also matches the
       // runtime's own command line, ends work the agent needs.
       `It keeps this session working until it ends or you stop it, and it ends when the runtime exits. Stop it with process action stop and process_id ${processId} (PID ${owned.pid}), not with a pattern kill.${options.serverLaunch === "persistent" && !releaseReason ? " If it is a server that must keep running after you stop waiting, stop it and wait for its confirmed exit, then launch it again with persist_after_exit=true." : ""}`,
-    ].join("\n"),
+      // The person who selected Detach, or the runtime that replaced itself,
+      // decided about the command already; the cap decided nothing.
+      ...(releaseReason === "runtime_cap" ? [await runningCommandFacts(registry, [managed]), runningCommandQuestion([managed])] : []),
+    ].filter((line) => line !== undefined).join("\n"),
     outcome: "ok",
     details: releaseReason ? { background: true, durationMs: Date.now() - startedAtMs, releaseReason } : { background: true },
   };

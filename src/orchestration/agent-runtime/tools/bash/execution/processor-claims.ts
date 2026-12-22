@@ -31,9 +31,10 @@ interface ProcessorHold {
 
 /** The hold time of one claimed container. */
 export interface HeldTime {
-  /** The milliseconds this container was held since this executor claimed
-   *  it, a hold in progress included. */
-  heldMs(): number;
+  /** The milliseconds this container was held from the moment this executor
+   *  claimed it until `untilMs`, by default until now, a hold in progress
+   *  included. */
+  heldMs(untilMs?: number): number;
   /** The hold in progress, or nothing while the container runs. */
   hold(): ProcessorHold | undefined;
   /** Resolves once the hold in progress ends, or at once when there is none. */
@@ -78,8 +79,8 @@ interface Claim extends ProcessorClaimInput, HeldTime {
   readonly pid: number;
   /** Set while the account holds the container. */
   current: { readonly ahead: number; readonly sinceMs: number; readonly released: PromiseWithResolvers<void> } | undefined;
-  /** Hold time of the holds that ended. */
-  endedMs: number;
+  /** The holds that ended. */
+  readonly ended: { readonly sinceMs: number; readonly untilMs: number }[];
   exempt: boolean;
   sessionId?: string;
   toolUseId?: string;
@@ -115,7 +116,7 @@ function createProcessorClaims(): ProcessorClaims {
     if (hold === undefined) return;
     indexHeld(claim, false);
     claim.current = undefined;
-    claim.endedMs += Date.now() - hold.sinceMs;
+    claim.ended.push({ sinceMs: hold.sinceMs, untilMs: Date.now() });
     hold.released.resolve();
   };
   const unclaim = (token: string): void => {
@@ -152,8 +153,9 @@ function createProcessorClaims(): ProcessorClaims {
           order: input.order,
           exempt: input.exempt,
           current: undefined,
-          endedMs: 0,
-          heldMs: () => claim.endedMs + (claim.current === undefined ? 0 : Date.now() - claim.current.sinceMs),
+          ended: [],
+          heldMs: (untilMs = Date.now()) => [...claim.ended, ...(claim.current ? [{ sinceMs: claim.current.sinceMs, untilMs }] : [])]
+            .reduce((heldMs, hold) => heldMs + Math.max(0, Math.min(hold.untilMs, untilMs) - hold.sinceMs), 0),
           hold: () => claim.current === undefined ? undefined : { ahead: claim.current.ahead },
           released: () => claim.current?.released.promise ?? Promise.resolve(),
         };

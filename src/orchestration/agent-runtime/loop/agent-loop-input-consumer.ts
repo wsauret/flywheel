@@ -3,11 +3,12 @@ import { mergeAbortSignals } from "../../../infra/timing/abort.js";
 import { formatRuntimeNotification } from "../../session/control/background-work/runtime-notifications.js";
 import { Log } from "../../../infra/diagnostics/log.js";
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
+import { armEarlyLook, checkedCommands, NEW_COMMAND_SECONDS, runningCommandFacts, runningCommandQuestion } from "../tools/bash/execution/running-command-check.js";
 import type { CurrentTurnInterruption } from "./turn/run-lifecycle.js";
 import type { PlannedCompactionOperation } from "../compaction/triggers.js";
 import type { TurnHopTracker } from "./turn-hop.js";
 import type { OpenWait, PersonWait } from "./agent-loop-state.js";
-import { WAIT_EXPIRED_TAG } from "../../session/conversation/turn-end-record.js";
+import { WAIT_EXPIRED_TAG, type WaitExpiry } from "../../session/conversation/turn-end-record.js";
 
 const log = Log.create({ service: "agent-loop" });
 
@@ -37,7 +38,7 @@ interface ConsumeLoopInputOptions {
   readonly compactAfter?: "continue" | "park";
 }
 
-/** What the model does when its process wait expires: the handling of the wait-expired notice. */
+/** What the model does when its process wait expires with no question about a running command: the handling of the wait-expired notice. */
 const WAIT_EXPIRED_HANDLING = "This wait expired once. Expiry does not stop managed work. Inspect progress or interact if needed. If nothing needs action or a reply, call process(action='wait') again with a fresh remaining-work estimate in soft_timeout seconds and no visible text. Estimate all managed work. Do not send status chatter.";
 
 /** A park's consumption: whether the input starts a new turn of the session
@@ -121,7 +122,7 @@ interface LoopInputWaiter {
   /** Ends the loop's open wait at its expiry. */
   closeWait?(): void;
   /** The run's background tasks: what a park delivers and what it waits on. */
-  readonly backgroundTasks?: Pick<BackgroundWorkRegistry, "awaitedTaskCount"> & Partial<Pick<BackgroundWorkRegistry, "processRecords">>;
+  readonly backgroundTasks?: Pick<BackgroundWorkRegistry, "awaitedTaskCount" | "processRecords" | "liveCommands" | "readProcessOutput">;
   onTurnParked?(context: TurnParkedContext): void | Promise<void>;
   onTurnResumed?(): void;
   /** Gives the person the turn, which ends the open wait, and, when
@@ -137,18 +138,27 @@ interface LoopInputWaiter {
   scheduleWaitExpiry?(seconds: number, expire: () => void): () => void;
 }
 
-/** The runtime notice that ends a wait whose expiry passed, naming the work still running. */
-function waitExpiredInput(seconds: number | undefined, backgroundTasks: LoopInputWaiter["backgroundTasks"]): AgentLoopInput {
+/** The runtime notice that ends a wait at its deadline or for an early look. It
+ *  asks about the agent's running commands, with the facts to decide on, and
+ *  names the other work still running. */
+async function waitExpiredInput({ seconds, deadlineMs }: WaitExpiry, backgroundTasks: LoopInputWaiter["backgroundTasks"]): Promise<AgentLoopInput> {
+  const commands = checkedCommands(backgroundTasks);
+  const question = runningCommandQuestion(commands);
+  const others = backgroundTasks?.processRecords().filter((record) => (record.status === "running" || record.status === "stopping") && !commands.some(({ meta }) => meta.id === record.id)) ?? [];
+  const waitedSeconds = seconds - Math.round((deadlineMs - Date.now()) / 1000);
+  if (commands.length > 0) log.info("wait ended with commands running", { processIds: commands.map(({ meta }) => meta.id), seconds, waitedSeconds, asked: question !== undefined });
   return messageInput(formatRuntimeNotification({
     tag: WAIT_EXPIRED_TAG,
     fields: [
       ["seconds", String(seconds)],
       ["pending", String(backgroundTasks?.awaitedTaskCount() ?? 0)],
-      ["processes", JSON.stringify(backgroundTasks?.processRecords?.().filter((record) => record.status === "running" || record.status === "stopping").map((record) => ({
+      ["processes", JSON.stringify(others.map((record) => ({
         id: record.id, kind: record.kind, elapsed_seconds: Math.floor((Date.now() - record.startedAtMs) / 1000),
-      })) ?? [])],
+      })))],
     ],
-    handling: WAIT_EXPIRED_HANDLING,
+    handling: question === undefined ? WAIT_EXPIRED_HANDLING
+      : `${waitedSeconds < seconds ? `This wait ended after ${waitedSeconds} of its ${seconds} seconds, because it opened on work that had run for less than ${NEW_COMMAND_SECONDS / 60} minutes.` : "This wait expired once."} The work still runs. ${question}`,
+    ...(backgroundTasks && commands.length > 0 ? { body: await runningCommandFacts(backgroundTasks, commands) } : {}),
   }), { origin: "silent-system", runtimeNotice: true });
 }
 
@@ -214,20 +224,26 @@ export function createAgentLoopInputWaiter(input: LoopInputWaiter) {
           });
           // The rest of the wait: the requests since its call, such as a
           // reply nudge or a compaction, and a restart's downtime count.
-          clearExpiry = schedule(Math.max(0, (waitExpiry.deadlineMs - Date.now()) / 1000), () => { expiry.abort(); });
+          const clearDeadline = schedule(Math.max(0, (waitExpiry.deadlineMs - Date.now()) / 1000), () => { expiry.abort(); });
+          const clearLook = armEarlyLook(waitExpiry, checkedCommands(input.backgroundTasks), () => { expiry.abort(); });
+          clearExpiry = () => { clearDeadline(); clearLook(); };
         }
       } catch (error) {
         await preparedInput.cancel();
         throw error;
       }
       const committed = await preparedInput.commit();
+      // Built before the interrupt is read, so an interrupt during its file
+      // reads still hands the turn back.
+      const expiryNotice = committed === null && waitExpiry && expiry.signal.aborted && !activeWaitSignal?.aborted
+        ? await waitExpiredInput(waitExpiry, input.backgroundTasks) : undefined;
       const interruptedWait = activeWaitSignal?.aborted === true && !input.runSignal?.aborted;
       if (interruptedWait) await takeTurnBack(waitsOnBackgroundWork);
       // Read after the hand-back: the input below meets the turn as it is now.
       const requireUserResume = input.state().personWait !== undefined;
-      const expired = committed === null && expiry.signal.aborted && !activeWaitSignal?.aborted && !requireUserResume;
+      const expired = expiryNotice !== undefined && !activeWaitSignal?.aborted && !requireUserResume;
       if (expired) input.closeWait?.();
-      const raw = committed ?? (expired ? waitExpiredInput(waitExpiry?.seconds, input.backgroundTasks) : null);
+      const raw = committed ?? (expired ? expiryNotice : null);
       if (!raw) {
         if (interruptedWait) continue;
         return "empty";

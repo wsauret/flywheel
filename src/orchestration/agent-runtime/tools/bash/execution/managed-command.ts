@@ -173,6 +173,8 @@ export interface ManagedCommand {
    *  none is lost. Undefined for every other command. */
   watchForHandover(): WatchPlace | undefined;
   deadlineExpired(): boolean;
+  /** The processor holds of the container (ARCH-TOOLS-051). */
+  readonly heldTime: HeldTime;
   /** Who asked the registry to end the command, if anyone did. */
   stoppedBy(): BackgroundKillSource | undefined;
   stderrTail(): string;
@@ -260,7 +262,7 @@ function commandExit(end: Extract<ManagedCommandEnd, { kind: "exited" }>): Comma
 }
 
 export function startManagedCommand(input: ManagedCommandInput): ManagedCommand {
-  const { source, processId, description, logPath, startedAtMs, deadlineAtMs, registry } = input;
+  const { source, processId, description, logPath, startedAtMs, deadlineAtMs, registry, heldTime = NEVER_HELD } = input;
   const owned = "owned" in source ? source.owned : undefined;
   // Set before every termination Flywheel requests for its own reasons (an
   // interrupt, a stop, teardown, a refused registration), so the landing that
@@ -275,7 +277,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
   const stderrDrained = drainStderr(owned, stderrTail.push);
   let deadlineExpired = false;
   const clearDeadline = owned && deadlineAtMs !== undefined
-    ? armUnheldDeadline(deadlineAtMs, input.heldTime ?? NEVER_HELD, () => {
+    ? armUnheldDeadline(deadlineAtMs, heldTime, () => {
       deadlineExpired = true;
       if (input.watch !== undefined) log.info("watch stopped at its deadline", { processId, deadlineMs: deadlineAtMs - startedAtMs });
       void owned.terminate();
@@ -562,7 +564,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     logPath,
     startedAtMs,
     // A getter, because the time held grows until the command is handed over.
-    get deadlineAtMs() { return deadlineAtMs === undefined ? undefined : deadlineAtMs + (input.heldTime?.heldMs() ?? 0); },
+    get deadlineAtMs() { return deadlineAtMs === undefined ? undefined : deadlineAtMs + heldTime.heldMs(); },
     settlement,
     get done() { done ??= completion(); return done; },
     copyHomeForHandover() {
@@ -575,6 +577,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       return { position: watch.settledPosition(), events: watchPlace.events + watch.delivered(), limiter: watch.limiter() };
     },
     deadlineExpired: () => deadlineExpired,
+    heldTime,
     stoppedBy: () => stoppedBy,
     stderrTail: () => stderrTail.text(),
     isTracked: () => tracked,

@@ -327,3 +327,9 @@ Because: One missing page otherwise discards the searches and pages that the sam
 
 A module can contribute one line ranker. The shell calls it once for a settled foreground command, only when its own generic rule would cut output that an agent reads. The ranker receives secret-masked text and returns one score for each line, or nothing. The shell chooses the lines within its own byte room, marks each omission, and hands over the full output (ARCH-TOOLS-040). Without scores, the shell's own rule applies.
 Not: A module that rewrites a tool result.
+
+## ARCH-TOOLS-073: One owner asks an agent about its running commands
+
+One owner holds the bound on early waits, the facts, and the question that an agent reads about its running commands (PI-AGENT-174). An expired wait and the foreground limit both read it. The bound derives from the wait's opening, the command's start, and the holds that its executor saw (ARCH-TOOLS-051), so a restored wait needs no stored state. The owner works only when a wait opens or ends, and has no model and no authority to end a command.
+Because: Only the agent knows what it still needs from a command, and a wait that already expires is the cheapest moment to ask.
+Not: A judge model, a monitor process, a limit for each kind of command, or an expected duration that the agent declares.

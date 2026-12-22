@@ -77,8 +77,9 @@ interface BackgroundWorkMetaBase extends ToolCallIdentity {
   type: string;
   description: string;
   /** What the work is for, as its agent wrote it for a shell command
-   *  (PI-AGENT-158). The background list and a watch's rows name the work by
-   *  it; model-facing text keeps `description`. */
+   *  (PI-AGENT-158). The background list, a watch's rows, and the check of a
+   *  running command name the work by it; other model-facing text keeps
+   *  `description`. */
   summary?: string;
   toolUseId?: string;
   /** The key the completion publishes under, so a repeat of it commits once. */

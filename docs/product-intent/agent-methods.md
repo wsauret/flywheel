@@ -348,7 +348,15 @@ A child that its parent or the runtime interrupted is not active work, so no wai
 
 ## PI-AGENT-080: Managed-work waits receive timed assessments
 
-Every agent wait on managed work, including background commands, subagents, and workflows, has a finite duration of at most one hour that the agent sets from its estimate of the remaining work. Without an estimate, a wait lasts at most four minutes. Completion, a watch event, or expiry wakes the agent once without ending the work, and an assessment that finds nothing to act on waits again without writing to the transcript. A wait that a restart or planned replacement cuts continues on the new runtime with its original deadline, without waking the agent.
+An agent sets how long it waits on managed work from its estimate of the remaining work, at most one hour. Without an estimate, a wait lasts at most four minutes. A wait that starts before the agent's own command has run for eight minutes ends at the latest once the command has run for four more (PI-AGENT-052). Completion, a watch event, or expiry wakes the agent once without ending the work. An agent that finds nothing to act on waits again without writing to the transcript. A restart or planned replacement keeps a wait's deadline and wakes no agent.
+
+## PI-AGENT-174: An agent is asked whether its long command should still run
+
+When a wait expires while an agent's own command still runs, Flywheel asks the agent whether the command should still run. A command that reaches its foreground limit brings the same question. The question states what the command is for, how long it has run, when it last wrote output, and its latest output. Asking never stops, slows, or limits the command: only the agent or a person stops it. A watch, a subagent, a workflow, or a command that waits for processor time (PI-AGENT-052) brings no such question and shortens no wait.
+
+## PI-AGENT-175: A slow tool call does not hold its agent
+
+A tool call that shows no progress for four minutes ends, and the agent learns to narrow it or to try another approach. A shell command holds its agent no longer than that by default (PI-AGENT-174). Tools that set their own limits, such as searches and scripts, keep them.
 
 ## PI-AGENT-136: A watch delivers a command's output while it runs
 
@@ -632,7 +640,7 @@ Installed skills keep their own descriptions. A skill that a person installs fro
 
 ## PI-AGENT-052: A command that waits for processor time says so
 
-A held command shows that it waits for processor time and keeps its output. The time that a held command waits does not count against its timeout. When a held command reaches the foreground limit, the agent learns that it waits for processor time and how many commands are ahead of it.
+A held command shows that it waits for processor time and keeps its output. The time that it waits counts neither against its timeout nor toward how long it has run. When it reaches the foreground limit, or a wait on it ends, the agent learns that it waits for processor time and how many commands are ahead of it.
 
 ## PI-AGENT-063: Commands that need more processor time than the machine has wait their turn
 

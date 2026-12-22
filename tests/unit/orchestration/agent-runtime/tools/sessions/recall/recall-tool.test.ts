@@ -26,6 +26,13 @@ describe("createRecallTool", () => {
     expect(await recent.execute({}, ctx)).toEqual({ outcome: "ok", content: "No entries in session history." });
   });
 
+  it("ends with its call's signal while the search still runs", async () => {
+    const stop = new AbortController();
+    const slow = createRecallTool(() => new Promise(() => {})).execute({ query: "secret" }, makeContext({ signal: stop.signal }));
+    stop.abort(new Error("the call reached its limit"));
+    await expect(slow).rejects.toThrow("the call reached its limit");
+  });
+
   it("returns No matches under default lineage scope", async () => {
     const r = await tool.execute({ query: "secret" }, ctx);
     expect(r.content).toContain("No matches");
