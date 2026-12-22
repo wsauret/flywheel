@@ -1,0 +1,46 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 71,143-147
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 221-223
+src/infra/substrate/output/projector/deferred-agent-meta.ts
+  h_4b47e9e4a8b456 4
+src/infra/substrate/output/projector/structured-output-agents.ts
+  h_4b47e9e4a8b456 1
+src/infra/substrate/output/projector/structured-output-state.ts
+  h_4b47e9e4a8b456 2
+src/orchestration/session/conversation/transcript/tool-child-presentation.ts
+  h_4b47e9e4a8b456 3,57-58,63
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 99-103,114
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 7,31,34-36
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 6,161,268-271
+src/protocol/transcript/refused-launch.ts
+  h_4b47e9e4a8b456 1-48
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 10,28,32,115-118,268-270,463-466,491-495,507-510,513
+tests/unit/orchestration/session/transcript-projection-nested-rows.test.ts
+  h_4b47e9e4a8b456 3,63-92
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 5,8-9,33-37,145-149,159-221,343
+tests/unit/tui/transcript/output-blocks/tools/failed-call-rows.test.ts
+  h_4b47e9e4a8b456 1-63
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 8,460-461,557
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 56-77
+webview/src/client/session/residents/turn-folds.test.ts
+  h_4b47e9e4a8b456 100-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bdc613facba375721c1101c7517b9d6e1ba0d3c1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
