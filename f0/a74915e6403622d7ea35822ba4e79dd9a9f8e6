@@ -1,0 +1,32 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 689-692
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 187
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 33-36,227-228,246-248,491-494
+webview/src/app/composer/composer-submission.test.ts
+  h_4b47e9e4a8b456 18
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 22,122,231,280,283-287,605,614,629,646
+webview/src/app/composer/drafts/autocorrect.test.ts
+  h_4b47e9e4a8b456 1-123
+webview/src/app/composer/drafts/autocorrect.tsx
+  h_4b47e9e4a8b456 1-71
+webview/src/modules/workflows/screen/agent-header-fixture.tsx
+  h_4b47e9e4a8b456 50
+webview/src/styles/composer.css
+  h_4b47e9e4a8b456 133,148-149,157,162-169
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 50-53,251-262
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f0a74915e6403622d7ea35822ba4e79dd9a9f8e6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
