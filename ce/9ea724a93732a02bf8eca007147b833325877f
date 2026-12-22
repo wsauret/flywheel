@@ -1,0 +1,108 @@
+README.md
+  h_4b47e9e4a8b456 57
+bench/harbor/configs/ds-neon-medium-shipped.toml
+  h_4b47e9e4a8b456 43
+bench/harbor/configs/ds-opus-medium-shipped.toml
+  h_4b47e9e4a8b456 42
+bench/harbor/configs/ds-sol-medium-shipped.toml
+  h_4b47e9e4a8b456 40
+bench/harbor/configs/fh-deepseek-1017-max.toml
+  h_4b47e9e4a8b456 56
+bench/harbor/configs/haiku-high-agent-types.toml
+  h_4b47e9e4a8b456 34
+bench/harbor/configs/luna-high-agent-types.toml
+  h_4b47e9e4a8b456 32
+bench/harbor/configs/tb-board-deepseek-high.toml
+  h_4b47e9e4a8b456 39
+bench/harbor/configs/tb-board-deepseek-low.toml
+  h_4b47e9e4a8b456 39
+bench/harbor/configs/tb-luna-high-agent-types.toml
+  h_4b47e9e4a8b456 32
+bench/harbor/configs/tb-luna-high-shipped.toml
+  h_4b47e9e4a8b456 37
+bench/harbor/configs/tb-mini-claude.toml
+  h_4b47e9e4a8b456 34
+bench/harbor/configs/tb-mini-openai.toml
+  h_4b47e9e4a8b456 31
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 3,161-168,582,584-587
+src/infra/providers/llm/models/model-compat.ts
+  h_4b47e9e4a8b456 323
+src/infra/providers/llm/provider-request-identity.ts
+  h_4b47e9e4a8b456 10-12,32-36,50-55
+src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.ts
+  h_4b47e9e4a8b456 295,328
+src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.ts
+  h_4b47e9e4a8b456 36,204-206,228-229
+src/orchestration/agent-runtime/llm/adapters/openai/openai-responses.ts
+  h_4b47e9e4a8b456 18-19,44
+src/orchestration/agent-runtime/llm/adapters/openai/openai.ts
+  h_4b47e9e4a8b456 47,127
+src/orchestration/config/models/model-score-scope.ts
+  h_4b47e9e4a8b456 10-11
+src/orchestration/credential-provider-modules.ts
+  h_4b47e9e4a8b456 11,24
+src/orchestration/modules.ts
+  h_4b47e9e4a8b456 61
+src/orchestration/modules/provider-omp-pass/model-support.ts
+  h_4b47e9e4a8b456 1-76
+src/orchestration/modules/provider-omp-pass/module.ts
+  h_4b47e9e4a8b456 1-92
+src/orchestration/modules/provider-omp-pass/usage-reader.ts
+  h_4b47e9e4a8b456 1-57
+src/orchestration/modules/provider-omp-pass/wire.ts
+  h_4b47e9e4a8b456 1-8
+src/protocol/runtime/module-ids.ts
+  h_4b47e9e4a8b456 50
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1079,1355,1545,1598,1664,1727-1733
+tests/unit/cli/commands/cli-auth.test.ts
+  h_4b47e9e4a8b456 204,253-254,404-408,411-414
+tests/unit/infra/module-regression.test.ts
+  h_4b47e9e4a8b456 30
+tests/unit/infra/providers/llm/access/api-key-rejection.test.ts
+  h_4b47e9e4a8b456 29-35
+tests/unit/infra/providers/llm/access/model-listing-relationships.test.ts
+  h_4b47e9e4a8b456 366,376,384-385,413-414
+tests/unit/infra/providers/llm/provider-request-identity.test.ts
+  h_4b47e9e4a8b456 5,32,34
+tests/unit/orchestration/agent-runtime/llm/adapters/chat-completions/openrouter-request-shape.test.ts
+  h_4b47e9e4a8b456 256-272
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory-omp-pass.test.ts
+  h_4b47e9e4a8b456 1-92
+tests/unit/orchestration/agent-runtime/llm/routing/provider-chain-preflight.test.ts
+  h_4b47e9e4a8b456 100
+tests/unit/orchestration/agent-runtime/request/request-tool-surface.test.ts
+  h_4b47e9e4a8b456 564
+tests/unit/orchestration/capability-worker-composition.test.ts
+  h_4b47e9e4a8b456 15
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 108
+tests/unit/orchestration/modules/provider-omp-pass/catalog.test.ts
+  h_4b47e9e4a8b456 1-105
+tests/unit/orchestration/modules/provider-omp-pass/usage-reader.test.ts
+  h_4b47e9e4a8b456 1-56
+tests/unit/orchestration/subscription-usage-provider-contributions.test.ts
+  h_4b47e9e4a8b456 11
+vscode/README.md
+  h_4b47e9e4a8b456 37
+vscode/docs/about-flywheel.md
+  h_4b47e9e4a8b456 49
+vscode/package.json
+  h_4b47e9e4a8b456 4,131
+vscode/walkthroughs/what.md
+  h_4b47e9e4a8b456 16-17
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ce9ea724a93732a02bf8eca007147b833325877f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
