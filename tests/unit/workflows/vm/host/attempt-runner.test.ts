@@ -9,29 +9,25 @@ import {
   type AttemptRunOutcome,
 } from "../../../../../src/workflows/vm/host/attempt-runner.js";
 import { testResolvedAgent } from "../../../../helpers/skill-fixtures.js";
-import type { CommittedWorkflowControl } from "../../../../../src/workflows/control-facts/committed-control.js";
 import {
   attempt,
   binding,
   committedControl,
   completed,
   deps,
+  reassessAttempt,
   run,
   workerReturning,
   workSkill,
 } from "../attempt-runner-test-support.js";
 import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../../helpers/attempt-brief.js";
-interface PhaseUnit {
-  readonly id: string;
-  readonly goal: string;
-}
 
-/** The item type of the phases the reassess step corrects. */
-const phaseItem = {
+/** The type of the items that the reassess agent corrects. */
+const itemType = {
   type: "object",
   fields: {
-    id: { type: "string", description: "The phase id." },
-    goal: { type: "string", description: "What the phase delivers." },
+    id: { type: "string", description: "The item id." },
+    goal: { type: "string", description: "What the item delivers." },
   },
 } as const;
 
@@ -45,65 +41,10 @@ function expectFailure(outcome: AttemptRunOutcome): Exclude<AttemptRunOutcome, {
 const reassessBindings: ReadonlyMap<string, ResolvedAgent> = new Map([[
   binding.definitionId,
   testResolvedAgent("work", workSkill, {
-    reassess: phaseItem,
+    reassess: itemType,
     writes: [{ id: "artifact", lifetime: "transient" }],
   }),
 ]]);
-
-/** The reassess attempt of a `for` node of control from before phases: its
- *  agent reads the frozen contract that names phases. */
-const reassessAttempt = { ...attempt, logicalNodeId: "phase-node" } as const;
-
-function phaseUnit(id: string): PhaseUnit {
-  return {
-    id,
-    goal: `Implement ${id}`,
-  };
-}
-
-type ControlAttempt = Pick<CommittedWorkflowControl, "attempts">["attempts"][number];
-
-/** Committed control shaped like the running reassess attempt of one settled
- *  phase: the only shape from which a corrective proposal reaches that phase. */
-function reassessingAfter(
-  state: ControlAttempt["state"],
-  sourcePhaseId: string,
-  otherAttempts: readonly ControlAttempt[] = [],
-) {
-  const base = committedControl();
-  const source: ControlAttempt = { ...base.attempts[0]!, state, item: { id: sourcePhaseId } };
-  const reassess: ControlAttempt = {
-    ...source,
-    id: attempt.attemptId,
-    definitionId: "reassess",
-    sequence: 2,
-    provenance: { _tag: "followUpV10" },
-    state: { _tag: "running" },
-    handoff: null,
-    parentAttemptId: source.id,
-    item: null,
-  };
-  return { source, control: () => ({ ...base, attempts: [source, reassess, ...otherAttempts] }) };
-}
-
-/** A phase that a build before blocked retirement stopped: only a stored
- *  corrective chain carries one. */
-const blockedState = { _tag: "blocked", reason: "The phase packet names src/missing.ts, which the repository does not contain" } as const;
-
-/** One queued phase besides the reassessment's own source phase. */
-const pendingPhaseTwo: ControlAttempt = {
-  ...committedControl().attempts[0]!,
-  id: "phase-2-attempt",
-  item: { id: "phase-2" },
-};
-
-/** One queued phase attempt carrying the same phase id as the blocked source
- *  phase a reassessment must correct. */
-const pendingPhaseOne: ControlAttempt = {
-  ...committedControl().attempts[0]!,
-  id: "phase-1-attempt",
-  item: { id: "phase-1" },
-};
 
 describe("attempt runner outcomes", () => {
   // The mark lets an explicit Resume run the agent again with no budget (PI-AGENT-019).
@@ -149,133 +90,41 @@ describe("attempt runner outcomes", () => {
   );
 
   it("maps a reassessment output to a proposal without applying it", async () => {
-    const phase = phaseUnit("phase-2");
-    const content = {
-      summary: "Replace phase 2.",
-      changes: [{ action: "replace", phase_id: "phase-2", phase }],
-    };
+    const item = { id: "p2", goal: "Second, revised" };
     const outcome = await run({
       resolvedAgents: reassessBindings,
-      worker: workerReturning(completed(content)),
+      worker: workerReturning(completed({ summary: "Replace p2.", changes: [{ action: "replace", item_id: "p2", item }] })),
     }, reassessAttempt);
+
     expect(outcome).toMatchObject({
       kind: "success",
       reassessment: {
         proposalId: "attempt-1:reassessment",
-        ownerNodeId: "phase-node",
-        reason: "Replace phase 2.",
-        changes: [{
-          kind: "replace",
-          targetAttemptId: "phase-attempt",
-          attemptId: "attempt-1:reassessment:1",
-          forItem: phase,
-        }],
+        ownerNodeId: reassessAttempt.logicalNodeId,
+        reason: "Replace p2.",
+        changes: [{ kind: "replace_item", itemId: "p2", item }],
       },
     });
   });
-
-  it.each([
-    ["completed", { _tag: "completed" } as const],
-    ["blocked", blockedState],
-  ])("maps insert after the %s source phase onto the reassess relationship", async (_name, state) => {
-    const phase = phaseUnit("phase-1b");
-    const { source, control } = reassessingAfter(state, "phase-1");
-    const outcome = await run({
-      resolvedAgents: reassessBindings,
-      worker: workerReturning(completed({
-        summary: "Insert work learned from phase 1.",
-        changes: [{ action: "insert", phase_id: "phase-1", phase }],
-      })),
-    }, reassessAttempt, control);
-
-    expect(outcome).toMatchObject({
-      kind: "success",
-      reassessment: {
-        changes: [{
-          kind: "insert_after",
-          targetAttemptId: source.id,
-          afterAttemptId: attempt.attemptId,
-          attemptId: `${attempt.attemptId}:reassessment:1`,
-          forItem: phase,
-        }],
-      },
-    });
-  });
-
-  it.each([
-    ["the blocked source phase it corrects", "phase-1", []],
-    ["a blocked source phase whose id a queued attempt also carries", "phase-1-fixed", [pendingPhaseOne]],
-  ] satisfies ReadonlyArray<readonly [string, string, readonly ControlAttempt[]]>)(
-    "maps a replace reassessment onto %s",
-    async (_name, proposedPhaseId, otherAttempts) => {
-      const phase = phaseUnit(proposedPhaseId);
-      const { source, control } = reassessingAfter(blockedState, "phase-1", otherAttempts);
-      const outcome = await run({
-        resolvedAgents: reassessBindings,
-        worker: workerReturning(completed({
-          summary: "Re-spec phase 1 around the file that exists.",
-          changes: [{ action: "replace", phase_id: "phase-1", phase }],
-        })),
-      }, reassessAttempt, control);
-
-      expect(outcome).toMatchObject({
-        kind: "success",
-        reassessment: {
-          changes: [{
-            kind: "replace",
-            targetAttemptId: source.id,
-            attemptId: `${attempt.attemptId}:reassessment:1`,
-            forItem: phase,
-          }],
-        },
-      });
-    },
-  );
 
   it("delivers a reassessment whose correction ran out without a plan change when no change can apply", async () => {
-    const { control } = reassessingAfter(blockedState, "phase-1", [pendingPhaseOne]);
     const refused = [{ path: "summary", message: "too short" }];
     const outcome = await run({
       resolvedAgents: reassessBindings,
-      worker: workerReturning({ ...completed({
-        summary: "Re-spec phase 1 around the file that exists.",
-        changes: [{ action: "replace", phase_id: "phase-1", phase: phaseUnit("phase-1") }],
-      }), handoffIssues: refused }),
-    }, reassessAttempt, control);
+      worker: workerReturning({ ...completed({ summary: "Drop the last item.", changes: [{ action: "drop", item_id: "p9" }] }), handoffIssues: refused }),
+    }, reassessAttempt);
 
     expect(outcome).toMatchObject({
       kind: "success",
       reassessment: null,
-      issues: [
-        ...refused,
-        { path: "changes.0.phase.id", message: expect.stringContaining("this change was left out") },
-        { path: "changes", message: 'no change was applied, so the remaining items stay as they are, because changes: Phase "phase-1" is blocked, so this reassessment must correct it' },
-      ],
+      issues: [...refused, { path: "changes.0.item_id", message: expect.stringContaining("this change was left out") }],
     });
   });
 
   it("names each left-out change of a delivered reassessment by the place the agent gave it", async () => {
-    // Round 1 of a repeat over p1, p2, p3 ran p1. The first change fails, and
-    // leaving it out breaks the third change, which replaces the item that
-    // the first change added; the second change applies.
-    const repeatId = "workflow:node:2";
-    const roundOne = `${repeatId}:round:1`;
-    const items = [{ id: "p1", goal: "First" }, { id: "p2", goal: "Second" }, { id: "p3", goal: "Third" }];
-    const base = committedControl();
-    const ownership = { _tag: "round", workflowDefinitionId: "workflow", parentNodeId: repeatId, round: 1 } as const;
-    const control = () => ({
-      graph: {
-        ...base.graph,
-        nodes: [
-          {
-            kind: "repeat", id: repeatId, workflowDefinitionId: "workflow", order: 1, ownership: { _tag: "workflow", workflowDefinitionId: "workflow" }, state: { _tag: "running" }, name: "Repeat 2",
-            loop: { _tag: "each", source: { nodeId: "workflow:node:1", field: "items" }, width: 3, reassess: `${roundOne}:node:2`, items },
-          },
-          { kind: "agent", id: `${roundOne}:node:2`, workflowDefinitionId: "workflow", order: 2, definitionId: "work", name: "Reassess", retry: null, condition: null, ownership, state: { _tag: "running" } },
-        ],
-      },
-      attempts: [{ ...base.attempts[0]!, id: attempt.attemptId, logicalNodeId: `${roundOne}:node:2`, ownership, state: { _tag: "running" }, item: items[0]! }],
-    } satisfies Pick<CommittedWorkflowControl, "attempts" | "graph">);
+    // The first change fails, and leaving it out breaks the third change,
+    // which replaces the item that the first change added; the second change
+    // applies.
     const replaceAdded = { action: "replace", item_id: "p1", item: { id: "p1c", goal: "Revised" } };
     const outcome = await run({
       resolvedAgents: reassessBindings,
@@ -283,7 +132,7 @@ describe("attempt runner outcomes", () => {
         summary: "Drop the third item and revise the plan.",
         changes: [{ action: "replace", item_id: "p2", item: { id: "p1", goal: "Clash" } }, { action: "drop", item_id: "p3" }, replaceAdded],
       }), handoffIssues: [{ path: "summary", message: "too short" }] }),
-    }, { ...attempt, logicalNodeId: `${roundOne}:node:2` }, control);
+    }, reassessAttempt);
 
     expect(outcome).toMatchObject({
       kind: "success",
@@ -297,28 +146,26 @@ describe("attempt runner outcomes", () => {
   });
 
   it("applies a valid change of a delivered reassessment whose other fields fail their contract", async () => {
-    const { control } = reassessingAfter(blockedState, "phase-1", []);
     const refused = [{ path: "files_modified", message: "Expected array, got 3" }];
     const outcome = await run({
       resolvedAgents: reassessBindings,
       worker: workerReturning({ ...completed({
-        summary: "Re-spec phase 1 around the file that exists.",
+        summary: "Revise the second item.",
         files_modified: 3,
-        changes: [{ action: "replace", phase_id: "phase-1", phase: phaseUnit("phase-1") }],
+        changes: [{ action: "replace", item_id: "p2", item: { id: "p2", goal: "Second, revised" } }],
       }), handoffIssues: refused }),
-    }, reassessAttempt, control);
+    }, reassessAttempt);
 
-    expect(outcome).toMatchObject({ kind: "success", reassessment: { changes: [{ kind: "replace" }] }, issues: refused });
+    expect(outcome).toMatchObject({ kind: "success", reassessment: { changes: [{ kind: "replace_item" }] }, issues: refused });
   });
 
   it("delivers a reassessment with no plan change when its reason cannot be read", async () => {
-    const { control } = reassessingAfter(blockedState, "phase-1", []);
     const outcome = await run({
       resolvedAgents: reassessBindings,
       worker: workerReturning({ ...completed({
-        changes: [{ action: "replace", phase_id: "phase-1", phase: phaseUnit("phase-1") }],
+        changes: [{ action: "replace", item_id: "p2", item: { id: "p2", goal: "Second, revised" } }],
       }), handoffIssues: [{ path: "summary", message: "Missing key" }] }),
-    }, reassessAttempt, control);
+    }, reassessAttempt);
 
     expect(outcome).toMatchObject({
       kind: "success",
@@ -366,74 +213,8 @@ describe("attempt runner outcomes", () => {
     });
   });
 
-  it("rejects a blocked-phase correction whose proposed id also names a queued attempt", async () => {
-    const { control } = reassessingAfter(blockedState, "phase-1", [pendingPhaseOne]);
-    const outcome = await run({
-      resolvedAgents: reassessBindings,
-      worker: workerReturning(completed({
-        summary: "Re-spec phase 1 around the file that exists.",
-        changes: [{ action: "replace", phase_id: "phase-1", phase: phaseUnit("phase-1") }],
-      })),
-    }, reassessAttempt, control);
-
-    expect(outcome).toMatchObject({
-      kind: "invalid_handoff",
-      issues: [{
-        path: "changes.0.phase.id",
-        message: expect.stringContaining('"phase-1" already names live phase work'),
-      }],
-    });
-  });
-
-  it.each([
-    ["an empty change list", { summary: "The remaining work is correct.", changes: [] }],
-    ["an adjustment to a later phase", {
-      summary: "Re-spec the later phase instead.",
-      changes: [{ action: "replace", phase_id: "phase-2", phase: phaseUnit("phase-2") }],
-    }],
-  ])("rejects %s while the source phase is blocked", async (_name, content) => {
-    const { control } = reassessingAfter(blockedState, "phase-1", [pendingPhaseTwo]);
-    const outcome = await run({
-      resolvedAgents: reassessBindings,
-      worker: workerReturning(completed(content)),
-    }, reassessAttempt, control);
-
-    expect(outcome).toMatchObject({
-      kind: "invalid_handoff",
-      content,
-      issues: [{ path: "changes", message: expect.stringContaining('Phase "phase-1" is blocked') }],
-    });
-  });
-
-  it.each([
-    [
-      "reuses a queued phase id",
-      [{ action: "insert", phase_id: "phase-1", phase: phaseUnit("phase-2") }],
-      { path: "changes.0.phase.id", text: '"phase-2" already names live phase work' },
-    ],
-    [
-      "proposes one phase id twice",
-      [
-        { action: "insert", phase_id: "phase-1", phase: phaseUnit("phase-1b") },
-        { action: "insert", phase_id: "phase-1", phase: phaseUnit("phase-1b") },
-      ],
-      { path: "changes.1.phase.id", text: '"phase-1b" is proposed twice' },
-    ],
-  ])("rejects an adjustment that %s", async (_name, changes, issue) => {
-    const { control } = reassessingAfter({ _tag: "completed" }, "phase-1", [pendingPhaseTwo]);
-    const outcome = await run({
-      resolvedAgents: reassessBindings,
-      worker: workerReturning(completed({ summary: "Adjust the remaining roadmap.", changes })),
-    }, reassessAttempt, control);
-
-    expect(outcome).toMatchObject({
-      kind: "invalid_handoff",
-      issues: [{ path: issue.path, message: expect.stringContaining(issue.text) }],
-    });
-  });
-
-  it("returns a repairable issue when a drop names no eligible phase", async () => {
-    const content = { summary: "Drop a phase that does not exist.", changes: [{ action: "drop", phase_id: "phase-9" }] };
+  it("returns a repairable issue when a drop names no remaining item", async () => {
+    const content = { summary: "Drop an item that does not exist.", changes: [{ action: "drop", item_id: "p9" }] };
     const outcome = await run({
       resolvedAgents: reassessBindings,
       worker: workerReturning(completed(content)),
@@ -442,26 +223,11 @@ describe("attempt runner outcomes", () => {
     expect(outcome).toMatchObject({
       kind: "invalid_handoff",
       content,
-      issues: [{ path: "changes.0.phase_id", message: 'Phase id "phase-9" names no phase work this change can act on' }],
+      issues: [{ path: "changes.0.item_id", message: 'Item id "p9" names no item this change can act on' }],
     });
   });
 
-  it("refuses to route a phase id that two pending attempts carry", async () => {
-    const base = committedControl();
-    const duplicate: ControlAttempt = { ...base.attempts[0]!, id: "phase-attempt-duplicate" };
-    const failure = expectFailure(await run({
-      resolvedAgents: reassessBindings,
-      worker: workerReturning(completed({
-        summary: "Replace phase 2.",
-        changes: [{ action: "replace", phase_id: "phase-2", phase: phaseUnit("phase-2") }],
-      })),
-    }, reassessAttempt, () => ({ ...base, attempts: [...base.attempts, duplicate] })));
-
-    expect(failure.kind).toBe("fatal");
-    expect(failure.reason).toContain('ambiguous reassessment target "phase-2"');
-  });
-
-  it("reads committed control once for a confirmed reassessment over an unblocked phase", async () => {
+  it("reads committed control once for a reassessment that confirms the remaining items", async () => {
     let controlReads = 0;
     const runner = createAttemptExecutor(deps({
       resolvedAgents: reassessBindings,

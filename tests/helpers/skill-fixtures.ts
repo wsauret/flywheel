@@ -5,15 +5,15 @@ import type { Field, OutputObject } from "../../src/workflows/output-contract/gr
 import type { LoadedBrief } from "../../src/workflows/definitions/brief.js";
 import { resolveWorkflowAgents, type ResolvedAgent } from "../../src/workflows/definitions/agent-resolution.js";
 import { publishSkillRevision, type SkillDefinition, type SkillRegistryRevision } from "../../src/workflows/skills/skill-schema.js";
-import { compileReassessmentOutput, compileRetiredReassessmentOutput } from "../../src/workflows/definitions/reassessment-contract.js";
+import { compileReassessmentOutput } from "../../src/workflows/definitions/reassessment-contract.js";
 import type { AgentRecordKeys, WorkflowDefinition } from "../../src/workflows/schema/workflow-schema.js";
 import { fixtureDefinitions, FIXTURE_WORKFLOW_ID, workflowIn } from "./project-definitions.js";
 import { loadedWorkflow } from "./workflow-files.js";
 
 /** A workflow whose conditional inline brief composes two external packages. */
 export function testDependencyWorkflow(): WorkflowDefinition {
-  const workflow = workflowIn(fixtureDefinitions().captureRevision(), FIXTURE_WORKFLOW_ID);
-  const { briefs: _briefs, retiredStepGrammar: _retired, inputContract: _input, provenance, ...authored } = workflow;
+  const workflow = workflowIn(FIXTURE_WORKFLOW_ID);
+  const { briefs: _briefs, inputContract: _input, provenance, ...authored } = workflow;
   return loadedWorkflow({
     ...authored,
     id: "external-fixture",
@@ -122,7 +122,7 @@ export function testResolvedAgent(definitionId: string, skill: SkillDefinition, 
     },
     ...(reassess === undefined
       ? { reassesses: false, output: compileOutput(output ?? {}) }
-      : { reassesses: true, output: compileReassessmentOutput(reassess), retiredOutput: compileRetiredReassessmentOutput(reassess) }),
+      : { reassesses: true, output: compileReassessmentOutput(reassess) }),
     countedLists: countedLists ?? (reassess === undefined ? [] : ["changes"]),
     admittedLists: admittedLists ?? [],
     defaultedLists: [],

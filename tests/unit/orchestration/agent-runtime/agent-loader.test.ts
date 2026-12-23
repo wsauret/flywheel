@@ -67,23 +67,16 @@ describe("loadStandalonePersonaRegistry", () => {
     }
   });
 
-  it("loads a persona file that sets the retired prompt switches without them, so its identity matches the same file without them", async () => {
+  it("skips a persona file with a key that the grammar does not know, and the warning names the file and the key", () => {
     const dir = mkdtempSync(join(tmpdir(), "flywheel-agent-loader-"));
-    const plain = mkdtempSync(join(tmpdir(), "flywheel-agent-loader-"));
+    using warn = spyOn(Log.create({ service: "agent-registry" }), "warn");
     try {
-      const scout = (switches: readonly string[]) => ["---", "name: scout", "description: Path finder", "role: explorer", ...switches, "tools:", "  - read", "---", "Find paths."].join("\n");
-      // The shape persona files had before 2026-10-14, when these keys set a child's stable prompt apart.
-      writeFileSync(join(dir, "scout.md"), scout(["projectContext: false", "engineeringDoctrine: false"]));
-      writeFileSync(join(plain, "scout.md"), scout([]));
+      writeFileSync(join(dir, "scout.md"), ["---", "name: scout", "description: Path finder", "role: explorer", "projectContext: false", "tools:", "  - read", "---", "Find paths."].join("\n"));
 
-      const retired = (await loadStandalonePersonaRegistry(dir, SKILL_REVISION)).get("scout");
-      const current = (await loadStandalonePersonaRegistry(plain, SKILL_REVISION)).get("scout");
-
-      expect(retired).toEqual(current);
-      expect(retired).not.toHaveProperty("projectContext");
+      expect(loadStandalonePersonaRegistry(dir, SKILL_REVISION).has("scout")).toBe(false);
+      expect(warn).toHaveBeenCalledWith("skipping unreadable persona file", { filePath: join(dir, "scout.md"), reason: expect.stringContaining('["projectContext"]') });
     } finally {
       rmSync(dir, { recursive: true, force: true });
-      rmSync(plain, { recursive: true, force: true });
     }
   });
 

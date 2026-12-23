@@ -54,7 +54,7 @@ describe("workflow VM launch atomicity", () => {
     const definitionRevision = deps.definitions.captureRevision()
     const prepared = await prepareWorkflowLaunch({
       authProfileId: "default",
-      workflow: workflowIn(definitionRevision, FIXTURE_WORKFLOW_ID),
+      workflow: workflowIn(FIXTURE_WORKFLOW_ID),
       description: "atomic launch",
       deps,
       definitionRevision,
@@ -200,7 +200,7 @@ describe("workflow VM launch atomicity", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(root))
     const deps = makeWorkflowDeps()
     const definitionRevision = deps.definitions.captureRevision()
-    const prepared = await prepareWorkflowLaunch({ workflow: workflowIn(definitionRevision, FIXTURE_WORKFLOW_ID), description: "conflict", deps, authProfileId: "default", projectRoot: root, definitionRevision })
+    const prepared = await prepareWorkflowLaunch({ workflow: workflowIn(FIXTURE_WORKFLOW_ID), description: "conflict", deps, authProfileId: "default", projectRoot: root, definitionRevision })
     const sessionId = "workflow-conflict"
     const base = asAsyncEventWriter(store)
     const writer: AsyncEventWriter = {
@@ -236,7 +236,7 @@ describe("workflow VM launch atomicity", () => {
     const optional = loadedWorkflow({ ...inputMapWorkflow, id: "input-optional", input: { fields: { items: { ...itemList(3), optional: true } } } }, { id: "input-optional" })
     const definitionRevision = captured
     const launch = (workflowDefinitionId: string, input: unknown) => prepareWorkflowLaunch({
-      workflow: workflowDefinitionId === optional.id ? optional : workflowDefinitionId === inputMapWorkflow.id ? inputMapWorkflow : workflowIn(captured, workflowDefinitionId), description: "input launch", deps, authProfileId: "default", projectRoot: root, definitionRevision,
+      workflow: workflowDefinitionId === optional.id ? optional : workflowDefinitionId === inputMapWorkflow.id ? inputMapWorkflow : workflowIn(workflowDefinitionId), description: "input launch", deps, authProfileId: "default", projectRoot: root, definitionRevision,
       ...(input === undefined ? {} : { input }),
     })
 

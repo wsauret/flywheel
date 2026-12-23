@@ -46,10 +46,8 @@ export function reopenedConversation(attempt: Attempt): string | null {
 
 type ForNode = Extract<LogicalNode, { kind: "for" }>;
 
-// The continuations of control from before phases: the `then` chain of an
-// agent node and the body of a `for` node, which history arms of control
-// version 11 keep so that a run launched before phases resumes. Remove after
-// 2027-04-30.
+// Replay needs the recorded `then` chain and `for` body to reproduce
+// historical transitions. Remove after 2027-04-30.
 
 /** Select the next authored record with the continuation semantics of the proposal's encoding. */
 export function followUpForAttempt(control: CommittedWorkflowControl, node: AgentNode, attempt: Attempt, encoding: WorkflowProposalEncoding): FollowUpV10 | null {

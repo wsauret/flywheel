@@ -7,7 +7,6 @@ import { USER_REQUEST_ARTIFACT_ID } from "../schema/artifact-contracts.js"
 import { DefinitionProvenanceSchema } from "./definition-provenance.js"
 import { AttemptRowSchema } from "../schema/attempt-row.js"
 import { WorkflowDefinitionSchema } from "../schema/workflow-schema.js"
-import { StepGrammarWorkflowSchema } from "../schema/retired-step-grammar/schema.js"
 import { DefinitionIdentityMismatchSchema, type DefinitionIdentityMismatch } from "./definition-identity-mismatch.js"
 import type { WorkflowVerificationResult } from "../vm/compile/verify-types.js"
 
@@ -46,9 +45,7 @@ const DefinitionLoadedV3PayloadSchema = HistoricalDefinitionLoadedPayloadSchema(
 const DefinitionLoadedV6PayloadSchema = HistoricalDefinitionLoadedPayloadSchema(["workflow", "binding", "skill"])
 
 /** Pre-phase `definition.loaded`: workflows and records of the retired step
- *  grammar, and skills. Every lineage reads it loose; only `runDefinition`
- *  decodes a workflow record of it strictly, with the frozen retired step
- *  grammar, and converts it. Remove after 2027-04-30. */
+ *  grammar, and skills. Remove after 2027-04-30. */
 const DefinitionLoadedV7PayloadSchema = HistoricalDefinitionLoadedPayloadSchema(["workflow", "step", "skill"]) // stored kinds
 
 /** What a compilation records about one composed skill package. The
@@ -81,10 +78,10 @@ const DefinitionLoadedPayloadSchema = Schema.Union([
     kind: Schema.Literal("workflow"),
     id: Schema.String,
     definition: WorkflowDefinitionSchema,
-    /** The retired step-grammar record of a file that the loader converted to
-     *  phases, which a Resume converts again (refer to `recordedWorkflow`).
-     *  Remove after 2027-04-30. */
-    retiredStepGrammar: Schema.optionalKey(StepGrammarWorkflowSchema),
+    /** The source record of a file in the grammar from before phases. Nothing
+     *  reads it, but a recorded row that holds it must decode, or the view of
+     *  its run fails. Compatibility: last written by v0.1.7. */
+    retiredStepGrammar: Schema.optionalKey(Schema.Unknown),
     provenance: Schema.optionalKey(DefinitionProvenanceSchema),
   }),
   Schema.Struct({

@@ -251,14 +251,12 @@ describe("the definition of a run that a build before phases launched", () => {
     }
   })
 
-  test("rebuilds a session run from its recorded step-grammar record, with no file to read", async () => {
+  test("refuses to resume a session run whose record states the step grammar, and still reads its lineage", async () => {
     const { store, reader } = await recorded("stream-review")
     try {
+      expect(Object.keys((await readRunDefinitionLineage(reader, "stream-review")).definitions)).toEqual(expect.arrayContaining(["workflow:stream-review", "step:scope", "step:report"]))
       const resolved = await runDefinition({ reader, sessionId: "stream-review", workflowDefinitionId: "stream-review" })(repoDefinitions().captureRevision())
-      if (!resolved.ok) throw new Error(resolved.reason)
-      expect(resolved.workflow.provenance).toMatchObject({ layer: "session", filePath: "/scratch/workflows/stream-review.workflow.yaml" })
-      expect(resolved.workflow.phases.map((entry) => "phase" in entry ? entry.phase : "repeat")).toEqual(["scope", "review", "check", "confirm", "report", "follow"])
-      expect(resolved.workflow.retiredStepGrammar?.workflow.flow).toHaveLength(4)
+      expect(resolved).toEqual({ ok: false, reason: expect.stringMatching(/^the recorded definition of workflow stream-review cannot be read: /u) })
     } finally {
       store.close()
     }

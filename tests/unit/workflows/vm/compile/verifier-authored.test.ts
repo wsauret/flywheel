@@ -246,7 +246,7 @@ describe("authored workflow verification", () => {
 
   it("verifies the fixture file with named dynamic uncertainty", () => {
     const revision = fixtureDefinitions().captureRevision();
-    const definition = workflowIn(revision, FIXTURE_WORKFLOW_ID);
+    const definition = workflowIn(FIXTURE_WORKFLOW_ID);
     const report = verifyAuthoredWorkflow(definition, resolved(definition), { skills: revision.skills });
     expect(report.result).toBe("partially_proved");
     expect(report.uncertainties).toContainEqual(expect.objectContaining({ name: "runtime_round_count" }));

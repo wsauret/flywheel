@@ -186,7 +186,7 @@ describe("workflow recovery atomicity", () => {
         servedConversations: async () => new Set(),
         requestAddenda: async () => [],
         startMode: "operator_resume", sessionId: fixture.sessionId, reader: projectionReader, writer: asAsyncEventWriter(reopened),
-        workflow: workflowIn(fixture.revision, FIXTURE_WORKFLOW_ID), definitionRevision: fixture.revision,
+        workflow: workflowIn(FIXTURE_WORKFLOW_ID), definitionRevision: fixture.revision,
         queueStore, contextStore, conversationId: (attempt) => `host-${attempt?.attemptId}`,
         attemptRunner: createAttemptExecutor({
           unavailableToolReason: (term) => `${term} is off`,
@@ -499,7 +499,7 @@ async function recoveryFixture(
   const captured = deps.definitions.captureRevision()
   const definitionRevision = captured
   const prepared = await prepareWorkflowLaunch({
-    workflow: launch?.workflow ?? workflowIn(definitionRevision, workflowDefinitionId),
+    workflow: launch?.workflow ?? workflowIn(workflowDefinitionId),
     description: "recover atomically",
     deps,
     authProfileId: "default",
@@ -513,7 +513,7 @@ async function recoveryFixture(
   const seed = prepared.workflowFacts.find(({ type }) => type === "context.input.seeded")!
   if (seedInput) await writer.append({ ...seed, aggregateId: `workflow:${sessionId}`, sessionId, timestamp: 10 })
   const revision = definitionRevision
-  const { resolvedAgents: bindings } = prepareWorkflowAgents({ workflow: launch?.workflow ?? workflowIn(revision, workflowDefinitionId), deps, definitionRevision: revision }, fallback)
+  const { resolvedAgents: bindings } = prepareWorkflowAgents({ workflow: launch?.workflow ?? workflowIn(workflowDefinitionId), deps, definitionRevision: revision }, fallback)
   return {
     projectRoot,
     sessionId,
@@ -535,7 +535,7 @@ async function recoveryFixture(
       reader: asAsyncEventReadSurface(store),
       writer,
       runtimeIdentity: async () => ({ version: "0.0.0", buildId: "test" }),
-      prepare: async (basis, launchInput) => prepareWorkflowAgents({ workflow: launch?.workflow ?? workflowIn(definitionRevision, workflowDefinitionId), deps, definitionRevision }, basis, launchInput),
+      prepare: async (basis, launchInput) => prepareWorkflowAgents({ workflow: launch?.workflow ?? workflowIn(workflowDefinitionId), deps, definitionRevision }, basis, launchInput),
       ...overrides,
     }),
     close: () => store.close(),

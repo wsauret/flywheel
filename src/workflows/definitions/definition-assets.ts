@@ -1,41 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { fileURLToPath } from "node:url";
-import { workflowAssets as manifestWorkflowAssets } from "../provenance/asset-manifest.js";
 
-/** Where a definition file lives. The core root is Flywheel's own workflow
- *  folder, `src/workflows/workflows/`, in a source run and in the compiled
- *  binary alike. A directory root is a folder on disk: a module bundle's
- *  `workflows/` folder, or the account's or project's own workflow folder. */
-type AssetRoot = { readonly kind: "core" } | { readonly kind: "directory"; readonly dir: string };
-
-/** One definition file: a root and a normalized POSIX path relative to it. */
+/** One definition file: a folder on disk, such as the folder of a workflow
+ *  file, and a normalized POSIX path relative to it. */
 export interface AssetLocation {
-  readonly root: AssetRoot;
+  readonly dir: string;
   readonly path: string;
-}
-
-/** The prefix that names a path in the core root from any definition layer. */
-const BUNDLED_PREFIX = "bundled:";
-
-/** The core workflow folder in a source run. */
-const coreWorkflowsDir = fileURLToPath(new URL("../workflows", import.meta.url));
-
-/** The manifest keys the core root occupies. The build keys every embedded
- *  file relative to `src/workflows/`, so the core root is `workflows/`. */
-const CORE_MANIFEST_PREFIX = "workflows/";
-
-/** The file types a definition file can be: workflows, briefs, and
- *  output contracts. The build embeds exactly these, so a source run lists
- *  exactly these too.
- *
- *  @public
- *  `scripts/build-manifest.ts` reads this list to embed the definition files.
- *  Knip does not trace scripts into the project, so this export is not dead. */
-export const DEFINITION_ASSET_EXTENSIONS = [".md", ".yaml", ".yml", ".json"] as const;
-
-function isDefinitionAsset(path: string): boolean {
-  return DEFINITION_ASSET_EXTENSIONS.some((extension) => path.endsWith(extension));
 }
 
 /** Why a path that a definition author wrote cannot name a file, or
@@ -49,91 +18,19 @@ function authoredPathProblem(path: string): string | undefined {
   return undefined;
 }
 
-/** Whether an authored path names a file in the core root. Such a path
- *  resolves the same from every file, and from a definition with no file. */
-export function isBundledAssetRef(ref: string): boolean {
-  return ref.startsWith(BUNDLED_PREFIX);
-}
-
-/** Resolve a path that the file at `from` wrote. `bundled:<path>` names a
- *  file in the core root, and needs no `from`. Any other path is relative to
- *  the folder of the file that wrote it, in the same root, so it throws
- *  without `from`. A path that leaves its root throws, because a definition
- *  layer reads only its own files. */
-export function resolveAssetRef(from: AssetLocation | undefined, ref: string): AssetLocation {
-  const bundled = isBundledAssetRef(ref);
-  const authored = bundled ? ref.slice(BUNDLED_PREFIX.length) : ref;
-  const problem = authoredPathProblem(authored);
+/** Resolve a path that the file at `from` wrote, relative to the folder of
+ *  that file. A path that leaves the folder of the location throws, because
+ *  a definition reads only its own files. */
+export function resolveAssetRef(from: AssetLocation, ref: string): AssetLocation {
+  const problem = authoredPathProblem(ref);
   if (problem) throw new Error(`Path ${JSON.stringify(ref)} ${problem}`);
-  const base = bundled ? undefined : from;
-  if (!bundled && base === undefined) throw new Error(`Path ${JSON.stringify(ref)} is relative, and its definition has no file location to resolve it from`);
-  const root: AssetRoot = base === undefined ? { kind: "core" } : base.root;
-  const path = base === undefined ? posix.normalize(authored) : posix.join(posix.dirname(base.path), authored);
-  if (path === ".." || path.startsWith("../")) throw new Error(`Path ${JSON.stringify(ref)} leaves the root of its definition layer`);
+  const path = posix.join(posix.dirname(from.path), ref);
+  if (path === ".." || path.startsWith("../")) throw new Error(`Path ${JSON.stringify(ref)} leaves the folder of its definition`);
   if (path === "." || path.endsWith("/")) throw new Error(`Path ${JSON.stringify(ref)} does not name a file`);
-  return { root, path };
+  return { dir: from.dir, path };
 }
 
-/** A name for a location in a load error. */
-export function describeAsset(location: AssetLocation): string {
-  return location.root.kind === "core"
-    ? `${BUNDLED_PREFIX}${location.path}`
-    : join(location.root.dir, ...location.path.split("/"));
+/** The file of a location, which also names it in a load error. */
+export function assetFile({ dir, path }: AssetLocation): string {
+  return join(dir, ...path.split("/"));
 }
-
-/** Reads definition files. The core root comes from one source for the
- *  whole process: the embedded manifest when the build filled it, else the
- *  source tree. A compiled binary therefore never falls back to the disk, and
- *  a source run never reads a stale manifest. */
-export interface DefinitionAssetReader {
-  read(location: AssetLocation): string;
-  /** Every file of the core root as a sorted POSIX path relative to it. */
-  listCoreFiles(): readonly string[];
-}
-
-function filesBelow(dir: string, prefix = ""): string[] {
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    // A source tree without the core folder carries no core definitions.
-    return [];
-  }
-  return entries.flatMap((entry) => {
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) return filesBelow(join(dir, entry.name), path);
-    return entry.isFile() ? [path] : [];
-  });
-}
-
-/** Whether the build filled the manifest, decided once when the module loads. */
-const manifestMode = Object.keys(manifestWorkflowAssets).length > 0;
-
-// Both modes read the core root the same way. A core path must match a
-// listed core file exactly, case included, and only definition file types
-// are listed. A source run on a case-insensitive file system therefore
-// refuses the same path that the binary refuses.
-function listCoreFiles(): readonly string[] {
-  return (manifestMode
-    ? Object.keys(manifestWorkflowAssets).filter((key) => key.startsWith(CORE_MANIFEST_PREFIX)).map((key) => key.slice(CORE_MANIFEST_PREFIX.length))
-    : filesBelow(coreWorkflowsDir)
-  ).filter(isDefinitionAsset).sort();
-}
-
-function readCore(path: string): string {
-  // A source run lists the tree again on each read, so a file added during
-  // the session loads on the next reload, as an edited file does.
-  const content = !listCoreFiles().includes(path) ? undefined
-    : manifestMode ? manifestWorkflowAssets[`${CORE_MANIFEST_PREFIX}${path}`]
-    : readFileSync(join(coreWorkflowsDir, ...path.split("/")), "utf8");
-  if (content === undefined) throw new Error(`Bundled definition file ${BUNDLED_PREFIX}${path} is not in this build`);
-  return content;
-}
-
-/** The process reader. */
-export const definitionAssets: DefinitionAssetReader = {
-  read: (location) => location.root.kind === "core"
-    ? readCore(location.path)
-    : readFileSync(join(location.root.dir, ...location.path.split("/")), "utf8"),
-  listCoreFiles,
-};

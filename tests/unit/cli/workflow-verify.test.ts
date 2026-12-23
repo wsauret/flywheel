@@ -134,13 +134,6 @@ describe("workflow verification input resolution", () => {
     expect(verified.errors[0]).toContain(message)
   })
 
-  it("refuses a retired module brief by name", async () => {
-    const verified = await verifyFile(draft("drafts/audit.workflow.yaml", "id: audit\nname: Audit\nphases:\n  - phase: audit\n    runs: fly.raindrop-audit\n"))
-
-    expect(verified.code).toBe(2)
-    expect(verified.errors[0]).toContain('runs brief "fly.raindrop-audit", which Flywheel no longer ships')
-  })
-
   it("judges a draft outside every definition root as a path launch does, so the skill's canonical example verifies", async () => {
     const example = path.join(import.meta.dir, "../../../src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/review-changes.workflow.yaml")
     const verified = await verifyFile(example)
@@ -172,6 +165,35 @@ describe("workflow verification input resolution", () => {
     // Each schema issue names its key path, so the author fixes the key it names.
     expect(schemaErrors).toContain(`${outside}: id: `)
     expect(schemaErrors).toContain(`${outside}: Phase "investigate", phases.0.runs: `)
+
+    const contracts = await verifyFile(draft("drafts/contracts.yaml", "id: check\nname: Check\ninput: {unexpected: true}\nphases:\n  - phase: work\n    brief: Work.\n    output: {summary: Write plainly, toolScoping: null}\n"))
+    expect(contracts.code).toBe(2)
+    expect(contracts.errors[0]).toContain("input.unexpected:")
+    expect(contracts.errors[0]).toContain('Phase "work", phases.0.output.toolScoping:')
+
+    const inherited = await verifyFile(draft("drafts/shared.yaml", `id: sample
+name: Sample
+phases:
+  - phase: work
+    brief: Shared.
+    agents: [{agent: one, output: {toolScoping: true}}, {agent: two, brief: Second.}]
+`))
+    expect(inherited.code).toBe(2)
+    expect(inherited.errors[0]).toContain('Agent "one", phases.0.agents.0.output.toolScoping:')
+
+    const work = { phase: "work", brief: "Work." }
+    const first = { agent: "one", brief: "First." }
+    const output = { toolScoping: true }
+    for (const [phases, location] of [
+      [[work, { ...work, output: { unexpected: true } }], 'Phase "work", phases.1.output.unexpected:'],
+      [[{ phase: "work", agents: [first, { agent: "one", brief: "Second.", output }] }], 'Agent "one", phases.0.agents.1.output.toolScoping:'],
+      [[{ ...work, agents: [first, { agent: "one", output }] }], 'Agent "one", phases.0.agents.1.output.toolScoping:'],
+    ] as const) {
+      const duplicate = await verifyFile(draft("drafts/duplicate.yaml", JSON.stringify({ id: "sample", name: "Sample", phases })))
+      expect(duplicate.code).toBe(2)
+      expect(duplicate.errors[0]).toContain("already takes")
+      expect(duplicate.errors[0]).toContain(location)
+    }
   })
 
   it("names a missing file plainly", async () => {

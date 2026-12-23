@@ -113,7 +113,7 @@ describe("named workflow context bundles", () => {
   for (const [workflowId, expected] of Object.entries(EXPECTED)) {
     it(`${workflowId} executes every defined position with the exact live bundle`, async () => {
       const definitions = fixtureDefinitions();
-      const workflow = workflowIn(definitions.captureRevision(), workflowId);
+      const workflow = workflowIn(workflowId);
       const skills = definitions.skills();
       const resolved = resolveWorkflowAgents(workflow);
       const bindings = new Map([...agentRecords(workflow).keys()].map((bindingId) => {

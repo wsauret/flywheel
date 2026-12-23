@@ -2,8 +2,8 @@
 //
 // Two generated manifests carry runtime prompt assets inline:
 //   src/workflows/provenance/asset-manifest.ts    persona markdown, skill packages, shared
-//     reference assets, workflow output contract files, and the skill
-//     packages of every shipped module definition bundle
+//     reference assets, the person-facing documents, and the skill packages
+//     of every shipped module definition bundle
 //   src/infra/definitions/agent-assets/manifest.ts the runner-universal system prompt
 //
 // Invoked by scripts/build-binary.ts before bundling, then restored to the
@@ -12,7 +12,6 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { DEFINITION_ASSET_EXTENSIONS } from "../src/workflows/definitions/definition-assets.js";
 import { BUNDLED_REFERENCE_DIR, BUNDLED_SKILL_DIR } from "../src/workflows/skills/skill-source-inventory.js";
 
 const ROOT = join(import.meta.dir, "..");
@@ -135,7 +134,7 @@ export function manifestRestoreSource(manifest: GeneratedManifest, currentSource
 /** Prompt assets outside the skill packages. Skill packages are their own
  *  manifest lane, keyed by package, so their files never appear twice. */
 export async function collectWorkflowAssets(): Promise<TextByPath> {
-  return { ...await readTextFilesRecursive(WORKFLOWS_SRC, DEFINITION_ASSET_EXTENSIONS), ...await collectReferenceFiles() };
+  return { ...await readTextFilesRecursive(WORKFLOWS_SRC, [".md"]), ...await collectReferenceFiles() };
 }
 
 /** Bundled skill packages, keyed `<package>/<path>`, which is what the skill

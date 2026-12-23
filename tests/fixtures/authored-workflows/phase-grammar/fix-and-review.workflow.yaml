@@ -1,5 +1,5 @@
-# The phase-grammar twin of ../fix-and-review.workflow.yaml, with the same
-# mistakes of authors: a comma that splits a description in a { } mapping,
+# A workflow with common mistakes:
+# a comma that splits a description in a { } mapping,
 # a description on a list item, summary as a declared field, and a join that
 # restates the default join.
 id: fix-and-review

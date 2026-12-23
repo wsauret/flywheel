@@ -1,3 +1,7 @@
+import type { WorkflowMapping as RawNode, WorkflowYaml } from "../../infra/parsing/yaml/workflow-yaml.js";
+import { Schema } from "effect";
+import { FieldMapSchema } from "../output-contract/grammar.js";
+
 /** The repairs that the workflow reader makes to an authored document before
  *  it decodes the document strictly.
  *
@@ -10,8 +14,7 @@
  *    `{ type: string, description: The defect, in one sentence. }`, makes
  *    YAML read the text after the comma as a key with no value. In a field
  *    or an output contract, such a key that is not a grammar key, right
- *    after the text, is rejoined only when the source contains that text
- *    with the comma.
+ *    after the text, is rejoined only when it is a bare fragment after the comma.
  *  - A `description` on a list item (`of`) describes the items. The list
  *    takes it when the list has no description of its own.
  *  - A declared output field `summary` of type string describes the
@@ -22,20 +25,10 @@
  *    agents or on the last phase of a stream, restates the default join.
  *    The same join on a phase of one agent, or on a phase that a stream
  *    phase follows, stands in the wrong place, so it stays.
- *  - In a file in the retired step grammar, `reads` on a flow entry moves to
- *    the retired record that the entry runs (refer to
- *    `retired-step-grammar/flow-reads.ts`, which carries its removal date).
  *
  *  Anything with another reading stays as written, so strict decoding
  *  refuses it. Each repair is deterministic, so a run that rebuilds the file
  *  from its text reads the same definition. */
-
-import { moveRetiredFlowReads } from "../schema/retired-step-grammar/flow-reads.js";
-
-/** One mapping of the parsed YAML, before any schema reads it. */
-interface RawNode {
-  readonly [key: string]: unknown;
-}
 
 function isNode(value: unknown): value is RawNode {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -49,26 +42,20 @@ export interface AuthoredRepair {
 
 const FIELD_KEYS = new Set(["type", "description", "example", "optional", "nullable", "values", "exists", "min", "max", "unique", "tag", "of", "fields", "cases"]);
 const OUTPUT_KEYS = new Set(["summary", "commands", "submit", "fields"]);
+const validFields = Schema.is(FieldMapSchema);
 
-function normalizeTextWhitespace(text: string): string {
-  return text.replace(/\s+/gu, " ").replace(/\s*,\s*/gu, ",");
-}
+type IsCommaFragment = WorkflowYaml["isCommaFragment"];
 
 /** `node` with each key that a comma split off its text joined back to the
  *  text under `textKey`. */
-function rejoinSplitText(node: RawNode, textKey: string, grammarKeys: ReadonlySet<string>, at: string, repairs: AuthoredRepair[], sourceText: string): RawNode {
+function rejoinSplitText(node: RawNode, textKey: string, grammarKeys: ReadonlySet<string>, at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): RawNode {
   const kept: [string, unknown][] = [];
   let joined = false;
   for (const [key, value] of Object.entries(node)) {
     const last = kept.at(-1);
-    if (value === null && !grammarKeys.has(key) && last?.[0] === textKey && typeof last[1] === "string") {
-      const text = `${last[1]}, ${key}`;
-      if (sourceText.includes(normalizeTextWhitespace(text))) {
-        last[1] = text;
-        joined = true;
-      } else {
-        kept.push([key, value]);
-      }
+    if (value === null && !grammarKeys.has(key) && last?.[0] === textKey && typeof last[1] === "string" && isCommaFragment(node, key)) {
+      last[1] = `${last[1]}, ${key}`;
+      joined = true;
     } else {
       kept.push([key, value]);
     }
@@ -84,9 +71,9 @@ function rejoinSplitText(node: RawNode, textKey: string, grammarKeys: ReadonlySe
 
 /** `list` with the description of its item moved to the list, or dropped
  *  when the list states its own. */
-function repairItem(list: RawNode, at: string, repairs: AuthoredRepair[], sourceText: string): RawNode {
+function repairItem(list: RawNode, at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): RawNode {
   if (!isNode(list.of)) return list;
-  const item = repairField(list.of, `${at}.of`, repairs, sourceText);
+  const item = repairField(list.of, `${at}.of`, repairs, isCommaFragment);
   if (typeof item.description !== "string") return { ...list, of: item };
   const { description, ...rest } = item;
   const moved = list.description === undefined;
@@ -99,32 +86,32 @@ function repairItem(list: RawNode, at: string, repairs: AuthoredRepair[], source
   return { ...list, ...(moved ? { description } : {}), of: rest };
 }
 
-function repairField(field: RawNode, at: string, repairs: AuthoredRepair[], sourceText: string): RawNode {
-  const node = repairItem(rejoinSplitText(field, "description", FIELD_KEYS, at, repairs, sourceText), at, repairs, sourceText);
+function repairField(field: RawNode, at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): RawNode {
+  const node = repairItem(rejoinSplitText(field, "description", FIELD_KEYS, at, repairs, isCommaFragment), at, repairs, isCommaFragment);
   const { fields, cases } = node;
   return {
     ...node,
-    ...(isNode(fields) ? { fields: repairFieldMap(fields, `${at}.fields`, repairs, sourceText) } : {}),
-    ...(isNode(cases) ? { cases: Object.fromEntries(Object.entries(cases).map(([value, caseFields]) => [value, isNode(caseFields) ? repairFieldMap(caseFields, `${at}.cases.${value}`, repairs, sourceText) : caseFields])) } : {}),
+    ...(isNode(fields) ? { fields: repairFieldMap(fields, `${at}.fields`, repairs, isCommaFragment) } : {}),
+    ...(isNode(cases) ? { cases: Object.fromEntries(Object.entries(cases).map(([value, caseFields]) => [value, isNode(caseFields) ? repairFieldMap(caseFields, `${at}.cases.${value}`, repairs, isCommaFragment) : caseFields])) } : {}),
   };
 }
 
-function repairFieldMap(fields: RawNode, at: string, repairs: AuthoredRepair[], sourceText: string): RawNode {
-  return Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, isNode(field) ? repairField(field, `${at}.${key}`, repairs, sourceText) : field]));
+function repairFieldMap(fields: RawNode, at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): RawNode {
+  return Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, isNode(field) ? repairField(field, `${at}.${key}`, repairs, isCommaFragment) : field]));
 }
 
 /** An agent record's output contract with its fields repaired and each envelope key
  *  that a field restates moved or dropped. */
-function repairOutput(contract: RawNode, at: string, repairs: AuthoredRepair[], sourceText: string): RawNode {
-  const output = rejoinSplitText(contract, "summary", OUTPUT_KEYS, at, repairs, sourceText);
+function repairOutput(contract: RawNode, at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): RawNode {
+  const output = rejoinSplitText(contract, "summary", OUTPUT_KEYS, at, repairs, isCommaFragment);
   if (!isNode(output.fields)) return output;
-  const { summary, files_modified: filesModified, ...rest } = repairFieldMap(output.fields, `${at}.fields`, repairs, sourceText);
+  const { summary, files_modified: filesModified, ...rest } = repairFieldMap(output.fields, `${at}.fields`, repairs, isCommaFragment);
   // Only a list of paths restates the envelope's file list; any other
   // declaration stays for the strict decode to refuse.
-  const restatesEnvelope = isNode(filesModified) && filesModified.type === "list" && isNode(filesModified.of) && (filesModified.of.type === "string" || filesModified.of.type === "path");
+  const restatesEnvelope = isNode(filesModified) && filesModified.type === "list" && isNode(filesModified.of) && (filesModified.of.type === "string" || filesModified.of.type === "path") && validFields({ files_modified: filesModified });
   if (restatesEnvelope) repairs.push({ keyPath: `${at}.fields.files_modified`, message: "files_modified is a key of the handoff envelope, which every handoff carries, so Flywheel dropped this field" });
   const fields = restatesEnvelope || filesModified === undefined ? rest : { ...rest, files_modified: filesModified };
-  if (!isNode(summary) || summary.type !== "string" || !(summary.description === undefined || typeof summary.description === "string")) {
+  if (!isNode(summary) || summary.type !== "string" || !validFields({ summary })) {
     return { ...output, fields: summary === undefined ? fields : { ...fields, summary } };
   }
   const moved = output.summary === undefined && summary.description !== undefined;
@@ -138,8 +125,8 @@ function repairOutput(contract: RawNode, at: string, repairs: AuthoredRepair[], 
 }
 
 /** One agent record with its output contract repaired. */
-function repairRecord(record: RawNode, at: string, repairs: AuthoredRepair[], source: string): RawNode {
-  return isNode(record.output) ? { ...record, output: repairOutput(record.output, `${at}.output`, repairs, source) } : record;
+function repairRecord(record: RawNode, at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): RawNode {
+  return isNode(record.output) ? { ...record, output: repairOutput(record.output, `${at}.output`, repairs, isCommaFragment) } : record;
 }
 
 /** `phase` without a join that restates the default join. A phase of named
@@ -155,46 +142,38 @@ function withoutDefaultJoin(phase: RawNode, next: unknown, at: string, repairs: 
 }
 
 /** One `phases` list, top-level or of a repeat, with each element repaired. */
-function repairPhaseList(list: readonly unknown[], at: string, repairs: AuthoredRepair[], source: string): unknown[] {
-  return list.map((entry, index) => isNode(entry) ? repairPhaseOrRepeat(entry, list[index + 1], `${at}.${index}`, repairs, source) : entry);
+function repairPhaseList(list: readonly unknown[], at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): unknown[] {
+  return list.map((entry, index) => isNode(entry) ? repairPhaseOrRepeat(entry, list[index + 1], `${at}.${index}`, repairs, isCommaFragment) : entry);
 }
 
 /** One element of a `phases` list: a phase with its join, its own record,
  *  and each named agent's record repaired, or a repeat with each of its
  *  phases. `next` is the element that follows it in its list. */
-function repairPhaseOrRepeat(entry: RawNode, next: unknown, at: string, repairs: AuthoredRepair[], source: string): RawNode {
-  if (Array.isArray(entry.phases)) return { ...entry, phases: repairPhaseList(entry.phases, `${at}.phases`, repairs, source) };
-  const phase = repairRecord(withoutDefaultJoin(entry, next, at, repairs), at, repairs, source);
+function repairPhaseOrRepeat(entry: RawNode, next: unknown, at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): RawNode {
+  if (Array.isArray(entry.phases)) return { ...entry, phases: repairPhaseList(entry.phases, `${at}.phases`, repairs, isCommaFragment) };
+  const phase = repairRecord(withoutDefaultJoin(entry, next, at, repairs), at, repairs, isCommaFragment);
   if (!Array.isArray(phase.agents)) return phase;
-  return { ...phase, agents: phase.agents.map((agent, index) => isNode(agent) ? repairRecord(agent, `${at}.agents.${index}`, repairs, source) : agent) };
+  return { ...phase, agents: phase.agents.map((agent, index) => isNode(agent) ? repairRecord(agent, `${at}.agents.${index}`, repairs, isCommaFragment) : agent) };
 }
 
 /** A parsed workflow document after its repairs, with each repair. */
 export interface RepairedDocument {
-  readonly document: RawNode;
+  readonly document: unknown;
   readonly repairs: readonly AuthoredRepair[];
 }
 
-/** Repair one parsed workflow document (refer to the module comment). The
- *  document is the parsed YAML after the retired keys left it. Source text
- *  establishes comma splits; an empty source permits no comma repairs. */
-export function repairAuthoredDocument(document: RawNode, sourceText: string): RepairedDocument {
+/** Repair one parsed workflow document (refer to the module comment). A
+ *  document that is not a mapping stays as it is, for the strict decode to
+ *  refuse. The YAML parser identifies bare comma fragments. */
+export function repairAuthoredDocument({ document, isCommaFragment }: WorkflowYaml): RepairedDocument {
   const repairs: AuthoredRepair[] = [];
-  const source = normalizeTextWhitespace(sourceText);
-  const { input, steps: retiredRecords, flow, phases } = document; // retired key of the step grammar
-  // An input contract declares only fields, so no envelope key moves.
-  const repairedInput = isNode(input) && isNode(input.fields) ? { input: { ...input, fields: repairFieldMap(input.fields, "input.fields", repairs, source) } } : {};
-  if (Array.isArray(phases)) {
-    const repairedPhases = repairPhaseList(phases, "phases", repairs, source);
-    return repairs.length === 0 ? { document, repairs } : { document: { ...document, ...repairedInput, phases: repairedPhases }, repairs };
-  }
-  if (!isNode(retiredRecords)) return repairs.length === 0 ? { document, repairs } : { document: { ...document, ...repairedInput }, repairs };
-  const outputs = Object.fromEntries(Object.entries(retiredRecords).map(([id, record]) => [
-    id,
-    isNode(record) && isNode(record.output) ? { ...record, output: repairOutput(record.output, `steps.${id}.output`, repairs, source) } : record, // retired key path
-  ]));
-  const reads = moveRetiredFlowReads(outputs, flow);
-  repairs.push(...reads.moves);
-  if (repairs.length === 0) return { document, repairs };
-  return { document: { ...document, ...repairedInput, ...reads.document }, repairs };
+  if (!isNode(document)) return { document, repairs };
+  const { input, phases } = document;
+  const repaired = {
+    ...document,
+    // An input contract declares only fields, so no envelope key moves.
+    ...(isNode(input) && isNode(input.fields) ? { input: { ...input, fields: repairFieldMap(input.fields, "input.fields", repairs, isCommaFragment) } } : {}),
+    ...(Array.isArray(phases) ? { phases: repairPhaseList(phases, "phases", repairs, isCommaFragment) } : {}),
+  };
+  return { document: repairs.length === 0 ? document : repaired, repairs };
 }

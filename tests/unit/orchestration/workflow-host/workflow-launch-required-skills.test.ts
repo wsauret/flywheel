@@ -68,7 +68,7 @@ describe("workflow launch required skills", () => {
     const revision = definitionRevision(revisionWithout("root-cause-analysis"))
     const launch = prepareWorkflowLaunch({
       authProfileId: "default",
-      workflow: workflowIn(revision, FIXTURE_WORKFLOW_ID),
+      workflow: workflowIn(FIXTURE_WORKFLOW_ID),
       description: "launch without the root-cause-analysis package",
       deps: makeWorkflowDeps(),
       projectRoot: PROJECT_CWD,

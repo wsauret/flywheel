@@ -1,13 +1,13 @@
 import { Effect, Result, Schema } from "effect";
+import { readFileSync } from "node:fs";
 import { isQualifiedSkillId } from "../../infra/definitions/learning/skill-id.js";
 import { isBriefId } from "../../infra/definitions/workflow/workflow-identifiers.js";
-import { definitionAssets, describeAsset, isBundledAssetRef, resolveAssetRef, type AssetLocation, type DefinitionAssetReader } from "./definition-assets.js";
+import { assetFile, resolveAssetRef, type AssetLocation } from "./definition-assets.js";
 import { resolveSkillBody } from "../skills/skill-references.js";
-import { FORMER_STEP_SKILLS } from "./retired-bindings.js";
 import { parseFieldRef } from "../schema/field-ref.js";
 import { compileInput, compileOutput, type CompiledInput, type CompiledOutput } from "../output-contract/compile.js";
-import { decodeInputObject, decodeOutputObject, type Field, type OutputObject } from "../output-contract/grammar.js";
-import { compileReassessmentOutput, compileRetiredReassessmentOutput, type ReassessmentPayload, type RetiredReassessmentPayload } from "./reassessment-contract.js";
+import { decodeContract, type ContractIssue, type Field, type OutputObject } from "../output-contract/grammar.js";
+import { compileReassessmentOutput, type ReassessmentPayload } from "./reassessment-contract.js";
 import { latestReducer } from "../reducers/registry.js";
 import {
   agentRecords,
@@ -50,17 +50,10 @@ interface BriefProcedure {
 
 /** A brief's compiled output, and whether the VM owns it. The brief of a
  *  repeat's `reassess` phase declares no output; its contract is the VM's
- *  reassessment contract, typed so the VM reads its proposal without a cast.
- *  `retiredOutput` is the frozen contract that the reassess attempt of a
- *  `for` node of control from before phases runs with (remove after
- *  2027-04-30). */
+ *  reassessment contract, typed so the VM reads its proposal without a cast. */
 export type BriefOutputRole =
   | { readonly reassesses: false; readonly output: CompiledOutput }
-  | {
-    readonly reassesses: true;
-    readonly output: CompiledOutput<ReassessmentPayload>;
-    readonly retiredOutput: CompiledOutput<RetiredReassessmentPayload>;
-  };
+  | { readonly reassesses: true; readonly output: CompiledOutput<ReassessmentPayload> };
 
 /** A brief's output role, with the counted and admitted lists of its output
  *  (refer to {@link structuralLists}), which a handoff delivered after its
@@ -96,12 +89,6 @@ const decodeBrief = Schema.decodeUnknownSync(BriefSchema, { onExcessProperty: "e
  *  or none for a definition that was never loaded from a file. */
 type Origin = AssetLocation | undefined;
 
-/** The workflow and the reader of its contract files. */
-interface LoadContext {
-  readonly workflow: AuthoredWorkflow;
-  readonly reader: DefinitionAssetReader;
-}
-
 /** The output with {@link DEFAULT_COUNTED_LIST_MAX} as the `max` of each
  *  list of `counted` that declares none, and the name of each such list. */
 function withCountedListDefaults(output: OutputObject, counted: ReadonlySet<string>) {
@@ -117,48 +104,42 @@ function withCountedListDefaults(output: OutputObject, counted: ReadonlySet<stri
 }
 
 function at(origin: Origin, workflow: AuthoredWorkflow): string {
-  return origin ? describeAsset(origin) : `workflow "${workflow.id}"`;
+  return origin ? assetFile(origin) : `workflow "${workflow.id}"`;
 }
 
-/** Resolve one authored path. A `bundled:` path names Flywheel's own file
- *  from any origin, so a definition rebuilt from its record, which has no
- *  file, still reads its bundled files from the running build. */
-function resolveRef(origin: Origin, ref: string, workflow: AuthoredWorkflow): AssetLocation {
-  if (!origin && !isBundledAssetRef(ref)) throw new Error(`${at(origin, workflow)} has no file location, so it cannot read ${JSON.stringify(ref)}`);
-  return resolveAssetRef(origin, ref);
+/** A contract rejection keeps its individual locations for file admission. */
+export class ContractError extends Error {
+  constructor(readonly where: string, readonly briefName: string | undefined, readonly issues: readonly ContractIssue[]) {
+    const kind = briefName === undefined ? "input" : "output";
+    super(`${where}: invalid ${kind} contract:\n${issues.map(({ keyPath, message }) => `${keyPath}: ${message}`).join("\n")}`);
+  }
 }
-
-/** The contract kinds that one authored reference can name, with the
- *  decoder of each. An agent output and a workflow input share one
- *  grammar; an input declares only fields. */
-const contractDecoders = {
-  output: decodeOutputObject,
-  input: decodeInputObject,
-} as const;
 
 /** Read and decode one contract reference. A path names a shared `.json`
  *  contract file, resolved relative to the file that holds the key. */
 function loadContract(
   ref: typeof OutputRefSchema.Type | undefined,
   origin: Origin,
-  { workflow, reader }: Pick<LoadContext, "workflow" | "reader">,
-  kind: keyof typeof contractDecoders = "output",
+  workflow: AuthoredWorkflow,
+  briefName?: string,
 ): OutputObject {
   if (ref === undefined) return {};
+  const kind = briefName === undefined ? "input" : "output";
   let source: unknown = ref;
   let where = at(origin, workflow);
   if (typeof ref === "string") {
-    const location = resolveRef(origin, ref, workflow);
-    where = describeAsset(location);
+    if (origin === undefined) throw new Error(`${where} has no file location, so it cannot read ${JSON.stringify(ref)}`);
+    const location = resolveAssetRef(origin, ref);
+    where = assetFile(location);
     if (!location.path.endsWith(".json")) throw new Error(`${where}: an ${kind} contract file must be a .json file`);
     try {
-      source = JSON.parse(reader.read(location));
+      source = JSON.parse(readFileSync(where, "utf8"));
     } catch (error) {
       throw new Error(`${where}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
   }
-  const decoded = contractDecoders[kind](source);
-  if (Result.isFailure(decoded)) throw new Error(`${where}: invalid ${kind} contract:\n${decoded.failure.join("\n")}`);
+  const decoded = decodeContract(source, kind);
+  if (Result.isFailure(decoded)) throw new ContractError(where, briefName, decoded.failure);
   return decoded.success;
 }
 
@@ -167,18 +148,6 @@ function expandReferences(body: string, where: string): string {
     return resolveSkillBody({ body });
   } catch (error) {
     throw new Error(`${where}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-  }
-}
-
-/** The body of a converted saved file. The last build of the retired step
- *  grammar loaded a bound skill whose `{{ref:...}}` names a missing reference
- *  and failed only when the agent ran, so a missing reference keeps the body
- *  verbatim instead of refusing the file. Remove after 2027-04-30. */
-function retiredBody(body: string): string {
-  try {
-    return resolveSkillBody({ body });
-  } catch {
-    return body;
   }
 }
 
@@ -192,26 +161,36 @@ function briefId(id: string, where: string): string {
  *  repeat's `each` source, and must not declare an output of its own. With
  *  `defaults`, any other brief holds each list of `counted` that declares no
  *  `max` to the default. */
-function outputRole(declared: typeof OutputRefSchema.Type | undefined, origin: Origin, context: LoadContext, reassessItem: Field | undefined, lists: StructuralLists, defaults: boolean): LoadedOutput {
+function outputRole(declared: OutputObject | undefined, reassessItem: Field | undefined, lists: StructuralLists, defaults: boolean): LoadedOutput {
   if (reassessItem === undefined) {
-    const contract = loadContract(declared, origin, context);
+    const contract = declared ?? {};
     const { output, defaulted } = defaults ? withCountedListDefaults(contract, lists.counted) : { output: contract, defaulted: [] };
     return { reassesses: false, output: compileOutput(output), countedLists: [...lists.counted], admittedLists: [...lists.admitted], defaultedLists: defaulted };
   }
   if (declared !== undefined) throw new Error("the VM owns the output of a reassess phase; remove its output");
-  return { reassesses: true, output: compileReassessmentOutput(reassessItem), retiredOutput: compileRetiredReassessmentOutput(reassessItem), countedLists: ["changes"], admittedLists: [], defaultedLists: [] };
+  return { reassesses: true, output: compileReassessmentOutput(reassessItem), countedLists: ["changes"], admittedLists: [], defaultedLists: [] };
 }
 
-/** The inline briefs of a workflow, keyed by the name that runs them: each
- *  phase and each named agent that states `brief`. */
-function inlineBriefs(workflow: AuthoredWorkflow): ReadonlyMap<string, AgentRecordKeys & { readonly brief: string }> {
-  const inline = new Map<string, AgentRecordKeys & { readonly brief: string }>();
+type InlineBrief = AgentRecordKeys & { readonly brief: string; readonly contract: OutputObject | undefined };
+
+/** Decode a brief's output once at its declaration, not once per consumer. */
+function inlineBriefs(workflow: AuthoredWorkflow, origin: Origin, fail: (name: string, error: unknown) => void): ReadonlyMap<string, InlineBrief | undefined> {
+  const inline = new Map<string, InlineBrief | undefined>();
+  const declare = (name: string, keys: AgentRecordKeys): void => {
+    if (keys.brief === undefined || inline.has(name)) return;
+    try {
+      const contract = keys.output === undefined ? undefined : loadContract(keys.output, origin, workflow, name);
+      inline.set(name, { ...keys, brief: keys.brief, contract });
+    } catch (error) {
+      // A later declaration cannot replace the first one's failure.
+      inline.set(name, undefined);
+      fail(name, error);
+    }
+  };
   for (const entry of workflow.phases) {
     for (const phase of isRepeat(entry) ? entry.phases : [entry]) {
-      if (phase.brief !== undefined && !inline.has(phase.phase)) inline.set(phase.phase, { ...phase, brief: phase.brief });
-      for (const agent of namedAgents(phase)) {
-        if (agent.brief !== undefined && !inline.has(agent.agent)) inline.set(agent.agent, { ...agent, brief: agent.brief });
-      }
+      declare(phase.phase, phase);
+      for (const agent of namedAgents(phase)) declare(agent.agent, agent);
     }
   }
   return inline;
@@ -221,27 +200,20 @@ function inlineBriefs(workflow: AuthoredWorkflow): ReadonlyMap<string, AgentReco
 function loadBrief(
   record: AgentRecordRef,
   origin: Origin,
-  context: LoadContext,
+  workflow: AuthoredWorkflow,
   inline: ReturnType<typeof inlineBriefs>,
   reassessItem: Field | undefined,
   lists: StructuralLists,
   defaults: boolean,
 ): LoadedBrief {
-  const { workflow } = context;
   const name = record.briefName;
-  const retired = workflow.retiredStepGrammar;
   if (name === undefined) {
     if (record.kind === "named") throw new Error("states no brief, and neither does its phase; write brief or runs beside the agent or on its phase");
-    // A saved file of a build that shipped briefs ran the shipped brief
-    // named after a phase with neither brief nor runs.
-    const former = `${workflow.id}.${record.definitionId}`;
-    if (FORMER_STEP_SKILLS.has(former)) throw new Error(`states no brief, so it ran the brief "${former}", which Flywheel no longer ships; write the brief inline`);
     throw new Error("states no brief; write brief or runs on the phase");
   }
   const definer = inline.get(name);
   if (definer !== undefined) {
-    const retiredId = retired?.briefIds.get(name);
-    if (retiredId === undefined && !isQualifiedSkillId(workflow.id)) {
+    if (!isQualifiedSkillId(workflow.id)) {
       throw new Error(`${at(origin, workflow)}: workflow id cannot form a qualified brief id: ${JSON.stringify(workflow.id)}`);
     }
     const content = decodeBrief({
@@ -251,18 +223,16 @@ function loadBrief(
       body: definer.brief,
     });
     return {
-      briefId: briefId(retiredId ?? `${workflow.id}.${name}`, `${at(origin, workflow)} brief "${name}"`),
+      briefId: briefId(`${workflow.id}.${name}`, `${at(origin, workflow)} brief "${name}"`),
       procedure: {
         name: record.keys.name ?? definer.name ?? record.definitionId,
         dependencies: content.dependencies,
         subagents: content.subagents,
-        body: retiredId === undefined ? expandReferences(content.body, at(origin, workflow)) : retiredBody(content.body),
+        body: expandReferences(content.body, at(origin, workflow)),
       },
-      ...outputRole(definer.output, origin, context, reassessItem, lists, defaults),
+      ...outputRole(definer.contract, reassessItem, lists, defaults),
     };
   }
-  const shipped = name.includes(".") ? name : `${workflow.id}.${name}`;
-  if (FORMER_STEP_SKILLS.has(shipped)) throw new Error(`runs brief "${shipped}", which Flywheel no longer ships; write the brief inline`);
   throw new Error(`runs brief "${name}", which this file does not hold; write the brief inline, or run a brief that another phase of this file states`);
 }
 
@@ -378,25 +348,27 @@ export interface BriefLoad {
 export function loadBriefs(
   workflow: AuthoredWorkflow & Pick<WorkflowDefinition, "provenance">,
   origin: Origin,
-  reader: DefinitionAssetReader = definitionAssets,
   input: CompiledInput | null = null,
 ): BriefLoad {
-  const context: LoadContext = { workflow, reader };
   const reassessing = reassessSources(workflow);
   const structural = structuralLists(workflow);
   const defaults = workflow.provenance.layer === "session";
-  const inline = inlineBriefs(workflow);
   const briefs = new Map<string, LoadedBrief>();
   const failed = new Map<string, Error>();
+  const fail = (name: string, error: unknown): void => {
+    const message = error instanceof Error ? error.message : String(error);
+    failed.set(name, new Error(`Workflow "${workflow.id}" agent "${name}": ${message}`, { cause: error }));
+  };
+  const inline = inlineBriefs(workflow, origin, fail);
   const load = (record: AgentRecordRef, reassessSource: string | undefined): void => {
+    if (record.briefName !== undefined && failed.has(record.briefName)) return;
     if (reassessSource !== undefined && failed.has(parseFieldRef(reassessSource).source)) return;
     try {
       const item = reassessSource === undefined ? undefined : sourceItem(reassessSource, briefs, input);
-      const brief = loadBrief(record, origin, context, inline, item, structural.get(record.definitionId) ?? NO_STRUCTURAL_LISTS, defaults);
+      const brief = loadBrief(record, origin, workflow, inline, item, structural.get(record.definitionId) ?? NO_STRUCTURAL_LISTS, defaults);
       briefs.set(record.definitionId, brief);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      failed.set(record.definitionId, new Error(`Workflow "${workflow.id}" agent "${record.definitionId}": ${message}`, { cause: error }));
+      fail(record.definitionId, error);
     }
   };
   // A reassessment contract takes its item shape from its each source, so
@@ -414,11 +386,10 @@ export function loadBriefs(
 export function loadWorkflowInputContract(
   workflow: AuthoredWorkflow,
   origin: Origin,
-  reader: DefinitionAssetReader = definitionAssets,
 ): CompiledInput | null {
   if (workflow.input === undefined) return null;
   try {
-    return compileInput(loadContract(workflow.input, origin, { workflow, reader }, "input"));
+    return compileInput(loadContract(workflow.input, origin, workflow));
   } catch (error) {
     throw new Error(`Workflow "${workflow.id}" input: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }

@@ -575,39 +575,14 @@ export function createContextAccumulator(): ContextAccumulator {
    *  output, round 1 first, or, for the last phase of the repeat, the
    *  repeat's one entry that holds every round. An item recipient reads only
    *  its shared bundle, which holds every output that settled before its
-   *  list started. A source that has not written yet has no output to read.
-   *  A run paused before phases holds the node ids of the retired step
-   *  grammar, and its joins carry the retired map id, so a read that the
-   *  retired grammar's conversion made first finds a join where the retired
-   *  grammar put it, and falls back to it for a retired record whose second
-   *  place the conversion renamed. */
+   *  list started. A source that has not written yet has no output to read. */
   function readOutputs(reads: readonly AgentRead[], readerNodeId: string | undefined, visible: VisibleEntries): ReadOutput[] {
     const readerRepeat = readerNodeId === undefined ? undefined : roundOfNodeId(readerNodeId)?.repeatNodeId;
-    return reads.flatMap((read) => {
-      const retired = read.retired?.kind === "map" ? retiredOutput(read, visible) : [];
-      if (retired.length > 0) return retired;
-      const current = currentOutputs(read, readerRepeat, visible);
-      return current.length > 0 || read.retired?.kind !== "step" ? current : retiredOutput(read, visible);
-    });
+    return reads.flatMap((read) => outputsOf(read, readerRepeat, visible));
   }
 
-  /** The output of one read where the retired step grammar found it: the
-   *  latest join entry of its retired map at that map's node, or the latest
-   *  handoff of its retired record at that record's node. Both keys must
-   *  match, so a run that started
-   *  in the phase grammar never finds another phase's output here. Remove
-   *  after 2027-04-30. */
-  function retiredOutput(read: AgentRead, visible: VisibleEntries): ReadOutput[] {
-    const source = read.retired;
-    if (source === undefined) return [];
-    const entry = visible.shared.findLast((candidate) => source.kind === "map"
-      ? candidate.entryId === joinEntryId(source.nodeId) && candidate.definitionId === source.mapId
-      : candidate.definitionId === source.stepId && attemptNodeIdOf(candidate.entryId) === source.nodeId); // key of the retired read
-    return entry === undefined ? [] : [{ id: read.id, entry: withExpandedJoin(entry) }];
-  }
-
-  /** The outputs of one read in the phase grammar (refer to {@link readOutputs}). */
-  function currentOutputs(read: AgentRead, readerRepeat: string | undefined, visible: VisibleEntries): ReadOutput[] {
+  /** The outputs of one read (refer to {@link readOutputs}). */
+  function outputsOf(read: AgentRead, readerRepeat: string | undefined, visible: VisibleEntries): ReadOutput[] {
     const place = roundOfNodeId(read.nodeId);
     const sameNode = (nodeId: string): boolean => {
       if (nodeId === read.nodeId) return true;

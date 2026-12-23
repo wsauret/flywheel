@@ -1,4 +1,4 @@
-import { Effect, Schema, SchemaTransformation } from "effect"
+import { Schema, SchemaTransformation } from "effect"
 import { ProviderRequestOptionsSchema } from "../../providers/llm/access/provider-options.js"
 import { SELECTABLE_EFFORTS } from "../../providers/llm/models/reasoning-effort.js"
 import { canonicalModelId } from "../../providers/model-id.js"
@@ -43,12 +43,10 @@ const TOOL_ACTIONS = [
 export type ToolAction = (typeof TOOL_ACTIONS)[number]
 export const ToolActionSchema = Schema.Literals(TOOL_ACTIONS)
 
-
-// The retired `toolScoping` key of an agent record (ARCH-CONTEXT-018): every agent now
-// gets the same tools, and the loader drops the key from a workflow file.
-// These schemas decode the facts that builds before 2026-10-13 recorded.
-// No key grants `ask_user`: only a root chat asks the person (PI-AGENT-024).
-const ToolScopingFields = {
+/** The retired tool scope of an agent, as the attempt rows that builds before
+ *  2026-10-13 recorded hold it. No key grants `ask_user`: only a root chat asks
+ *  the person (PI-AGENT-024). */
+export const CanonicalToolScopingSchema = Schema.Struct({
   read: Schema.Boolean,
   bash: Schema.Boolean,
   search: Schema.Boolean,
@@ -56,24 +54,4 @@ const ToolScopingFields = {
   write: Schema.Boolean,
   edit: Schema.Boolean,
   subagent: Schema.Boolean,
-}
-
-
-const defaultFalse = Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false)))
-
-// An authored scope stated only what it granted, so each flag defaults to false.
-const AuthoredToolScopingFields = {
-  read: defaultFalse,
-  bash: defaultFalse,
-  search: defaultFalse,
-  list: defaultFalse,
-  write: defaultFalse,
-  edit: defaultFalse,
-  subagent: defaultFalse,
-} satisfies { readonly [K in keyof typeof ToolScopingFields]: typeof defaultFalse }
-
-export const ToolScopingSchema = Schema.Struct(AuthoredToolScopingFields)
-
-export const CanonicalToolScopingSchema = Schema.Struct(ToolScopingFields)
-
-export type ToolScoping = typeof CanonicalToolScopingSchema.Type
+})

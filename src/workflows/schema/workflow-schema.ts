@@ -6,8 +6,6 @@ import { TurnBudgetSchema } from "../../infra/definitions/turn-budget.js";
 import { ArtifactContractFrontmatterItemSchema, ArtifactContractsFrontmatterSchema } from "./artifact-contracts.js";
 import type { DefinitionProvenance } from "../provenance/definition-provenance.js";
 import type { LoadedBriefs } from "../definitions/brief.js";
-import type { RetiredReadSource } from "./retired-step-grammar/reads.js";
-import type { RetiredStepGrammarView } from "./retired-step-grammar/view.js";
 import type { CompiledInput } from "../output-contract/compile.js";
 
 /** Whether an id is one segment of the qualified-id grammar: a lowercase
@@ -246,12 +244,7 @@ export const WorkflowDefinitionSchema = Schema.Struct({
 });
 
 /** One workflow as its document states it, after the schema decode. */
-export type AuthoredWorkflow = typeof WorkflowDefinitionSchema.Type & {
-  /** The retired step-grammar record that a saved file stated before the loader
-   *  converted it to phases. Brief loading and the identity proofs of a paused run
-   *  read it. Remove after 2027-04-30. */
-  readonly retiredStepGrammar?: RetiredStepGrammarView;
-};
+export type AuthoredWorkflow = typeof WorkflowDefinitionSchema.Type;
 
 /** A loaded workflow: the authored definition with its provenance and what
  *  its files hold, read once. Only `withLoadedContent` produces one, so a
@@ -562,10 +555,7 @@ export function outputSources(workflow: Pick<WorkflowDefinition, "id" | "phases"
 }
 
 /** One output that an agent reads: the authored id, which labels it in the
- *  agent's context, and the node that holds it. A record converted from the
- *  retired step grammar also carries where that retired grammar found the output, which
- *  a run paused before phases holds (refer to `retired-step-grammar/reads.ts`;
- *  remove `retired` after 2027-04-30). */
+ *  agent's context, and the node that holds it. */
 export interface AgentRead {
   readonly id: string;
   readonly kind: "agent" | "join";
@@ -575,31 +565,26 @@ export interface AgentRead {
    *  round holds every round before it, so a reader outside its repeat
    *  reads that round alone. */
   readonly cumulative?: true;
-  readonly retired?: RetiredReadSource;
 }
 
 /** The reads of one agent record that each name exactly one output, in
  *  authored order. Validation refuses any other id, so a definition that
- *  runs resolves every id. `retired` holds, for each authored id, where the
- *  retired step grammar found it, for a record converted from that retired grammar. */
+ *  runs resolves every id. */
 export function agentReads(
   workflow: Pick<WorkflowDefinition, "id" | "phases">,
   reads: readonly string[] | undefined,
-  retired: readonly (RetiredReadSource | undefined)[] = [],
   isCumulative: (reducer: string) => boolean = () => false,
 ): readonly AgentRead[] {
   if (reads === undefined) return [];
   const sources = outputSources(workflow);
-  return reads.flatMap((id, index) => {
+  return reads.flatMap((id) => {
     const source = sources.get(id);
-    const before = retired[index];
     return source === undefined ? [] : [{
       id,
       kind: source.kind,
       nodeId: source.nodeId,
       ...(source.definitionId === undefined ? {} : { definitionId: source.definitionId }),
       ...(source.kind === "join" && source.phase.join !== undefined && isCumulative(source.phase.join.reducer) ? { cumulative: true as const } : {}),
-      ...(before === undefined ? {} : { retired: before }),
     }];
   });
 }

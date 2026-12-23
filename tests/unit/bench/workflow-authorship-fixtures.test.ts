@@ -58,7 +58,7 @@ describe("frozen workflow authorship benchmark arms", () => {
       const loaded = loadWorkflowFile({
         file,
         content: text,
-        location: { root: { kind: "directory", dir: dirname(file) }, path: basename(file) },
+        location: { dir: dirname(file), path: basename(file) },
         provenance: { layer: "session", filePath: file },
         skills,
       })
@@ -68,7 +68,6 @@ describe("frozen workflow authorship benchmark arms", () => {
       expect(workflow.description).toBe(original.description)
       const useWhen = text.split("\n").filter((line) => line.startsWith("# ")).map((line) => line.slice(2)).join("\n")
       expect(useWhen).toBe(original.use_when.trimEnd())
-      expect(workflow.retiredStepGrammar).toBeUndefined()
       const report = verifyAuthoredWorkflow(workflow, resolveWorkflowAgents(workflow), { skills })
       expect(report.result).not.toBe("invalid")
       expect(report.findings).toContainEqual(expect.objectContaining({ name: "terminal_reachable", target: "completed" }))

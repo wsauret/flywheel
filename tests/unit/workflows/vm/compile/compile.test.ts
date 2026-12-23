@@ -6,8 +6,6 @@ import { definitionIdentityMismatches, identityDefinitionIds } from "../../../..
 import { hashDefinition } from "../../../../../src/workflows/provenance/definition-hash.js";
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js";
 import { testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures.js";
-import { retainedDefinitions, retainedProject } from "../../../../fixtures/retired-workflows/retained-project.js";
-import { retiredFixtureWorkflow } from "../../../../helpers/retired-fixture-briefs.js";
 import { WorkflowDefinitionSchema, type WorkflowDefinition } from "../../../../../src/workflows/schema/workflow-schema.js";
 import { FINDINGS_CHECKS, FINDINGS_REVIEWS, findingsWorkflow, INPUT_GROUP, INPUT_TAIL, inputBranch, inputMapWorkflow, inputStage, itemList, items, MAP_GROUP, mapSkills, mapWorkflow, PLAN, reviewFindingsFields, SURVEY_GROUP, surveyInventoryFields, surveyWorkflow } from "../_map-fixtures.js";
 import { loadedWorkflow } from "../../../../helpers/workflow-files.js";
@@ -47,29 +45,16 @@ function compile(phases: readonly unknown[]) {
 }
 
 describe("workflow VM compiler", () => {
-  it("keeps the compiled identity of the retained raindrop audit workflow", () => {
-    // The retained bytes must keep their original graph and control identity.
-    const pinned = new Map(Object.entries({
-      "raindrop-audit": { graph: "23a18d1af2339dc83d8430a37da47ab9ddfaf4f11b5c0f0dfd95e8edeff07258", control: "550c0382f5a772cc60f9560e5771dc19144a44d3143af679b77f0c80c523cc5d" },
-    }));
-    const project = retainedProject();
-    const definitions = retainedDefinitions(project);
-    const repoSkills = definitions.skills();
-
-    for (const id of pinned.keys()) {
-      const definition = retiredFixtureWorkflow(definitions.captureRevision(), id, project);
-      const control = compileWorkflowControl(definition, resolveWorkflowAgents(definition), { skills: repoSkills });
-      const { definitionIdentity, ...compiled } = control;
-      expect({
-        graph: "graphSha256" in definitionIdentity ? definitionIdentity.graphSha256 : null,
-        control: hashDefinition(compiled).sha256,
-      }).toEqual(pinned.get(definition.id) ?? { graph: "unpinned", control: "unpinned" });
-      expect(control.definitionIdentity.workflowDefinitionId).toBe(definition.id);
-      expect(identityDefinitionIds(control.definitionIdentity)).toEqual(identityDefinitionIds(control.definitionIdentity).toSorted());
-      expect(control.frontier).toEqual([`${definition.id}:node:1`]);
-      expect(control.guardrails).toMatchObject({ maxAttempts: 50, maxMutationsPerAttempt: 3, maxInserts: 20, insertsUsed: 0 });
-      expect(control.guardrails.attemptMutationsUsed).toEqual(control.attempts.map(({ id: attemptId }) => ({ attemptId, used: 0 })));
-    }
+  it("keeps the compiled identity of an unchanged workflow", () => {
+    const { workflow, agents } = authored([{ phase: "audit", ...record("audit"), writes: ["report"] }]);
+    const { definitionIdentity, ...compiled } = compileWorkflowControl(workflow, agents, { skills });
+    expect({ graph: "graphSha256" in definitionIdentity ? definitionIdentity.graphSha256 : null, control: hashDefinition(compiled).sha256 }).toEqual({
+      graph: "9a2a64c12df517aed00a3c78a381fb5fdd69b7aedccd4407df87cdcd5c310e63",
+      control: "08e15262db3109a7308088f866e5aaffbf324571a079d8e5d439bda7035e5666",
+    });
+    expect(compiled.frontier).toEqual(["test-workflow:node:1"]);
+    expect(compiled.guardrails).toMatchObject({ maxAttempts: 50, maxMutationsPerAttempt: 3, maxInserts: 20, insertsUsed: 0 });
+    expect(compiled.guardrails.attemptMutationsUsed).toEqual(compiled.attempts.map(({ id: attemptId }) => ({ attemptId, used: 0 })));
   });
 
   it("compiles each phase of one agent to an agent node with its name, retry, and if", () => {

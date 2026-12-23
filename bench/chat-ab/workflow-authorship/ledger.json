@@ -102,7 +102,7 @@
     {
       "original": "implement.spec-create: output: bundled:contracts/implementation-plan.json",
       "replacement": "Inline the full implementation-plan.json contract.",
-      "reason": "The workflow must be self-contained; the retained contract remains under src/workflows/workflows/contracts/implementation-plan.json."
+      "reason": "The workflow must be self-contained; the retained contract remains under src/orchestration/modules/development/benchmark/implement-task/implementation-plan.json."
     },
     {
       "original": "implement.spec-review: dependencies include fly.implementation-spec.",
@@ -117,7 +117,7 @@
     {
       "original": "implement.spec-review: output: bundled:contracts/implementation-plan.json",
       "replacement": "Inline the full implementation-plan.json contract.",
-      "reason": "The workflow must be self-contained; the retained contract remains under src/workflows/workflows/contracts/implementation-plan.json."
+      "reason": "The workflow must be self-contained; the retained contract remains under src/orchestration/modules/development/benchmark/implement-task/implementation-plan.json."
     },
     {
       "original": "implement.implement: file or external brief reference workflows/steps/fly.implement.md, including its YAML frontmatter.",

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { describeDefinitionRefusal, loadPathWorkflow } from "../../../../src/orchestration/workflow-host/lifecycle/path-workflow.js"
 import { canonicalWorkflowRecord } from "../../../../src/workflows/schema/definition-records.js"
-import { definitionAssets } from "../../../../src/workflows/definitions/definition-assets.js"
 import { withLoadedContent } from "../../../../src/workflows/definitions/loader.js"
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js"
 import { authoredGuardrailLimits, compileWorkflowControl } from "../../../../src/workflows/vm/compile/compile.js"
@@ -99,7 +98,7 @@ phases:
     expect(scout?.output.fields.find(({ key }) => key === "modules")).toMatchObject({ max: DEFAULT_COUNTED_LIST_MAX })
     // A run rebuilds the file from its record, which holds the list as the
     // author wrote it, and the load holds the step to the same default.
-    const rebuilt = withLoadedContent(canonicalWorkflowRecord(file.workflow), { location: undefined, reader: definitionAssets, provenance: file.workflow.provenance! })
+    const rebuilt = withLoadedContent(canonicalWorkflowRecord(file.workflow), { location: undefined, provenance: file.workflow.provenance! })
     expect(resolveWorkflowAgents(rebuilt).get("scout")?.output.sha256).toBe(scout?.output.sha256)
     expect(control.graph.nodes.find((node) => node.kind === "list" && node.outputId === "audits")).toMatchObject({ width: DEFAULT_COUNTED_LIST_MAX })
     // The scout, one audit for each module, one check for each kept finding

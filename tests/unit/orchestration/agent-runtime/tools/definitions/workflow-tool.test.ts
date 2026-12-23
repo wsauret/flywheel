@@ -217,11 +217,11 @@ describe("createWorkflowTool", () => {
     const call = { source: { kind: "path", path: "scratch/workflows/survey.workflow.yaml" }, description: "Survey" }
 
     const clean = await launched([]).execute(call, makeContext());
-    const warned = await launched(["development-only: this key is retired and does nothing; remove it", "flow: bounded_graph_exploration: States beyond the bound were not proved."]).execute(call, makeContext());
+    const warned = await launched(["phases.0.output.fields.summary: summary is a key of the handoff envelope, so Flywheel dropped this field", "flow: bounded_graph_exploration: States beyond the bound were not proved."]).execute(call, makeContext());
 
     expect(clean.content).toContain(`It runs the workflow file /session/scratch/workflows/survey.workflow.yaml with definition hash ${"f".repeat(64)}. The verifier result is partially_proved (leaves runtime handoff values, runtime map width unproved), and the run can queue at most 7 attempts.`);
     expect(clean.content).not.toContain("warning");
-    expect(warned.content).toContain("The launch warns about 2 problems that do not stop the run; fix them in the file before you launch it again:\n- development-only: this key is retired and does nothing; remove it\n- flow: bounded_graph_exploration: States beyond the bound were not proved.\n");
+    expect(warned.content).toContain("The launch warns about 2 problems that do not stop the run; fix them in the file before you launch it again:\n- phases.0.output.fields.summary: summary is a key of the handoff envelope, so Flywheel dropped this field\n- flow: bounded_graph_exploration: States beyond the bound were not proved.\n");
   });
 
   it("states the model and effort that each agent of a launched workflow starts on, with the agents that share a pair together", async () => {
@@ -446,8 +446,6 @@ describe("createWorkflowTool", () => {
     expect(guidelinesText).not.toContain("Available workflows");
     expect(guidelinesText).toContain("checkpoint's approved Design intent and Decisions");
     expect(guidelinesText).toContain("do not copy them into the launch description or briefs");
-    // Eligibility belongs to each workflow's use_when; the generic guideline
-    // does not restate when an implementation workflow may launch.
     expect(guidelinesText).not.toContain("resolve every open question");
     expect(guidelinesText).not.toContain("analyze available data");
     expect(guidelinesText).not.toContain("Agreement is not sticky");

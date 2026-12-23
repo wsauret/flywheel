@@ -57,7 +57,7 @@ Not: A name-keyed contract registry that modules extend with custom checks, or s
 
 ## ARCH-WORKFLOWS-011: One ordered walk of one grammar serves every reader
 
-The phase grammar is the one authored workflow form, and one ordered walk of its phases serves validation, agent resolution, briefs, identity, compilation, and verification. Node identities and order follow phase positions. An older authored grammar loads through one converter into the phase grammar, and the definition keeps what the converter read so identity can still prove a run it launched.
+The phase grammar is the one authored workflow form, and one ordered walk of its phases serves validation, agent resolution, briefs, identity, compilation, and verification. Node identities and order follow phase positions. Execution requires the phase grammar for both files and recorded definitions. History readers can read retained definitions in other grammars without converting or executing them.
 
 ## ARCH-WORKFLOWS-012: One structural admission verdict serves every stage
 

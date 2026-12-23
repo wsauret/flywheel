@@ -23,13 +23,14 @@ import type { ContextRecipient } from "../../context-bundle/context.js";
 import type { AttemptRow } from "../../view/types.js";
 import type { SkillRegistryRevision } from "../../skills/skill-schema.js";
 import type { ResolvedAgent } from "../../definitions/agent-resolution.js";
+import type { ReassessmentPayload } from "../../definitions/reassessment-contract.js";
 import type { AttemptExecutionInput } from "../control/commands.js";
 import type {
   AttemptFailure,
   AttemptOutcome,
   ReassessmentProposal,
 } from "../../control-facts/events.js";
-import { reassessesRetiredFor, reassessmentIssues, reassessmentProposal, type ReassessmentControl, type ReassessmentHandoff } from "../transitions/reassessment.js";
+import { reassessmentIssues, reassessmentProposal, type ReassessmentControl } from "../transitions/reassessment.js";
 import type { AgentOutput } from "./agent-outcome.js";
 import type { TurnBudget } from "../../../infra/definitions/turn-budget.js";
 import type { ChatAttachment } from "../../../infra/substrate/events/chat-input.js";
@@ -207,8 +208,7 @@ interface ReassessmentRead {
  *  is left out with its issues, and a handoff from which no valid change
  *  can be read changes nothing, so the workflow runs on with its plan. */
 function readReassessment(
-  output: CompiledOutput<unknown>,
-  retired: boolean,
+  output: CompiledOutput<ReassessmentPayload>,
   handoff: UnknownRecord,
   input: AttemptExecutionInput,
   control: ReassessmentControl,
@@ -216,11 +216,9 @@ function readReassessment(
 ): ReassessmentRead {
   // The boundary decoded the declared keys of this payload with the same
   // schema; decoding again here gives the VM its typed view of the proposal.
-  const decode = (payload: UnknownRecord): Result.Result<ReassessmentHandoff, readonly OutputIssue[]> => {
+  const decode = (payload: UnknownRecord): Result.Result<ReassessmentPayload, readonly OutputIssue[]> => {
     const decoded = Schema.decodeUnknownResult(output.schema, { errors: "all" })(declaredPayload(output.payloadFields, payload).payload);
-    if (Result.isFailure(decoded)) return Result.fail(schemaIssues(decoded.failure.issue));
-    // SAFETY: `output` is the reassessment contract that `retired` selects, so its payload is that arm's payload.
-    return Result.succeed({ retired, payload: decoded.success } as ReassessmentHandoff); // oxlint-disable-line typescript/consistent-type-assertions -- boundary: the caller selects the contract by the same `retired` flag.
+    return Result.mapError(decoded, ({ issue }) => schemaIssues(issue));
   };
   if (!delivered) {
     const decoded = decode(handoff);
@@ -230,7 +228,6 @@ function readReassessment(
       ? { refused: false, proposal: reassessmentProposal(decoded.success, input, control), issues: [] }
       : { refused: true, proposal: null, issues };
   }
-  const unchanged = (because: string): OutputIssue => ({ path: "changes", message: `no change was applied, so the remaining items stay as they are, because ${because}` });
   const left: OutputIssue[] = [];
   // Each remaining change keeps the place the agent gave it, so an issue of a
   // later pass names the change as the agent sent it.
@@ -244,7 +241,8 @@ function readReassessment(
   for (;;) {
     const decoded = decode({ summary: handoff.summary, changes: remaining?.map(({ change }) => change) ?? handoff.changes });
     if (Result.isFailure(decoded)) {
-      return { refused: false, proposal: null, issues: [...left, unchanged(decoded.failure.map(({ path, message }) => `${path}: ${message}`).join("; "))] };
+      const because = decoded.failure.map(({ path, message }) => `${path}: ${message}`).join("; ");
+      return { refused: false, proposal: null, issues: [...left, { path: "changes", message: `no change was applied, so the remaining items stay as they are, because ${because}` }] };
     }
     const issues = reassessmentIssues(decoded.success, input, control);
     if (issues.length === 0) return { refused: false, proposal: reassessmentProposal(decoded.success, input, control), issues: left };
@@ -252,14 +250,11 @@ function readReassessment(
     for (const issue of issues) {
       const match = /^changes\.(\d+)(\..*)?$/.exec(issue.path);
       const failed = match === null ? undefined : remaining?.[Number(match[1])];
-      if (match === null || failed === undefined) continue;
+      if (match === null || failed === undefined) throw new Error(`Workflow invariant rejected a reassessment issue at "${issue.path}", which names no change of attempt "${input.attemptId}"`);
       failing.add(Number(match[1]));
       left.push({ ...issue, path: `changes.${failed.sent}${match[2] ?? ""}`, message: `${issue.message}; this change was left out`, hint: `change: ${JSON.stringify(failed.change)}` });
     }
-    if (failing.size === 0 || remaining === undefined) {
-      return { refused: false, proposal: null, issues: [...left, unchanged(issues.map(({ path, message }) => `${path}: ${message}`).join("; "))] };
-    }
-    remaining = remaining.filter((_change, index) => !failing.has(index));
+    remaining = remaining?.filter((_change, index) => !failing.has(index));
   }
 }
 
@@ -370,18 +365,13 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
         // A handoff that the tool refused until its correction ran out is
         // delivered, with the lists that later phases and joins need salvaged
         // and every remaining problem recorded, so its work is kept.
-        // A `for` node of control from before phases reads its frozen
-        // reassessment contract.
-        const control = resolvedAgent.reassesses ? host.committedControl() : undefined;
-        const retired = resolvedAgent.reassesses && control !== undefined && reassessesRetiredFor(input, control);
-        const contract: CompiledOutput<unknown> = resolvedAgent.reassesses && retired ? resolvedAgent.retiredOutput : resolvedAgent.output;
         const refusedIssues = workerOutput.handoffIssues;
-        const salvaged = refusedIssues === undefined ? undefined : salvageDelivered(contract, content, { counted: resolvedAgent.countedLists, admitted: resolvedAgent.admittedLists });
+        const salvaged = refusedIssues === undefined ? undefined : salvageDelivered(resolvedAgent.output, content, { counted: resolvedAgent.countedLists, admitted: resolvedAgent.admittedLists });
         const handoff = salvaged?.payload ?? content;
         const issues: OutputIssue[] = refusedIssues === undefined || salvaged === undefined ? [] : [...refusedIssues, ...salvaged.issues];
         let reassessment: ReassessmentProposal | null = null;
-        if (control !== undefined) {
-          const read = readReassessment(contract, retired, handoff, input, control, refusedIssues !== undefined);
+        if (resolvedAgent.reassesses) {
+          const read = readReassessment(resolvedAgent.output, handoff, input, host.committedControl(), refusedIssues !== undefined);
           if (read.refused) {
             return {
               attemptId: input.attemptId,

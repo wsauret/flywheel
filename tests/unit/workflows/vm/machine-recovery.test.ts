@@ -30,7 +30,7 @@ describe("workflow machine recovery semantics", () => {
     },
   ])("routes the fixture graph from hypothesis $hypothesis with $failedChecks failed checks", ({ hypothesis, failedChecks, route, shown, progress }) => {
     const definitions = fixtureDefinitions();
-    const workflow = workflowIn(definitions.captureRevision(), FIXTURE_WORKFLOW_ID);
+    const workflow = workflowIn(FIXTURE_WORKFLOW_ID);
     const skills = definitions.skills();
     const compiled = compileWorkflowControl(
       workflow,

@@ -47,28 +47,15 @@ function resolvePersonaTools(
 }
 
 
-/** Persona keys that once changed a child's stable system prompt. Every child
- *  now shares the stable prompt of an agent of a workflow and its prompt cache, so a file
- *  that still sets one loads without it and the load warns. Remove after
- *  2027-04-13. */
-const RETIRED_PERSONA_KEYS = ["projectContext", "engineeringDoctrine"] as const;
-
-interface ParsedPersonaFile {
-  readonly value: AgentDefinition;
-  readonly retiredKeys: readonly string[];
-}
-
-function parsePersonaFile(content: string, layer: "project" | "user" | "bundled", toolEntries?: readonly PersonaToolRegistryEntry[]): ParsedPersonaFile {
+function parsePersonaFile(content: string, layer: "project" | "user" | "bundled", toolEntries?: readonly PersonaToolRegistryEntry[]): AgentDefinition {
   const parsed = parseFrontmatter(content);
   if (!parsed) throw new Error("Invalid persona file: missing or malformed YAML frontmatter");
 
   const body = parsed.body.trim();
-  const { projectContext: _projectContext, engineeringDoctrine: _engineeringDoctrine, ...authored } = parsed.frontmatter;
-  const retiredKeys = RETIRED_PERSONA_KEYS.filter((key) => Object.hasOwn(parsed.frontmatter, key));
-  const frontmatter = Schema.decodeUnknownSync(createPersonaDefinitionSchema(toolEntries?.map(({ name }) => name)), { onExcessProperty: "error" })(authored);
+  const frontmatter = Schema.decodeUnknownSync(createPersonaDefinitionSchema(toolEntries?.map(({ name }) => name)), { onExcessProperty: "error" })(parsed.frontmatter);
   const tools = frontmatter.tools ?? resolvePersonaTools(frontmatter.excludeActions, toolEntries ?? []);
 
-  const value: AgentDefinition = {
+  return {
     kind: "persona",
     name: frontmatter.name,
     description: frontmatter.description,
@@ -81,11 +68,6 @@ function parsePersonaFile(content: string, layer: "project" | "user" | "bundled"
     ...(frontmatter.allowFork !== undefined ? { allowFork: frontmatter.allowFork } : {}),
     ...(layer === "bundled" ? { bundled: true as const } : {}),
   };
-  return { value, retiredKeys };
-}
-
-function warnRetiredPersonaKeys(filePath: string, retiredKeys: readonly string[]): void {
-  if (retiredKeys.length > 0) log.warn("persona file sets retired keys; they are ignored", { filePath, retiredKeys: retiredKeys.join(",") });
 }
 
 /** Read one persona tree under the admission bounds. An entry the bounds
@@ -140,8 +122,7 @@ function loadPersonaDirectory(dirPath: string, layer: "project" | "user" | "bund
       const raw = readFileSync(path, "utf8");
       const source = { path, layer, identity: createHash("sha256").update(raw).digest("hex") };
       try {
-        const { value, retiredKeys } = parsePersonaFile(raw, layer, toolEntries);
-        warnRetiredPersonaKeys(path, retiredKeys);
+        const value = parsePersonaFile(raw, layer, toolEntries);
         candidates.set(value.name, [...(candidates.get(value.name) ?? []), { kind: "valid", source, value }]);
       } catch (err) {
         if (strict) throw new Error(`Bundled persona ${path}: ${errorMessage(err)}`, { cause: err });
@@ -166,8 +147,7 @@ function loadBundledPersonas(fallbackDir: string, toolEntries?: readonly Persona
   const candidates = new Map<string, DefinitionCandidate<AgentDefinition>[]>();
   for (const [file, raw] of Object.entries(manifestAgents)) {
     try {
-      const { value, retiredKeys } = parsePersonaFile(raw, "bundled", toolEntries);
-      warnRetiredPersonaKeys(`manifest:${file}`, retiredKeys);
+      const value = parsePersonaFile(raw, "bundled", toolEntries);
       const source = { path: `manifest:${file}`, layer: "bundled" as const, identity: createHash("sha256").update(raw).digest("hex") };
       candidates.set(value.name, [{ kind: "valid", source, value }]);
     } catch (err) {
