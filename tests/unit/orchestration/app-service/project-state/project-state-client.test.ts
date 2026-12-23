@@ -390,8 +390,8 @@ describe("project state client", () => {
   test("an eager aggregate read captures facts and reference-site content in one request", async () => {
     const { client, store, service } = await fixture()
     const evidence = contentEvidence("handoff body")
-    const handoff = { stepId: "step", stepName: "Step", definitionId: "d", workflowDefinitionId: "w", content: { summary: "done" }, ...evidence }
-    store.append({ aggregateId: "workflow:s", type: "handoff.written", sessionId: "s", version: 1, timestamp: 1, actor: "worker", payload: handoff })
+    const handoff = { attemptId: "step", agentName: "Step", definitionId: "d", workflowDefinitionId: "w", content: { summary: "done" }, ...evidence }
+    store.append({ aggregateId: "workflow:s", type: "handoff.written", sessionId: "s", version: 2, timestamp: 1, actor: "worker", payload: handoff })
     const extracted = extractContent("child result ".repeat(256))
     if (extracted.kind !== "reference") throw new Error("missing reference")
     store.append({

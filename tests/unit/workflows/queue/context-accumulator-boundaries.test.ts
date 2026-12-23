@@ -69,11 +69,11 @@ describe("workflow context scope", () => {
     accumulator.accumulate(makeEntry({ entryId: "flow:node:1:attempt:1", agentName: "Plan", writes: [{ id: "plan", lifetime: "durable", supersedes: [] }], handoff: { summary: "plan" } }));
     // Sibling a runs beside b and commits while b still runs.
     accumulator.accumulate(makeEntry({ entryId: "flow:node:2:attempt:1", agentName: "A", writes: [{ id: "a-out", lifetime: "durable", supersedes: [] }], handoff: { summary: "a" } }));
-    const context = accumulator.getContext({ attemptId: "flow:node:3:attempt:1", scope: { _tag: "workflow", sharedEntryIds: ["flow:node:1:attempt:1"] } });
+    const context = accumulator.getContext({ scope: { _tag: "workflow", sharedEntryIds: ["flow:node:1:attempt:1"] } });
     expect(context.artifacts.map(({ id }) => id).toSorted()).toEqual(["plan", "retained"]);
     expect(context.exclusions).toEqual([{ kind: "entry", id: "flow:node:2:attempt:1", reason: "after_admission" }]);
     // Without a bundle the scope is the whole workflow.
-    expect(accumulator.getContext({ attemptId: null, scope: { _tag: "workflow" } }).artifacts.map(({ id }) => id).toSorted()).toEqual(["a-out", "plan", "retained"]);
+    expect(accumulator.getContext({ scope: { _tag: "workflow" } }).artifacts.map(({ id }) => id).toSorted()).toEqual(["a-out", "plan", "retained"]);
   });
 });
 
@@ -86,6 +86,10 @@ describe("branch context scope", () => {
     text: `reply ${key}`,
     ...extra,
     readBy: { attemptId: "reader", agentName: "Reader", conversationId: "conversation" },
+  });
+  /** A message that the parent addressed to one item. */
+  const reply = (ordinal: number, key: string) => ({
+    key: `reply-${key}`, source: { kind: "parent", name: "parent" } as const, text: `reply ${key}`, addressedTo: [scope(ordinal, key)] as const,
   });
   const origin = { position: 1, aggregateId: "workflow:test" };
   const branchEntry = (ordinal: number, key: string, content: { readonly [field: string]: unknown } = { summary: `done ${key}` }) => makeEntry({
@@ -109,14 +113,14 @@ describe("branch context scope", () => {
   const plan = makeEntry({ timestamp: 0, entryId: "plan-1", agentName: "Plan", writes: [{ id: "plan", lifetime: "durable", supersedes: [] }], handoff: { summary: "plan" } });
 
   /** One run: the plan, then branches a and b settle in `order`, each with a
-   *  group-local parent reply, then the join. */
+   *  parent message for its item, then the join. */
   function settled(order: readonly ("a" | "b")[]) {
     const accumulator = createContextAccumulator();
     accumulator.seedInput({ workflowDefinitionId: "flow", userRequest: "Do it.", timestamp: 1 });
     accumulator.accumulate(plan);
     for (const key of order) {
       const ordinal = key === "a" ? 1 : 2;
-      accumulator.add(addendum(`reply-${key}`), origin, scope(ordinal, key));
+      accumulator.address(reply(ordinal, key), origin);
       accumulator.accumulate(branchEntry(ordinal, key), scope(ordinal, key));
     }
     accumulator.accumulate(joinEntry(["a", "b"]));
@@ -128,10 +132,10 @@ describe("branch context scope", () => {
     accumulator.seedInput({ workflowDefinitionId: "flow", userRequest: "Do it.", timestamp: 1 });
     accumulator.accumulate(plan);
     accumulator.add(addendum("person", { personWords: "Use the new API." }), origin);
-    accumulator.add(addendum("reply-b"), origin, scope(2, "b"));
+    accumulator.address(reply(2, "b"), origin);
     accumulator.accumulate(branchEntry(2, "b"), scope(2, "b"));
     accumulator.accumulate(makeEntry({ entryId: "late-1", agentName: "Late", writes: [{ id: "late", lifetime: "durable", supersedes: [] }], handoff: { summary: "late" } }));
-    const context = accumulator.getContext({ attemptId: `${group}:branch:1:stage:1:attempt:1`, scope: { ...scope(1, "a"), sharedEntryIds: ["plan-1"] } });
+    const context = accumulator.getContext({ scope: { ...scope(1, "a"), sharedEntryIds: ["plan-1"] } });
     expect(context.artifacts.map(({ id }) => id)).toEqual(["plan"]);
     expect(context.request?.addenda.map(({ key }) => key)).toEqual(["person"]);
     expect(context.exclusions).toEqual([
@@ -139,11 +143,14 @@ describe("branch context scope", () => {
       { kind: "entry", id: `${group}:branch:2:stage:1:attempt:1`, reason: "sibling_item" },
       { kind: "entry", id: "late-1", reason: "after_admission" },
     ]);
-    const own = accumulator.getContext({ attemptId: `${group}:branch:2:stage:2:attempt:1`, scope: { ...scope(2, "b"), sharedEntryIds: ["plan-1"] } });
+    const own = accumulator.getContext({ scope: { ...scope(2, "b"), sharedEntryIds: ["plan-1"] } });
     expect(own.priorHandoff?.entryId).toBe(`${group}:branch:2:stage:1:attempt:1`);
     expect(own.request?.addenda.map(({ key }) => key)).toEqual(["person", "reply-b"]);
     // The workflow scope sees no group-local record before the join.
-    expect(accumulator.getContext().exclusions).toContainEqual({ kind: "addendum", id: "reply-b", reason: "list_local" });
+    expect(accumulator.getContext().exclusions).toEqual([
+      { kind: "addendum", id: "reply-b", reason: "addressed_elsewhere" },
+      { kind: "entry", id: `${group}:branch:2:stage:1:attempt:1`, reason: "list_local" },
+    ]);
   });
 
   test("gives a message addressed to two of four lanes to those lanes only, and to everyone after their join", () => {
@@ -158,7 +165,6 @@ describe("branch context scope", () => {
     }, origin);
     accumulator.address({ key: "person-1", source: { kind: "person" }, text: "Cite the ADR.", addressedTo: [{ _tag: "agent", nodeId: "flow:node:3:node:2", definitionId: "review" }] }, origin);
     const lane = (ordinal: number, key: string, stage = 1) => accumulator.getContext({
-      attemptId: `${group}:branch:${ordinal}:stage:${stage}:attempt:1`,
       nodeId: `${group}:branch:${ordinal}:stage:${stage}`,
       scope: { ...scope(ordinal, key), sharedEntryIds: ["plan-1"] },
     });
@@ -175,7 +181,7 @@ describe("branch context scope", () => {
       { kind: "addendum", id: "msg:parent:call-1", reason: "addressed_elsewhere" },
       { kind: "addendum", id: "person-1", reason: "addressed_elsewhere" },
     ]);
-    expect(accumulator.getContext({ attemptId: "review", nodeId: "flow:node:3:node:2", scope: { _tag: "workflow" } }).request?.addenda.map(({ key }) => key)).toEqual(["person-1"]);
+    expect(accumulator.getContext({ nodeId: "flow:node:3:node:2", scope: { _tag: "workflow" } }).request?.addenda.map(({ key }) => key)).toEqual(["person-1"]);
     accumulator.accumulate(joinEntry(["a", "b", "c", "d"]));
     expect(accumulator.getContext().request?.addenda.map(({ key }) => key)).toEqual(["msg:parent:call-1"]);
     expect(() => accumulator.address({ key: "person-1", source: { kind: "person" }, text: "Again.", addressedTo: [scope(1, "a")] }, origin)).toThrow("already recorded");
@@ -187,7 +193,6 @@ describe("branch context scope", () => {
     accumulator.accumulate(plan);
     accumulator.address({ key: "msg:parent:call-1", source: { kind: "parent", name: "parent" }, text: "Use the new API.", addressedTo: [{ _tag: "workflow" }] }, origin);
     const lane = (ordinal: number, key: string, stage = 1) => accumulator.getContext({
-      attemptId: `${group}:branch:${ordinal}:stage:${stage}:attempt:1`,
       nodeId: `${group}:branch:${ordinal}:stage:${stage}`,
       // Every lane froze its shared bundle before the message, which the
       // bundle does not hold.
@@ -222,7 +227,7 @@ describe("branch context scope", () => {
       { id: "check", kind: "agent", nodeId: "flow:node:3", definitionId: "test-step" },
     ] as const;
 
-    const reader = accumulator.getContext({ attemptId: "flow:node:4:attempt:1", nodeId: "flow:node:4", scope: { _tag: "workflow" }, reads });
+    const reader = accumulator.getContext({ nodeId: "flow:node:4", scope: { _tag: "workflow" }, reads });
     expect(reader.reads.map(({ id, entry }) => [id, entry.entryId])).toEqual([["reviews", `${group}:join`], ["scout", "flow:node:1:attempt:2"], ["check", "flow:node:3:attempt:1"]]);
     expect(reader.reads[0]?.entry.handoff.items).toMatchObject([{ key: "a", handoff: { content: { summary: "done a" } } }, { key: "b", handoff: { content: { summary: "done b" } } }]);
     // A read output is neither the prior handoff nor a durable artifact too.
@@ -230,12 +235,12 @@ describe("branch context scope", () => {
     expect(reader.artifacts).toEqual([]);
 
     // A step that names no reads keeps the lean default.
-    const sibling = accumulator.getContext({ attemptId: "flow:node:5:attempt:1", nodeId: "flow:node:5", scope: { _tag: "workflow" } });
+    const sibling = accumulator.getContext({ nodeId: "flow:node:5", scope: { _tag: "workflow" } });
     expect(sibling.reads).toEqual([]);
     expect(sibling.priorHandoff?.entryId).toBe("flow:node:3:attempt:1");
     expect(sibling.artifacts.map(({ id }) => id)).toEqual(["reviews"]);
     // A lane reads only an output in its frozen shared bundle.
-    const lane = (laneReads?: typeof reads) => accumulator.getContext({ attemptId: `${group}:branch:1:stage:1:attempt:1`, scope: { ...scope(1, "a"), sharedEntryIds: ["flow:node:1:attempt:2"] }, ...(laneReads === undefined ? {} : { reads: laneReads }) });
+    const lane = (laneReads?: typeof reads) => accumulator.getContext({ scope: { ...scope(1, "a"), sharedEntryIds: ["flow:node:1:attempt:2"] }, ...(laneReads === undefined ? {} : { reads: laneReads }) });
     expect(lane().reads).toEqual([]);
     expect(lane(reads).reads.map(({ id }) => id)).toEqual(["scout"]);
   });
@@ -280,7 +285,7 @@ describe("branch context scope", () => {
     accumulator.seedInput({ workflowDefinitionId: "flow", userRequest: "Do it.", input, timestamp: 1 });
     accumulator.accumulate(plan);
     expect(accumulator.getContext().request).toEqual({ original: "Do it.", input, addenda: [] });
-    const branch = accumulator.getContext({ attemptId: `${group}:branch:2:stage:1:attempt:1`, scope: { ...scope(2, "b"), sharedEntryIds: [] } });
+    const branch = accumulator.getContext({ scope: { ...scope(2, "b"), sharedEntryIds: [] } });
     expect(branch.request).toEqual({ original: "Do it.", input, addenda: [] });
   });
 
@@ -290,7 +295,7 @@ describe("branch context scope", () => {
     // The source writes the default transient handoff, which lists every item.
     accumulator.accumulate(makeEntry({ entryId: "plan-1", agentName: "Plan", writes: [{ id: "plan", lifetime: "transient" }], handoff: { items: ["objective a", "objective b"] } }));
     const shared = { sharedEntryIds: ["plan-1"] };
-    const first = accumulator.getContext({ attemptId: `${group}:branch:1:stage:1:attempt:1`, scope: { ...scope(1, "a"), ...shared } });
+    const first = accumulator.getContext({ scope: { ...scope(1, "a"), ...shared } });
     expect(first.priorHandoff).toBeNull();
     expect(JSON.stringify(first)).not.toContain("objective b");
     // A stage that writes only a durable artifact still hands off to the next
@@ -299,7 +304,7 @@ describe("branch context scope", () => {
       entryId: `${group}:branch:1:stage:1:attempt:1`, agentName: "Implement",
       writes: [{ id: "notes", lifetime: "durable", supersedes: [] }], handoff: { summary: "notes a" },
     }), scope(1, "a"));
-    const second = accumulator.getContext({ attemptId: `${group}:branch:1:stage:2:attempt:1`, scope: { ...scope(1, "a"), ...shared } });
+    const second = accumulator.getContext({ scope: { ...scope(1, "a"), ...shared } });
     expect(second.priorHandoff?.entryId).toBe(`${group}:branch:1:stage:1:attempt:1`);
     expect(second.artifacts).toEqual([]);
   });
@@ -315,7 +320,7 @@ describe("branch context scope", () => {
       entryId: `${group}:branch:1:stage:2:attempt:1`, agentName: "Review",
       writes: [{ id: "review", lifetime: "transient" }], handoff: { summary: "review a" },
     }), scope(1, "a"));
-    const third = accumulator.getContext({ attemptId: `${group}:branch:1:stage:3:attempt:1`, scope: { ...scope(1, "a"), sharedEntryIds: ["plan-1"] } });
+    const third = accumulator.getContext({ scope: { ...scope(1, "a"), sharedEntryIds: ["plan-1"] } });
     expect(third.artifacts.map(({ id, writerEntryId }) => [id, writerEntryId])).toEqual([["plan", "plan-1"]]);
     expect(third.priorHandoff?.entryId).toBe(`${group}:branch:1:stage:2:attempt:1`);
     expect(accumulator.getContext().artifacts.map(({ id }) => id)).toEqual(["plan"]);
@@ -355,8 +360,7 @@ describe("loop round context", () => {
     handoff: { kept: kept.map((item) => ({ ...item, branch: "a" })), dropped: dropped.map((entry) => ({ ...entry, branch: "b" })), failed: [] },
   });
   const lane = (accumulator: ReturnType<typeof createContextAccumulator>, round: number, sharedEntryIds: readonly string[]) => accumulator.getContext({
-    attemptId: `${loop}:round:${round}:branch:1:stage:1:attempt:1`,
-    scope: { _tag: "item", listNodeId: `${loop}:round:${round}`, itemNodeId: `${loop}:round:${round}:branch:1`, key: "a", sharedEntryIds: [...sharedEntryIds], bundleOrder: true, earlierRounds: true },
+    scope: { _tag: "item", listNodeId: `${loop}:round:${round}`, itemNodeId: `${loop}:round:${round}:branch:1`, key: "a", sharedEntryIds: [...sharedEntryIds], earlierRounds: true },
   });
 
   test("gives a later round's lane what each earlier round of its own loop reported, round 1 first, once", () => {
@@ -378,7 +382,7 @@ describe("loop round context", () => {
     // A lane of round 2 reads round 1 only, and a recipient outside a round
     // reads none.
     expect(lane(accumulator, 2, [`${loop}:round:1:join`]).earlierRounds.map(({ round }) => round)).toEqual([1]);
-    expect(accumulator.getContext({ attemptId: "flow:node:2:attempt:1", scope: { _tag: "workflow", sharedEntryIds: shared } }).earlierRounds).toEqual([]);
+    expect(accumulator.getContext({ scope: { _tag: "workflow", sharedEntryIds: shared } }).earlierRounds).toEqual([]);
   });
 
   test("keeps the kept items of every round before any dropped entry within the cap, and counts what did not fit", () => {

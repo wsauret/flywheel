@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { Schema } from "effect";
 import { compileWorkflowControl, launchGuardrailLimits } from "../../../../../src/workflows/vm/compile/compile.js";
 import { WorkflowStructureRejectedError } from "../../../../../src/workflows/vm/graph/structural-admission.js";
-import { definitionIdentityMismatches, identityDefinitionIds } from "../../../../../src/workflows/control-facts/definition-identity.js";
+import { definitionIdentityMismatches } from "../../../../../src/workflows/control-facts/definition-identity.js";
 import { hashDefinition } from "../../../../../src/workflows/provenance/definition-hash.js";
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js";
 import { testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures.js";
@@ -69,7 +69,6 @@ describe("workflow VM compiler", () => {
       { kind: "agent", id: "test-workflow:node:2", definitionId: "follow", condition: { _tag: "field", nodeId: "test-workflow:node:1", field: "follow_up" } },
       { kind: "agent", id: "test-workflow:node:3", definitionId: "residual", condition: { _tag: "completed", nodeId: "test-workflow:node:2" } },
     ]);
-    expect(control.graph.nodes[0]).not.toHaveProperty("followUpV10");
     expect(control.graph.dependencies).toEqual([
       { nodeId: "test-workflow:node:2", dependsOn: "test-workflow:node:1" },
       { nodeId: "test-workflow:node:3", dependsOn: "test-workflow:node:2" },
@@ -85,7 +84,7 @@ describe("workflow VM compiler", () => {
       priorRetryFeedback: null,
       item: null,
     });
-    expect(identityDefinitionIds(control.definitionIdentity)).toEqual(["follow", "residual", "work"]);
+    expect(control.definitionIdentity.steps.map(({ stepId }) => stepId)).toEqual(["follow", "residual", "work"]);
     expect(control.frontier).toEqual(["test-workflow:node:1"]);
   });
 
@@ -159,7 +158,7 @@ describe("workflow VM compiler", () => {
       { nodeId: `${repeat}:round:1:node:2`, dependsOn: `${repeat}:round:1:node:1` },
       { nodeId: repeat, dependsOn: "test-workflow:node:1" },
     ]);
-    expect(identityDefinitionIds(control.definitionIdentity)).toEqual(["reassess", "source", "work"]);
+    expect(control.definitionIdentity.steps.map(({ stepId }) => stepId)).toEqual(["reassess", "source", "work"]);
   });
 
   it("refuses a keyed list after an each repeat, whose rounds can repeat a key, and one whose rounds have no bound", () => {

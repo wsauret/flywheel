@@ -5,7 +5,7 @@ import { exampleObject } from "../output-contract/instructions.js";
 import { byKey, fieldNoun, requiredFieldIssue, type JoinContracts, type JoinSelection, type ReducerInputSlot } from "./reducer.js";
 
 // The shared shape of the reducers that select entries from one list field of
-// the output of each agent of a phase (`dedupe@1`, `dedupe@2`, and `top@1`).
+// the output of each agent of a phase (`dedupe@2` and `top@1`).
 // Each flattens the lists of the completed agents in agent-key order and then
 // list order, adds the key of the agent that reported each entry, and writes
 // what it kept, what it dropped with the reason, and the agents that failed.

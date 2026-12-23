@@ -21,9 +21,8 @@ import {
 import {
   CURRENT_PROPOSAL_ENCODING,
   type WorkflowEvent,
-  type DecodedWorkflowEvent,
-  type DecodedWorkflowProposalEvent,
   type WorkflowProposalEncoding,
+  type WorkflowProposalEvent,
 } from "../../control-facts/events.js";
 import {
   admissibleExecutionInput,
@@ -40,8 +39,8 @@ import type { WorkflowSessionFact } from "../facts/session-facts.js";
  *  the replay of a stored proposal (`transitionRecordedWorkflow`), which an
  *  arm that only history takes admits. */
 interface Invocation { readonly proposalEncoding: WorkflowProposalEncoding; readonly recorded: boolean }
-type InvocationEvent = DecodedWorkflowEvent & Invocation;
-type ProposalInvocation = DecodedWorkflowProposalEvent & Invocation;
+type InvocationEvent = WorkflowEvent & Invocation;
+type ProposalInvocation = WorkflowProposalEvent & Invocation;
 type Invoked<T extends InvocationEvent["type"]> = Extract<InvocationEvent, { readonly type: T }>;
 
 function lowerWorkflowCommand(_command: WorkflowMutation): void {
@@ -50,7 +49,7 @@ function lowerWorkflowCommand(_command: WorkflowMutation): void {
 
 function buildWorkflowCommit(
   control: CommittedWorkflowControl,
-  event: DecodedWorkflowProposalEvent,
+  event: WorkflowProposalEvent,
   encoding: WorkflowProposalEncoding,
 ): PendingWorkflowCommit {
   const proposal = proposedTransition({ committed: control, pending: null }, event, encoding);
@@ -97,8 +96,8 @@ function commitCommand(pending: PendingWorkflowCommit): WorkflowMutation {
 /** The command that admits the next attempt in graph order beside the
  *  attempts that run now, or none when every ready attempt waits on another
  *  or the author's `max_parallel` admits no more. */
-function admission(control: CommittedWorkflowControl, encoding: WorkflowProposalEncoding): WorkflowMutation {
-  const attempt = admissibleExecutionInput(control, encoding);
+function admission(control: CommittedWorkflowControl): WorkflowMutation {
+  const attempt = admissibleExecutionInput(control);
   return attempt ? { kind: "prepare_attempt", attempt } : { kind: "none" };
 }
 
@@ -113,14 +112,12 @@ function postCommitCommand(pending: PendingWorkflowCommit): WorkflowMutation {
     if (!attempt || attempt.state._tag !== "running") {
       throw new Error(`Workflow invariant rejected acknowledged start for "${event.attemptId}"`);
     }
-    return { kind: "run_attempts", attempts: [executionInput(attempt, pending.proposedCommitted, terminal.version)] };
+    return { kind: "run_attempts", attempts: [executionInput(attempt, pending.proposedCommitted)] };
   }
   if (event.type === "RECOVER") {
-    // A recovered follow-up holds pending input, which nothing runs now.
-    if (pending.nextLifecycle === "paused" || pending.nextLifecycle === "follow_up") return { kind: "none" };
-    return admission(pending.proposedCommitted, terminal.version);
+    return pending.nextLifecycle === "paused" ? { kind: "none" } : admission(pending.proposedCommitted);
   }
-  if (pending.nextLifecycle === "ready" || pending.nextLifecycle === "executing") return admission(pending.proposedCommitted, terminal.version);
+  if (pending.nextLifecycle === "ready" || pending.nextLifecycle === "executing") return admission(pending.proposedCommitted);
   return { kind: "none" };
 }
 
@@ -131,7 +128,7 @@ function postCommitCommand(pending: PendingWorkflowCommit): WorkflowMutation {
 export function admissionCommand(state: WorkflowMachineState): WorkflowMutation {
   if (state.context.pending) throw new Error(`Workflow invariant rejected admission while "${state.context.pending.proposalId}" is pending`);
   if (state.lifecycle !== "ready" && state.lifecycle !== "executing") return { kind: "none" };
-  return admission(state.context.committed, CURRENT_PROPOSAL_ENCODING);
+  return admission(state.context.committed);
 }
 
 /** Inspect the next executable command without acknowledging or persisting a pending commit. */
@@ -161,16 +158,11 @@ const workflowMachine = createMachine({
       ADVANCE: types<Invoked<"ADVANCE">>(),
       ATTEMPT_STARTED: types<Invoked<"ATTEMPT_STARTED">>(),
       ATTEMPT_SUCCEEDED: types<Invoked<"ATTEMPT_SUCCEEDED">>(),
-      ATTEMPT_BLOCKED: types<Invoked<"ATTEMPT_BLOCKED">>(),
       ATTEMPT_FAILED: types<Invoked<"ATTEMPT_FAILED">>(),
       PAUSE: types<Invoked<"PAUSE">>(),
       RESUME: types<Invoked<"RESUME">>(),
       RECOVER: types<Invoked<"RECOVER">>(),
       ABORT: types<Invoked<"ABORT">>(),
-      FOLLOW_UP_REQUESTED: types<Invoked<"FOLLOW_UP_REQUESTED">>(),
-      FOLLOW_UP_SUCCEEDED: types<Invoked<"FOLLOW_UP_SUCCEEDED">>(),
-      FOLLOW_UP_FAILED: types<Invoked<"FOLLOW_UP_FAILED">>(),
-      FOLLOW_UP_TRANSFERRED: types<Invoked<"FOLLOW_UP_TRANSFERRED">>(),
       TURN_BUDGET_SET: types<Invoked<"TURN_BUDGET_SET">>(),
     },
   },
@@ -223,7 +215,6 @@ const workflowMachine = createMachine({
         ADVANCE: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         ATTEMPT_STARTED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         ATTEMPT_SUCCEEDED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
-        ATTEMPT_BLOCKED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         ATTEMPT_FAILED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         PAUSE: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         // A person's Resume of the failed agents of a run whose other agents
@@ -242,24 +233,10 @@ const workflowMachine = createMachine({
         RESUME: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         RECOVER: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         ABORT: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
-        FOLLOW_UP_TRANSFERRED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
-      },
-    },
-    // Replay only, with the follow-up arm of `completed`: a recorded
-    // follow-up run (refer to `replayFollowUpRun`).
-    follow_up: {
-      on: {
-        FOLLOW_UP_SUCCEEDED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
-        FOLLOW_UP_FAILED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
-        FOLLOW_UP_TRANSFERRED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
-        PAUSE: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
-        ABORT: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
-        RECOVER: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
       },
     },
     completed: {
       on: {
-        FOLLOW_UP_REQUESTED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         // Completed control is final (PI-INTERACTION-022), so it refuses a
         // current abort. Builds before 2026-12-08 aborted a completed run
         // when its runtime stopped, and replay of that history still takes
@@ -295,7 +272,6 @@ function workflowLifecycle(value: StateValue): VmLifecycle {
     case "awaiting_commit": return "awaiting_commit";
     case "executing": return "executing";
     case "paused": return "paused";
-    case "follow_up": return "follow_up";
     case "completed": return "completed";
     case "failed": return "failed";
     default:
@@ -324,7 +300,7 @@ export function replayDecodedWorkflow(control: CommittedWorkflowControl): Workfl
 /** Drive values that a strict internal boundary already decoded through XState. */
 export function transitionDecodedWorkflow(
   state: WorkflowMachineState,
-  event: DecodedWorkflowEvent,
+  event: WorkflowEvent,
   proposalEncoding: WorkflowProposalEncoding = CURRENT_PROPOSAL_ENCODING,
 ): WorkflowTransitionResult {
   return driveMachine(state, { ...event, proposalEncoding, recorded: false });
@@ -336,7 +312,7 @@ export function transitionDecodedWorkflow(
  *  completed control. */
 export function transitionRecordedWorkflow(
   state: WorkflowMachineState,
-  event: DecodedWorkflowEvent,
+  event: WorkflowEvent,
   proposalEncoding: WorkflowProposalEncoding,
 ): WorkflowTransitionResult {
   return driveMachine(state, { ...event, proposalEncoding, recorded: true });

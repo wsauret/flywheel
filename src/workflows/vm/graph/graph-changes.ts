@@ -11,8 +11,6 @@ export function withNodeState(node: LogicalNode, state: GraphNodeState): Logical
     case "list": return { ...node, state };
     case "item": return { ...node, state };
     case "repeat": return { ...node, state };
-    case "while": return { ...node, state };
-    case "for": return { ...node, state };
   }
 }
 
@@ -24,8 +22,6 @@ function withNodeOrder(node: LogicalNode, order: number): LogicalNode {
     case "list": return { ...node, order };
     case "item": return { ...node, order };
     case "repeat": return { ...node, order };
-    case "while": return { ...node, order };
-    case "for": return { ...node, order };
   }
 }
 

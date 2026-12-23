@@ -229,11 +229,9 @@ const tierField = (width: number, priority: Priority) => ({
   },
 }) as const;
 
-/** The output contract of `coverage@1` for a join of `width` items. It
- *  reads no other contract, so a stored group from before the contract was
- *  pinned on the group node converts to the same contract. Its descriptions
- *  are that stored text, so they keep the retired branch words. */
-export function coverageOutput(width: number): FieldMap {
+/** The output contract of `coverage@1` for a join of `width` items. Its
+ *  descriptions keep the retired branch words, because each run pins them. */
+function coverageOutput(width: number): FieldMap {
   return {
     status: { type: "enum", values: ["full", "partial", "empty"], description: "full when the manifest holds a required target and the survey reached every one, empty when the manifest held no targets, and partial otherwise." },
     required: tierField(width, "required"),

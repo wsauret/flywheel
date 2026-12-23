@@ -187,10 +187,10 @@ function failure(
  *  its record from the same recorded definition, so it reads the same
  *  outputs. */
 function attemptContextRecipient(
-  input: Pick<AttemptExecutionInput, "attemptId" | "logicalNodeId" | "scope">,
+  input: Pick<AttemptExecutionInput, "logicalNodeId" | "scope">,
   agent: Pick<ResolvedAgent, "reads">,
 ): ContextRecipient {
-  return { attemptId: input.attemptId, nodeId: input.logicalNodeId, scope: input.scope, reads: agent.reads };
+  return { nodeId: input.logicalNodeId, scope: input.scope, reads: agent.reads };
 }
 
 /** What a reassess attempt's handoff proposes (refer to {@link readReassessment}). */

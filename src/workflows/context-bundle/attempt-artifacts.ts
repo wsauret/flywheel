@@ -1,6 +1,5 @@
 import type { ResolvedAgent } from "../definitions/agent-resolution.js";
-import { BLOCKED_WORK_ARTIFACT_ID, type AccumulatedContext, type HandoffEntry } from "./context.js";
-import { renderBlockedWork } from "../output-contract/blocked-work.js";
+import type { AccumulatedContext } from "./context.js";
 import type { FieldMap } from "../output-contract/grammar.js";
 import { renderAgentOutput } from "../output-contract/render.js";
 import { renderWorkflowRequestSection } from "./workflow-request.js";
@@ -61,14 +60,6 @@ function writerFields(writerDefinitionId: string, deps: AttemptContextBundleDeps
   }));
 }
 
-function renderPriorHandoff(entry: HandoffEntry, deps: AttemptContextBundleDeps): string {
-  // A stored blocker report renders through its dated history reader, which
-  // names the blocker reason and evidence for the reassessment. Remove this
-  // branch with the reader after 2027-04-03.
-  if (entry.writes.some(({ id }) => id === BLOCKED_WORK_ARTIFACT_ID)) return renderBlockedWork(entry.handoff);
-  return renderAgentOutput(entry.handoff, writerFields(entry.definitionId, deps));
-}
-
 /** The one rendering of what the earlier rounds of a repeat reported to an
  *  agent of one item: one line for each kept item and each dropped key,
  *  round 1 first, labeled as already reported. Empty for a recipient that
@@ -114,7 +105,7 @@ export async function buildAttemptContextBundle(
   if (request !== null) sections.push((show) => renderWorkflowRequestSection(request, show));
 
   if (context.priorHandoff) {
-    const body = renderPriorHandoff(context.priorHandoff, deps);
+    const body = renderAgentOutput(context.priorHandoff.handoff, writerFields(context.priorHandoff.definitionId, deps));
     if (body) sections.push((show) => show("phase-before", { heading: "## Output of the Phase Before", body }));
     addWriter(context.priorHandoff.entryId, context.priorHandoff.agentName, { ...context.priorHandoff.handoff });
   }

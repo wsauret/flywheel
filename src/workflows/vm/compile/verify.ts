@@ -4,11 +4,11 @@ import { WORKFLOW_INPUT_SOURCE_ID, type WorkflowDefinition } from "../../schema/
 import { authoredGuardrailLimits, compileWorkflowControl } from "./compile.js";
 import type { WorkflowTransitionResult } from "../control/commands.js";
 import { parseCommittedWorkflowControl, type CommittedWorkflowControl } from "../../control-facts/committed-control.js";
-import { identityDefinitionIds, type DefinitionIdentityOptions } from "../../control-facts/definition-identity.js";
+import type { DefinitionIdentityOptions } from "../../control-facts/definition-identity.js";
 import type { WorkflowMachineContext } from "../control/control-types.js";
-import type { DecodedWorkflowEvent } from "../../control-facts/events.js";
+import type { WorkflowEvent } from "../../control-facts/events.js";
 import type { HandoffIssue } from "../../output-contract/facts.js";
-import { inRound, listAgentCount, roundOfNodeId, type FollowUpV10, type LogicalNode, type RepeatNode } from "../../control-facts/graph-types.js";
+import { inRound, listAgentCount, roundOfNodeId, type LogicalNode, type RepeatNode } from "../../control-facts/graph-types.js";
 import { SAMPLED_LAUNCH, SAMPLED_LAUNCH_ITEMS, sampleItems } from "../graph/list-expansion.js";
 import { requireReducer } from "../../reducers/registry.js";
 import { structuralFindings, WorkflowStructureRejectedError } from "../graph/structural-admission.js";
@@ -46,16 +46,6 @@ function uncertainty(name: VerificationUncertaintyKind, target: string | null, d
   return { name, target, detail };
 }
 
-function followUps(root: FollowUpV10 | null): readonly FollowUpV10[] {
-  const result: FollowUpV10[] = [];
-  let current = root;
-  while (current) {
-    result.push(current);
-    current = current.then;
-  }
-  return result;
-}
-
 /** The structural defects of one control: everything structural admission
  *  finds, the `impossible_join` of a join that no group can fold among them,
  *  plus the defects that read node states, which admission never reads
@@ -64,7 +54,6 @@ function structuralDefects(control: CommittedWorkflowControl): WorkflowVerificat
   const findings: WorkflowVerificationFinding[] = [...structuralFindings(control)];
   const graph = control.graph;
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-  const definitions = new Set(identityDefinitionIds(control.definitionIdentity));
 
   for (const edge of graph.dependencies) {
     if (byId.get(edge.dependsOn)?.state._tag === "cancelled") {
@@ -76,12 +65,6 @@ function structuralDefects(control: CommittedWorkflowControl): WorkflowVerificat
   for (const node of graph.nodes) {
     if (node.workflowDefinitionId !== workflowId || node.ownership.workflowDefinitionId !== workflowId) {
       findings.push(witnessed("invalid_parent_ownership", node.id, `Node "${node.id}" does not belong to workflow "${workflowId}".`, []));
-    }
-    const references = node.kind === "agent" ? followUps(node.followUpV10 ?? null) : [];
-    for (const reference of references) {
-      if (!definitions.has(reference.step)) { // stored key of control v10
-        findings.push(witnessed("invalid_then_target", reference.step, `Follow-up target "${reference.step}" is not in the compiled definition identity.`, [])); // stored key of control v10
-      }
     }
   }
   return findings;
@@ -159,12 +142,6 @@ function syntheticHandoff(
   const handoff: SyntheticHandoff = {};
   const agent = node.kind === "agent" && node.definitionId === definitionId;
   for (const candidate of control.graph.nodes) {
-    if (candidate.kind === "while" && candidate.evaluator.step === definitionId) { // stored key of control v10
-      handoff[candidate.evaluator.field] = positive ? `continue-${candidate.iteration}` : "";
-    }
-    if (candidate.kind === "for" && candidate.source.step === definitionId) { // stored key of control v10
-      handoff[candidate.source.field] = positive ? [{ synthetic: true }] : [];
-    }
     if (!agent) continue;
     if (candidate.kind === "repeat" && candidate.loop._tag === "while" && evaluates(candidate, node)) {
       handoff[candidate.loop.field] = positive ? `continue-${roundOfNodeId(node.id)?.round ?? 1}` : "";
@@ -179,11 +156,6 @@ function syntheticHandoff(
     // items are already empty or not empty as the condition needs.
     if ((candidate.kind === "agent" || candidate.kind === "phase" || candidate.kind === "list") && candidate.condition?._tag === "field" && candidate.condition.nodeId === node.id) {
       handoff[candidate.condition.field] ??= positive ? "present" : "";
-    }
-  }
-  if (node.kind === "agent") {
-    for (const reference of followUps(node.followUpV10 ?? null)) {
-      if (reference.when) handoff[reference.when] = positive ? "present" : "";
     }
   }
   return items === 0 ? handoff : { ...handoff, ...joinReport(control, node, definitionId, items) };
@@ -239,14 +211,14 @@ function addedRoundsSucceed(start: CommittedWorkflowControl, scope: OutcomeScope
   };
 }
 
-function syntheticEvents(result: WorkflowTransitionResult, scope: OutcomeScope = EVERY_OUTCOME): readonly DecodedWorkflowEvent[] {
+function syntheticEvents(result: WorkflowTransitionResult, scope: OutcomeScope = EVERY_OUTCOME): readonly WorkflowEvent[] {
   const context = result.state.context;
   if (result.command.kind === "commit") {
     const pending = context.pending;
     if (!pending) throw new Error("Workflow verifier received a commit command without a pending proposal");
     return [{ type: "COMMIT_SUCCEEDED", proposalId: pending.proposalId, aggregateSeq: pending.proposedCommitted.aggregateSeq }];
   }
-  const preparation: DecodedWorkflowEvent[] = result.command.kind === "prepare_attempt" ? [{
+  const preparation: WorkflowEvent[] = result.command.kind === "prepare_attempt" ? [{
     type: "ATTEMPT_STARTED",
     attemptId: result.command.attempt.attemptId,
     conversationId: `verification:${result.command.attempt.attemptId}`,
@@ -261,7 +233,7 @@ function syntheticEvents(result: WorkflowTransitionResult, scope: OutcomeScope =
   const node = context.committed.graph.nodes.find(({ id }) => id === attempt.logicalNodeId);
   if (!node) return [{ type: "ABORT", reason: "synthetic terminal" }];
   const conversationId = attempt.conversationId ?? `verification:${attempt.id}`;
-  const success = (handoff: SyntheticHandoff, issues?: readonly HandoffIssue[]): DecodedWorkflowEvent => ({
+  const success = (handoff: SyntheticHandoff, issues?: readonly HandoffIssue[]): WorkflowEvent => ({
     type: "ATTEMPT_SUCCEEDED",
     outcome: { attemptId: attempt.id, conversationId, handoff, reassessment: null, ...(issues === undefined ? {} : { issues }) },
   });
@@ -280,7 +252,7 @@ function syntheticEvents(result: WorkflowTransitionResult, scope: OutcomeScope =
   const delivered = readJoin(context.committed, node, attempt.definitionId)?.reducer.listsDeliveredIssues === true
     ? [success(positive, [{ path: "(root)", message: "synthetic issue" }])]
     : [];
-  const retry: DecodedWorkflowEvent = {
+  const retry: WorkflowEvent = {
     type: "ATTEMPT_FAILED",
     failure: { attemptId: attempt.id, kind: "handoff", reason: `synthetic retry ${attempt.iteration}`, conversationId },
   };
@@ -380,11 +352,7 @@ function missingOwnershipFinding(value: UnparsedControl): WorkflowVerificationFi
 
 /** `reassessSlot` states whether a reassessment, whose model-authored
  *  proposal changes the remaining work, can run: a repeat with a `reassess`
- *  phase, or a `for` node of control from before phases whose follow-up
- *  position can be a `reassess` slot. An authored workflow knows it from its
- *  resolved agents. Control from before phases kept one body shape for
- *  `then`, `reassess`, and a sequence of two records, so control alone can
- *  only say that the second record of a body of two might be one. */
+ *  phase. */
 function verificationUncertainties(control: CommittedWorkflowControl, reassessSlot: boolean): WorkflowVerificationUncertainty[] {
   const result = [
     uncertainty("runtime_handoff_values", null, "Synthetic handoffs cover empty and positive values, not every runtime value."),
@@ -394,7 +362,7 @@ function verificationUncertainties(control: CommittedWorkflowControl, reassessSl
   ];
   const byId = new Map(control.graph.nodes.map((node) => [node.id, node]));
   for (const node of control.graph.nodes) {
-    if (node.kind === "for" || (node.kind === "repeat" && node.loop._tag === "each")) {
+    if (node.kind === "repeat" && node.loop._tag === "each") {
       result.push(uncertainty("runtime_for_array_size", node.id, "The verifier samples empty and one-item lists; the runtime list length is dynamic."));
     }
     if (node.kind === "repeat" && node.loop._tag === "while") {
@@ -419,7 +387,7 @@ function verificationUncertainties(control: CommittedWorkflowControl, reassessSl
 /** Whether a control can run a reassessment (refer to
  *  `verificationUncertainties`). */
 function controlReassesses(control: CommittedWorkflowControl): boolean {
-  return control.graph.nodes.some((node) => (node.kind === "for" && node.body.length === 2) || (node.kind === "repeat" && node.loop._tag === "each" && node.loop.reassess !== null));
+  return control.graph.nodes.some((node) => node.kind === "repeat" && node.loop._tag === "each" && node.loop.reassess !== null);
 }
 
 function* verifyControlWork(control: CommittedWorkflowControl, reassessSlot: boolean): Generator<void, WorkflowVerificationReport> {
@@ -481,10 +449,11 @@ function* verifyControlWork(control: CommittedWorkflowControl, reassessSlot: boo
   }
 
   for (const node of control.graph.nodes) {
-    const bound = node.kind === "while" ? node.maxIterations : node.kind === "repeat" && node.loop._tag === "while" ? node.loop.max : undefined;
-    if (bound !== undefined && (node.kind === "while" || node.kind === "repeat")) {
-      const round = roundCounter(node);
-      const name = node.kind === "while" ? `While node "${node.id}"` : `Repeat node "${node.id}"`;
+    if (node.kind !== "repeat") continue;
+    const name = `Repeat node "${node.id}"`;
+    if (node.loop._tag === "while") {
+      const bound = node.loop.max;
+      const round = latestRoundOf(node);
       const reaches = (context: WorkflowMachineContext, past: (count: number) => boolean): boolean => {
         const controls = context.pending ? [context.committed, context.pending.proposedCommitted] : [context.committed];
         return controls.some((candidate) => past(round(candidate)));
@@ -496,8 +465,7 @@ function* verifyControlWork(control: CommittedWorkflowControl, reassessSlot: boo
       const exceeded = exploration.contexts.some((context) => reaches(context, (count) => count > bound));
       if (exceeded) defects.push(witnessed("while_bound_exceeded", node.id, `${name} exceeded its authored bound.`, []));
     }
-    if (node.kind === "for" || (node.kind === "repeat" && node.loop._tag === "each")) {
-      const name = node.kind === "for" ? `For node "${node.id}"` : `Repeat node "${node.id}"`;
+    if (node.loop._tag === "each") {
       findings.push(proved("array_bounded_for", node.id, `${name} expands only from its runtime source list.`, reached.get(node.id) ?? []));
     }
   }
@@ -510,12 +478,10 @@ function* verifyControlWork(control: CommittedWorkflowControl, reassessSlot: boo
   });
 }
 
-/** How far one loop got in a control: the iteration of a `while` node of
- *  control from before phases, or the latest round of a repeat. */
-function roundCounter(loop: Extract<LogicalNode, { kind: "while" | "repeat" }>): (control: CommittedWorkflowControl) => number {
-  return (control) => loop.kind === "while"
-    ? control.graph.nodes.reduce((count, item) => item.kind === "while" && item.id === loop.id ? Math.max(count, item.iteration) : count, 0)
-    : control.graph.nodes.reduce((count, item) => item.ownership._tag === "round" && item.ownership.parentNodeId === loop.id ? Math.max(count, item.ownership.round) : count, 0);
+/** The latest round of a repeat that a control holds. */
+function latestRoundOf(repeat: RepeatNode): (control: CommittedWorkflowControl) => number {
+  return (control) => control.graph.nodes.reduce((count, item) =>
+    item.ownership._tag === "round" && item.ownership.parentNodeId === repeat.id ? Math.max(count, item.ownership.round) : count, 0);
 }
 
 /** Verify compiled runtime control with structural checks and production-machine graph exploration. */

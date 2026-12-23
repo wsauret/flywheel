@@ -80,21 +80,6 @@ describe("workflow VM resume and drift preflight", () => {
     } })
     expect(driftVm.events().at(-1)?.type).toBe("definition.drift_rejected")
     expect(workers).toBe(0)
-
-    const legacyVm = new SqliteVmDriver()
-    drivers.push(legacyVm)
-    await legacyVm.initializeLegacy()
-    const preCutover = await host(legacyVm, "operator_resume", async () => {
-      workers += 1
-      throw new Error("worker must not start")
-    }).run()
-    expect(legacyVm.events()).toHaveLength(0)
-    expect(legacyVm.store.read({ aggregateId: legacyVm.sessionAggregateId }).some(({ type }) => type === "queue.created")).toBe(true)
-    expect(preCutover).toMatchObject({
-      kind: "failed",
-      failure: { kind: "malformed_state", message: expect.stringContaining("missing_root") },
-    })
-    expect(workers).toBe(0)
   })
 
   it("adopts changed skill content before resuming workers", async () => {

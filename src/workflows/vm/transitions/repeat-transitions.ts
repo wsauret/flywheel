@@ -1,5 +1,4 @@
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js";
-import type { WorkflowProposalEncoding } from "../../control-facts/events.js";
 import { applyGraphChanges, listJoin, replaceNode, withNodeState, type GraphChange } from "../graph/graph-changes.js";
 import { inRound, repeatRun, roundOfNodeId, type Attempt, type LogicalNode, type RepeatNode } from "../../control-facts/graph-types.js";
 import { isNonEmpty, normalizedSignal } from "../graph/loop-signal.js";
@@ -204,17 +203,17 @@ export function openRepeat(control: CommittedWorkflowControl, repeat: RepeatNode
 }
 
 /** Advance one running repeat. When the evaluator of a `while` repeat stops
- *  it, the rest of the round is skipped. From encoding 11 the evaluator of
- *  the last round, `max`, also stops it, so the repeat ends on its check and
- *  never on a repair that no check follows; before it, the rest of that
- *  round ran. Once the latest round is terminal, the repeat fails when the
- *  round did not complete, completes when it stopped, reached `max`, or ran
- *  its last item, and otherwise starts the next round. */
-export function advanceRepeat(control: CommittedWorkflowControl, repeat: RepeatNode, encoding: WorkflowProposalEncoding): CommittedWorkflowControl {
+ *  it, the rest of the round is skipped. The evaluator of the last round,
+ *  `max`, also stops it, so the repeat ends on its check and never on a
+ *  repair that no check follows. Once the latest round is terminal, the
+ *  repeat fails when the round did not complete, completes when it stopped,
+ *  reached `max`, or ran its last item, and otherwise starts the next
+ *  round. */
+export function advanceRepeat(control: CommittedWorkflowControl, repeat: RepeatNode): CommittedWorkflowControl {
   const round = latestRound(control, repeat);
   if (round === 0) return replaceNode(control, repeat.id, (node) => withNodeState(node, { _tag: "completed" }));
   const decided = evaluatorDecision(control, repeat, round);
-  const lastCheck = encoding >= 11 && repeat.loop._tag === "while" && round >= repeat.loop.max;
+  const lastCheck = repeat.loop._tag === "while" && round >= repeat.loop.max;
   const stopped = decided !== undefined && (decided.decision !== "live" || lastCheck);
   const run = repeatRun(control.graph, repeat.id);
   let current = stopped ? skipRestOfRound(control, roundNodes(control, repeat.id, round, run), "The repeat stopped") : control;

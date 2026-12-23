@@ -5,7 +5,7 @@ import type { Attempt, LogicalNode } from "../../control-facts/graph-types.js";
 import { workflowTree } from "./view-tree.js";
 
 function workflowState(status: CommittedWorkflowControl["status"]): WorkflowView["status"] {
-  return status === "ready" ? "idle" : status === "executing" ? "running" : status === "follow_up" ? "completed" : status;
+  return status === "ready" ? "idle" : status === "executing" ? "running" : status;
 }
 
 /** One attempt as a row of the workflow view. */
@@ -15,7 +15,7 @@ function attemptRow(attempt: Attempt, node: LogicalNode, agent: ResolvedAgent): 
     definitionId: attempt.definitionId,
     briefId: agent.briefId,
     workflowDefinitionId: attempt.workflowDefinitionId,
-    name: node.kind === "agent" && attempt.definitionId === node.definitionId ? node.name : agent.name,
+    name: node.kind === "agent" ? node.name : agent.name,
     status: attempt.state._tag,
     writes: agent.writes.map(({ id }) => id),
     resumeRevertCount: attempt.resumeRevertCount,
@@ -43,12 +43,11 @@ export function flattenWorkflowView(control: CommittedWorkflowControl, agents: R
   const cursor = attempts.findIndex(({ status }) => status === "pending" || status === "running");
   return {
     attempts,
-    tree: workflowTree(control, (id) => requireAgent(agents, id).name),
+    tree: workflowTree(control),
     cursor: cursor < 0 ? attempts.length : cursor,
     status: workflowState(control.status),
     mutationLog: [],
     maxAttempts: control.guardrails.maxAttempts,
-    ...(control.followUp === null ? {} : { followUpConversationId: control.followUp.conversationId }),
   };
 }
 
@@ -65,9 +64,7 @@ export function workflowViewForProposal(
   const insertedByActor = new Map<string, string[]>();
   for (const attempt of control.attempts) {
     if (currentIds.has(attempt.id)) continue;
-    // The next record of a `then` chain or a `for` body of control from
-    // before phases is authored work of its file. Remove after 2027-04-30.
-    const actor = attempt.provenance._tag === "followUpV10" ? "authored" : attempt.provenance._tag;
+    const actor = attempt.provenance._tag;
     const ids = insertedByActor.get(actor) ?? [];
     ids.push(attempt.id);
     insertedByActor.set(actor, ids);

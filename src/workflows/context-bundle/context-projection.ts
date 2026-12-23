@@ -12,7 +12,7 @@ import {
   type ContextAccumulator,
   type ContextRecipient,
 } from "./context.js"
-import { accumulatedEntry, addendumRecord, parseWorkflowContextFact, WORKFLOW_CONTEXT_FACT_TYPES, type HydrateAttachments } from "./context-facts.js"
+import { addendumRecord, parseWorkflowContextFact, WORKFLOW_CONTEXT_FACT_TYPES, type HydrateAttachments } from "./context-facts.js"
 import { hydrateStoredAttachment } from "../../infra/substrate/stored-images.js"
 import type { ContentResolver } from "../../infra/substrate/runtime-facts/tool-content.js"
 
@@ -89,15 +89,13 @@ function reduceContextEvent(state: ContextProjectionState, event: StoredFact, to
         ? { ...fact.payload, attachments: hydrate(fact.payload.attachments), timestamp: event.timestamp }
         : { ...fact.payload, timestamp: event.timestamp })
       break
-    case "context.accumulated": {
-      const { entry, scope } = accumulatedEntry(fact)
-      state.accumulator.accumulate(entry, scope)
+    case "context.accumulated":
+      state.accumulator.accumulate(fact.payload.entry, fact.payload.scope)
       break
-    }
     case "step_context.input.added": {
       const record = addendumRecord(fact, hydrate)
       if (record.kind === "addressed") state.accumulator.address(record.addendum, event)
-      else state.accumulator.add(record.addendum, event, record.scope)
+      else state.accumulator.add(record.addendum, event)
       break
     }
   }

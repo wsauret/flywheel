@@ -336,38 +336,6 @@ describe("workflow VM host", () => {
     expect(await result).toMatchObject({ kind: "completed" })
   })
 
-  it("returns the committed insertion refusal after successful work, including on reattach", async () => {
-    // Only a run from before phases inserts attempts: its `then` chain is
-    // the history arm of its agent node.
-    const continued = workflow
-    const facts = initialFacts(continued).map((event) => {
-      const fact = parseWorkflowSessionFact({ type: event.type, version: event.version, actor: event.actor, payload: event.payload })
-      if (fact.type !== "workflow.control.initialized") return event
-      const { control } = fact.payload
-      const nodes = control.graph.nodes.map((node) => node.kind === "agent" ? { ...node, followUpV10: { step: "work", when: null, then: null } } : node)
-      return { ...event, payload: { control: { ...control, graph: { ...control.graph, nodes }, guardrails: { ...control.guardrails, maxAttempts: 1 } } } }
-    })
-    const store = createMemoryStore(facts)
-    const published: WorkflowRuntimeEvent[] = []
-    const host = testHost(store, {
-      workflow: continued,
-      emit: (event) => { published.push(event) },
-      attemptRunner: {
-        run: async (input, active) => ({
-          kind: "success", attemptId: input.attemptId, conversationId: active.conversationId,
-          handoff: { summary: "Source completed" }, reassessment: null,
-        }),
-      },
-    })
-    const expected = {
-      kind: "failed",
-      failure: { kind: "workflow", message: 'Workflow control "then" rejected insert_after: max queue length (1)' },
-    }
-    expect(await host.run()).toMatchObject(expected)
-    expect(published.at(-1)).toEqual({ type: "workflow.run.failed", data: { reason: expected.failure.message, attemptsCompleted: 1 } })
-    expect(await testHost(store, { workflow: continued }).run()).toMatchObject(expected)
-  })
-
   it("yields to a queued control input and heartbeat without changing committed fact order", async () => {
     const store = createMemoryStore(initialFacts(sequentialWorkflow))
     const order: string[] = []
@@ -475,34 +443,23 @@ describe("workflow VM host", () => {
     expect(await retiredAcross(messages, wideControl(4), running, wideBindings)).toEqual(["for-t2", "for-t3"])
   })
 
-  it("delivers whole-workflow and logical step messages to a flat follow-up and keeps their cells while the attempt continues", async () => {
-    // Only a run from before phases runs a follow-up as a second attempt of
-    // its node: the `then` chain is the history arm of its agent node.
+  it("delivers messages to the workflow and to an agent when it starts, and keeps their cells while its attempt continues", async () => {
     const bindings = resolveWorkflowAgents(sequentialWorkflow)
     const compiled = compileWorkflowControl(sequentialWorkflow, bindings, { skills: fixtureSkills })
-    const [work] = compiled.graph.nodes
-    if (work?.kind !== "agent") throw new Error("The sequential workflow starts with an agent")
-    const continued = {
-      ...compiled,
-      graph: { ...compiled.graph, nodes: [{ ...work, followUpV10: { step: "review", when: null, then: null } }], dependencies: [] },
-      attempts: compiled.attempts.filter(({ logicalNodeId }) => logicalNodeId === work.id),
-      guardrails: { ...compiled.guardrails, attemptMutationsUsed: compiled.guardrails.attemptMutationsUsed.filter(({ attemptId }) => attemptId.startsWith(`${work.id}:`)) },
-    }
-    const afterWork = drive(continued, () => ({ handoff: { summary: "done" } }), (control) => control.attempts.length === 2)
+    const afterWork = drive(compiled, () => ({ handoff: { summary: "done" } }), (control) => control.attempts[0]?.state._tag === "completed")
     const control = startNext(afterWork)
     const running = flattenWorkflowView(control, bindings)
-    const owner = "host-sequential:node:1"
-    expect(startedAgents(running)).toMatchObject([{ agent: { nodeId: owner }, attemptId: control.attempts[1]!.id }])
+    const owner = "host-sequential:node:2"
+    expect(startedAgents(running)).toMatchObject([{ agent: { id: owner }, attemptId: control.attempts[1]!.id }])
     const message = { key: "answer", source: { kind: "parent" as const, name: "Chat" }, text: "Accept the recommendation.", addressedTo: [{ _tag: "workflow" }] as const }
-    const targeted = { ...message, key: "targeted", addressedTo: [{ _tag: "agent" as const, nodeId: owner, definitionId: "work" }] as const }
+    const targeted = { ...message, key: "targeted", addressedTo: [{ _tag: "agent" as const, nodeId: owner, definitionId: "review" }] as const }
     expect(addressReachesStartedAgent(running, { addressedTo: message.addressedTo, label: "the workflow" })).toBe(true)
-    expect(addressReachesStartedAgent(running, { addressedTo: targeted.addressedTo, label: "agent work" })).toBe(true)
+    expect(addressReachesStartedAgent(running, { addressedTo: targeted.addressedTo, label: "agent review" })).toBe(true)
     expect(await retiredAcross([message, targeted], control, control, bindings)).toEqual([])
     expect(await retiredAcross([message, targeted], control, interrupt(control), bindings)).toEqual([])
     const settled = drive(afterWork, () => ({ handoff: { summary: "reviewed" } }))
     expect(await retiredAcross([message, targeted], control, settled, bindings)).toEqual(["answer", "targeted"])
   })
-
 })
 
 describe("workflow runtime publisher", () => {

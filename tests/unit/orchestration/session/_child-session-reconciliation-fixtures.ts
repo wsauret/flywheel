@@ -10,10 +10,9 @@ import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../.
 import { redactMessage } from "../../../../src/orchestration/session/conversation/redact-message.js"
 import { initializedWorkflowFacts } from "../../../helpers/workflow-root-fixtures"
 import { WorkflowSessionFactSchema, parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts"
-import { committedWorkflowEvent, workflowRootControl } from "../../../../src/workflows/control-facts/family"
+import { committedWorkflowEvent } from "../../../../src/workflows/control-facts/family"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold"
 import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition"
-import thenHistories from "./golden/then-continuation-histories.json"
 import { reconcileChildSessionCompletions } from "../../../../src/orchestration/session/control/children/child-session-reconciliation"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications"
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
@@ -29,10 +28,8 @@ interface SetupOptions {
   readonly taskInput?: { readonly summary?: string }
   /** Publish the parent as a store written before `session.created` v4 would. */
   readonly historicalParent?: true
-  readonly refusal?: true
   readonly runtimeOrigin?: true
   readonly survey?: Parameters<typeof completedSurveyFacts>[0]
-  readonly rejectedContinuation?: true
   /** The source fields of the recorded call, or the historical top-level id. */
   readonly callSource?: { readonly [field: string]: unknown }
 }
@@ -69,10 +66,8 @@ export async function setupWorkflowParent(store: LocalSqliteEventStore, projectR
   } else await recordWorkflowCall(store, parentSessionId, toolUseId, input)
   const decodeWorkflowFact = Schema.decodeUnknownSync(WorkflowSessionFactSchema)
   let facts = terminalWorkflowFacts(description, status).map((fact) => decodeWorkflowFact(fact))
-  if (options.refusal) facts = refusedContinuationFacts()
   let conversationSequence = 0
   if (options.survey) facts = await completedSurveyFacts(options.survey, () => `survey-conversation-${++conversationSequence}`)
-  if (options.rejectedContinuation) facts = historicalGatedCompletionFacts()
   await publishHistory(manager, store, {
     id: `child${suffix}`,
     description,
@@ -91,7 +86,7 @@ export async function setupWorkflowParent(store: LocalSqliteEventStore, projectR
 async function publishHistory(manager: SessionManager, store: LocalSqliteEventStore, input: WorkflowPublication): Promise<void> {
   const root = input.facts.find((fact) => fact.type === "workflow.control.initialized")
   if (!root || root.type !== "workflow.control.initialized") throw new Error("Expected a workflow root")
-  const initialCount = workflowRootControl(root).aggregateSeq
+  const initialCount = root.payload.control.aggregateSeq
   await manager.publishWorkflow({ ...input, facts: input.facts.slice(0, initialCount) })
   let pending: typeof input.facts[number][] = []
   const proposalFor = (terminal: Extract<typeof input.facts[number], { type: "workflow.control.committed" }>) => {
@@ -187,19 +182,6 @@ export function terminalWorkflowFacts(description: string, status: "completed" |
     }
     return fact
   })
-}
-
-/** A completed gated chain in the flat view format, before tree publication:
- *  the facts that the last build before phases wrote for a `then` follow-up
- *  whose condition did not hold. */
-export function historicalGatedCompletionFacts() {
-  return thenHistories.gatedCompletion.map((fact) => parseWorkflowSessionFact(fact))
-}
-
-/** A failed run whose `then` follow-up the queue limit refused: the facts
- *  that the last build before phases wrote. */
-export function refusedContinuationFacts() {
-  return thenHistories.refusedContinuation.map((fact) => parseWorkflowSessionFact(fact))
 }
 
 export async function recordTerminalResult(store: LocalSqliteEventStore, parentSessionId: string, toolUseId: string, message: string): Promise<void> {

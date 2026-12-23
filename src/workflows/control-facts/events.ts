@@ -1,13 +1,5 @@
 import { Schema } from "effect";
-import {
-  BudgetLimitKindSchema,
-  CommittedWorkflowControlSchema,
-  FollowUpTransferPayloadSchema,
-  IdentifiedFollowUpIdentitySchema,
-  type FollowUpIdentity,
-} from "./committed-control.js";
-import { ReassessmentChangeV3Schema, SharedEventArmsV3 } from "./historical-codecs.js";
-import { DurableFollowUpInputSchema } from "../../infra/substrate/events/chat-input-schema.js";
+import { BudgetLimitKindSchema, CommittedWorkflowControlSchema } from "./committed-control.js";
 import { HandoffIssueSchema } from "./graph-types.js";
 import { TurnBudgetSchema } from "../../infra/definitions/turn-budget.js";
 
@@ -53,14 +45,10 @@ const attemptFailureSchema = <Fields extends typeof AttemptFailureV14Fields>(fie
 const AttemptFailureV14Schema = attemptFailureSchema(AttemptFailureV14Fields);
 const AttemptFailureSchema = attemptFailureSchema(AttemptFailureFields);
 
-// The reassessment vocabulary. A change of control from before phases holds
-// the same shape in every encoding, so a reassessment that a stored workflow
-// recorded and one that a history arm proposes read the same way.
-// The item changes edit the remaining items of a repeat over items, by item
-// id, in order; only encoding 10 and later hold them.
+// The reassessment vocabulary. Each change edits the remaining items of a
+// repeat over items, by item id, in order.
 const ItemChangeFields = { repeatNodeId: IdSchema, reason: Schema.NonEmptyString };
 export const ReassessmentChangeSchema = Schema.Union([
-  ...ReassessmentChangeV3Schema.members,
   Schema.Struct({ kind: Schema.Literal("drop_item"), ...ItemChangeFields, itemId: IdSchema }),
   Schema.Struct({ kind: Schema.Literal("replace_item"), ...ItemChangeFields, itemId: IdSchema, item: Schema.Json }),
   Schema.Struct({ kind: Schema.Literal("insert_item"), ...ItemChangeFields, afterItemId: IdSchema, item: Schema.Json }),
@@ -73,8 +61,7 @@ const ReassessmentProposalSchema = Schema.Struct({
   changes: Schema.NonEmptyArray(ReassessmentChangeSchema),
 });
 
-// Remove after 2027-10-17. The outcome of encodings 10 to 13, which predate
-// delivered handoffs.
+// The outcome of encoding 13, which predates delivered handoffs.
 const AttemptOutcomeV13Schema = Schema.Struct({
   attemptId: IdSchema,
   conversationId: Schema.NullOr(IdSchema),
@@ -93,17 +80,6 @@ const AttemptOutcomeSchema = Schema.Struct({
    *  contract accepted, and in every outcome recorded before 2026-11-11. */
   issues: Schema.optionalKey(Schema.Array(HandoffIssueSchema)),
   toolUses: Schema.optionalKey(NonNegativeIntSchema),
-});
-
-// Dated history, removed after 2027-04-03. A build before blocked retirement
-// committed ATTEMPT_BLOCKED when an agent handed off `outcome.state: "blocked"`.
-// `handoff` is that canonical evidence, with its own reason and evidence.
-// Replay still reads the event so a stored corrective chain resumes through its
-// reassess agent. No current writer proposes it: see NewWorkflowProposalEvent.
-const AttemptBlockedSchema = Schema.Struct({
-  attemptId: IdSchema,
-  conversationId: Schema.NullOr(IdSchema),
-  handoff: Schema.Record(Schema.String, Schema.Unknown),
 });
 
 // Remove after 2027-05-29. The start of encodings 14 and earlier, which
@@ -149,18 +125,6 @@ const proposalEventArmsBeforeRecover = <Started extends Schema.Top, Outcome exte
     outcome,
   }),
   Schema.Struct({
-    type: Schema.Literal("ATTEMPT_BLOCKED"),
-    blocked: AttemptBlockedSchema,
-    // Definition id of the authored continuation eligible to receive this
-    // blocker: the unconditional next unit whose definition writes a
-    // reassessment handoff. Null when no eligible continuation exists and the
-    // workflow has no configured corrective continuation. The pure machine
-    // definitions, so the host resolves this from the definitions the run is
-    // pinned to and `blockAttempt` verifies it against the authored graph
-    // before it routes.
-    correctiveDefinitionId: Schema.NullOr(IdSchema),
-  }),
-  Schema.Struct({
     type: Schema.Literal("ATTEMPT_FAILED"),
     failure,
   }),
@@ -172,38 +136,6 @@ const AbortEventSchema = Schema.Struct({
   reason: Schema.NonEmptyString,
 });
 
-// Replay-only history with no removal date. A build before 2026-10-03 ran a
-// person's follow-up request in the workflow conversation, and only
-// encodings 13 and earlier hold one: encoding 14 came after the last producer.
-// Completed workflows stay viewable (PI-INTERACTION-022), and the conversion
-// in v0.1.0 to v0.1.7 left an unprovable follow-up with its bytes, so a recorded
-// follow-up run replays for the life of the store (ARCH-WORKFLOWS-032).
-const FollowUpRunEventArms = [
-  Schema.Struct({
-    type: Schema.Literal("FOLLOW_UP_REQUESTED"),
-    input: DurableFollowUpInputSchema,
-    identity: IdentifiedFollowUpIdentitySchema,
-    conversationId: IdSchema,
-    requestSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("FOLLOW_UP_SUCCEEDED"),
-    conversationId: IdSchema,
-    requestSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("FOLLOW_UP_FAILED"),
-    reason: Schema.NonEmptyString,
-    conversationId: IdSchema,
-    requestSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-  }),
-] as const;
-const FollowUpRunEventSchema = Schema.Union(FollowUpRunEventArms);
-
-const FollowUpTransferEventSchema = Schema.Struct({
-  type: Schema.Literal("FOLLOW_UP_TRANSFERRED"),
-  ...FollowUpTransferPayloadSchema.fields,
-});
 /** A person's Resume. `readers` holds, for each agent record id, the node
  *  ids of the outputs that its record declares in `reads`, and whether it
  *  writes a transient artifact, which the agent after it reads as its prior
@@ -247,7 +179,6 @@ export const WorkflowProposalEventSchema = Schema.Union([
   ResumeEventSchema,
   RecoverEventSchema,
   AbortEventSchema,
-  FollowUpTransferEventSchema,
   TurnBudgetSetEventSchema,
 ]);
 
@@ -258,24 +189,17 @@ export const WorkflowProposalEventV14Schema = Schema.Union([
   ResumeEventV14Schema,
   RecoverEventSchema,
   AbortEventSchema,
-  FollowUpTransferEventSchema,
 ]);
 
-// Dated history, removed after 2027-10-17, the latest date of the versions
-// it serves. Proposals of encodings 10 to 13 hold the current event with two
-// exceptions. First, a RESUME that carries no reader map and a RECOVER that
-// names no progressed attempt decode as `readers: {}` and `progressed: []`,
-// their exact meaning, because no version before 14 reruns a reader
-// (`normalizeHistoricalWorkflowEvent`). Second, they also hold the follow-up
-// run arms, which the current event does not. Those arms have no removal
-// date, so the removal of this union keeps a reader that decodes them.
+// Proposals of encoding 13 hold the current event with two exceptions: a RESUME
+// that carries no reader map and a RECOVER that names no progressed attempt
+// (refer to `normalizeProposalEventV13`). v0.1.0 and v0.1.1 wrote it, and no
+// migration rewrites it, because strict replay proves the recorded bytes.
 export const WorkflowProposalEventV13Schema = Schema.Union([
   ...proposalEventArmsBeforeRecover(AttemptStartedV14Schema, AttemptOutcomeV13Schema, AttemptFailureV14Schema, PauseEventV14Schema),
-  SharedEventArmsV3[7],
-  SharedEventArmsV3[8],
+  Schema.Struct({ type: Schema.Literal("RESUME") }),
+  Schema.Struct({ type: Schema.Literal("RECOVER") }),
   AbortEventSchema,
-  ...FollowUpRunEventArms,
-  FollowUpTransferEventSchema,
 ]);
 
 const WorkflowEventSchema = Schema.Union([
@@ -296,11 +220,6 @@ export type AttemptOutcome = typeof AttemptOutcomeSchema.Type;
 export type AttemptFailure = typeof AttemptFailureSchema.Type;
 export type ReassessmentProposal = typeof ReassessmentProposalSchema.Type;
 export type WorkflowProposalEvent = typeof WorkflowProposalEventSchema.Type;
-/** An event a current writer may propose. An agent that cannot finish messages
- *  its parent instead of stopping, so `ATTEMPT_BLOCKED` is replay history only.
- *  The current encoding holds no follow-up run, so a terminal fact that
- *  proposes one at that encoding fails its strict decode. */
-export type NewWorkflowProposalEvent = Exclude<WorkflowProposalEvent, { type: "ATTEMPT_BLOCKED" }>;
 export type WorkflowEvent = typeof WorkflowEventSchema.Type;
 
 /** The `workflow.control.committed` version whose semantics a proposal
@@ -308,25 +227,32 @@ export type WorkflowEvent = typeof WorkflowEventSchema.Type;
  *  version. Version 15 records budgets: the effective turn budget of each
  *  started attempt, the turn budget of a Resume, the budget-end mark of a
  *  failure, the budget pause and its lift, and the budget that a Resume
- *  gives the agents it hands back in a run that executes. Version 14 names the progressed attempts of a RECOVER and
- *  continues an agent whose conversation overflowed after tool calls.
- *  Version 12 fails a named phase when an agent failed, also when
- *  it has a join. Version 11 ends a `while` repeat on its check. Version 10
- *  names new nodes of a list `item` and `phase` and holds repeat item changes. */
-export type WorkflowProposalEncoding = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+ *  gives the agents it hands back in a run that executes. Version 14 names
+ *  the progressed attempts of a RECOVER and continues an agent whose
+ *  conversation overflowed after tool calls. */
+export type WorkflowProposalEncoding = 13 | 14 | 15;
 export const CURRENT_PROPOSAL_ENCODING = 15;
 
-/** Whether a proposal of `encoding` holds the current event shape. Versions
- *  2 through 14 hold frozen historical shapes. */
-export function holdsCurrentEvent(encoding: WorkflowProposalEncoding): encoding is 15 {
-  return encoding === CURRENT_PROPOSAL_ENCODING;
+/** The current event of a decoded event of encoding 13. No version before 14
+ *  reruns a reader or resets a restart count, so an empty reader map and an
+ *  empty list of progressed attempts state its exact meaning. */
+export function normalizeProposalEventV13(event: typeof WorkflowProposalEventV13Schema.Type): WorkflowProposalEvent {
+  switch (event.type) {
+    case "RESUME": return { type: "RESUME", readers: {} };
+    case "RECOVER": return { type: "RECOVER", progressed: [] };
+    default: return event;
+  }
 }
 
-type FollowUpRunEvent = typeof FollowUpRunEventSchema.Type;
-/** A follow-up run event as replay reads it: a request of committed
- *  version 2 keeps its historical identity. */
-type ReplayedFollowUpRunEvent =
-  | Exclude<FollowUpRunEvent, { type: "FOLLOW_UP_REQUESTED" }>
-  | (Omit<Extract<FollowUpRunEvent, { type: "FOLLOW_UP_REQUESTED" }>, "identity"> & { readonly identity: FollowUpIdentity });
-export type DecodedWorkflowProposalEvent = WorkflowProposalEvent | ReplayedFollowUpRunEvent;
-export type DecodedWorkflowEvent = WorkflowEvent | ReplayedFollowUpRunEvent;
+/** The stored event of a proposal at `encoding`, the inverse of
+ *  {@link normalizeProposalEventV13} for encoding 13. The fact of that
+ *  version decodes it strictly, so an event that the version cannot hold
+ *  fails there. */
+export function encodeProposalEvent(event: WorkflowProposalEvent, encoding: WorkflowProposalEncoding): WorkflowProposalEvent | typeof WorkflowProposalEventV13Schema.Type {
+  if (encoding !== 13) return event;
+  switch (event.type) {
+    case "RESUME": return { type: "RESUME" };
+    case "RECOVER": return { type: "RECOVER" };
+    default: return event;
+  }
+}

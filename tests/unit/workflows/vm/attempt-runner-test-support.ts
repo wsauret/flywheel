@@ -112,7 +112,7 @@ export function committedControl(): Pick<CommittedWorkflowControl, "attempts" | 
           state: { _tag: "running" }, definitionId: "work", name: "Reassess", retry: null, condition: null,
         },
       ],
-      dependencies: [], joins: [], budgets: [],
+      dependencies: [], joins: [],
     },
     attempts: [{
       id: attempt.attemptId, logicalNodeId: reassessAttempt.logicalNodeId, workflowDefinitionId: "workflow", definitionId: "work",

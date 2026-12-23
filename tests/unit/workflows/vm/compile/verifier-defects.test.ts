@@ -61,61 +61,33 @@ describe("instantiated workflow defect verification", () => {
     expect(report.findings).toContainEqual(expect.objectContaining({ name: "impossible_join", target: target.id }));
   });
 
-  it("detects unbounded and falsely bounded dependency cycles", () => {
+  it("detects a dependency cycle", () => {
     const first = base.graph.nodes[0];
     const second = base.graph.nodes[1];
     if (!first || !second) throw new Error("fixture nodes missing");
     const cycleDependency = { nodeId: first.id, dependsOn: second.id };
     const cycleBack = { nodeId: second.id, dependsOn: first.id };
-    const unbounded = verifyControl({
+    const cyclic = verifyControl({
       ...base,
       graph: { ...base.graph, dependencies: [cycleDependency, cycleBack] },
     });
-    expect(defectNames(unbounded)).toContain("dependency_cycle");
-    expect(unbounded.findings.find(({ name }) => name === "dependency_cycle")?.message)
+    expect(defectNames(cyclic)).toContain("dependency_cycle");
+    expect(cyclic.findings.find(({ name }) => name === "dependency_cycle")?.message)
       .toContain(`${first.id} -> ${second.id} -> ${first.id}`);
-
-    const falselyBounded = verifyControl({
-      ...base,
-      graph: {
-        ...base.graph,
-        nodes: base.graph.nodes.map((node, index) => index === 0 ? {
-          kind: "while",
-          id: node.id,
-          workflowDefinitionId: node.workflowDefinitionId,
-          order: node.order,
-          ownership: node.ownership,
-          state: node.state,
-          evaluator: { step: "one", field: "continue" },
-          body: [{ step: "one" }],
-          maxIterations: 2,
-          detectStuck: true,
-          iteration: 1,
-          priorNormalizedSignal: null,
-        } : node),
-        dependencies: [cycleDependency, cycleBack],
-      },
-    });
-    expect(defectNames(falselyBounded)).toContain("dependency_cycle");
-    expect(falselyBounded.findings.find(({ name }) => name === "dependency_cycle")?.message).toContain("while");
   });
 
-  it("detects invalid dependency targets, and follow-up targets of control from before phases", () => {
+  it("detects invalid dependency targets", () => {
     const first = base.graph.nodes[0];
     if (!first || first.kind !== "agent") throw new Error("fixture agent missing");
     const report = verifyControl({
       ...base,
       graph: {
         ...base.graph,
-        nodes: [{ ...first, followUpV10: { step: "missing-step", when: null, then: null } }, ...base.graph.nodes.slice(1)],
         dependencies: [...base.graph.dependencies, { nodeId: first.id, dependsOn: "missing-node" }],
       },
     });
-    expect(defectNames(report)).toEqual(expect.arrayContaining(["invalid_dependency_target", "invalid_then_target"]));
-    expect(report.findings).toEqual(expect.arrayContaining([
-      expect.objectContaining({ target: "missing-node" }),
-      expect.objectContaining({ target: "missing-step" }),
-    ]));
+    expect(defectNames(report)).toContain("invalid_dependency_target");
+    expect(report.findings).toContainEqual(expect.objectContaining({ target: "missing-node" }));
   });
 
   it("detects missing ownership and invalid parent ownership", () => {
@@ -155,33 +127,6 @@ describe("instantiated workflow defect verification", () => {
         : attempt),
     });
     expect(attemptOnContainer.findings).toContainEqual(expect.objectContaining({ name: "invalid_parent_ownership", target: phased.attempts[0]?.id }));
-  });
-
-  // Only a phase container of control from before phases declared limits.
-  it("detects parent budget overruns against declared limits", () => {
-    const phase = phased.graph.nodes[0];
-    if (phase?.kind !== "phase") throw new Error("phase fixture missing");
-    expect(phased.graph.budgets).toBeUndefined();
-    const report = verifyControl({
-      ...phased,
-      graph: { ...phased.graph, budgets: [{ parentNodeId: phase.id, limits: { nodes: 1 } }] },
-    });
-    expect(defectNames(report)).toContain("parent_budget_overrun");
-    expect(report.findings).toContainEqual(expect.objectContaining({ name: "parent_budget_overrun", target: phase.id, witness: [] }));
-
-    const nested = verifyControl({
-      ...phased,
-      graph: {
-        ...phased.graph,
-        nodes: phased.graph.nodes.map((node) => node.id === `${phase.id}:node:1` ? {
-          kind: "phase", id: node.id, workflowDefinitionId: node.workflowDefinitionId, order: node.order,
-          ownership: node.ownership, state: node.state, phaseId: "inner", name: "inner", condition: null, join: null,
-        } : node),
-        budgets: [{ parentNodeId: phase.id, limits: { depth: 1 } }],
-      },
-      attempts: phased.attempts.filter(({ logicalNodeId }) => logicalNodeId !== `${phase.id}:node:1`),
-    });
-    expect(nested.findings).toContainEqual(expect.objectContaining({ name: "parent_budget_overrun", target: phase.id }));
   });
 
   it("detects queued attempts past the attempt limit", () => {

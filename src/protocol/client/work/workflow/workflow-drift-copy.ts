@@ -17,12 +17,10 @@ const DRIFT_NAMES_SHOWN = 3
  *  new workflow always works. */
 export function workflowDriftExplanation(drift: WorkflowDefinitionDrift): string {
   const parts = [
-    ...(drift.changes.some(({ component, id }) => (component === "workflow" || component === "graph") && id === undefined) ? ["the order of its phases"] : []),
-    ...namedParts("the agents of phase", "the agents of phases", componentIds(drift.changes, "graph")),
+    ...(drift.changes.some(({ component }) => component === "graph") ? ["the order of its phases"] : []),
     ...namedParts("the settings of agent", "the settings of agents", agentIds(drift.changes, "policy")),
     ...namedParts("the instructions of agent", "the instructions of agents", agentIds(drift.changes, "content")),
     ...namedParts("the output of agent", "the outputs of agents", agentIds(drift.changes, "output")),
-    ...(drift.changes.some(({ component, aspect, id }) => component === "agent" && aspect === "output" && id === undefined) ? ["a shared agent output"] : []),
     ...namedParts("skill", "skills", componentIds(drift.changes, "skill")),
     ...namedParts("persona", "personas", componentIds(drift.changes, "persona")),
     ...(drift.changes.some(({ component }) => component === "version") ? ["the workflow engine"] : []),

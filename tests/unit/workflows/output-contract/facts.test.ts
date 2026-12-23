@@ -65,23 +65,4 @@ describe("step output facts", () => {
     writer.dispose()
     eventStore.close()
   })
-
-  it("loads a version 1 fact, with or without its retired handoff type, under the attempt and agent names", () => {
-    const baseDir = makeTmpDir()
-    const sessionId = "handoff-historical"
-    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    const stored = { stepId: "s1", stepName: "Review", definitionId: "review", workflowDefinitionId: "implement" }
-    const facts = [
-      { type: "handoff.written", actor: "worker", payload: { ...stored, handoffType: "review-handoff", content: { summary: "clean" }, bytes: 19, sha256: "a".repeat(64), preview: "clean" } },
-      { type: "handoff.validated", actor: "flywheel", payload: { ...stored, status: "passed", issues: [] } },
-    ] as const
-    for (const fact of facts) {
-      eventStore.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, version: 1, ...fact })
-    }
-
-    expect(handoffRecords(eventStore.read({ aggregateId: `session:${sessionId}` }))).toEqual([
-      expect.objectContaining({ attemptId: "s1", agentName: "Review", definitionId: "review", content: { summary: "clean" }, validationStatus: "passed" }),
-    ])
-    eventStore.close()
-  })
 })

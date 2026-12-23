@@ -96,29 +96,15 @@ export function workflowStreamAgents(tree: WorkflowTree, agent: WorkflowTreeAgen
     : [])
 }
 
+/** What a waiting agent waits for: the agent before it in its stream, such
+ *  as `waiting for its implement`. */
+export function workflowWaitingText(tree: WorkflowTree, node: WorkflowTreeNode): string {
+  const previous = node.kind === "agent" ? workflowStreamPrevious(tree, node)?.definitionId : undefined
+  return `waiting for its ${lowerFirst(previous ?? "previous phase")}`
+}
+
 function lowerFirst(text: string): string {
   return text.charAt(0).toLowerCase() + text.slice(1)
-}
-
-function unfinishedPrerequisites(tree: WorkflowTree, node: WorkflowTreeNode): readonly WorkflowTreeNode[] {
-  if (node.kind !== "agent") return []
-  const { byId } = workflowTreeIndex(tree)
-  return (node.waitsOn ?? []).flatMap((id) => {
-    // SAFETY: The workflow tree producer names only nodes in this tree as prerequisites.
-    const before = byId.get(id)!
-    return before.disposition === "completed" ? [] : [before]
-  })
-}
-
-/** What a waiting agent waits for: the unfinished agents of its phase that
- *  it waits on, such as `waiting for b and c`, else the agent before it in
- *  its stream, such as `waiting for its implement`. */
-export function workflowWaitingText(tree: WorkflowTree, node: WorkflowTreeNode): string {
-  const labels = unfinishedPrerequisites(tree, node).map(({ label }) => lowerFirst(label))
-  const last = labels.at(-1)
-  const previous = node.kind === "agent" ? workflowStreamPrevious(tree, node)?.definitionId : undefined
-  if (last === undefined) return `waiting for its ${lowerFirst(previous ?? "previous phase")}`
-  return `waiting for ${labels.length === 1 ? last : `${labels.slice(0, -1).join(", ")} and ${last}`}`
 }
 
 /** Where one agent stands. `cut` is the run's cut word, such as
@@ -137,7 +123,7 @@ function workflowAgentState(tree: WorkflowTree, agent: WorkflowTreeAgent, cut: s
     case "conditional": return "conditional"
     case "pending": {
       const previous = workflowStreamPrevious(tree, agent)
-      return unfinishedPrerequisites(tree, agent).length > 0 || (previous !== undefined && previous.disposition !== "completed") ? "waiting" : "queued"
+      return previous !== undefined && previous.disposition !== "completed" ? "waiting" : "queued"
     }
   }
 }
@@ -344,6 +330,8 @@ function settledState(state: WorkflowAgentState): boolean {
  *  names the problems when its handoff did not pass its contract and the
  *  runtime delivered it. */
 function doneDetail(evidence: WorkflowTreeAgent["evidence"]): string | undefined {
+  // The tree writer makes one pass, which can leave a heading mark or a
+  // period, such as `## Shipped` from `- ## Shipped`.
   const summary = evidence?.summary === undefined ? undefined : summaryLine(evidence.summary)
   const issues = evidence?.contractIssues
   if (issues === undefined) return summary
@@ -364,7 +352,6 @@ function phaseAgent(fold: Fold, agent: WorkflowTreeAgent): WorkflowPhaseAgent {
   const returned = (agentState === "queued" || agentState === "waiting") && attempt?.startedAt !== undefined && attempt.status !== "completed"
   const state = !returned ? agentState : fold.cut === undefined ? "running" : "parked"
   const started = attempt?.startedAt !== undefined || (state !== "waiting" && state !== "queued" && state !== "conditional")
-  // Convert summaries written before 2026-10-17; remove after 2027-04-17.
   const detail = state === "done" ? doneDetail(agent.evidence)
     : state === "failed" || state === "skipped" ? agent.reason
       : state === "waiting" ? workflowWaitingText(fold.tree, agent) : undefined
@@ -488,7 +475,8 @@ export interface WorkflowAgentPlace {
 
 const places = new WeakMap<WorkflowOutline, ReadonlyMap<string, WorkflowAgentPlace>>()
 
-function outlinePlace(outline: WorkflowOutline, agentNodeId: string): WorkflowAgentPlace | undefined {
+/** The place of an agent in the outline. */
+export function workflowAgentPlace(outline: WorkflowOutline, agentNodeId: string): WorkflowAgentPlace | undefined {
   let byId = places.get(outline)
   if (byId === undefined) {
     const found = new Map<string, WorkflowAgentPlace>()
@@ -499,13 +487,4 @@ function outlinePlace(outline: WorkflowOutline, agentNodeId: string): WorkflowAg
     places.set(outline, byId)
   }
   return byId.get(agentNodeId)
-}
-
-/** The place of an agent, or, for the node id of a history agent's control
- *  node, of the latest agent that it runs. */
-export function workflowAgentPlace(tree: WorkflowTree, outline: WorkflowOutline, agentNodeId: string): WorkflowAgentPlace | undefined {
-  const place = outlinePlace(outline, agentNodeId)
-  if (place !== undefined) return place
-  const execution = tree.nodes.findLast((node) => node.kind === "agent" && node.nodeId === agentNodeId)
-  return execution === undefined ? undefined : outlinePlace(outline, execution.id)
 }

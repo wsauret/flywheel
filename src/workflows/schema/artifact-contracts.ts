@@ -5,7 +5,6 @@ import { Schema, SchemaTransformation } from "effect";
 export const USER_REQUEST_ARTIFACT_ID = "user-request";
 
 const ArtifactIdSchema = Schema.NonEmptyString;
-export const ArtifactIdsSchema = Schema.Array(ArtifactIdSchema);
 
 const TransientArtifactContractSchema = Schema.Struct({
   id: ArtifactIdSchema,

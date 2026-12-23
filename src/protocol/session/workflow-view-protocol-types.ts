@@ -12,7 +12,7 @@ export interface BriefPersonaSlot {
 
 type FrontendWorkflowState = "idle" | "running" | "completed" | "failed" | "paused"
 /** Attempt status. Work without an attempt belongs only to the tree. */
-type FrontendAttemptStatus = "pending" | "running" | "completed" | "blocked" | "failed" | "skipped"
+type FrontendAttemptStatus = "pending" | "running" | "completed" | "failed" | "skipped"
 
 /** The persona that an agent record names: its id, such as
  *  `reviewer-code-security`, and the roles whose seats it reads, narrowest
@@ -204,15 +204,6 @@ export interface WorkflowTreeAgent extends WorkflowTreeNodeFields {
   readonly evidence?: WorkflowTreeEvidence
   /** The item of an agent of a list phase. */
   readonly item?: WorkflowTreeItem
-  /** The control node that runs the agent, when it differs from `id`: an
-   *  agent of a `then` chain, `while`, or `for` of control from before
-   *  phases, whose control node runs several agents. Remove after
-   *  2027-04-30. */
-  readonly nodeId?: string
-  /** The agents of the same parallel phase that must complete before this
-   *  one runs: only control from before phases orders them. Remove after
-   *  2027-04-30. */
-  readonly waitsOn?: readonly string[]
 }
 
 /** A repeat, which holds the phases of each of its rounds. */

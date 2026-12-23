@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test"
-import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence.js"
+import { buildHandoffWrittenFact } from "../../../../src/workflows/output-contract/facts.js"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { cleanupProjectRoots, createDeps, fixtureSource, seedWorkflowQueue } from "./_workflow-controller-fixtures.js"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures.js"
@@ -52,15 +52,9 @@ describe("workflow progress ref block", () => {
       summary: "Landed the change with focused tests.",
       decisions: ["Kept the store as the single owner instead of the planned adapter field"],
     }
-    const evidence = contentEvidence(JSON.stringify(handoff))
     await deps.eventWriter.append({
-      aggregateId: `workflow:${result.workflowId}`,
-      sessionId: result.workflowId,
-      timestamp: Date.now(),
-      type: "handoff.written",
-      version: 1,
-      actor: "worker",
-      payload: { stepId: work.id, stepName: "Work", definitionId: "work", workflowDefinitionId: "host-sequential", content: handoff, ...evidence },
+      aggregateId: `workflow:${result.workflowId}`, sessionId: result.workflowId, timestamp: Date.now(),
+      ...buildHandoffWrittenFact({ attemptId: work.id, agentName: "Work", definitionId: "work", workflowDefinitionId: "host-sequential", content: handoff }),
     })
 
     const completed = { completed: true, attemptsCompleted: 3, attemptsTotal: 3, cost: 0, tokens: 0 }

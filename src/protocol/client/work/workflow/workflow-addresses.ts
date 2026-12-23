@@ -80,7 +80,7 @@ export function workflowAddresses(view: View, cut?: string): readonly WorkflowAd
       return phase.agents.flatMap((agent): WorkflowAddress[] => {
         const agentNode = byId.get(agent.agentNodeId)
         if (agentNode?.kind !== "agent") return []
-        return [{ target: agentNode.definitionId, kind: "agent", nodeId: agentNode.nodeId ?? agentNode.id, groupId: phase.key, group: phase.name, agentNodeIds: [agentNode.id], agent: agentNode.label, state: agent.state, detail: addressDetail(agent, cut), finished: finishedNode(agentNode) }]
+        return [{ target: agentNode.definitionId, kind: "agent", nodeId: agentNode.id, groupId: phase.key, group: phase.name, agentNodeIds: [agentNode.id], agent: agentNode.label, state: agent.state, detail: addressDetail(agent, cut), finished: finishedNode(agentNode) }]
       })
     }
     // The first phase of a stream names its items; each address reaches the

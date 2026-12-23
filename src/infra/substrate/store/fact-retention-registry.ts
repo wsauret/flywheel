@@ -212,13 +212,9 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     // exact fact stream, attempt rows included.
     "attempt.started": HISTORY,
     "attempt.succeeded": HISTORY,
-    "attempt.blocked": HISTORY,
-    "attempt.reverted": HISTORY,
     "attempt.retry_inserted": HISTORY,
-    "attempt.insertion_rejected": HISTORY,
     "attempt.resume_cap_exceeded": HISTORY,
     "attempt.resume_recovered": HISTORY,
-    "attempt.recovered": HISTORY,
     "attempt.failed": HISTORY,
     "workflow.control.initialized": HISTORY,
     "workflow.control.recovered": HISTORY,
@@ -232,13 +228,11 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "workflow.reassessed": HISTORY,
     "workflow.definition_identity.migrated": HISTORY,
     "workflow.definition_identity.adopted": HISTORY,
-    "for.expanded": HISTORY,
-    "for.expansion_rejected": HISTORY,
     "group.expanded": HISTORY,
     "group.expansion_rejected": HISTORY,
     "group.settled": HISTORY,
 
-    // Workflow context bundles, definitions, handoffs, and follow-ups.
+    // Workflow context bundles, definitions, and handoffs.
     "context.accumulated": HISTORY,
     "context.input.seeded": HISTORY,
     "step_context.input.added": HISTORY,
@@ -247,10 +241,6 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "definition.drift_rejected": HISTORY,
     "handoff.written": HISTORY,
     "handoff.validated": HISTORY,
-    "follow_up.requested": HISTORY,
-    "follow_up.succeeded": HISTORY,
-    "follow_up.failed": HISTORY,
-    "follow_up.transferred": HISTORY,
 
     // Workflow view: the queue rebuild folds the incremental families in full,
     // and the step-efficiency projection reads every resume-state row to map
@@ -263,12 +253,24 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
 
     // Replace-only cells in the log: one live value, superseded rows pruned.
     "queue.state.changed": REPLACE_LATEST,
-    "queue.plan.changed": REPLACE_LATEST,
     "queue.tree.changed": REPLACE_LATEST,
     // A reader folds the newest change of each node after the newest whole tree.
     "queue.tree.node.changed": { policy: "replace-latest-keyed", key: "$.node.id" },
-    "follow_up.resume_state.recorded": REPLACE_LATEST,
     "step.resume_revert.recorded": { policy: "replace-latest-keyed", key: "$.attemptId" },
+
+    // Families of workflow control and views from before v0.1.0.
+    "attempt.blocked": RETIRED,
+    "attempt.reverted": RETIRED,
+    "attempt.insertion_rejected": RETIRED,
+    "attempt.recovered": RETIRED,
+    "for.expanded": RETIRED,
+    "for.expansion_rejected": RETIRED,
+    "follow_up.requested": RETIRED,
+    "follow_up.succeeded": RETIRED,
+    "follow_up.failed": RETIRED,
+    "follow_up.transferred": RETIRED,
+    "follow_up.resume_state.recorded": RETIRED,
+    "queue.plan.changed": RETIRED,
   } },
 
   { owner: "learning", families: {

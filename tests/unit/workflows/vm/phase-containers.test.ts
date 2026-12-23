@@ -12,7 +12,6 @@ import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fac
 import { acknowledge } from "./_machine-semantics-fixtures.js";
 import { attemptOf, branch, completePlan, itemList, items, MAP_GROUP, mapSkills, mapWorkflow, PLAN, runPrepared, stage, TAIL } from "./_map-fixtures.js";
 import { SqliteVmDriver } from "./_sqlite-vm-driver.js";
-import { buildWorkflowControlInitializedFact } from "../../../../src/workflows/control-facts/family.js";
 import { loadedWorkflow } from "../../../helpers/workflow-files.js";
 
 // Production machine semantics of phase, list, and item containers:
@@ -108,21 +107,6 @@ describe("workflow machine phase containers", () => {
     expect(states(prepared.control)).toMatchObject({ [OUTER]: "completed", [TWO]: "cancelled", [THREE]: "ready" });
   });
 
-  it("replays a recorded encoding 11 join that completed despite a failed named agent", () => {
-    const control = withStates(phaseControl({ reducer: "collect", write: "all" }),
-      { [OUTER]: { _tag: "running" }, [ONE]: { _tag: "running" }, [TWO]: { _tag: "failed", reason: "worker failed" } },
-      { [ONE]: { _tag: "running" }, [TWO]: { _tag: "failed", reason: "worker failed" } });
-    const root = buildWorkflowControlInitializedFact(control);
-    const proposed = transitionDecodedWorkflow(replayDecodedWorkflow(root.payload.control), {
-      type: "ATTEMPT_SUCCEEDED",
-      outcome: { attemptId: `${ONE}:attempt:1`, conversationId: null, handoff: { summary: "one done" }, reassessment: null },
-    }, 11);
-    const pending = proposed.state.context.pending;
-    if (!pending) throw new Error("Missing historical proposal");
-    expect(states(pending.proposedCommitted)).toMatchObject({ [OUTER]: "completed", [TWO]: "failed", [THREE]: "ready" });
-    expect(replayWorkflowControl([root, ...pending.facts])).toEqual(pending.proposedCommitted);
-  });
-
   it("selects the next attempt by graph order, not attempt array order", () => {
     const definition = loadedWorkflow({
       id: "siblings",
@@ -134,25 +118,6 @@ describe("workflow machine phase containers", () => {
     const reversed = { ...compiled, attempts: compiled.attempts.toReversed() };
     const started = acknowledge(transitionDecodedWorkflow(replayDecodedWorkflow(reversed), { type: "START" }));
     expect(started.command).toMatchObject({ kind: "prepare_attempt", attempt: { attemptId: "siblings:node:1:node:1:attempt:1" } });
-  });
-
-  it("gives an inserted attempt its anchor's owner", () => {
-    const base = withStates(phaseControl(),
-      { [OUTER]: { _tag: "running" }, [ONE]: { _tag: "running" } },
-      { [ONE]: { _tag: "running" } });
-    const two = base.attempts.find(({ logicalNodeId }) => logicalNodeId === TWO);
-    if (!two) throw new Error("fixture attempt missing");
-    const inserted = transitionDecodedWorkflow(replayDecodedWorkflow(base), {
-      type: "ATTEMPT_SUCCEEDED",
-      outcome: { attemptId: `${ONE}:attempt:1`, conversationId: null, handoff: {}, reassessment: {
-        proposalId: "reassess", ownerNodeId: ONE, reason: "change",
-        changes: [{ kind: "insert_after", targetAttemptId: two.id, afterAttemptId: two.id, attemptId: "inserted", forItem: { id: "more" }, reason: "insert" }],
-      } },
-    });
-    const pending = inserted.state.context.pending;
-    if (!pending) throw new Error("Expected a proposal");
-    expect(pending.proposedCommitted.attempts.find(({ id }) => id === "inserted")?.ownership)
-      .toEqual({ _tag: "phase", workflowDefinitionId: "phased", phaseId: "outer", parentNodeId: OUTER });
   });
 });
 
@@ -244,7 +209,6 @@ describe("workflow machine lists", () => {
     await vm.completeAttempt("after", { summary: "The plan.", items: items(...Array.from({ length: 24 }, (_, index) => `item-${index + 1}`)) });
     await vm.startAttempt("after", "conversation-a");
     await vm.failHandoff();
-    expect(types(vm.events())).not.toContain("attempt.insertion_rejected");
     expect(types(vm.events())).not.toContain("workflow.failed");
     const group = "mapped:node:2";
     expect((await vm.drive({ type: "START" })).command).toMatchObject({ kind: "prepare_attempt", attempt: { attemptId: `${group}:item:2:phase:1:attempt:1` } });
@@ -288,17 +252,5 @@ describe("workflow machine lists", () => {
     };
     // A list wider than the sixty-four agents that a cache holds per family.
     expect(ownershipReadsPerNode(128)).toBeLessThan(ownershipReadsPerNode(8) * 1.5);
-  });
-
-  it("refuses a reassessment that targets the work of a list's item", async () => {
-    const vm = mapDriver();
-    await completePlan(vm, items("a"));
-    await vm.drive({ type: "ATTEMPT_STARTED", attemptId: attemptOf(stage(1, 1)), conversationId: "conversation-implement" });
-    expect(() => vm.propose({
-      type: "ATTEMPT_SUCCEEDED",
-      outcome: { attemptId: attemptOf(stage(1, 1)), conversationId: "conversation-implement", handoff: { summary: "implemented" }, reassessment: {
-        proposalId: "reassess", ownerNodeId: stage(1, 1), reason: "change", changes: [{ kind: "skip", targetAttemptId: attemptOf(stage(1, 2)), reason: "obsolete" }],
-      } },
-    })).toThrow(/belongs to a list or a repeat, which only expansion and rounds change/);
   });
 });

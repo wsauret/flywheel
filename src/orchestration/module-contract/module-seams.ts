@@ -70,8 +70,6 @@ export interface ModuleWorkflowRuns {
   cut(workflowId: string, cut: WorkflowRunCut | null): EventStoreAppend
   deleted(reader: AsyncEventStateReadSurface, workflowId: string): Promise<boolean>
   settles(facts: readonly WorkflowSessionFact[]): boolean
-  /** Conversion registration alone does not make a historical result stale. */
-  hasExecutionAfter(facts: readonly StoredFact[], position: number): boolean
   readonly work: ModuleWorkControl<WorkflowWorkTarget>
   state(input: WorkflowWorkTarget): Promise<SessionListState>
   /** Where the workflows of `reader` sit in the session tree. */

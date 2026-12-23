@@ -12,20 +12,6 @@ const HandoffIssueSchema = Schema.Struct({
   hint: Schema.optionalKey(Schema.String),
 })
 
-// Version 1, the stored shape that builds before the agent lexicon wrote: `stepId` held the
-// attempt id and the stored key `stepName` the agent's name. Readers name both by their
-// value. Remove after 2027-04-30.
-const HandoffBaseV1Schema = Schema.Struct({
-  stepId: Schema.String, // stored key of version 1
-  stepName: Schema.String, // stored key of version 1
-  definitionId: Schema.String,
-  workflowDefinitionId: Schema.String,
-  // History only: builds before the brief cutover named the agent's
-  // handoff type here. No current writer sets it. A stored fact keeps it, because
-  // an excess key is a decode error. Remove after 2027-04-30.
-  handoffType: Schema.optionalKey(Schema.String),
-})
-
 /** The attempt and definitions one output fact belongs to. */
 const HandoffBaseSchema = Schema.Struct({
   attemptId: Schema.String,
@@ -46,20 +32,6 @@ const ValidatedFields = {
   issues: Schema.mutable(Schema.Array(HandoffIssueSchema)),
 }
 
-const HandoffWrittenV1FactSchema = defineFact({
-  type: "handoff.written",
-  version: 1,
-  actor: Schema.Literal("worker"),
-  payload: HandoffBaseV1Schema.pipe(Schema.fieldsAssign(WrittenFields)),
-})
-
-const HandoffValidatedV1FactSchema = defineFact({
-  type: "handoff.validated",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: HandoffBaseV1Schema.pipe(Schema.fieldsAssign(ValidatedFields)),
-})
-
 const HandoffWrittenFactSchema = defineFact({
   type: "handoff.written",
   version: 2,
@@ -75,30 +47,17 @@ const HandoffValidatedFactSchema = defineFact({
 })
 
 export const HandoffFactSchemas = [
-  HandoffWrittenV1FactSchema,
-  HandoffValidatedV1FactSchema,
   HandoffWrittenFactSchema,
   HandoffValidatedFactSchema,
 ] as const
 
-const StoredHandoffFactSchema = Schema.Union(HandoffFactSchemas)
-const CurrentHandoffFactSchema = Schema.Union([HandoffWrittenFactSchema, HandoffValidatedFactSchema])
-
-/** A handoff fact in the current shape. A reader receives a version 1 fact
- *  in this shape too. */
-export type HandoffFact = typeof CurrentHandoffFactSchema.Type
+const HandoffFactSchema = Schema.Union(HandoffFactSchemas)
+export type HandoffFact = typeof HandoffFactSchema.Type
 export type HandoffIssue = typeof HandoffIssueSchema.Type
 
-/** Decode a stored handoff fact of any version into the current shape. */
+/** Strictly decode a stored handoff fact. */
 export function parseHandoffFact(value: unknown): HandoffFact {
-  const fact = Schema.decodeUnknownSync(StoredHandoffFactSchema, { onExcessProperty: "error" })(value)
-  if (fact.version === 2) return fact
-  if (fact.type === "handoff.written") {
-    const { stepId, stepName, handoffType: _retired, ...rest } = fact.payload // stored keys of version 1
-    return { ...fact, version: 2, payload: { attemptId: stepId, agentName: stepName, ...rest } } // stored keys of version 1
-  }
-  const { stepId, stepName, handoffType: _retired, ...rest } = fact.payload // stored keys of version 1
-  return { ...fact, version: 2, payload: { attemptId: stepId, agentName: stepName, ...rest } } // stored keys of version 1
+  return Schema.decodeUnknownSync(HandoffFactSchema, { onExcessProperty: "error" })(value)
 }
 
 type HandoffIdentity = typeof HandoffBaseSchema.Type

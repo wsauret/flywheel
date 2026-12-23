@@ -103,7 +103,7 @@ export interface WorkflowAgentModel extends WorkflowActiveTime {
 function streamParts(view: View, outline: WorkflowOutline, agentNodeId: string): readonly WorkflowPhaseAgent[] {
   const agent = workflowTreeIndex(view.tree).byId.get(agentNodeId)
   if (agent?.kind !== "agent") return []
-  return workflowStreamAgents(view.tree, agent).flatMap((part) => workflowAgentPlace(view.tree, outline, part.id)?.agent ?? [])
+  return workflowStreamAgents(view.tree, agent).flatMap((part) => workflowAgentPlace(outline, part.id)?.agent ?? [])
 }
 
 /** The agent that a target shows in `outline`: with `follow`, the last
@@ -123,7 +123,7 @@ export function workflowAgentModel(view: View, target: WorkflowAgentTarget, cut?
   const tree = view.tree
   const outline = workflowOutline(view, cut, live)
   const agentNodeId = shownAgent(view, outline, target)
-  const place = workflowAgentPlace(tree, outline, agentNodeId)
+  const place = workflowAgentPlace(outline, agentNodeId)
   if (place === undefined) return undefined
   const { phase, agent, index } = place
   const form = phase.form
@@ -178,7 +178,7 @@ export function workflowAgentMove(view: View, open: Pick<WorkflowAgentModel, "ag
   if (order.length === 0) return undefined
   const openId = open?.agentNodeId
   const position = openId === undefined ? -1 : order.indexOf(openId)
-  const controlled = view.tree.currentAgentNodeId === undefined ? undefined : workflowAgentPlace(view.tree, outline, view.tree.currentAgentNodeId)
+  const controlled = view.tree.currentAgentNodeId === undefined ? undefined : workflowAgentPlace(outline, view.tree.currentAgentNodeId)
   const controlledAt = controlled === undefined ? -1 : order.indexOf(controlled.agent.agentNodeId)
   const agentNodeId = position >= 0 ? order[(position + direction + order.length) % order.length]
     : controlledAt >= 0 ? order[controlledAt]

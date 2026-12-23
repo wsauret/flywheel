@@ -12,7 +12,7 @@ import { buildWorkflowCompilationFacts } from "../../../../src/workflows/definit
 import { readRunDefinitionLineage } from "../../../../src/workflows/run/definition-provenance-projection.js"
 import { handoffRecords } from "../../../helpers/handoff-records.js"
 import { accumulatorStateFromProjection, createWorkflowContextProjection } from "../../../../src/workflows/context-bundle/context-projection.js"
-import { buildContextAccumulatedFact, buildContextInputSeededFact } from "../../../../src/workflows/context-bundle/context-facts.js"
+import { buildContextInputSeededFact } from "../../../../src/workflows/context-bundle/context-facts.js"
 import { createWorkflowContextStore, type WorkflowContextStore } from "../../../../src/workflows/context-bundle/context-store.js"
 import { createWorkflowViewStore, loadQueueFromEvents, type WorkflowViewStore } from "../../../../src/workflows/vm/recovery/workflow-view.js"
 import { queueFactsForState } from "../../../../src/workflows/view/view-diff.js"
@@ -27,8 +27,6 @@ import { createWorkflowVmHost } from "../../../../src/workflows/vm/host/host.js"
 import type { WorkflowVmHostDeps, WorkflowVmStartMode } from "../../../../src/workflows/vm/host/host-types.js"
 import type { WorkflowTransitionResult } from "../../../../src/workflows/vm/control/commands.js"
 import { composeWorkflowCompanions } from "../../../../src/workflows/vm/control/companions.js"
-import { composeWorkflowProposal } from "../../../../src/workflows/vm/control/proposal-composition.js"
-import { buildHandoffValidatedFact, buildHandoffWrittenFact } from "../../../../src/workflows/output-contract/facts.js"
 import { compileWorkflowControl, launchGuardrailLimits } from "../../../../src/workflows/vm/compile/compile.js"
 import { queuedAttempts } from "../../../../src/workflows/vm/graph/structural-admission.js"
 import type { WorkflowInputValue } from "../../../../src/workflows/output-contract/compile.js"
@@ -59,23 +57,6 @@ export const acceptanceSkills: SkillRegistryRevision = testSkillRevision([
   testSkill("review", { name: "Review" }),
 ])
 
-/** Acceptance shape for blocked work: the phase after the work phase is
- *  the phase that reassessed a blocker in a build before blocked
- *  retirement. */
-export const blockedWorkflow = loadedWorkflow({
-  id: "sqlite-blocked",
-  name: "SQLite blocked acceptance",
-  phases: [
-    { phase: "work", brief: "Do the work work.", name: "Work", output: { summary: "What the work did." }, writes: [{ id: "artifact", lifetime: "transient" }] },
-    { phase: "reassess", brief: "Do the reassess work.", name: "Reassess", output: { summary: "What the reassessment decided." }, writes: [] },
-  ],
-})
-
-export const blockedSkills: SkillRegistryRevision = testSkillRevision([
-  testSkill("work", { name: "Work" }),
-  testSkill("reassess", { name: "Reassess" }),
-])
-
 export type InterruptionBoundary = "before" | "after"
 
 export interface DriverOptions {
@@ -90,9 +71,6 @@ export interface DriverOptions {
   /** The decoded structured launch input. The launch compiles with it and
    *  records it in its seed. */
   readonly input?: WorkflowInputValue
-  /** A change to the compiled control before the launch stores it, for a
-   *  test of a history arm that no phase-grammar compile emits. */
-  readonly control?: (compiled: CommittedWorkflowControl) => CommittedWorkflowControl
 }
 
 interface ReplayOptions {
@@ -114,7 +92,6 @@ export class SqliteVmDriver {
   readonly #retain: boolean
   readonly #writer: AsyncEventWriter
   readonly #input: WorkflowInputValue | null
-  readonly #control: (compiled: CommittedWorkflowControl) => CommittedWorkflowControl
   #state: WorkflowMachineState | null = null
   #committed: CommittedWorkflowControl | null = null
   #batches: StoredFact[][] = []
@@ -137,7 +114,6 @@ export class SqliteVmDriver {
     this.store = createSqliteEventStore(join(this.root, ".flywheel", "flywheel.sqlite"))
     this.#writer = options.writer ?? asAsyncEventWriter(this.store)
     this.#input = options.input ?? null
-    this.#control = options.control ?? ((compiled) => compiled)
   }
 
   get state(): WorkflowMachineState {
@@ -190,7 +166,7 @@ export class SqliteVmDriver {
   async initialize(): Promise<WorkflowTransitionResult> {
     // The launch's guardrails, as publication sets them with a
     // workflow.max_attempts setting of 50.
-    const compiled = this.#control(compileWorkflowControl(this.workflow, this.bindings, { skills: this.skills }, launchGuardrailLimits(this.workflow, 50), this.#input))
+    const compiled = compileWorkflowControl(this.workflow, this.bindings, { skills: this.skills }, launchGuardrailLimits(this.workflow, 50), this.#input)
     const queue = flattenWorkflowView(compiled, this.bindings)
     const inputSeed = buildContextInputSeededFact(this.workflow.id, "SQLite VM acceptance", this.#input)
     const provenance = buildWorkflowCompilationFacts({
@@ -308,61 +284,6 @@ export class SqliteVmDriver {
     await this.commitProposal(event, this.propose(event))
   }
 
-  /** The block a running attempt reported under a build before blocked
-   *  retirement, with the corrective definition that build resolved from the
-   *  pinned bindings. No current writer proposes it; only replay reads it. */
-  blockEvent(handoff: { [key: string]: unknown }, correctiveDefinitionId: string | null): WorkflowEvent {
-    const attempt = this.committed.attempts.find(({ state }) => state._tag === "running")
-    if (!attempt) throw new Error("No running attempt can block")
-    return {
-      type: "ATTEMPT_BLOCKED",
-      blocked: {
-        attemptId: attempt.id,
-        conversationId: attempt.conversationId ?? "conversation-work",
-        handoff,
-      },
-      correctiveDefinitionId,
-    }
-  }
-
-  /** Commit a block exactly as a build before blocked retirement did: the
-   *  ATTEMPT_BLOCKED control commit, the handoff facts, and the blocker report
-   *  addressed to the corrective attempt the same commit inserts. The current
-   *  companions write none of these, so the stored chain is history the new
-   *  build must replay. */
-  async seedStoredBlock(handoff: { [key: string]: unknown }, correctiveDefinitionId: string | null): Promise<WorkflowTransitionResult> {
-    const event = this.blockEvent(handoff, correctiveDefinitionId)
-    const proposal = this.propose(event)
-    const pending = proposal.state.context.pending
-    if (event.type !== "ATTEMPT_BLOCKED" || !pending) throw new Error("A block must propose a commit")
-    const attempt = pending.previousCommitted.attempts.find(({ id }) => id === event.blocked.attemptId)
-    const node = pending.previousCommitted.graph.nodes.find(({ id }) => id === attempt?.logicalNodeId)
-    const binding = attempt ? this.bindings.get(attempt.definitionId) : undefined
-    if (!attempt || !node || !binding) throw new Error("A stored block needs its attempt provenance")
-    const identity = {
-      attemptId: attempt.id,
-      agentName: node.kind === "agent" && attempt.definitionId === node.definitionId ? node.name : binding.name,
-      definitionId: attempt.definitionId,
-      workflowDefinitionId: attempt.workflowDefinitionId,
-    }
-    const recipientAttemptId = pending.proposedCommitted.attempts.find(({ parentAttemptId }) => parentAttemptId === attempt.id)?.id ?? null
-    const historical = [
-      buildHandoffWrittenFact({ ...identity, content: handoff }),
-      buildHandoffValidatedFact({ ...identity, status: "passed", issues: [] }),
-      ...(recipientAttemptId === null ? [] : [buildContextAccumulatedFact({
-        entryId: identity.attemptId,
-        agentName: identity.agentName,
-        definitionId: identity.definitionId,
-        workflowDefinitionId: identity.workflowDefinitionId,
-        recipientAttemptId,
-        writes: [{ id: "blocked_work", lifetime: "transient" as const }],
-        timestamp: 100,
-        handoff,
-      })]),
-    ].map(parseWorkflowSessionFact)
-    return this.commitProposal(event, composeWorkflowProposal(proposal, historical))
-  }
-
   freshState(): WorkflowMachineState {
     const fresh = createSqliteEventStore(join(this.root, ".flywheel", "flywheel.sqlite"))
     try {
@@ -465,33 +386,6 @@ export class SqliteVmDriver {
     } finally {
       fresh.close()
     }
-  }
-
-  async initializeLegacy(): Promise<void> {
-    const compiled = compileWorkflowControl(this.workflow, this.bindings, { skills: this.skills })
-    const queue = flattenWorkflowView(compiled, this.bindings)
-    const facts = [
-      ...buildWorkflowCompilationFacts({
-        workflow: this.workflow,
-        agents: [...this.bindings.values()],
-        skills: this.#skillClosure(),
-        attempts: queue.attempts,
-        userRequestSha256: hashContent("SQLite VM legacy acceptance").sha256,
-        worstCaseAttempts: queuedAttempts(compiled),
-        verification: null,
-        warnings: [],
-      }),
-      ...queueFactsForState(null, queue),
-    ].map(parseWorkflowSessionFact)
-    await this.#writer.appendBatch(facts.map((fact) => ({
-      aggregateId: this.sessionAggregateId,
-      sessionId: this.sessionId,
-      timestamp: 100,
-      type: fact.type,
-      version: fact.version,
-      actor: fact.actor,
-      payload: fact.payload,
-    })))
   }
 
   close(): void {

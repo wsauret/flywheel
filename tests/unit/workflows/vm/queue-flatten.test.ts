@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { resolveWorkflowAgents, type ResolvedAgent } from "../../../../src/workflows/definitions/agent-resolution.js";
 import { compileWorkflowControl } from "../../../../src/workflows/vm/compile/compile.js";
 import { flattenWorkflowView, workflowViewForProposal } from "../../../../src/workflows/vm/view/view-flatten.js";
-import { workflowTree as projectTree } from "../../../../src/workflows/vm/view/view-tree.js";
+import { workflowTree } from "../../../../src/workflows/vm/view/view-tree.js";
 import { MAP_GROUP, PLAN, TAIL, attemptOf, branch, items, stage } from "./_map-fixtures.js";
 
 const IMPLEMENT = `${MAP_GROUP}:phase:1`;
@@ -10,12 +10,7 @@ const REVIEW = `${MAP_GROUP}:phase:2`;
 import { drive, interrupt, mapBindings, mapControl, mapOutcome, startNext, wideControl } from "./_tree-fixtures.js";
 import { completeAttempt, failAttempt, prepareExecution, startExecution } from "../../../../src/workflows/vm/transitions/attempt-transitions.js";
 import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js";
-import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js";
-import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js";
-import { queueFactsForState } from "../../../../src/workflows/view/view-diff.js";
-import { asThenChain } from "../../../helpers/control-before-phases.js";
-import { testResolvedAgent, testResolvedAgents, testSkill, testSkillRevision } from "../../../helpers/skill-fixtures.js";
-import arms from "./golden/committed-v10-history-arms.json";
+import { testSkillRevision } from "../../../helpers/skill-fixtures.js";
 import { loadedWorkflow } from "../../../helpers/workflow-files.js";
 
 const skills = testSkillRevision([]);
@@ -50,24 +45,10 @@ describe("workflow queue flattening", () => {
     expect(current.mutationLog).toEqual([]);
 
     const retry = { ...previous.attempts[0]!, id: "retry-attempt", sequence: 2, provenance: { _tag: "retry" as const } };
-    const completion = { ...previous.attempts[0]!, id: "then-attempt", sequence: 3, provenance: { _tag: "followUpV10" as const }, definitionId: "review" };
-    const proposed = { ...previous, attempts: [...previous.attempts, retry, completion] };
+    const proposed = { ...previous, attempts: [...previous.attempts, retry] };
     const target = workflowViewForProposal(current, proposed, flattened.agents, 100);
 
-    expect(target.mutationLog).toEqual([
-      expect.objectContaining({ actor: "retry", attemptIds: [retry.id] }),
-      expect.objectContaining({ actor: "authored", attemptIds: [completion.id] }),
-    ]);
-    expect(target.attempts.find(({ id }) => id === completion.id)?.name).toBe("review");
-  });
-
-  it("writes the attempt rows of a while loop from before phases in the strict stored shape, each agent its own single phase of a round", () => {
-    const agents = testResolvedAgents(["source", "a", "b", "c"].map((id) => testResolvedAgent(id, testSkill(id))));
-    const view = flattenWorkflowView(replayWorkflowControl([parseWorkflowSessionFact(arms.whileBound2.root)]), agents);
-    // The queue fact parser is the strict stored shape, so each row must decode there.
-    expect(queueFactsForState(null, view)[0]?.type).toBe("queue.created");
-    expect(view.tree.nodes.map(({ kind }) => kind)).toEqual(["phase", "agent", "repeat", "phase", "agent", "phase", "agent", "phase", "agent"]);
-    expect(view.tree.nodes.filter((node) => node.kind === "agent" && node.nodeId === "loop:node:2").map((node) => node.kind === "agent" ? node.definitionId : "")).toEqual(["a", "b", "c"]);
+    expect(target.mutationLog).toEqual([expect.objectContaining({ actor: "retry", attemptIds: [retry.id] })]);
   });
 
   it.each([200, 2_000])("maps %d attempts without agent lookup scans", (count) => {
@@ -173,9 +154,7 @@ describe("the whole plan in the workflow view", () => {
 
   it("collapses retry lineage but keeps repeated authored positions as distinct agents", () => {
     const { launch, agents } = compiled([phase("work", { retry: { max: 2, stuck: false } }), { phase: "again", runs: "work", writes: [] }, phase("review")]);
-    // A build before phases ran the later phases as a `then` chain of one node.
-    const chain = asThenChain(launch);
-    const started = startNext(chain);
+    const started = startNext(launch);
     const attempt = started.attempts[0]!;
     const retried = failAttempt(started, { type: "ATTEMPT_FAILED", failure: { attemptId: attempt.id, kind: "invalid_handoff", reason: "missing summary", conversationId: attempt.conversationId!, content: {}, issues: [] } }).committed;
     const finished = drive(retried, () => ({ handoff: { summary: "done" } }));
@@ -183,7 +162,7 @@ describe("the whole plan in the workflow view", () => {
     const agentNodes = tree.nodes.filter((node) => node.kind === "agent");
     expect(agentNodes.map((node) => node.definitionId)).toEqual(["work", "again", "review"]);
     expect(agentNodes.map(({ attempts }) => attempts)).toEqual([2, 1, 1]);
-    expect(agentNodes[0]).toMatchObject({ id: attempt.id, currentAttemptId: retried.attempts[1]!.id, disposition: "completed" });
+    expect(agentNodes[0]).toMatchObject({ id: attempt.logicalNodeId, currentAttemptId: retried.attempts[1]!.id, disposition: "completed" });
   });
 
   it.each([
@@ -216,36 +195,10 @@ describe("the whole plan in the workflow view", () => {
 });
 
 describe("the operational tree of a workflow with a phase or a list", () => {
-  const historyAgents = testResolvedAgents(["source", "a", "b", "c"].map((id) => testResolvedAgent(id, testSkill(id))));
-  const historyTree = (root: unknown) => projectTree(replayWorkflowControl([parseWorkflowSessionFact(root)]), (id) => historyAgents.get(id)!.name);
-  const workflowTree = (committed: CommittedWorkflowControl) => projectTree(committed, (id) => mapBindings.get(id)!.name);
-  const nodeOf = (tree: ReturnType<typeof workflowTree>, id: string) => tree.nodes.find((node) => node.id === id);
+    const nodeOf = (tree: ReturnType<typeof workflowTree>, id: string) => tree.nodes.find((node) => node.id === id);
   /** Each agent, and each phase of a list that has not read its items. */
   const shownMap = (tree: ReturnType<typeof workflowTree>) =>
     tree.nodes.flatMap((node) => node.kind === "agent" ? [`${node.definitionId}:${node.disposition}`] : node.kind === "phase" && node.list?.expanded === false ? [`${node.phaseId}:${node.disposition}`] : []);
-
-  // The parallel phases below exist only in control from before phases,
-  // whose entries could run beside each other with `after`.
-  it("makes only the span that runs beside itself a parallel phase between single phases of control from before phases", () => {
-    const tree = historyTree(arms.span.root);
-    expect(tree.nodes.map(({ id, kind, parentId }) => [id, kind, parentId])).toEqual([
-      ["span:node:1:phase", "phase", null], ["span:node:1", "agent", "span:node:1:phase"],
-      ["span:node:2:span", "phase", null], ["span:node:2", "agent", "span:node:2:span"], ["span:node:3", "agent", "span:node:2:span"],
-      ["span:node:4:phase", "phase", null], ["span:node:4", "agent", "span:node:4:phase"],
-    ]);
-    expect(tree.nodes[2]).toMatchObject({ kind: "phase", form: "parallel", label: "Parallel agents", disposition: "pending" });
-  });
-
-  it("makes the whole phase container of control from before phases one parallel phase even when some agents wait on others", () => {
-    const tree = historyTree(arms.fork.root);
-    expect(tree.nodes[0]).toMatchObject({ kind: "phase", form: "parallel" });
-    expect(tree.nodes).toHaveLength(4);
-    expect(tree.nodes[3]).toMatchObject({ waitsOn: ["fork:node:1:node:1"] });
-  });
-
-  it("makes no parallel phase when a later sibling puts the entries in total order", () => {
-    expect(historyTree(arms.ordered.root).nodes.flatMap((node) => node.kind === "phase" ? [node.form] : [])).toEqual(["single", "single", "single"]);
-  });
 
   it("gives a workflow of one-agent phases one single phase with its agent per phase", () => {
     const { workflow, agents } = plan([phase("linear"), phase("work"), phase("review")]);

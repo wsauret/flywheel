@@ -107,7 +107,7 @@ export function timedFanoutOutline(fixture: FanoutFixture, cut?: string): Workfl
 }
 
 const lanesDone = [[done(184, 230), done(230, 250)], [done(184, 240), done(240, 260)], [done(184, 300), done(300, 496)]] as const
-const reviewsAt = (finished: number) => REVIEW_KEYS.map((_, index) => index < finished ? done(500, 569 + index % 6, `Reviewed ${REVIEW_KEYS[index]}.`) : running(507))
+const reviewsAt = (finished: number) => REVIEW_KEYS.map((_, index) => index < finished ? done(500, 569 + index % 6, `Reviewed ${REVIEW_KEYS[index]}`) : running(507))
 /** Once an interrupt settles, the runtime returns each agent it cut to
  *  pending; the attempt that started stays. */
 const cutAt = (finished: number) => reviewsAt(finished).map((state) => state.disposition === "running" ? { disposition: "pending" as const, startedAt: 507 } : state)
@@ -117,7 +117,7 @@ export const FANOUT = {
   launched: { scout: pending, gates: [pending, pending], report: pending },
   scout: { scout: running(0), gates: [pending, pending], report: pending, currentAgentNodeId: "scout" },
   lanes: {
-    scout: done(0, 184, "The wait command exited 0 after 3m 4s; gates/scout exists."),
+    scout: done(0, 184, "The wait command exited 0 after 3m 4s; gates/scout exists"),
     lanes: [[running(191), pending], [done(184, 270), running(290)], [done(184, 271), running(291)]],
     gates: [pending, pending], report: pending,
   },
@@ -125,7 +125,7 @@ export const FANOUT = {
   /** T4 to T7: two reviews done, one failed, and eleven running. */
   reviewsFailing: {
     scout: done(0, 5, "Gate scout present; changed no files"), lanes: lanesDone,
-    reviews: REVIEW_KEYS.map((key, index) => key === "db.ts" ? { disposition: "failed" as const, startedAt: 500, completedAt: 540, reason: "Type check failed: db.ts:42 expects a Pool" } : index < 2 ? done(500, 560, `Reviewed ${key}.`) : running(507)),
+    reviews: REVIEW_KEYS.map((key, index) => key === "db.ts" ? { disposition: "failed" as const, startedAt: 500, completedAt: 540, reason: "Type check failed: db.ts:42 expects a Pool" } : index < 2 ? done(500, 560, `Reviewed ${key}`) : running(507)),
     gates: [pending, pending], report: pending,
   },
   reviewsCut: { scout: done(0, 184), lanes: lanesDone, reviews: cutAt(3), gates: [pending, pending], report: pending, currentAgentNodeId: "reviews:4:review" },
@@ -134,7 +134,7 @@ export const FANOUT = {
 
 /** The run failed: one review failed, so the gates and the report never ran. */
 export const FANOUT_FAILED: FanoutFixture = {
-  scout: done(0, 184, "The wait command exited 0 after 3m 4s; gates/scout exists."),
+  scout: done(0, 184, "The wait command exited 0 after 3m 4s; gates/scout exists"),
   lanes: lanesDone,
   reviews: REVIEW_KEYS.map((key) => key === "db.ts" ? { disposition: "failed", startedAt: 500, completedAt: 560, reason: "the step ended without a handoff" } : done(500, 569)),
   gates: [{ disposition: "skipped" }, { disposition: "skipped" }],
@@ -143,9 +143,9 @@ export const FANOUT_FAILED: FanoutFixture = {
 
 /** The run completed. */
 export const FANOUT_COMPLETED: FanoutFixture = {
-  scout: done(0, 184, "The wait command exited 0 after 3m 4s; gates/scout exists."),
+  scout: done(0, 184, "The wait command exited 0 after 3m 4s; gates/scout exists"),
   lanes: lanesDone,
   reviews: reviewsAt(14),
   gates: [done(580, 620), done(582, 677)],
-  report: done(680, 681, "The report gate file exists, so the wait exited 0."),
+  report: done(680, 681, "The report gate file exists, so the wait exited 0"),
 }

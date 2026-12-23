@@ -1,23 +1,18 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import * as committedControl from "../../../../../src/workflows/control-facts/committed-control.js"
 import { asAsyncEventReadSurface, CorruptEventRowError, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { buildContextInputSeededFact } from "../../../../../src/workflows/context-bundle/context-facts.js"
 import { buildDefinitionDriftRejectedFact } from "../../../../../src/workflows/provenance/definition-provenance-facts.js"
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
 import { readWorkflowControl, readWorkflowRecovery, readWorkflowRecoveryEvidence, type WorkflowRecoveryClassification } from "../../../../../src/workflows/vm/recovery/recovery-fold.js"
 import { readWorkflowControlStatuses } from "../../../../../src/workflows/vm/recovery/control-status.js"
 import { graphTopology, type GraphTopology } from "../../../../../src/workflows/vm/graph/graph-topology.js"
-import { parseWorkflowSessionFact } from "../../../../../src/workflows/vm/facts/session-facts.js"
 import { commitWorkflowRecovery } from "../../../../../src/orchestration/workflow-host/recovery-commit.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
-import { controlBeforePhases } from "../../../../helpers/control-before-phases.js"
-import { historicalAttemptRecoveredFact, initializedWorkflowRoot, recoveredWorkflowRoot, storedWorkflowFacts } from "../../../../helpers/workflow-root-fixtures.js"
+import { initializedWorkflowRoot, storedWorkflowFacts } from "../../../../helpers/workflow-root-fixtures.js"
 import { canonicalScenarios } from "../golden/_canonical-scenarios.js"
 import { runCanonicalScenario } from "../golden/_golden-harness.js"
 import { createMemoryStore, initialFacts, recordProposal, testHost, workflow } from "../host-test-support.js"
-import repeatBoundHistory from "../golden/committed-v10-repeat-bound.json"
-import thenHistories from "../../../orchestration/session/golden/then-continuation-histories.json"
 
 type Row = StoredFact | CorruptEventRowError
 
@@ -121,10 +116,7 @@ async function recoveredHistory(): Promise<readonly StoredFact[]> {
     sessionId: "session", reader: asAsyncEventReadSurface(inMemoryEventReader(store.events)), writer: store,
     timestamp: new Date(2).toISOString(),
     runtimeIdentity: async () => ({ version: "test", buildId: "test" }),
-    prepare: async (basis) => {
-      if (!basis) throw new Error("A completed run keeps its recovery basis")
-      return { control: basis, resolvedAgents: resolveWorkflowAgents(workflow) }
-    },
+    resolveAgents: async () => resolveWorkflowAgents(workflow),
   })
   expect(result.kind).toBe("committed")
   // The memory store numbers an append by the count of its facts, so the
@@ -239,13 +231,6 @@ describe("workflow recovery fold", () => {
     await expect(readWorkflowControl(asAsyncEventReadSurface({ ...local, readTolerant: () => damaged }), id)).rejects.toBeInstanceOf(CorruptEventRowError)
   })
 
-  it("answers as the validators do after each proposal of a stored version 10 run", async () => {
-    const facts = storedWorkflowFacts(repeatBoundHistory.map(parseWorkflowSessionFact))
-    const proposals = facts.flatMap(({ type }, index) => type === "workflow.control.committed" ? [index + 1] : [])
-    // The first read follows the first proposal, so the fold seeds once and advances through the run.
-    expect((await expectFoldMatchesValidators(facts, { readsAfter: [...proposals, facts.length] })).seeded).toBe(1)
-  })
-
   it("seeds again at a recovery root and advances the recovered run", async () => {
     const facts = await recoveredHistory()
     expect(facts.some(({ type }) => type === "workflow.control.recovered")).toBe(true)
@@ -260,23 +245,6 @@ describe("workflow recovery fold", () => {
     await expectFoldMatchesValidators(restamped([...healthy, ...healthy]))
   })
 
-  it("answers as the validators do for the historical contextless recovery root", async () => {
-    const root = recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, 3)
-    const identities = {
-      ...root.payload.identities,
-      attempt: { source: "recovered" as const, value: "attempt" },
-      conversation: { source: "recovered" as const, value: "conversation" },
-    }
-    const recovered = parseWorkflowSessionFact({
-      ...root, version: 1, payload: { ...root.payload, supersededThroughSeq: 0, identities, control: { ...controlBeforePhases(root.payload.control), issues: [], seals: [] } },
-    })
-    await expectFoldMatchesValidators(storedWorkflowFacts([
-      buildContextInputSeededFact("workflow", "Predecessor request"),
-      recovered,
-      historicalAttemptRecoveredFact("attempt", "conversation"),
-    ]))
-  })
-
   it("answers as the validators do when a damaged queue or context row is committed mid-run", async () => {
     const healthy = await scenarioHistory("linear-three-phase-completion")
     for (const type of ["queue.state.changed", "step.status.changed", "context.accumulated"]) {
@@ -284,16 +252,6 @@ describe("workflow recovery fold", () => {
       expect(index).toBeGreaterThan(0)
       await expectFoldMatchesValidators(healthy.map((fact, position) => position === index ? corrupted(fact) : fact))
     }
-  })
-
-  it("settles on the validators' answer for stored runs whose tree predates version 4, including a refused insertion", async () => {
-    for (const history of Object.values(thenHistories)) {
-      const facts = storedWorkflowFacts(history.map(parseWorkflowSessionFact))
-      await expectFoldMatchesValidators(facts)
-    }
-    const refused = storedWorkflowFacts(thenHistories.refusedContinuation.map(parseWorkflowSessionFact))
-    expect(refused.map(({ type }) => type)).toContain("attempt.insertion_rejected")
-    expect((await recoveryOf(refused)).retry).toBe(false)
   })
 
   it("answers as the validators do after every prefix of a current run whose list expansion is refused", async () => {

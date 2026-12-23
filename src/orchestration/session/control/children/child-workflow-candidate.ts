@@ -1,10 +1,9 @@
-import { CorruptEventRowError, type AsyncEventReadSurface, type InFlightRecord, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
+import { CorruptEventRowError, type AsyncEventReadSurface, type InFlightRecord } from "../../../../infra/substrate/store/event-store-types.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import { workflowCallLaunched } from "../../../../infra/substrate/output/tools/workflow-call-source.js"
 import { readAdvancingCompletionEvidence, readTerminalHandoff, terminalWorkflow, workflowStartFailureContent, workflowStopContent, type AgentResult, type FailedAgent } from "../../../../workflows/vm/recovery/workflow-completion.js"
 import { createReplayingWorkflowView } from "../../../../workflows/vm/recovery/workflow-view.js"
 import { readWorkflowControl } from "../../../../workflows/vm/recovery/recovery-fold.js"
-import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
 import type { WorkflowRunRecord } from "../../metadata/workflow-run-record.js"
 import { readParentTools, type ChildReconciliationReadContext } from "./child-reconciliation-index.js"
 import { revisedCompletionEntryId, workflowNotificationLabel } from "./child-session-completion.js"
@@ -28,7 +27,6 @@ interface CompletionCandidate {
   readonly results: readonly AgentResult[]
   readonly failedAgents: readonly FailedAgent[]
   readonly resumable: boolean
-  readonly reason: string | undefined
 }
 
 interface NonterminalCandidate {
@@ -88,11 +86,6 @@ export function settledNoticeKey(
 interface DeliveredCandidate {
   readonly kind: "delivered"
 }
-
-/** Facts after a delivered result that one bounded read checks. The only one
- *  that is no execution is the registration that the conversion in v0.1.0 to
- *  v0.1.7 wrote, one for each run, so a page full of facts proves nothing. */
-const DELIVERED_TAIL_PAGE = 8
 
 /** Reads only the changed workflow's advancing control, output, and parent-call evidence. */
 export async function completionCandidate(
@@ -161,7 +154,6 @@ export async function completionCandidate(
     results: evidence.results,
     failedAgents: evidence.failedAgents,
     resumable: evidence.resumable,
-    reason: terminal.status === "failed" ? evidence.reason : undefined,
   }
 }
 
@@ -187,10 +179,8 @@ async function delivered(context: ChildReconciliationReadContext, conversationId
   const tree = await createConversationTreeProjection(reader, conversationId).replay()
   if (tree.degraded.unreadable) return false
   if (!tree.entriesById[`workflow-completion:${childSessionId}`]) return false
-  const later = (await reader.readSlice({ aggregateId: `workflow:${childSessionId}`, afterPosition: result.position, limit: DELIVERED_TAIL_PAGE })).facts
-  if (later.length === DELIVERED_TAIL_PAGE) return false
-  const stored = later.filter((fact): fact is StoredFact => !(fact instanceof CorruptEventRowError))
-  return stored.length === later.length && !workflowRunOwner().hasExecutionAfter(stored, result.position)
+  const { facts: later } = await reader.readSlice({ aggregateId: `workflow:${childSessionId}`, afterPosition: result.position, limit: 1 })
+  return later.length === 0
 }
 
 /** The parent's newest result fact of the call, read once a sweep. */

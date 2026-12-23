@@ -143,7 +143,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       expect(restated).toMatchObject({ status: "paused", pausedBy: "runtime", duration: 4_000 })
       expect(restated).not.toHaveProperty("activeStartedAt")
 
-      store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 1, timestamp: 1, actor: "flywheel", payload: { status: "running", cursor: 0 } })
+      store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 2, timestamp: 1, actor: "flywheel", payload: { status: "running", cursor: 0, maxAttempts: null } })
       expect(await cache.projector(sessionId)(live)).toMatchObject({ status: "active", duration: 4_000 })
 
       // A copy that settled as failed or completed before a Resume continued

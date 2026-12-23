@@ -23,7 +23,6 @@ describe("fact retention registry ownership", () => {
     // The operational tree is a view of the latest control, so only its newest revision is live.
     expect(factOwner("queue.tree.changed")).toBe("workflows")
     expect(factRetention("queue.tree.changed")).toEqual({ policy: "replace-latest" })
-    expect(factRetention("queue.plan.changed")).toEqual({ policy: "replace-latest" })
     expect(factOwner("session.created")).toBe("kernel")
     expect(factOwner("never.written")).toBeUndefined()
   })

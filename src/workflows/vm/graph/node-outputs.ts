@@ -58,7 +58,7 @@ export function ownedNodes(control: Pick<CommittedWorkflowControl, "graph">, own
 /** The attempt id and content sha256 of a completed attempt's handoff, which
  *  its `handoff.written` fact records. */
 function handoffReference(attempt: Attempt): HandoffReference {
-  return { stepId: attempt.id, sha256: contentEvidence(JSON.stringify(attempt.handoff)).sha256 }; // stored key of control v11 join slots
+  return { stepId: attempt.id, sha256: contentEvidence(JSON.stringify(attempt.handoff)).sha256 }; // stored key of join slots
 }
 
 /** The latest completed attempt with a handoff of each node. */

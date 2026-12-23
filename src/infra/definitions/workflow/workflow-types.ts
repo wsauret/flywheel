@@ -42,16 +42,3 @@ const TOOL_ACTIONS = [
 
 export type ToolAction = (typeof TOOL_ACTIONS)[number]
 export const ToolActionSchema = Schema.Literals(TOOL_ACTIONS)
-
-/** The retired tool scope of an agent, as the attempt rows that builds before
- *  2026-10-13 recorded hold it. No key grants `ask_user`: only a root chat asks
- *  the person (PI-AGENT-024). */
-export const CanonicalToolScopingSchema = Schema.Struct({
-  read: Schema.Boolean,
-  bash: Schema.Boolean,
-  search: Schema.Boolean,
-  list: Schema.Boolean,
-  write: Schema.Boolean,
-  edit: Schema.Boolean,
-  subagent: Schema.Boolean,
-})

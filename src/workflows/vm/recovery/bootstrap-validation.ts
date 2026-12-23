@@ -42,7 +42,7 @@ function unreadableQueueReason(facts: readonly StoredFact[], error: unknown): Wo
   return fact && { kind: "unknown_version", seq: fact.seq, type: fact.type, version: fact.version }
 }
 
-/** Whether the current-epoch queue names the same concrete attempts and follow-up as control. */
+/** Whether the current-epoch queue names the same concrete attempts as control. */
 export function matchingIdentities(control: CommittedWorkflowControl, queue: NonNullable<ReturnType<typeof loadQueueFromEvents>>): boolean {
   return queue.attempts.length === control.attempts.length
     && queue.attempts.every((row, index) => {
@@ -51,5 +51,4 @@ export function matchingIdentities(control: CommittedWorkflowControl, queue: Non
       return row.id === attempt.id && (row.lastConversationId ?? null) === attempt.conversationId
         && row.definitionId === attempt.definitionId && row.workflowDefinitionId === attempt.workflowDefinitionId
     })
-    && (queue.followUpConversationId ?? null) === (control.followUp?.conversationId ?? null)
 }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { asAsyncEventWriter, asAsyncEventReadSurface, type AsyncEventWriter, type FactQuery, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence"
+import { buildHandoffWrittenFact } from "../../../../src/workflows/output-contract/facts.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
@@ -215,10 +216,9 @@ describe("a workflow Stop", () => {
     // A step handed off before the Stop: the parent learns what finished,
     // framed as a record, and the person's Stop instruction still ends it.
     const content = { summary: "Plan reviewed" }
-    const evidence = contentEvidence(JSON.stringify(content))
     store.append({
-      aggregateId: "workflow:child", sessionId: "child", timestamp: Date.now(), type: "handoff.written", version: 1, actor: "worker",
-      payload: { stepId: "review", stepName: "Review", definitionId: "review", workflowDefinitionId: "workflow", content, bytes: evidence.bytes, sha256: evidence.sha256, preview: evidence.preview },
+      aggregateId: "workflow:child", sessionId: "child", timestamp: Date.now(),
+      ...buildHandoffWrittenFact({ attemptId: "review", agentName: "Review", definitionId: "review", workflowDefinitionId: "workflow", content }),
     })
     await stop(store, writer, "person")
     await replaceWorkflowState(store, "child", "Implement the reviewed change", "completed")

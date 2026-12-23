@@ -169,7 +169,7 @@ const detail: WorkflowReading["detail"] = {
   auth: null, readability: "readable", admittedActions: [], totals: usage, policyUsage: usage,
   attribution: "available", durationMs: 0, streamingStartedAt: null, activeIntervals: [], totalsLoading: false,
 }
-const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member" }]
+const attempts = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member" }] as const satisfies readonly FrontendAttempt[]
 const plain = (): WorkflowReading => ({ detail, view: { attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }, live: [] })
 
 /** One item that moves from its draft agent to its review agent. */

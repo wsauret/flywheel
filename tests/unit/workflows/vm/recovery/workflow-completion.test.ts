@@ -1,44 +1,17 @@
 import { describe, expect, it } from "bun:test"
-import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
+import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { readAdvancingCompletionEvidence, readTerminalHandoff, readWorkflowCompletionEvidence, terminalWorkflow, workflowCompletionContent, workflowCompletionContents } from "../../../../../src/workflows/vm/recovery/workflow-completion.js"
 import { loadQueueFromEvents } from "../../../../../src/workflows/vm/recovery/workflow-view.js"
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
 import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js"
 import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
 import { reassessmentProposal } from "../../../../../src/workflows/vm/transitions/reassessment.js"
-import { buildWorkflowControlCommittedFact, buildWorkflowControlInitializedFact } from "../../../../../src/workflows/control-facts/family.js"
+import { buildWorkflowControlInitializedFact } from "../../../../../src/workflows/control-facts/family.js"
 import { createMemoryStore, fixtureSkills, initialFacts, sequentialWorkflow, testHost } from "../host-test-support.js"
 import { createAttemptExecutor } from "../../../../../src/workflows/vm/host/attempt-runner.js"
 import { createWorkflowContextStore } from "../../../../../src/workflows/context-bundle/context-store.js"
 import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../../helpers/attempt-brief.js"
-import type { WorkflowTree } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
-import type { WorkflowTreeV1Schema } from "../../../../../src/workflows/view/schemas.js"
 import { loadedWorkflow } from "../../../../helpers/workflow-files.js"
-
-/** The facts as builds before the phase tree wrote them: each agent of a
- *  single phase is a top-level step, and a parallel phase holds its steps. */
-function historicalVariants(events: readonly StoredFact[], tree: WorkflowTree): StoredFact[][] {
-  const singles = new Map(tree.nodes.flatMap((node) => node.kind === "phase" && node.form === "single" ? [[node.id, node.parentId] as const] : []))
-  const oldNodes = tree.nodes.flatMap<typeof WorkflowTreeV1Schema.Type.nodes[number]>((node) => {
-    if (node.kind === "agent") {
-      const { id, label, disposition, attempts, currentAttemptId, definitionId } = node
-      const parentId = node.parentId !== null && singles.has(node.parentId) ? singles.get(node.parentId) ?? null : node.parentId
-      return [{ id, label, parentId, disposition, attempts, ...(currentAttemptId === undefined ? {} : { currentAttemptId }), kind: "step", stepId: definitionId }]
-    }
-    if (node.kind !== "phase" || node.form === "single") return []
-    return [{ id: node.id, label: node.label, parentId: node.parentId, disposition: node.disposition, attempts: 0, kind: "phase", concurrent: true }]
-  })
-  const absent = events.filter(({ type }) => type !== "queue.tree.changed")
-  const v1 = events.map((event) => event.type === "queue.tree.changed"
-    ? { ...event, version: 1, payload: { tree: { nodes: oldNodes } } }
-    : event)
-  const last = v1.at(-1)!
-  return [absent, v1, [...v1, {
-    ...last, ...buildWorkflowControlCommittedFact("invalid-completion-proposal", { type: "START" }),
-    id: "invalid-completion", seq: last.seq + 1, position: last.position + 1,
-  }]]
-}
 
 // An agent that fails for good fails only itself and its phase. The parent
 // learns which agents failed and why from the completion result, as a
@@ -92,10 +65,6 @@ describe("the workflow completion result", () => {
         ].join("\n\n"))
       }
       expect(evidence.failedAgents).toEqual(failed ? [{ name: "last", reason: "last failed" }] : [])
-      for (const historical of historicalVariants(store.events, evidence.tree)) {
-        const upgraded = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(inMemoryEventReader(historical)), "session")
-        expect(upgraded.results).toEqual(evidence.results)
-      }
     } finally {
       await host.dispose()
     }
@@ -132,10 +101,6 @@ describe("the workflow completion result", () => {
         { label: "again", status: "completed", content: { summary: "answer 4" } },
         { label: "review", status: "completed", content: { summary: "answer 5" } },
       ])
-      for (const historical of historicalVariants(store.events, evidence.tree)) {
-        const upgraded = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(inMemoryEventReader(historical)), "session")
-        expect(upgraded.results).toEqual(evidence.results)
-      }
     } finally {
       await host.dispose()
     }

@@ -137,45 +137,4 @@ describe("workflow proposal companions", () => {
     expect(paused.command.proposal.facts.some(({ type }) => type === "step_context.input.added")).toBe(false);
     expect(() => factsFor(active, { type: "PAUSE", reason: "operator" }, parentMessages)).toThrow("settles no attempt");
   });
-
-  it("commits a recorded follow-up conversation identity without running it", () => {
-    const active = running();
-    const completedControl = {
-      ...active.control,
-      graph: {
-        ...active.control.graph,
-        nodes: active.control.graph.nodes.map((node) => ({ ...node, state: { _tag: "completed" as const } })),
-      },
-      attempts: active.control.attempts.map((attempt) => ({ ...attempt, state: { _tag: "completed" as const } })),
-      status: "completed" as const,
-    };
-    const completed = initializeWorkflow(completedControl);
-    // A follow-up run as a build before 2026-10-03 recorded it.
-    const proposal = transitionDecodedWorkflow(completed.state, {
-      type: "FOLLOW_UP_REQUESTED",
-      input: { text: "Explain" },
-      identity: { kind: "identified", inputID: "input-1" },
-      conversationId: "follow-up-1",
-      requestSequence: 1,
-    }, 13);
-    const composed = composeWorkflowCompanions(proposal, {
-      queue: flattenWorkflowView(completedControl, testResolvedAgents([work])),
-      resolvedAgents: testResolvedAgents([work]),
-      timestamp: 100,
-      addenda: [],
-    });
-    if (composed.command.kind !== "commit") throw new Error("follow-up did not commit");
-    expect(composed.command.proposal.facts.map(({ type }) => type)).toEqual([
-      "follow_up.resume_state.recorded",
-      "follow_up.requested",
-      "workflow.control.committed",
-    ]);
-    const acknowledged = transitionDecodedWorkflow(composed.state, {
-      type: "COMMIT_SUCCEEDED",
-      proposalId: composed.command.proposal.proposalId,
-      aggregateSeq: composed.state.context.pending?.proposedCommitted.aggregateSeq ?? 0,
-    });
-    // Nothing runs the recorded request: its input belongs to the parent chat.
-    expect(acknowledged.command).toEqual({ kind: "none" });
-  });
 });

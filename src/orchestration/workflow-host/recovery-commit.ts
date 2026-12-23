@@ -1,10 +1,8 @@
-import { isDeepStrictEqual } from "node:util"
 import type { AsyncEventStateReadSurface, AsyncEventWriter, GuardedEventStoreAppend } from "../../infra/substrate/store/event-store-types.js"
 import type { CommittedWorkflowControl } from "../../workflows/control-facts/committed-control.js"
 import { readWorkflowRecoveryEvidence, type WorkflowRecoveryEvidence } from "../../workflows/vm/recovery/recovery-fold.js"
 import { recoverWorkflowContext, type RecoveredWorkflowContext } from "../../workflows/context-bundle/context-recovery.js"
 import { buildContextInputSeededFact } from "../../workflows/context-bundle/context-facts.js"
-import { readPristineWorkflowLaunch } from "../../workflows/vm/recovery/launch-recovery.js"
 import { queueFactsForState } from "../../workflows/view/view-diff.js"
 import { flattenWorkflowView } from "../../workflows/vm/view/view-flatten.js"
 import type { ResolvedAgent } from "../../workflows/definitions/agent-resolution.js"
@@ -12,7 +10,6 @@ import { workflowRunReader } from "../module-contract/module-catalog.js"
 import { describeWorkflowRecoveryDegradation, workflowRecoveryBasis } from "../../workflows/vm/recovery/recovery.js"
 import { buildWorkflowControlRecoveredFact, type WorkflowRecoveryDegradationReason } from "../../workflows/control-facts/family.js"
 import { workflowAggregateId } from "../../workflows/run/run-facts.js"
-import type { WorkflowInputValue } from "../../workflows/output-contract/compile.js"
 
 export interface WorkflowRecoveryCommitInput {
   readonly sessionId: string
@@ -20,13 +17,8 @@ export interface WorkflowRecoveryCommitInput {
   readonly reader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
   readonly runtimeIdentity: () => Promise<{ readonly version: string; readonly buildId: string }>
-  /** Resolve the agent records and the control basis. With no proved prefix it
-   *  compiles the launch again, with the structured input that the launch
-   *  recorded, or null for a launch without input. */
-  readonly prepare: (basis: CommittedWorkflowControl | null, launchInput: WorkflowInputValue | null) => Promise<{
-    readonly control: CommittedWorkflowControl
-    readonly resolvedAgents: ReadonlyMap<string, ResolvedAgent>
-  }>
+  /** Resolve the agent records that the workflow runs. */
+  readonly resolveAgents: () => Promise<ReadonlyMap<string, ResolvedAgent>>
 }
 
 export type WorkflowRecoveryCommitResult =
@@ -48,13 +40,12 @@ export type WorkflowRecoveryAssessment =
     readonly reasons: DegradationReasons
     readonly context: RecoveredWorkflowContext
     readonly request: string
-    /** The proved committed control, or null for a launch that never ran. */
-    readonly prefix: CommittedWorkflowControl | null
-    readonly pristine: ReturnType<typeof readPristineWorkflowLaunch>
+    /** The proved committed control. */
+    readonly prefix: CommittedWorkflowControl
   }
 
 /** Classify durable workflow state for recovery. Recovery needs the original
- * request and either a proved committed prefix or a launch that never ran. */
+ * request and a proved committed prefix. */
 export async function assessWorkflowRecovery(reader: AsyncEventStateReadSurface, sessionId: string): Promise<WorkflowRecoveryAssessment> {
   const evidence = await readWorkflowRecoveryEvidence(reader, sessionId)
   const { plan } = evidence.classification
@@ -75,7 +66,7 @@ export async function assessWorkflowRecovery(reader: AsyncEventStateReadSurface,
   // must still name the sequence used by a subsequent Restart. A root's
   // pruned companion tail can put its validated sequence beyond retained rows.
   return assessment.kind === "recoverable"
-    ? { ...assessment, reasons, prefix: assessment.prefix ? { ...assessment.prefix, aggregateSeq: Math.max(assessment.prefix.aggregateSeq, evidence.aggregateSeq) } : null }
+    ? { ...assessment, reasons, prefix: { ...assessment.prefix, aggregateSeq: Math.max(assessment.prefix.aggregateSeq, evidence.aggregateSeq) } }
     : { ...assessment, reasons }
 }
 
@@ -97,11 +88,10 @@ async function assessRecoveryEvidence(reader: AsyncEventStateReadSurface, sessio
     message: `${describeWorkflowRecoveryDegradation(firstReason)} The workflow remains paused because ${cause}, so Restart cannot run it again.`,
   })
   const prefix = workflowRecoveryBasis(facts)
-  const pristine = prefix === null ? readPristineWorkflowLaunch(facts) : null
   const request = context.seed?.fact.payload.userRequest ?? await workflowRunReader(reader).readCreationRequest(sessionId)
   if (request === null) return unrecoverable("the original workflow request is unreadable")
-  if (prefix === null && pristine === null) return unrecoverable("its committed work cannot be proved")
-  return { kind: "recoverable", reasons, context, request, prefix, pristine }
+  if (prefix === null) return unrecoverable("its committed work cannot be proved")
+  return { kind: "recoverable", reasons, context, request, prefix }
 }
 
 /** Atomically publish canonical recovered control for a person's explicit
@@ -114,18 +104,10 @@ export async function commitWorkflowRecovery(input: WorkflowRecoveryCommitInput)
   const assessment = await assessWorkflowRecovery(input.reader, input.sessionId)
   if (assessment.kind === "executable") return { kind: "already_recovered" }
   if (assessment.kind === "unrecoverable") return { kind: "unrecoverable", message: assessment.message }
-  const { reasons: degradationReasons, context, request, prefix, pristine } = assessment
-  const seed = context.seed?.fact
-  // Versions 2 to 5 of the seed carry the launch's structured input.
-  const prepared = await input.prepare(prefix, seed !== undefined && "input" in seed.payload ? seed.payload.input ?? null : null)
-  const basis = prefix ?? prepared.control
-  // The tree restates this control; the retained launch companion holds rows.
-  const { tree: _tree, ...launchRows } = flattenWorkflowView(basis, prepared.resolvedAgents)
-  if (pristine?.queue && !isDeepStrictEqual(pristine.queue, launchRows)) {
-    return { kind: "unrecoverable", message: "The retained launch queue does not match the original workflow. The workflow remains paused." }
-  }
+  const { reasons: degradationReasons, context, request, prefix: basis } = assessment
+  const resolvedAgents = await input.resolveAgents()
   const appends = buildWorkflowRecoveryBootstrap({
-    sessionId: input.sessionId, expectedSeq, basis, resolvedAgents: prepared.resolvedAgents, context, request,
+    sessionId: input.sessionId, expectedSeq, basis, resolvedAgents, context, request,
     degradationReasons, runtimeIdentity: await input.runtimeIdentity(), timestamp: Date.parse(input.timestamp),
   })
   const result = await input.writer.appendBatchGuarded(appends)
@@ -158,7 +140,7 @@ function buildWorkflowRecoveryBootstrap(input: {
   // The root names one recovered attempt: the first that ran, in graph
   // order. Every running attempt is in its control.
   const running = basis.attempts.find(({ state }) => state._tag === "running")
-  const conversationId = running?.conversationId ?? basis.followUp?.conversationId
+  const conversationId = running?.conversationId
   const root = buildWorkflowControlRecoveredFact({
     supersededThroughSeq: Math.max(expectedSeq - 1, 0),
     degradationReasons: input.degradationReasons,

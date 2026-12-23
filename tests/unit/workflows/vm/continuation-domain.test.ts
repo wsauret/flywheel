@@ -10,19 +10,14 @@ import type { WorkflowSessionFact } from "../../../../src/workflows/vm/facts/ses
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js";
 import { initializeWorkflow, replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition.js";
 import { acknowledge, runningControl } from "./_machine-semantics-fixtures.js";
-import histories from "./golden/committed-v2-histories.json";
 import { queuedAttempts } from "../../../../src/workflows/vm/graph/structural-admission.js";
 import { loadedWorkflow } from "../../../helpers/workflow-files.js";
-
-const handoff = { outcome: { state: "blocked", reason: "The required contract is missing", evidence: "The referenced contract does not exist in the repository" } };
-const review = { step: "review", when: null, then: null } as const;
 
 function driver(control: ReturnType<typeof runningControl>) {
   const root = buildWorkflowControlInitializedFact(control);
   const facts: WorkflowSessionFact[] = [root];
   let state = replayDecodedWorkflow(root.payload.control);
   return {
-    control: () => state.context.committed,
     send(event: WorkflowEvent) {
       const result = transitionDecodedWorkflow(state, event);
       const pending = result.state.context.pending;
@@ -38,10 +33,7 @@ function driver(control: ReturnType<typeof runningControl>) {
 
 const success = (attemptId: string, conversationId: string): WorkflowEvent => ({ type: "ATTEMPT_SUCCEEDED", outcome: { attemptId, conversationId, handoff: {}, reassessment: null } });
 
-// The blocks below are stored ATTEMPT_BLOCKED commits as a build before blocked
-// retirement wrote them, with the corrective definition it resolved. Replay
-// still verifies each route against the authored graph.
-describe("lineage-selected authored continuation", () => {
+describe("continued and reopened attempts", () => {
   it("reopens at exact attempt and insert bounds without buying another retry or mutation allowance", () => {
     const initial = runningControl({ retry: { max: 2, stuck: false } });
     const run = driver({ ...initial, guardrails: { ...initial.guardrails, maxAttempts: 2, maxInserts: 0, insertsUsed: 0,
@@ -111,48 +103,6 @@ describe("lineage-selected authored continuation", () => {
     run.send({ type: "ATTEMPT_FAILED", failure: { attemptId: "attempt", reason: "retry", kind: "handoff", conversationId: "conversation" } });
     expect(run.send({ type: "ATTEMPT_STARTED", attemptId: "node:attempt:2", conversationId: "retry", turnBudget: 40 }).attempts.at(-1)).toMatchObject({ id: "node:attempt:2", turnBudget: 40, state: { _tag: "running" } });
   });
-  it("routes a stored blocked root retry to its unconditional reassessment with parent linkage", () => {
-    const run = driver(runningControl({ retry: { max: 3, stuck: false }, then: review }));
-    run.send({ type: "ATTEMPT_FAILED", failure: { attemptId: "attempt", reason: "retry", kind: "handoff", conversationId: "conversation" } });
-    run.send({ type: "ATTEMPT_STARTED", attemptId: "node:attempt:2", conversationId: "retry" });
-    const control = run.send({ type: "ATTEMPT_BLOCKED", blocked: { attemptId: "node:attempt:2", conversationId: "retry", handoff }, correctiveDefinitionId: "review" });
-    expect(control.attempts.at(-1)).toMatchObject({ definitionId: "review", parentAttemptId: "node:attempt:2", provenance: { _tag: "followUpV10" }, state: { _tag: "pending" } });
-    expect(control.attempts[1]?.state._tag).toBe("blocked");
-    expect(control.status).toBe("ready");
-  });
-
-  it("verifies a stored corrective route against the authored position, not the first repeated binding", () => {
-    const run = driver(runningControl({ then: { step: "work", when: null, then: { step: "work", when: null, then: review } } }));
-    run.send(success("attempt", "conversation"));
-    run.send({ type: "ATTEMPT_STARTED", attemptId: "node:attempt:2", conversationId: "second" });
-    run.send(success("node:attempt:2", "second"));
-    run.send({ type: "ATTEMPT_STARTED", attemptId: "node:attempt:3", conversationId: "third" });
-    const control = run.control();
-    expect(() => transitionDecodedWorkflow(replayDecodedWorkflow(control), { type: "ATTEMPT_BLOCKED", blocked: { attemptId: "node:attempt:3", conversationId: "third", handoff }, correctiveDefinitionId: "work" })).toThrow("authored continuation");
-    const routed = run.send({ type: "ATTEMPT_BLOCKED", blocked: { attemptId: "node:attempt:3", conversationId: "third", handoff }, correctiveDefinitionId: "review" });
-    expect(routed.attempts.at(-1)).toMatchObject({ definitionId: "review", parentAttemptId: "node:attempt:3" });
-  });
-
-  it.each(["gated", "ineligible"] as const)("fails a stored block when its next unit is %s", (kind) => {
-    const run = driver(runningControl({ then: { ...review, when: kind === "gated" ? "completed" : null } }));
-    const correctiveDefinitionId = null;
-    if (kind === "gated") expect(() => transitionDecodedWorkflow(replayDecodedWorkflow(run.control()), { type: "ATTEMPT_BLOCKED", blocked: { attemptId: "attempt", conversationId: "conversation", handoff }, correctiveDefinitionId: "review" })).toThrow("authored continuation");
-    const failed = run.send({ type: "ATTEMPT_BLOCKED", blocked: { attemptId: "attempt", conversationId: "conversation", handoff }, correctiveDefinitionId });
-    expect(failed.status).toBe("failed");
-    expect(failed.attempts).toHaveLength(1);
-    expect(failed.attempts[0]?.state._tag).toBe("blocked");
-  });
-
-  it("uses current lineage when completing a retry from a historical prefix", () => {
-    const prefix = histories.retry.slice(0, 5);
-    const previous = replayWorkflowControl(prefix);
-    const result = transitionDecodedWorkflow(replayDecodedWorkflow(previous), success("node:attempt:2", "retry-conversation"));
-    const pending = result.state.context.pending;
-    if (!pending) throw new Error("Expected proposal");
-    expect(pending.proposedCommitted.attempts.at(-1)).toMatchObject({ definitionId: "review", parentAttemptId: "node:attempt:2" });
-    expect(pending.proposedCommitted.status).toBe("ready");
-    expect(replayWorkflowControl([...prefix, ...pending.facts])).toEqual(pending.proposedCommitted);
-  });
 });
 
 /** Run one repeat through the production machine, after a source phase
@@ -215,10 +165,8 @@ describe("repeat rounds", () => {
     ]);
   });
 
-  // A `for` of a build before phases ran over a list that declares no max
-  // or unique key, such as the plan list of the shipped plan contract, so a
-  // converted file keeps working: the repeat holds the items the list has
-  // when it opens, and the attempt limit bounds them.
+  // The repeat holds the items that the list has when it opens, and the
+  // attempt limit bounds them.
   it("runs an each repeat over a list without a declared max or unique key, within the attempt limit", () => {
     const rounds = runRepeat({ each: "source.items" }, ["a"], undefined, { bounds: {}, items: [{ id: "x" }, { id: "y" }, { id: "z" }] });
     expect(rounds.map(({ node, item }) => [node, item])).toEqual([["round:1:node:1", { id: "x" }], ["round:2:node:1", { id: "y" }], ["round:3:node:1", { id: "z" }]]);

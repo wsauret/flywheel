@@ -74,8 +74,8 @@ describe("held workflow projection batches", () => {
     }
     await createLiveWorkflowView(reader, "session").read()
     const batch = storedWorkflowFacts(Array.from({ length: 100 }, () => ({
-      type: "queue.state.changed" as const, version: 1 as const, actor: "flywheel",
-      payload: { status: "paused" as const, cursor: 0 },
+      type: "queue.state.changed" as const, version: 2 as const, actor: "flywheel",
+      payload: { status: "paused" as const, cursor: 0, maxAttempts: null },
     })), 3)
     events.push(...batch)
     const live = createLiveWorkflowView(reader, "session")

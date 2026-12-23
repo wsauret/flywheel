@@ -142,8 +142,8 @@ function advanceWorkflowRecoveryFold(fold: WorkflowRecoveryFold, fact: StoredFac
 function classifyWorkflowRecoveryFold(fold: WorkflowRecoveryFold): WorkflowRecoveryClassification | null {
   if (fold.kind === "stale") return null
   if (fold.kind === "settled") return fold.classification
-  // A tree before version 4 rebuilds from the whole history, so only a current tree classifies here.
-  if (fold.queue.tree?.version !== 4) return null
+  // An unreadable tree rebuilds from the whole history, so only a readable tree classifies here.
+  if (!fold.queue.tree) return null
   try {
     const control = currentControl(fold)
     const queue = queueFromProjection(fold.queue)

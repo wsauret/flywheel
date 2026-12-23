@@ -50,17 +50,6 @@ const implementBindings = testResolvedAgents([
 ]);
 
 
-/** A blocker report as a build before blocked retirement stored it: the work
- *  handoff of contract revision 3 that stopped, addressed to its reassessment. */
-const blockedHandoff = {
-  outcome: {
-    state: "blocked",
-    reason: "The phase packet names src/missing.ts, which the repository does not contain",
-    evidence: "list src/ reports no missing.ts",
-  },
-  summary: "Stopped before editing: the file the phase names is absent from the repository.",
-};
-
 describe("buildAttemptContextBundle", () => {
   test("labels what earlier rounds of a lane's loop reported as already reported, one line for each item", async () => {
     const accumulator = createContextAccumulator();
@@ -70,8 +59,7 @@ describe("buildAttemptContextBundle", () => {
       handoff: { kept: [{ site: "a.ts:1", claim: "a bug", branch: "errors" }], dropped: [{ key: "a.ts:1", branch: "parsing", reason: "duplicate of errors" }], failed: [] },
     });
     const lane = (round: number) => accumulator.getContext({
-      attemptId: `wf:node:1:round:${round}:branch:1:stage:1:attempt:1`,
-      scope: { _tag: "item", listNodeId: `wf:node:1:round:${round}`, itemNodeId: `wf:node:1:round:${round}:branch:1`, key: "errors", sharedEntryIds: round === 1 ? [] : ["wf:node:1:round:1:join"], bundleOrder: true, earlierRounds: true },
+      scope: { _tag: "item", listNodeId: `wf:node:1:round:${round}`, itemNodeId: `wf:node:1:round:${round}:branch:1`, key: "errors", sharedEntryIds: round === 1 ? [] : ["wf:node:1:round:1:join"], earlierRounds: true },
     });
     expect(await inlineBundle(step, lane(2), withSignal({}))).toBe([
       "## Already Reported",
@@ -104,63 +92,6 @@ describe("buildAttemptContextBundle", () => {
     ].join("\n\n"));
   });
 
-  test("relays a stored blocked work handoff to its addressed recipient only", async () => {
-    const accumulator = createContextAccumulator();
-    accumulator.seedInput({ workflowDefinitionId: "wf", userRequest: "build it", timestamp: 1 });
-    accumulator.accumulate({
-      entryId: "implement-1",
-      agentName: "Implement",
-      definitionId: "implement",
-      workflowDefinitionId: "wf",
-      recipientAttemptId: "reassess-1",
-      writes: [{ id: "blocked_work", lifetime: "transient" }],
-      timestamp: 2,
-      handoff: blockedHandoff,
-    });
-
-    const recipient = await inlineBundle(step, accumulator.getContext({ attemptId: "reassess-1", scope: { _tag: "workflow" } }), withSignal({ resolvedAgents: implementBindings }));
-    expect(recipient).toContain("## Output of the Phase Before");
-    expect(recipient).toContain("### Blocker Reason");
-    expect(recipient).toContain(blockedHandoff.outcome.evidence);
-    expect(recipient).not.toContain("## Inherited Artifacts");
-
-    const bystander = await inlineBundle(step, accumulator.getContext({ attemptId: "unrelated-1", scope: { _tag: "workflow" } }), withSignal({ resolvedAgents: implementBindings }));
-    expect(bystander).not.toContain("### Blocker Reason");
-
-    accumulator.accumulate({
-      entryId: "reassess-1",
-      agentName: "Reassess",
-      definitionId: "reassess",
-      workflowDefinitionId: "wf",
-      recipientAttemptId: null,
-      writes: [{ id: "reassessment", lifetime: "transient" }],
-      timestamp: 3,
-      handoff: { summary: "Re-spec phase 1." },
-    });
-
-    const afterDisposition = await inlineBundle(step, accumulator.getContext({ attemptId: "reassess-1", scope: { _tag: "workflow" } }), withSignal({ resolvedAgents: implementBindings }));
-    expect(afterDisposition).not.toContain("### Blocker Reason");
-  });
-
-  test("relays a stored blocked spec handoff, which the current spec revision no longer reads", async () => {
-    const accumulator = createContextAccumulator();
-    accumulator.seedInput({ workflowDefinitionId: "wf", userRequest: "build it", timestamp: 1 });
-    accumulator.accumulate({
-      entryId: "spec-1",
-      agentName: "Spec",
-      definitionId: "spec",
-      workflowDefinitionId: "wf",
-      recipientAttemptId: "reassess-1",
-      writes: [{ id: "blocked_work", lifetime: "transient" }],
-      timestamp: 2,
-      handoff: { outcome: blockedHandoff.outcome },
-    });
-    const specBindings = testResolvedAgents([testResolvedAgent("spec", testSkill("fly.spec-create"), { writes: [] })]);
-
-    const recipient = await inlineBundle(step, accumulator.getContext({ attemptId: "reassess-1", scope: { _tag: "workflow" } }), withSignal({ resolvedAgents: specBindings }));
-    expect(recipient).toContain(`### Blocker Reason\n${blockedHandoff.outcome.reason}`);
-    expect(recipient).toContain(`### Blocker Evidence\n${blockedHandoff.outcome.evidence}`);
-  });
   test("orders an inherited artifact by its writer's admitted contract and keeps every stored field", async () => {
     const writer = testResolvedAgents([testResolvedAgent("implement", testSkill("fly.implement"), {
       output: {
@@ -311,7 +242,7 @@ describe("large context sections", () => {
     const accumulator = seeded();
     accumulator.accumulate(entry("wf:node:1:attempt:1", "Scout", { summary: BIG }));
     accumulator.accumulate(entry("wf:node:2:attempt:1", "Audit", { summary: "two problems" }));
-    const bundle = await bundleOf(accumulator.getContext({ attemptId: ATTEMPT_ID, nodeId: "wf:node:3", scope: { _tag: "workflow" }, reads: [{ id: "scout", kind: "agent", nodeId: "wf:node:1", definitionId: "scout" }] }));
+    const bundle = await bundleOf(accumulator.getContext({ nodeId: "wf:node:3", scope: { _tag: "workflow" }, reads: [{ id: "scout", kind: "agent", nodeId: "wf:node:1", definitionId: "scout" }] }));
     const { inline } = checkSpill("read-outputs", bundle);
     expect(inline).toContain("two problems");
     expect(inline).toContain(`## Read Outputs\n\n### scout\nProduced by: Scout\n\n### Summary\n${BIG}`);
@@ -359,8 +290,7 @@ describe("large context sections", () => {
       writes: [{ id: "finds", lifetime: "transient" }], timestamp: 2, handoff: { kept: [{ site: "a.ts:1", claim: "c".repeat(200), branch: "errors" }, ...Array.from({ length: 100 }, (_, index) => ({ site: `b.ts:${index}`, claim: "c".repeat(200), branch: "errors" }))], dropped: [], failed: [] },
     });
     const bundle = await bundleOf(accumulator.getContext({
-      attemptId: "wf:node:1:round:2:branch:1:stage:1:attempt:1",
-      scope: { _tag: "item", listNodeId: "wf:node:1:round:2", itemNodeId: "wf:node:1:round:2:branch:1", key: "errors", sharedEntryIds: ["wf:node:1:round:1:join"], bundleOrder: true, earlierRounds: true },
+      scope: { _tag: "item", listNodeId: "wf:node:1:round:2", itemNodeId: "wf:node:1:round:2:branch:1", key: "errors", sharedEntryIds: ["wf:node:1:round:1:join"], earlierRounds: true },
     }));
     const { brief, file } = checkSpill("earlier-rounds", bundle);
     expect(brief).toStartWith("## Already Reported\n\nEarlier rounds of this repeat already reported these items. The join drops each item whose key an earlier round kept or dropped, so report only items that are not here.");

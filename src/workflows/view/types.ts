@@ -5,17 +5,8 @@ export type AttemptStatus =
   | "pending"
   | "running"
   | "completed"
-  | "blocked"
   | "failed"
   | "skipped";
-
-/** The `then` chain that a stored version 9 row recorded. Remove after
- *  2027-04-30, with that row. */
-export interface StepThen {
-  readonly step: string; // stored key of a retired version
-  readonly when?: string;
-  readonly then?: StepThen;
-}
 
 /** One attempt of an agent of the workflow. */
 export interface AttemptRow {
@@ -84,9 +75,4 @@ export interface WorkflowView {
   mutationLog: readonly MutationLogEntry[];
   /** The most attempts that the run can hold. */
   maxAttempts?: number;
-  /** Durable `conversation:<id>` key for the conversation after the workflow
-   *  completes. Minted before its first turn so a paused-then-resumed
-   *  follow-up reopens the same tree; the run-level analogue of an attempt's
-   *  `lastConversationId`. */
-  followUpConversationId?: string;
 }

@@ -16,7 +16,7 @@ import type { WorkflowVmHostDeps } from "../../../../src/workflows/vm/host/host-
 import { flattenWorkflowView } from "../../../../src/workflows/vm/view/view-flatten.js"
 import { buildWorkflowControlInitializedFact } from "../../../../src/workflows/control-facts/family.js"
 import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js"
-import { CURRENT_PROPOSAL_ENCODING, type DecodedWorkflowProposalEvent, type WorkflowProposalEncoding } from "../../../../src/workflows/control-facts/events.js"
+import { CURRENT_PROPOSAL_ENCODING, type WorkflowProposalEncoding } from "../../../../src/workflows/control-facts/events.js"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
 import { replayDecodedWorkflow, transitionRecordedWorkflow } from "../../../../src/workflows/vm/control/transition.js"
 import { composeWorkflowCompanions } from "../../../../src/workflows/vm/control/companions.js"
@@ -171,8 +171,6 @@ export function testHostDeps(
   }
 }
 
-type HistoricalFollowUpRequest = Pick<Extract<DecodedWorkflowProposalEvent, { type: "FOLLOW_UP_REQUESTED" }>, "identity" | "input">
-
 /** Appends the proposal of `event` to the history of `selectedWorkflow` at
  *  `encoding`, the way the build that wrote that encoding committed it. A
  *  test uses it to build a stored history that no current path writes. */
@@ -192,26 +190,6 @@ export async function recordProposal(
     aggregateId: "workflow:session", sessionId: "session", timestamp: 10,
     type: fact.type, version: fact.version, actor: fact.actor, payload: fact.payload,
   })))
-}
-
-/** Appends a follow-up request to a completed workflow the way a build before
- *  2026-10-03 committed it, when a workflow still took follow-up input in its
- *  own session, and, when `settled`, the turn that answered it. When
- *  `pausedReason` is set, it also appends the operator stop that paused the
- *  pending request. No current path writes these facts; stored history still
- *  holds them. */
-export async function recordHistoricalFollowUp(
-  store: ReturnType<typeof createMemoryStore>,
-  request: HistoricalFollowUpRequest,
-  options: { readonly settled?: boolean; readonly pausedReason?: string } = {},
-): Promise<void> {
-  const previous = replayWorkflowControl(store.events).followUp
-  const conversationId = previous?.conversationId ?? "conversation-1"
-  const requestSequence = (previous?.requestSequence ?? 0) + 1
-  // Encoding 13 is the last that holds a follow-up run.
-  await recordProposal(store, { type: "FOLLOW_UP_REQUESTED", ...request, conversationId, requestSequence }, 13)
-  if (options.settled) await recordProposal(store, { type: "FOLLOW_UP_SUCCEEDED", conversationId, requestSequence }, 13)
-  if (options.pausedReason !== undefined) await recordProposal(store, { type: "ABORT", reason: options.pausedReason })
 }
 
 export async function waitFor(predicate: () => boolean): Promise<void> {

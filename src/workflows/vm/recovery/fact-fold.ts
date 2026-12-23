@@ -1,5 +1,4 @@
 import { isDeepStrictEqual } from "node:util"
-import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { CorruptEventRowError, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { SESSION_RUNTIME_FACT_DEFINITIONS } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import { type CommittedWorkflowControl, parseCommittedWorkflowControl } from "../../control-facts/committed-control.js"
@@ -11,8 +10,8 @@ import {
   type DefinitionIdentityMigration,
 } from "../../control-facts/definition-identity.js"
 import type { DefinitionIdentityMismatch } from "../../provenance/definition-identity-mismatch.js"
-import { committedWorkflowEvent, parseWorkflowControlFact, workflowRootControl, WORKFLOW_CONTROL_FACT_TYPES, type WorkflowControlFact } from "../../control-facts/family.js"
-import { parseWorkflowSessionFact, replayComparableFact, WORKFLOW_SESSION_FACT_DESCRIPTORS, type WorkflowSessionFact } from "../facts/session-facts.js"
+import { committedWorkflowEvent, parseWorkflowControlFact, WORKFLOW_CONTROL_FACT_TYPES, type WorkflowControlFact } from "../../control-facts/family.js"
+import { parseWorkflowSessionFact, WORKFLOW_SESSION_FACT_DESCRIPTORS, type WorkflowSessionFact } from "../facts/session-facts.js"
 import { retriableFailedNodes } from "../transitions/attempt-continuation.js"
 import { CURRENT_PROPOSAL_ENCODING } from "../../control-facts/events.js"
 import { proposedTransition } from "../control/machine.js"
@@ -44,26 +43,14 @@ function isIndependentCompanion(type: WorkflowCompanionEnvelope["type"] | Workfl
     || type.startsWith("memory.") || type === "definition.drift_rejected"
 }
 
-/** Read a committed insertion refusal from the current recovery generation. Returns undefined when no refusal exists; malformed current facts throw. */
-export function workflowInsertionRefusalReason(events: readonly StoredFact[]): string | undefined {
-  const event = workflowFamilyEvents(events).findLast((fact) => fact.type === "attempt.insertion_rejected")
-  if (!event) return undefined
-  const fact = parseProjectionFact(event, parseWorkflowSessionFact)
-  return fact.type === "attempt.insertion_rejected" ? fact.payload.reason : undefined
-}
-
 /** Whether a person's Resume runs failed workflow `control` again, which
- *  replays `events`. A run fails this way only from encoding 8, where an
- *  agent that fails fails only itself: the proposal that ended the run is of
- *  encoding 8 or later, and it holds a failed agent to run again
- *  (`retriableFailedNodes` at that encoding), whatever the kind of its
- *  failure. A recorded refusal of an insertion or of a list's expansion
- *  stops it only when the Resume would fail the run again at once: a
+ *  replays `events`: it holds a failed agent to run again
+ *  (`retriableFailedNodes` at the encoding of the proposal that ended the
+ *  run), whatever the kind of its failure. A recorded refusal of a list's
+ *  expansion stops it only when the Resume would fail the run again at once: a
  *  refused list that is still ready after the reopen, such as one in a
  *  later round of a repeat, expands again and meets the same refusal before
- *  any failed agent runs. A run that failed at encoding 7 or earlier failed
- *  on such a refusal or on a recorded blocked attempt, so it stays failed as
- *  it did then. */
+ *  any failed agent runs. */
 export function resumesFailedAgents(events: readonly StoredFact[], control: CommittedWorkflowControl): boolean {
   return resumesFailedAgentsWith(retryEvidenceOf(events), control)
 }
@@ -104,8 +91,7 @@ export function resumesFailedAgentsWith(evidence: FailedAgentRetryEvidence, cont
  *  (`resumesFailedAgents`). Such a workflow stays failed and offers no
  *  Resume; its person can still cancel it (PI-INTERACTION-115). */
 export function failedRerunRefusal({ endingVersion }: FailedAgentRetryEvidence, control: CommittedWorkflowControl): string | undefined {
-  if (endingVersion === undefined || endingVersion < 8) return "This workflow failed in an earlier release, which cannot run its failed agents again."
-  if (retriableFailedNodes(control, endingVersion).length === 0) return "This workflow has no failed agent to run again."
+  if (endingVersion === undefined || retriableFailedNodes(control, endingVersion).length === 0) return "This workflow has no failed agent to run again."
   return resumeFailsAtOnce(control) ? "A Resume would fail this workflow again before any agent runs." : undefined
 }
 
@@ -313,9 +299,7 @@ function foldParsedWorkflowControl(
     if (fact?.type !== "workflow.control.initialized" && fact?.type !== "workflow.control.recovered") {
       throw new Error("Workflow control replay must start with one recognized root")
     }
-    const invalidRootCompanion = facts.some(({ type }) => controlFactTypes.has(type)
-      && type !== fact.type
-      && !(fact.type === "workflow.control.recovered" && type === "attempt.recovered"))
+    const invalidRootCompanion = facts.some(({ type }) => controlFactTypes.has(type) && type !== fact.type)
     if (invalidRootCompanion) {
       throw new Error(fact.type === "workflow.control.initialized"
         ? "Workflow control replay rejected proposal facts in the initialization batch"
@@ -324,15 +308,15 @@ function foldParsedWorkflowControl(
     // A stored initialization batch may end with pruned replace-only
     // companions, so its retained facts can stop short of the position the
     // root recorded. That batch holds no control fact but its root, so a gap
-    // can only be a companion. A recovery batch must keep every
-    // attempt.recovered companion, and unstored facts are complete.
+    // can only be a companion. A recovery batch and unstored facts are
+    // complete.
     const aggregateSeq = nextAggregateSeq(0, entries)
     const recorded = fact.payload.control.aggregateSeq
     const prunedTail = fact.type === "workflow.control.initialized" && entries.at(-1)?.seq !== null && aggregateSeq < recorded
     if (recorded !== aggregateSeq && !prunedTail) {
       throw new Error(`Workflow control replay rejected sequence ${fact.payload.control.aggregateSeq}; expected ${aggregateSeq}`)
     }
-    const control = workflowRootControl(fact)
+    const { control } = fact.payload
     return validateControl ? parseCommittedWorkflowControl(control) : control
   }
   if (roots.length > 0) throw new Error("Workflow control replay rejected repeated workflow control root")
@@ -459,9 +443,7 @@ function nextAggregateSeq(previous: number, facts: readonly ParsedWorkflowFact[]
 
 /** Stored sequences may be sparse because replace-only companions are pruned.
  * The retained terminal marker fixes the semantic suffix positions, so control
- * semantics remain exact while missing companions are treated as absent.
- * Stored and re-derived facts compare in one normalized shape, so a fact that a
- * historical version encoded matches its current re-derivation. */
+ * semantics remain exact while missing companions are treated as absent. */
 function validateProposalFacts(
   facts: readonly ParsedWorkflowFact[],
   expectedSemanticFacts: readonly WorkflowSessionFact[],
@@ -496,7 +478,7 @@ function validateProposalFacts(
 
 function sameSemanticFacts(stored: readonly ParsedWorkflowFact["fact"][], expected: readonly WorkflowSessionFact[]): boolean {
   const control = stored.filter((fact): fact is WorkflowControlFact => !("companion" in fact))
-  return control.length === stored.length && isDeepStrictEqual(control.map(replayComparableFact), expected.map(replayComparableFact))
+  return control.length === stored.length && isDeepStrictEqual(control, expected)
 }
 
 interface ParsedFactEnvelope {

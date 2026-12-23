@@ -21,7 +21,7 @@ import { decodeRuntimeUiPatch } from "../../../helpers/runtime-ui-patch.js"
 import { runtimeDispatchResultSchema } from "../../../../src/protocol/rpc/runtime-dispatch-result-schemas.js"
 import { RuntimeCursorIdentitySchema } from "../../../../src/protocol/rpc/runtime-cursor-schemas.js"
 import { RuntimeAuthStatusSnapshotResultSchema } from "../../../../src/protocol/auth/auth-status-protocol-schemas.js"
-import { WorkflowRowsSchema, WorkflowTreeSchema, WorkflowTreeV1Schema, WorkflowViewSchema } from "../../../../src/workflows/view/schemas.js"
+import { WorkflowRowsSchema, WorkflowTreeSchema, WorkflowViewSchema } from "../../../../src/workflows/view/schemas.js"
 import { experimentViewDomain, type FrontendExperimentView } from "../../../../src/protocol/modules/experiments.js"
 
 const experimentViewCursor = (sessionId: string) => sessionDomainCursor("experiment_view", sessionId)
@@ -226,15 +226,9 @@ describe("Runtime protocol RPC mapping", () => {
     const patch = (workflowView: unknown) => ({ kind: "workflow_view.updated", workflowView })
     const decode = Schema.decodeUnknownSync(workflowDomain.patch)
     expect(() => decode(patch({ attempts: [], attemptsStatus: "loaded" }))).toThrow()
-    // A tree before version 4 spelled an agent as a step. The wire carries
-    // only the current tree; the historical reader still decodes the old one.
-    const oldLeaf = { id: "work", kind: "step", label: "Do work", parentId: null, disposition: "pending", attempts: 0 }
-    expect(() => decode(patch({ ...queue, tree: { nodes: [oldLeaf] } }))).toThrow()
-    expect(() => Schema.decodeUnknownSync(WorkflowTreeSchema)({ nodes: [oldLeaf] })).toThrow()
-    expect<unknown>(Schema.decodeUnknownSync(WorkflowTreeV1Schema)({ nodes: [oldLeaf] })).toEqual({ nodes: [oldLeaf] })
-    const oldLoop = { nodes: [{ id: "loop", kind: "rounds", label: "Review", parentId: null, disposition: "completed", attempts: 0 }] }
-    expect<unknown>(Schema.decodeUnknownSync(WorkflowTreeV1Schema)(oldLoop)).toEqual(oldLoop)
-    expect(() => Schema.decodeUnknownSync(WorkflowTreeSchema)(oldLoop)).toThrow()
+    const unknownKind = { id: "work", kind: "step", label: "Do work", parentId: null, disposition: "pending", attempts: 0 }
+    expect(() => decode(patch({ ...queue, tree: { nodes: [unknownKind] } }))).toThrow()
+    expect(() => Schema.decodeUnknownSync(WorkflowTreeSchema)({ nodes: [unknownKind] })).toThrow()
     const rows = { attempts: [], cursor: 0, status: "idle", mutationLog: [] }
     expect<unknown>(Schema.decodeUnknownSync(WorkflowRowsSchema)(rows)).toEqual(rows)
     expect(() => Schema.decodeUnknownSync(WorkflowViewSchema)(rows)).toThrow()

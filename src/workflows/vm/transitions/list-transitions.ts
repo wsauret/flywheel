@@ -93,7 +93,7 @@ function entriesInGraphOrder(control: CommittedWorkflowControl, include: (node: 
     }
     if (node.ownership._tag === "item") continue;
     for (const attempt of attemptsOf.get(node.id) ?? []) {
-      if (attempt.id !== exceptAttemptId && attempt.handoff !== null && (attempt.state._tag === "completed" || attempt.state._tag === "blocked")) keyed.push({ at: node.order, depth: 0, id: attempt.id });
+      if (attempt.id !== exceptAttemptId && attempt.handoff !== null && attempt.state._tag === "completed") keyed.push({ at: node.order, depth: 0, id: attempt.id });
     }
   }
   return keyed.toSorted((left, right) => left.at - right.at || left.depth - right.depth).map(({ id }) => id);
@@ -128,35 +128,17 @@ function inEarlierRound(control: CommittedWorkflowControl, node: LogicalNode, re
   return false;
 }
 
-/** The ids of the context entries that every item of a list shares. A
- *  proposal at encoding 7 or later freezes the entries of the nodes that
- *  complete before the list can start, and the entries of each earlier round
- *  of its repeat, in the order of `entriesInGraphOrder`, so the bundle never
- *  depends on the order in which parallel attempts finished. An earlier
- *  encoding froze the entries of every completed node in graph order, and
- *  its items read them in recorded order, which a serial run decided. A
- *  later round shares the entries of each earlier round, so each of its
- *  agents reads what the repeat already found as already reported (refer to
- *  `AccumulatedContext.earlierRounds`). */
-function admittedContext(control: CommittedWorkflowControl, node: ListNode, encoding: WorkflowProposalEncoding): readonly string[] {
-  if (encoding < 7) return legacyAdmittedContext(control);
+/** The ids of the context entries that every item of a list shares: the
+ *  entries of the nodes that complete before the list can start, and the
+ *  entries of each earlier round of its repeat, in the order of
+ *  `entriesInGraphOrder`, so the bundle never depends on the order in which
+ *  parallel attempts finished. A later round shares the entries of each
+ *  earlier round, so each of its agents reads what the repeat already found
+ *  as already reported (refer to `AccumulatedContext.earlierRounds`). */
+function admittedContext(control: CommittedWorkflowControl, node: ListNode): readonly string[] {
   const before = completedBefore(control.graph, node.id);
   return entriesInGraphOrder(control, (candidate) => before.has(candidate.id)
     || (node.ownership._tag === "round" && inEarlierRound(control, candidate, node)));
-}
-
-/** The admitted context that a proposal before encoding 7 froze. History
- *  only; remove with encoding 6. */
-function legacyAdmittedContext(control: CommittedWorkflowControl): readonly string[] {
-  const ids: string[] = [];
-  for (const node of control.graph.nodes.toSorted((left, right) => left.order - right.order)) {
-    if ((isJoinNode(node) && joinOf(node).settlement !== null) || (node.kind === "repeat" && node.state._tag === "completed")) ids.push(joinEntryId(node.id));
-    if (node.ownership._tag === "item") continue;
-    for (const attempt of control.attempts) {
-      if (attempt.logicalNodeId === node.id && attempt.handoff !== null && (attempt.state._tag === "completed" || attempt.state._tag === "blocked")) ids.push(attempt.id);
-    }
-  }
-  return ids;
 }
 
 /** The frozen context view of one workflow-scope attempt: an allow-list of
@@ -220,19 +202,19 @@ function launchExpansion(control: CommittedWorkflowControl, join: CollectAllJoin
  *  guardrail. A list over the launch input expanded at launch, so here it
  *  only freezes its shared context and starts running, and its
  *  `group.expanded` records the expansion that the launch applied. */
-export function expandReadyList(control: CommittedWorkflowControl, encoding: WorkflowProposalEncoding): ContainerTransition {
+export function expandReadyList(control: CommittedWorkflowControl): ContainerTransition {
   const node = control.graph.nodes
     .toSorted((left, right) => left.order - right.order)
     .find((candidate): candidate is ListNode => candidate.kind === "list" && candidate.state._tag === "ready" && candidate.admittedContext === null);
   if (!node) return { control, facts: [], rejected: false };
-  const shared = admittedContext(control, node, encoding);
+  const shared = admittedContext(control, node);
   const start = (expanded: CommittedWorkflowControl): CommittedWorkflowControl =>
     replaceNode(expanded, node.id, (candidate) => candidate.kind === "list" ? { ...candidate, state: { _tag: "running" }, admittedContext: shared } : candidate);
   const launched = listJoin(control.graph, node.id);
   if (launched !== undefined) {
     return {
       control: start(control),
-      facts: [buildGroupExpandedFact({ groupNodeId: node.id, itemCount: launched.requiredNodeIds.length / (node.votes ?? 1), changes: launchExpansion(control, launched), admittedContext: shared }, encoding)],
+      facts: [buildGroupExpandedFact({ groupNodeId: node.id, itemCount: launched.requiredNodeIds.length / (node.votes ?? 1), changes: launchExpansion(control, launched), admittedContext: shared })],
       rejected: false,
     };
   }
@@ -242,7 +224,7 @@ export function expandReadyList(control: CommittedWorkflowControl, encoding: Wor
   const items = laterRoundItems(control, node.id) ?? sourceManifest(control, node, shared, earlier);
   if (typeof items === "string") return rejectExpansion(control, node, items);
   const run = earlier.length === 0 ? 1 : nextRun(control, node.id);
-  const { changes, ordinals } = expansionChanges(node, items, encoding, run);
+  const { changes, ordinals } = expansionChanges(node, items, run);
   const lastEarlier = earlier.at(-1);
   const after = lastEarlier === undefined ? node.id : ownedNodes(control, lastEarlier.id).at(-1)?.id ?? lastEarlier.id;
   const proposed = start(applyGraphChanges(control, changes, itemProvenance(ordinals), after));
@@ -254,7 +236,7 @@ export function expandReadyList(control: CommittedWorkflowControl, encoding: Wor
   }
   return {
     control: proposed,
-    facts: [buildGroupExpandedFact({ groupNodeId: node.id, itemCount: items.length, changes, admittedContext: shared }, encoding)],
+    facts: [buildGroupExpandedFact({ groupNodeId: node.id, itemCount: items.length, changes, admittedContext: shared })],
     rejected: false,
   };
 }
@@ -276,7 +258,7 @@ function nextRun(control: CommittedWorkflowControl, listNodeId: string): number 
  *  frozen context names, and the outputs of the earlier rounds of a repeat
  *  are in their own `group.settled`. Strict replay folds the join again and
  *  compares the output. Returns null while a joined node is unsettled. */
-function settleJoin(control: CommittedWorkflowControl, node: JoinNode, encoding: WorkflowProposalEncoding): Omit<ContainerTransition, "rejected"> | null {
+function settleJoin(control: CommittedWorkflowControl, node: JoinNode): Omit<ContainerTransition, "rejected"> | null {
   const joined = joinedNodeIds(control, node);
   if (joined === undefined) return null;
   if (!joined.every((id) => TERMINAL.has(nodeById(control, id)?.state._tag ?? "pending"))) return null;
@@ -298,7 +280,7 @@ function settleJoin(control: CommittedWorkflowControl, node: JoinNode, encoding:
   const settled = replaceNode(control, node.id, (candidate) => {
       if (candidate.kind === "list") return { ...candidate, state: { _tag: "completed" }, settlement };
       if (candidate.kind === "phase" && candidate.join !== null) {
-        const unfinished = encoding < 12 ? [] : ownedNodes(control, candidate.id).filter(({ state }) => UNFINISHED_NODE_STATES.has(state._tag));
+        const unfinished = ownedNodes(control, candidate.id).filter(({ state }) => UNFINISHED_NODE_STATES.has(state._tag));
         return {
           ...candidate,
           state: unfinished.length === 0 ? { _tag: "completed" } : { _tag: "failed", reason: `Phase work did not complete: ${unfinished.map(({ id }) => id).join(", ")}` },
@@ -340,25 +322,24 @@ export function attemptVote(control: CommittedWorkflowControl, attempt: Attempt)
   return vote === undefined || votes === undefined ? undefined : { number: vote.number, count: votes };
 }
 
-/** The context view of one attempt that a proposal at `encoding` started:
- *  its item with the entries its list froze at admission, or the workflow
- *  scope. From encoding 7 a workflow-scope attempt reads its frozen bundle
- *  (refer to `workflowBundle`) and every attempt reads its shared entries in
- *  bundle order. An attempt that an earlier encoding started read every
- *  workflow-scope entry in recorded order, which a serial run decided. */
-export function attemptScope(control: CommittedWorkflowControl, attempt: Attempt, encoding: WorkflowProposalEncoding): RecipientScope {
+/** The context view of one attempt: its item with the entries its list froze
+ *  at admission, or for a workflow-scope attempt its frozen bundle (refer to
+ *  `workflowBundle`). */
+export function attemptScope(control: CommittedWorkflowControl, attempt: Attempt): RecipientScope {
   const scope = itemScopeOf(control, attempt);
-  if (scope === null) return encoding < 7 ? { _tag: "workflow" } : workflowBundle(control, attempt);
+  if (scope === null) return workflowBundle(control, attempt);
   const list = requireList(control, scope.listNodeId);
   // An agent attempt of a list exists only after its list's expansion froze
   // the shared context.
   if (list.admittedContext === null) throw new Error(`Workflow invariant rejected attempt "${attempt.id}" of unexpanded list "${list.id}"`);
-  const earlierRounds = requireReducer(list.reducer.id, list.reducer.version).remembersRounds ? { earlierRounds: true as const } : {};
-  return encoding < 7 ? { ...scope, sharedEntryIds: list.admittedContext, ...earlierRounds } : { ...scope, sharedEntryIds: list.admittedContext, bundleOrder: true, ...earlierRounds };
+  return {
+    ...scope, sharedEntryIds: list.admittedContext,
+    ...(requireReducer(list.reducer.id, list.reducer.version).remembersRounds ? { earlierRounds: true as const } : {}),
+  };
 }
 
 /** The node states that mean the work did not complete. */
-export const UNFINISHED_NODE_STATES: ReadonlySet<LogicalNode["state"]["_tag"]> = new Set(["failed", "blocked"]);
+const UNFINISHED_NODE_STATES: ReadonlySet<LogicalNode["state"]["_tag"]> = new Set(["failed", "blocked"]);
 
 /** Whether a failure left the run without work that it needs, once nothing
  *  more can run. The run needs each node outside every list that depends on
@@ -433,7 +414,7 @@ export function openReadyContainers(control: CommittedWorkflowControl): Containe
  *  A list completes when its join folds, whatever the dispositions are, so
  *  a failed agent of a list never fails its phase. A repeat decides as its rounds
  *  settle (refer to `advanceRepeat`). */
-export function settleContainers(control: CommittedWorkflowControl, encoding: WorkflowProposalEncoding): Omit<ContainerTransition, "rejected"> {
+export function settleContainers(control: CommittedWorkflowControl): Omit<ContainerTransition, "rejected"> {
   const running = control.graph.nodes
     .filter((node) => isContainerNode(node) && node.state._tag === "running")
     .toSorted((a, b) => b.order - a.order);
@@ -441,12 +422,12 @@ export function settleContainers(control: CommittedWorkflowControl, encoding: Wo
   const settled = running.reduce((current, container) => {
     const latest = nodeById(current, container.id) ?? container;
     if (isJoinNode(latest)) {
-      const folded = settleJoin(current, latest, encoding);
+      const folded = settleJoin(current, latest);
       if (!folded) return current;
       facts.push(...folded.facts);
       return folded.control;
     }
-    if (latest.kind === "repeat") return advanceRepeat(current, latest, encoding);
+    if (latest.kind === "repeat") return advanceRepeat(current, latest);
     const children = ownedNodes(current, latest.id);
     if (!children.every(({ state }) => TERMINAL.has(state._tag))) return current;
     const unfinished = children.filter(({ state }) => UNFINISHED_NODE_STATES.has(state._tag));

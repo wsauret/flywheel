@@ -50,6 +50,19 @@ export const RETIRED_FACT_TYPES = [
   "workflow.step.started",
   "workflow.worker_boundary.recorded",
   "budget.stream.completed",
+  // Workflow control and views from before v0.1.0.
+  "attempt.blocked",
+  "attempt.reverted",
+  "attempt.insertion_rejected",
+  "attempt.recovered",
+  "for.expanded",
+  "for.expansion_rejected",
+  "follow_up.requested",
+  "follow_up.succeeded",
+  "follow_up.failed",
+  "follow_up.transferred",
+  "follow_up.resume_state.recorded",
+  "queue.plan.changed",
 ] as const
 
 interface EventTypeMaintenanceSummary {

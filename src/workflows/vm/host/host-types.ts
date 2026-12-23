@@ -29,11 +29,6 @@ export class WorkflowAttemptRefusedError extends Schema.TaggedError<WorkflowAtte
   { attemptId: IdSchema, message: MessageSchema },
 ) {}
 
-export class WorkflowHostFollowUpError extends Schema.TaggedError<WorkflowHostFollowUpError>()(
-  "WorkflowHostFollowUpError",
-  { conversationId: IdSchema, message: MessageSchema },
-) {}
-
 export class WorkflowHostInterruptionError extends Schema.TaggedError<WorkflowHostInterruptionError>()(
   "WorkflowHostInterruptionError",
   { operation: Schema.NonEmptyString, message: MessageSchema },
@@ -58,7 +53,6 @@ export type WorkflowVmHostFailure =
   | { readonly kind: "attempt_refused"; readonly attemptId: string; readonly message: string }
   | { readonly kind: "storage"; readonly operation: string; readonly message: string }
   | { readonly kind: "worker"; readonly attemptId: string; readonly message: string }
-  | { readonly kind: "follow_up"; readonly conversationId: string; readonly message: string }
   | { readonly kind: "interruption"; readonly operation: string; readonly message: string }
   | { readonly kind: "lifecycle"; readonly operation: string; readonly message: string; readonly failures: readonly string[] }
   | { readonly kind: "definition_drift"; readonly workflowId: string; readonly message: string }

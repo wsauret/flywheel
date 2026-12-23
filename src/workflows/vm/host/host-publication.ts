@@ -1,7 +1,6 @@
 import type { StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import type { WorkflowView } from "../../view/types.js"
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js"
-import { workflowInsertionRefusalReason } from "../recovery/fact-fold.js"
 import type { Attempt } from "../../control-facts/graph-types.js"
 import { lifecycleError } from "./host-failures.js"
 import { itemScopeOf } from "../transitions/list-transitions.js"
@@ -91,12 +90,10 @@ export function createWorkflowRuntimePublisher(deps: RuntimePublisherDeps): Work
       } else if (fact.type === "workflow.completed") {
         await emit({ type: "workflow.run.completed", data: { attemptsCompleted: completedAttempts(projected) } })
       } else if (fact.type === "workflow.failed") {
-        // The failed fact carries no reason. The batch that records it
-        // records a refusal that ended the run, and the committed control
-        // holds each agent that failed, even when the commit that ends the
-        // run settles other work after it.
-        const reason = workflowInsertionRefusalReason(stored)
-          ?? failedAgentsReason(committed)
+        // The failed fact carries no reason. The committed control holds
+        // each agent that failed, even when the commit that ends the run
+        // settles other work after it.
+        const reason = failedAgentsReason(committed)
           ?? (terminalFact?.type === "workflow.control.committed" && terminalFact.payload.event.type === "ATTEMPT_FAILED" ? terminalFact.payload.event.failure.reason : "Workflow failed")
         await emit({ type: "workflow.run.failed", data: { reason, attemptsCompleted: completedAttempts(projected) } })
       }

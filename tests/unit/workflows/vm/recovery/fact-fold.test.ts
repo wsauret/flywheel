@@ -6,13 +6,9 @@ import { composeWorkflowProposal } from "../../../../../src/workflows/vm/control
 import { buildDefinitionIdentityAdoptedFact, buildWorkflowControlInitializedFact, buildWorkflowControlRecoveredFact, buildDefinitionIdentityMigratedFact } from "../../../../../src/workflows/control-facts/family.js"
 import { parseWorkflowSessionFact, type WorkflowSessionFact } from "../../../../../src/workflows/vm/facts/session-facts.js"
 import { initializeWorkflow, transitionDecodedWorkflow } from "../../../../../src/workflows/vm/control/transition.js"
-import {
-  DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID,
-  DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID,
-  type DefinitionIdentity,
-} from "../../../../../src/workflows/control-facts/definition-identity.js"
+import type { DefinitionIdentity } from "../../../../../src/workflows/control-facts/definition-identity.js"
 import * as committedControl from "../../../../../src/workflows/control-facts/committed-control.js"
-import { historicalAttemptRecoveredFact, recoveredWorkflowRoot } from "../../../../helpers/workflow-root-fixtures.js"
+import { recoveredWorkflowRoot } from "../../../../helpers/workflow-root-fixtures.js"
 import { selectNewestWorkflowRoot } from "../../../../../src/workflows/control-facts/workflow-root.js"
 import { recoverWorkflowControl, workflowRecoveryBasis } from "../../../../../src/workflows/vm/recovery/recovery.js"
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
@@ -20,6 +16,10 @@ import { testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures
 import { items, mapSkills, mapWorkflow } from "../_map-fixtures.js"
 import { buildDefinitionDriftRejectedFact } from "../../../../../src/workflows/provenance/definition-provenance-facts.js"
 import { loadedWorkflow } from "../../../../helpers/workflow-files.js"
+
+/** Two adoptions in the order that the registry states. */
+const EARLIER_ADOPTION = "workflow-definition-identity-persona-budget-v1"
+const LATER_ADOPTION = "workflow-definition-identity-retired-step-scope-v1"
 
 const workflow = loadedWorkflow({
   id: "workflow",
@@ -83,7 +83,7 @@ describe("workflow control fact fold", () => {
     const companions = [
       parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} }),
       parseWorkflowSessionFact({
-        type: "follow_up.resume_state.recorded", version: 1, actor: "flywheel", payload: { conversationId: null },
+        type: "queue.state.changed", version: 2, actor: "flywheel", payload: { status: "paused", cursor: 0, maxAttempts: null },
       }),
     ]
     const composed = composeWorkflowProposal(proposal, companions)
@@ -115,44 +115,6 @@ describe("workflow control fact fold", () => {
     expect(replayWorkflowControl(batch).aggregateSeq).toBe(initialized.payload.control.aggregateSeq)
   })
 
-  it("replays current reassessment and commit facts", () => {
-    const { initialized, initial } = trace()
-    const batches: WorkflowSessionFact[][] = []
-    const commit = (result: ReturnType<typeof transitionDecodedWorkflow>) => {
-      if (result.command.kind !== "commit" || !result.state.context.pending) throw new Error("Event did not propose a commit")
-      batches.push([...result.command.proposal.facts])
-      return transitionDecodedWorkflow(result.state, {
-        type: "COMMIT_SUCCEEDED",
-        proposalId: result.state.context.pending.proposalId,
-        aggregateSeq: result.state.context.pending.proposedCommitted.aggregateSeq,
-      })
-    }
-    const prepared = commit(transitionDecodedWorkflow(initializeWorkflow(initial).state, { type: "START" }))
-    if (prepared.command.kind !== "prepare_attempt") throw new Error("Start did not prepare an attempt")
-    const running = commit(transitionDecodedWorkflow(prepared.state, {
-      type: "ATTEMPT_STARTED",
-      attemptId: prepared.command.attempt.attemptId,
-      conversationId: "conversation",
-    }))
-    const reassessment = transitionDecodedWorkflow(running.state, {
-      type: "ATTEMPT_SUCCEEDED",
-      outcome: { attemptId: prepared.command.attempt.attemptId, conversationId: "conversation", handoff: {}, reassessment: {
-        proposalId: "reassessment",
-        ownerNodeId: "workflow:node:1",
-        reason: "obsolete",
-        changes: [{ kind: "skip", targetAttemptId: "workflow:node:1:attempt:1", reason: "obsolete" }],
-      } },
-    })
-    if (reassessment.command.kind !== "commit" || !reassessment.state.context.pending) throw new Error("Reassessment did not propose a commit")
-    batches.push([...reassessment.command.proposal.facts])
-    expect(reassessment.command.proposal.facts).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: "workflow.reassessed", version: 3 }),
-      expect.objectContaining({ type: "workflow.control.committed", version: 15 }),
-    ]))
-    expect(replayWorkflowControl([initialized, ...batches.flat()]))
-      .toEqual(reassessment.state.context.pending.proposedCommitted)
-  })
-
   it("rejects duplicate control semantics in a proposal companion prefix", () => {
     const { initial, committed } = trace()
     const first = committed[0]
@@ -175,7 +137,7 @@ describe("workflow control fact fold", () => {
     const suffix = [
       stored(parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} }), 3),
       stored(parseWorkflowSessionFact({
-        type: "follow_up.resume_state.recorded", version: 1, actor: "flywheel", payload: { conversationId: null },
+        type: "queue.state.changed", version: 2, actor: "flywheel", payload: { status: "paused", cursor: 0, maxAttempts: null },
       }), 4),
     ]
 
@@ -314,7 +276,7 @@ describe("workflow control fact fold", () => {
       },
       control: recoveredControl,
     })
-    const companion = historicalAttemptRecoveredFact("workflow:node:1:attempt:1", "conversation")
+    const companion = parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} })
 
     expect(workflowRecoveryBasis([stored(recovered, 0), stored(companion, 1), { broken: true }])).toBeNull()
     expect(workflowRecoveryBasis([stored(recovered, 0)])).toEqual(recoveredControl)
@@ -404,7 +366,7 @@ describe("workflow control fact fold", () => {
     })
     const identityFact = kind === "adopted"
       ? buildDefinitionIdentityAdoptedFact(initial.definitionIdentity, identity)
-      : buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, initial.definitionIdentity, identity)
+      : buildDefinitionIdentityMigratedFact(EARLIER_ADOPTION, initial.definitionIdentity, identity)
     const afterIdentity = { ...initial, definitionIdentity: identity, aggregateSeq: initial.aggregateSeq + 2 }
     const next = transitionDecodedWorkflow(initializeWorkflow(afterIdentity).state, { type: "PAUSE", reason: "operator" })
     if (next.command.kind !== "commit" || !next.state.context.pending) throw new Error("Pause must propose a commit")
@@ -430,7 +392,7 @@ describe("workflow control fact fold", () => {
 
   it("adopts an identity equal to the recorded one on the canonical empty evidence", () => {
     const { initialized, initial } = trace()
-    const migration = buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, initial.definitionIdentity, { ...initial.definitionIdentity })
+    const migration = buildDefinitionIdentityMigratedFact(EARLIER_ADOPTION, initial.definitionIdentity, { ...initial.definitionIdentity })
     if (migration.type !== "workflow.definition_identity.migrated") throw new Error("Migration fact type is wrong")
 
     expect(migration.payload).toMatchObject({ prior: initial.definitionIdentity, adopted: initial.definitionIdentity, evidence: [] })
@@ -448,35 +410,35 @@ describe("workflow control fact fold", () => {
     const { initialized, initial, final, committed } = trace()
     const first = adopted(initial.definitionIdentity)
     const second = { ...first, vmVersion: "9" }
-    const context = buildDefinitionIdentityMigratedFact(
-      DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, initial.definitionIdentity, first,
+    const earlier = buildDefinitionIdentityMigratedFact(
+      EARLIER_ADOPTION, initial.definitionIdentity, first,
     )
-    const unifiedCatalog = buildDefinitionIdentityMigratedFact(
-      DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID, first, second,
+    const later = buildDefinitionIdentityMigratedFact(
+      LATER_ADOPTION, first, second,
     )
 
-    expect(replayWorkflowControl([initialized, context])).toEqual({
+    expect(replayWorkflowControl([initialized, earlier])).toEqual({
       ...initial, definitionIdentity: first, aggregateSeq: initial.aggregateSeq + 1,
     })
-    expect(replayWorkflowControl([initialized, ...committed, context])).toEqual({
+    expect(replayWorkflowControl([initialized, ...committed, earlier])).toEqual({
       ...final, definitionIdentity: first, aggregateSeq: final.aggregateSeq + 1,
     })
-    expect(replayWorkflowControl([initialized, context, unifiedCatalog])).toEqual({
+    expect(replayWorkflowControl([initialized, earlier, later])).toEqual({
       ...initial, definitionIdentity: second, aggregateSeq: initial.aggregateSeq + 2,
     })
-    const unifiedCatalogOnly = buildDefinitionIdentityMigratedFact(
-      DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID, initial.definitionIdentity, second,
+    const laterOnly = buildDefinitionIdentityMigratedFact(
+      LATER_ADOPTION, initial.definitionIdentity, second,
     )
-    expect(replayWorkflowControl([initialized, unifiedCatalogOnly])).toEqual({
+    expect(replayWorkflowControl([initialized, laterOnly])).toEqual({
       ...initial, definitionIdentity: second, aggregateSeq: initial.aggregateSeq + 1,
     })
-    expect(() => replayWorkflowControl([initialized, unifiedCatalogOnly, context])).toThrow("out-of-order")
+    expect(() => replayWorkflowControl([initialized, laterOnly, earlier])).toThrow("out-of-order")
   })
 
   it("rejects a misplaced, repeated, or unproven definition identity migration", () => {
     const { initialized, initial, committed } = trace()
     const identity = initial.definitionIdentity
-    const migration = buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, identity, adopted(identity))
+    const migration = buildDefinitionIdentityMigratedFact(EARLIER_ADOPTION, identity, adopted(identity))
     if (migration.type !== "workflow.definition_identity.migrated") throw new Error("Migration fact type is wrong")
 
     expect(() => foldWorkflowControl(initial, [migration])).toThrow("terminal")
@@ -485,7 +447,7 @@ describe("workflow control fact fold", () => {
       .toThrow("proposal facts in the initialization batch")
     expect(() => replayWorkflowControl([initialized, migration, migration])).toThrow("out-of-order")
     expect(() => replayWorkflowControl([initialized, buildDefinitionIdentityMigratedFact(
-      DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID,
+      EARLIER_ADOPTION,
       { ...identity, vmVersion: "9" },
       adopted(identity),
     )])).toThrow("different prior identity")

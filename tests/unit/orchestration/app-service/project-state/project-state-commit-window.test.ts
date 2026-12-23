@@ -310,10 +310,10 @@ describe("commit window", () => {
           launchedFrom: { parentSessionId: parent, conversationId: "parent-conversation", workflowDefinitionId: "workflow", toolUseId: `tool-${index}`, description: "Review" },
           facts: terminalWorkflowFacts("Review", "paused").map((terminal) => Schema.decodeUnknownSync(WorkflowSessionFactSchema)(terminal)),
         })
-        store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "queue.state.changed", version: 1, timestamp: 1, actor: "flywheel", payload: { status: "running", cursor: 0 } })
+        store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "queue.state.changed", version: 2, timestamp: 1, actor: "flywheel", payload: { status: "running", cursor: 0, maxAttempts: null } })
         const stepId = (await loadQueueSnapshotFromReader(local, workflowId))?.attempts[0]?.id
         if (stepId === undefined) throw new Error("expected a current step")
-        store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "step.resume_state.recorded", version: 1, timestamp: 1, actor: "flywheel", payload: { stepId, conversationId: `step-${index}` } })
+        store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "step.resume_state.recorded", version: 2, timestamp: 1, actor: "flywheel", payload: { attemptId: stepId, conversationId: `step-${index}` } })
         const tree = await createConversationTree({ conversationId: `step-${index}`, sessionId: workflowId, store: local, writer: asAsyncEventWriter(store) })
         await tree.appendMessage({ kind: "user", content: "Review the change.", origin: "human" })
         trees.push(tree)

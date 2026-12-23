@@ -3,27 +3,11 @@ import { createFactParser, defineFact } from "../../infra/substrate/facts/event-
 import { AttemptRowSchema, AttemptStatusSchema } from "../schema/attempt-row.js"
 import {
   MutationLogEntrySchema,
-  MutationLogEntryV9Schema,
-  QueueV9Schema,
-  StepRowV9Schema,
-  WorkflowPlanSchema,
   WorkflowRowsSchema,
   WorkflowStateSchema,
-  WorkflowTreeV1Schema,
-  WorkflowTreeV3Schema,
   WorkflowTreeNodeSchema,
   WorkflowTreeSchema,
 } from "./schemas.js"
-
-// v10 names the rows of attempts in the agent lexicon: `attempts`,
-// `briefId`, `item`, `attemptIds`, and `maxAttempts`. v9 stored retired names;
-// readers convert v9 rows. Older facts remain unregistered.
-const QueueCreatedV9FactSchema = defineFact({
-  type: "queue.created",
-  version: 9,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ queue: QueueV9Schema }),
-})
 
 const QueueCreatedFactSchema = defineFact({
   type: "queue.created",
@@ -40,22 +24,11 @@ const QueueDeletedFactSchema = defineFact({
 })
 
 // queue.mutated versions with queue.created because its inserted rows embed
-// the row schema. Remove v9 after 2027-04-30.
-const QueueMutatedV9FactSchema = defineFact({
-  type: "queue.mutated",
-  version: 9,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    mutation: MutationLogEntryV9Schema,
-    insertedSteps: Schema.optionalKey(Schema.mutable(Schema.Array(StepRowV9Schema))),
-    insertIndex: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-    removedStepIds: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-  }),
-})
-
+// the row schema.
+//
 // v10 placed all inserted rows in one run at `insertIndex`, so it could not
 // store a mutation that inserts rows in more than one place, such as a
-// Resume that reruns an item and a later phase. Remove v10 after 2027-04-30.
+// Resume that reruns an item and a later phase. v0.1.0 and v0.1.1 wrote it.
 const QueueMutatedV10FactSchema = defineFact({
   type: "queue.mutated",
   version: 10,
@@ -85,18 +58,6 @@ const QueueMutatedFactSchema = defineFact({
   }),
 })
 
-// v1 named the attempt limit `maxSteps`. Remove v1 after 2027-04-30.
-const QueueStateChangedV1FactSchema = defineFact({
-  type: "queue.state.changed",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    status: WorkflowStateSchema,
-    cursor: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-    maxSteps: Schema.optionalKey(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)))),
-  }),
-})
-
 const QueueStateChangedFactSchema = defineFact({
   type: "queue.state.changed",
   version: 2,
@@ -106,40 +67,6 @@ const QueueStateChangedFactSchema = defineFact({
     cursor: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     maxAttempts: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   }),
-})
-
-// The plan was one live value per workflow, replaced whole when it changed.
-// No build writes it now: the tree holds what is planned. A reader keeps the
-// last one only to rebuild the tree of a run whose control it cannot read.
-// Remove after 2027-04-30.
-const QueuePlanChangedFactSchema = defineFact({
-  type: "queue.plan.changed",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ plan: WorkflowPlanSchema }),
-})
-
-const QueueTreeChangedV1FactSchema = defineFact({
-  type: "queue.tree.changed",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ tree: WorkflowTreeV1Schema }),
-})
-
-// Trees before version 4 stored the retired kinds of the step grammar. The reader
-// rebuilds each from control. Remove v1 to v3 after 2027-04-30.
-const QueueTreeChangedV2FactSchema = defineFact({
-  type: "queue.tree.changed",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ tree: WorkflowTreeV3Schema }),
-})
-
-const QueueTreeChangedV3FactSchema = defineFact({
-  type: "queue.tree.changed",
-  version: 3,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ tree: WorkflowTreeV3Schema }),
 })
 
 // Every loaded workflow publishes its tree of phases, agents, and repeats.
@@ -162,20 +89,6 @@ const QueueTreeNodeChangedFactSchema = defineFact({
   payload: Schema.Struct({ node: WorkflowTreeNodeSchema, currentAgentNodeId: Schema.NullOr(Schema.NonEmptyString) }),
 })
 
-// Version 1 of each attempt fact stored the attempt id as `stepId`. Remove v1
-// after 2027-04-30.
-const StepStatusChangedV1FactSchema = defineFact({
-  type: "step.status.changed",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    stepId: Schema.String, // stored key of version 1
-    status: AttemptStatusSchema,
-    previousStatus: Schema.optionalKey(AttemptStatusSchema),
-    reason: Schema.optionalKey(Schema.String),
-  }),
-})
-
 const StepStatusChangedFactSchema = defineFact({
   type: "step.status.changed",
   version: 2,
@@ -185,16 +98,6 @@ const StepStatusChangedFactSchema = defineFact({
     status: AttemptStatusSchema,
     previousStatus: Schema.optionalKey(AttemptStatusSchema),
     reason: Schema.optionalKey(Schema.String),
-  }),
-})
-
-const StepResumeStateRecordedV1FactSchema = defineFact({
-  type: "step.resume_state.recorded",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    stepId: Schema.String, // stored key of version 1
-    conversationId: Schema.NullOr(Schema.String),
   }),
 })
 
@@ -221,51 +124,23 @@ const StepResumeRevertRecordedFactSchema = defineFact({
   }),
 })
 
-// Run-level analogue of `step.resume_state.recorded`: the conversation after
-// the workflow completes has no attempt to hang a conversationId on, so its
-// durable tree key lives on the run itself.
-const FollowUpResumeStateRecordedFactSchema = defineFact({
-  type: "follow_up.resume_state.recorded",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    conversationId: Schema.NullOr(Schema.String),
-  }),
-})
-
 export const WorkflowQueueFactSchemas = [
-  QueueCreatedV9FactSchema,
   QueueCreatedFactSchema,
   QueueDeletedFactSchema,
-  QueueMutatedV9FactSchema,
   QueueMutatedV10FactSchema,
   QueueMutatedFactSchema,
-  QueueStateChangedV1FactSchema,
   QueueStateChangedFactSchema,
-  QueuePlanChangedFactSchema,
-  QueueTreeChangedV1FactSchema,
-  QueueTreeChangedV2FactSchema,
-  QueueTreeChangedV3FactSchema,
   QueueTreeChangedFactSchema,
   QueueTreeNodeChangedFactSchema,
-  StepStatusChangedV1FactSchema,
   StepStatusChangedFactSchema,
-  StepResumeStateRecordedV1FactSchema,
   StepResumeStateRecordedFactSchema,
   StepResumeRevertRecordedFactSchema,
-  FollowUpResumeStateRecordedFactSchema,
 ] as const
 
 const WorkflowQueueFactSchema = Schema.Union(WorkflowQueueFactSchemas)
 const parseWorkflowQueueFactFromRegistry = createFactParser(WorkflowQueueFactSchemas)
 
 export type WorkflowQueueFact = typeof WorkflowQueueFactSchema.Type
-
-/** The attempt that an attempt fact names: the stored `stepId` in version 1, which
- *  held the attempt id. Remove the version 1 arm after 2027-04-30. */
-export function attemptIdOf(fact: { readonly payload: { readonly stepId: string } | { readonly attemptId: string } }): string { // stored key of version 1
-  return "attemptId" in fact.payload ? fact.payload.attemptId : fact.payload.stepId // stored key of version 1
-}
 
 export function parseWorkflowQueueFact(value: unknown): WorkflowQueueFact {
   return parseWorkflowQueueFactFromRegistry<WorkflowQueueFact>(value)

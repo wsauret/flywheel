@@ -697,17 +697,13 @@ export type SessionCatalogRow = SessionCatalogRowBase & SessionCatalogTotals & {
   readonly inputMode: { readonly kind: "chat" }
 }
 /** One part of a workflow's definition that no longer matches the run that
- *  started: its graph of phases (`graph`, or `workflow` for a run that
- *  recorded its whole definition), one agent record (`agent`), the workflow
+ *  started: its graph of phases (`graph`), one agent record (`agent`), the workflow
  *  engine (`version`), or a skill or persona that the run composes. `id` names
- *  the agent record, skill, or persona; on a `graph` change it names one phase
- *  whose own entries changed, as the path of phase ids joined with "/". An
- *  agent change says which `aspect` changed: the `policy` the workflow
- *  imposes, the `content` (instructions and contract text), or the `output`
- *  shape. An agent change with no `id` is an output contract that several
- *  agents shared. */
+ *  the agent record, skill, or persona. An agent change says which `aspect`
+ *  changed: the `policy` the workflow imposes, the `content` (instructions and
+ *  contract text), or the `output` shape. */
 export interface WorkflowDefinitionChange {
-  readonly component: "workflow" | "graph" | "agent" | "version" | "skill" | "persona"
+  readonly component: "graph" | "agent" | "version" | "skill" | "persona"
   readonly id?: string
   readonly aspect?: "policy" | "content" | "output"
 }

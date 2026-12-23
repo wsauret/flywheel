@@ -7,7 +7,6 @@ import { workflowDriftExplanation } from "../../../protocol/client/work/workflow
 import {
   WorkflowAttemptRefusedError,
   WorkflowDriftEvidencePersistenceError,
-  WorkflowHostFollowUpError,
   WorkflowHostInterruptionError,
   WorkflowHostLifecycleError,
   WorkflowHostStorageError,
@@ -25,7 +24,6 @@ export function toPublicFailure(error: unknown): WorkflowVmHostFailure {
   if (error instanceof WorkflowAttemptRefusedError) return { kind: "attempt_refused", attemptId: error.attemptId, message: error.message }
   if (error instanceof WorkflowHostStorageError) return { kind: "storage", operation: error.operation, message: error.message }
   if (error instanceof WorkflowHostWorkerError) return { kind: "worker", attemptId: error.attemptId, message: error.message }
-  if (error instanceof WorkflowHostFollowUpError) return { kind: "follow_up", conversationId: error.conversationId, message: error.message }
   if (error instanceof WorkflowHostInterruptionError) return { kind: "interruption", operation: error.operation, message: error.message }
   if (error instanceof WorkflowHostLifecycleError) {
     return { kind: "lifecycle", operation: error.operation, message: error.message, failures: [...error.failures] }
@@ -48,7 +46,6 @@ export function publicFailureCause(failure: WorkflowVmHostFailure): Error {
     case "attempt_refused": return new WorkflowAttemptRefusedError({ attemptId: failure.attemptId, message: failure.message })
     case "storage": return new WorkflowHostStorageError({ operation: failure.operation, message: failure.message })
     case "worker": return new WorkflowHostWorkerError({ attemptId: failure.attemptId, message: failure.message })
-    case "follow_up": return new WorkflowHostFollowUpError({ conversationId: failure.conversationId, message: failure.message })
     case "interruption": return new WorkflowHostInterruptionError({ operation: failure.operation, message: failure.message })
     case "lifecycle": return new WorkflowHostLifecycleError({ operation: failure.operation, message: failure.message, failures: [...failure.failures] })
     case "definition_drift": return lifecycleError("definition_drift", failure.message)
@@ -66,11 +63,10 @@ export function terminalResult(
   result: WorkflowTransitionResult,
   view: WorkflowView,
   pauseReason: string,
-  refusalReason?: string,
 ): WorkflowVmHostRunResult {
   const controlSeq = result.state.context.committed.aggregateSeq
   if (result.state.lifecycle === "failed") {
-    return { kind: "failed", failure: { kind: "workflow", message: refusalReason ?? "Workflow failed" }, view, controlSeq }
+    return { kind: "failed", failure: { kind: "workflow", message: "Workflow failed" }, view, controlSeq }
   }
   if (result.state.lifecycle !== "completed" && result.state.lifecycle !== "paused") {
     return {

@@ -16,7 +16,7 @@ import type { ProjectDefinitionRegistry } from "../../../workflows/definitions/d
 import type { AdmittedWorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import { recordBackgroundFailure } from "../../../infra/diagnostics/operation-log.js"
 import { workflowRunOwner, workflowRunReader } from "../../module-contract/module-catalog.js"
-import { prepareWorkflowAgents } from "./publish.js"
+import { resolveLaunchAgents } from "./publish.js"
 import { bindWorkflowDepsToSession } from "../../agent-runtime/runner/workflow-deps.js"
 import { executionCwdFromSession } from "../../session/metadata/session-execution-directory.js"
 import { WorkflowPreflightError, type WorkflowWake } from "../runner-types.js"
@@ -460,7 +460,6 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
       case "definition_drift": return { kind: "definition_drift", message: err.failure.message }
       case "malformed_state": return await malformedStateRefusal(sessionId, err.failure.message)
       case "drift_evidence_persistence": return { kind: "drift_evidence_persistence", message: err.failure.message }
-      case "follow_up": return { kind: "unavailable", message: err.failure.message }
       default: return { kind: "runtime_start", message: `Workflow runtime preflight failed: ${err.failure.message}` }
     }
   }
@@ -548,21 +547,12 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
           reader: projectionReader,
           writer: deps.eventWriter,
           runtimeIdentity,
-          prepare: async (basis, launchInput) => {
+          resolveAgents: async () => {
             const recoveredSession = await runs.read(sessionId)
             if (!recoveredSession) throw new WorkflowRecoveryPreparationError(`Workflow session ${sessionId} was not found`)
             try {
-              const auth = await deps.authAdmission.admitWorkflow(sessionId)
-              const definitionRevision = admission.availability.definitionRevision
-              return prepareWorkflowAgents({
-                workflow: admission.workflow,
-                deps: {
-                  ...auth.workflowDeps,
-                  capabilityAccess: admission.capabilityAccess,
-                  moduleSelection: () => deps.composeModules(admission.grant),
-                },
-                definitionRevision,
-              }, basis, launchInput)
+              await deps.authAdmission.admitWorkflow(sessionId)
+              return resolveLaunchAgents(admission.workflow, admission.availability.definitionRevision)
             } catch (error) {
               throw new WorkflowRecoveryPreparationError(`Workflow restart configuration failed: ${extractErrorMessage(error)}`)
             }

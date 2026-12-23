@@ -2,16 +2,14 @@ import { Schema } from "effect";
 import { defineReducer, type JoinContracts, type ReducerInput } from "./reducer.js";
 import { droppedValue, itemFieldIssue, itemKey, itemList, keptValue, listEntries, listSelection, requireItemList, selectionOutput, syntheticSelectionReport, type ItemValue } from "./list-selection.js";
 
-// `dedupe@1`: keep the first item per key. The output of each agent lists
+// `dedupe@2`: keep the first item per key. The output of each agent lists
 // items in one list field, and `by` names the item field whose value is the
 // key. The first item in agent-key order and then list order wins, so the
 // result does not depend on the order in which the agents settled.
 //
-// `dedupe@2` takes the same parameters and writes the same output, and it
-// also drops each item whose key an earlier round of its loop kept or
+// It also drops each item whose key an earlier round of its loop kept or
 // dropped. A finder that repeats an item that an earlier round saw, also one
 // that a later phase refuted, cannot bring it back or keep the loop alive.
-// Outside a loop it folds as `dedupe@1` does.
 
 const DedupeParamsSchema = Schema.Struct({
   items: Schema.NonEmptyString,
@@ -75,19 +73,6 @@ function seenSet(earlierRounds: ReducerInput["earlierRounds"], contract: Reducer
   }
   return seenIn;
 }
-
-export const dedupeV1 = defineReducer({
-  id: "dedupe",
-  version: 1,
-  parameters: DEDUPE_PARAMETERS,
-  params: DedupeParamsSchema,
-  check: checkDedupe,
-  countedLists: (params) => [params.items],
-  output: (params, contracts, width) => dedupeOutput(params, contracts, width, `The first item per "${params.by}", in the key order of the agents that reported them and then list order, each with the key of the agent that reported it.`),
-  reduce: (params, { slots }) => foldDedupe(params, slots, new Map()),
-  selection: listSelection,
-  syntheticReport: (params, contract, count) => syntheticSelectionReport(params.items, contract, count),
-});
 
 export const dedupeV2 = defineReducer({
   id: "dedupe",

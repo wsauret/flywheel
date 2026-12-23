@@ -158,7 +158,7 @@ describe("workflow card summaries", () => {
     expect(moved.changedToolUseIds.size).toBe(0)
     expect(moved.summaries.get("workflow-tool")?.linkUri).toBe("flywheel://workflow/workflow-child")
 
-    const settle = (status: "running" | "completed" | "failed") => store.append({ ...childControl, type: "queue.state.changed", version: 1, timestamp: 1, payload: { status, cursor: 0 } })
+    const settle = (status: "running" | "completed" | "failed") => store.append({ ...childControl, type: "queue.state.changed", version: 2, timestamp: 1, payload: { status, cursor: 0, maxAttempts: null } })
     settle("running")
     expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "active" })
     store.append({ ...childControl, type: "workflow.run.cut.updated", version: 1, timestamp: 1, payload: { cut: { by: "runtime", timestamp: 1 } } })
@@ -280,7 +280,7 @@ describe("workflow card summaries", () => {
 
     const running = summaries.replay()
     await controlRead.promise
-    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 1, timestamp: 1, actor: "flywheel", payload: { status: "completed", cursor: 0 } })
+    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 2, timestamp: 1, actor: "flywheel", payload: { status: "completed", cursor: 0, maxAttempts: null } })
     const later = summaries.replay()
     releaseControl.resolve()
     await running
@@ -296,7 +296,7 @@ describe("workflow card summaries", () => {
     const attemptId = (await loadQueueSnapshotFromReader(reader, "workflow-child"))?.attempts[0]?.id
     if (attemptId === undefined) throw new Error("expected an attempt")
     store.append({ ...childControl, type: "step.status.changed", version: 2, timestamp: 42_000, payload: { attemptId, status: "running" } })
-    store.append({ ...childControl, type: "step.resume_state.recorded", version: 1, timestamp: 42_000, payload: { stepId: attemptId, conversationId: "step-conversation" } })
+    store.append({ ...childControl, type: "step.resume_state.recorded", version: 2, timestamp: 42_000, payload: { attemptId, conversationId: "step-conversation" } })
     store.append({ ...childControl, type: "step.status.changed", version: 2, timestamp: 43_000, payload: { attemptId, status: "pending" } })
     store.append({ ...childControl, type: "queue.tree.changed", version: 4, timestamp: 43_000, payload: { tree: { currentAgentNodeId: "work", nodes: [
       { id: "work:phase", kind: "phase", form: "single", phaseId: "work", label: "Work", parentId: null, disposition: "pending" },
@@ -318,7 +318,7 @@ describe("workflow card summaries", () => {
     expect((await measuredCard(summaries))?.status).toBe("paused")
 
     await putHostedWorkflow(writer, "workflow-child")
-    store.append({ ...childControl, type: "queue.state.changed", version: 1, timestamp: 44_000, payload: { status: "paused", cursor: 0 } })
+    store.append({ ...childControl, type: "queue.state.changed", version: 2, timestamp: 44_000, payload: { status: "paused", cursor: 0, maxAttempts: null } })
     const owed = await measuredCard(summaries)
     expect(owed).toMatchObject({ status: "active" })
     expect(owed?.card?.phases).toMatchObject([{ key: "work:phase", state: "running", agents: [{ state: "running" }] }])
@@ -362,7 +362,7 @@ describe("workflow card summaries", () => {
     if (read === "later") {
       // A measured card holds its members' totals, which the next read advances.
       expect((await measuredCard(summaries))?.status).toBe("active")
-      store.append({ ...childControl, type: "queue.state.changed", version: 1, timestamp: 44_000, payload: { status: "paused", cursor: 0 } })
+      store.append({ ...childControl, type: "queue.state.changed", version: 2, timestamp: 44_000, payload: { status: "paused", cursor: 0, maxAttempts: null } })
     }
     let release = () => {}
     const reached = new Promise<void>((resolve) => { hold = { reached: resolve, release: new Promise((done) => { release = done }) } })
@@ -390,7 +390,7 @@ describe("workflow card summaries", () => {
 
     // Unreadable attempt rows leave the card without its fold, and the card
     // still reads.
-    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 1, timestamp: 2, actor: "flywheel", payload: { status: "running", cursor: 0, removedLaterField: "x" } })
+    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 2, timestamp: 2, actor: "flywheel", payload: { status: "running", cursor: 0, maxAttempts: null, removedLaterField: "x" } })
     const snapshot = await summaries.replay()
     // Saved progress this build cannot read cannot run, so the card reads as
     // interrupted by the runtime, not as a run that waits to start.
@@ -415,7 +415,7 @@ describe("workflow card summaries", () => {
 
     const failing = new Set([attemptOf(stage(2, 1))])
     const control = drive(mapControl(), mapOutcome(items("a", "b", "c"), failing), (current) => current.attempts.some(({ state }) => state._tag === "failed"))
-    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.tree.changed", version: 4, timestamp: 1, actor: "flywheel", payload: { tree: workflowTree(control, (id) => id) } })
+    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.tree.changed", version: 4, timestamp: 1, actor: "flywheel", payload: { tree: workflowTree(control) } })
     const mappedSummary = await measuredCard(summaries)
     const mapped = mappedSummary?.card
     expect(mapped).toMatchObject({ done: 5, total: 8, failed: 1, finishedFailed: 1 })
@@ -430,7 +430,7 @@ describe("workflow card summaries", () => {
     // A survey that completed with a required target unsurveyed names its
     // coverage beside the count.
     const survey = surveyControl([{ id: "a", priority: "required", report: "surveyed" }, { id: "b", priority: "required", report: "fail" }])
-    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.tree.changed", version: 4, timestamp: 2, actor: "flywheel", payload: { tree: workflowTree(survey, (id) => id) } })
+    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.tree.changed", version: 4, timestamp: 2, actor: "flywheel", payload: { tree: workflowTree(survey) } })
     expect((await card())?.coverage).toEqual([{ text: "coverage required 1 of 2, 1 unsurveyed", tone: "failed" }])
   })
 
@@ -440,10 +440,10 @@ describe("workflow card summaries", () => {
     const filePath = join(root, ".flywheel", "sessions", parent, "scratch", "workflows", "mapped.workflow.yaml")
     const launch = (childId: string, provenance: { readonly layer: "session" | "bundled"; readonly filePath: string }, verification: "partially_proved" | null, warnings: readonly string[]) => {
       const recorded = { aggregateId: `workflow:${childId}`, sessionId: childId, timestamp: 1, actor: "flywheel" } as const
-      store.append({ ...recorded, type: "definition.loaded", version: 7, payload: { kind: "workflow", id: "mapped", definition: canonicalWorkflowRecord(mapWorkflow), provenance: { ...provenance, id: "mapped" } } })
-      store.append({ ...recorded, type: "workflow.compiled", version: 10, payload: {
+      store.append({ ...recorded, type: "definition.loaded", version: 9, payload: { kind: "workflow", id: "mapped", definition: canonicalWorkflowRecord(mapWorkflow), provenance: { ...provenance, id: "mapped" } } })
+      store.append({ ...recorded, type: "workflow.compiled", version: 11, payload: {
         workflowDefinitionId: "mapped", workflowName: "Fanout Ui", userRequestArtifactId: "user-request", userRequestSha256: "a".repeat(64),
-        stepIds: ["plan"], skillIds: [], steps: [], worstCaseAttempts: 8, verification, warnings,
+        definitionIds: ["plan"], skillIds: [], attempts: [], worstCaseAttempts: 8, verification, warnings,
       } })
     }
     const warning = "mapped.workflow.yaml flow[1] map: the list holds at most 100 items"
@@ -478,7 +478,7 @@ describe("workflow card summaries", () => {
     const { parent } = await parentWithChildren()
     const summaries = createWorkflowToolSummaryReader(asAsyncEventReadSurface(store), parent)
     const recorded = { aggregateId: "workflow:workflow-child", sessionId: "workflow-child", actor: "flywheel" } as const
-    store.append({ ...recorded, type: "queue.state.changed", version: 1, timestamp: 1, payload: { status: "running", cursor: 0 } })
+    store.append({ ...recorded, type: "queue.state.changed", version: 2, timestamp: 1, payload: { status: "running", cursor: 0, maxAttempts: null } })
     const attemptId = (await loadQueueSnapshotFromReader(asAsyncEventReadSurface(store), "workflow-child"))?.attempts[0]?.id
     if (attemptId === undefined) throw new Error("expected an attempt")
     store.append({ ...recorded, type: "step.status.changed", version: 2, timestamp: 42_000, payload: { attemptId, status: "running" } })
@@ -494,11 +494,11 @@ describe("workflow card summaries", () => {
     const { parent, subagent } = await parentWithChildren()
     const { reader, reads } = countingReader()
     const summaries = createWorkflowToolSummaryReader(reader, parent)
-    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 1, timestamp: 1, actor: "flywheel", payload: { status: "running", cursor: 0 } })
+    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 2, timestamp: 1, actor: "flywheel", payload: { status: "running", cursor: 0, maxAttempts: null } })
     const queue = await loadQueueSnapshotFromReader(asAsyncEventReadSurface(store), "workflow-child")
     const stepId = queue?.attempts[queue.cursor]?.id
     if (stepId === undefined) throw new Error("expected a current step")
-    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "step.resume_state.recorded", version: 1, timestamp: 1, actor: "flywheel", payload: { stepId, conversationId: "step-conversation" } })
+    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "step.resume_state.recorded", version: 2, timestamp: 1, actor: "flywheel", payload: { attemptId: stepId, conversationId: "step-conversation" } })
     const tree = await createConversationTree({ conversationId: "step-conversation", sessionId: "workflow-child", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await tree.appendMessage({ kind: "user", content: "Review the change.", origin: "human" })
     expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "active" })

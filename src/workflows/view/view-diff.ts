@@ -25,7 +25,7 @@ function factsFromDiff(current: WorkflowView, target: WorkflowView): WorkflowQue
   const facts: WorkflowQueueFact[] = []
   const newMutations = target.mutationLog.slice(current.mutationLog.length)
   for (const mutation of newMutations) facts.push(mutationFact(current, target, mutation))
-  facts.push(...attemptStatusFacts(current, target, newMutations), ...resumeStateFacts(current, target), ...resumeRevertFacts(current, target), ...followUpResumeStateFacts(current, target))
+  facts.push(...attemptStatusFacts(current, target, newMutations), ...resumeStateFacts(current, target), ...resumeRevertFacts(current, target))
   if (runStateChanged(current, target)) facts.push(runStateFact(target))
   facts.push(...treeFacts(current.tree, target.tree))
   return facts
@@ -47,16 +47,6 @@ function treeFacts(current: WorkflowTree, target: WorkflowTree): WorkflowQueueFa
   const changed = target.nodes.filter((node, index) => !isDeepStrictEqual(node, current.nodes[index]))
   if (changed.length === 0) return currentAgentNodeId === (current.currentAgentNodeId ?? null) ? [] : [treeFact(target)]
   return changed.map((node) => ({ type: "queue.tree.node.changed", version: 1, actor: "flywheel", payload: { node, currentAgentNodeId } }))
-}
-
-function followUpResumeStateFacts(current: WorkflowView, target: WorkflowView): WorkflowQueueFact[] {
-  if (current.followUpConversationId === target.followUpConversationId) return []
-  return [{
-    type: "follow_up.resume_state.recorded",
-    version: 1,
-    actor: "flywheel",
-    payload: { conversationId: target.followUpConversationId ?? null },
-  }]
 }
 
 function mutationFact(current: WorkflowView, target: WorkflowView, mutation: MutationLogEntry): WorkflowQueueFact {

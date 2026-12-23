@@ -2,7 +2,7 @@ import type { CommittedWorkflowControl } from "../../control-facts/committed-con
 import { CorruptEventRowError } from "../../../infra/substrate/store/event-store-types.js"
 import { isUnknownWorkflowFamilyType, replayWorkflowControl, replayWorkflowControlFrom } from "./fact-fold.js"
 import { parseWorkflowSessionFact, WORKFLOW_SESSION_FACT_DESCRIPTORS } from "../facts/session-facts.js"
-import { workflowRootControl, WORKFLOW_CONTROL_FACT_TYPES, type WorkflowRecoveryDegradationReason } from "../../control-facts/family.js"
+import { WORKFLOW_CONTROL_FACT_TYPES, type WorkflowRecoveryDegradationReason } from "../../control-facts/family.js"
 import { selectNewestWorkflowRoot } from "../../control-facts/workflow-root.js"
 import { WORKFLOW_RUN_FACT_TYPES } from "../../run/run-facts.js"
 import { parseDefinitionProvenanceFact, type DefinitionDriftRejectedPayload } from "../../provenance/definition-provenance-facts.js"
@@ -39,7 +39,7 @@ export function workflowRecoveryBasis(facts: readonly unknown[]): CommittedWorkf
     if (root.seq === null) return replayWorkflowControl(facts)
     const fact = parseWorkflowSessionFact(factPayload(facts[root.index]))
     if (fact.type !== "workflow.control.initialized" && fact.type !== "workflow.control.recovered") return null
-    const initial = workflowRootControl(fact)
+    const initial = fact.payload.control
     if (!Number.isInteger(root.seq) || root.seq < 0 || initial.aggregateSeq <= root.seq) return null
     // The root batch is proved by its root alone. Every later fact replays
     // by position, so a companion between batches advances the sequence that
@@ -58,9 +58,7 @@ export function workflowRecoveryBasis(facts: readonly unknown[]): CommittedWorkf
         suffix.push(value)
         continue
       }
-      if (!controlTypes.has(envelope.type)) continue
-      const companion = parseWorkflowSessionFact(factPayload(value))
-      if (fact.type !== "workflow.control.recovered" || companion.type !== "attempt.recovered") return null
+      if (controlTypes.has(envelope.type)) return null
     }
     return replayWorkflowControlFrom(initial, suffix)
   } catch {

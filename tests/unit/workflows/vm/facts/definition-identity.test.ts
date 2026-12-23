@@ -4,24 +4,15 @@ import type { AgentDefinition } from "../../../../../src/infra/definitions/agent
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
 import {
   buildDefinitionIdentity,
-  DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID,
-  DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID,
-  DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_ID,
-  DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID,
-  DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID,
-  DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID,
   DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
-  DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID,
   DefinitionIdentityMigrationSchema,
   type DefinitionIdentityMigrationId,
   definitionIdentityMigrationOrder,
   definitionIdentityMigrationReason,
   definitionIdentityMismatches,
   WorkflowDefinitionDriftError,
-  DefinitionIdentitySchema,
-  type StepDefinitionIdentity,
+  type DefinitionIdentity,
 } from "../../../../../src/workflows/control-facts/definition-identity.js"
-import { parseWorkflowSessionFact } from "../../../../../src/workflows/vm/facts/session-facts.js"
 import { testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures.js"
 import type { WorkflowDefinition, WorkflowPhase } from "../../../../../src/workflows/schema/workflow-schema.js"
 import { nonEmpty } from "../../../../helpers/non-empty.js"
@@ -37,7 +28,7 @@ const workflow = loadedWorkflow({
 const skills = testSkillRevision([testSkill("alpha"), testSkill("zeta")])
 
 /** The identity of `definition` resolved against the fixture skills. */
-function identityOf(definition: WorkflowDefinition): StepDefinitionIdentity {
+function identityOf(definition: WorkflowDefinition): DefinitionIdentity {
   return buildDefinitionIdentity(definition, resolveWorkflowAgents(definition), { skills })
 }
 
@@ -49,23 +40,10 @@ function withAlpha(revise: (phase: WorkflowPhase) => WorkflowPhase): WorkflowDef
 }
 
 /** The step hashes of one step id. */
-function stepOf(identity: StepDefinitionIdentity, stepId: string) {
+function stepOf(identity: DefinitionIdentity, stepId: string) {
   const step = identity.steps.find((entry) => entry.stepId === stepId)
   if (!step) throw new Error(`Identity names no step ${stepId}`)
   return step
-}
-
-/** A pre-cutover identity, as a build before step content recorded it. */
-function legacyIdentity(current: StepDefinitionIdentity, registry: readonly { readonly [field: string]: unknown }[] = []) {
-  return Schema.decodeUnknownSync(DefinitionIdentitySchema, { onExcessProperty: "error" })({
-    workflowDefinitionId: current.workflowDefinitionId,
-    graphSha256: current.graphSha256,
-    vmVersion: current.vmVersion,
-    bindings: current.steps.map(({ stepId }) => ({ bindingId: stepId, sha256: "b".repeat(64) })),
-    handoffRegistry: registry,
-    skills: current.skills,
-    personas: current.personas,
-  })
 }
 
 describe("workflow definition identity", () => {
@@ -121,29 +99,6 @@ describe("workflow definition identity", () => {
     expect(changes).toContainEqual({ component: "version", recorded: "2", current: "3" })
   })
 
-  it("reports every step of a pre-cutover identity as policy drift against a step identity", () => {
-    const current = baseIdentity
-
-    expect(definitionIdentityMismatches(legacyIdentity(current), current)).toEqual([
-      { component: "agent", definitionId: "alpha", aspect: "policy", recorded: "b".repeat(64), current: stepOf(current, "alpha").policySha256 },
-      { component: "agent", definitionId: "zeta", aspect: "policy", recorded: "b".repeat(64), current: stepOf(current, "zeta").policySha256 },
-    ])
-  })
-
-  it("reads an adoption that a build before the agent lexicon recorded with step evidence as agent evidence, so replay still proves it", () => {
-    const prior = baseIdentity
-    const adopted = identityOf(withAlpha((phase) => ({ ...phase, brief: "Follow the alpha method twice." })))
-    const recorded = stepOf(prior, "alpha").contentSha256
-    const current = stepOf(adopted, "alpha").contentSha256
-    const fact = parseWorkflowSessionFact({
-      type: "workflow.definition_identity.adopted", version: 1, actor: "flywheel",
-      payload: { prior, adopted, evidence: [{ component: "step", stepId: "alpha", aspect: "content", recorded, current }] },
-    })
-    if (fact.type !== "workflow.definition_identity.adopted") throw new Error("Expected an adoption fact")
-    expect(fact.payload.evidence).toEqual([{ component: "agent", definitionId: "alpha", aspect: "content", recorded, current }])
-    expect(definitionIdentityMismatches(prior, adopted)).toEqual(fact.payload.evidence)
-  })
-
   it("rejects drift errors without mismatches", () => {
     expect(() => Schema.decodeUnknownSync(WorkflowDefinitionDriftError)({
       _tag: "WorkflowDefinitionDriftError",
@@ -151,21 +106,6 @@ describe("workflow definition identity", () => {
       changes: [],
       latestSeq: 7,
     })).toThrow()
-  })
-
-  it("decodes a pre-cutover missing contract revision to a sentinel that causes ordinary drift", () => {
-    const entry = { name: "work", contractRevision: 1, fieldsSha256: "3".repeat(64), rulesSha256: "4".repeat(64), artifactPathFieldsSha256: "5".repeat(64) }
-    const recorded = legacyIdentity(baseIdentity, [entry])
-    const { contractRevision: _, ...missing } = entry
-    const legacy = legacyIdentity(baseIdentity, [missing])
-
-    expect("handoffRegistry" in legacy && legacy.handoffRegistry[0]?.contractRevision).toBe(0)
-    expect(definitionIdentityMismatches(legacy, recorded)).toContainEqual({
-      component: "registry",
-      handoffType: "work",
-      recorded: expect.stringContaining("0:"),
-      current: expect.stringContaining("1:"),
-    })
   })
 
   it("rejects malformed identities before comparison", () => {
@@ -262,8 +202,8 @@ describe("workflow definition identity migration", () => {
   const prior = baseIdentity
   const adopted = { ...prior, skills: [...prior.skills, { skillId: "implementation", sha256: "c".repeat(64) }] }
   const migration: typeof DefinitionIdentityMigrationSchema.Type = {
-    migrationId: DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID,
-    reason: definitionIdentityMigrationReason(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID),
+    migrationId: DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
+    reason: definitionIdentityMigrationReason(DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID),
     prior,
     adopted,
     evidence: definitionIdentityMismatches(prior, adopted),
@@ -291,18 +231,6 @@ describe("workflow definition identity migration", () => {
   // The stored ids of the chain in registration order. A migration that the
   // registry adds and this list omits fails the type check below.
   const chain = [
-    DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID,
-    DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID,
-    "workflow-definition-identity-implementation-first-rename-v1",
-    "workflow-definition-identity-skill-namespace-rename-v2",
-    "workflow-definition-identity-graph-v1",
-    "workflow-definition-identity-retired-self-review-v1",
-    "workflow-definition-identity-retired-child-ask-user-v1",
-    "workflow-definition-identity-retired-blocked-v1",
-    "workflow-definition-identity-persona-shell-v1",
-    "workflow-definition-identity-command-citation-v1",
-    "workflow-definition-identity-runtime-wording-v1",
-    "workflow-definition-identity-step-content-v1",
     "workflow-definition-identity-persona-budget-v1",
     "workflow-definition-identity-retired-step-scope-v1",
     "workflow-definition-identity-tool-steering-v1",
@@ -311,11 +239,11 @@ describe("workflow definition identity migration", () => {
     "workflow-definition-identity-phase-grammar-v1",
     "workflow-definition-identity-lexicon-personas-v1",
     "workflow-definition-identity-default-advisor-v1",
-    DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID,
-    DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_ID,
-    DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID,
-    DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID,
-    DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID,
+    "workflow-definition-identity-uat-scratchpad-v1",
+    "workflow-definition-identity-family-role-grants-v1",
+    "workflow-definition-identity-capability-markers-v1",
+    "workflow-definition-identity-explorer-model-claim-v1",
+    "workflow-definition-identity-lean-persona-text-v1",
     DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
   ] as const satisfies readonly DefinitionIdentityMigrationId[]
   const covered: [Exclude<DefinitionIdentityMigrationId, typeof chain[number]>] extends [never] ? true : false = true
@@ -328,8 +256,7 @@ describe("workflow definition identity migration", () => {
     }
     expect(() => parseMigration({
       ...migration,
-      migrationId: DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID,
-      reason: definitionIdentityMigrationReason(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID),
+      migrationId: "workflow-definition-identity-persona-budget-v1",
     })).toThrow()
   })
 

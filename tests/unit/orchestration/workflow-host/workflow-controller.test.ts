@@ -5,7 +5,6 @@ import { createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { workflowParentBinding } from "../../../helpers/workflow-parent"
 import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts"
-import { workflowRootControl } from "../../../../src/workflows/control-facts/family"
 import {
   cleanupProjectRoots,
   createDeps,
@@ -140,7 +139,7 @@ describe("WorkflowController", () => {
       const stored = workflowFacts[original.length]!
       const root = parseWorkflowSessionFact({ type: stored.type, version: stored.version, actor: stored.actor, payload: stored.payload })
       if (root.type !== "workflow.control.recovered") throw new Error("Missing recovered root")
-      const recovered = workflowRootControl(root)
+      const recovered = root.payload.control
       expect(recovered.attempts.length).toBeGreaterThan(0)
       expect(recovered.attempts.every(({ conversationId }) => conversationId === null)).toBe(true)
       expect((await deps.eventReader.readSlice({ sessionId: "wf-recovered", types: ["chat.tree.created", "chat.entries.appended"] })).facts).toEqual([])

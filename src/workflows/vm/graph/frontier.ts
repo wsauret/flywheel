@@ -202,8 +202,7 @@ function frontierState(nodes: readonly LogicalNode[], stable: Iterable<number>):
 
 /** Derive every node state in one pass over the derivation order, so each
  *  node reads the final state, and the settling depth, of its prerequisites
- *  and its owner. The result equals the whole-graph sweeps that derived
- *  states before phases, at linear cost. A node whose state stays is the
+ *  and its owner, at linear cost. A node whose state stays is the
  *  node it was, and a graph whose states all stay is the graph it was. */
 function derivedNodes(input: readonly LogicalNode[], topology: GraphTopology, order: readonly number[]): readonly LogicalNode[] {
   let nodes: LogicalNode[] | undefined;

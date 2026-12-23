@@ -82,7 +82,7 @@ function completionFacts(
   if (!node || !agent) throw new Error(`Workflow companion builder rejected incomplete provenance for attempt "${attempt.id}"`);
   const identity = {
     attemptId: attempt.id,
-    agentName: node.kind === "agent" && attempt.definitionId === node.definitionId ? node.name : agent.name,
+    agentName: node.kind === "agent" ? node.name : agent.name,
     definitionId: attempt.definitionId,
     workflowDefinitionId: attempt.workflowDefinitionId,
   };

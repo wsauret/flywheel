@@ -65,8 +65,6 @@ const WORKFLOW_PATHS: readonly RegExp[] = [
 const HISTORY_PATHS: readonly string[] = [
   "/retired-",
   "/historical-",
-  // The view of a run that the step grammar recorded, read for history only.
-  "src/workflows/vm/recovery/view-history-tree.ts",
 ];
 
 /** Line shapes that hold a stored spelling, which a release before the agent
@@ -103,25 +101,14 @@ const KERNEL_SENSE_LINES: readonly RegExp[] = [
 /** The protocol version notes name the wire keys that each version retired. */
 const PROTOCOL_VERSION_NOTES = "src/protocol/runtime-liveness.ts";
 
-/** Decoders of stored keys that a release before the agent lexicon wrote. Each
- *  file keeps `stepId`, `stepIds`, or `stepName` only where it reads a stored
- *  shape. Control v11 keeps its keys, because U0 adds no control version. */
+/** Readers and writers of stored keys that keep the spelling from before the
+ *  agent lexicon. Each file names `stepId` only where it handles a stored shape. */
 const STORED_STEP_KEY_READERS: readonly string[] = [
-  // The handoff v1 decoder.
-  "src/workflows/output-contract/facts.ts",
-  // The context v1 to v5 decoders.
-  "src/workflows/context-bundle/context-facts.ts",
-  // The attempt facts of view v1.
-  "src/workflows/view/view-facts.ts",
-  // The view tree v3 and the rows v9.
-  "src/workflows/view/schemas.ts",
-  // workflow.compiled v8 to v10.
-  "src/workflows/provenance/definition-provenance-facts.ts",
   // The persona and brief identities that recorded runs hash.
   "src/workflows/control-facts/definition-identity.ts",
   "src/workflows/control-facts/family.ts",
   "src/workflows/vm/graph/node-outputs.ts",
-  // The stored keys of control v11: `steps[].stepId`, the handoff evidence
+  // The stored keys of control: `steps[].stepId`, the handoff evidence
   // `stepId`, and the join slot `step_id`.
   "src/workflows/reducers/reducer.ts",
   // The event search formatter and the decode-only schema of the older usage fact.
@@ -371,17 +358,13 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
     [/\bcontentId\b/, "briefId", [
       // A hash key of briefContentSha256 that recorded runs hold.
       "src/workflows/control-facts/definition-identity.ts",
-      "src/workflows/view/schemas.ts",
-      "src/workflows/view/view-facts.ts",
-      "src/workflows/provenance/definition-provenance-facts.ts",
       PROTOCOL_VERSION_NOTES,
     ]],
     [/\bfan-?out\b/i, "parallel dispatch, or a phase over a list; fan-out is not a noun (glossary join)"],
   ]),
   ...workflowProseTerms([
     [/\bsteps?\b/i, "phase, agent, attempt, or brief (pick the word by the value)"],
-    // The view tree v3 stores `stages` and `stageIds`.
-    [/\bstages?\b/i, "a phase of a stream", ["src/workflows/view/schemas.ts"]],
+    [/\bstages?\b/i, "a phase of a stream"],
     [/\blanes?\b/i, "item, or the agents of one item"],
     [/\bmap (entry|over)\b/i, "a phase over a list"],
     [/\bleaf\b/i, "agent"],

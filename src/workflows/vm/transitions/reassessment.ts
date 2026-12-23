@@ -1,10 +1,9 @@
-import { assertNever } from "../../../infra/guards/assert-never.js";
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js";
 import type { HandoffIssue } from "../../output-contract/facts.js";
 import type { ReassessmentChange, ReassessmentProposal } from "../../control-facts/events.js";
 import { repeatRun, roundOfNodeId, type Attempt, type RepeatNode } from "../../control-facts/graph-types.js";
-import { replaceNode, withNodeState } from "../graph/graph-changes.js";
-import { admitStructureChange, queuedAttempts } from "../graph/structural-admission.js";
+import { replaceNode } from "../graph/graph-changes.js";
+import { admitStructureChange } from "../graph/structural-admission.js";
 import type { ReassessmentPayload } from "../../definitions/reassessment-contract.js";
 
 interface ReassessmentResult {
@@ -12,121 +11,27 @@ interface ReassessmentResult {
   readonly acceptedChanges: readonly ReassessmentChange[];
 }
 
-/** Settle a logical node once none of its attempts can still run. A blocked
- *  attempt keeps the node blocked until a lineage-linked corrective attempt
- *  completes, so a workflow can never report completion over stopped work. */
-export function settleNode(control: CommittedWorkflowControl, nodeId: string): CommittedWorkflowControl {
-  const attempts = control.attempts.filter((attempt) => attempt.logicalNodeId === nodeId);
-  if (attempts.length === 0 || attempts.some(({ state }) => state._tag === "pending" || state._tag === "running")) {
-    return control;
-  }
-  const blocked = attempts.find((attempt) => attempt.state._tag === "blocked" && !isCorrected(control, attempt));
-  const failed = attempts.find((attempt) => attempt.state._tag === "failed" && !isCorrected(control, attempt));
-  return replaceNode(control, nodeId, (node) => withNodeState(
-    node,
-    blocked?.state._tag === "blocked"
-      ? { _tag: "blocked", reason: blocked.state.reason, causedBy: [blocked.id] }
-      : failed?.state._tag === "failed"
-        ? failed.state
-        : { _tag: "completed" },
-  ));
-}
-
-/** The node of a failed attempt fails with it. The attempts of a node run in
- *  order, as a retry, and in control from before phases a `then` follow-up,
- *  a loop body, and the items of a `for` loop, run one after another, so
- *  the node's attempts that have not run are
- *  skipped, and the output of an earlier attempt of the node is never read
- *  as the node's result. */
-export function failNode(control: CommittedWorkflowControl, failed: Attempt, reason: string): CommittedWorkflowControl {
-  const skipped: CommittedWorkflowControl = {
-    ...control,
-    attempts: control.attempts.map((attempt) => attempt.logicalNodeId === failed.logicalNodeId && attempt.state._tag === "pending"
-      ? { ...attempt, state: { _tag: "skipped", reason: `Attempt "${failed.id}" of its node failed` } }
-      : attempt),
-  };
-  return replaceNode(skipped, failed.logicalNodeId, (node) => withNodeState(node, { _tag: "failed", reason }));
-}
-
-/** A blocked attempt is corrected only by a completed attempt that reassessment
- *  created from it; its authored reassessment child never settles it. */
-function isCorrected(control: CommittedWorkflowControl, blocked: Attempt): boolean {
-  return control.attempts.some((attempt) =>
-    attempt.parentAttemptId === blocked.id
-    && (blocked.state._tag === "blocked" ? attempt.provenance._tag === "reassessment"
-      : attempt.provenance._tag === "retry" || attempt.provenance._tag === "continuation")
-    && (attempt.state._tag === "completed" || isCorrected(control, attempt))
-  );
-}
-
-function acceptedChanges(
-  control: CommittedWorkflowControl,
-  changes: readonly ReassessmentChange[],
-  ownerAttempt: Attempt,
-): readonly ReassessmentChange[] {
+function acceptedChanges(control: CommittedWorkflowControl, changes: readonly ReassessmentChange[]): readonly ReassessmentChange[] {
   return changes.filter((change) => {
-    switch (change.kind) {
-      case "drop_item":
-      case "replace_item": return remainingItemIds(control, change.repeatNodeId).includes(change.itemId);
-      case "insert_item": return remainingItemIds(control, change.repeatNodeId).includes(change.afterItemId) || currentItemId(control, change.repeatNodeId) === change.afterItemId;
-      // A blocked source stays immutable: `replace` corrects it with new work
-      // rather than settling it, and `skip` cannot dispose of it at all.
-      case "skip": return control.attempts.some(({ id, state }) =>
-        id === change.targetAttemptId && state._tag === "pending"
-      );
-      case "replace": return control.attempts.some(({ id, state }) =>
-        id === change.targetAttemptId && (state._tag === "pending" || state._tag === "blocked")
-      );
-      case "insert_after": return control.attempts.some(({ id, state }) =>
-        id === change.targetAttemptId
-        && (
-          (state._tag === "pending" && change.afterAttemptId === id)
-          || (
-            id === ownerAttempt.parentAttemptId
-            && (state._tag === "completed" || state._tag === "blocked")
-            && change.afterAttemptId === ownerAttempt.id
-          )
-        )
-      );
-      default: return assertNever(change);
-    }
+    const remaining = remainingItemIds(control, change.repeatNodeId);
+    return change.kind === "insert_item"
+      ? remaining.includes(change.afterItemId) || currentItemId(control, change.repeatNodeId) === change.afterItemId
+      : remaining.includes(change.itemId);
   });
 }
 
-function attemptsCreated(change: ReassessmentChange): number {
-  switch (change.kind) {
-    case "replace":
-    case "insert_after": return 1;
-    case "skip":
-    case "drop_item":
-    case "replace_item":
-    case "insert_item": return 0;
-  }
+/** The items that the changes insert, and the mutations that they charge to
+ *  the attempt that proposed them. */
+function costOf(changes: readonly ReassessmentChange[]) {
+  return {
+    inserts: changes.filter(({ kind }) => kind === "insert_item").length,
+    mutations: changes.reduce((total, { kind }) => total + (kind === "replace_item" ? 2 : 1), 0),
+  };
 }
 
-function mutationCount(change: ReassessmentChange): number {
-  return change.kind === "replace" || change.kind === "replace_item" ? 2 : 1;
-}
-
-/** The items that a change adds after launch: an inserted attempt of
- *  control from before phases, or an inserted item of a repeat (D13). */
-function insertsOf(change: ReassessmentChange): number {
-  return change.kind === "insert_item" ? 1 : attemptsCreated(change);
-}
-
-function assertBudget(
-  control: CommittedWorkflowControl,
-  ownerAttempt: Attempt,
-  proposalId: string,
-  changes: readonly ReassessmentChange[],
-): void {
-  const attempts = changes.reduce((total, change) => total + attemptsCreated(change), 0);
-  const inserts = changes.reduce((total, change) => total + insertsOf(change), 0);
-  const mutations = changes.reduce((total, change) => total + mutationCount(change), 0);
+function assertBudget(control: CommittedWorkflowControl, ownerAttempt: Attempt, proposalId: string, changes: readonly ReassessmentChange[]): void {
+  const { inserts, mutations } = costOf(changes);
   const accounting = control.guardrails;
-  if (queuedAttempts(control) + attempts > accounting.maxAttempts) {
-    throw new Error(`Workflow control "reassess:${proposalId}" rejected insert_after: max attempts (${accounting.maxAttempts})`);
-  }
   if (accounting.insertsUsed + inserts > accounting.maxInserts) {
     throw new Error(`Workflow control "reassess:${proposalId}" rejected insert_after: max inserts (${accounting.maxInserts})`);
   }
@@ -137,76 +42,8 @@ function assertBudget(
   }
 }
 
-function skipAttempt(control: CommittedWorkflowControl, attemptId: string, reason: string): CommittedWorkflowControl {
-  return {
-    ...control,
-    attempts: control.attempts.map((attempt) =>
-      attempt.id === attemptId && attempt.state._tag === "pending"
-        ? { ...attempt, state: { _tag: "skipped", reason } }
-        : attempt
-    ),
-  };
-}
-
-function reassessmentAttempt(
-  control: CommittedWorkflowControl,
-  change: Extract<ReassessmentChange, { kind: "replace" | "insert_after" }>,
-): Attempt {
-  const target = control.attempts.find(({ id }) => id === change.targetAttemptId);
-  if (!target) throw new Error(`Workflow invariant rejected missing reassessment target "${change.targetAttemptId}"`);
-  const sequence = control.attempts.reduce(
-    (maximum, attempt) => attempt.logicalNodeId === target.logicalNodeId ? Math.max(maximum, attempt.sequence) : maximum,
-    0,
-  ) + 1;
-  return {
-    ...target,
-    id: change.attemptId,
-    sequence,
-    iteration: 1,
-    resumeRevertCount: 0,
-    provenance: { _tag: "reassessment" },
-    state: { _tag: "pending" },
-    // Corrective work keeps the lineage of the blocked source it replaces or
-    // follows, so settling can tell a correction from an ordinary follow-up.
-    parentAttemptId: target.state._tag === "blocked" ? target.id : null,
-    conversationId: null,
-    handoff: null,
-    priorRetryFeedback: null,
-    item: change.forItem,
-  };
-}
-
-function insertAttemptAfter(
-  control: CommittedWorkflowControl,
-  targetAttemptId: string,
-  attempt: Attempt,
-): CommittedWorkflowControl {
-  if (control.attempts.some(({ id }) => id === attempt.id)) {
-    throw new Error(`Workflow invariant rejected duplicate reassessment attempt "${attempt.id}"`);
-  }
-  const index = control.attempts.findIndex(({ id }) => id === targetAttemptId);
-  if (index < 0) throw new Error(`Workflow invariant rejected missing reassessment target "${targetAttemptId}"`);
-  return {
-    ...control,
-    attempts: [
-      ...control.attempts.slice(0, index + 1),
-      attempt,
-      ...control.attempts.slice(index + 1),
-    ],
-    guardrails: {
-      ...control.guardrails,
-      attemptMutationsUsed: [...control.guardrails.attemptMutationsUsed, { attemptId: attempt.id, used: 0 }],
-    },
-  };
-}
-
-function charge(
-  control: CommittedWorkflowControl,
-  ownerAttempt: Attempt,
-  changes: readonly ReassessmentChange[],
-): CommittedWorkflowControl {
-  const inserts = changes.reduce((total, change) => total + insertsOf(change), 0);
-  const mutations = changes.reduce((total, change) => total + mutationCount(change), 0);
+function charge(control: CommittedWorkflowControl, ownerAttempt: Attempt, changes: readonly ReassessmentChange[]): CommittedWorkflowControl {
+  const { inserts, mutations } = costOf(changes);
   return {
     ...control,
     guardrails: {
@@ -219,65 +56,18 @@ function charge(
   };
 }
 
-/** List expansion alone shapes a list: its items and agents come from the
- *  frozen manifest, and its join folds every slot. A repeat alone adds its
- *  rounds. So a reassessment refuses a target attempt that a list, an item,
- *  or a round owns. */
-function refuseMapTargets(control: CommittedWorkflowControl, proposal: ReassessmentProposal, changes: readonly ReassessmentChange[]): void {
-  for (const change of changes) {
-    if (!("targetAttemptId" in change)) continue;
-    const owner = control.attempts.find(({ id }) => id === change.targetAttemptId)?.ownership._tag;
-    if (owner === "list" || owner === "item" || owner === "round") {
-      throw new Error(`Reassessment "${proposal.proposalId}" rejected ${change.kind}: target "${change.targetAttemptId}" belongs to a list or a repeat, which only expansion and rounds change`);
-    }
-  }
-}
-
 /** Apply one accepted reassessment group without selecting frontier work or committing effects. */
 export function applyReassessment(
   control: CommittedWorkflowControl,
   proposal: ReassessmentProposal,
   ownerAttempt: Attempt,
 ): ReassessmentResult {
-  const accepted = acceptedChanges(control, proposal.changes, ownerAttempt);
+  const accepted = acceptedChanges(control, proposal.changes);
   if (accepted.length === 0) return { control, acceptedChanges: accepted };
-  refuseMapTargets(control, proposal, accepted);
   assertBudget(control, ownerAttempt, proposal.proposalId, accepted);
-  let proposed = control;
-  const insertionAnchors = new Map<string, string>();
-  for (const change of accepted) {
-    switch (change.kind) {
-      case "skip": {
-        const target = proposed.attempts.find(({ id }) => id === change.targetAttemptId);
-        if (!target) throw new Error(`Workflow invariant rejected missing reassessment target "${change.targetAttemptId}"`);
-        proposed = settleNode(skipAttempt(proposed, target.id, change.reason), target.logicalNodeId);
-        break;
-      }
-      case "replace": {
-        const target = proposed.attempts.find(({ id }) => id === change.targetAttemptId);
-        if (!target) throw new Error(`Workflow invariant rejected missing reassessment target "${change.targetAttemptId}"`);
-        const replacement = reassessmentAttempt(proposed, change);
-        proposed = skipAttempt(proposed, target.id, change.reason);
-        proposed = insertAttemptAfter(proposed, target.id, replacement);
-        break;
-      }
-      case "insert_after": {
-        const inserted = reassessmentAttempt(proposed, change);
-        const anchor = insertionAnchors.get(change.afterAttemptId) ?? change.afterAttemptId;
-        proposed = insertAttemptAfter(proposed, anchor, inserted);
-        insertionAnchors.set(change.afterAttemptId, inserted.id);
-        break;
-      }
-      case "drop_item":
-      case "replace_item":
-      case "insert_item":
-        proposed = withItemChange(proposed, change);
-        break;
-    }
-  }
+  const proposed = accepted.reduce(withItemChange, control);
   // The proposal passes the same structural admission as compiled control,
-  // judged by the findings it adds. An inserted attempt copies the ownership
-  // of the attempt it follows or replaces, so it takes its anchor's owner.
+  // judged by the findings it adds.
   admitStructureChange(control, proposed);
   return { control: charge(proposed, ownerAttempt, accepted), acceptedChanges: accepted };
 }
@@ -329,7 +119,7 @@ function currentItemId(control: Pick<CommittedWorkflowControl, "graph">, repeatN
  *  items are immutable, so a change acts only after the current round.
  *  Validation judged each change against the items that the changes before
  *  it leave, so every change finds its item. */
-function withItemChange(control: CommittedWorkflowControl, change: Extract<ReassessmentChange, { kind: "drop_item" | "replace_item" | "insert_item" }>): CommittedWorkflowControl {
+function withItemChange(control: CommittedWorkflowControl, change: ReassessmentChange): CommittedWorkflowControl {
   const items = [...requireEachLoop(control, change.repeatNodeId).items ?? []];
   const round = currentRound(control, change.repeatNodeId);
   const at = (id: string): number => {

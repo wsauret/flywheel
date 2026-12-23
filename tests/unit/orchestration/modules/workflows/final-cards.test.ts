@@ -99,7 +99,7 @@ describe("final workflow cards", () => {
     const { parent, launches } = await parentWithCompletedWorkflows(2)
     const [first, second] = launches.map(({ toolUseId }) => toolUseId)
     const { workflowId } = launches[1]!
-    store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "queue.state.changed", version: 1, timestamp: 6, actor: "flywheel", payload: { status: "paused", cursor: 0 } })
+    store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "queue.state.changed", version: 2, timestamp: 6, actor: "flywheel", payload: { status: "paused", cursor: 0, maxAttempts: null } })
     const cache = openProjectionFoldCache(join(root, "folds.sqlite"), "test-code", {})
     // The process after an install folds with another code identity.
     const nextBuild = openProjectionFoldCache(join(root, "folds.sqlite"), "next-build-code", {})

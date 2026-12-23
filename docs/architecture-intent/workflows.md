@@ -57,7 +57,7 @@ Not: A name-keyed contract registry that modules extend with custom checks, or s
 
 ## ARCH-WORKFLOWS-011: One ordered walk of one grammar serves every reader
 
-The phase grammar is the one authored workflow form, and one ordered walk of its phases serves validation, agent resolution, briefs, identity, compilation, and verification. Node identities and order follow phase positions. Execution requires the phase grammar for both files and recorded definitions. History readers can read retained definitions in other grammars without converting or executing them.
+The phase grammar is the one authored workflow form, and one ordered walk of its phases serves validation, agent resolution, briefs, identity, compilation, and verification. Node identities and order follow phase positions. Execution requires the phase grammar for both files and recorded definitions.
 
 ## ARCH-WORKFLOWS-012: One structural admission verdict serves every stage
 
@@ -127,10 +127,6 @@ A join folds its slots through a versioned, pure reducer from one closed registr
 ## ARCH-WORKFLOWS-028: Continuation work keeps its charge lineage
 
 Every attempt that continues earlier work links to the charge lineage of that work (ARCH-SESSIONS-012). Such attempts include a recovery restart, a Resume of failed work, a rerun of a reader of changed work, and a continuation after context overflow. Lineage, not a fresh count, decides retry, insertion, and attempt-limit accounting. Superseded items and rounds stay as history and count toward no limit.
-
-## ARCH-WORKFLOWS-029: Blocked work settles only through lineage-linked correction
-
-A stored blocked attempt is durable and immutable and never becomes a success. Only its authored reassessment can create lineage-linked corrective work that settles it, and a node completes only when it holds no uncorrected blocked attempt.
 
 ## ARCH-WORKFLOWS-030: Resume records its rerun closure
 

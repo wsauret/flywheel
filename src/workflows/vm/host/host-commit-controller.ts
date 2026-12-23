@@ -8,7 +8,7 @@ import type { ResolvedAgent } from "../../definitions/agent-resolution.js"
 import type { WorkflowTransitionResult } from "../control/commands.js"
 import { WorkflowCommitStorageError, createWorkflowCommitHost, type WorkflowCommitResult } from "./commit-host.js"
 import { composeWorkflowCompanions, settledAttempt } from "../control/companions.js"
-import type { NewWorkflowProposalEvent } from "../../control-facts/events.js"
+import type { WorkflowProposalEvent } from "../../control-facts/events.js"
 import { lifecycleError } from "./host-failures.js"
 import { WorkflowHostStorageError, type SettlingAttempt, type WorkflowVmHostDeps } from "./host-types.js"
 import type { WorkflowRuntimePublisher } from "./host-publication.js"
@@ -16,7 +16,7 @@ import type { WorkflowRuntimePublisher } from "./host-publication.js"
 const log = Log.create({ service: "workflow-vm-host" })
 
 type Transition = {
-  readonly event: NewWorkflowProposalEvent
+  readonly event: WorkflowProposalEvent
   readonly result: WorkflowTransitionResult
 }
 
@@ -39,8 +39,7 @@ export function createWorkflowHostCommitController(deps: CommitControllerDeps): 
    *  the workflow context does not hold yet. The context projection is the
    *  one record of what is recorded, so this filter is the only guard against
    *  a duplicate addendum when two settlements read one conversation, such
-   *  as a failure that a run of encoding 7 or earlier paused on and the
-   *  success of the Resume that followed it. */
+   *  as a failure and the success of the Resume that followed it. */
   async function unrecordedAddenda(transition: Transition, held: Set<string>): Promise<{ readonly attempt: SettlingAttempt | null; readonly addenda: readonly RequestAddendumMessage[] }> {
     const settled = settledAttempt(transition.result)
     const conversationId = settled?.attempt.conversationId

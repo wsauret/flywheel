@@ -376,7 +376,7 @@ describe("production pipeline ordering and prompt goldens", () => {
 function mapRunner(vm: SqliteVmDriver, seen: Map<string, AccumulatedContext>, ran: string[]): WorkflowVmHostDeps["attemptRunner"]["run"] {
   return async (input: AttemptExecutionInput, active) => {
     ran.push(input.attemptId);
-    seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope }));
+    seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ scope: input.scope }));
     if (input.attemptId === attemptOf(stage(2, 1))) {
       return { kind: "invalid_handoff", attemptId: input.attemptId, conversationId: active.conversationId, reason: "summary is required", content: {}, issues: [{ path: "summary", message: "summary is required" }] };
     }
@@ -392,7 +392,7 @@ function mapRunner(vm: SqliteVmDriver, seen: Map<string, AccumulatedContext>, ra
 function surveyRunner(vm: SqliteVmDriver, survey: readonly SurveyTarget[], exclusions: readonly string[], seen = new Map<string, AccumulatedContext>()): WorkflowVmHostDeps["attemptRunner"]["run"] {
   const answer = surveyAnswer(survey, exclusions);
   return async (input: AttemptExecutionInput, active) => {
-    seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope }));
+    seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ scope: input.scope }));
     const outcome = answer(input.attemptId);
     if ("fail" in outcome) {
       return { kind: "invalid_handoff", attemptId: input.attemptId, conversationId: active.conversationId, reason: outcome.fail, content: {}, issues: [{ path: "summary", message: outcome.fail }] };
@@ -494,7 +494,7 @@ describe("map pipeline through the production host", () => {
     // control, and it settles with every slot accounted for.
     expect(factsOf(vm, "queue.tree.changed").length).toBeGreaterThan(1);
     const queue = vm.queue()!;
-    expect(queue.tree).toEqual(workflowTree(control, (id) => queue.attempts.find(({ definitionId }) => definitionId === id)!.name));
+    expect(queue.tree).toEqual(workflowTree(control));
     expect(listJoin(queue.tree, MAP_GROUP)).toEqual({ reducer: "collect@1", state: "settled", slots: 3, completed: 2, failed: 1, pending: 0, missing: 0 });
   });
 
@@ -553,7 +553,7 @@ describe("map pipeline through the production host", () => {
         expect(states(vm.freshViews().control)).toEqual(states(fourLaneControl()));
         held = [{ ...message, addressedTo: [{ _tag: "workflow" }] }];
       }
-      const context = await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, nodeId: input.logicalNodeId, scope: input.scope });
+      const context = await vm.workflowStores().contextStore.getContext({ nodeId: input.logicalNodeId, scope: input.scope });
       seen.set(input.attemptId, context.request?.addenda.map(({ key }) => key) ?? []);
       return { kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: { summary: "done" }, reassessment: null };
     };
@@ -632,7 +632,7 @@ describe("map pipeline through the production host", () => {
     ]);
 
     const queue = vm.queue()!;
-    expect(queue.tree).toEqual(workflowTree(control, (id) => queue.attempts.find(({ definitionId }) => definitionId === id)!.name));
+    expect(queue.tree).toEqual(workflowTree(control));
     expect(listJoin(queue.tree, SURVEY_GROUP)).toEqual({
       reducer: "coverage@2", state: "settled", slots: 4, completed: 3, failed: 1, pending: 0, missing: 0,
       coverage: { status: "partial", required: { surveyed: 2, total: 3 }, unsurveyed: ["b"] },
@@ -662,7 +662,7 @@ describe("map pipeline through the production host", () => {
     const ran: string[] = [];
     const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (attempt, active) => {
       ran.push(attempt.attemptId);
-      seen.set(attempt.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: attempt.attemptId, scope: attempt.scope }));
+      seen.set(attempt.attemptId, await vm.workflowStores().contextStore.getContext({ scope: attempt.scope }));
       const handoff = { summary: `${attempt.definitionId} of ${JSON.stringify(attempt.item)}` };
       return { kind: "success", attemptId: attempt.attemptId, conversationId: active.conversationId, handoff, reassessment: null };
     };

@@ -14,17 +14,6 @@ type AdmittedStructure = Pick<CommittedWorkflowControl, "graph" | "attempts" | "
   readonly definitionIdentity: Pick<CommittedWorkflowControl["definitionIdentity"], "workflowDefinitionId">;
 };
 
-/** What a subtree holds, derived from the graph and never stored. `nodes`
- *  counts the logical nodes below the root of the subtree. `depth` counts the
- *  containers on the deepest path from the root to an agent, the root included
- *  when it is a container. A list that has not expanded counts at its worst
- *  case: its items, its declared width times its votes, each with one agent
- *  for each phase. A repeat also counts each round that it can still add. */
-interface SubtreeUsage {
-  readonly nodes: number;
-  readonly depth: number;
-}
-
 /** The nodes that each node owns, without the nodes of earlier runs
  *  (`rerunSupersededIds`), which count toward no limit. */
 function children(graph: WorkflowGraph): ReadonlyMap<string, readonly LogicalNode[]> {
@@ -81,11 +70,10 @@ function roundsAllowed(graph: WorkflowGraph, repeat: RepeatNode, maxInserts: num
   return items + (measure === "worstCase" && loop.reassess !== null ? maxInserts : 0);
 }
 
-/** What one round of a repeat holds: its nodes and its attempts, each with
- *  the attempt count of every declared retry. A round copies round 1, so
- *  round 1's nodes give every count. */
+/** What one round of a repeat holds: its attempts, and the attempt count of
+ *  every declared retry. A round copies round 1, so round 1's nodes give
+ *  every count. */
 interface RoundCost {
-  readonly nodes: number;
   readonly attempts: number;
   readonly retries: number;
 }
@@ -93,17 +81,14 @@ interface RoundCost {
 function roundCost(graph: WorkflowGraph, repeat: RepeatNode, measure: "current" | "worstCase"): RoundCost {
   const owned = children(graph);
   const firstRound = graph.nodes.filter((node) => node.ownership._tag === "round" && node.ownership.parentNodeId === repeat.id && node.ownership.round === 1 && roundOfNodeId(node.id)?.run === 1);
-  let nodes = 0;
   let attempts = 0;
   let retries = 0;
   const visit = (node: LogicalNode): void => {
-    nodes += 1;
     if (node.kind === "agent") {
       attempts += 1;
       retries += (node.retry?.max ?? 1) - 1;
     } else if (node.kind === "list") {
       const items = listItems(graph, node, measure);
-      nodes += items * (1 + node.phases.length);
       attempts += items * node.phases.length;
       retries += items * node.phases.reduce((total, phase) => total + (phase.retry?.max ?? 1) - 1, 0);
       return;
@@ -111,7 +96,7 @@ function roundCost(graph: WorkflowGraph, repeat: RepeatNode, measure: "current" 
     for (const child of owned.get(node.id) ?? []) visit(child);
   };
   for (const node of firstRound) visit(node);
-  return { nodes, attempts, retries };
+  return { attempts, retries };
 }
 
 interface FutureRounds {
@@ -128,34 +113,6 @@ function futureRounds(graph: WorkflowGraph, repeat: RepeatNode, maxInserts: numb
   return { rounds: Math.max(0, roundsAllowed(graph, repeat, maxInserts, measure) - roundsHeld(graph, repeat)), cost: roundCost(graph, repeat, measure) };
 }
 
-/** The usage of the subtree under one node. A node on an ownership cycle is
- *  counted once; admission reports the cycle as an ownership defect. With
- *  `worstCase`, every list counts at its worst case, expanded or not, which
- *  is the bound the compiler derives from the authored phases. Admission and
- *  inspection read usage here, so both report the same numbers. */
-function subtreeUsage(graph: WorkflowGraph, nodeId: string, measure: "current" | "worstCase" = "current", maxInserts = 0): SubtreeUsage {
-  const owned = children(graph);
-  const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-  const seen = new Set<string>();
-  const usage = (id: string): SubtreeUsage => {
-    if (seen.has(id)) return { nodes: 0, depth: 0 };
-    seen.add(id);
-    const node = byId.get(id);
-    if (node?.kind === "list" && (measure === "worstCase" || listJoin(graph, node.id) === undefined)) {
-      return { nodes: listAgentCount(node) * (1 + node.phases.length), depth: 2 };
-    }
-    const below = (owned.get(id) ?? []).map((child) => usage(child.id));
-    if (node?.kind === "repeat") {
-      const future = futureRounds(graph, node, maxInserts, measure);
-      if (future.rounds > 0) below.push({ nodes: future.rounds * future.cost.nodes - 1, depth: 2 });
-    }
-    const nodes = below.reduce((total, child) => total + 1 + child.nodes, 0);
-    const deepest = below.reduce((maximum, child) => Math.max(maximum, child.depth), 0);
-    return { nodes, depth: node !== undefined && isContainerNode(node) ? deepest + 1 : deepest };
-  };
-  return usage(nodeId);
-}
-
 function finding(name: string, target: string | null, message: string): WorkflowVerificationFinding {
   return { name, target, message, witness: [], noPathReason: null };
 }
@@ -165,9 +122,9 @@ function sameOwnership(left: WorkflowOwnership, right: WorkflowOwnership): boole
 }
 
 /** Why a node's owner record does not name a container that can own it, or
- *  undefined when it does. A phase owns its named agents, or any node in
- *  control from before phases; a list owns its items; an item owns the
- *  agents of its own item; and a repeat owns the nodes of each round. */
+ *  undefined when it does. A phase owns its named agents; a list owns its
+ *  items; an item owns the agents of its own item; and a repeat owns the
+ *  nodes of each round. */
 function ownerDefect(node: LogicalNode, parent: LogicalNode | undefined): string | undefined {
   const ownership = node.ownership;
   switch (ownership._tag) {
@@ -213,11 +170,6 @@ function ownershipFindings(structure: AdmittedStructure): WorkflowVerificationFi
       findings.push(finding("invalid_parent_ownership", attempt.id, `Attempt "${attempt.id}" belongs to container "${owner.id}", which holds no attempts.`));
     }
   }
-  for (const budget of structure.graph.budgets ?? []) {
-    if (byId.get(budget.parentNodeId)?.kind !== "phase") {
-      findings.push(finding("invalid_parent_ownership", budget.parentNodeId, `Budget parent "${budget.parentNodeId}" is not a phase node.`));
-    }
-  }
   return findings;
 }
 
@@ -234,11 +186,10 @@ function dependencyFindings(graph: WorkflowGraph): WorkflowVerificationFinding[]
     }
   }
   for (const { nodeIds } of findDependencyCycles(graph)) {
-    const containsWhile = nodeIds.some((id) => byId.get(id)?.kind === "while");
     findings.push(finding(
       "dependency_cycle",
       nodeIds[0] ?? null,
-      `Dependency cycle ${nodeIds.join(" -> ")} prevents reachability${containsWhile ? "; a while bound does not bound dependency cycles" : ""}.`,
+      `Dependency cycle ${nodeIds.join(" -> ")} prevents reachability.`,
     ));
   }
   return findings;
@@ -291,29 +242,19 @@ export function queuedAttempts(structure: Pick<CommittedWorkflowControl, "graph"
 
 /** The most attempts that a run of this control can hold: the queued
  *  attempts of {@link queuedAttempts}, each retry that an agent or a phase of
- *  a list declares, also in each round that a repeat can add, each item that
- *  a reassessment can insert, and each attempt that a history `then` chain,
- *  `while`, or `for` of control from before phases can insert. The insert
- *  cap bounds the inserts, and a follow-up can retry, so each insert counts
- *  with the most retries of an agent that has a follow-up. A workflow file
- *  that declares no attempt limit runs with this count as its limit, so the
- *  runtime never refuses an attempt that the file declares. */
+ *  a list declares, also in each round that a repeat can add, and each item
+ *  that a reassessment can insert. A workflow file that declares no attempt
+ *  limit runs with this count as its limit, so the runtime never refuses an
+ *  attempt that the file declares. */
 export function worstCaseAttempts(structure: Pick<CommittedWorkflowControl, "graph" | "attempts" | "guardrails">): number {
   const { graph, guardrails } = structure;
   let retries = 0;
   let extra = 0;
-  let inserts = false;
-  let insertIterations = 1;
   const superseded = rerunSupersededIds(graph);
   for (const node of graph.nodes) {
     if (superseded.has(node.id)) continue;
     if (node.kind === "agent") {
-      const iterations = node.retry?.max ?? 1;
-      retries += iterations - 1;
-      if (node.followUpV10 !== undefined) {
-        inserts = true;
-        insertIterations = Math.max(insertIterations, iterations);
-      }
+      retries += (node.retry?.max ?? 1) - 1;
     } else if (node.kind === "list" && listJoin(graph, node.id) === undefined) {
       retries += listItems(graph, node, "current") * node.phases.reduce((total, phase) => total + (phase.retry?.max ?? 1) - 1, 0);
     } else if (node.kind === "repeat") {
@@ -323,29 +264,12 @@ export function worstCaseAttempts(structure: Pick<CommittedWorkflowControl, "gra
       // The rounds that a reassessment can insert run beyond the items that
       // the queued count holds.
       extra += Math.max(0, worst.rounds - current.rounds) * (worst.cost.attempts + worst.cost.retries);
-    } else if (node.kind === "while" || node.kind === "for") {
-      inserts = true;
     }
   }
-  return queuedAttempts(structure) + retries + extra + (inserts ? guardrails.maxInserts * insertIterations : 0);
+  return queuedAttempts(structure) + retries + extra;
 }
 
 function limitFindings(structure: AdmittedStructure): WorkflowVerificationFinding[] {
-  const findings: WorkflowVerificationFinding[] = [];
-  const graph = structure.graph;
-  for (const budget of graph.budgets ?? []) {
-    const usage = subtreeUsage(graph, budget.parentNodeId);
-    const { nodes, depth } = budget.limits;
-    const owner = graph.nodes.find(({ id }) => id === budget.parentNodeId);
-    // Authors know a phase by its local id, not its compiled node id.
-    const phase = owner?.kind === "phase" ? owner.phaseId : budget.parentNodeId;
-    if (nodes !== undefined && usage.nodes > nodes) {
-      findings.push(finding("parent_budget_overrun", budget.parentNodeId, `Phase "${phase}" holds ${usage.nodes} nodes, more than its declared limit of ${nodes}.`));
-    }
-    if (depth !== undefined && usage.depth > depth) {
-      findings.push(finding("parent_budget_overrun", budget.parentNodeId, `Phase "${phase}" nests ${usage.depth} containers deep, more than its declared limit of ${depth}.`));
-    }
-  }
   // The attempt limit counts attempts. Compile queues one attempt for each
   // agent, and an unexpanded list and each future round of a repeat count at
   // their worst case. A retry and an inserted item each add attempts at run
@@ -353,18 +277,19 @@ function limitFindings(structure: AdmittedStructure): WorkflowVerificationFindin
   // adds it. A declared limit and the setting stay within the ceiling, so
   // only a workflow file's worst case can pass it.
   const { maxAttempts } = structure.guardrails;
-  const queued = queuedAttempts(structure);
   if (maxAttempts > MAX_ATTEMPTS_CEILING) {
-    findings.push(finding("attempt_limit_overrun", null, `The workflow needs ${maxAttempts} attempts for its worst case, more than the ceiling of ${MAX_ATTEMPTS_CEILING}.`));
-  } else if (queued > maxAttempts) {
-    findings.push(finding("attempt_limit_overrun", null, `The workflow queues ${queued} attempts, more than its attempt limit of ${maxAttempts}.`));
+    return [finding("attempt_limit_overrun", null, `The workflow needs ${maxAttempts} attempts for its worst case, more than the ceiling of ${MAX_ATTEMPTS_CEILING}.`)];
   }
-  return findings;
+  const queued = queuedAttempts(structure);
+  if (queued > maxAttempts) {
+    return [finding("attempt_limit_overrun", null, `The workflow queues ${queued} attempts, more than its attempt limit of ${maxAttempts}.`)];
+  }
+  return [];
 }
 
 /** Every structural defect of one control: dependency targets and cycles,
- *  the ownership tree, list joins, declared phase limits of control from
- *  before phases, and the queued attempts against the attempt limit. Whether
+ *  the ownership tree, list joins, and the queued attempts against the
+ *  attempt limit. Whether
  *  each node names the workflow of the definition identity is not
  *  structure: a renamed workflow's stored nodes keep the id they were
  *  written with, so only the verifier reports it. Compile, publish,
@@ -388,7 +313,6 @@ export function structuralFindings(structure: AdmittedStructure): readonly Workf
  *  workflow can produce names the compiler as its source. */
 export function structuralRemedy(name: string): string {
   switch (name) {
-    case "parent_budget_overrun": return "Raise the declared limits of the phase, or move work out of it.";
     case "attempt_limit_overrun": return `Raise guardrails.max_attempts (at most ${MAX_ATTEMPTS_CEILING}), remove phases, or declare a lower max on a list that a phase over a list, a repeat, or a join counts; a list of a workflow file that declares none counts as ${DEFAULT_COUNTED_LIST_MAX}. A workflow file that declares none uses its worst case: every queued attempt, each declared retry, and each item that a reassessment can insert.`;
     case "dependency_cycle": return "Remove the cycle so each phase can run after the phases before it.";
     default: return "Compiled control has a structural defect that no authored workflow produces; report it with the workflow file.";

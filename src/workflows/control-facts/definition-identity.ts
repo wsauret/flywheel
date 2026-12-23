@@ -1,4 +1,4 @@
-import { Schema, SchemaTransformation } from "effect"
+import { Schema } from "effect"
 import { DefinitionIdentityMismatchSchema, type DefinitionIdentityMismatch } from "../provenance/definition-identity-mismatch.js"
 import type { AgentDefinition } from "../../infra/definitions/agent-definition.js"
 import { reachableAgentNames, workflowAgentSubagents } from "../agents/subagent-reachability.js"
@@ -15,60 +15,19 @@ const IdSchema = Schema.NonEmptyString
 
 const WORKFLOW_VM_VERSION = "2" as const
 
-/** Content identity of one workflow-local binding, as builds before the
- *  brief cutover recorded it: the canonical binding record, which named a
- *  skill and a handoff type. History only. Remove after 2027-04-30. */
-const BindingIdentitySchema = Schema.Struct({
-  bindingId: IdSchema,
-  sha256: Sha256Schema,
-})
-
-const StoredContractRevisionSchema = Schema.Union([Schema.Literal(0), Schema.Null, Schema.Int.check(Schema.isGreaterThan(0))])
-
-/** One handoff type a pre-cutover identity pinned. History only; the
- *  brief cutover deleted the registry. Remove after 2027-04-30. */
-const HandoffRegistryIdentitySchema = Schema.Struct({
-  name: IdSchema,
-  contractRevision: Schema.optional(StoredContractRevisionSchema),
-  fieldsSha256: Schema.NullOr(Sha256Schema),
-  rulesSha256: Schema.optional(Schema.NullOr(Sha256Schema)),
-  artifactPathFieldsSha256: Schema.optional(Schema.NullOr(Sha256Schema)),
-}).pipe(Schema.decodeTo(
-  Schema.Struct({
-    name: IdSchema,
-    contractRevision: StoredContractRevisionSchema,
-    fieldsSha256: Schema.NullOr(Sha256Schema),
-    rulesSha256: Schema.NullOr(Sha256Schema),
-    artifactPathFieldsSha256: Schema.NullOr(Sha256Schema),
-  }),
-  SchemaTransformation.transform({
-    decode: (identity) => ({
-      ...identity,
-      contractRevision: identity.contractRevision === undefined ? 0 : identity.contractRevision,
-      rulesSha256: identity.rulesSha256 ?? null,
-      artifactPathFieldsSha256: identity.artifactPathFieldsSha256 ?? null,
-    }),
-    encode: (identity) => ({
-      ...identity,
-      contractRevision: identity.contractRevision === 0 ? undefined : identity.contractRevision,
-    }),
-  }),
-))
-
 /** Content identity of one agent record: three hashes, so a resume can
  *  tell an edited brief from a changed policy or a changed payload shape.
- *  `stepId` holds the record's definition id. It is a stored key of control
- *  version 11, whose roots and adoption facts hold this identity.
+ *  `stepId` holds the record's definition id. It is a stored key of control,
+ *  whose roots and adoption facts hold this identity.
  *  - `policySha256` covers what only the workflow means for this agent (refer
- *    to `canonicalAgentPolicy`). An identity of the retired step grammar
- *    covered the policy of its retired record instead.
+ *    to `canonicalAgentPolicy`).
  *  - `contentSha256` covers the brief after precedence (refer to
  *    {@link briefContentSha256}).
  *  - `outputSha256` is the output's `schemaSha256`: what a payload must look
  *    like, without descriptions. VM field reads on stored payloads depend on
  *    it, so a change to it stops the run. */
 const StepIdentitySchema = Schema.Struct({
-  stepId: IdSchema, // stored key of control v11
+  stepId: IdSchema, // stored key of control
   policySha256: Sha256Schema,
   contentSha256: Sha256Schema,
   outputSha256: Sha256Schema,
@@ -95,72 +54,19 @@ const PersonaIdentitySchema = Schema.Struct({
   sha256: Schema.NullOr(Sha256Schema),
 })
 
-const ComposedIdentityFields = {
+/** The definition that a run executes: the graph, one entry for each agent
+ *  record, keyed by its definition id in the stored key `stepId`, and the
+ *  skills and personas the agents compose. */
+export const DefinitionIdentitySchema = Schema.Struct({
   workflowDefinitionId: IdSchema,
   vmVersion: IdSchema,
   skills: Schema.Array(SkillIdentitySchema),
   personas: Schema.Array(PersonaIdentitySchema),
-} as const
-
-const LegacyIdentityFields = {
-  ...ComposedIdentityFields,
-  bindings: Schema.Array(BindingIdentitySchema),
-  handoffRegistry: Schema.Array(HandoffRegistryIdentitySchema),
-} as const
-
-/** The identity of every build before structural graph identity. History. */
-const WholeWorkflowDefinitionIdentitySchema = Schema.Struct({
-  ...LegacyIdentityFields,
-  workflowSha256: Sha256Schema,
-})
-
-/** The identity of every build before the brief cutover. History only.
- *  Remove after 2027-04-30. */
-const BindingDefinitionIdentitySchema = Schema.Struct({
-  ...LegacyIdentityFields,
   graphSha256: Sha256Schema,
+  steps: Schema.Array(StepIdentitySchema), // stored key of control
 })
-
-/** The structure of one phase container of a retired step-grammar flow: its
- *  declared limits and its own flow. `phaseId` is the path of phase ids from
- *  the top-level flow, joined with "/". Only an identity that a build before
- *  the phase grammar recorded has them. Remove after 2027-04-30. */
-const PhaseIdentitySchema = Schema.Struct({
-  phaseId: IdSchema,
-  sha256: Sha256Schema,
-})
-
-/** The current identity: the graph, one entry for each agent record, keyed
- *  by its definition id in the stored key `stepId`, and the skills and
- *  personas the agents compose. `phases` is present only in an identity of a
- *  retired step-grammar flow that declared a phase container. */
-const StepDefinitionIdentitySchema = Schema.Struct({
-  ...ComposedIdentityFields,
-  graphSha256: Sha256Schema,
-  phases: Schema.optionalKey(Schema.NonEmptyArray(PhaseIdentitySchema)),
-  steps: Schema.Array(StepIdentitySchema), // stored key of control v11
-})
-
-export const DefinitionIdentitySchema = Schema.Union([
-  StepDefinitionIdentitySchema,
-  WholeWorkflowDefinitionIdentitySchema,
-  BindingDefinitionIdentitySchema,
-])
 
 export type DefinitionIdentity = typeof DefinitionIdentitySchema.Type
-export type StepDefinitionIdentity = typeof StepDefinitionIdentitySchema.Type
-/** An identity that names bindings and handoff types. */
-export type LegacyDefinitionIdentity = Exclude<DefinitionIdentity, StepDefinitionIdentity>
-
-export function isLegacyDefinitionIdentity(identity: DefinitionIdentity): identity is LegacyDefinitionIdentity {
-  return "bindings" in identity
-}
-
-/** The graph positions an identity pins: its definition ids, or the
- *  binding ids of an identity from before the brief cutover. */
-export function identityDefinitionIds(identity: DefinitionIdentity): readonly string[] {
-  return isLegacyDefinitionIdentity(identity) ? identity.bindings.map(({ bindingId }) => bindingId) : identity.steps.map(({ stepId }) => stepId) // stored key of control v11
-}
 
 /** Whether a resume may adopt `adopted` on its own: every difference is an
  *  edited method. That is a skill whose content hash changed, or an agent
@@ -168,9 +74,7 @@ export function identityDefinitionIds(identity: DefinitionIdentity): readonly st
  *  stayed equal. A
  *  policy or output change shows as its own evidence entry, so it fails the
  *  test. A field description edit is therefore an ordinary method edit
- *  (PI-AGENT-015), and a field, type, or requiredness change stops the run.
- *  For two identities from before the brief cutover, only the skill
- *  arm can hold, which is the rule those builds applied. */
+ *  (PI-AGENT-015), and a field, type, or requiredness change stops the run. */
 export function isContentOnlyIdentityChange(
   prior: DefinitionIdentity,
   adopted: DefinitionIdentity,
@@ -183,72 +87,7 @@ export function isContentOnlyIdentityChange(
     && present(change.recorded) && present(change.current) && change.recorded !== change.current)
 }
 
-/** A session committed before definition identity covered composed context can
- *  omit `skills` or `personas`. Releases up to v0.1.7 normalized those absent
- *  members to empty arrays. History only. */
-export const DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID = "workflow-definition-identity-context-v1"
-const DEFINITION_IDENTITY_CONTEXT_MIGRATION_REASON =
-  "Control was staged before definition identity covered composed skills and reachable personas; the normalized session adopts the selected definition when it still exists."
-
-/** The unification cutover replaced the retired step definitions that a
- *  workflow identity recorded with its bindings and bound skill packages.
- *  Releases up to v0.1.7 renamed those recorded members in place and kept the
- *  recorded ids and hashes. History only. */
-export const DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID = "workflow-definition-identity-unified-catalog-v1"
-const DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_REASON =
-  "Control was staged while a workflow identity recorded step definitions; the session adopts the binding-and-skill identity because the selected skills and bindings reconstruct every recorded step snapshot exactly." // stored reason text
-
-/** The implementation-first rename replaced the durable workflow, binding, and
- * skill ids of the unified catalog with the vocabulary the product speaks:
- * `flywheel-core` became `implement`, the `flywheel.`/`get-stuff-done.`/
- * `compound-eng.` skill families became `fly.`/`gsd.`/`ce.`, and the
- * spec-writing pair lost the word plan. */
-const DEFINITION_IDENTITY_RENAME_MIGRATION_ID = "workflow-definition-identity-implementation-first-rename-v1"
-const DEFINITION_IDENTITY_RENAME_MIGRATION_REASON =
-  "Control was staged before the implementation-first rename; the session adopts the renamed identity because the recorded ids map onto the workflow, bindings, skills, handoff types, and personas the current definition names."
-
-/** The dependency-only implementation specification joined the `fly.` family
- * after its other workflow-owned consumers. */
-const DEFINITION_IDENTITY_SKILL_NAMESPACE_RENAME_MIGRATION_ID =
-  "workflow-definition-identity-skill-namespace-rename-v2"
-const DEFINITION_IDENTITY_SKILL_NAMESPACE_RENAME_MIGRATION_REASON =
-  "Control was staged before the implementation specification skill joined the fly namespace; the session adopts the renamed identity because every recorded id maps onto the current definition."
-
-const DEFINITION_IDENTITY_GRAPH_MIGRATION_ID = "workflow-definition-identity-graph-v1"
-const DEFINITION_IDENTITY_GRAPH_MIGRATION_REASON =
-  "Control recorded whole-workflow provenance before structural graph compatibility became distinct; the session adopts the graph identity derived from its recorded workflow snapshot."
-
-const DEFINITION_IDENTITY_RETIRED_SELF_REVIEW_MIGRATION_ID = "workflow-definition-identity-retired-self-review-v1"
-const DEFINITION_IDENTITY_RETIRED_SELF_REVIEW_MIGRATION_REASON =
-  "Control recorded binding hashes over the retired self-review policy; the session adopts the hash of each binding without it because the recorded hash equals the recorded binding with only a self-review value added."
-
-const DEFINITION_IDENTITY_RETIRED_CHILD_ASK_USER_MIGRATION_ID = "workflow-definition-identity-retired-child-ask-user-v1"
-const DEFINITION_IDENTITY_RETIRED_CHILD_ASK_USER_MIGRATION_REASON =
-  "Control recorded binding hashes over the retired ask_user tool scope and the spec handoff revision that told a step to ask the person; the session adopts the hash of each binding without the scope and the spec handoff revision that tells a step to message its parent, because those are the only differences."
-
-const DEFINITION_IDENTITY_RETIRED_BLOCKED_MIGRATION_ID = "workflow-definition-identity-retired-blocked-v1"
-const DEFINITION_IDENTITY_RETIRED_BLOCKED_MIGRATION_REASON =
-  "Control recorded the work and spec handoff revisions that let a step stop blocked and the implementer and ship personas that reported blockers; the session adopts the revisions and persona bodies that tell a step to message its parent, because those are the only differences." // stored reason text
-
-const DEFINITION_IDENTITY_PERSONA_SHELL_MIGRATION_ID = "workflow-definition-identity-persona-shell-v1"
-const DEFINITION_IDENTITY_PERSONA_SHELL_MIGRATION_REASON =
-  "Control recorded personas whose tool list lost bash to the exec shell variant that shares its identity; the session adopts the same personas with bash restored, because the tool list is the only difference."
-
-const DEFINITION_IDENTITY_COMMAND_CITATION_MIGRATION_ID = "workflow-definition-identity-command-citation-v1"
-const DEFINITION_IDENTITY_COMMAND_CITATION_MIGRATION_REASON =
-  "Control recorded the handoff revisions that asked a step to copy each cited command; the session adopts the revisions that record the command from the cited call, because that text and its check are the only differences." // stored reason text
-
-const DEFINITION_IDENTITY_RUNTIME_WORDING_MIGRATION_ID = "workflow-definition-identity-runtime-wording-v1"
-const DEFINITION_IDENTITY_RUNTIME_WORDING_MIGRATION_REASON =
-  "Control recorded the handoff revisions whose text named the product; the session adopts the revisions that say \"the runtime\" instead, because that wording is the only difference."
-
-/** The brief cutover replaced the bindings and the handoff registry of an
- *  identity with one entry for each agent record. Remove after 2027-04-30. */
-const DEFINITION_IDENTITY_STEP_CONTENT_MIGRATION_ID = "workflow-definition-identity-step-content-v1" // stored migration id
-const DEFINITION_IDENTITY_STEP_CONTENT_MIGRATION_REASON =
-  "Control recorded the binding and handoff registry identity of the build before step content; the session adopts the step identity because the graph, every binding, every handoff contract, and every skill the steps still compose equal what that build recorded." // stored reason text
-
-// The next eight adoptions have no writer any more. Replay reads them from the runs that recorded them.
+// The next thirteen adoptions have no writer any more. Replay reads them from the runs that recorded them.
 
 /** Persona identity stopped covering the turn cap. */
 const DEFINITION_IDENTITY_PERSONA_BUDGET_MIGRATION_ID = "workflow-definition-identity-persona-budget-v1"
@@ -291,37 +130,32 @@ const DEFINITION_IDENTITY_DEFAULT_ADVISOR_MIGRATION_ID = "workflow-definition-id
 const DEFINITION_IDENTITY_DEFAULT_ADVISOR_MIGRATION_REASON =
   "Control recorded the personas that the agents could dispatch before every agent could dispatch the advisor; the session adopts the same identity with the current advisor persona added, because the advisor is the only difference."
 
-/** The reviewer-uat persona started to tell the reviewer to write only in its scratchpad, at literal paths. Resume
- *  records this adoption through `withUatScratchpadRule`. Remove after 2027-05-10. */
-export const DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID = "workflow-definition-identity-uat-scratchpad-v1"
+/** The reviewer-uat persona started to tell the reviewer to write only in its scratchpad, at literal paths. */
+const DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID = "workflow-definition-identity-uat-scratchpad-v1"
 const DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_REASON =
   "Control recorded a reviewer-uat persona without the rule that it writes only in its scratchpad at literal paths; the session adopts the same persona with that rule, because the current definitions prove the rule is the only difference."
 
 /** A grant of a family role, such as the `reviewer` grant of the general agent, started to reach the personas of
- *  every member role. Resume records this adoption through `withFamilyRoleGrants`. Remove after 2027-05-10. */
-export const DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_ID = "workflow-definition-identity-family-role-grants-v1"
+ *  every member role. */
+const DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_ID = "workflow-definition-identity-family-role-grants-v1"
 const DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_REASON =
   "Control recorded the personas that the agents could dispatch while a role grant matched only the exact persona role; the session adopts the same identity with the personas that a grant reaches through their family role added, because those personas and the skills they require are the only difference."
 
 /** Bundled personas started to carry capability markers on 2026-11-07, which persona identity covers with the
  *  bundled mark, and reviewer-uat named its fellow reviewers behind an agent-type marker on 2026-11-10, when explorer
- *  and implementer stopped pointing at general. The proofs of earlier persona edits read the personas as they read
- *  before the bundled mark. Resume records this adoption through `withCapabilityMarkers`. Remove after 2027-05-11. */
-export const DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID = "workflow-definition-identity-capability-markers-v1"
+ *  and implementer stopped pointing at general. */
+const DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID = "workflow-definition-identity-capability-markers-v1"
 const DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_REASON =
   "Control recorded bundled personas as they read before the capability-marker edits of 2026-11-07 or 2026-11-10; the session adopts the same personas as they read now, because the current definitions prove the clauses those edits rewrote and the bundled mark are the only difference."
 
-/** The explorer persona stopped claiming that it runs on a cheaper model. Resume records this adoption through
- *  `withoutExplorerModelClaim`. Remove after 2027-05-11. */
-export const DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID = "workflow-definition-identity-explorer-model-claim-v1"
+/** The explorer persona stopped claiming that it runs on a cheaper model. */
+const DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID = "workflow-definition-identity-explorer-model-claim-v1"
 const DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_REASON =
   "Control recorded an explorer persona whose description claimed a cheaper model; the session adopts the same persona without that claim, because the current definitions prove the claim is the only difference."
 
 /** Explorer, implementer, reviewer-mechanism, reviewer-uat, and the general agent lost text that other parts of the
- *  prompt already state, and the bundled implementation skill stopped composing implementation-planning. Resume
- *  records this adoption through `withLeanPersonaText` and `withoutLeanPromptDependencies`. Remove after
- *  2027-05-14. */
-export const DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID = "workflow-definition-identity-lean-persona-text-v1"
+ *  prompt already state, and the bundled implementation skill stopped composing implementation-planning. */
+const DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID = "workflow-definition-identity-lean-persona-text-v1"
 const DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_REASON =
   "Control recorded built-in agents and bundled skill dependencies as they read before the lean-prompt edit of 2026-11-14; the session adopts them as they read now, because the current definitions prove the clauses and dependencies that edit removed are the only difference."
 
@@ -338,21 +172,6 @@ const DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_REASON =
  * Append a new migration at the end and never reorder or remove one: a recorded
  * fact names its position in the chain by id alone. */
 const DEFINITION_IDENTITY_MIGRATIONS = [
-  { id: DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, reason: DEFINITION_IDENTITY_CONTEXT_MIGRATION_REASON },
-  { id: DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID, reason: DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_REASON },
-  { id: DEFINITION_IDENTITY_RENAME_MIGRATION_ID, reason: DEFINITION_IDENTITY_RENAME_MIGRATION_REASON },
-  {
-    id: DEFINITION_IDENTITY_SKILL_NAMESPACE_RENAME_MIGRATION_ID,
-    reason: DEFINITION_IDENTITY_SKILL_NAMESPACE_RENAME_MIGRATION_REASON,
-  },
-  { id: DEFINITION_IDENTITY_GRAPH_MIGRATION_ID, reason: DEFINITION_IDENTITY_GRAPH_MIGRATION_REASON },
-  { id: DEFINITION_IDENTITY_RETIRED_SELF_REVIEW_MIGRATION_ID, reason: DEFINITION_IDENTITY_RETIRED_SELF_REVIEW_MIGRATION_REASON },
-  { id: DEFINITION_IDENTITY_RETIRED_CHILD_ASK_USER_MIGRATION_ID, reason: DEFINITION_IDENTITY_RETIRED_CHILD_ASK_USER_MIGRATION_REASON },
-  { id: DEFINITION_IDENTITY_RETIRED_BLOCKED_MIGRATION_ID, reason: DEFINITION_IDENTITY_RETIRED_BLOCKED_MIGRATION_REASON },
-  { id: DEFINITION_IDENTITY_PERSONA_SHELL_MIGRATION_ID, reason: DEFINITION_IDENTITY_PERSONA_SHELL_MIGRATION_REASON },
-  { id: DEFINITION_IDENTITY_COMMAND_CITATION_MIGRATION_ID, reason: DEFINITION_IDENTITY_COMMAND_CITATION_MIGRATION_REASON },
-  { id: DEFINITION_IDENTITY_RUNTIME_WORDING_MIGRATION_ID, reason: DEFINITION_IDENTITY_RUNTIME_WORDING_MIGRATION_REASON },
-  { id: DEFINITION_IDENTITY_STEP_CONTENT_MIGRATION_ID, reason: DEFINITION_IDENTITY_STEP_CONTENT_MIGRATION_REASON },
   { id: DEFINITION_IDENTITY_PERSONA_BUDGET_MIGRATION_ID, reason: DEFINITION_IDENTITY_PERSONA_BUDGET_MIGRATION_REASON },
   { id: DEFINITION_IDENTITY_RETIRED_STEP_SCOPE_MIGRATION_ID, reason: DEFINITION_IDENTITY_RETIRED_STEP_SCOPE_MIGRATION_REASON },
   { id: DEFINITION_IDENTITY_TOOL_STEERING_MIGRATION_ID, reason: DEFINITION_IDENTITY_TOOL_STEERING_MIGRATION_REASON },
@@ -418,20 +237,11 @@ export function publishedDefinitionDrift(workflowId: string, changes: readonly D
 
 function publishedDefinitionChange(change: DefinitionIdentityMismatch): WorkflowDefinitionChange {
   switch (change.component) {
-    case "workflow":
     case "graph":
     case "version": return { component: change.component }
-    // A changed phase is part of the graph; the published contract names
-    // it as a graph change with the phase path as its id.
-    case "phase": return { component: "graph", id: change.phaseId }
     case "agent": return { component: "agent", id: change.definitionId, aspect: change.aspect }
     case "skill": return { component: change.component, id: change.skillId }
     case "persona": return { component: change.component, id: change.personaName }
-    // A pre-cutover binding was the policy of one position. A handoff type
-    // was the output of every position that named it, so the published
-    // change names no single agent. Remove both arms after 2027-04-30.
-    case "binding": return { component: "agent", id: change.bindingId, aspect: "policy" }
-    case "registry": return { component: "agent", aspect: "output" }
   }
 }
 
@@ -483,17 +293,14 @@ function briefContentSha256(agent: ResolvedAgent): string {
  *  hash. Dispatch reachability decides the personas, not the agents' own
  *  lists: a persona that an agent can dispatch, or that runs an agent,
  *  composes its grantees' prompts too, so every persona the run can reach
- *  participates in identity and contributes its required packages. `reach`
- *  is the dispatch walk; only a proof that rebuilds what an earlier build
- *  recorded passes the walk of that build. */
-export function composedIdentity(
+ *  participates in identity and contributes its required packages. */
+function composedIdentity(
   workflowId: string,
   agents: readonly Pick<ResolvedAgent, "subagents" | "persona" | "dependencies">[],
   options: DefinitionIdentityOptions,
-  reach: typeof reachableAgentNames = reachableAgentNames,
-): Pick<StepDefinitionIdentity, "skills" | "personas"> {
+): Pick<DefinitionIdentity, "skills" | "personas"> {
   const personas: ReadonlyMap<string, AgentDefinition> = options.personas ?? new Map()
-  const personaNames = reach(agents.flatMap(({ subagents, persona }) => persona === undefined ? subagents : [persona, ...subagents]), personas)
+  const personaNames = reachableAgentNames(agents.flatMap(({ subagents, persona }) => persona === undefined ? subagents : [persona, ...subagents]), personas)
   const personaSkillIds = personaNames.flatMap((name) => {
     const persona = personas.get(name)
     return persona?.kind === "persona" ? persona.requiredSkills ?? [] : []
@@ -526,7 +333,7 @@ export function buildDefinitionIdentity(
   agents: ReadonlyMap<string, ResolvedAgent>,
   options: DefinitionIdentityOptions,
   versionOverride?: DefinitionIdentityVersionOverride,
-): StepDefinitionIdentity {
+): DefinitionIdentity {
   const canonicalWorkflow = canonicalWorkflowRecord(workflow)
   const records = agentRecords(canonicalWorkflow)
   const entries = [...agents.values()]
@@ -535,17 +342,17 @@ export function buildDefinitionIdentity(
       const record = records.get(agent.definitionId)
       if (!record) throw new Error(`Workflow "${workflow.id}" identity references unknown agent: ${agent.definitionId}`)
       return {
-        stepId: agent.definitionId, // stored key of control v11
+        stepId: agent.definitionId, // stored key of control
         policySha256: hashDefinition(canonicalAgentPolicy(record)).sha256,
         contentSha256: briefContentSha256(agent),
         outputSha256: agent.output.schemaSha256,
       }
     })
-  return Schema.decodeUnknownSync(StepDefinitionIdentitySchema, { onExcessProperty: "error" })({
+  return Schema.decodeUnknownSync(DefinitionIdentitySchema, { onExcessProperty: "error" })({
     workflowDefinitionId: canonicalWorkflow.id,
     graphSha256: graphSha256(workflow),
     vmVersion: versionOverride?.vmVersion ?? WORKFLOW_VM_VERSION,
-    steps: entries, // stored key of control v11
+    steps: entries, // stored key of control
     // Identity pins every persona that dispatch can reach, so each agent composes what it may dispatch, not only
     // its authored list.
     ...composedIdentity(workflow.id, dispatchingAgents(agents), options),
@@ -554,7 +361,7 @@ export function buildDefinitionIdentity(
 
 /** The agents of a workflow as its identity composes them: each with the personas its record may dispatch (refer to
  *  `workflowAgentSubagents`), not only its authored list. */
-export function dispatchingAgents(agents: ReadonlyMap<string, ResolvedAgent>): readonly ResolvedAgent[] {
+function dispatchingAgents(agents: ReadonlyMap<string, ResolvedAgent>): readonly ResolvedAgent[] {
   return [...agents.values()].map((agent) => ({ ...agent, subagents: workflowAgentSubagents(agent) }))
 }
 
@@ -580,52 +387,12 @@ export function definitionIdentityMismatches(
   const previous = parseDefinitionIdentity(recorded)
   const next = parseDefinitionIdentity(current)
   const changes: DefinitionIdentityMismatch[] = []
-  if ("workflowSha256" in previous && "workflowSha256" in next
-    && (previous.workflowDefinitionId !== next.workflowDefinitionId || previous.workflowSha256 !== next.workflowSha256)) {
-    changes.push({
-      component: "workflow",
-      definitionId: next.workflowDefinitionId,
-      recorded: previous.workflowSha256,
-      current: next.workflowSha256,
-    })
-  } else if ("graphSha256" in previous && "graphSha256" in next
-    && (previous.workflowDefinitionId !== next.workflowDefinitionId || previous.graphSha256 !== next.graphSha256)) {
-    changes.push({
-      component: "graph",
-      definitionId: next.workflowDefinitionId,
-      recorded: previous.graphSha256,
-      current: next.graphSha256,
-    })
-  } else if ("workflowSha256" in previous && "graphSha256" in next) {
-    changes.push({
-      component: "graph",
-      definitionId: next.workflowDefinitionId,
-      recorded: previous.workflowSha256,
-      current: next.graphSha256,
-    })
-  } else if ("graphSha256" in previous && "workflowSha256" in next) {
-    changes.push({
-      component: "workflow",
-      definitionId: next.workflowDefinitionId,
-      recorded: previous.graphSha256,
-      current: next.workflowSha256,
-    })
+  if (previous.workflowDefinitionId !== next.workflowDefinitionId || previous.graphSha256 !== next.graphSha256) {
+    changes.push({ component: "graph", definitionId: next.workflowDefinitionId, recorded: previous.graphSha256, current: next.graphSha256 })
   }
-  if (!isLegacyDefinitionIdentity(previous) && !isLegacyDefinitionIdentity(next) && (previous.phases || next.phases)) {
-    compareRecords(previous.phases ?? [], next.phases ?? [], ({ phaseId }) => phaseId, (phaseId, oldHash, newHash) => {
-      changes.push({ component: "phase", phaseId, recorded: oldHash, current: newHash })
-    }, ({ sha256 }) => sha256)
-  }
-  changes.push(...positionMismatches(previous, next))
+  changes.push(...agentMismatches(previous, next))
   if (previous.vmVersion !== next.vmVersion) {
     changes.push({ component: "version", recorded: previous.vmVersion, current: next.vmVersion })
-  }
-  if (isLegacyDefinitionIdentity(previous)) {
-    // A handoff type the current identity does not name. Remove after 2027-04-30.
-    const nextRegistry = isLegacyDefinitionIdentity(next) ? next.handoffRegistry : []
-    compareRecords(previous.handoffRegistry, nextRegistry, ({ name }) => name, (handoffType, oldHash, newHash) => {
-      changes.push({ component: "registry", handoffType, recorded: oldHash, current: newHash })
-    }, registryValue)
   }
   compareRecords(previous.skills, next.skills, ({ skillId }) => skillId, (skillId, oldHash, newHash) => {
     changes.push({ component: "skill", skillId, recorded: oldHash, current: newHash })
@@ -636,52 +403,26 @@ export function definitionIdentityMismatches(
   return changes
 }
 
-function registryValue(entry: LegacyDefinitionIdentity["handoffRegistry"][number]): string {
-  const { contractRevision, fieldsSha256, rulesSha256, artifactPathFieldsSha256 } = entry
-  return `${contractRevision ?? MISSING}:${fieldsSha256 ?? MISSING}:${rulesSha256 ?? MISSING}:${artifactPathFieldsSha256 ?? MISSING}`
-}
-
-/** The per-position evidence. Two legacy identities compare bindings and two
- *  current identities compare each aspect of an agent record. A legacy
- *  identity against a current one compares each recorded binding hash with
- *  the policy hash of the agent record, which never match, so every position
- *  reports a policy change. */
-function positionMismatches(previous: DefinitionIdentity, next: DefinitionIdentity): readonly DefinitionIdentityMismatch[] {
-  const changes: DefinitionIdentityMismatch[] = []
-  if (isLegacyDefinitionIdentity(previous) && isLegacyDefinitionIdentity(next)) {
-    compareRecords(previous.bindings, next.bindings, ({ bindingId }) => bindingId, (bindingId, oldHash, newHash) => {
-      changes.push({ component: "binding", bindingId, recorded: oldHash, current: newHash })
-    }, ({ sha256 }) => sha256)
-    return changes
-  }
-  const policies = (identity: DefinitionIdentity) => isLegacyDefinitionIdentity(identity)
-    ? identity.bindings.map(({ bindingId, sha256 }) => ({ definitionId: bindingId, policySha256: sha256 }))
-    : recordsOf(identity)
-  if (isLegacyDefinitionIdentity(previous) || isLegacyDefinitionIdentity(next)) {
-    compareRecords(policies(previous), policies(next), ({ definitionId }) => definitionId, (definitionId, oldHash, newHash) => {
-      changes.push({ component: "agent", definitionId, aspect: "policy", recorded: oldHash, current: newHash })
-    }, ({ policySha256 }) => policySha256)
-    return changes
-  }
+/** The changed aspects of each agent record, grouped by record. */
+function agentMismatches(previous: DefinitionIdentity, next: DefinitionIdentity): readonly DefinitionIdentityMismatch[] {
+  const changes: Extract<DefinitionIdentityMismatch, { component: "agent" }>[] = []
   for (const aspect of ["policy", "content", "output"] as const) {
     const member = `${aspect}Sha256` as const
     compareRecords(recordsOf(previous), recordsOf(next), ({ definitionId }) => definitionId, (definitionId, oldHash, newHash) => {
       changes.push({ component: "agent", definitionId, aspect, recorded: oldHash, current: newHash })
     }, (record) => record[member])
   }
-  return changes.sort((left, right) => left.component === "agent" && right.component === "agent" ? left.definitionId.localeCompare(right.definitionId) : 0)
+  return changes.sort((left, right) => left.definitionId.localeCompare(right.definitionId))
 }
 
 /** The record hashes of an identity, each named by its definition id. */
-function recordsOf(identity: StepDefinitionIdentity) {
-  return identity.steps.map(({ stepId, ...hashes }) => ({ definitionId: stepId, ...hashes })) // stored keys of control v11
+function recordsOf(identity: DefinitionIdentity) {
+  return identity.steps.map(({ stepId, ...hashes }) => ({ definitionId: stepId, ...hashes })) // stored keys of control
 }
 
 function parseDefinitionIdentity(value: unknown): DefinitionIdentity {
   return Schema.decodeUnknownSync(DefinitionIdentitySchema, { onExcessProperty: "error" })(value)
 }
-
-
 
 function compareRecords<T>(
   recorded: readonly T[],

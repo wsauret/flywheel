@@ -29,7 +29,6 @@ import {
 import { parseCommittedWorkflowControl, type CommittedWorkflowControl } from "../../control-facts/committed-control.js";
 import { DEFAULT_MAX_INSERTS, fieldIssues, resolveSources, type CompileLaunchInput, type EachRead, type JoinSource, type ResolvedSources } from "./compile-sources.js";
 import { buildDefinitionIdentity, type DefinitionIdentityOptions } from "../../control-facts/definition-identity.js";
-import { CURRENT_PROPOSAL_ENCODING } from "../../control-facts/events.js";
 import { calculateFrontier } from "../graph/frontier.js";
 import {
   attemptIdOf,
@@ -47,7 +46,7 @@ import { expandLaunchInput, prospectiveLaunchInput, SAMPLED_LAUNCH, SAMPLED_LAUN
 import { admitStructure, structuralFindings, worstCaseAttempts } from "../graph/structural-admission.js";
 import type { WorkflowVerificationFinding } from "./verify-types.js";
 
-// Compile one phase grammar definition into control version 11 (ARCH-WORKFLOWS-011).
+// Compile one phase grammar definition into control (ARCH-WORKFLOWS-011).
 // Each top-level phase or repeat compiles to one node at its place, and runs
 // after the element before it. A phase of one agent is an agent node; a
 // phase of named agents is a phase node that owns one agent node for each
@@ -367,7 +366,7 @@ function compileWorkflowGraph(
     admitStructure(workflow.id, judgedStructure(workflow.id, { ...prospective, frontier: [] }, launchInput)
       .filter(({ name }) => name === "attempt_limit_overrun"));
   }
-  const launched = expandLaunchInput(initial, launchInput, CURRENT_PROPOSAL_ENCODING);
+  const launched = expandLaunchInput(initial, launchInput);
   // The worst case counts the expanded launch input, so it is the count of
   // this launch and not of a launch at the full max of each list. A control
   // holds an attempt limit of at least one, which an empty list over the

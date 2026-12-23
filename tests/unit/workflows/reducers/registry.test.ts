@@ -222,19 +222,19 @@ const foldWith = (id: string, params: { readonly [key: string]: unknown }, slots
 
 const DEDUPE = { items: "findings", by: "id" }
 
-describe("dedupe@1", () => {
-  const foldFirst = (slots: readonly ReducerInputSlot[]) => foldWithVersion("dedupe", DEDUPE, slots, reviewContracts(), { version: 1 })
-  // Manifest order is not key order, and a branch with no list, which an
-  // optional field allows, reports no entries.
+describe("dedupe@2", () => {
   const reviews = [
     reviewSlot(1, "b.ts", { findings: [finding("F2", "low"), finding("F1", "high")] }),
     reviewSlot(2, "a.ts", { findings: [finding("F1", "low"), finding("F3", "medium"), finding("F1", "high")] }),
     reviewSlot(3, "c.ts", "failed"),
     reviewSlot(4, "d.ts", {}),
   ]
+  const foldRound = (slots: readonly ReducerInputSlot[], earlierRounds: readonly EarlierRound[] = []) => foldWithVersion("dedupe", DEDUPE, slots, reviewContracts(), { earlierRounds })
 
+  // Manifest order is not key order, and a branch with no list, which an
+  // optional field allows, reports no entries.
   it("keeps the first item per key in branch-key and list order, and drops each duplicate with the branch it repeats", () => {
-    const { output, selection, contract } = foldFirst(reviews)
+    const { output, selection, contract } = foldRound(reviews)
     expect(contract["kept"]).toMatchObject({ type: "list", max: 12, unique: "id", of: { type: "object", fields: { ...FINDING, branch: { type: "string" } } } })
     expect(contract["dropped"]).toMatchObject({ type: "list", max: 12 })
     expect(contract["failed"]).toMatchObject({ type: "list", max: 4 })
@@ -256,32 +256,12 @@ describe("dedupe@1", () => {
       dropped: [{ key: "F1", branch: "a.ts", reason: "duplicate of a.ts" }, { key: "F1", branch: "b.ts", reason: "duplicate of a.ts" }],
       failed: ["c.ts"],
     })
-    expect(foldFirst(reviews.toReversed()).output).toEqual(output)
+    expect(foldRound(reviews.toReversed()).output).toEqual(output)
   })
 
   it("drops an item that states no key instead of keeping it under no key", () => {
-    const { output } = foldFirst([reviewSlot(1, "a.ts", { findings: [{ severity: "low" }, finding("F1", "low")] })])
+    const { output } = foldRound([reviewSlot(1, "a.ts", { findings: [{ severity: "low" }, finding("F1", "low")] })])
     expect(output).toMatchObject({ kept: [{ id: "F1", branch: "a.ts" }], dropped: [{ key: null, branch: "a.ts", reason: 'has no "id"' }] })
-  })
-})
-
-describe("dedupe@2", () => {
-  const reviews = [
-    reviewSlot(1, "b.ts", { findings: [finding("F2", "low"), finding("F1", "high")] }),
-    reviewSlot(2, "a.ts", { findings: [finding("F1", "low"), finding("F3", "medium"), finding("F1", "high")] }),
-    reviewSlot(3, "c.ts", "failed"),
-    reviewSlot(4, "d.ts", {}),
-  ]
-  const foldRound = (slots: readonly ReducerInputSlot[], earlierRounds: readonly EarlierRound[] = []) => foldWithVersion("dedupe", DEDUPE, slots, reviewContracts(), { earlierRounds })
-
-  it("is the latest dedupe and folds as dedupe@1 when no earlier round exists", () => {
-    expect(latestReducer("dedupe")?.version).toBe(2)
-    const latest = foldRound(reviews)
-    const first = foldWithVersion("dedupe", DEDUPE, reviews, reviewContracts(), { version: 1 })
-    expect(latest.output).toEqual(first.output)
-    expect(latest.selection).toEqual(first.selection)
-    // Only the words of the kept list differ: they name the earlier rounds.
-    expect({ ...latest.contract["kept"], description: "" }).toEqual({ ...first.contract["kept"], description: "" })
   })
 
   it("drops a repeat of an item that round 1 kept or dropped, and a round 2 key in round 3, each with the round that first saw it", () => {
@@ -577,9 +557,6 @@ describe("flywheel workflow reducers", () => {
       "  priority: The item field whose values are required | supporting.",
       "  outcome: The field of each agent's output that reports surveyed | inaccessible | excluded.",
       "  exclusions (optional): A list field of the source output that names the targets the scope excluded.",
-      "dedupe@1:",
-      "  items: A list field of each agent's output whose items the join deduplicates.",
-      "  by: The required string field of each item that is its key. The first item per key in the key order of the agents that reported them, then list order, is kept.",
       "dedupe@2:",
       "  items: A list field of each agent's output whose items the join deduplicates.",
       "  by: The required string field of each item that is its key. The first item per key in the key order of the agents that reported them, then list order, is kept.",

@@ -12,15 +12,11 @@ import { createWorkflowViewStore, loadQueueSnapshotFromReader } from "../../../.
 import { pruneSupersededWorkflowViewFacts, readWorkflowStatees } from "../../../../src/workflows/view/view-store.js"
 import { queueFactsForState } from "../../../../src/workflows/view/view-diff.js"
 import type { WorkflowView, AttemptRow } from "../../../../src/workflows/view/types.js"
-import { QueueV9Schema, type WorkflowPlanSchema } from "../../../../src/workflows/view/schemas.js"
-import { Schema } from "effect"
 import type { WorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js"
 import { makeQueueStores } from "./_persistence-fixtures.js"
 import { initializedWorkflowRoot } from "../../../helpers/workflow-root-fixtures.js"
 import { plainAgentTree } from "../../../helpers/workflow-view.js"
-import { buildWorkflowControlCommittedFact } from "../../../../src/workflows/control-facts/family.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
-import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
 
 /** The version each queue fact type is registered at. A fact literal in this
  *  suite carries the registered version rather than a pinned number, so a fact
@@ -58,10 +54,6 @@ function attempt(id: string): AttemptRow {
     writes: [],
     resumeRevertCount: 0,
   }
-}
-
-function planned(after: string, status: "pending" | "conditional" | "skipped"): typeof WorkflowPlanSchema.Type.steps[number] {
-  return { id: `${after}:planned:1`, after, definitionId: "verify", contentId: "debug.verify", name: "Verify", status }
 }
 
 function createQueue(attempts: AttemptRow[]): WorkflowView {
@@ -185,9 +177,8 @@ describe("WorkflowViewStore", () => {
 
   // A Resume that reruns an item agent and a later phase inserts rows after
   // two anchors in one mutation, which the current version stores row by
-  // row. Versions 9 and 10 stored one run at one index, clamped to the rows,
-  // and appended it when they stored no index.
-  const insertedRow = (id: string) => ({ id, definitionId: "work", contentId: "fly.implement", workflowDefinitionId: "wf", name: id, status: "pending" as const, writes: [], resumeRevertCount: 0 })
+  // row. Version 10 stored one run at one index, clamped to the rows, and
+  // appended it when it stored no index.
   const insertMutation = { timestamp: 1, action: "insert", actor: "retry", reason: "retry attempt" }
   const twoPlaces = createQueue([attempt("s1"), attempt("s2")])
   it.each<[string, (current: WorkflowView) => readonly WorkflowSessionFact[], readonly string[]]>([
@@ -199,7 +190,6 @@ describe("WorkflowViewStore", () => {
     ["version 10 at its index", () => [{ type: "queue.mutated", version: 10, actor: "flywheel", payload: { mutation: { ...insertMutation, attemptIds: ["a", "b"] }, insertedAttempts: [attempt("a"), attempt("b")], insertIndex: 1 } }], ["s1", "a", "b", "s2"]],
     ["version 10 with no index", () => [{ type: "queue.mutated", version: 10, actor: "flywheel", payload: { mutation: { ...insertMutation, attemptIds: ["a", "b"] }, insertedAttempts: [attempt("a"), attempt("b")] } }], ["s1", "s2", "a", "b"]],
     ["version 10 past the end", () => [{ type: "queue.mutated", version: 10, actor: "flywheel", payload: { mutation: { ...insertMutation, attemptIds: ["a"] }, insertedAttempts: [attempt("a")], insertIndex: 9 } }], ["s1", "s2", "a"]],
-    ["version 9 at its index", () => [{ type: "queue.mutated", version: 9, actor: "flywheel", payload: { mutation: { ...insertMutation, stepIds: ["a", "b"] }, insertedSteps: [insertedRow("a"), insertedRow("b")], insertIndex: 0 } }], ["a", "b", "s1", "s2"]],
   ])("replays inserted attempts of %s", async (_, mutation, order) => {
     const baseDir = makeTmpDir()
     const sessionId = "queue-insert"
@@ -213,36 +203,6 @@ describe("WorkflowViewStore", () => {
 
     expect(loaded?.attempts.map((item) => item.id)).toEqual([...order])
     expect(loaded?.mutationLog.map((entry) => entry.action)).toEqual(["insert"])
-  })
-
-  it("reads historical planned entries into conditional and skipped agents", async () => {
-    const baseDir = makeTmpDir()
-    const sessionId = "queue-plan"
-    const stores = makeQueueStores(baseDir, sessionId)
-    const reader = asAsyncEventReadSurface(stores.store)
-    try {
-      const first = initializedWorkflowRoot.payload.control.attempts[0]!
-      // A build before 2026-10-16 wrote version 9 rows, which named steps.
-      const rows = { steps: [{ id: first.id, definitionId: "work", contentId: "fly.implement", workflowDefinitionId: "wf", name: first.id, status: "pending", writes: [], resumeRevertCount: 0 }], cursor: 0, status: "idle", mutationLog: [] }
-      appendWorkflowFacts(stores.store, sessionId, [
-        { type: "queue.created", version: 9, actor: "flywheel", payload: { queue: Schema.decodeUnknownSync(QueueV9Schema)(rows) } },
-        { type: "queue.plan.changed", version: 2, actor: "flywheel", payload: { plan: { conditionalStepIds: [], steps: [planned(first.id, "conditional")] } } },
-        buildWorkflowControlCommittedFact("invalid-terminal-identity", { type: "START" }),
-      ])
-      expect(() => replayWorkflowControl(stores.store.read({ aggregateId: `workflow:${sessionId}` }))).toThrow()
-      expect((await readWorkflowStatees([sessionId], reader)).statuses.get(sessionId)).toBe("idle")
-      expect((await loadQueueSnapshotFromReader(reader, sessionId))?.tree.nodes.filter(({ kind }) => kind === "agent")).toEqual([
-        expect.objectContaining({ id: first.id, definitionId: "work" }),
-        expect.objectContaining({ id: `${first.id}:planned:1`, definitionId: "verify", label: "Verify", disposition: "conditional" }),
-      ])
-      appendWorkflowFacts(stores.store, sessionId, [
-        { type: "queue.plan.changed", version: 2, actor: "flywheel", payload: { plan: { conditionalStepIds: [], steps: [planned(first.id, "skipped")] } } },
-      ])
-      expect((await loadQueueSnapshotFromReader(reader, sessionId))?.tree.nodes.at(-1)?.disposition).toBe("skipped")
-    } finally {
-      stores.writer.dispose()
-      stores.store.close()
-    }
   })
 })
 
@@ -415,11 +375,11 @@ describe("readWorkflowStatees", () => {
     store.append({
       aggregateId: "workflow:orphan-status",
       type: "queue.state.changed",
-      version: 1,
+      version: 2,
       timestamp: 2,
       actor: "flywheel",
       sessionId: "orphan-status",
-      payload: { status: "running", cursor: 0 },
+      payload: { status: "running", cursor: 0, maxAttempts: null },
     })
 
     try {
@@ -479,12 +439,7 @@ describe("pruneSupersededWorkflowViewFacts", () => {
         ({ ...queue, attempts: queue.attempts.map((row, index) => ({ ...row, ...resume[index] })) })
       advance((queue) => ({ ...queue, status: "running" }))
       advance((queue) => resumed({ ...queue, status: "paused" }, [{ resumeRevertCount: 1, lastConversationId: "conv-1" }]))
-      advance((queue) => ({ ...resumed({ ...queue, status: "running" }, [{ resumeRevertCount: 2, lastConversationId: "conv-2" }, { resumeRevertCount: 1 }]), followUpConversationId: "follow-1" }))
-      advance((queue) => ({ ...queue, followUpConversationId: "follow-2" }))
-      appendWorkflowFacts(store, sessionId, [
-        { type: "queue.plan.changed", version: 2, actor: "flywheel", payload: { plan: { conditionalStepIds: ["s2"], steps: [] } } },
-        { type: "queue.plan.changed", version: 2, actor: "flywheel", payload: { plan: { conditionalStepIds: [], steps: [planned("s2", "skipped")] } } },
-      ])
+      advance((queue) => resumed({ ...queue, status: "running" }, [{ resumeRevertCount: 2, lastConversationId: "conv-2" }, { resumeRevertCount: 1 }]))
       const phase = { id: "p", kind: "phase", form: "single", phaseId: "build", label: "build", parentId: null } as const
       advance((queue) => ({ ...queue, tree: { nodes: [{ ...phase, disposition: "running" }] } }))
       // An unchanged tree writes no fact; a new structure replaces the last
@@ -500,17 +455,14 @@ describe("pruneSupersededWorkflowViewFacts", () => {
 
       const pruned = await pruneSupersededWorkflowViewFacts(projectionReader, writer, sessionId)
 
-      // Four queue.state.changed revisions keep one, two follow-up revisions
-      // keep one, two plan revisions keep one, two tree revisions keep one,
-      // two changes of node p keep the newest, and s1's two revert revisions
-      // keep the newest while s2's single row survives: per-key pruning must
-      // not cost another attempt its live value.
-      expect(pruned).toBe(8)
-      expect(store.read({ aggregateId: `workflow:${sessionId}`, types: ["queue.plan.changed"] })).toHaveLength(1)
+      // Four queue.state.changed revisions keep one, two tree revisions keep
+      // one, two changes of node p keep the newest, and s1's two revert
+      // revisions keep the newest while s2's single row survives: per-key
+      // pruning must not cost another attempt its live value.
+      expect(pruned).toBe(6)
       expect(store.read({ aggregateId: `workflow:${sessionId}`, types: ["queue.tree.changed"] }).map(({ payload }) => payload)).toEqual([{ tree: { nodes: [{ ...phase, disposition: "running" }] } }])
       expect(store.read({ aggregateId: `workflow:${sessionId}`, types: ["queue.tree.node.changed"] }).map(({ payload }) => payload)).toEqual([{ node: { ...phase, disposition: "completed" }, currentAgentNodeId: null }])
       expect(store.read({ aggregateId: `workflow:${sessionId}`, types: ["queue.state.changed"] })).toHaveLength(1)
-      expect(store.read({ aggregateId: `workflow:${sessionId}`, types: ["follow_up.resume_state.recorded"] })).toHaveLength(1)
       const reverts = store.read({ aggregateId: `workflow:${sessionId}`, types: ["step.resume_revert.recorded"] }).map((event) => event.payload)
       expect(reverts).toEqual([{ attemptId: "s1", count: 2 }, { attemptId: "s2", count: 1 }])
       // History stays: the efficiency projection reads every resume-state

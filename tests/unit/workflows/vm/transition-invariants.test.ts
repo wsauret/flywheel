@@ -4,6 +4,7 @@ import {
   initializeWorkflow,
   transitionDecodedWorkflow,
 } from "../../../../src/workflows/vm/control/transition.js";
+import { testIdentity } from "./_machine-semantics-fixtures.js";
 
 function control(): CommittedWorkflowControl {
   const ownership = { _tag: "workflow", workflowDefinitionId: "ordering" } as const;
@@ -37,13 +38,9 @@ function control(): CommittedWorkflowControl {
     item: null,
   }));
   return {
-    definitionIdentity: {
-      workflowDefinitionId: "ordering", workflowSha256: "a".repeat(64),
-      bindings: ["a", "b"].map((bindingId) => ({ bindingId, sha256: "b".repeat(64) })),
-      vmVersion: "1", handoffRegistry: [], skills: [], personas: [],
-    },
+    definitionIdentity: testIdentity("ordering", ["a", "b"]),
     workflowName: "Ordering",
-    graph: { nodes, dependencies: [], joins: [], budgets: [] },
+    graph: { nodes, dependencies: [], joins: [] },
     attempts,
     frontier: ["a", "b"],
     status: "ready", aggregateSeq: 0,

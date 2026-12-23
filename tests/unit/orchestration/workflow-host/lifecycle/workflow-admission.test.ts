@@ -10,9 +10,10 @@ import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/stor
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { workflowAggregateId } from "../../../../../src/workflows/run/run-facts.js"
-import { readRunDefinitionLineage } from "../../../../../src/workflows/run/definition-provenance-projection.js"
+import { buildWorkflowCompilationFacts } from "../../../../../src/workflows/definitions/definition-provenance-fact-writers.js"
+import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
+import { parseWorkflowSessionFact, type WorkflowSessionFact } from "../../../../../src/workflows/vm/facts/session-facts.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
-import prePhaseLineage from "../golden/pre-phase-lineage.json"
 import type { WorkflowDefinition } from "../../../../../src/workflows/schema/workflow-schema.js"
 import { testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures.js"
 import { moduleDisabledReason } from "../../../../../src/protocol/runtime/module-ids"
@@ -227,38 +228,37 @@ describe("workflow admission", () => {
 
 })
 
-// The definition lineage that 301e51b8b recorded at launch, frozen by that
-// build: version 7 definition rows of a registered implement run and of a
-// session run whose file states the step grammar. Remove after 2027-04-30.
-describe("the definition of a run that a build before phases launched", () => {
+describe("the definition of a run that already launched", () => {
   const temporary = temporaryDirectories()
-  async function recorded(name: keyof typeof prePhaseLineage) {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("flywheel-pre-phase-lineage-")))
-    store.appendBatch(prePhaseLineage[name].map((fact) => ({ ...fact, aggregateId: workflowAggregateId(name), sessionId: name, timestamp: 1 })))
-    return { store, reader: asAsyncEventReadSurface(store) }
-  }
 
-  test("reads every version 7 row, but refuses to resume the retired registered implement workflow", async () => {
-    const { store, reader } = await recorded("implement")
+  /** Resolves the definition of a run whose launch recorded `definition`. */
+  async function resolved(definition: WorkflowDefinition, revise: (fact: WorkflowSessionFact) => WorkflowSessionFact = (fact) => fact) {
+    const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("flywheel-run-definition-")))
     try {
-      const lineage = await readRunDefinitionLineage(reader, "implement")
-      expect(Object.keys(lineage.definitions)).toEqual(expect.arrayContaining(["workflow:implement", "step:spec-create", "step:spec-review", "step:implement", "skill:implementation"]))
-      const current = repoDefinitions().captureRevision()
-      const resolved = await runDefinition({ reader, sessionId: "implement", workflowDefinitionId: "implement" })(current)
-      expect(resolved).toEqual({ ok: false, reason: "the implement workflow is retired and no longer runs; its history stays viewable" })
+      const facts = buildWorkflowCompilationFacts({
+        workflow: definition, agents: [...resolveWorkflowAgents(definition).values()], skills: [], attempts: [],
+        userRequestSha256: "a".repeat(64), worstCaseAttempts: 1, verification: null, warnings: [],
+      }).map(parseWorkflowSessionFact).map(revise)
+      store.appendBatch(facts.map((fact) => ({ ...fact, aggregateId: workflowAggregateId("run"), sessionId: "run", timestamp: 1 })))
+      return await runDefinition({ reader: asAsyncEventReadSurface(store), sessionId: "run", workflowDefinitionId: definition.id })(repoDefinitions().captureRevision())
     } finally {
       store.close()
     }
+  }
+  const definition = (layer: "project" | "session") => loadedWorkflow({
+    id: "audit", name: "Audit", phases: [{ phase: "scope", name: "Scope", brief: "State the scope.", writes: [] }],
+    provenance: { layer, filePath: "audit.workflow.yaml", id: "audit" },
   })
 
-  test("refuses to resume a session run whose record states the step grammar, and still reads its lineage", async () => {
-    const { store, reader } = await recorded("stream-review")
-    try {
-      expect(Object.keys((await readRunDefinitionLineage(reader, "stream-review")).definitions)).toEqual(expect.arrayContaining(["workflow:stream-review", "step:scope", "step:report"]))
-      const resolved = await runDefinition({ reader, sessionId: "stream-review", workflowDefinitionId: "stream-review" })(repoDefinitions().captureRevision())
-      expect(resolved).toEqual({ ok: false, reason: expect.stringMatching(/^the recorded definition of workflow stream-review cannot be read: /u) })
-    } finally {
-      store.close()
-    }
+  test("comes from the record of a workflow file, and a run of a named workflow only stays viewable", async () => {
+    expect(await resolved(definition("session"))).toMatchObject({ ok: true, workflow: { id: "audit" } })
+    expect(await resolved(definition("project"))).toEqual({ ok: false, reason: "the audit workflow is retired and no longer runs; its history stays viewable" })
+  })
+
+  test("refuses to resume when the recorded definition does not resolve", async () => {
+    const result = await resolved(definition("session"), (fact) => fact.type === "definition.loaded" && fact.payload.kind === "workflow"
+      ? { ...fact, payload: { ...fact.payload, definition: { ...fact.payload.definition, phases: [{ phase: "scope", runs: "missing" }] } } }
+      : fact)
+    expect(result).toEqual({ ok: false, reason: expect.stringMatching(/^the recorded definition of workflow audit cannot be read: /u) })
   })
 })

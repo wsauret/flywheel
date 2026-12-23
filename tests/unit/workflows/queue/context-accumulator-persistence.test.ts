@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { accumulatorStateFromProjection, contextFromProjection, createWorkflowContextProjection, loadAccumulatedContextFromEvents } from "../../../../src/workflows/context-bundle/context-projection.js";
-import { buildContextAccumulatedFact, buildContextInputAddedFact, buildContextInputSeededFact, parseWorkflowContextFact, type WorkflowContextFact } from "../../../../src/workflows/context-bundle/context-facts.js";
-import { NO_CONTENT } from "../../../../src/infra/substrate/runtime-facts/tool-content.js";
+import { accumulatorStateFromProjection, contextFromProjection, createWorkflowContextProjection } from "../../../../src/workflows/context-bundle/context-projection.js";
+import { buildContextAccumulatedFact, buildContextInputAddedFact, buildContextInputSeededFact, type WorkflowContextFact } from "../../../../src/workflows/context-bundle/context-facts.js";
 import { makeEntry } from "./_context-accumulator-fixtures.js";
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js";
 import { initializedWorkflowRoot, recoveredWorkflowRoot, storedWorkflowFacts } from "../../../helpers/workflow-root-fixtures.js";
@@ -76,36 +75,6 @@ describe("context accumulator persistence", () => {
     expect(events[4]?.payload).toEqual({});
   });
 
-  test("reads the context facts that builds before the agent lexicon stored under attempt, agent, and item words", async () => {
-    const list = "wf:node:2";
-    const item = `${list}:item:1`;
-    const lane = `${item}:phase:1:attempt:1`;
-    const branch = { _tag: "branch", groupNodeId: list, branchNodeId: item, key: "a" };
-    const readBy = { stepId: "plan-1", stepName: "Plan", conversationId: "conversation-1" };
-    const parent = { kind: "parent", name: "Chat" };
-    const entry = { stepId: "plan-1", stepName: "Plan", definitionId: "plan", workflowDefinitionId: "wf", recipientStepId: null, writes: [{ id: "plan", lifetime: "transient" }], timestamp: 2, handoff: { summary: "planned" } };
-    const stored = [
-      { type: "context.accumulated", version: 4, actor: "flywheel", payload: { entry } },
-      { type: "context.accumulated", version: 5, actor: "flywheel", payload: { entry: { ...entry, stepId: lane, stepName: "Lane", writes: [{ id: "lane", lifetime: "transient" }], timestamp: 3 }, scope: branch } },
-      { type: "step_context.input.added", version: 1, actor: "flywheel", payload: { key: "read", source: parent, text: "Use SQLite.", readBy } },
-      { type: "step_context.input.added", version: 2, actor: "flywheel", payload: { key: "lane-read", source: parent, text: "Lane a only.", readBy: { ...readBy, stepId: lane, stepName: "Lane" }, scope: branch } },
-      { type: "step_context.input.added", version: 3, actor: "flywheel", payload: { key: "addressed", source: { kind: "person" }, text: "Cite the ADR.", addressedTo: [branch, { _tag: "step", nodeId: "wf:node:3", stepId: "review" }] } },
-    ].map(parseWorkflowContextFact);
-    const events = storedWorkflowFacts([initializedWorkflowRoot, buildContextInputSeededFact("wf", "request"), ...stored]);
-
-    expect((await storedContext(events))?.entries.map(({ entryId, agentName, recipientAttemptId }) => [entryId, agentName, recipientAttemptId])).toEqual([
-      ["plan-1", "Plan", null],
-      [lane, "Lane", null],
-    ]);
-    const reader = loadAccumulatedContextFromEvents(events, NO_CONTENT, { attemptId: `${item}:phase:2:attempt:1`, scope: { _tag: "item", listNodeId: list, itemNodeId: item, key: "a", sharedEntryIds: ["plan-1"] } });
-    expect(reader.priorHandoff?.entryId).toBe(lane);
-    expect<unknown>(reader.request?.addenda).toEqual([
-      { key: "read", source: parent, text: "Use SQLite.", readBy: { attemptId: "plan-1", agentName: "Plan", conversationId: "conversation-1" } },
-      { key: "lane-read", source: parent, text: "Lane a only.", readBy: { attemptId: lane, agentName: "Lane", conversationId: "conversation-1" } },
-      { key: "addressed", source: { kind: "person" }, text: "Cite the ADR.", addressedTo: [{ _tag: "item", listNodeId: list, itemNodeId: item, key: "a" }, { _tag: "agent", nodeId: "wf:node:3", definitionId: "review" }] },
-    ]);
-  });
-
   test("folds request addenda in order beside the prior handoff, and refuses a repeated key", async () => {
     const readBy = { attemptId: "plan-1", agentName: "Plan", conversationId: "conversation-1" };
     const first = buildContextInputAddedFact({ key: "msg:parent:tool-1", source: { kind: "parent", name: "Chat" }, text: "Use SQLite.", readBy });
@@ -130,7 +99,7 @@ describe("context accumulator persistence", () => {
     await expect(projection.replay()).rejects.toMatchObject({ _tag: "InvariantViolation", kind: "duplicate-event", eventPosition: events.length * 10 });
   });
 
-  test.each([1, 99])("a malformed recovered root version %s fences every context read", async (version) => {
+  test.each([14, 99])("a malformed recovered root version %s fences every context read", async (version) => {
     const events = storedWorkflowFacts([initializedWorkflowRoot, ...persistedContextFacts()]);
     const reader = inMemoryEventReader(events);
     const projection = createWorkflowContextProjection(asAsyncEventReadSurface(reader), "session");

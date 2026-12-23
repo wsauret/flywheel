@@ -1,6 +1,6 @@
 import { parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
 import type { StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
-import { attemptIdOf, parseWorkflowQueueFact } from "../../../../workflows/view/view-facts.js"
+import { parseWorkflowQueueFact } from "../../../../workflows/view/view-facts.js"
 import { loadQueueFromEvents } from "../../../../workflows/vm/recovery/workflow-view.js"
 import type { AttemptExecutionHistory, ConversationAttemptStart } from "../../../module-contract/module-diagnostics.js"
 
@@ -16,8 +16,8 @@ export function readAttemptExecutionHistory(events: readonly StoredFact[]): Atte
     if (event.type !== "step.resume_state.recorded") continue
     const fact = parseProjectionFact(event, parseWorkflowQueueFact)
     if (fact.type !== "step.resume_state.recorded" || fact.payload.conversationId === null) continue
+    const { attemptId } = fact.payload
     const starts = conversationAttempts.get(fact.payload.conversationId) ?? []
-    const attemptId = attemptIdOf(fact)
     if (starts.at(-1)?.attemptId !== attemptId) conversationAttempts.set(fact.payload.conversationId, [...starts, { attemptId, startedAt: event.timestamp }])
   }
   // A row can name a conversation whose start precedes the retained facts.

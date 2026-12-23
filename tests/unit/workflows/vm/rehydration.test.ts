@@ -4,13 +4,6 @@ import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/ses
 import { SqliteVmDriver } from "./_sqlite-vm-driver.js"
 import { testSkillRevision } from "../../../helpers/skill-fixtures.js"
 import { attemptOf, inputMapWorkflow, inputStage, items, mapSkills } from "./_map-fixtures.js"
-import type { WorkflowTransitionResult } from "../../../../src/workflows/vm/control/commands.js"
-import { initializeWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition.js"
-import arms from "./golden/committed-v10-history-arms.json"
-import { loadWorkflowFile } from "../../../../src/workflows/vm/admission/workflow-file.js"
-import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js"
-import { createContextAccumulator } from "../../../../src/workflows/context-bundle/context.js"
-import { makeEntry } from "../queue/_context-accumulator-fixtures.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 
 const drivers: SqliteVmDriver[] = []
@@ -37,14 +30,8 @@ const phaseWorkflow = loadedWorkflow({
 })
 
 describe("SQLite workflow VM replay", () => {
-  it.each([false, true])("rehydrates a run paused inside an open phase and keeps its recorded shape (historical no-join: %s)", async (withoutJoin) => {
-    const vm = new SqliteVmDriver({
-      workflow: phaseWorkflow, skills: testSkillRevision([]),
-      control: (control) => withoutJoin ? {
-        ...control,
-        graph: { ...control.graph, nodes: control.graph.nodes.map((node) => node.kind === "phase" ? { ...node, join: null } : node) },
-      } : control,
-    })
+  it("rehydrates a run paused inside an open phase and keeps its recorded shape", async () => {
+    const vm = new SqliteVmDriver({ workflow: phaseWorkflow, skills: testSkillRevision([]) })
     drivers.push(vm)
     await vm.initialize()
     await vm.startAttempt("after", "conversation-left")
@@ -71,7 +58,6 @@ describe("SQLite workflow VM replay", () => {
     await vm.completeAttempt("after")
     expect(vm.committed.status).toBe("completed")
     expect(vm.freshViews().control).toEqual(vm.committed)
-    expect(vm.committed.graph.nodes.find((node) => node.kind === "phase")?.join === null).toBe(withoutJoin)
   })
 
   it("rehydrates a paused run over the launch input with its input, and reads a text-only seed as a launch without input", async () => {
@@ -258,132 +244,5 @@ describe("SQLite workflow VM replay", () => {
     expect(prepared.command).toMatchObject({
       kind: "prepare_attempt", attempt: { definitionId: "review", conversationId: null },
     })
-  })
-})
-
-type RecordedRun = (typeof arms)[keyof typeof arms]
-type RecordedProvenance = { readonly _tag: string; readonly ordinal?: number; readonly itemIndex?: number }
-
-// The node kinds and attempt provenance of control version 10, as version
-// 11 reads them.
-const NODE_KINDS = new Map([["step", "agent"], ["group", "list"], ["branch", "item"], ["rounds", "repeat"], ["phase", "phase"], ["while", "while"], ["for", "for"]])
-
-function provenanceOf({ provenance, iteration }: { readonly provenance: RecordedProvenance; readonly iteration: number }) {
-  switch (provenance._tag) {
-    case "while": return { _tag: "round", index: iteration }
-    case "for": return { _tag: "round", index: (provenance.itemIndex ?? 0) + 1 }
-    case "then": return { _tag: "followUpV10" }
-    case "branch": return { _tag: "item", ordinal: provenance.ordinal }
-    default: return provenance
-  }
-}
-
-/** The id that the current build gives a node or an attempt that the base
- *  build named. A list of version 10 that expands after the upgrade names
- *  its items and their phases as every list does. */
-function currentId(id: string): string {
-  return id.replace(/:branch:(\d+):stage:(\d+)/g, ":item:$1:phase:$2").replace(/:branch:(\d+)/g, ":item:$1")
-}
-
-/** Run a recorded root of the base build to completion with the base
- *  build's handoffs, and compare each attempt that the run prepared, and
- *  the final control, with what the base build recorded. */
-function replayRecordedRun(recorded: RecordedRun): readonly PreparedAttempt[] {
-  const root = parseWorkflowSessionFact(recorded.root)
-  const facts = [root]
-  const commit = (result: WorkflowTransitionResult): WorkflowTransitionResult => {
-    const pending = result.state.context.pending
-    if (!pending) return result
-    facts.push(...pending.facts)
-    return transitionDecodedWorkflow(result.state, { type: "COMMIT_SUCCEEDED", proposalId: pending.proposalId, aggregateSeq: pending.proposedCommitted.aggregateSeq })
-  }
-  const expected = recorded.run.map(({ attemptId, logicalNodeId, scope, ...rest }) => ({
-    ...rest, attemptId: currentId(attemptId), logicalNodeId: currentId(logicalNodeId), scope: { sharedEntryIds: scope.sharedEntryIds.map(currentId) },
-  }))
-  const prepared: PreparedAttempt[] = []
-  const running: string[] = []
-  const finished = new Set<string>()
-  let state = commit(transitionDecodedWorkflow(initializeWorkflow(replayWorkflowControl([root])).state, { type: "START" }))
-  for (let guard = 0; guard < 500; guard += 1) {
-    const command = state.command
-    if (command.kind === "prepare_attempt") {
-      const { attemptId, definitionId, logicalNodeId, scope, item } = command.attempt
-      prepared.push({ attemptId, definitionId, logicalNodeId, sharedEntryIds: scope.sharedEntryIds ?? [], item })
-      state = commit(transitionDecodedWorkflow(state.state, { type: "ATTEMPT_STARTED", attemptId, conversationId: attemptId }))
-      continue
-    }
-    if (command.kind === "run_attempts") {
-      for (const { attemptId } of command.attempts) if (!finished.has(attemptId) && !running.includes(attemptId)) running.push(attemptId)
-    }
-    const next = running.shift()
-    if (next === undefined) break
-    finished.add(next)
-    const handoff = expected.find(({ attemptId }) => attemptId === next)?.handoff
-    if (!handoff) throw new Error(`The base build recorded no handoff for "${next}"`)
-    state = commit(transitionDecodedWorkflow(state.state, { type: "ATTEMPT_SUCCEEDED", outcome: { attemptId: next, conversationId: next, handoff, reassessment: null } }))
-  }
-  expect(prepared).toEqual(expected.map(({ attemptId, definitionId, logicalNodeId, scope, item }) => ({ attemptId, definitionId, logicalNodeId, sharedEntryIds: scope.sharedEntryIds, item })))
-  const control = state.state.context.committed
-  expect<string>(control.status).toBe(recorded.status)
-  expect<unknown>(control.attempts.map(({ id, definitionId, provenance, parentAttemptId, item, iteration, state: { _tag } }) => ({ id, definitionId, provenance, parentAttemptId, item, iteration, state: _tag })))
-    .toEqual(recorded.attempts.map((attempt) => ({
-      ...attempt, id: currentId(attempt.id), parentAttemptId: attempt.parentAttemptId === null ? null : currentId(attempt.parentAttemptId), provenance: provenanceOf(attempt),
-    })))
-  expect<unknown>(control.graph.nodes.map(({ id, kind, state: { _tag } }) => ({ id, kind, state: _tag })))
-    .toEqual(recorded.nodes.map((node) => ({ ...node, id: currentId(node.id), kind: NODE_KINDS.get(node.kind) })))
-  expect(replayWorkflowControl(facts)).toEqual(control)
-  return prepared
-}
-
-/** One attempt that the current build prepared from a recorded root. */
-interface PreparedAttempt {
-  readonly attemptId: string
-  readonly definitionId: string
-  readonly logicalNodeId: string
-  readonly sharedEntryIds: readonly string[]
-  readonly item: unknown
-}
-
-/** The workflow of the stageReads root: a list whose second stage reads the
- *  first phase. */
-const STAGE_READS = JSON.stringify({
-  id: "reads",
-  name: "Reads",
-  phases: [
-    { phase: "scope", brief: "State the scope." },
-    { phase: "source", brief: "List the items.", output: { fields: { items: { type: "list", max: 3, unique: "id", of: { type: "object", fields: { id: { type: "string", description: "The id." } } } } } } },
-    { phase: "review", over: "source.items", brief: "Review one item." },
-    { phase: "check", over: "review", reads: ["scope"], brief: "Check the review against the scope." },
-    { phase: "report", brief: "Report." },
-  ],
-})
-
-describe("history arms of control version 10", () => {
-  // Each root and run comes from the build before phases
-  // (golden/committed-v10-history-arms.json). A run that it paused resumes
-  // into these arms, so each must run to the same end.
-  it.each(Object.entries(arms))("runs the %s root of the base build to the same end", (_name, arm) => {
-    expect(replayRecordedRun(arm).length).toBeGreaterThan(0)
-  })
-
-  it("gives a stage of a list the output that it reads", () => {
-    // The current build prepares each resumed check stage with the scope
-    // output in its shared bundle.
-    const check = replayRecordedRun(arms.stageReads).filter(({ definitionId }) => definitionId === "check")
-    expect(check).toHaveLength(2)
-    for (const { sharedEntryIds } of check) expect(sharedEntryIds).toContain("reads:node:1:attempt:1")
-
-    // The definition gives the stage the read, and the context of
-    // the resumed stage holds the scope handoff under it.
-    const loaded = loadWorkflowFile({ file: "reads.workflow.yaml", content: STAGE_READS, location: undefined, provenance: { layer: "session", filePath: "reads.workflow.yaml" }, skills: testSkillRevision([]) })
-    if (!loaded.ok) throw new Error(JSON.stringify(loaded.diagnostics))
-    const reads = resolveWorkflowAgents(loaded.workflow).get("check")?.reads ?? []
-    const accumulator = createContextAccumulator()
-    accumulator.seedInput({ workflowDefinitionId: "reads", userRequest: "Review.", timestamp: 1 })
-    accumulator.accumulate(makeEntry({ entryId: "reads:node:1:attempt:1", agentName: "scope", definitionId: "scope", workflowDefinitionId: "reads", writes: [{ id: "scope", lifetime: "transient" }], handoff: { summary: "The scope." } }))
-    for (const { attemptId, logicalNodeId, sharedEntryIds } of check) {
-      const context = accumulator.getContext({ attemptId, nodeId: logicalNodeId, scope: { _tag: "item", listNodeId: "reads:node:3", itemNodeId: logicalNodeId.replace(/:phase:\d+$/, ""), key: "x", sharedEntryIds: [...sharedEntryIds], bundleOrder: true }, reads })
-      expect(context.reads.map(({ id, entry }) => [id, entry.entryId, entry.handoff.summary])).toEqual([["scope", "reads:node:1:attempt:1", "The scope."]])
-    }
   })
 })

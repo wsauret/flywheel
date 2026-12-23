@@ -6,7 +6,7 @@ import {
 } from "../../../../src/workflows/vm/control/transition.js";
 import { compileWorkflowControl, launchGuardrailLimits } from "../../../../src/workflows/vm/compile/compile.js";
 import type { WorkflowTransitionResult } from "../../../../src/workflows/vm/control/commands.js";
-import type { DecodedWorkflowEvent, WorkflowProposalEncoding } from "../../../../src/workflows/control-facts/events.js";
+import type { WorkflowEvent, WorkflowProposalEncoding } from "../../../../src/workflows/control-facts/events.js";
 import { testSkillRevision } from "../../../helpers/skill-fixtures.js";
 import { workflowProgress, workflowSummaryText } from "../../../../src/protocol/client/work/workflow/workflow-progress.js";
 import { frontendView } from "./_tree-fixtures.js";
@@ -107,39 +107,6 @@ describe("workflow machine recovery semantics", () => {
     expect(acknowledge(capped).state.lifecycle).toBe("paused");
   });
 
-  it.each([{ gate: null }, { gate: "continue" }])("preserves conditional continuation after recovery of a root retry with $gate", ({ gate }) => {
-    const then = { step: "follow", when: "gate", then: { step: "nested", when: null, then: null } } as const;
-    const retried = startPreparedAttempt(acknowledge(transitionDecodedWorkflow(
-      replayDecodedWorkflow(runningControl({ then, retry: { max: 2, stuck: true } })),
-      {
-        type: "ATTEMPT_FAILED",
-        failure: {
-          attemptId: "attempt", kind: "invalid_handoff", reason: "Missing evidence", conversationId: "conversation",
-          content: {}, issues: [{ path: "evidence", message: "Missing evidence" }],
-        },
-      },
-    )));
-    const recovered = startPreparedAttempt(acknowledge(transitionDecodedWorkflow(
-      replayDecodedWorkflow(retried.state.context.committed), { type: "RECOVER", progressed: [] },
-    )));
-    expect(recovered.state.context.committed.attempts[1]).toMatchObject({
-      parentAttemptId: "attempt", provenance: { _tag: "retry" }, iteration: 2,
-      priorRetryFeedback: "Missing evidence", resumeRevertCount: 1,
-    });
-    const completed = acknowledge(success(recovered.state, { gate }, "node:attempt:2"));
-    if (gate === "continue") {
-      const follow = startPreparedAttempt(completed);
-      expect(follow.command).toMatchObject({ kind: "run_attempts", attempts: [{ definitionId: "follow" }] });
-      const nested = startPreparedAttempt(acknowledge(success(follow.state, {}, "node:attempt:3")));
-      expect(nested.command).toMatchObject({ kind: "run_attempts", attempts: [{ definitionId: "nested" }] });
-      expect(acknowledge(success(nested.state, {}, "node:attempt:4")).state.context.committed.status).toBe("completed");
-    } else {
-      expect(completed.state.context.committed.status).toBe("completed");
-      expect(completed.state.context.committed.attempts).toHaveLength(2);
-    }
-  });
-
-
   describe("a failed agent of an item before encoding 14", () => {
     /** A review over three items, then one agent; the review of `b` fails,
      *  and so does the agent when `soloFails`. */
@@ -156,7 +123,7 @@ describe("workflow machine recovery semantics", () => {
       || (typeof item === "object" && item !== null && "id" in item && item.id === "b");
     /** Run every attempt at `encoding`, one at a time, until nothing more can run. */
     const runAt = (encoding: WorkflowProposalEncoding, soloFails: boolean, from?: WorkflowTransitionResult): WorkflowTransitionResult => {
-      const drive = (result: WorkflowTransitionResult, event: DecodedWorkflowEvent) => acknowledge(transitionDecodedWorkflow(result.state, event, encoding));
+      const drive = (result: WorkflowTransitionResult, event: WorkflowEvent) => acknowledge(transitionDecodedWorkflow(result.state, event, encoding));
       let result = from ?? drive(initializeWorkflow(compileWorkflowControl(workflow, resolveWorkflowAgents(workflow), { skills: testSkillRevision([]) }, launchGuardrailLimits(workflow, 50), { items: [{ id: "a" }, { id: "b" }, { id: "c" }] })), { type: "START" });
       for (;;) {
         if (result.command.kind === "prepare_attempt") {

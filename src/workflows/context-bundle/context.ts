@@ -10,19 +10,10 @@ import type { AgentRead } from "../schema/workflow-schema.js";
 import { ChatAttachmentSchema } from "../../infra/substrate/events/chat-input-schema.js";
 import type { ChatAttachment } from "../../infra/substrate/events/chat-input.js";
 
-/** Transient contract a blocked attempt wrote instead of its declared durable
- *  artifacts: the blocker report reached the immediate next attempt, the one
- *  that reassesses the stopped work, and nothing inherited it afterwards. Only
- *  a build before blocked retirement wrote it, addressed by `recipientAttemptId`.
- *  The accumulator still reads such an entry so a stored corrective chain
- *  resumes with its blocker. Remove this reader after 2027-04-03. */
-export const BLOCKED_WORK_ARTIFACT_ID = "blocked_work";
-
 /** The most bytes that a later round of a loop reads of what the earlier
  *  rounds reported. */
 const EARLIER_ROUNDS_CAP_BYTES = 64 * 1024;
 
-export type { HandoffEntry } from "./context-facts.js";
 
 /** The launch seed in the artifact index: the verbatim request, and the
  *  structured input and the images when the launch passed them. */
@@ -142,18 +133,16 @@ export interface AccumulatedContext {
   exclusions: ContextExclusion[];
 }
 
-/** The attempt one context view is for, and its scope. `attemptId` matches
- *  an entry addressed to that attempt, and `nodeId`, the attempt's logical
- *  node, matches a message addressed to that agent. `reads` names the
+/** The attempt one context view is for, and its scope. `nodeId`, the
+ *  attempt's logical node, matches a message addressed to that agent. `reads` names the
  *  outputs that the attempt's agent reads; absent, it reads none. */
 export interface ContextRecipient {
-  readonly attemptId: string | null;
   readonly nodeId?: string;
   readonly scope: RecipientScope;
   readonly reads?: readonly AgentRead[];
 }
 
-const WORKFLOW_RECIPIENT: ContextRecipient = { attemptId: null, scope: { _tag: "workflow" } };
+const WORKFLOW_RECIPIENT: ContextRecipient = { scope: { _tag: "workflow" } };
 
 type HandoffEntryInput = typeof HandoffEntrySchema.Encoded;
 
@@ -208,16 +197,13 @@ export interface ContextAccumulator {
    *  each key once in an epoch, so a repeated key is a broken invariant and
    *  throws: the accumulator never deduplicates. Addenda stay out of the
    *  handoff entries, so they never change the prior handoff or the agent
-   *  count. An item scope keeps the addendum local to its list until its
-   *  join. */
-  add(addendum: typeof RequestAddendumSchema.Encoded, origin: AddendumOrigin, scope?: ItemScope | null): void;
+   *  count. */
+  add(addendum: typeof RequestAddendumSchema.Encoded, origin: AddendumOrigin): void;
   /** Append one message to the workflow with its address. Its key shares
    *  the one key space of the addenda, so a repeated key throws. */
   address(addendum: typeof AddressedAddendumSchema.Encoded, origin: AddendumOrigin): void;
   accumulate(entry: HandoffEntryInput, scope?: ItemScope | null): void;
-  /** Context for one recipient. An entry addressed to another attempt is
-   *  not visible to this one; unaddressed entries are the ordinary context
-   *  of the phase before. Without a recipient, the view is the workflow scope. */
+  /** Context for one recipient. Without a recipient, the view is the workflow scope. */
   getContext(recipient?: ContextRecipient): AccumulatedContext;
   serialize(): AccumulatorState;
 }
@@ -232,11 +218,17 @@ interface VisibleEntries {
 /** The stored value of one handoff. */
 type HandoffValue = HandoffEntry["handoff"];
 
-/** One recorded record with its recorded position and scope. */
-interface Scoped<T> {
-  readonly value: T;
+/** One recorded handoff entry with its recorded position and scope. */
+interface ScopedEntry {
+  readonly value: HandoffEntry;
   readonly position: number;
   readonly scope: ItemScope | null;
+}
+
+/** One message that an agent read, with its recorded position. */
+interface ReadRecord {
+  readonly value: RequestAddendum;
+  readonly position: number;
 }
 
 /** One addressed message with its recorded position. Its addresses are its
@@ -354,8 +346,8 @@ function earlierRoundsOf(scope: RecipientScope, shared: readonly HandoffEntry[])
 }
 
 export function createContextAccumulator(): ContextAccumulator {
-  const entries: Scoped<HandoffEntry>[] = [];
-  const addenda: (Scoped<RequestAddendum> | AddressedRecord)[] = [];
+  const entries: ScopedEntry[] = [];
+  const addenda: (ReadRecord | AddressedRecord)[] = [];
   let seed: Extract<ArtifactIndexEntry, { origin: "workflow_input" }> | null = null;
   let position = 0;
 
@@ -388,10 +380,10 @@ export function createContextAccumulator(): ContextAccumulator {
     });
   }
 
-  function add(addendum: typeof RequestAddendumSchema.Encoded, origin: AddendumOrigin, scope: ItemScope | null = null): void {
+  function add(addendum: typeof RequestAddendumSchema.Encoded, origin: AddendumOrigin): void {
     const parsed = Schema.decodeUnknownSync(RequestAddendumSchema, { onExcessProperty: "error" })(addendum);
     requireNewKey(parsed.key, origin);
-    addenda.push({ value: parsed, position: position++, scope });
+    addenda.push({ value: parsed, position: position++ });
   }
 
   function address(addendum: typeof AddressedAddendumSchema.Encoded, origin: AddendumOrigin): void {
@@ -420,16 +412,13 @@ export function createContextAccumulator(): ContextAccumulator {
     return referenced;
   }
 
-  /** The request addenda one recipient reads. A workflow-scope addendum is
-   *  live for everyone. An item addendum is visible to its own item, and
-   *  after its list's join it is workflow scope at the join's position, in
-   *  item-key order. A recipient with a frozen bundle reads a promoted
-   *  addendum only when its bundle holds that join. A message addressed
-   *  to the whole workflow is live for everyone at once, as a workflow-scope
-   *  addendum is. A message addressed to items or agents is visible to each
-   *  item and agent it names; the join of the items promotes it as it
-   *  promotes an item addendum, and an agent's own handoff carries it on, so
-   *  an agent address is never promoted. */
+  /** The request addenda one recipient reads. A message that an agent read,
+   *  and a message addressed to the whole workflow, are live for everyone at
+   *  once. A message addressed to items or agents is visible to each item and
+   *  agent it names. After the join of the items it is workflow scope at the
+   *  join's position, in item-key order; a recipient with a frozen bundle
+   *  reads it then only when its bundle holds that join. An agent's own
+   *  handoff carries a message on, so an agent address is never promoted. */
   function visibleAddenda(recipient: ContextRecipient, settled: ReadonlyMap<string, number>, exclusions: ContextExclusion[]): ContextAddendum[] {
     const { scope } = recipient;
     const admits = sharedAdmission(scope);
@@ -460,25 +449,7 @@ export function createContextAccumulator(): ContextAccumulator {
         });
         continue;
       }
-      const { value, position: at, scope: owner } = record;
-      if (owner === null) {
-        visible.push({ addendum: value, at, key: "", position: at });
-        continue;
-      }
-      if (scope._tag === "item" && owner.itemNodeId === scope.itemNodeId) {
-        visible.push({ addendum: value, at, key: "", position: at });
-        continue;
-      }
-      const joinAt = promotedAt(owner.listNodeId);
-      if (joinAt !== undefined) {
-        visible.push({ addendum: value, at: joinAt, key: owner.key, position: at });
-        continue;
-      }
-      exclusions.push({
-        kind: "addendum",
-        id: value.key,
-        reason: scope._tag === "item" && owner.listNodeId === scope.listNodeId ? "sibling_item" : "list_local",
-      });
+      visible.push({ addendum: record.value, at: record.position, key: "", position: record.position });
     }
     return visible
       .toSorted((left, right) => left.at - right.at || compareCodeUnits(left.key, right.key) || left.position - right.position)
@@ -489,8 +460,7 @@ export function createContextAccumulator(): ContextAccumulator {
    *  are in recorded order, because one item runs one phase at a time. The
    *  shared entries are in the order of the recipient's frozen bundle, so
    *  the view never depends on the order in which parallel attempts
-   *  finished; a scope without bundle order reads them in recorded order
-   *  (refer to `RecipientScopeSchema`). */
+   *  finished; a scope without a bundle reads them in recorded order. */
   function visibleEntries(scope: RecipientScope, settled: ReadonlyMap<string, number>, exclusions: ContextExclusion[]): VisibleEntries {
     const bundle = scope.sharedEntryIds;
     const admits = sharedAdmission(scope);
@@ -516,7 +486,7 @@ export function createContextAccumulator(): ContextAccumulator {
           : joined.has(value.entryId) ? "folded_into_join" : "item_evidence",
       });
     }
-    if (bundle === undefined || (scope._tag === "item" && scope.bundleOrder !== true)) return { shared: recorded, own };
+    if (bundle === undefined) return { shared: recorded, own };
     const rank = new Map(bundle.map((id, index) => [id, index]));
     return { shared: recorded.toSorted((left, right) => (rank.get(left.entryId) ?? -1) - (rank.get(right.entryId) ?? -1)), own };
   }
@@ -555,15 +525,14 @@ export function createContextAccumulator(): ContextAccumulator {
     return joinedListNodeId(entry.entryId) === null ? entry : { ...entry, handoff: expandJoin(entry.handoff) };
   }
 
-  /** The prior handoff of one recipient, when the latest entry is addressed
-   *  to it or to no one. In the workflow scope, the latest entry must also
-   *  write a transient artifact. On an item, it is the latest entry of the
+  /** The prior handoff of one recipient. In the workflow scope, the latest
+   *  entry must write a transient artifact. On an item, it is the latest entry of the
    *  recipient's own item, its immediate predecessor, whatever it writes;
    *  the first phase of a stream has none, so a sibling objective in the shared bundle's
    *  handoff never reaches it. */
-  function priorOf(scope: RecipientScope, visible: VisibleEntries, attemptId: string | null): HandoffEntry | null {
+  function priorOf(scope: RecipientScope, visible: VisibleEntries): HandoffEntry | null {
     const latest = scope._tag === "item" ? visible.own.at(-1) : visible.shared.at(-1);
-    if (latest === undefined || (latest.recipientAttemptId !== null && latest.recipientAttemptId !== attemptId)) return null;
+    if (latest === undefined) return null;
     return scope._tag === "item" || latest.writes.some(({ lifetime }) => lifetime === "transient") ? latest : null;
   }
 
@@ -631,7 +600,7 @@ export function createContextAccumulator(): ContextAccumulator {
         artifacts.push(joinedListNodeId(artifact.writerEntryId) === null ? artifact : { ...artifact, value: expandJoin(artifact.value) });
       }
     }
-    const latest = priorOf(recipient.scope, visible, recipient.attemptId);
+    const latest = priorOf(recipient.scope, visible);
     const prior = latest !== null && readIds.has(latest.entryId) ? null : latest;
     const request = seed === null ? null : {
       original: seed.value,

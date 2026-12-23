@@ -1,10 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { Schema } from "effect";
+import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js";
 import type { Attempt, LogicalNode } from "../../../../src/workflows/control-facts/graph-types.js";
 import { compileReassessmentOutput } from "../../../../src/workflows/definitions/reassessment-contract.js";
-import { reassessmentIssues, reassessmentProposal, type ReassessmentControl } from "../../../../src/workflows/vm/transitions/reassessment.js";
+import { applyReassessment, reassessmentIssues, reassessmentProposal, type ReassessmentControl } from "../../../../src/workflows/vm/transitions/reassessment.js";
 import { loadBriefs } from "../../../../src/workflows/definitions/brief.js";
 import { loadedWorkflow } from "../../../helpers/workflow-files.js";
+import { testIdentity } from "./_machine-semantics-fixtures.js";
 
 const milestone = {
   type: "object",
@@ -48,7 +50,7 @@ const control: ReassessmentControl = {
       agent(`${ROUND_ONE}:node:1`, "work"),
       agent(`${ROUND_ONE}:node:2`, "reassess"),
     ],
-    dependencies: [], joins: [], budgets: [],
+    dependencies: [], joins: [],
   },
   attempts: [
     attempt("work-1", `${ROUND_ONE}:node:1`, { _tag: "completed" }, items[0]!),
@@ -103,6 +105,24 @@ describe("the reassess contract of a repeat over items", () => {
     expect(issues([{ action: "replace", item_id: "p3", item: { id: "p3b", goal: "Third, renamed" } }, { action: "drop", item_id: "p3" }])).toEqual([gone("p3")]);
     // An insert may anchor on an item that an earlier insert added.
     expect(issues([{ action: "insert", item_id: "p1", item: { id: "p1b", goal: "Clean up" } }, { action: "insert", item_id: "p1b", item: { id: "p1c", goal: "Document" } }])).toEqual([]);
+  });
+
+  // A replacement costs two mutations and an insertion one insert.
+  it("applies a change group whole within the mutation and insert limits of its attempt, and refuses it whole past either", () => {
+    const committed = (limits: Partial<CommittedWorkflowControl["guardrails"]>): CommittedWorkflowControl => ({
+      ...control, definitionIdentity: testIdentity("planned", ["work", "reassess"]), workflowName: "Planned", frontier: [], status: "executing", followUp: null, aggregateSeq: 1,
+      guardrails: { maxAttempts: 50, maxMutationsPerAttempt: 3, maxInserts: 1, insertsUsed: 0, attemptMutationsUsed: control.attempts.map(({ id }) => ({ attemptId: id, used: 0 })), ...limits },
+    });
+    const payload = Schema.decodeUnknownSync(output.schema)({
+      summary: "Change both.",
+      changes: [{ action: "replace", item_id: "p2", item: { id: "p2b", goal: "Second, revised" } }, { action: "insert", item_id: "p3", item: { id: "p4", goal: "Fourth" } }],
+    });
+    const apply = (limits: Partial<CommittedWorkflowControl["guardrails"]>) => applyReassessment(committed(limits), reassessmentProposal(payload, owner, control)!, control.attempts[1]!);
+    const { control: applied } = apply({});
+    expect(applied.graph.nodes[0]).toMatchObject({ loop: { items: [{ id: "p1" }, { id: "p2b" }, { id: "p3" }, { id: "p4" }] } });
+    expect(applied.guardrails).toMatchObject({ insertsUsed: 1, attemptMutationsUsed: [{ used: 0 }, { attemptId: "reassess-1", used: 3 }] });
+    expect(() => apply({ maxMutationsPerAttempt: 2 })).toThrow("exceeds mutation cap (2)");
+    expect(() => apply({ maxInserts: 0 })).toThrow("max inserts (0)");
   });
 });
 

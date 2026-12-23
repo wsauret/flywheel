@@ -3,13 +3,13 @@ import { CorruptEventRowError, type StoredFact } from "../../../infra/substrate/
 import { parseWorkflowRunFact } from "../../run/run-facts.js"
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js"
 import { foldWorkflowControl } from "./fact-fold.js"
-import { parseWorkflowControlFact, workflowRootControl } from "../../control-facts/family.js"
+import { parseWorkflowControlFact } from "../../control-facts/family.js"
 
 /** Where an active interval opened: at the first fact that left the run
- *  working, which is a root or proposal that left control executing or
- *  following up, or the release of a run cut while control stayed so, and
- *  at the first such fact after the run's registration, which is where a
- *  run with residual history opens it. */
+ *  working, which is a root or proposal that left control executing, or the
+ *  release of a run cut while control stayed so, and at the first such fact
+ *  after the run's registration, which is where a run with residual history
+ *  opens it. */
 export interface ActivityOpening {
   readonly first: StoredFact
   readonly afterRegistration?: StoredFact
@@ -45,7 +45,7 @@ export interface WorkflowControlActivity {
   readonly closedMsAfterRegistration: number
   readonly cuts: readonly ActivityCut[]
   readonly open?: ActivityOpening
-  /** Control's last known status was executing or following up. */
+  /** Control's last known status was executing. */
   readonly active: boolean
   /** A whole-run interrupt is recorded, so the run does not work while
    *  control stays active. */
@@ -63,7 +63,7 @@ function isRoot(fact: StoredFact): boolean {
 }
 
 function isActive(control: CommittedWorkflowControl): boolean {
-  return control.status === "executing" || control.status === "follow_up"
+  return control.status === "executing"
 }
 
 /** The run cut that `fact` records, null for a cleared cut, or undefined
@@ -148,7 +148,7 @@ export function seedControlActivity(facts: readonly (StoredFact | CorruptEventRo
       if (isRoot(fact)) {
         const parsed = parseProjectionFact(fact, parseWorkflowControlFact)
         if (parsed.type !== "workflow.control.initialized" && parsed.type !== "workflow.control.recovered") throw new Error("Expected workflow control root")
-        control = workflowRootControl(parsed)
+        control = parsed.payload.control
         batch = []
       } else if (control && fact.seq >= control.aggregateSeq) {
         batch.push(fact)

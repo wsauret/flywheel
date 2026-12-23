@@ -57,8 +57,7 @@ export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   { file: "src/workflows/context-bundle/context-recovery.ts", scope: "readWorkflowInputSeed", rule: FULL, reason: "modules/workflows/runs/run-record.ts:112 serves controller.ts:343 on each explicit Resume, including the Resume that sendWorkflow invokes for a stopped host at :447" },
   { file: "src/workflows/run/definition-provenance-projection.ts", scope: "readRunDefinitionLineage", rule: FULL, reason: "once when a workflow run resolves its definition" },
   { file: "src/workflows/control-facts/session-fact-source.ts", scope: "holdsControlHistory", rule: FULL, reason: "once when a rootless nonempty aggregate needs its workflow-family boundary" },
-  { file: "src/workflows/vm/recovery/workflow-view.ts", scope: "normalizeHistoricalTree", rule: FULL, reason: "one reconstruction per retained pre-v4 tree identity, shared across live row-only states (workflow-view.ts normalizedWorkflowView); current companions write v4 when the tree changes (vm/control/companions.ts:199, view/view-diff.ts:33)" },
+  { file: "src/workflows/vm/recovery/workflow-view.ts", scope: "rebuildTree", rule: FULL, reason: "one reconstruction per unreadable tree fact, shared across live row-only states (workflow-view.ts normalizedWorkflowView); the next companion that changes the tree replaces it (view/view-diff.ts)" },
   { file: "src/workflows/vm/host/host.ts", scope: "performPreflight", rule: FULL, reason: "one workflow host preflight on launch or resume, cached for the run" },
-  { file: "src/workflows/vm/host/host.ts", scope: "loop", rule: FULL, reason: "once when a workflow run fails and formats its terminal result" },
 
 ];

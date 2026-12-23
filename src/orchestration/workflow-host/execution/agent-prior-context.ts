@@ -3,7 +3,6 @@ import type { ConversationTreeWriterController } from "../../chat/tree-writer.js
 import { readChatTurnEndEvidence } from "../../session/control/chat-session-run-evidence.js"
 import { AssistantPrefillSessionContextError } from "../../session/conversation/tree/conversation-tree-context.js"
 import { CONTINUATION_MESSAGES } from "../../session/conversation/turn-end-record.js"
-import { historicalWorkerTaskRootId } from "../attempt/historical-worker-task.js"
 
 type AgentContext = Awaited<ReturnType<ConversationTreeWriterController["buildContext"]>>
 
@@ -11,7 +10,6 @@ type AgentContext = Awaited<ReturnType<ConversationTreeWriterController["buildCo
 interface PriorContextInput {
   readonly tree: ConversationTreeWriterController
   readonly reader: AsyncEventStateReadSurface
-  readonly workflowId: string
   readonly attemptId: string
   readonly conversationId: string
   readonly briefEntry: string
@@ -20,7 +18,6 @@ interface PriorContextInput {
   /** Whether this is the first request of this build of the agent. */
   readonly firstRun: boolean
   readonly restoringWait: boolean
-  readonly userPrompt: string
   readonly task: string
   readonly reopenedFailure: string | undefined
   /** Whether a person's interrupt waits to be recorded, read after the turn end evidence. */
@@ -31,28 +28,17 @@ interface PriorContextInput {
 
 /**
  * Builds the context of one request of a workflow agent. The first request of a build commits, once each, what an
- * earlier build's conversation lacks: the recovered task of a historical tree, the reason a reopened agent continues,
+ * earlier build's conversation lacks: the reason a reopened agent continues,
  * the brief of an agent that was cut before it committed one, the continuation of a paused agent that a restart took down,
  * and the inputs that the agent holds. Later requests read the context as it is.
  */
 export async function buildPriorAgentContext(input: PriorContextInput): Promise<AgentContext> {
   const { tree } = input
-  if (input.firstRun && !input.fresh) {
-    const rootId = await historicalWorkerTaskRootId(input.reader, input.workflowId, input.attemptId, input.conversationId)
-    if (rootId) {
-      // This append closes an assistant-ended suffix itself, before the
-      // ordinary context builder can add an unexpected-exit nudge.
-      await tree.commitSystemTurn(
-        `Recovered original task context, not a new request. Recorded operator instructions and completed work still apply.\n\n${input.userPrompt}`,
-        `workflow-task-recovery:${rootId}:${input.attemptId}`,
-      )
-    }
-    // A reopened agent continues its failed attempt's conversation,
-    // which can end on its answer. The continuation says why it
-    // continues, before the context builder can add an unexpected-exit
-    // nudge, and its entry id commits it once per reopened attempt.
-    if (input.reopenedFailure !== undefined) await tree.commitSystemTurn(reopenedContinuation(input.reopenedFailure), `workflow-reopen:${input.attemptId}`)
-  }
+  // A reopened agent continues its failed attempt's conversation,
+  // which can end on its answer. The continuation says why it
+  // continues, before the context builder can add an unexpected-exit
+  // nudge, and its entry id commits it once per reopened attempt.
+  if (input.firstRun && !input.fresh && input.reopenedFailure !== undefined) await tree.commitSystemTurn(reopenedContinuation(input.reopenedFailure), `workflow-reopen:${input.attemptId}`)
   let context = await buildContextCommittingContinuation(tree, input.restoringWait)
   if (!input.firstRun) return context
   if (!input.fresh) {

@@ -2,10 +2,9 @@ import { parseProjectionFact, reduceEvents } from "../../infra/substrate/project
 import { factTypes } from "../../infra/substrate/facts/event-registry.js"
 import { readCapturedFacts, type AsyncEventReadSurface, type StoredFact } from "../../infra/substrate/store/event-store-types.js"
 import {
-  DefinitionProvenanceFactSchemas,
-  parseDefinitionProvenanceFact,
+  DefinitionLineageFactSchemas,
+  parseDefinitionLineageFact,
   type DefinitionDriftRejectedPayload,
-  type DefinitionHashRecordedPayload,
   type DefinitionLoadedPayload,
   type WorkflowCompiledPayload,
 } from "../provenance/definition-provenance-facts.js"
@@ -22,26 +21,21 @@ interface LoadedDefinitions {
   readonly [key: string]: DefinitionLoadedPayload
 }
 
-interface RecordedDefinitionHashes {
-  readonly [key: string]: DefinitionHashRecordedPayload
-}
-
 export interface DefinitionLineageView {
   readonly [key: string]: unknown
   readonly definitions: LoadedDefinitions
   readonly definitionOrder: readonly string[]
-  readonly hashes: RecordedDefinitionHashes
   readonly compiledWorkflow: WorkflowCompiledPayload | null
   readonly driftRejections: readonly DefinitionDriftRejectedPayload[]
 }
 
-const DEFINITION_PROVENANCE_FACT_TYPES = factTypes(DefinitionProvenanceFactSchemas)
+const DEFINITION_LINEAGE_FACT_TYPES = factTypes(DefinitionLineageFactSchemas)
 
 function loadDefinitionLineageFromEvents(events: readonly StoredFact[]): DefinitionLineageView {
   return reduceEvents(events, {
     initialState,
     reduce: reduceDefinitionEvent,
-    factTypes: DEFINITION_PROVENANCE_FACT_TYPES,
+    factTypes: DEFINITION_LINEAGE_FACT_TYPES,
   })
 }
 
@@ -49,23 +43,17 @@ function initialState(): DefinitionLineageView {
   return {
     definitions: {},
     definitionOrder: [],
-    hashes: {},
     compiledWorkflow: null,
     driftRejections: [],
   }
 }
 
 function reduceDefinitionEvent(state: DefinitionLineageView, event: StoredFact): DefinitionLineageView {
-  const fact = parseProjectionFact(event, parseDefinitionProvenanceFact)
+  const fact = parseProjectionFact(event, parseDefinitionLineageFact)
 
   switch (fact.type) {
     case "definition.loaded":
       return recordDefinition(state, fact.payload)
-    case "definition.hash_recorded":
-      return {
-        ...state,
-        hashes: { ...state.hashes, [definitionKey(fact.payload)]: fact.payload },
-      }
     case "workflow.compiled":
       return { ...state, compiledWorkflow: fact.payload }
     case "definition.drift_rejected":
@@ -91,5 +79,5 @@ function definitionKey(input: { kind: string; id: string }): string {
 
 /** The definition lineage that one workflow run recorded on its aggregate. */
 export async function readRunDefinitionLineage(reader: AsyncEventReadSurface, sessionId: string): Promise<DefinitionLineageView> {
-  return loadDefinitionLineageFromEvents(await readCapturedFacts(reader, { aggregateId: workflowAggregateId(sessionId), types: DEFINITION_PROVENANCE_FACT_TYPES }))
+  return loadDefinitionLineageFromEvents(await readCapturedFacts(reader, { aggregateId: workflowAggregateId(sessionId), types: DEFINITION_LINEAGE_FACT_TYPES }))
 }

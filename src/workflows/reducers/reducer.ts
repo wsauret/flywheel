@@ -14,7 +14,7 @@ import type { FieldMap, FieldType } from "../output-contract/grammar.js";
  *  stored key `stepId`, and the sha256 of its content. A reducer output carries this
  *  reference, never a copy of the handoff body. */
 export interface HandoffReference {
-  readonly stepId: string; // stored key of control v11 join slots
+  readonly stepId: string; // stored key of join slots
   readonly sha256: string;
 }
 
@@ -351,7 +351,7 @@ export function byKey(left: { readonly key: string }, right: { readonly key: str
 /** The reference that a reducer output writes for a handoff, in the field
  *  names that every post-join reader expands. */
 export function handoffValue(handoff: HandoffReference | null): { readonly step_id: string; readonly sha256: string } | null {
-  return handoff === null ? null : { step_id: handoff.stepId, sha256: handoff.sha256 }; // stored keys of control v11 join output
+  return handoff === null ? null : { step_id: handoff.stepId, sha256: handoff.sha256 }; // stored keys of join output
 }
 
 /** The output contract of one handoff reference. */

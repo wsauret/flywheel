@@ -49,7 +49,7 @@ async function drive(vm: SqliteVmDriver, mode: WorkflowVmStartMode, script: Scri
   const agents = resolveWorkflowAgents(vm.workflow);
   const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (attempt, active) => {
     const reads = agents.get(attempt.definitionId)?.reads ?? [];
-    seen.set(attempt.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: attempt.attemptId, nodeId: attempt.logicalNodeId, scope: attempt.scope, reads }));
+    seen.set(attempt.attemptId, await vm.workflowStores().contextStore.getContext({ nodeId: attempt.logicalNodeId, scope: attempt.scope, reads }));
     const key = attempt.scope._tag === "item" ? attempt.scope.key : null;
     const reply = script(attempt.definitionId, key, roundOf(attempt.attemptId));
     if (reply === "fail") {

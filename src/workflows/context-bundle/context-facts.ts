@@ -86,12 +86,8 @@ export const HandoffEntrySchema = Schema.Struct({
   agentName: Schema.String,
   definitionId: NonEmpty,
   workflowDefinitionId: NonEmpty,
-  /** Attempt this entry is addressed to, or null when it is the ordinary
-   *  prior context for whichever attempt runs next. Current writers set
-   *  null. Only a stored blocked attempt from a build before the blocked
-   *  retirement addresses its blocker report, to the attempt that reassesses
-   *  the stopped work; that reader is removed after 2027-04-03. */
-  recipientAttemptId: Schema.NullOr(Schema.String),
+  /** A stored key of every entry, which addresses no attempt. */
+  recipientAttemptId: Schema.Null,
   writes: Schema.mutable(Schema.Array(ArtifactContractSchema)),
   timestamp: Schema.Number,
   handoff: Schema.Record(Schema.String, Schema.Unknown),
@@ -123,9 +119,8 @@ export type RequestAddendum = typeof RequestAddendumSchema.Type
  *  commit names the reading attempt: an addendum without `readBy`. */
 export type RequestAddendumMessage = Omit<typeof RequestAddendumSchema.Encoded, "readBy">
 
-/** The list-local scope of a record that an agent produced inside one item
- *  of a list: its handoff, or, in a run that an earlier build recorded, a
- *  parent reply that the item read. It stays visible only to its own item
+/** The list-local scope of the handoff that an agent produced inside one item
+ *  of a list. It stays visible only to its own item
  *  until the list's join settles. `key` is the item key, the stable
  *  identity that orders promoted records. A record without a scope is
  *  workflow scope. */
@@ -142,11 +137,9 @@ export type ItemScope = typeof ItemScopeSchema.Type
  *  before its node can start. It reads every other entry, such as inherited
  *  predecessor evidence, first in recorded order, then its bundle in bundle
  *  order. Without a bundle it reads every workflow-scope entry in recorded
- *  order: the whole-workflow view, and the view of an attempt that a serial
- *  build started. An item recipient reads the shared entries that its list
- *  froze at admission and the records of its own item. It reads the shared
- *  entries in bundle order when `bundleOrder` is set, else in recorded
- *  order, as a serial build did. Every recipient reads every live
+ *  order: the whole-workflow view. An item recipient reads the shared
+ *  entries that its list froze at admission, in bundle order, and the
+ *  records of its own item. Every recipient reads every live
  *  workflow-scope message and the messages addressed to it. */
 export const RecipientScopeSchema = Schema.Union([
   Schema.TaggedStruct("workflow", {
@@ -155,7 +148,6 @@ export const RecipientScopeSchema = Schema.Union([
   Schema.Struct({
     ...ItemScopeSchema.fields,
     sharedEntryIds: Schema.Array(NonEmpty),
-    bundleOrder: Schema.optionalKey(Schema.Literal(true)),
     /** The list's join remembers the earlier rounds of its repeat, so the
      *  item reads what they reported (refer to `RegisteredReducer.remembersRounds`). */
     earlierRounds: Schema.optionalKey(Schema.Literal(true)),
@@ -178,10 +170,9 @@ export type WorkflowMessageAddress = typeof AddressSchema.Type
 export const MessageAddressesSchema = Schema.NonEmptyArray(AddressSchema)
 
 /** The parts of an agent of the workflow tree that an address names: its
- *  tree id, the control node that runs it when that differs, and its item. */
+ *  node and its item. */
 export interface AddressedAgent {
   readonly id: string
-  readonly nodeId?: string
   readonly item?: { readonly nodeId: string }
 }
 
@@ -190,7 +181,7 @@ export interface AddressedAgent {
  *  is the agent that it names. */
 export function addressReachesAgent(addressedTo: readonly WorkflowMessageAddress[], agent: AddressedAgent): boolean {
   return addressedTo.some((address) => address._tag === "workflow"
-    || (address._tag === "item" ? agent.item?.nodeId === address.itemNodeId : (agent.nodeId ?? agent.id) === address.nodeId))
+    || (address._tag === "item" ? agent.item?.nodeId === address.itemNodeId : agent.id === address.nodeId))
 }
 
 /** One message to the workflow, with its address: the whole workflow for a
@@ -230,85 +221,6 @@ const StoredAddressedAddendumSchema = Schema.Struct({
 })
 export type StoredAddressedAddendum = typeof StoredAddressedAddendumSchema.Type
 
-// The stored shapes that builds before the agent lexicon recorded: `stepId` held
-// an attempt id, or an agent record key in a retired `step` address, `stepName` the
-// agent's name, and a `branch` scope named the list as `groupNodeId` and
-// the item as `branchNodeId`. `context.accumulated` versions 4 and 5 and
-// `step_context.input.added` versions 1 to 3 hold them. Readers convert each
-// to its current shape. Remove after 2027-04-30.
-const BranchScopeV1Schema = Schema.TaggedStruct("branch", {
-  groupNodeId: NonEmpty,
-  branchNodeId: NonEmpty,
-  key: NonEmpty,
-})
-const HandoffEntryV1Schema = Schema.Struct({
-  stepId: Schema.String, // stored key of version 1
-  stepName: Schema.String, // stored key of version 1
-  definitionId: NonEmpty,
-  workflowDefinitionId: NonEmpty,
-  recipientStepId: Schema.NullOr(Schema.String),
-  writes: Schema.mutable(Schema.Array(ArtifactContractSchema)),
-  timestamp: Schema.Number,
-  handoff: Schema.Record(Schema.String, Schema.Unknown),
-})
-const RequestAddendumV1Schema = Schema.Struct({
-  ...RequestAddendumSchema.fields,
-  readBy: Schema.Struct({ stepId: NonEmpty, stepName: NonEmpty, conversationId: NonEmpty }), // stored keys of version 1
-})
-const AddressV1Schema = Schema.Union([
-  Schema.TaggedStruct("workflow", {}),
-  BranchScopeV1Schema,
-  Schema.TaggedStruct("step", { nodeId: NonEmpty, stepId: NonEmpty }), // stored kind and key of version 1
-])
-const AddressedAddendumV1Schema = Schema.Struct({
-  ...AddressedAddendumV4Schema.fields,
-  addressedTo: Schema.NonEmptyArray(AddressV1Schema),
-})
-
-function itemScopeFromBranch(scope: typeof BranchScopeV1Schema.Type): ItemScope {
-  return { _tag: "item", listNodeId: scope.groupNodeId, itemNodeId: scope.branchNodeId, key: scope.key }
-}
-
-function currentAddress(address: typeof AddressV1Schema.Type): WorkflowMessageAddress {
-  switch (address._tag) {
-    case "branch": return itemScopeFromBranch(address)
-    case "step": return { _tag: "agent", nodeId: address.nodeId, definitionId: address.stepId } // stored kind and key of version 1
-    default: return address
-  }
-}
-
-function currentAddresses(addresses: typeof AddressedAddendumV1Schema.Type["addressedTo"]): readonly [WorkflowMessageAddress, ...WorkflowMessageAddress[]] {
-  const [first, ...rest] = addresses
-  return [currentAddress(first), ...rest.map(currentAddress)]
-}
-
-const ContextInputAddedV1FactSchema = defineFact({
-  type: "step_context.input.added",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: RequestAddendumV1Schema,
-})
-
-// v2: a parent reply that an item attempt read without a person's words.
-// It is list-local until the join. Version 1 is workflow scope. No writer
-// writes version 2 since messages record from their address (v3), so only
-// runs that an earlier build recorded hold it, and every reader folds it as
-// that build did.
-const ContextInputAddedV2FactSchema = defineFact({
-  type: "step_context.input.added",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ ...RequestAddendumV1Schema.fields, scope: BranchScopeV1Schema }),
-})
-
-// v3: a message to the workflow with its address.
-const ContextInputAddedV3FactSchema = defineFact({
-  type: "step_context.input.added",
-  version: 3,
-  actor: Schema.Literal("flywheel"),
-  payload: AddressedAddendumV1Schema,
-})
-
 // v4: a message that an agent read (`readBy`), or a message to the workflow
 // with its address (`addressedTo`), each in the agent lexicon. Each is its
 // own kind of record.
@@ -317,18 +229,6 @@ const ContextInputAddedV4FactSchema = defineFact({
   version: 4,
   actor: Schema.Literal("flywheel"),
   payload: Schema.Union([RequestAddendumSchema, AddressedAddendumV4Schema]),
-})
-
-// v5: a message to the workflow with its attachments, which every agent that
-// its address reaches receives. A message without attachments, and a message
-// that an agent read, keep the bytes of version 4. Version 5 holds the bytes
-// inline; no current writer records it, and the context fold reads it for
-// the life of the run's history, so it has no removal date.
-const AttachedContextInputAddedFactSchema = defineFact({
-  type: "step_context.input.added",
-  version: 5,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ ...AddressedAddendumV4Schema.fields, attachments: Schema.NonEmptyArray(ChatAttachmentSchema) }),
 })
 
 // v6: the attachments of an addressed message as references to their bytes
@@ -340,27 +240,8 @@ const StoredAttachedContextInputAddedFactSchema = defineFact({
   payload: Schema.Struct({ ...AddressedAddendumV4Schema.fields, attachments: Schema.NonEmptyArray(StoredAttachmentSchema) }),
 })
 
-// v3: accumulated entries carry canonical artifact contracts. The artifact
-// index is derived by the context projection and is not a second fact stream.
-// v4: entries carry the attempt they are addressed to. Current writers set
-// null; only a stored blocked attempt's blocker report names its reassessment,
-// and that reader is removed after 2027-04-03.
-const ContextAccumulatedV4FactSchema = defineFact({
-  type: "context.accumulated",
-  version: 4,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ entry: HandoffEntryV1Schema }),
-})
-
-// v5: the handoff entry of an item attempt, with its item scope.
-const ContextAccumulatedV5FactSchema = defineFact({
-  type: "context.accumulated",
-  version: 5,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ entry: HandoffEntryV1Schema, scope: BranchScopeV1Schema }),
-})
-
-// v6: the handoff entry in the agent lexicon. An entry of an item attempt
+// The handoff entry of an attempt. The artifact index is derived by the
+// context projection and is not a second fact stream. An entry of an item attempt
 // carries its item scope; an entry without one is workflow scope.
 const ContextAccumulatedFactSchema = defineFact({
   type: "context.accumulated",
@@ -375,14 +256,8 @@ export const WorkflowContextFactSchemas = [
   InheritedContextInputSeededFactSchema,
   AttachedContextInputSeededFactSchema,
   StoredAttachedContextInputSeededFactSchema,
-  ContextAccumulatedV4FactSchema,
-  ContextAccumulatedV5FactSchema,
   ContextAccumulatedFactSchema,
-  ContextInputAddedV1FactSchema,
-  ContextInputAddedV2FactSchema,
-  ContextInputAddedV3FactSchema,
   ContextInputAddedV4FactSchema,
-  AttachedContextInputAddedFactSchema,
   StoredAttachedContextInputAddedFactSchema,
 ] as const
 
@@ -437,30 +312,10 @@ export function buildContextAccumulatedFact(entry: HandoffEntry, scope: ItemScop
   return fact
 }
 
-/** The handoff entry of a stored `context.accumulated` fact, and the item
- *  scope of an entry that an item recorded, in the current shape. */
-interface AccumulatedRecord {
-  readonly entry: HandoffEntry
-  readonly scope: ItemScope | null
-}
-
-export function accumulatedEntry(fact: ContextAccumulatedFact): AccumulatedRecord {
-  switch (fact.version) {
-    case 6: return { entry: fact.payload.entry, scope: fact.payload.scope ?? null }
-    case 5: return { entry: currentEntry(fact.payload.entry), scope: itemScopeFromBranch(fact.payload.scope) }
-    case 4: return { entry: currentEntry(fact.payload.entry), scope: null }
-  }
-}
-
-function currentEntry({ stepId, stepName, recipientStepId, ...rest }: typeof HandoffEntryV1Schema.Type): HandoffEntry { // stored keys of version 1
-  return { entryId: stepId, agentName: stepName, recipientAttemptId: recipientStepId, ...rest } // stored keys of version 1
-}
-
-/** One stored request addendum in the current shape: a message that an
- *  agent read, with the item scope of a reply that an item read, or a
- *  message with its address. */
+/** One stored request addendum: a message that an agent read, or a message
+ *  with its address. */
 export type AddendumRecord =
-  | { readonly kind: "read"; readonly addendum: RequestAddendum; readonly scope: ItemScope | null }
+  | { readonly kind: "read"; readonly addendum: RequestAddendum }
   | { readonly kind: "addressed"; readonly addendum: AddressedAddendum }
 
 /** The inline attachments of stored ones, which the reader resolves from
@@ -468,21 +323,8 @@ export type AddendumRecord =
 export type HydrateAttachments = (stored: readonly [StoredAttachment, ...StoredAttachment[]]) => readonly [ChatAttachment, ...ChatAttachment[]]
 
 export function addendumRecord(fact: ContextInputAddedFact, hydrate: HydrateAttachments): AddendumRecord {
-  switch (fact.version) {
-    case 6: return { kind: "addressed", addendum: { ...fact.payload, attachments: hydrate(fact.payload.attachments) } }
-    case 5: return { kind: "addressed", addendum: fact.payload }
-    case 4: return "readBy" in fact.payload ? { kind: "read", addendum: fact.payload, scope: null } : { kind: "addressed", addendum: fact.payload }
-    case 3: return { kind: "addressed", addendum: { ...fact.payload, addressedTo: currentAddresses(fact.payload.addressedTo) } }
-    case 2: {
-      const { scope, ...addendum } = fact.payload
-      return { kind: "read", addendum: currentReader(addendum), scope: itemScopeFromBranch(scope) }
-    }
-    case 1: return { kind: "read", addendum: currentReader(fact.payload), scope: null }
-  }
-}
-
-function currentReader({ readBy, ...rest }: typeof RequestAddendumV1Schema.Type): RequestAddendum {
-  return { ...rest, readBy: { attemptId: readBy.stepId, agentName: readBy.stepName, conversationId: readBy.conversationId } } // stored keys of version 1
+  if (fact.version === 6) return { kind: "addressed", addendum: { ...fact.payload, attachments: hydrate(fact.payload.attachments) } }
+  return "readBy" in fact.payload ? { kind: "read", addendum: fact.payload } : { kind: "addressed", addendum: fact.payload }
 }
 
 /** Strictly decode a stored workflow context fact at its stored version. */

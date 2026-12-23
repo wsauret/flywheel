@@ -103,7 +103,7 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     const folded = outline()
     const loaded = view()
     if (untrack(target) !== undefined || folded === undefined || loaded === undefined) return
-    const place = workflowAgentPlace(loaded.tree, folded, opened.agentNodeId)
+    const place = workflowAgentPlace(folded, opened.agentNodeId)
     setTarget(place === undefined ? { agentNodeId: opened.agentNodeId, follow: true } : workflowAgentOpenTarget(place.agent))
   })
   createEffect(() => { const shown = target(); if (shown !== undefined) props.onShown?.(shown) })

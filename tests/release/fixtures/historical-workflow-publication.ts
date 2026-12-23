@@ -50,7 +50,7 @@ export function historicalWorkflowPublicationFacts(input: {
       payload: { workflowDefinitionId: "workflow", userRequest: description },
     },
     {
-      ...workflow, type: "workflow.control.initialized", version: 11,
+      ...workflow, type: "workflow.control.initialized", version: 12,
       payload: {
         control: {
           definitionIdentity: {

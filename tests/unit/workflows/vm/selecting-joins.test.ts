@@ -7,7 +7,6 @@ import { hashDefinition } from "../../../../src/workflows/provenance/definition-
 import { replayWorkflowControl, resumesFailedAgents } from "../../../../src/workflows/vm/recovery/fact-fold.js";
 import { attemptScope } from "../../../../src/workflows/vm/transitions/list-transitions.js";
 import { queuedAttempts } from "../../../../src/workflows/vm/graph/structural-admission.js";
-import { CURRENT_PROPOSAL_ENCODING } from "../../../../src/workflows/control-facts/events.js";
 import { validateWorkflowBootstrap } from "../../../../src/workflows/vm/recovery/bootstrap-validation.js";
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js";
 import { readWorkflowCompletionEvidence } from "../../../../src/workflows/vm/recovery/workflow-completion.js";
@@ -37,7 +36,7 @@ describe("selecting joins through the production host", () => {
     const reports: AccumulatedContext["priorHandoff"][] = [];
     const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (input, active) => {
       if (input.definitionId === "report") {
-        const context = await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope });
+        const context = await vm.workflowStores().contextStore.getContext({ scope: input.scope });
         reports.push(context.priorHandoff);
       }
       if (input.definitionId === "checks") verified.push(input.item);
@@ -88,7 +87,7 @@ describe("selecting joins through the production host", () => {
     const { control, queue } = vm.freshViews();
     expect(replayWorkflowControl(events)).toEqual(control);
     const tree = queue?.tree;
-    expect(tree).toEqual(workflowTree(control, (id) => queue!.attempts.find(({ definitionId }) => definitionId === id)!.name));
+    expect(tree).toEqual(workflowTree(control));
     expect(listJoin(tree, FINDINGS_REVIEWS)).toEqual({
       reducer: "dedupe@2", state: "settled", slots: 3, completed: 2, failed: 1, pending: 0, missing: 0, selection: { verb: "kept", kept: 2, dropped: 1 },
     });
@@ -120,7 +119,7 @@ describe("selecting joins through the production host", () => {
     const lanes: { readonly item: unknown; readonly vote: unknown }[] = [];
     const seen = new Map<string, AccumulatedContext>();
     const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (input, active) => {
-      if (input.definitionId === "report") seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope }));
+      if (input.definitionId === "report") seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ scope: input.scope }));
       if (input.definitionId === "checks") lanes.push({ item: input.item, vote: input.vote });
       else expect(input.vote).toBeUndefined();
       const outcome = votesAnswer(input.attemptId);
@@ -163,7 +162,7 @@ describe("selecting joins through the production host", () => {
     const { control, queue } = vm.freshViews();
     expect(replayWorkflowControl(events)).toEqual(control);
     const tree = queue?.tree;
-    expect(tree).toEqual(workflowTree(control, (id) => queue!.attempts.find(({ definitionId }) => definitionId === id)!.name));
+    expect(tree).toEqual(workflowTree(control));
     const votes = tree?.nodes.flatMap((node) => node.kind === "agent" && node.parentId === `${VOTES_CHECKS}:phase:1` && node.item !== undefined ? [node.item] : []);
     expect(votes?.map(({ key, label }) => [key, label])).toEqual([
       ["F1#1", "Finding F1 #1"], ["F1#2", "Finding F1 #2"], ["F1#3", "Finding F1 #3"],
@@ -230,7 +229,7 @@ describe("joins of named agents through the production host", () => {
     await vm.initialize();
     const seen = new Map<string, AccumulatedContext>();
     const result = await mapHost(vm, "launch", async (input, active) => {
-      seen.set(input.definitionId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope }));
+      seen.set(input.definitionId, await vm.workflowStores().contextStore.getContext({ scope: input.scope }));
       return {
         kind: "success", attemptId: input.attemptId, conversationId: active.conversationId,
         handoff: { summary: `${input.definitionId} done` }, reassessment: null,
@@ -317,7 +316,7 @@ describe("the Resume of a run whose item agent failed", () => {
       runs.push(label);
       const run = runs.filter((entry) => entry === label).length;
       if (input.definitionId === "direct") {
-        seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope, nodeId: input.logicalNodeId }));
+        seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ scope: input.scope, nodeId: input.logicalNodeId }));
       }
       if (label === "review:b" && run === 1) {
         return { kind: "fatal", attemptId: input.attemptId, reason: "provider rejected the request", conversationId: active.conversationId };
@@ -438,11 +437,11 @@ describe("the Resume of a run whose repeats read a refolded join", () => {
 
     // A later round of the new run reads the earlier rounds of that run only.
     const second = control.attempts.find(({ logicalNodeId }) => logicalNodeId === "rounds:node:4:run:2:round:2:node:1")!;
-    const shared = attemptScope(control, second, CURRENT_PROPOSAL_ENCODING).sharedEntryIds ?? [];
+    const shared = attemptScope(control, second).sharedEntryIds ?? [];
     expect(shared.filter((id) => id.startsWith("rounds:node:4:"))).toEqual(["rounds:node:4:run:2:round:1:node:1:attempt:1"]);
     // A reader after the repeat reads the rounds of its new run only.
     const report = control.attempts.findLast(({ definitionId }) => definitionId === "report")!;
-    expect((attemptScope(control, report, CURRENT_PROPOSAL_ENCODING).sharedEntryIds ?? []).filter((id) => id.startsWith("rounds:node:4:"))).toEqual(["rounds:node:4:run:2:round:1:node:1:attempt:1", "rounds:node:4:run:2:round:2:node:1:attempt:1"]);
+    expect((attemptScope(control, report).sharedEntryIds ?? []).filter((id) => id.startsWith("rounds:node:4:"))).toEqual(["rounds:node:4:run:2:round:1:node:1:attempt:1", "rounds:node:4:run:2:round:2:node:1:attempt:1"]);
 
     // The attempts of the earlier runs count toward no limit.
     expect(control.attempts).toHaveLength(16);

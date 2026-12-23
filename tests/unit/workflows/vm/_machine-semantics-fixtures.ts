@@ -1,35 +1,37 @@
 import { expect } from "bun:test";
 import type { WorkflowTransitionResult } from "../../../../src/workflows/vm/control/commands.js";
 import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js";
-import type { FollowUpV10 } from "../../../../src/workflows/control-facts/graph-types.js";
 import {
   replayDecodedWorkflow,
   transitionDecodedWorkflow,
 } from "../../../../src/workflows/vm/control/transition.js";
 
-export const ownership = { _tag: "workflow", workflowDefinitionId: "semantic" } as const;
+/** An identity with one entry for each agent record. */
+export function testIdentity(workflowDefinitionId: string, definitionIds: readonly string[]): CommittedWorkflowControl["definitionIdentity"] {
+  const hash = "b".repeat(64);
+  return {
+    workflowDefinitionId, vmVersion: "2", skills: [], personas: [], graphSha256: "a".repeat(64),
+    steps: definitionIds.map((stepId) => ({ stepId, policySha256: hash, contentSha256: hash, outputSha256: hash })), // stored keys
+  };
+}
+
+const ownership = { _tag: "workflow", workflowDefinitionId: "semantic" } as const;
 
 export function runningControl(options: {
   retry?: { max: number; stuck: boolean } | null;
-  then?: FollowUpV10 | null;
   resumeRevertCount?: number;
   conversationId?: string | null;
 } = {}): CommittedWorkflowControl {
   return {
-    definitionIdentity: {
-      workflowDefinitionId: "semantic", workflowSha256: "a".repeat(64),
-      bindings: ["follow", "nested", "work"].map((bindingId) => ({ bindingId, sha256: "b".repeat(64) })),
-      vmVersion: "1", handoffRegistry: [], skills: [], personas: [],
-    },
+    definitionIdentity: testIdentity("semantic", ["work"]),
     workflowName: "Semantic",
     graph: {
       nodes: [{
         kind: "agent", id: "node", workflowDefinitionId: "semantic", order: 0, ownership,
         state: { _tag: "running" }, definitionId: "work", name: "Work",
         retry: options.retry ?? null, condition: null,
-        ...(options.then ? { followUpV10: options.then } : {}),
       }],
-      dependencies: [], joins: [], budgets: [],
+      dependencies: [], joins: [],
     },
     attempts: [{
       id: "attempt", logicalNodeId: "node", workflowDefinitionId: "semantic", definitionId: "work",

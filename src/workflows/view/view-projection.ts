@@ -2,9 +2,7 @@ import { createEventProjection, parseProjectionFact, reduceEvents } from "../../
 import { heldProjection } from "../../infra/substrate/projection/projection-registry.js"
 import type { AsyncEventStateReadSurface, StoredFact } from "../../infra/substrate/store/event-store-types.js"
 import { InvariantViolation } from "../../infra/guards/invariant.js"
-import { Schema } from "effect"
-import { attemptIdOf, parseWorkflowQueueFact } from "./view-facts.js"
-import { attemptRowFromV9, mutationFromV9, WorkflowRowsSchema, workflowRowsFromV9, type WorkflowPlanSchema, type WorkflowTreeV1Schema } from "./schemas.js"
+import { parseWorkflowQueueFact } from "./view-facts.js"
 import type { AttemptRow, AttemptStatus, MutationLogEntry, WorkflowView } from "./types.js"
 import type { WorkflowTree, WorkflowTreeNode } from "../../protocol/session/workflow-view-protocol-types.js"
 import { workflowProjectionBoundary } from "../control-facts/session-fact-source.js"
@@ -26,17 +24,17 @@ export interface UnreadableRowFact {
 
 export interface QueueProjectionState extends Record<string, unknown> {
   queue: RawQueue | null
-  /** Identity of retained tree evidence, shared by row-only live changes. */
-  historicalTreeSource?: object
-  /** The last tree the run recorded: a current one, or one before version
-   *  4, which the reader rebuilds from control. */
-  tree?: { readonly version: 4; readonly tree: WorkflowTree } | { readonly version: 1 | 2 | 3; readonly tree: typeof WorkflowTreeV1Schema.Type }
+  /** Identity of the facts that decide the tree, shared by row-only live
+   *  changes, so a tree that the reader rebuilds is rebuilt once. */
+  treeSource?: object
+  /** The last tree the run recorded. Absent when this build cannot read it,
+   *  and the reader then rebuilds it from control. */
+  tree?: WorkflowTree
   /** The newest change of each node since the last tree, by node id, and
    *  the current agent that the newest change named. They replace the
    *  nodes of the tree that the reader holds: the stored one, or the one it
    *  rebuilds from control. */
   treeChanges?: { readonly nodes: ReadonlyMap<string, WorkflowTreeNode>; readonly currentAgentNodeId: string | null }
-  historicalPlan?: typeof WorkflowPlanSchema.Type
   unreadableRows?: UnreadableRowFact
 }
 
@@ -48,13 +46,11 @@ export const QUEUE_FACT_TYPES = [
   "queue.deleted",
   "queue.mutated",
   "queue.state.changed",
-  "queue.plan.changed",
   "queue.tree.changed",
   "queue.tree.node.changed",
   "step.status.changed",
   "step.resume_state.recorded",
   "step.resume_revert.recorded",
-  "follow_up.resume_state.recorded",
 ] as const
 
 export const QUEUE_STATUS_FACT_TYPES = [
@@ -96,9 +92,9 @@ function initialState(): QueueProjectionState {
 }
 
 /** The workflow view's salvage rules for a fact whose body this build cannot
- *  read. The fact keeps its bytes. The tree, its node changes, and the plan
- *  only describe control, so an unreadable one folds as absent and the view rebuilds the
- *  tree from control, as it does for a run that never recorded one. A tool
+ *  read. The fact keeps its bytes. The tree and its node changes only
+ *  describe control, so an unreadable one folds as absent and the view
+ *  rebuilds the tree from control. A tool
  *  use count only decorates an attempt row, so an unreadable attempt outcome
  *  leaves the row as it was. Any other fact holds rows that no other fact
  *  restates, so the view records the fact as a typed gap and is unavailable
@@ -111,11 +107,7 @@ function salvageUnreadableQueueFact(state: QueueProjectionState, event: StoredFa
     case "queue.tree.changed":
     case "queue.tree.node.changed": {
       const { tree: _tree, treeChanges: _changes, ...rest } = state
-      return { ...rest, historicalTreeSource: {} }
-    }
-    case "queue.plan.changed": {
-      const { historicalPlan: _plan, ...rest } = state
-      return { ...rest, historicalTreeSource: {} }
+      return { ...rest, treeSource: {} }
     }
     case "attempt.succeeded":
     case "attempt.failed":
@@ -148,32 +140,23 @@ function reduceQueueEvent(state: QueueProjectionState, event: StoredFact): Queue
 
   switch (fact.type) {
     case "queue.created":
-      return { queue: fact.version === 9 ? workflowRowsFromV9(fact.payload.queue) : Schema.decodeUnknownSync(WorkflowRowsSchema, { onExcessProperty: "error" })(fact.payload.rows), historicalTreeSource: {} }
+      return { queue: fact.payload.rows, treeSource: {} }
     case "queue.deleted":
       return { queue: null }
     case "queue.mutated":
-      return { ...state, historicalTreeSource: {}, queue: applyMutation(requireQueue(state.queue, event), fact.version === 9
+      return { ...state, treeSource: {}, queue: applyMutation(requireQueue(state.queue, event), fact.version === 10
         ? {
-          mutation: mutationFromV9(fact.payload.mutation),
-          insertions: contiguousInsertions(fact.payload.insertedSteps?.map(attemptRowFromV9), fact.payload.insertIndex),
-          ...(fact.payload.removedStepIds === undefined ? {} : { removedAttemptIds: fact.payload.removedStepIds }),
+          mutation: fact.payload.mutation,
+          insertions: contiguousInsertions(fact.payload.insertedAttempts, fact.payload.insertIndex),
+          ...(fact.payload.removedAttemptIds === undefined ? {} : { removedAttemptIds: fact.payload.removedAttemptIds }),
         }
-        : fact.version === 10
-          ? {
-            mutation: fact.payload.mutation,
-            insertions: contiguousInsertions(fact.payload.insertedAttempts, fact.payload.insertIndex),
-            ...(fact.payload.removedAttemptIds === undefined ? {} : { removedAttemptIds: fact.payload.removedAttemptIds }),
-          }
-          : fact.payload) }
+        : fact.payload) }
     case "queue.state.changed":
-      return { ...state, queue: applyRunState(requireQueue(state.queue, event), fact.payload.status, fact.payload.cursor, fact.version === 1 ? fact.payload.maxSteps : fact.payload.maxAttempts) }
-    case "queue.plan.changed":
-      requireQueue(state.queue, event)
-      return { ...state, historicalPlan: fact.payload.plan, historicalTreeSource: {} }
+      return { ...state, queue: applyRunState(requireQueue(state.queue, event), fact.payload.status, fact.payload.cursor, fact.payload.maxAttempts) }
     case "queue.tree.changed": {
       requireQueue(state.queue, event)
       const { treeChanges: _changes, ...rest } = state
-      return { ...rest, historicalTreeSource: {}, tree: fact.version === 4 ? { version: 4, tree: fact.payload.tree } : { version: fact.version, tree: fact.payload.tree } }
+      return { ...rest, treeSource: {}, tree: fact.payload.tree }
     }
     case "queue.tree.node.changed": {
       requireQueue(state.queue, event)
@@ -182,17 +165,15 @@ function reduceQueueEvent(state: QueueProjectionState, event: StoredFact): Queue
       return { ...state, treeChanges: { nodes, currentAgentNodeId: fact.payload.currentAgentNodeId } }
     }
     case "step.status.changed":
-      return { ...state, queue: updateAttempt(requireQueue(state.queue, event), attemptIdOf(fact), event, (attempt) => timedStatus(attempt, fact.payload.status, event.timestamp)) }
+      return { ...state, queue: updateAttempt(requireQueue(state.queue, event), fact.payload.attemptId, event, (attempt) => timedStatus(attempt, fact.payload.status, event.timestamp)) }
     case "step.resume_state.recorded":
-      return { ...state, queue: updateResumeState(requireQueue(state.queue, event), attemptIdOf(fact), fact.payload.conversationId, event) }
+      return { ...state, queue: updateResumeState(requireQueue(state.queue, event), fact.payload.attemptId, fact.payload.conversationId, event) }
     case "step.resume_revert.recorded":
       return { ...state, queue: updateAttempt(requireQueue(state.queue, event), fact.payload.attemptId, event, (attempt) => ({ ...attempt, resumeRevertCount: fact.payload.count })) }
-    case "follow_up.resume_state.recorded":
-      return { ...state, queue: applyFollowUpResumeState(requireQueue(state.queue, event), fact.payload.conversationId) }
   }
 }
 
-const SETTLED_ATTEMPT_STATUSES: ReadonlySet<AttemptStatus> = new Set(["completed", "failed", "skipped", "blocked"])
+const SETTLED_ATTEMPT_STATUSES: ReadonlySet<AttemptStatus> = new Set(["completed", "failed", "skipped"])
 
 /** The attempt with its new status and the time the status changed. An
  *  attempt keeps the time it first ran across an interrupt, so its duration
@@ -201,13 +182,6 @@ function timedStatus(attempt: AttemptRow, status: AttemptStatus, timestamp: numb
   const { completedAt: _completedAt, ...unsettled } = attempt
   if (SETTLED_ATTEMPT_STATUSES.has(status)) return { ...unsettled, status, completedAt: timestamp }
   return status === "running" ? { ...unsettled, status, startedAt: attempt.startedAt ?? timestamp } : { ...unsettled, status }
-}
-
-function applyFollowUpResumeState(queue: RawQueue, conversationId: string | null): RawQueue {
-  const next = cloneQueue(queue)
-  if (conversationId === null) delete next.followUpConversationId
-  else next.followUpConversationId = conversationId
-  return next
 }
 
 function missingQueue(event: StoredFact): InvariantViolation {
@@ -237,9 +211,8 @@ function requireAttempt(queue: RawQueue, attemptId: string, event: StoredFact): 
   })
 }
 
-/** The insertions of a version 9 or 10 fact, which stored its rows as one
- *  run at one index and appended them when it stored no index. Remove after
- *  2027-04-30 with those versions. */
+/** The insertions of a version 10 fact, which stored its rows as one run at
+ *  one index and appended them when it stored no index. */
 function contiguousInsertions(attempts: readonly AttemptRow[] | undefined, insertIndex: number | undefined): readonly { index: number; attempt: AttemptRow }[] {
   return (attempts ?? []).map((attempt, offset) => ({ index: (insertIndex ?? Number.MAX_SAFE_INTEGER) + offset, attempt }))
 }
@@ -268,12 +241,12 @@ function applyMutation(
   return next
 }
 
-function applyRunState(queue: RawQueue, status: WorkflowView["status"], cursor: number, maxAttempts: number | null | undefined): RawQueue {
+function applyRunState(queue: RawQueue, status: WorkflowView["status"], cursor: number, maxAttempts: number | null): RawQueue {
   const next = cloneQueue(queue)
   next.status = status
   next.cursor = cursor
   if (maxAttempts === null) delete next.maxAttempts
-  else if (maxAttempts !== undefined) next.maxAttempts = maxAttempts
+  else next.maxAttempts = maxAttempts
   return next
 }
 

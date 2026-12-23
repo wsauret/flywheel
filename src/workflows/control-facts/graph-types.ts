@@ -1,13 +1,11 @@
 import { Schema } from "effect";
 import { ArtifactContractSchema } from "../schema/artifact-contracts.js";
-import { FieldMapSchema, PreQuoteFieldMapSchema, type FieldMap } from "../output-contract/grammar.js";
+import { FieldMapSchema } from "../output-contract/grammar.js";
 import { VotesSchema } from "../schema/workflow-schema.js";
 import { TurnBudgetSchema } from "../../infra/definitions/turn-budget.js";
 
-// The graph of committed workflow control, version 11. Its node
-// kinds are `agent`, `phase`, `list`, `item`, and `repeat`; `while` and
-// `for` remain only as history arms of control that a build before phases
-// launched, which strict replay and Resume still execute.
+// The graph of committed workflow control. Its node kinds are `agent`,
+// `phase`, `list`, `item`, and `repeat`.
 
 const IdSchema = Schema.NonEmptyString;
 const NonNegativeIntSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -15,8 +13,8 @@ const PositiveIntSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const AuthoredIterationLimitSchema = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }));
 
 // The owner of a node or an attempt. Every arm except `workflow` names the
-// owning container node `parentNodeId`. `phase` is a phase of named agents,
-// or a phase container of control from before phases; `phaseId` is its id.
+// owning container node `parentNodeId`. `phase` is a phase of named agents;
+// `phaseId` is its id.
 // `list` owns the item nodes of one phase over a list, and `outputId` names
 // the phase whose output the list's join is. `item` owns the agent nodes of
 // one item, and `key` is the item key. `round` owns the nodes of one round
@@ -76,46 +74,19 @@ const GraphNodeStateSchema = Schema.Union([
   }),
 ]);
 
-// A blocked attempt is durable and immutable: its handoff is the canonical
-// evidence for why the work stopped, and only a lineage-linked corrective
-// attempt can settle the logical node it belongs to.
 const attemptStateSchema = <Failed extends Schema.Struct.Fields>(failed: Failed) => Schema.Union([
   Schema.TaggedStruct("pending", {}),
   Schema.TaggedStruct("running", {}),
   Schema.TaggedStruct("completed", {}),
-  Schema.TaggedStruct("blocked", { reason: Schema.String }),
   Schema.TaggedStruct("failed", failed),
   Schema.TaggedStruct("skipped", { reason: Schema.String }),
 ]);
-// Remove after 2027-05-29. The attempt state of control version 12 and
-// earlier, which predates the budget-end mark.
+// Remove after 2027-05-29. The attempt state of control version 12, which
+// predates the budget-end mark.
 const AttemptStateV12Schema = attemptStateSchema({ reason: Schema.String });
 // `budgetEnded` marks a failure after the run ended at its turn budget,
 // which a Resume reopens with no budget (PI-AGENT-019).
 const AttemptStateSchema = attemptStateSchema({ reason: Schema.String, budgetEnded: Schema.optionalKey(Schema.Literal(true)) });
-
-// One executable position of a history node: the record it runs.
-const StepPositionSchema = Schema.Struct({
-  step: IdSchema, // stored key of control v10
-});
-
-type StepPosition = typeof StepPositionSchema.Type;
-
-/** The `then` chain of an agent node of control from before phases: the
- *  record that ran after the node's own attempt, when its `when` field was
- *  not empty. History only. Remove after 2027-04-30. */
-export interface FollowUpV10 extends StepPosition {
-  readonly when: string | null;
-  readonly then: FollowUpV10 | null;
-}
-
-const FollowUpV10Schema: Schema.Codec<FollowUpV10> = Schema.suspend(
-  (): Schema.Codec<FollowUpV10> => Schema.Struct({
-    ...StepPositionSchema.fields,
-    when: Schema.NullOr(Schema.String),
-    then: Schema.NullOr(FollowUpV10Schema),
-  }),
-);
 
 /** How often an agent's failed handoff tries again, and whether it stops
  *  when the failure repeats word for word. */
@@ -124,10 +95,10 @@ const RetryControlSchema = Schema.Struct({
   stuck: Schema.Boolean,
 });
 
-/** Why an attempt exists: compile queued it, it retries another, a
- *  reassessment added it, an expansion added it for an item (`ordinal` is
- *  the 1-based manifest position of the item), a repeat added it for a round
- *  (`index` is the 1-based round), or a history `then` chain added it. */
+/** Why an attempt exists: compile queued it, it retries or continues
+ *  another, an expansion added it for an item (`ordinal` is
+ *  the 1-based manifest position of the item), or a repeat added it for a
+ *  round (`index` is the 1-based round). */
 export const AttemptProvenanceSchema = Schema.Union([
   Schema.TaggedStruct("authored", {}),
   Schema.TaggedStruct("retry", {}),
@@ -136,12 +107,8 @@ export const AttemptProvenanceSchema = Schema.Union([
     chargeAttemptId: IdSchema,
     sourceConversationId: Schema.NullOr(IdSchema),
   }),
-  Schema.TaggedStruct("reassessment", {}),
   Schema.TaggedStruct("item", { ordinal: PositiveIntSchema }),
   Schema.TaggedStruct("round", { index: PositiveIntSchema }),
-  // History only: the next record of a `then` chain or of a `for` body in
-  // control from before phases. Remove after 2027-04-30.
-  Schema.TaggedStruct("followUpV10", {}),
 ]);
 
 /** When a phase runs: when a node completed, or when a field of its output
@@ -167,31 +134,6 @@ const AgentNodeSchema = Schema.Struct({
   name: IdSchema,
   retry: Schema.NullOr(RetryControlSchema),
   condition: Schema.NullOr(ConditionSchema),
-  /** The `then` chain of a node of control from before phases. History
-   *  only; absent on every node a phase-grammar compile emits. */
-  followUpV10: Schema.optionalKey(FollowUpV10Schema),
-});
-
-// A `while` loop of control from before phases: every body record runs as
-// an attempt of this one node. History only; remove after 2027-04-30.
-const WhileNodeV10Schema = Schema.Struct({
-  kind: Schema.Literal("while"),
-  ...LogicalNodeFields,
-  evaluator: Schema.Struct({ step: IdSchema, field: IdSchema }), // stored key of control v10
-  body: Schema.NonEmptyArray(StepPositionSchema),
-  maxIterations: AuthoredIterationLimitSchema,
-  detectStuck: Schema.Boolean,
-  iteration: PositiveIntSchema,
-  priorNormalizedSignal: Schema.NullOr(Schema.String),
-});
-
-// A `for` loop of control from before phases: the body runs as attempts of
-// this one node, once for each item. History only; remove after 2027-04-30.
-const ForNodeV10Schema = Schema.Struct({
-  kind: Schema.Literal("for"),
-  ...LogicalNodeFields,
-  source: Schema.Struct({ step: IdSchema, field: IdSchema }), // stored key of control v10
-  body: Schema.NonEmptyArray(StepPositionSchema),
 });
 
 /** The counts a settled join keeps in control. The full reducer output is
@@ -208,24 +150,21 @@ export const ReducerSummarySchema = Schema.Struct({
  *  contract because a fold cannot read the definition: strict replay
  *  re-derives every fold from the stored facts alone, and a resumed run
  *  folds against the contract that it launched with. */
-const joinReducerFields = (contract: Schema.Codec<FieldMap>) => ({
+const JoinReducerV13Schema = Schema.Struct({
   id: IdSchema,
   version: PositiveIntSchema,
   params: Schema.Record(Schema.String, Schema.Json),
-  contract,
+  contract: FieldMapSchema,
 });
 
 const JoinReducerSchema = Schema.Struct({
-  ...joinReducerFields(FieldMapSchema),
+  ...JoinReducerV13Schema.fields,
   /** The list that seeds the join's first fold: a list field of a node
    *  outside every repeat, which compilation resolved from the reducer's
-   *  seed parameter. Absent for a join without a seed. */
+   *  seed parameter. Absent for a join without a seed, and in control version
+   *  13 and earlier. */
   seed: Schema.optionalKey(Schema.Struct({ nodeId: IdSchema, field: Schema.NonEmptyString })),
 });
-
-// Remove after 2027-06-02. The pinned reducer of control version 13 and
-// earlier, before the `quote` field type and seeds.
-const JoinReducerV13Schema = Schema.Struct(joinReducerFields(PreQuoteFieldMapSchema));
 
 /** The schema of the pinned reducer that a version's joins carry. */
 type JoinGrammar = typeof JoinReducerSchema | typeof JoinReducerV13Schema;
@@ -251,11 +190,10 @@ const phaseJoinSchema = <Reducer extends JoinGrammar, Settlement extends Settlem
   settlement: Schema.NullOr(settlement),
 });
 
-// A phase of named agents, or a phase container of control from before
-// phases. It holds no attempt. It opens when its prerequisites complete,
-// which lets its agents run, and it settles when every agent is terminal: a
-// phase with a join completes when its join folds, and any other phase fails
-// when an agent failed.
+// A phase of named agents. It holds no attempt. It opens when its
+// prerequisites complete, which lets its agents run, and it settles when
+// every agent is terminal: a phase with a join completes when its join folds,
+// and any other phase fails when an agent failed.
 const phaseNodeSchema = <Reducer extends JoinGrammar, Settlement extends SettlementGrammar>(reducer: Reducer, settlement: Settlement) => Schema.Struct({
   kind: Schema.Literal("phase"),
   ...LogicalNodeFields,
@@ -360,7 +298,7 @@ const RepeatLoopSchema = Schema.Union([
      *  length of the list that the launch passed. Null when a registered
      *  workflow's list declares no `max`: the repeat then holds as many
      *  items as the list has when it opens, and the attempt limit bounds
-     *  them, as it bounded a `for` of a build before phases. */
+     *  them. */
     width: Schema.NullOr(NonNegativeIntSchema),
     reassess: Schema.NullOr(IdSchema),
     items: Schema.NullOr(Schema.Array(Schema.Json)),
@@ -383,8 +321,6 @@ const logicalNodeSchema = <Reducer extends JoinGrammar, Settlement extends Settl
   listNodeSchema(reducer, settlement),
   ItemNodeSchema,
   RepeatNodeSchema,
-  WhileNodeV10Schema,
-  ForNodeV10Schema,
 ]);
 
 /** One problem of a handoff, located by its dotted JSON path. */
@@ -415,28 +351,26 @@ export const AttemptSchema = Schema.Struct({
    *  control recorded before 2026-11-11. */
   handoffIssues: Schema.optionalKey(Schema.Array(HandoffIssueSchema)),
   priorRetryFeedback: Schema.NullOr(Schema.String),
-  /** The item of an attempt of a repeat over items, or of a `for` loop of
-   *  control from before phases. */
+  /** The item of an attempt of a repeat over items. */
   item: Schema.Json,
   /** The turn budget of the attempt: the one that an explicit Resume gave
    *  the attempt it opened, or else the effective budget that its start
    *  resolved from its record's `max_llm_calls` and its persona
    *  (PI-AGENT-019, PI-AGENT-139). Recovery runs the attempt with it
-   *  (ARCH-RUNTIME-003). Absent in every attempt of control version 12 and
-   *  earlier, and in a pending attempt that no Resume budgeted. */
+   *  (ARCH-RUNTIME-003). Absent in every attempt of control version 12, and
+   *  in a pending attempt that no Resume budgeted. */
   turnBudget: Schema.optionalKey(TurnBudgetSchema),
 });
 
-// Remove after 2027-05-29. The attempt of control version 12 and earlier,
-// which predates turn budgets and the budget-end mark.
+// Remove after 2027-05-29. The attempt of control version 12, which predates
+// turn budgets and the budget-end mark.
 const { turnBudget: _turnBudget, ...AttemptV12Fields } = AttemptSchema.fields;
 export const AttemptV12Schema = Schema.Struct({ ...AttemptV12Fields, state: AttemptStateV12Schema });
 
 const ATTEMPT_ID_INFIX = ":attempt:";
 
 /** The id of a node's attempt with the given sequence. Compilation,
- *  insertion, retry, and expansion name every attempt this way; only a
- *  reassessment of control from before phases names its own attempts. */
+ *  insertion, retry, and expansion name every attempt this way. */
 export function attemptIdOf(nodeId: string, sequence: number): string {
   return `${nodeId}${ATTEMPT_ID_INFIX}${sequence}`;
 }
@@ -495,30 +429,17 @@ const CollectAllJoinSchema = Schema.Struct({
   requiredNodeIds: Schema.Array(IdSchema),
 });
 
-// The structural limits that a phase container of control from before
-// phases declared. History only: no phase-grammar compile emits a budget,
-// so only a graph that normalized from control of version 10 or earlier
-// holds `budgets`. Remove after 2027-04-30.
-const ParentBudgetSchema = Schema.Struct({
-  parentNodeId: IdSchema,
-  limits: Schema.Struct({
-    nodes: Schema.optionalKey(PositiveIntSchema),
-    depth: Schema.optionalKey(PositiveIntSchema),
-  }),
-});
-
 /** The graph whose joins pin the reducer that `reducer` decodes. */
 const workflowGraphSchema = <Reducer extends JoinGrammar, Settlement extends SettlementGrammar>(reducer: Reducer, settlement: Settlement) => Schema.Struct({
   nodes: Schema.Array(logicalNodeSchema(reducer, settlement)),
   dependencies: Schema.Array(DependencyEdgeSchema),
   joins: Schema.Array(CollectAllJoinSchema),
-  budgets: Schema.optionalKey(Schema.Array(ParentBudgetSchema)),
 });
 
 export const WorkflowGraphSchema = workflowGraphSchema(JoinReducerSchema, JoinSettlementSchema);
 
 // Remove after 2027-06-02. The graph of control version 13 and earlier,
-// whose pinned joins predate the `quote` field type, seeds, and records.
+// whose pinned joins predate seeds and records.
 export const WorkflowGraphV13Schema = workflowGraphSchema(JoinReducerV13Schema, ReducerSummarySchema);
 
 /** One graph change of a list expansion, which `group.expanded@3` records
@@ -540,7 +461,6 @@ export type PhaseNode = Extract<LogicalNode, { readonly kind: "phase" }>;
 export type ListNode = Extract<LogicalNode, { readonly kind: "list" }>;
 export type ItemNode = typeof ItemNodeSchema.Type;
 export type RepeatNode = typeof RepeatNodeSchema.Type;
-export type RetryControl = typeof RetryControlSchema.Type;
 
 /** The most agents of one phase of a list: one for each item of its width,
  *  times its votes. Admission, the worst case, and the verifier count them

@@ -43,7 +43,6 @@ const WorkflowTreeSchema: Schema.Codec<WorkflowTree> = Schema.Struct({
       currentAttemptId: Schema.optionalKey(Schema.String),
       evidence: Schema.optionalKey(Schema.Struct({ summary: Schema.optionalKey(Schema.String), contractIssues: Schema.optionalKey(Schema.Struct({ count: Count, lines: Schema.Array(Schema.String) })) })),
       item: Schema.optionalKey(Schema.Struct({ nodeId: Schema.String, key: Schema.String, label: Schema.String, ordinal: Count, text: Schema.String })),
-      nodeId: Schema.optionalKey(Schema.String), waitsOn: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
     Schema.Struct({
       ...node, kind: Schema.Literal("repeat"),
@@ -56,7 +55,7 @@ const FrontendAttemptSchema = Schema.Struct({
   id: Schema.String, definitionId: Schema.String, briefId: Schema.String, name: Schema.String,
   agentNodeId: Schema.optionalKey(Id),
   persona: Schema.optionalKey(Schema.Struct({ id: Schema.String, roles: Schema.Array(Schema.String) })),
-  status: Schema.Literals(["pending", "running", "completed", "blocked", "failed", "skipped"]),
+  status: Schema.Literals(["pending", "running", "completed", "failed", "skipped"]),
   startedAt: Schema.optionalKey(Schema.Number), completedAt: Schema.optionalKey(Schema.Number), toolUses: Schema.optionalKey(Count),
   sessionId: Schema.optionalKey(Id),
   conversationId: Schema.optionalKey(Id),
@@ -97,7 +96,7 @@ const usage = Schema.Struct({
   totalInputTokens: Schema.Number, totalOutputTokens: Schema.Number,
 })
 const change = Schema.Struct({
-  component: Schema.Literals(["workflow", "graph", "agent", "version", "skill", "persona"]),
+  component: Schema.Literals(["graph", "agent", "version", "skill", "persona"]),
   id: Schema.optionalKey(Schema.String), aspect: Schema.optionalKey(Schema.Literals(["policy", "content", "output"])),
 })
 const WorkflowDetailSchema = Schema.Struct({

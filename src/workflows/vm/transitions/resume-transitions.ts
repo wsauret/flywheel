@@ -40,7 +40,7 @@ export function reopenFailedNodes(control: CommittedWorkflowControl, encoding: W
   for (let grew = true; grew;) {
     const caused = control.graph.nodes.filter((node) => !reopened.has(node.id) && causedByReopened(node));
     for (const { id } of caused) reopened.add(id);
-    const reruns = encoding < 14 ? [] : rerunReaders(control, encoding, reopened, refolded, rerun, readers);
+    const reruns = encoding < 14 ? [] : rerunReaders(control, reopened, refolded, rerun, readers);
     for (const id of reruns) {
       reopened.add(id);
       rerun.add(id);
@@ -63,14 +63,11 @@ export function reopenFailedNodes(control: CommittedWorkflowControl, encoding: W
       history.set(node.id, { owner, reason: node.ownership._tag === "round" ? "Its repeat ran again" : "Its list ran again" });
     }
   }
-  const attempts = control.attempts.flatMap((attempt, index): readonly Attempt[] => {
+  const attempts = control.attempts.flatMap((attempt): readonly Attempt[] => {
     if (history.has(attempt.logicalNodeId)) return [attempt];
     if (rerun.has(attempt.logicalNodeId)) return attempt === lastRunAttempt(control, attempt.logicalNodeId) ? [attempt, withTurnBudget(continuationAttempt(control, attempt, true), turnBudget)] : [attempt];
-    const failed = retried.get(attempt.logicalNodeId);
-    if (failed === undefined || index < control.attempts.indexOf(failed)) return [attempt];
-    // Remove the old replay arm after 2027-10-17. Historical Resume commits
-    // re-pend their failed attempt; current commits retain it as evidence.
-    if (encoding < 13 || attempt !== failed) return [{ ...attempt, state: { _tag: "pending" } }];
+    if (attempt !== retried.get(attempt.logicalNodeId)) return [attempt];
+    // The failed attempt stays as evidence beside its continuation.
     const budgetEnded = attempt.state._tag === "failed" && attempt.state.budgetEnded === true;
     return [attempt, withTurnBudget(continuationAttempt(control, attempt), turnBudget ?? (budgetEnded ? "none" : undefined))];
   });
@@ -157,7 +154,7 @@ function waitForChangedWork(control: CommittedWorkflowControl, rerun: ReadonlySe
  *  durable artifacts reach every later agent, so they are no read that
  *  reruns it. A list or a repeat that reads changed work runs again in full
  *  as a new run, so the agents that it holds are not rerun one by one. */
-function rerunReaders(control: CommittedWorkflowControl, encoding: WorkflowProposalEncoding, reopened: ReadonlySet<string>, refolded: Set<string>, rerun: ReadonlySet<string>, readers: AgentReaders): readonly string[] {
+function rerunReaders(control: CommittedWorkflowControl, reopened: ReadonlySet<string>, refolded: Set<string>, rerun: ReadonlySet<string>, readers: AgentReaders): readonly string[] {
   const node = (id: string): LogicalNode | undefined => control.graph.nodes.find((candidate) => candidate.id === id);
   for (const id of reopened) {
     const agent = node(id);
@@ -223,7 +220,7 @@ function rerunReaders(control: CommittedWorkflowControl, encoding: WorkflowPropo
     if (candidate.kind !== "agent") return false;
     if (declares(candidate, candidate.definitionId)) return true;
     const attempt = lastRunAttempt(control, candidate.id);
-    return readsPrior(attempt === undefined ? undefined : attemptScope(control, attempt, encoding).sharedEntryIds?.at(-1));
+    return readsPrior(attempt === undefined ? undefined : attemptScope(control, attempt).sharedEntryIds?.at(-1));
   };
   // A repeat reads its items' source and what the nodes of its current run
   // read.

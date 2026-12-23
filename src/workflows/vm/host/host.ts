@@ -11,11 +11,10 @@ import { attemptConversations } from "./attempt-conversations.js"
 import type { AttemptRunOutcome } from "./attempt-runner.js"
 import type { AttemptExecutionInput, WorkflowTransitionResult } from "../control/commands.js"
 import type { BudgetLimitKind, CommittedWorkflowControl } from "../../control-facts/committed-control.js"
-import type { NewWorkflowProposalEvent } from "../../control-facts/events.js"
-import { resumesFailedAgents, resumesLiveFailedAgents, workflowInsertionRefusalReason } from "../recovery/fact-fold.js"
+import type { WorkflowProposalEvent } from "../../control-facts/events.js"
+import { resumesFailedAgents, resumesLiveFailedAgents } from "../recovery/fact-fold.js"
 import {
   WorkflowAttemptRefusedError,
-  WorkflowHostFollowUpError,
   WorkflowHostInterruptionError,
   WorkflowHostWorkerError,
   WorkflowMalformedStateError,
@@ -42,12 +41,12 @@ const log = Log.create({ service: "workflow-vm-host" })
 
 /** The one control the host queues from outside: the runtime teardown's
  *  ABORT. PAUSE reaches the machine only from the pre-attempt policy. */
-type HostInput = Extract<NewWorkflowProposalEvent, {
+type HostInput = Extract<WorkflowProposalEvent, {
   type: "ABORT"
 }>
 
 interface DrivenTransition {
-  readonly event: NewWorkflowProposalEvent
+  readonly event: WorkflowProposalEvent
   readonly result: WorkflowTransitionResult
 }
 
@@ -74,7 +73,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     reads: agent.reads.map(({ nodeId }) => nodeId),
     transient: agent.writes.some(({ lifetime }) => lifetime === "transient"),
   }]))
-  const resumeEvent = (turnBudget: TurnBudget | undefined, liftBudget: readonly BudgetLimitKind[] = []): NewWorkflowProposalEvent =>
+  const resumeEvent = (turnBudget: TurnBudget | undefined, liftBudget: readonly BudgetLimitKind[] = []): WorkflowProposalEvent =>
     ({ type: "RESUME", readers, ...(turnBudget === undefined ? {} : { turnBudget }), ...(liftBudget.length > 0 ? { liftBudget } : {}) })
   const liftedOf = (control: CommittedWorkflowControl): ReadonlySet<BudgetLimitKind> => new Set(control.liftedBudgetLimits)
 
@@ -101,7 +100,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
   // attempt in flight finishes and commits its result, so a pause loses no
   // settled work. Only an abort or a host
   // failure interrupts an attempt in flight.
-  const stops: NewWorkflowProposalEvent[] = []
+  const stops: WorkflowProposalEvent[] = []
   // The attempts that the current admission decision started.
   let admitted = 0
   // A person's Resume of the failed agents while other agents run, which
@@ -109,7 +108,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
   let liveResume: (PromiseWithResolvers<boolean> & { readonly turnBudget: TurnBudget | undefined }) | null = null
   // The budgets that explicit Resumes gave agents they handed back, which
   // the loop records at its next turn, as it proposes a live Resume.
-  const budgetSets: Extract<NewWorkflowProposalEvent, { type: "TURN_BUDGET_SET" }>[] = []
+  const budgetSets: Extract<WorkflowProposalEvent, { type: "TURN_BUDGET_SET" }>[] = []
   let wake = Promise.withResolvers<void>()
   // The next end of a child, taken from the queue once and kept while a
   // Resume wakes the loop, so no end is lost.
@@ -148,13 +147,10 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
       message: `Workflow session ${deps.sessionId} has non-executable durable state: ${plan.reasons.map(({ kind }) => kind).join(", ")}`,
     })
     const replayed = plan.control
-    // Refuse before the start event, because RESUME and RECOVER both commit
-    // control: a refused Resume must leave a paused row paused.
-    if (replayed.followUp?.pendingInput) throw refusedFollowUp(replayed.followUp)
     // An explicit Resume of a budget pause lifts every limit that is spent
     // now, and the lift commits with the Resume (PI-AGENT-041).
     const liftBudget = deps.explicitResume && replayed.budgetPaused ? (await deps.budgetGate?.(liftedOf(replayed)))?.spent : undefined
-    let event: NewWorkflowProposalEvent = deps.startMode === "launch" ? { type: "START" } : resumeEvent(deps.explicitResume?.turnBudget, liftBudget)
+    let event: WorkflowProposalEvent = deps.startMode === "launch" ? { type: "START" } : resumeEvent(deps.explicitResume?.turnBudget, liftBudget)
     if (deps.startMode === "operator_resume" && replayed.status !== "paused" && !resumesFailedAgents(storedFacts(facts), replayed)) {
       // RESUME is legal from a paused lifecycle and from a run that ended on
       // the failure of an agent. Every other replayed status resumes as
@@ -298,7 +294,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
         },
       })
     }
-    const failure: NewWorkflowProposalEvent = { type: "ATTEMPT_FAILED", failure: outcome }
+    const failure: WorkflowProposalEvent = { type: "ATTEMPT_FAILED", failure: outcome }
     const proposed = drive(current.result, failure)
     if (children.inFlight().size > 0 && proposed.result.state.context.pending?.proposedCommitted.status === "paused") {
       stops.push(failure)
@@ -321,19 +317,6 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     }
     lastPauseReason = stop.type === "PAUSE" ? stop.reason : stop.type === "ATTEMPT_FAILED" ? stop.failure.reason : lastPauseReason
     return drive(transition.result, stop)
-  }
-
-  /** Follow-up input belongs to the parent chat (PI-INTERACTION-022). The
-   *  conversion in v0.1.0 to v0.1.7 moved pending input there, so control that
-   *  still holds it is history that no conversion moved. The workflow never
-   *  runs it as its own turn: the run fails, writes nothing, and says where
-   *  to continue. */
-  function refusedFollowUp(followUp: { readonly conversationId: string; readonly requestSequence: number }): WorkflowHostFollowUpError {
-    log.info("workflow refused historical follow-up input", { sessionId: deps.sessionId, conversationId: followUp.conversationId, requestSequence: followUp.requestSequence })
-    return new WorkflowHostFollowUpError({
-      conversationId: followUp.conversationId,
-      message: "This workflow holds follow-up input from an earlier version of Flywheel. A workflow no longer runs follow-up turns of its own: continue in its parent chat.",
-    })
   }
 
   async function loop(): Promise<WorkflowVmHostRunResult> {
@@ -399,14 +382,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
           continue
         } else {
           recordAdmission()
-          return terminalResult(
-            current.result,
-            await queue(),
-            lastPauseReason,
-            current.result.state.lifecycle === "failed"
-              ? workflowInsertionRefusalReason(storedFacts((await deps.reader.readSlice({ aggregateId })).facts))
-              : undefined,
-          )
+          return terminalResult(current.result, await queue(), lastPauseReason)
         }
 
         commandsSinceYield += 1
@@ -562,7 +538,7 @@ async function recoverEvent(
   facts: readonly StoredFact[],
   control: CommittedWorkflowControl,
   servedConversations: WorkflowVmHostDeps["servedConversations"],
-): Promise<NewWorkflowProposalEvent> {
+): Promise<WorkflowProposalEvent> {
   const startedAt = new Map<string, number>()
   for (const stored of facts) {
     if (stored.type !== "attempt.started") continue
@@ -578,7 +554,7 @@ async function recoverEvent(
 // built typed in this module, so both are already inside the strict boundary
 // that replay parsed. Re-parsing here would violate the parse-at-
 // replay contract transition.ts documents.
-function drive(result: WorkflowTransitionResult, event: NewWorkflowProposalEvent): DrivenTransition {
+function drive(result: WorkflowTransitionResult, event: WorkflowProposalEvent): DrivenTransition {
   return { event, result: transitionDecodedWorkflow(result.state, event) }
 }
 

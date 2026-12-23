@@ -3,7 +3,7 @@ import { createEventProjection, parseProjectionFact } from "../../../infra/subst
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
 import { isRecord } from "../../../infra/guards/record.js"
 import { expandJoinReferences, joinedListNodeId, joinEntryId } from "../../context-bundle/context.js"
-import { accumulatedEntry, parseWorkflowContextFact, type HandoffEntry } from "../../context-bundle/context-facts.js"
+import { parseWorkflowContextFact, type HandoffEntry } from "../../context-bundle/context-facts.js"
 import { attemptNodeIdOf } from "../../control-facts/graph-types.js"
 import { advanceRetryEvidence, NO_RETRY_EVIDENCE, resumesFailedAgentsWith, type FailedAgentRetryEvidence } from "./fact-fold.js"
 import { readWorkflowRecovery } from "./recovery-fold.js"
@@ -35,7 +35,6 @@ interface HandoffSources {
 interface CompletionSources {
   readonly failures: Map<string, string>
   executionPosition: number
-  refusal: string | undefined
   retry: FailedAgentRetryEvidence
 }
 
@@ -69,7 +68,7 @@ function handoffSources(reader: AsyncEventReadSurface, sessionId: string) {
 function completionSources(reader: AsyncEventReadSurface, sessionId: string) {
   return heldProjection(reader, `workflow-completion:${sessionId}`, () => createEventProjection<CompletionSources>(reader, {
     aggregateId: workflowAggregateId(sessionId),
-    initialState: () => ({ failures: new Map(), executionPosition: 0, refusal: undefined, retry: NO_RETRY_EVIDENCE }),
+    initialState: () => ({ failures: new Map(), executionPosition: 0, retry: NO_RETRY_EVIDENCE }),
     reduce: (state, event) => {
       if (event.type === "attempt.failed") {
         const fact = parseProjectionFact(event, parseWorkflowSessionFact)
@@ -78,22 +77,12 @@ function completionSources(reader: AsyncEventReadSurface, sessionId: string) {
           state.failures.set(fact.payload.attemptId, fact.payload.reason)
         }
       }
-      if (event.type === "workflow.control.recovered") { state.refusal = undefined; state.retry = NO_RETRY_EVIDENCE }
-      if (event.type === "attempt.insertion_rejected") {
-        const fact = parseProjectionFact(event, parseWorkflowSessionFact)
-        if (fact.type === "attempt.insertion_rejected") state.refusal = fact.payload.reason
-      }
-      if (isWorkflowExecutionFact(event)) state.executionPosition = event.position
+      if (event.type === "workflow.control.recovered") state.retry = NO_RETRY_EVIDENCE
+      state.executionPosition = event.position
       state.retry = advanceRetryEvidence(state.retry, event)
       return state
     },
   }))
-}
-
-/** A run's registration, which the conversion in v0.1.0 to v0.1.7 also wrote after the
- *  run ended, executes nothing; every other workflow fact counts as execution. */
-export function isWorkflowExecutionFact(fact: Pick<StoredFact, "type">): boolean {
-  return fact.type !== "workflow.run.registered"
 }
 
 /** A terminal result is available only when the queue and committed control
@@ -117,8 +106,7 @@ export function terminalWorkflow(control: CommittedWorkflowControl, queue: Workf
 }
 
 /** The ids of the agent nodes that the workflow's list expansions added:
- *  the agents that an item owns, which version 3 of `group.expanded`
- *  records and versions 1 and 2 record under the retired `branch` owner. */
+ *  the agents that an item owns. */
 function itemAgentNodeIds(events: readonly StoredFact[]): ReadonlySet<string> {
   const ids = new Set<string>()
   for (const event of events) {
@@ -126,9 +114,7 @@ function itemAgentNodeIds(events: readonly StoredFact[]): ReadonlySet<string> {
     const fact = parseProjectionFact(event, parseWorkflowSessionFact)
     if (fact.type !== "group.expanded") continue
     for (const change of fact.payload.changes) {
-      if (change.kind !== "add_node") continue
-      const owner = change.node.ownership._tag
-      if (owner === "item" || owner === "branch") ids.add(change.node.id)
+      if (change.kind === "add_node" && change.node.ownership._tag === "item") ids.add(change.node.id)
     }
   }
   return ids
@@ -136,8 +122,7 @@ function itemAgentNodeIds(events: readonly StoredFact[]): ReadonlySet<string> {
 
 /** An agent that failed for good, as the parent's completion result names it.
  *  An agent that a Resume ran again and that then finished is not failed any
- *  more. An agent fails for good only from encoding 8, so the result of a run
- *  that an earlier build finished states no failed agent, as it did then. */
+ *  more. */
 export interface FailedAgent {
   readonly name: string
   readonly reason: string
@@ -171,8 +156,8 @@ function workflowJoinEntry(event: StoredFact): HandoffEntry | null {
   if (event.type !== "context.accumulated") return null
   const fact = parseProjectionFact(event, parseWorkflowContextFact)
   if (fact.type !== "context.accumulated") return null
-  const { entry, scope } = accumulatedEntry(fact)
-  return scope === null && joinedListNodeId(entry.entryId) !== null ? entry : null
+  const { entry, scope } = fact.payload
+  return scope === undefined && joinedListNodeId(entry.entryId) !== null ? entry : null
 }
 
 /** The last workflow-scope handoff of workflow `sessionId`, or null before
@@ -211,7 +196,6 @@ export async function readAdvancingCompletionEvidence(reader: AsyncEventStateRea
       const name = failed.get(id)
       return name === undefined ? [] : [{ name: failedAgentName(control, id, name), reason }]
     }),
-    reason: sources.refusal,
     resumable: control !== null && resumesFailedAgentsWith(sources.retry, control),
   }
 }
@@ -267,22 +251,13 @@ function placeOf(agent: WorkflowTreeAgent, nodes: ReadonlyMap<string, WorkflowTr
 /** Each agent and settled join in graph order, including named phases. */
 function treeResults(tree: WorkflowTree, sources: ResultSources, joins: ReadonlyMap<string, { readonly [key: string]: unknown }>): AgentResult[] {
   const nodes = new Map(tree.nodes.map((node) => [node.id, node]))
-  const agents = tree.nodes.filter((node): node is WorkflowTreeAgent => node.kind === "agent")
-  // A history agent names the control node that ran it, and the follow-ups
-  // of one node in a run before phases each sit in a phase of their own.
-  const repetitions = Map.groupBy(agents.filter(({ item }) => item === undefined), (agent) => JSON.stringify([agent.nodeId ?? agent.parentId, agent.definitionId]))
-  const labels = new Map<string, string>()
-  for (const repeated of repetitions.values()) {
-    for (const [index, agent] of repeated.entries()) labels.set(agent.id, repeated.length > 1 ? `${agent.definitionId}, iteration ${index + 1}` : agent.definitionId)
-  }
   return resultOrder(tree).map((node): AgentResult => {
     if (node.kind === "phase") {
       const content = joins.get(joinId(node))
       return { label: `join of ${node.phaseId}`, status: "completed", ...(content ? { content } : {}) }
     }
     const place = placeOf(node, nodes)
-    const label = labels.get(node.id) ?? node.definitionId
-    return attemptResult(place ? `${label}, ${place}` : label, node.disposition, node.currentAttemptId, sources, node.reason)
+    return attemptResult(place ? `${node.definitionId}, ${place}` : node.definitionId, node.disposition, node.currentAttemptId, sources, node.reason)
   })
 }
 

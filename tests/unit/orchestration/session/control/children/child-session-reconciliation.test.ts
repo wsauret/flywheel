@@ -11,9 +11,8 @@ import { createConversationTreeProjection } from "../../../../../../src/orchestr
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager"
 import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer"
 import { replayWorkflowControl } from "../../../../../../src/workflows/vm/recovery/fact-fold"
-import { addWorkflowChild, setupWorkflowParent, measuredReader, parentTools, reconcileChatLaunchedWorkflowCompletions, recordCompletionEntry, recordTerminalResult, replaceWorkflowState, terminalWorkflowFacts } from "../../_child-session-reconciliation-fixtures"
-import { recoveredWorkflowRoot } from "../../../../../helpers/workflow-root-fixtures"
-import { parseCommittedWorkflowControl } from "../../../../../../src/workflows/control-facts/committed-control"
+import { buildHandoffWrittenFact } from "../../../../../../src/workflows/output-contract/facts.js"
+import { addWorkflowChild, setupWorkflowParent, measuredReader, parentTools, reconcileChatLaunchedWorkflowCompletions, recordCompletionEntry, recordTerminalResult, replaceWorkflowState } from "../../_child-session-reconciliation-fixtures"
 import { SessionTranscriptProjection } from "../../../../../../src/orchestration/session/conversation/transcript/transcript-projection"
 import { loadQueueFromEvents } from "../../../../../../src/workflows/vm/recovery/workflow-view"
 import { reconcileChildSessionCompletions } from "../../../../../../src/orchestration/session/control/children/child-session-reconciliation"
@@ -262,9 +261,8 @@ describe("child workflow completion reconciliation", () => {
     await projection.dispose()
   })
 
-  test.each(["completed", "failed"] as const)("carries each step's handoff and its recorded checks into the %s result and entry", async (status) => {
-    const refusal = status === "failed" ? 'Workflow control "then" rejected insert_after: max queue length (1)' : undefined
-    const { store, writer, parentSessionId, conversationId, toolUseId } = await setup(status, "", refusal ? { refusal: true } : {})
+  test("carries each step's handoff and its recorded checks into the result and entry", async () => {
+    const { store, writer, parentSessionId, conversationId, toolUseId } = await setup("completed")
     const handoff = {
       summary: "Landed the reviewed change with focused tests.",
       commands_run: [{ toolUseId: "call-1", exitCode: 0, observation: "12 pass, 0 fail", command: "bun test tests/unit/store.test.ts" }],
@@ -273,15 +271,9 @@ describe("child workflow completion reconciliation", () => {
     }
     const work = loadQueueFromEvents(store.read({ aggregateId: "workflow:child" }))?.attempts[0]
     if (!work) throw new Error("the fixture workflow has no step")
-    const evidence = contentEvidence(JSON.stringify(handoff))
     store.append({
-      aggregateId: "workflow:child",
-      sessionId: "child",
-      timestamp: Date.now(),
-      type: "handoff.written",
-      version: 1,
-      actor: "worker",
-      payload: { stepId: work.id, stepName: "Work", definitionId: "work", workflowDefinitionId: "workflow", handoffType: "work-handoff", content: handoff, ...evidence },
+      aggregateId: "workflow:child", sessionId: "child", timestamp: Date.now(),
+      ...buildHandoffWrittenFact({ attemptId: work.id, agentName: "Work", definitionId: "work", workflowDefinitionId: "workflow", content: handoff }),
     })
 
     expect((await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })).reconciledCount).toBe(1)
@@ -290,17 +282,14 @@ describe("child workflow completion reconciliation", () => {
     if (entry?.kind !== "message" || entry.message.kind !== "user") throw new Error("completion entry missing")
     const content = entry.message.content
     if (typeof content !== "string") throw new Error("completion entry content is not text")
-    const reason = refusal ? ` Reason: ${refusal}.` : ""
-    const count = refusal ? "2/2" : "1/1"
-    expect(content.startsWith(`Workflow ${status}: "Reviewed change" (workflow child). ${count} agents finished.${reason} Review the agent results and continue the original request.`)).toBe(true)
+    expect(content).toStartWith('Workflow completed: "Reviewed change" (workflow child). 1/1 agents finished. Review the agent results and continue the original request.')
     expect(content).toContain([
-      refusal ? "## work, iteration 1: completed" : "## work: completed",
+      "## work: completed",
       "### Summary\nLanded the reviewed change with focused tests.",
       "### Commands Run\n- `bun test tests/unit/store.test.ts` (exit 0): 12 pass, 0 fail",
       "### Decisions\n- Kept the store as the single owner instead of the planned adapter field",
       `### Contract Result\n\`\`\`json\n${JSON.stringify(handoff.contract_result)}\n\`\`\``,
     ].join("\n\n"))
-    if (refusal) expect(content).toContain(`## work, iteration 2: skipped (${refusal})`)
     const tool = parentTools(store).find((candidate) => candidate.toolUseId === toolUseId)
     expect(tool).toMatchObject({ status: "completed", resultOutcome: "ok", contentSha256: contentEvidence(content).sha256 })
     expect((await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })).reconciledCount).toBe(0)
@@ -462,17 +451,6 @@ describe("child workflow completion reconciliation", () => {
     expect(notices()).toHaveLength(1)
   })
 
-  test("does not correct or announce an unchanged previous-shape run when its rejected continuation gains a skipped result", async () => {
-    const { store, writer, parentSessionId, conversationId, toolUseId } = await setup("completed", "", { rejectedContinuation: true })
-    const previous = 'Workflow completed: "Reviewed change" (session child). 1/1 steps finished. Review the step results and continue the original request.\n\nStep results, in the order of the workflow:\n\n## work: completed\n\n### Summary\n'
-    await recordTerminalResult(store, parentSessionId, toolUseId, previous)
-    await recordCompletionEntry(store, writer, parentSessionId, conversationId, "child", previous, { replyRequired: true })
-    const before = store.read().at(-1)!.position
-    expect((await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })).reconciledCount).toBe(0)
-    expect(store.read({ afterPosition: before })).toEqual([])
-    expect(parentTools(store).find((tool) => tool.toolUseId === toolUseId)?.contentPreview).toBe(previous)
-  })
-
   test("resolves failed workflow control normally and replaces an interrupted parent guess", async () => {
     const fixture = await setup("failed")
     await recordResult(fixture, "interrupted", "interrupted")
@@ -488,25 +466,6 @@ describe("child workflow completion reconciliation", () => {
       resultOutcome: "ok",
       contentPreview: `Workflow failed: "Reviewed change" (workflow child). 0/1 agents finished. Review the agent results and continue the original request.${WORK_STEP.replace("completed, with no recorded handoff", "failed")}`,
     })
-  })
-
-  test("does not attribute a pre-recovery insertion refusal to the recovered failure", async () => {
-    const { store, writer, parentSessionId, description, toolUseId } = await setup("failed", "", { refusal: true })
-    const facts = terminalWorkflowFacts(description, "failed")
-    const root = facts.find((fact) => fact.type === "workflow.control.initialized")
-    if (root?.type !== "workflow.control.initialized") throw new Error("missing root")
-    const aggregateSeq = store.aggregateSeq("workflow:child") + 1 + facts.length
-    const recovered = recoveredWorkflowRoot(parseCommittedWorkflowControl(root.payload.control), aggregateSeq)
-    store.appendBatch(facts.map((fact) => ({
-      ...(fact.type === "workflow.control.initialized"
-        ? { ...recovered, payload: { ...recovered.payload, control: { ...root.payload.control, aggregateSeq } } }
-        : fact),
-      aggregateId: "workflow:child", sessionId: "child", timestamp: Date.now(),
-    })))
-    expect((await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })).reconciledCount).toBe(1)
-    const content = parentTools(store).find((tool) => tool.toolUseId === toolUseId)?.contentPreview
-    expect(content).toStartWith('Workflow failed: "Reviewed change" (workflow child). 0/1 agents finished. Review the agent results and continue the original request.')
-    expect(content).not.toContain("max queue length")
   })
 
   test("protects paused workflows without writing", async () => {

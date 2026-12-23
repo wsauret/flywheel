@@ -404,8 +404,8 @@ export function createWorkerCallback(
 
     const buildPriorContext = async (restoringWait: boolean): Promise<Awaited<ReturnType<typeof treeWriter.buildContext>>> => {
       const context = await buildPriorAgentContext({
-        tree: treeWriter, reader: opts.projectionReader, workflowId, attemptId: attempt.id, conversationId, briefEntry,
-        fresh, firstRun, restoringWait, userPrompt, task, reopenedFailure,
+        tree: treeWriter, reader: opts.projectionReader, attemptId: attempt.id, conversationId, briefEntry,
+        fresh, firstRun, restoringWait, task, reopenedFailure,
         interruptPending: () => agentInput.cut !== undefined,
         adopt: [() => agentInput.adopt(treeWriter), () => privateInputs.adopt()],
       })

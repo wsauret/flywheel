@@ -2,7 +2,6 @@ import type { ItemVote } from "../../reducers/reducer.js";
 import { requireReducer } from "../../reducers/registry.js";
 import type { WorkflowInputValue } from "../../output-contract/compile.js";
 import { ITEM_POSITION_KEY, WORKFLOW_INPUT_SOURCE_ID } from "../../schema/workflow-schema.js";
-import type { WorkflowProposalEncoding } from "../../control-facts/events.js";
 import { applyGraphChanges, type GraphChange, type GraphStructure } from "./graph-changes.js";
 import type { Attempt, ListNode } from "../../control-facts/graph-types.js";
 import { worstCaseAttempts } from "./structural-admission.js";
@@ -76,31 +75,22 @@ function entriesOf(node: ListNode, items: readonly ManifestItem[]): readonly Ite
   })));
 }
 
-/** The id segments of the nodes an expansion adds. A proposal of encoding 9
- *  or earlier re-derives the segments that its build wrote, so strict
- *  replay of a run from before phases compares equal ids. Remove these
- *  stored spellings (`branch` and `stage`) after 2027-04-30. */
-function idSegments(encoding: WorkflowProposalEncoding): { readonly item: string; readonly phase: string } {
-  return encoding >= 10 ? { item: "item", phase: "phase" } : { item: "branch", phase: "stage" }; // stored spellings of encoding 9
-}
-
 /** The node id of the item at manifest position `ordinal` of a list's run
  *  `run`. A Resume that runs a list again expands it as run 2 and later,
  *  beside the items of its earlier runs, which keep their ids. */
-function itemNodeId(listNodeId: string, ordinal: number, encoding: WorkflowProposalEncoding, run: number): string {
-  return `${listNodeId}${run === 1 ? "" : `:run:${run}`}:${idSegments(encoding).item}:${ordinal}`;
+function itemNodeId(listNodeId: string, ordinal: number, run: number): string {
+  return `${listNodeId}${run === 1 ? "" : `:run:${run}`}:item:${ordinal}`;
 }
 
-export function expansionChanges(node: ListNode, items: readonly ManifestItem[], encoding: WorkflowProposalEncoding, run = 1): Expansion {
+export function expansionChanges(node: ListNode, items: readonly ManifestItem[], run = 1): Expansion {
   const changes: GraphChange[] = [];
   const ordinals = new Map<string, number>();
-  const segments = idSegments(encoding);
   let order = node.order;
   const owned = { workflowDefinitionId: node.workflowDefinitionId, outputId: node.outputId };
   const entries = entriesOf(node, items);
   for (const [index, { key, label, item, vote }] of entries.entries()) {
     const ordinal = index + 1;
-    const itemId = itemNodeId(node.id, ordinal, encoding, run);
+    const itemId = itemNodeId(node.id, ordinal, run);
     changes.push({
       kind: "add_node",
       item: null,
@@ -111,7 +101,7 @@ export function expansionChanges(node: ListNode, items: readonly ManifestItem[],
       },
     });
     for (const [position, phase] of node.phases.entries()) {
-      const agentId = `${itemId}:${segments.phase}:${position + 1}`;
+      const agentId = `${itemId}:phase:${position + 1}`;
       ordinals.set(agentId, ordinal);
       changes.push({
         kind: "add_node",
@@ -122,19 +112,18 @@ export function expansionChanges(node: ListNode, items: readonly ManifestItem[],
           definitionId: phase.definitionId, name: phase.name, retry: phase.retry, condition: null,
         },
       });
-      if (position > 0) changes.push({ kind: "add_dependency", dependency: { nodeId: agentId, dependsOn: `${itemId}:${segments.phase}:${position}` } });
+      if (position > 0) changes.push({ kind: "add_dependency", dependency: { nodeId: agentId, dependsOn: `${itemId}:phase:${position}` } });
     }
   }
   changes.push({
     kind: "add_join",
-    join: { kind: "collect_all", nodeId: node.id, requiredNodeIds: entries.map((_, index) => itemNodeId(node.id, index + 1, encoding, run)) },
+    join: { kind: "collect_all", nodeId: node.id, requiredNodeIds: entries.map((_, index) => itemNodeId(node.id, index + 1, run)) },
   });
   return { changes, ordinals };
 }
 
 /** The provenance of each attempt that one expansion adds: the manifest
- *  position of the agent's item. A proposal of encoding 9 or earlier states
- *  it as its build did. */
+ *  position of the agent's item. */
 export function itemProvenance(ordinals: ReadonlyMap<string, number>) {
   return ({ node }: Extract<GraphChange, { kind: "add_node" }>): Attempt["provenance"] => {
     const ordinal = ordinals.get(node.id);
@@ -204,17 +193,16 @@ export function prospectiveLaunchInput<Control extends GraphStructure>(
  *  list stays pending: when it is ready, it freezes its shared context and
  *  opens its items as every list does. The launch decoded the input against
  *  its contract first, so the located error for an invalid list is an
- *  invariant. A launch always proposes at the current encoding. */
+ *  invariant. */
 export function expandLaunchInput<Control extends GraphStructure>(
   control: Control,
   input: WorkflowInputValue | null | typeof SAMPLED_LAUNCH,
-  encoding: WorkflowProposalEncoding,
 ): Control {
   return launchLists(control.graph.nodes).reduce((expanded, node) => {
     const list = input === SAMPLED_LAUNCH ? sampleItems(node, SAMPLED_LAUNCH_ITEMS) : input?.[node.source.field] ?? [];
     const items = manifestOf(list, node);
     if (Array.isArray(items)) {
-      const { changes, ordinals } = expansionChanges(node, items, encoding);
+      const { changes, ordinals } = expansionChanges(node, items);
       return applyGraphChanges(expanded, changes, itemProvenance(ordinals), node.id);
     }
     throw new Error(`Workflow invariant rejected launch input for phase "${node.outputId}" of workflow "${node.workflowDefinitionId}": ${String(items)}`);

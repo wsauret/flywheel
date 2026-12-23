@@ -7,8 +7,7 @@ import {
 } from "../../../../src/workflows/control-facts/committed-control.js";
 import { parseWorkflowCommand } from "../../../../src/workflows/vm/control/commands.js";
 import { WorkflowProposalEventSchema } from "../../../../src/workflows/control-facts/events.js";
-import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js";
-import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js";
+import { testIdentity } from "./_machine-semantics-fixtures.js";
 
 const decodeWorkflowGraph = Schema.decodeUnknownSync(WorkflowGraphSchema, { onExcessProperty: "error" });
 const decodeProposalEvent = Schema.decodeUnknownSync(WorkflowProposalEventSchema, { onExcessProperty: "error" });
@@ -28,24 +27,9 @@ const graph = {
   }],
   dependencies: [],
   joins: [],
-  budgets: [{ parentNodeId: "node-1", limits: { nodes: 4, depth: 2 } }],
 } as const;
-// Version 3 graphs recorded counter budgets that no producer wrote.
-const counterBudgets = [{
-  parentNodeId: "node-1",
-  expansion: { used: 0, limit: 4 },
-  remediation: { used: 1, limit: 2 },
-}] as const;
 const control = {
-  definitionIdentity: {
-    workflowDefinitionId: "workflow",
-    workflowSha256: "a".repeat(64),
-    bindings: [{ bindingId: "step-one", sha256: "b".repeat(64) }],
-    vmVersion: "1",
-    handoffRegistry: [],
-    skills: [],
-    personas: [],
-  },
+  definitionIdentity: testIdentity("workflow", ["step-one"]),
   workflowName: "Workflow",
   graph,
   attempts: [{
@@ -78,17 +62,6 @@ const control = {
   aggregateSeq: 0,
 } as const;
 
-// The same control as a version 3 root recorded it, before phases.
-const historicalControl = {
-  ...control,
-  graph: { ...graph, nodes: [{ ...graph.nodes[0], kind: "step", condition: undefined, then: null }].map(({ condition: _condition, ...node }) => node) },
-  attempts: control.attempts.map(({ item, ...attempt }) => ({ ...attempt, forItem: item })),
-  guardrails: {
-    maxQueueLength: 50, maxMutationsPerAttempt: 3, maxSessionInserts: 20, sessionInsertsUsed: 0,
-    attemptMutationsUsed: control.guardrails.attemptMutationsUsed,
-  },
-};
-
 describe("workflow VM graph model", () => {
   it("strictly decodes and round-trips graph and committed control data", () => {
     const decodedGraph = decodeWorkflowGraph(graph);
@@ -102,9 +75,6 @@ describe("workflow VM graph model", () => {
     expect(() => decodeWorkflowGraph({ ...graph, extra: true })).toThrow();
     const { joins: _joins, ...missingJoins } = graph;
     expect(() => decodeWorkflowGraph(missingJoins)).toThrow();
-    // Only a graph that normalized from control before phases holds budgets.
-    const { budgets: _budgets, ...withoutBudgets } = graph;
-    expect(decodeWorkflowGraph(withoutBudgets)).not.toHaveProperty("budgets");
     expect(() => parseCommittedWorkflowControl({ ...control, frontier: undefined })).toThrow();
     const { guardrails: _guardrails, ...missingGuardrails } = control;
     expect(() => parseCommittedWorkflowControl(missingGuardrails)).toThrow();
@@ -114,66 +84,6 @@ describe("workflow VM graph model", () => {
     expect(() => parseCommittedWorkflowControl({ ...control, attempts: [missingResumeCount] })).toThrow();
     const { item: _item, ...missingItem } = attempt;
     expect(() => parseCommittedWorkflowControl({ ...control, attempts: [missingItem] })).toThrow();
-  });
-
-  it("requires the durable while stuck-detection signal", () => {
-    const whileNode = {
-      kind: "while",
-      id: "node-2",
-      workflowDefinitionId: "workflow",
-      order: 1,
-      ownership,
-      state: { _tag: "pending" },
-      evaluator: { step: "step-one", field: "findings" },
-      body: [{ step: "step-one" }],
-      maxIterations: 3,
-      detectStuck: true,
-      iteration: 1,
-      priorNormalizedSignal: null,
-    } as const;
-    expect(decodeWorkflowGraph({ ...graph, nodes: [whileNode] }).nodes[0]).toEqual(whileNode);
-    const { priorNormalizedSignal: _priorNormalizedSignal, ...missingSignal } = whileNode;
-    expect(() => decodeWorkflowGraph({ ...graph, nodes: [missingSignal] })).toThrow();
-  });
-
-  it("reads issue and seal records only through the frozen version 3 root", () => {
-    const issue = {
-      _tag: "issue",
-      id: "issue-1",
-      ownerNodeId: "node-1",
-      gate: "node",
-      status: "open",
-      summary: "Required evidence is missing",
-      evidence: ["test output"],
-      createdAt: 1,
-      resolvedAt: null,
-    } as const;
-    const seal = {
-      _tag: "seal",
-      id: "seal-1",
-      checkpointNodeId: "node-1",
-      outcome: "sealed",
-      evidence: ["all checks passed"],
-      versionRefs: ["v1"],
-      issuedAt: 2,
-      supersededBy: null,
-    } as const;
-
-    const root = (issues: readonly unknown[], seals: readonly unknown[]) => ({
-      type: "workflow.control.initialized", version: 3, actor: "flywheel",
-      payload: { control: { ...historicalControl, graph: { ...historicalControl.graph, budgets: counterBudgets }, aggregateSeq: 1, issues, seals } },
-    });
-
-    expect(parseWorkflowSessionFact(root([issue], [seal]))).toEqual<unknown>(root([issue], [seal]));
-    // Counter budgets had no producer and no meaning, so they normalize to none.
-    const { budgets: _budgets, ...withoutBudgets } = graph;
-    expect(replayWorkflowControl([root([issue], [seal])])).toEqual({ ...control, graph: withoutBudgets, aggregateSeq: 1 });
-    expect(() => decodeWorkflowGraph({ ...graph, budgets: counterBudgets })).toThrow();
-    expect(() => parseWorkflowSessionFact(root([{ ...issue, unknown: true }], []))).toThrow();
-    expect(() => parseWorkflowSessionFact(root([], [{ ...seal, evidence: undefined }]))).toThrow();
-    expect(() => parseWorkflowSessionFact(root([{ ...issue, _tag: "seal" }], []))).toThrow();
-    expect(() => parseWorkflowSessionFact(root([], [{ ...seal, _tag: "issue" }]))).toThrow();
-    expect(() => parseCommittedWorkflowControl({ ...control, issues: [], seals: [] })).toThrow();
   });
 
   it("keeps concrete attempt states distinct from logical node states", () => {
@@ -221,10 +131,6 @@ describe("workflow VM graph model", () => {
     expect(events.map((event) => decodeProposalEvent(event).type)).toEqual(events.map(({ type }) => type));
     expect(() => parseWorkflowCommand({ kind: "none", extra: true })).toThrow();
     expect(() => decodeProposalEvent({ type: "RESUME", readers: {}, extra: true })).toThrow();
-    expect(() => parseWorkflowCommand({
-      kind: "run_follow_up", input: { workflowDefinitionId: "workflow", prompt: "Continue", conversationId: null },
-    })).toThrow();
     expect(() => decodeProposalEvent({ type: "ATTEMPT_STARTED", attemptId: "a", conversationId: null })).toThrow();
-    expect(() => decodeProposalEvent({ type: "FOLLOW_UP_REQUESTED", input: { text: "Explain" }, identity: { kind: "identified", inputID: "follow-up-input" }, conversationId: "follow-up", requestSequence: 1 })).toThrow();
   });
 });

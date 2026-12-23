@@ -12,17 +12,16 @@ const outlineLines = (outline: WorkflowOutline) => outline.phases.map((phase) =>
   agents: phase.agents.map((agent) => `${agent.label} ${agent.state}: ${agent.definitionId}`),
 }))
 
-/** A parallel phase of control from before phases, whose `debug` chain ran
- *  its first agent and waits to know whether it needs the second. Its tree
- *  was written when the summary was the handoff's first line, which can be
- *  a heading; the agent's line reads it without its `#` marks. */
-const historyView = {
+/** A phase of two named agents: one finished, and one that waits to know
+ *  whether it is needed. The stored summary is what the tree writer keeps of
+ *  a handoff that opens with `- ## Found it`. */
+const twoAgents = {
   attemptsStatus: "loaded",
   attempts: [{ id: "investigate-1", definitionId: "investigate", briefId: "investigate", name: "Investigate", status: "completed", startedAt: 10, completedAt: 20, toolUses: 4 }],
   tree: { nodes: [
     { id: "build", kind: "phase", form: "parallel", phaseId: "build", label: "Build", parentId: null, disposition: "running" },
-    { id: "debug:1", kind: "agent", definitionId: "investigate", label: "Investigate", parentId: "build", disposition: "completed", attempts: 1, currentAttemptId: "investigate-1", evidence: { summary: "## Found it." }, nodeId: "debug" },
-    { id: "debug:2", kind: "agent", definitionId: "fix", label: "Fix", parentId: "build", disposition: "conditional", attempts: 0, nodeId: "debug" },
+    { id: "build:investigate", kind: "agent", definitionId: "investigate", label: "Investigate", parentId: "build", disposition: "completed", attempts: 1, currentAttemptId: "investigate-1", evidence: { summary: "## Found it" } },
+    { id: "build:fix", kind: "agent", definitionId: "fix", label: "Fix", parentId: "build", disposition: "conditional", attempts: 0 },
   ] },
 } satisfies LoadedWorkflowView
 
@@ -175,10 +174,10 @@ describe("the outline of a workflow", () => {
     expect(settled.progress.current).toBeUndefined()
   })
 
-  it("shows each agent of a parallel phase from before phases as its own agent, with its settled work", () => {
-    const outline = checkedOutline(historyView)
+  it("shows the settled work of a finished agent beside an agent that runs only if needed", () => {
+    const outline = checkedOutline(twoAgents)
     expect(outlineLines(outline)).toEqual([{ phase: "parallel build done 1/2", agents: ["investigate done: investigate", "fix conditional: fix"] }])
-    expect(outline.phases[0]?.agents[0]).toEqual({ agentNodeId: "debug:1", label: "investigate", attemptId: "investigate-1", definitionId: "investigate", state: "done", operations: 4, seat: { briefId: "investigate", definitionId: "investigate" }, startedAt: 10, completedAt: 20, detail: "Found it" })
+    expect(outline.phases[0]?.agents[0]).toEqual({ agentNodeId: "build:investigate", label: "investigate", attemptId: "investigate-1", definitionId: "investigate", state: "done", operations: 4, seat: { briefId: "investigate", definitionId: "investigate" }, startedAt: 10, completedAt: 20, detail: "Found it" })
   })
 
   it("gives each agent of a phase the brief and persona of its own attempt", () => {
@@ -218,15 +217,14 @@ describe("the outline of a workflow", () => {
 })
 
 describe("a place in the outline", () => {
-  it("finds the phase and the agent of an agent, the latest agent of a history control node, and nothing for a node that is no agent", () => {
+  it("finds the phase and the agent of an agent, and nothing for a node that is no agent", () => {
     const view = failedBranch()
     const outline = workflowOutline(view)
-    expect(workflowAgentPlace(view.tree, outline, stage(3, 2))).toMatchObject({ phase: { key: `${MAP_GROUP}:phase:2` }, agent: { agentNodeId: stage(3, 2) }, index: 2 })
-    expect(workflowAgentPlace(view.tree, outline, "mapped:node:1")).toMatchObject({ phase: { form: "single", phaseId: "plan" }, index: 0 })
-    expect(workflowAgentPlace(view.tree, outline, `${MAP_GROUP}:phase:1`)).toBeUndefined()
-    expect(workflowAgentPlace(view.tree, outline, "missing")).toBeUndefined()
+    expect(workflowAgentPlace(outline, stage(3, 2))).toMatchObject({ phase: { key: `${MAP_GROUP}:phase:2` }, agent: { agentNodeId: stage(3, 2) }, index: 2 })
+    expect(workflowAgentPlace(outline, "mapped:node:1")).toMatchObject({ phase: { form: "single", phaseId: "plan" }, index: 0 })
+    expect(workflowAgentPlace(outline, `${MAP_GROUP}:phase:1`)).toBeUndefined()
+    expect(workflowAgentPlace(outline, "missing")).toBeUndefined()
     const agents = running()
-    expect(workflowAgentPlace(agents.tree, workflowOutline(agents), inputStage(2, 1))).toMatchObject({ phase: { key: `${INPUT_GROUP}:phase:1` }, index: 1 })
-    expect(workflowAgentPlace(historyView.tree, workflowOutline(historyView), "debug")).toMatchObject({ agent: { agentNodeId: "debug:2" }, index: 1 })
+    expect(workflowAgentPlace(workflowOutline(agents), inputStage(2, 1))).toMatchObject({ phase: { key: `${INPUT_GROUP}:phase:1` }, index: 1 })
   })
 })

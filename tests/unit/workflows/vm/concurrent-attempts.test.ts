@@ -138,7 +138,7 @@ describe("concurrent attempts through the production host", () => {
       const answer = timedRunner(line, (attemptId) => release.get(attemptId)?.promise ?? Promise.resolve());
       const host = mapHost(vm, "launch", async (input, active) => {
         if (input.attemptId === attemptOf(TAIL)) {
-          const context = await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope });
+          const context = await vm.workflowStores().contextStore.getContext({ scope: input.scope });
           tail.resolve({ artifacts: context.artifacts.map(({ id, value }) => `${id}:${JSON.stringify(value)}`), prior: context.priorHandoff?.entryId });
         }
         return answer(input, active);
@@ -280,7 +280,6 @@ describe("concurrent attempts through the production host", () => {
       expect(factsOf(vm, "attempt.failed").map(({ payload }) => payload)).toEqual([
         { attemptId: attemptOf(stage(1, 1)), kind: "transient", reason: "provider not responding" },
       ]);
-      expect(factsOf(vm, "attempt.reverted")).toEqual([]);
       expect(line.started).not.toContain(attemptOf(stage(1, 2)));
       expect(succeededAttempts(vm).toSorted()).toEqual([PLAN, stage(2, 1), stage(2, 2), stage(3, 1), stage(3, 2), TAIL].map(attemptOf).toSorted());
       expect(factsOf(vm, "group.settled")[0]?.payload.summary).toEqual({ total: 3, completed: 2, failed: 1 });
@@ -302,7 +301,6 @@ describe("concurrent attempts through the production host", () => {
     }).run();
     // The failed item agent fails the run once nothing more can run, so a Resume can run it again.
     expect((await running).kind).toBe("failed");
-    expect(factsOf(vm, "attempt.reverted")).toEqual([]);
     expect(factsOf(vm, "attempt.failed").map(({ payload }) => payload.attemptId).toSorted())
       .toEqual([1, 2, 3].map((ordinal) => attemptOf(stage(ordinal, 1))).toSorted());
     expect(vm.freshViews().control.attempts.filter(({ state }) => state._tag === "running")).toEqual([]);

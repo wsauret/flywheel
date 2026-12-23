@@ -7,7 +7,6 @@ import { moduleProtocol } from "../app-service/module-protocol-host.js"
 import { createWorkflowsProtocol, workflowBackgroundReaders, workflowProtocolServices } from "./workflows/protocol/protocol.js"
 import { DefinitionProvenanceFactSchemas } from "../../workflows/provenance/definition-provenance-facts.js"
 import { HandoffFactSchemas } from "../../workflows/output-contract/facts.js"
-import { isWorkflowExecutionFact } from "../../workflows/vm/recovery/workflow-completion.js"
 import { fileURLToPath } from "node:url"
 import { moduleRuntimeHandle, type ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
 import type { KernelToolDeps } from "../agent-runtime/tools/kernel-tool-deps.js"
@@ -184,7 +183,7 @@ export const workflowsModule = {
   producesBackgroundWork: true,
   runtime: { handle: workflowsRuntime, create: createWorkflowsRuntime },
   // The VM control ledger, attempts, lifecycle, context bundles, definition
-  // provenance, handoffs, follow-ups, and the queue view, all defined in
+  // provenance, handoffs, and the queue view, all defined in
   // `src/workflows/`. The runner's own `workflow.tool_result.corrected` and
   // `workflow.tool_result.resumed` share the spelling and stay kernel in the
   // retention registry.
@@ -211,7 +210,6 @@ export const workflowsModule = {
   contributions: [
     { domain: "workflowRuns", id: "runs", value: {
       protocolServices: workflowProtocolServices, cut: workflowCutAppend, deleted: workflowIsDeleted, settles: workflowSettlement,
-      hasExecutionAfter: (facts, position) => facts.some(fact => isWorkflowExecutionFact(fact) && fact.position > position),
       state: workflowWorkState, work: workflowWorkControl, deletion: workflowDeletion, settleDeletion: settleWorkflowDeletion, accounting: workflowAccounting, placements: createWorkflowPlacements, hosts: createWorkflowHosts, settings: createWorkflowSettingsReader, create: createWorkflowRunReader, writer: createWorkflowRunWriter, registration: workflowRegistration, startedAttempt: startedWorkflowAttempt, agentTitle: readWorkflowAgentSessionTitle,
       roleChanges: (facts) => [...new Set(facts.filter((fact) => fact.type === "workflow.run.settings.updated").map((fact) => fact.aggregateId.slice("workflow:".length)))],
     } },

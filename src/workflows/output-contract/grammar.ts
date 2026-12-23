@@ -29,11 +29,6 @@ function reportedKey(key: Schema.String) {
   return Schema.String.pipe(Schema.decodeTo(key));
 }
 
-// Remove after 2027-06-02. The field types of the output contracts that
-// workflow control of version 13 and earlier pinned, before `quote`, so a
-// stored control version keeps decoding exactly what its writer wrote.
-const preQuoteFieldTypes = ["string", "number", "boolean", "enum", "path", "list", "object", "variant"] as const satisfies readonly FieldType[];
-
 /** The members of a field that do not refer back to a field. */
 const FieldLeafMembers = {
   type: Schema.Literals(fieldTypes),
@@ -60,9 +55,7 @@ export interface Field extends Schema.Struct.Type<typeof FieldLeafMembers> {
 }
 
 /** Keyed fields: an object's fields, a variant case, or a contract's fields. */
-export interface FieldMap {
-  readonly [key: string]: Field;
-}
+export type FieldMap = typeof FieldMapSchema.Type;
 
 /** Variant cases: each tag value maps to one closed object of keyed fields. */
 export interface CaseMap {
@@ -160,33 +153,23 @@ function fieldIssues(field: Field, position: "keyed" | "item"): GrammarIssue[] {
   return issues;
 }
 
-/** The schema of keyed fields whose field types are `types`. */
-function fieldMapSchema(types: readonly FieldType[]): Schema.Codec<FieldMap> {
-  const fieldSchema = (position: "keyed" | "item"): Schema.Codec<Field> => closedStruct({
-    ...FieldLeafMembers,
-    type: Schema.Literals(types),
-    of: Schema.optionalKey(Schema.suspend((): Schema.Codec<Field> => itemField)),
-    fields: Schema.optionalKey(Schema.suspend((): Schema.Codec<FieldMap> => fieldMap)),
-    cases: Schema.optionalKey(Schema.Record(reportedKey(CaseValueSchema), Schema.suspend((): Schema.Codec<FieldMap> => fieldMap))),
-  }).check(
-    Schema.makeFilter((field: Field) => {
-      const issues = fieldIssues(field, position);
-      return issues.length === 0 ? undefined : issues;
-    }),
-  );
-  const itemField = fieldSchema("item");
-  const fieldMap: Schema.Codec<FieldMap> = Schema.Record(reportedKey(FieldKeySchema), fieldSchema("keyed"));
-  return fieldMap;
-}
+const fieldSchema = (position: "keyed" | "item"): Schema.Codec<Field> => closedStruct({
+  ...FieldLeafMembers,
+  of: Schema.optionalKey(Schema.suspend((): Schema.Codec<Field> => itemFieldSchema)),
+  fields: Schema.optionalKey(Schema.suspend((): Schema.Codec<FieldMap> => FieldMapSchema)),
+  cases: Schema.optionalKey(Schema.Record(reportedKey(CaseValueSchema), Schema.suspend((): Schema.Codec<FieldMap> => FieldMapSchema))),
+}).check(
+  Schema.makeFilter((field: Field) => {
+    const issues = fieldIssues(field, position);
+    return issues.length === 0 ? undefined : issues;
+  }),
+);
+const itemFieldSchema = fieldSchema("item");
 
 /** Keyed fields under the closed grammar. Control decodes the output
  *  contract that compilation pins on a map's group with it, so a pinned
  *  contract obeys the same grammar as an authored one. */
-export const FieldMapSchema = fieldMapSchema(fieldTypes);
-
-/** Keyed fields of the grammar before `quote`, which stored control of
- *  version 13 and earlier pins. Remove after 2027-06-02. */
-export const PreQuoteFieldMapSchema = fieldMapSchema(preQuoteFieldTypes);
+export const FieldMapSchema = Schema.Record(reportedKey(FieldKeySchema), fieldSchema("keyed"));
 
 /** The dotted key path of the first `commands_run` key in a field map. */
 function nestedCommandsRun(fields: FieldMap): string | undefined {

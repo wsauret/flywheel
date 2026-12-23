@@ -50,7 +50,6 @@ describe("workflow VM host lifecycle and preflight", () => {
     expect(order).toEqual(["worker-finally"])
     const types = store.events.map(({ type }) => type)
     expect(types.filter((type) => type === "workflow.aborted")).toHaveLength(1)
-    expect(types).not.toContain("attempt.reverted")
     expect(result.view?.status).toBe("paused")
     expect(result.view?.attempts.map(({ status }) => status)).toEqual(["pending"])
     const committedEvents = committedEventTypes(store.events)

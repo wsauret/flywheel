@@ -5,12 +5,11 @@ export const AttemptStatusSchema = Schema.Union([
   Schema.Literal("pending"),
   Schema.Literal("running"),
   Schema.Literal("completed"),
-  Schema.Literal("blocked"),
   Schema.Literal("failed"),
   Schema.Literal("skipped"),
 ]);
 
-export const BriefPersonaSlotSchema = Schema.Struct({
+const BriefPersonaSlotSchema = Schema.Struct({
   role: Schema.String,
   personas: Schema.mutable(Schema.Array(Schema.String)),
 });

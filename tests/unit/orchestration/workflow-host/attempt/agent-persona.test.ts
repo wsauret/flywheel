@@ -130,7 +130,7 @@ describe("the attempts a client reads", () => {
   it("name the persona of each agent record with the roles whose seats the runtime reads for it, and an agent without a persona names none", () => {
     const record = (definitionId: string, persona?: string): DefinitionLineageView["definitions"][string] => ({
       kind: "agent", id: definitionId,
-      definition: { definitionId, briefId: definitionId, source: "inline", policy: { definitionId, ...(persona === undefined ? {} : { persona }) }, output: {} },
+      definition: { definitionId, briefId: definitionId, policy: { definitionId, ...(persona === undefined ? {} : { persona }) }, output: {} },
     })
     const personas = agentPersonas({ definitions: { review: record("review", "reviewer-code-quality"), notes: record("notes") } })
     const quality = revision.personas.get("reviewer-code-quality")

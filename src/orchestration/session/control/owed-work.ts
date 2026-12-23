@@ -90,7 +90,6 @@ async function workflowNeedsHost(reader: AsyncEventStateReadSurface, workflowId:
     return null
   })
   if (queue === null || queue.status === "completed" || queue.status === "failed") return false
-  if (queue.followUpConversationId !== undefined) return await readOwesContinuation(reader, queue.followUpConversationId)
   const agents = startedAgents(queue)
   if (agents.length === 0) return true
   const sessionOf = new Map((await workflowMembershipReader(reader).list(workflowId)).map(({ conversationId, sessionId }) => [conversationId, sessionId]))
@@ -268,13 +267,10 @@ async function descendsFrom(reader: AsyncEventStateReadSurface, sessionId: strin
   return true
 }
 
-/** The conversations in an interrupt's scope and their member sessions.
- *  The run's own follow-up has no member session to settle. */
+/** The conversations in an interrupt's scope and their member sessions. */
 async function workflowConversations(reader: AsyncEventStateReadSurface, workflowId: string, attemptIds: readonly string[] | undefined): Promise<ReadonlyMap<string, string | undefined>> {
   const queue = await loadQueueSnapshotFromReader(reader, workflowId)
-  const conversations = queue?.followUpConversationId !== undefined
-    ? attemptIds === undefined ? [queue.followUpConversationId] : []
-    : startedAgents(queue).flatMap(({ attemptId, conversationId }) => attemptIds === undefined || attemptIds.includes(attemptId) ? [conversationId] : [])
+  const conversations = startedAgents(queue).flatMap(({ attemptId, conversationId }) => attemptIds === undefined || attemptIds.includes(attemptId) ? [conversationId] : [])
   if (conversations.length === 0) return new Map()
   const members = new Map((await workflowMembershipReader(reader).list(workflowId)).map(({ conversationId, sessionId }) => [conversationId, sessionId]))
   return new Map(conversations.map((id) => [id, members.get(id)]))

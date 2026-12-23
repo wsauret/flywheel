@@ -29,7 +29,7 @@ function graph(
   dependencies: WorkflowGraph["dependencies"] = [],
   joins: WorkflowGraph["joins"] = [],
 ): WorkflowGraph {
-  return { nodes, dependencies, joins, budgets: [] };
+  return { nodes, dependencies, joins };
 }
 
 describe("deterministic workflow frontier", () => {

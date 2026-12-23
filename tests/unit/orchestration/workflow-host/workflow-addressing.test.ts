@@ -119,26 +119,25 @@ describe("the addresses of a workflow", () => {
     expect(workflowTargetRefusal(none)).toBe("this workflow has no item or agent that takes a message now: a list gets its items when it reads them, and a finished item or agent takes none.\nSend the message without targets to reach the whole workflow.")
   })
 
-  it("addresses a named agent of a parallel phase by its record id, and an agent of control from before phases by its control node", () => {
+  it("addresses a named agent of a parallel phase by its record id, and only one that has not finished", () => {
     const view = frontendView(startNext(phaseControl(true)), phaseBindings(true))
     expect(openAddresses(view).map(({ target, kind, state }) => `${target} ${kind} ${state}`)).toEqual(["implement agent running", "review agent queued", "tail agent queued"])
     expect(resolveWorkflowTargets(view, ["review"])).toMatchObject({ ok: true, addresses: [{ target: "review", kind: "agent" }] })
-    // The `debug` chain of a parallel phase from before phases runs both agents.
-    const history: LoadedWorkflowView = {
+    const half: LoadedWorkflowView = {
       attemptsStatus: "loaded",
       attempts: [{ id: "investigate-1", definitionId: "investigate", briefId: "investigate", name: "Investigate", status: "completed", startedAt: 1, completedAt: 2 }],
       tree: { nodes: [
         { id: "work", kind: "phase", form: "parallel", phaseId: "work", label: "Work", parentId: null, disposition: "running" },
-        { id: "debug:1", kind: "agent", definitionId: "investigate", label: "Investigate", parentId: "work", disposition: "completed", attempts: 1, currentAttemptId: "investigate-1", evidence: { summary: "No fix is needed" }, nodeId: "debug" },
-        { id: "debug:2", kind: "agent", definitionId: "fix", label: "Fix", parentId: "work", disposition: "pending", attempts: 0, nodeId: "debug" },
+        { id: "work:investigate", kind: "agent", definitionId: "investigate", label: "Investigate", parentId: "work", disposition: "completed", attempts: 1, currentAttemptId: "investigate-1", evidence: { summary: "No fix is needed" } },
+        { id: "work:fix", kind: "agent", definitionId: "fix", label: "Fix", parentId: "work", disposition: "pending", attempts: 0 },
       ] },
     }
-    expect(openAddresses(history).map(({ target, nodeId, state, detail }) => ({ target, nodeId, state, detail }))).toEqual([
-      { target: "fix", nodeId: "debug", state: "queued", detail: "queued" },
+    expect(openAddresses(half).map(({ target, nodeId, state, detail }) => ({ target, nodeId, state, detail }))).toEqual([
+      { target: "fix", nodeId: "work:fix", state: "queued", detail: "queued" },
     ])
-    expect(resolveWorkflowTargets(history, ["investigate"])).toMatchObject({ ok: false, reason: "finished", target: "investigate" })
-    expect(workflowAddressLines(history)).toEqual(["message targets (name these item keys or agent ids in targets for message_session and process interrupt/resume; omit targets only for the whole workflow):", "phase Work: 2 named agents, one line per agent", '- investigate | Investigate | done | "No fix is needed"', "- fix | Fix | queued | queued"])
-    expect(resolveWorkflowTargets(history, ["fix"])).toMatchObject({ ok: true, addresses: [{ nodeId: "debug" }] })
+    expect(resolveWorkflowTargets(half, ["investigate"])).toMatchObject({ ok: false, reason: "finished", target: "investigate" })
+    expect(workflowAddressLines(half)).toEqual(["message targets (name these item keys or agent ids in targets for message_session and process interrupt/resume; omit targets only for the whole workflow):", "phase Work: 2 named agents, one line per agent", '- investigate | Investigate | done | "No fix is needed"', "- fix | Fix | queued | queued"])
+    expect(resolveWorkflowTargets(half, ["fix"])).toMatchObject({ ok: true, addresses: [{ nodeId: "work:fix" }] })
   })
 
   it("reads as message targets of one line per item for the parent agent", () => {

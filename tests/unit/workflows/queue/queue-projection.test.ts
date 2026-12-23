@@ -11,25 +11,9 @@ import { createWorkflowQueueProjection } from "../../../../src/workflows/view/vi
 import { readWorkflowStatees } from "../../../../src/workflows/view/view-store"
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 import { initializedWorkflowRoot, recoveredWorkflowRoot, storedWorkflowFacts } from "../../../helpers/workflow-root-fixtures.js"
-import { Schema } from "effect"
-import { compileWorkflowControl } from "../../../../src/workflows/vm/compile/compile.js"
-import { flattenWorkflowView } from "../../../../src/workflows/vm/view/view-flatten.js"
-import { completeAttempt, startExecution } from "../../../../src/workflows/vm/transitions/attempt-transitions.js"
-import { testResolvedAgent, testResolvedAgents, testSkill, testSkillRevision } from "../../../helpers/skill-fixtures.js"
-import { buildWorkflowControlInitializedFact, buildWorkflowControlCommittedFact } from "../../../../src/workflows/control-facts/family.js"
-import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js"
-import { buildAttemptRetryInsertedFact, buildWorkflowReassessedFact } from "../../../../src/workflows/vm/transitions/fact-drafts.js"
-import { recoverWorkflowControl, workflowRecoveryBasis } from "../../../../src/workflows/vm/recovery/recovery.js"
-import { drive, mapControl, mapBindings, mapOutcome } from "../vm/_tree-fixtures.js"
-import { MAP_GROUP, branch, items, stage } from "../vm/_map-fixtures.js"
-import { WorkflowRowsSchema } from "../../../../src/workflows/view/schemas.js"
-import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
-import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js"
-import { asThenChain } from "../../../helpers/control-before-phases.js"
-import arms from "../vm/golden/committed-v10-history-arms.json"
-import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
-import { initializeWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition.js"
-import { composeWorkflowCompanions } from "../../../../src/workflows/vm/control/companions.js"
+import { plainAgentTree } from "../../../helpers/workflow-view.js"
+import { startExecution } from "../../../../src/workflows/vm/transitions/attempt-transitions.js"
+import { buildWorkflowControlInitializedFact } from "../../../../src/workflows/control-facts/family.js"
 import { createMemoryStore, initialFacts, testHost } from "../vm/host-test-support.js"
 import type { WorkflowTree } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
@@ -95,176 +79,7 @@ const sampleMutation = {
 }
 
 describe("queue projection invariants", () => {
-  // Only a build before phases recorded a version 2 tree, and only its
-  // control held the concurrent spans of `after`, so the root is one that
-  // such a build recorded (vm/golden/committed-v10-history-arms.json).
-  test("rebuilds a version 2 tree from control as a parallel phase without writing facts", async () => {
-    const bindings = testResolvedAgents(["a", "b", "c"].map((id) => testResolvedAgent(id, testSkill(id))))
-    const control = replayWorkflowControl([parseWorkflowSessionFact(arms.fork.root)])
-    const { tree, ...queue } = flattenWorkflowView(control, bindings)
-    expect(tree.nodes[0]).toMatchObject({ kind: "phase", form: "parallel" })
-    // A version 2 tree named each agent a step. Builds before 2026-10-15 also
-    // wrote `joinsInto`, which later trees dropped.
-    const oldTree = { nodes: tree.nodes.flatMap((node) => node.kind === "agent"
-      ? [{ id: node.id, kind: "step", stepId: node.definitionId, label: node.label, parentId: null, disposition: node.disposition, attempts: node.attempts, joinsInto: "Report" }]
-      : []) }
-    const events = storedWorkflowFacts([
-      buildWorkflowControlInitializedFact({ ...control, aggregateSeq: 1 }),
-      queueFact("queue.created", { rows: Schema.decodeUnknownSync(WorkflowRowsSchema)(queue) }),
-      parseWorkflowSessionFact({ type: "queue.tree.changed", version: 2, actor: "flywheel", payload: { tree: oldTree } }),
-    ])
-    const before = structuredClone(events)
-    expect(loadQueueFromEvents(events)?.tree).toEqual(tree)
-    const source = asAsyncEventReadSurface(inMemoryEventReader(events))
-    let aggregateReads = 0
-    const reader = { ...source, readSlice: async (...args: Parameters<typeof source.readSlice>) => {
-      if (args[0].types === undefined) aggregateReads += 1
-      return source.readSlice(...args)
-    } }
-    const [first, second] = await Promise.all([loadQueueSnapshotFromReader(reader, "session"), loadQueueSnapshotFromReader(reader, "session")])
-    expect(first?.tree).toEqual(tree)
-    expect(second).toBe(first)
-    expect(aggregateReads).toBe(1)
-    expect(events).toEqual(before)
-
-    // Builds of the phase grammar before the agent lexicon wrote the same
-    // spellings as version 3, which the reader also rebuilds from control.
-    const { joinsInto: _joinsInto, ...v3Node } = oldTree.nodes[0]!
-    const v3Events = storedWorkflowFacts([
-      buildWorkflowControlInitializedFact({ ...control, aggregateSeq: 1 }),
-      queueFact("queue.created", { rows: Schema.decodeUnknownSync(WorkflowRowsSchema)(queue) }),
-      parseWorkflowSessionFact({ type: "queue.tree.changed", version: 3, actor: "flywheel", payload: { tree: { nodes: [v3Node] } } }),
-    ])
-    expect(loadQueueFromEvents(v3Events)?.tree).toEqual(tree)
-  })
-  test("round-trips a parallel phase and the agents its agents wait on through the current tree fact", () => {
-    const fact = queueFact("queue.tree.changed", { tree: { nodes: [
-      { id: "a:span", kind: "phase", form: "parallel", phaseId: "parallel", label: "Parallel agents", parentId: null, disposition: "pending" },
-      { id: "a", kind: "agent", definitionId: "a", label: "A", parentId: "a:span", disposition: "pending", attempts: 1 },
-      { id: "b", kind: "agent", definitionId: "b", label: "B", parentId: "a:span", disposition: "pending", attempts: 1, waitsOn: ["a"], nodeId: "b-node" },
-    ] } })
-    expect(parseWorkflowQueueFact(JSON.parse(JSON.stringify(fact)))).toEqual(fact)
-  })
-  // A build before phases ran a follow-up chain as one node, and a version 1
-  // tree showed that chain as one step.
-  test.each(["absent", "v1", "invalid-suffix", "companion-damage"] as const)("upgrades %s historical follow-up chains without losing an execution", async (history) => {
-    const skills = testSkillRevision(["work", "review"].map((id) => testSkill(id)))
-    const definition = loadedWorkflow({
-      id: "history", name: "History",
-      phases: [{ phase: "work", brief: "Work.", name: "Work", writes: [] }, { phase: "review", brief: "Review.", name: "Review", writes: [] }],
-    })
-    const bindings = resolveWorkflowAgents(definition)
-    let control = asThenChain(compileWorkflowControl(definition, bindings, { skills }))
-    for (let index = 0; index < 2; index += 1) {
-      const attempt = control.attempts.find(({ state }) => state._tag === "pending")!
-      control = startExecution(control, attempt.id, `conversation-${index}`).control
-      control = completeAttempt(control, { type: "ATTEMPT_SUCCEEDED", outcome: { attemptId: attempt.id, conversationId: `conversation-${index}`, handoff: { summary: `${index}` }, reassessment: null } }).committed
-    }
-    const current = flattenWorkflowView(control, bindings)
-    const { tree, ...queue } = current
-    // Each execution of the chain is an agent of a single phase of its own,
-    // which names the chain's control node.
-    const chainNode = control.attempts[0]!.logicalNodeId
-    expect(tree.nodes.flatMap((node) => node.kind === "agent" ? [node.nodeId] : [])).toEqual([chainNode, chainNode])
-    const events = storedWorkflowFacts([
-      buildWorkflowControlInitializedFact({ ...control, aggregateSeq: 1 }),
-      queueFact("queue.created", { rows: Schema.decodeUnknownSync(WorkflowRowsSchema)(queue) }),
-      ...(history === "absent" ? [] : [{
-        type: "queue.tree.changed", version: 1, actor: "flywheel",
-        payload: { tree: { nodes: [{ id: chainNode, kind: "step", label: "Work", parentId: null, disposition: "completed", currentAttemptId: control.attempts[1]!.id, attempts: 2 }] } },
-      }] satisfies WorkflowQueueFact[]),
-      ...(history === "invalid-suffix" ? [buildWorkflowControlCommittedFact("wrong-proposal", { type: "START" })] : []),
-    ])
-    // A damaged handoff body, and a current tree fact with a key that a
-    // later build removed: neither decides control, and the tree rebuilds
-    // from control.
-    if (history === "companion-damage") events.push({
-      ...events.at(-1)!, type: "handoff.written", version: 1, payload: {},
-      id: "damaged", seq: events.length, position: (events.length + 1) * 10,
-    }, {
-      ...events.at(-1)!, type: "queue.tree.changed", version: 4,
-      payload: { tree: { nodes: tree.nodes.map((node, index) => index === 0 ? { ...node, removedLaterField: "x" } : node) } },
-      id: "unknown-key", seq: events.length + 1, position: (events.length + 2) * 10,
-    })
-    if (history === "invalid-suffix") {
-      expect(recoverWorkflowControl(events).executable).toBe(false)
-      expect(workflowRecoveryBasis(events)).toBeNull()
-    }
-    if (history === "companion-damage") {
-      expect(recoverWorkflowControl(events).executable).toBe(true)
-      expect(workflowRecoveryBasis(events)).not.toBeNull()
-    }
-    const before = structuredClone(events)
-    const converted = loadQueueFromEvents(events)!
-    expect(converted.tree.nodes.flatMap((node) => node.kind === "agent" ? [[node.definitionId, node.disposition, node.currentAttemptId]] : [])).toEqual([
-      ["work", "completed", control.attempts[0]!.id], ["review", "completed", control.attempts[1]!.id],
-    ])
-    const reader = asAsyncEventReadSurface(inMemoryEventReader(events))
-    expect(await loadQueueSnapshotFromReader(reader, "session")).toEqual(converted)
-    expect(events).toEqual(before)
-  })
-
-  test("converts a retained version 1 map whose control is unreadable into one list phase for each stage", () => {
-    const control = drive(mapControl(), mapOutcome(items("a", "b")))
-    const { tree: _current, ...queue } = flattenWorkflowView(control, mapBindings)
-    const settled = { reducer: "collect@1", state: "settled", slots: 2, completed: 2, failed: 0, pending: 0, missing: 0 } as const
-    const v1Item = (ordinal: number, key: string) => [
-      { id: branch(ordinal), kind: "branch", label: `Item ${key}`, key, ordinal, item: key, parentId: MAP_GROUP, disposition: "completed", attempts: 0 },
-      { id: stage(ordinal, 1), kind: "step", label: "Implement", parentId: branch(ordinal), disposition: "completed", attempts: 1 },
-      { id: stage(ordinal, 2), kind: "step", label: "Review", parentId: branch(ordinal), disposition: "completed", attempts: 1 },
-    ] as const
-    const events = storedWorkflowFacts([
-      buildWorkflowControlInitializedFact({ ...control, aggregateSeq: 1 }),
-      queueFact("queue.created", { rows: Schema.decodeUnknownSync(WorkflowRowsSchema)(queue) }),
-      // A version 1 tree names no step ids, and a build before 2026-10-15
-      // wrote the group's `joinsInto`.
-      { type: "queue.tree.changed", version: 1, actor: "flywheel", payload: { tree: { nodes: [
-        { id: MAP_GROUP, kind: "group", label: "Fix each", parentId: null, disposition: "completed", attempts: 0, stages: ["Implement", "Review"], stageIds: ["implement", "review"], join: settled, joinsInto: "Report" },
-        ...v1Item(1, "a"), ...v1Item(2, "b"),
-      ] } } },
-      buildWorkflowControlCommittedFact("invalid", { type: "START" }),
-    ])
-    expect(workflowRecoveryBasis(events)).toBeNull()
-    const item = (ordinal: number, key: string) => ({ nodeId: branch(ordinal), key, label: `Item ${key}`, ordinal, text: key })
-    const nodes = loadQueueFromEvents(events)!.tree.nodes
-    // The retained map keeps its place, and rows that it did not hold follow it.
-    expect(nodes.slice(6).map(({ id }) => id)).toEqual(["mapped:node:1:phase", "mapped:node:1", "mapped:node:4:phase", "mapped:node:4"])
-    expect(nodes.slice(0, 6)).toMatchObject([
-      { id: `${MAP_GROUP}:phase:1`, kind: "phase", form: "list", phaseId: "implement", label: "Implement", parentId: null, disposition: "completed", list: { id: MAP_GROUP, expanded: true } },
-      ...([[1, "a"], [2, "b"]] as const).map(([ordinal, key]) => ({ id: stage(ordinal, 1), kind: "agent", definitionId: "implement", label: "Implement", parentId: `${MAP_GROUP}:phase:1`, disposition: "completed", attempts: 1, currentAttemptId: `${stage(ordinal, 1)}:attempt:1`, item: item(ordinal, key) })),
-      { id: `${MAP_GROUP}:phase:2`, kind: "phase", form: "list", phaseId: "review", label: "Review", parentId: null, disposition: "completed", list: { id: MAP_GROUP, expanded: true }, join: settled },
-      ...([[1, "a"], [2, "b"]] as const).map(([ordinal, key]) => ({ id: stage(ordinal, 2), kind: "agent", definitionId: "review", label: "Review", parentId: `${MAP_GROUP}:phase:2`, disposition: "completed", attempts: 1, currentAttemptId: `${stage(ordinal, 2)}:attempt:1`, item: item(ordinal, key) })),
-    ])
-  })
-
-  test("retained retry edges collapse attempts and reassessment targets override encoded owners", () => {
-    const initial = initializedWorkflowRoot.payload.control
-    const first = initial.attempts[0]!
-    const retryId = `${first.logicalNodeId}:attempt:2`
-    const replacementId = "other-owner:attempt:1:reassessment:1"
-    const rows = [
-      { ...sampleAttempt(first.id), definitionId: "work", status: "failed" as const },
-      { ...sampleAttempt(retryId), definitionId: "work", status: "completed" as const },
-      { ...sampleAttempt(replacementId), definitionId: "review", status: "completed" as const },
-    ]
-    const events = storedWorkflowFacts([
-      initializedWorkflowRoot,
-      queueFact("queue.created", { rows: { attempts: rows, cursor: 3, status: "completed", mutationLog: [] } }),
-      buildAttemptRetryInsertedFact(first.id, retryId, "retry"),
-      buildWorkflowReassessedFact("replace", [{ kind: "insert_after", targetAttemptId: retryId, afterAttemptId: retryId, attemptId: replacementId, forItem: null, reason: "review" }]),
-      { type: "queue.tree.changed", version: 1, actor: "flywheel", payload: { tree: { nodes: [{ id: first.logicalNodeId, kind: "step", label: "Work", parentId: null, disposition: "completed", attempts: 3, currentAttemptId: replacementId }] } } },
-      buildWorkflowControlCommittedFact("invalid", { type: "START" }),
-    ])
-    expect(workflowRecoveryBasis(events)).toBeNull()
-    const nodes = loadQueueFromEvents(events)!.tree.nodes
-    // The executions of the chain are agents of single phases of their own.
-    expect(nodes.map(({ kind }) => kind)).toEqual(["phase", "agent", "phase", "agent"])
-    expect(nodes.flatMap((node) => node.kind === "agent" ? [[node.definitionId, node.attempts, node.currentAttemptId, node.parentId]] : [])).toEqual([
-      ["work", 2, retryId, `${first.id}:phase`], ["review", 1, replacementId, `${replacementId}:phase`],
-    ])
-    expect(() => loadQueueFromEvents(events.filter((event) => event.type !== "workflow.reassessed"))).toThrow(InvariantViolation)
-  })
-  test("historical normalization is shared across overlapping live, replaying and one-shot reads", async () => {
+  test("rebuilds a tree that it cannot read once for overlapping live, replaying and one-shot reads", async () => {
     const events = storedWorkflowFacts([initializedWorkflowRoot, queueFact("queue.created", {
       rows: { attempts: [sampleAttempt("s1")], cursor: 0, status: "idle", mutationLog: [] },
     })])
@@ -307,41 +122,6 @@ describe("queue projection invariants", () => {
     await live.apply(current)
     expect((await live.read())?.tree).toEqual(tree)
     expect(aggregateReads).toBe(1)
-  })
-  test.each([2, 20])("resumed historical trees advance without refolding %s prior proposals", async (history) => {
-    const bindings = testResolvedAgents([testResolvedAgent("work", testSkill("work"))])
-    const control = initializedWorkflowRoot.payload.control
-    const { tree: _tree, ...rows } = flattenWorkflowView(control, bindings)
-    const events = storedWorkflowFacts([initializedWorkflowRoot, queueFact("queue.created", { rows })])
-    let state = initializeWorkflow(replayWorkflowControl(events)).state
-    function commit(type: "PAUSE" | "RESUME") {
-      const queue = loadQueueFromEvents(events)!
-      const proposal = composeWorkflowCompanions(transitionDecodedWorkflow(state, type === "PAUSE" ? { type, reason: "person" } : { type, readers: {} }), {
-        queue, resolvedAgents: bindings, timestamp: 100, addenda: [],
-      })
-      if (proposal.command.kind !== "commit" || !proposal.state.context.pending) throw new Error("expected proposal")
-      const pending = proposal.state.context.pending
-      const batch = storedWorkflowFacts(proposal.command.proposal.facts, events.length)
-      events.push(...batch)
-      state = transitionDecodedWorkflow(proposal.state, { type: "COMMIT_SUCCEEDED", proposalId: pending.proposalId, aggregateSeq: pending.proposedCommitted.aggregateSeq }).state
-      return batch
-    }
-    for (let index = 0; index < history; index += 1) {
-      commit("PAUSE")
-      commit("RESUME")
-    }
-    const counter = countStateRequests(asAsyncEventReadSurface(inMemoryEventReader(events)))
-    const live = createLiveWorkflowView(counter.reader, "session")
-    const first = await live.read()
-    counter.take()
-    const next = commit("PAUSE")
-    expect(next.some(({ type }) => type === "queue.tree.changed")).toBe(false)
-    await live.apply(next)
-    expect((await live.read())?.tree).toEqual(first?.tree)
-    expect((await live.read())?.status).toBe("paused")
-    const requests = counter.take()
-    expect(factsRead(requests)).toBe(1)
-    expect(requests.filter(({ method }) => method === "readSlice")).toHaveLength(0)
   })
   test("queue.mutated before queue.created throws InvariantViolation kind=missing-producer-event", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
@@ -517,25 +297,25 @@ describe("queue projection invariants", () => {
   })
 
   test.each(["cold", "replay", "apply"] as const)("newest recovered queue root bypasses old poison on %s", async (mode) => {
-    const created = queueFact("queue.created", {
-      rows: { attempts: [sampleAttempt("old")], cursor: 0, status: "idle", mutationLog: [] },
-    })
-    const events = storedWorkflowFacts([initializedWorkflowRoot, created])
+    const view = (attempts: readonly ReturnType<typeof sampleAttempt>[], status: "idle" | "paused") => [
+      queueFact("queue.created", { rows: { attempts: [...attempts], cursor: 0, status, mutationLog: [] } }),
+      queueFact("queue.tree.changed", { tree: plainAgentTree(attempts) }),
+    ]
+    const old = view([sampleAttempt("old")], "idle")
+    const events = storedWorkflowFacts([initializedWorkflowRoot, ...old])
     const reader = inMemoryEventReader(events)
     const projectionReader = asAsyncEventReadSurface(reader)
     const held = mode === "cold" ? null : createWorkflowQueueProjection(projectionReader, "session")
     const snapshot = held ? queueFromProjection(await held.replay()) : null
-    events.push({ ...storedWorkflowFacts([created], 2)[0]!, payload: {} })
-    const recovered = recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, 5)
-    const batch = storedWorkflowFacts([recovered, queueFact("queue.created", {
-      rows: { attempts: [sampleAttempt("new")], cursor: 0, status: "paused", mutationLog: [] },
-    })], 3)
+    events.push({ ...storedWorkflowFacts(old, 3)[0]!, payload: {} })
+    const recovered = recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, 7)
+    const batch = storedWorkflowFacts([recovered, ...view([sampleAttempt("new")], "paused")], 4)
     events.push(...batch)
     const projection = held ?? createWorkflowQueueProjection(projectionReader, "session")
-    if (mode === "apply") await projection.apply(events.slice(2))
+    if (mode === "apply") await projection.apply(events.slice(3))
     const state = mode === "apply" ? projection.getState() : await projection.replay()
     expect(queueFromProjection(state)?.attempts.map(({ id }) => id)).toEqual(["new"])
-    expect(projection.getPosition()).toBe(50)
+    expect(projection.getPosition()).toBe(70)
     expect(createWorkflowQueueProjection(projectionReader, "session")).toBe(projection)
     const recoveredQueue = loadQueueFromEvents(events)
     expect(recoveredQueue).toEqual(queueFromProjection(state, events))
@@ -544,14 +324,14 @@ describe("queue projection invariants", () => {
     if (snapshot) expect(snapshot.attempts.map(({ id }) => id)).toEqual(["old"])
 
     const next = storedWorkflowFacts([
-      recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, 7),
-      queueFact("queue.created", { rows: { attempts: [], cursor: 0, status: "paused", mutationLog: [] } }),
-    ], 5)
+      recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, 10),
+      ...view([], "paused"),
+    ], 7)
     events.push(...next)
     if (mode === "apply") await projection.apply(next)
     expect(queueFromProjection(await projection.replay())?.attempts).toEqual([])
     expect(loadQueueFromEvents(events)?.attempts).toEqual([])
-    expect(events[2]?.payload).toEqual({})
+    expect(events[3]?.payload).toEqual({})
   })
 
   test.each([1, 99])("a malformed recovered root version %s fences every queue read", async (version) => {

@@ -10,8 +10,8 @@ import { composeWorkflowProposal } from "../../../../../src/workflows/vm/control
 import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
 import { recoverWorkflowControl, workflowRecoveryBasis } from "../../../../../src/workflows/vm/recovery/recovery.js"
 import { buildDefinitionIdentityMigratedFact, buildWorkflowControlInitializedFact, buildWorkflowControlRecoveredFact } from "../../../../../src/workflows/control-facts/family.js"
+import { buildAttemptSucceededFact } from "../../../../../src/workflows/vm/transitions/fact-drafts.js"
 import { parseWorkflowSessionFact, type WorkflowSessionFact } from "../../../../../src/workflows/vm/facts/session-facts.js"
-import { DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID } from "../../../../../src/workflows/control-facts/definition-identity.js"
 import { initializeWorkflow, transitionDecodedWorkflow } from "../../../../../src/workflows/vm/control/transition.js"
 import { testSkillRevision } from "../../../../helpers/skill-fixtures.js"
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
@@ -109,10 +109,9 @@ describe("semantic workflow recovery basis", () => {
         },
       },
       runtimeIdentity: async () => ({ version: "test", buildId: "test" }),
-      prepare: async (basis) => {
-        expect(basis).toEqual(control)
+      resolveAgents: async () => {
         append([parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} })])
-        return { control, resolvedAgents: resolveWorkflowAgents(definitionOf(HISTORY_PHASES)) }
+        return resolveWorkflowAgents(definitionOf(HISTORY_PHASES))
       },
     })
     expect(result).toEqual({ kind: "conflict" })
@@ -124,7 +123,7 @@ describe("semantic workflow recovery basis", () => {
     } })
   })
 
-  // Every seed version that carries structured input gives it back to the recompiled launch.
+  // The recovered run reads the launch request that its earlier epoch recorded, whatever the seed version.
   const storedImage = planStoredAttachment({ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" })
   it.each([
     ["2", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }), []],
@@ -132,23 +131,23 @@ describe("semantic workflow recovery basis", () => {
     // A launch with images before they were stored as references recorded version 4.
     ["4", { type: "context.input.seeded", version: 4, actor: "flywheel", payload: { workflowDefinitionId: "recovery", userRequest: "Original task", input: { ticket: 7 }, attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }] } } satisfies WorkflowContextFact, []],
     ["5", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }, undefined, [storedImage.stored]), storedImage.nodes],
-  ])("prepares a Restart with the structured input of a version %s seed", async (version, seed, nodes: readonly SessionContentNodeRow[]) => {
+  ])("keeps the version %s seed of the launch in the recovery batch", async (version, seed, nodes: readonly SessionContentNodeRow[]) => {
     expect(String(seed.version)).toBe(version)
-    const { reader, control } = history(seed, nodes)
-    const inputs: unknown[] = []
+    const { reader } = history(seed, nodes)
+    let batch: readonly GuardedEventStoreAppend[] = []
     await commitWorkflowRecovery({
       sessionId: "session", timestamp: new Date(1).toISOString(), reader: asAsyncEventReadSurface(reader),
-      writer: { ...createMemoryStore([]), appendBatchGuarded: async () => ({ kind: "conflict", conflict: { aggregateId: "workflow:session", expectedSeq: 0, actualSeq: 1 } }) },
+      writer: { ...createMemoryStore([]), appendBatchGuarded: async (events) => {
+        batch = events
+        return { kind: "conflict", conflict: { aggregateId: "workflow:session", expectedSeq: 0, actualSeq: 1 } }
+      } },
       runtimeIdentity: async () => ({ version: "test", buildId: "test" }),
-      prepare: async (_basis, input) => {
-        inputs.push(input)
-        return { control, resolvedAgents: resolveWorkflowAgents(definitionOf(HISTORY_PHASES)) }
-      },
+      resolveAgents: async () => resolveWorkflowAgents(definitionOf(HISTORY_PHASES)),
     })
-    expect(inputs).toEqual([{ ticket: 7 }])
+    expect(batch.filter(({ type }) => type === "context.input.seeded")).toMatchObject([seed])
   })
 
-  it("retains executing control verbatim in current roots without weakening historical v1", () => {
+  it("retains executing control verbatim in a recovery root", () => {
     const { control: captured } = history()
     const control = { ...captured, aggregateSeq: captured.aggregateSeq + 1 }
     const template = recoveredWorkflowRoot(initialized([phase("work")]).payload.control, control.aggregateSeq)
@@ -160,7 +159,6 @@ describe("semantic workflow recovery basis", () => {
     })
     expect(workflowRecoveryBasis(storedWorkflowFacts([root], captured.aggregateSeq))).toEqual(control)
     expect(control.attempts.map(({ state }) => state._tag)).toEqual(["completed", "running", "pending", "pending"])
-    expect(() => parseWorkflowSessionFact({ ...root, version: 1, payload: { ...root.payload, control: { ...root.payload.control, issues: [], seals: [] } } })).toThrow()
   })
 
   it("preserves the frontier and graph of a pending workflow with both repeat kinds and named agents", () => {
@@ -226,17 +224,17 @@ describe("semantic workflow recovery basis", () => {
     // A workflow-owned request records facts the workflow layer does not decode.
     expect(workflowRecoveryBasis([...facts, { ...terminal, seq: control.aggregateSeq, type: "prompt.assembled" }]))
       .toEqual({ ...control, aggregateSeq: control.aggregateSeq + 1 })
-    append([parseWorkflowSessionFact({ type: "attempt.succeeded", version: 1, actor: "flywheel", payload: { attemptId: "b", evidence: [] } })])
+    append([parseWorkflowSessionFact(buildAttemptSucceededFact("b"))])
     expect(workflowRecoveryBasis(reader.readTolerant())).toBeNull()
   })
 
   it("retains identity migrations and rejects repeated migration order after companion damage", () => {
     const { db, reader, append, control } = history()
     const adopted = { ...control.definitionIdentity, vmVersion: "adopted" }
-    append([buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, control.definitionIdentity, adopted)])
+    append([buildDefinitionIdentityMigratedFact("workflow-definition-identity-persona-budget-v1", control.definitionIdentity, adopted)])
     db.run("UPDATE event SET payload = 'not-json' WHERE type = 'queue.deleted'")
     expect(workflowRecoveryBasis(reader.readTolerant())).toEqual({ ...control, definitionIdentity: adopted, aggregateSeq: control.aggregateSeq + 1 })
-    append([buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, adopted, adopted)])
+    append([buildDefinitionIdentityMigratedFact("workflow-definition-identity-persona-budget-v1", adopted, adopted)])
     expect(workflowRecoveryBasis(reader.readTolerant())).toBeNull()
   })
 

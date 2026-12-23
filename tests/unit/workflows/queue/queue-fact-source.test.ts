@@ -33,6 +33,16 @@ function event(sessionId: string, aggregateId: string, type: string, position: n
   }
 }
 
+const queueCreated = (status: "idle" | "paused" | "running") => ({ type: "queue.created", version: 10, actor: "flywheel", payload: { rows: { attempts: [], cursor: 0, status, mutationLog: [] } } }) as const satisfies WorkflowSessionFact
+const queueRunning = { type: "queue.state.changed", version: 2, actor: "flywheel", payload: { status: "running", cursor: 0, maxAttempts: null } } as const satisfies WorkflowSessionFact
+const queueDeleted = { type: "queue.deleted", version: 1, actor: "flywheel", payload: {} } as const satisfies WorkflowSessionFact
+
+/** The view facts that a launch or a recovery commits: its rows and its tree. */
+const viewFacts = (status: "idle" | "paused"): WorkflowSessionFact[] => [
+  queueCreated(status),
+  { type: "queue.tree.changed", version: 4, actor: "flywheel", payload: { tree: { nodes: [] } } },
+]
+
 function reader(events: readonly StoredFact[]) {
   return { store: asAsyncEventReadSurface(inMemoryEventReader(events)) }
 }
@@ -44,10 +54,7 @@ describe("workflow fact source", () => {
   })
 
   it("keeps a live projection fixed to the workflow aggregate", async () => {
-    const legacy = event("wf-1", "session:wf-1", "queue.created", 1)
-    legacy.version = 3
-    legacy.payload = { queue: { steps: [], cursor: 0, status: "running", mutationLog: [] } }
-    const { store } = reader([legacy])
+    const { store } = reader([{ ...event("wf-1", "session:wf-1", "queue.created", 1), ...queueCreated("running") }])
     const projection = createWorkflowQueueProjection(store, "wf-1")
 
     expect(queueFromProjection(await projection.replay())).toBeNull()
@@ -56,12 +63,8 @@ describe("workflow fact source", () => {
 
   it("refreshes queue statuses from the named workflows without reading chat facts", async () => {
     const ids = ["current", "non-workflow"]
-    const currentQueue = event("current", "workflow:current", "queue.created", 2)
-    currentQueue.version = 9
-    currentQueue.payload = { queue: { steps: [], cursor: 0, status: "running", mutationLog: [] } }
-    const ignoredQueue = event("non-workflow", "session:non-workflow", "queue.created", 3)
-    ignoredQueue.version = 9
-    ignoredQueue.payload = { queue: { steps: [], cursor: 0, status: "paused", mutationLog: [] } }
+    const currentQueue = { ...event("current", "workflow:current", "queue.created", 2), ...queueCreated("running") }
+    const ignoredQueue = { ...event("non-workflow", "session:non-workflow", "queue.created", 3), ...queueCreated("paused") }
     const { store } = reader([
       event("current", "workflow:current", INITIALIZED, 1),
       currentQueue,
@@ -84,9 +87,9 @@ describe("workflow fact source", () => {
       const writer = createSqliteEventInserter(db)
       const roots = writer.insertEventRows(storedWorkflowFacts([
         initializedWorkflowRoot,
-        recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, 4),
+        recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, 5),
         buildContextInputSeededFact("workflow", "recovered request"),
-        { type: "queue.created", version: 9, actor: "flywheel", payload: { queue: { steps: [], cursor: 0, status: "paused", mutationLog: [] } } },
+        ...viewFacts("paused"),
       ]))
       db.run("update event set payload = '{{broken' where type = 'workflow.control.initialized'")
       const store = createSqliteEventReadSurface(db)
@@ -101,16 +104,16 @@ describe("workflow fact source", () => {
     }
   })
 
-  it.each(["queue.state.changed", "queue.deleted"] as const)("ignores invalid SQLite %s JSON before recovery but reports current-epoch damage", async (type) => {
+  it.each([queueRunning, queueDeleted])("ignores invalid SQLite $type JSON before recovery but reports current-epoch damage", async (damagedFact) => {
+    const { type } = damagedFact
     const db = new Database(":memory:")
     try {
       const writer = createSqliteEventInserter(db)
-      const damagedFact = { type, version: 1, actor: "flywheel", payload: { status: "running", cursor: 0 } } as const
       writer.insertEventRows(storedWorkflowFacts([
         initializedWorkflowRoot,
         damagedFact,
         recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, 4),
-        { type: "queue.created", version: 9, actor: "flywheel", payload: { queue: { steps: [], cursor: 0, status: "paused", mutationLog: [] } } },
+        queueCreated("paused"),
       ]))
       db.run("update event set payload = '{{broken' where type = ?", [type])
       const store = createSqliteEventReadSurface(db)
@@ -137,14 +140,14 @@ describe("workflow fact source", () => {
       const writer = createSqliteEventInserter(db)
       writer.insertEventRows(storedWorkflowFacts([
         initializedWorkflowRoot,
-        { type: "queue.created", version: 9, actor: "flywheel", payload: { queue: { steps: [], cursor: 0, status: "idle", mutationLog: [] } } },
-        { type: "queue.state.changed", version: 1, actor: "flywheel", payload: { status: "running", cursor: 0 } },
-        { type: "queue.deleted", version: 1, actor: "flywheel", payload: {} },
-        { type: "queue.created", version: 9, actor: "flywheel", payload: { queue: { steps: [], cursor: 0, status: "paused", mutationLog: [] } } },
+        queueCreated("idle"),
+        queueRunning,
+        queueDeleted,
+        queueCreated("paused"),
       ]))
       const projectionReader = asAsyncEventReadSurface(createSqliteEventReadSurface(db))
       expect(await readWorkflowStatees(["session"], projectionReader)).toEqual({ statuses: new Map([["session", "paused"]]), errors: [] })
-      writer.insertEventRows(storedWorkflowFacts([{ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} }], 5))
+      writer.insertEventRows(storedWorkflowFacts([queueDeleted], 5))
       expect(await readWorkflowStatees(["session"], projectionReader)).toEqual({ statuses: new Map([["session", undefined]]), errors: [] })
     } finally {
       db.close()
@@ -175,9 +178,7 @@ describe("workflow fact source", () => {
   })
 
   it.each([3, 30])("folds each catch-up of a workflow with %p members from one page and resets at a live recovery root without a root probe", async (members) => {
-    const queueCreated = (status: "idle" | "paused"): WorkflowSessionFact => ({ type: "queue.created", version: 9, actor: "flywheel", payload: { queue: { steps: [], cursor: 0, status, mutationLog: [] } } })
-    const stateChanged: WorkflowSessionFact = { type: "queue.state.changed", version: 1, actor: "flywheel", payload: { status: "running", cursor: 0 } }
-    const events = storedWorkflowFacts([initializedWorkflowRoot, queueCreated("idle"), ...Array.from({ length: members }, () => stateChanged)])
+    const events = storedWorkflowFacts([initializedWorkflowRoot, ...viewFacts("idle"), ...Array.from({ length: members }, () => queueRunning)])
     const counter = countStateRequests(asAsyncEventReadSurface(inMemoryEventReader(events)))
     const queue = createWorkflowQueueProjection(counter.reader, "session")
     const context = createWorkflowContextProjection(counter.reader, "session")
@@ -186,13 +187,13 @@ describe("workflow fact source", () => {
     counter.take()
 
     for (let change = 0; change < 5; change += 1) {
-      events.push(...storedWorkflowFacts([stateChanged], events.length))
+      events.push(...storedWorkflowFacts([queueRunning], events.length))
       await queue.replay()
       await context.replay()
       expect(counter.take().map((request) => request.method)).toEqual(["readPage", "readPage"])
     }
 
-    events.push(...storedWorkflowFacts([recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, events.length + 2), queueCreated("paused")], events.length))
+    events.push(...storedWorkflowFacts([recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, events.length + 3), ...viewFacts("paused")], events.length))
     expect(queueFromProjection(await queue.replay())?.status).toBe("paused")
     expect(counter.take().map((request) => request.method)).toEqual(["readPage"])
   })
@@ -240,21 +241,20 @@ describe("workflow fact source", () => {
   })
 
   it.each(["valid", "invalid"] as const)("a held SQLite queue projection behind a corrupt recovery root reads the newest %s root like a fresh one", async (newest) => {
-    const queueCreated = (status: "idle" | "paused"): WorkflowSessionFact => ({ type: "queue.created", version: 9, actor: "flywheel", payload: { queue: { steps: [], cursor: 0, status, mutationLog: [] } } })
     const db = new Database(":memory:")
     try {
       const writer = createSqliteEventInserter(db)
       const control = initializedWorkflowRoot.payload.control
-      writer.insertEventRows(storedWorkflowFacts([initializedWorkflowRoot, queueCreated("idle")]))
+      writer.insertEventRows(storedWorkflowFacts([initializedWorkflowRoot, ...viewFacts("idle")]))
       const projectionReader = asAsyncEventReadSurface(createSqliteEventReadSurface(db))
       const held = createWorkflowQueueProjection(projectionReader, "session")
       expect(queueFromProjection(await held.replay())?.status).toBe("idle")
 
       writer.insertEventRows(storedWorkflowFacts([
-        recoveredWorkflowRoot(control, 4), queueCreated("paused"),
-        ...newest === "valid" ? [recoveredWorkflowRoot(control, 6), queueCreated("paused")] : [],
-      ], 2))
-      db.run("update event set payload = '{{broken' where seq = 2")
+        recoveredWorkflowRoot(control, 6), ...viewFacts("paused"),
+        ...newest === "valid" ? [recoveredWorkflowRoot(control, 9), ...viewFacts("paused")] : [],
+      ], 3))
+      db.run("update event set payload = '{{broken' where seq = 3")
 
       const fresh = createWorkflowQueueProjection({ ...projectionReader }, "session")
       if (newest === "valid") {

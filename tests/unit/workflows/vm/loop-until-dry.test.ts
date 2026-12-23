@@ -33,7 +33,7 @@ async function runDry(maxIterations: number, verify = false, fails: (attemptId: 
   const seen = new Map<string, AccumulatedContext>();
   const verified: unknown[] = [];
   const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (input, active) => {
-    seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope }));
+    seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ scope: input.scope }));
     if (input.definitionId === "checks") verified.push(input.item);
     if (fails(input.attemptId)) {
       return { kind: "invalid_handoff", attemptId: input.attemptId, conversationId: active.conversationId, reason: "no summary", content: {}, issues: [{ path: "summary", message: "missing" }] };
@@ -149,7 +149,7 @@ describe("loop until dry through the production host", () => {
     expect(replayed).toEqual(control);
     const queue = vm.queue()!;
     const tree = queue.tree;
-    expect(tree).toEqual(workflowTree(replayed, (id) => queue.attempts.find(({ definitionId }) => definitionId === id)!.name));
+    expect(tree).toEqual(workflowTree(replayed));
     const loop = tree?.nodes.find(({ id }) => id === DRY_LOOP);
     expect(loop).toMatchObject({ kind: "repeat", label: "Hunt", disposition: "completed", parentId: null });
     expect(tree?.nodes.flatMap((node) => node.kind === "phase" && node.round !== undefined ? [{ label: node.label, parentId: node.parentId, round: node.round }] : [])).toEqual([

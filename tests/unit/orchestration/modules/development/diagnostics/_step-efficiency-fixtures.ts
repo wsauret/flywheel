@@ -9,6 +9,7 @@ import type { ProviderRequestAuditFact } from "../../../../../../src/orchestrati
 import type { SessionRuntimeFact } from "../../../../../../src/orchestration/session/runtime-facts/session-runtime-event-types"
 import type { SubagentRunFact } from "../../../../../../src/orchestration/modules/subagents/facts"
 import type { WorkflowQueueFact } from "../../../../../../src/workflows/view/view-facts"
+import { plainAgentTree } from "../../../../../helpers/workflow-view"
 
 type TestFact = ProviderRequestAuditFact | SessionRuntimeFact | SubagentRunFact | WorkflowQueueFact
 
@@ -46,12 +47,12 @@ export function appendFact(store: LocalSqliteEventStore, sessionId: string, fact
 }
 
 export function appendSingleStepStarted(store: LocalSqliteEventStore, sessionId: string): void {
-  appendFact(store, sessionId, queueCreated(), 1_000)
+  appendQueueCreated(store, sessionId)
   appendFact(store, sessionId, {
     type: "step.resume_state.recorded",
-    version: 1,
+    version: 2,
     actor: "flywheel",
-    payload: { stepId: "step-1", conversationId: "conv-worker" },
+    payload: { attemptId: "step-1", conversationId: "conv-worker" },
   }, 1_100)
   appendStepStatus(store, sessionId, "running", 1_200)
 }
@@ -64,9 +65,9 @@ export function appendStepStatus(
 ): void {
   appendFact(store, sessionId, {
     type: "step.status.changed",
-    version: 1,
+    version: 2,
     actor: "flywheel",
-    payload: { stepId: "step-1", status },
+    payload: { attemptId: "step-1", status },
   }, timestamp)
 }
 
@@ -305,27 +306,27 @@ export function appendParentSubagentScenario(store: LocalSqliteEventStore, sessi
   appendStepStatus(store, sessionId, "completed", 2_000)
 }
 
-export function queueCreated(stepIds: readonly string[] = ["step-1"]): WorkflowQueueFact {
-  return {
+export function appendQueueCreated(store: LocalSqliteEventStore, sessionId: string, attemptIds: readonly string[] = ["step-1"]): void {
+  const attempts = attemptIds.map((id) => ({
+    id,
+    definitionId: "implement",
+    briefId: "implement",
+    workflowDefinitionId: "plan-implement",
+    name: "Implement",
+    status: "pending" as const,
+    writes: [],
+    resumeRevertCount: 0,
+  }))
+  appendFact(store, sessionId, {
     type: "queue.created",
-    version: 9,
+    version: 10,
     actor: "flywheel",
-    payload: {
-      queue: {
-        status: "running",
-        cursor: 0,
-        mutationLog: [],
-        steps: stepIds.map((id) => ({
-          id,
-          definitionId: "implement",
-          contentId: "implement",
-          workflowDefinitionId: "plan-implement",
-          name: "Implement",
-          status: "pending",
-          writes: [],
-          resumeRevertCount: 0,
-        })),
-      },
-    },
-  }
+    payload: { rows: { status: "running", cursor: 0, mutationLog: [], attempts } },
+  }, 1_000)
+  appendFact(store, sessionId, {
+    type: "queue.tree.changed",
+    version: 4,
+    actor: "flywheel",
+    payload: { tree: plainAgentTree(attempts) },
+  }, 1_000)
 }

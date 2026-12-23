@@ -29,7 +29,6 @@ async function prepareLaunch(workflow: WorkflowDefinition, deps = makeWorkflowDe
   const initialized = prepared.workflowFacts.find(({ type }) => type === "workflow.control.initialized")
   if (initialized?.type !== "workflow.control.initialized") throw new Error("launch published no control fact")
   const { guardrails } = initialized.payload.control
-  if (!("maxAttempts" in guardrails)) throw new Error("launch published control of a version before phases")
   return { guardrails, worstCaseAttempts: prepared.worstCaseAttempts }
 }
 

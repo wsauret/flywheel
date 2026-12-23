@@ -14,9 +14,3 @@ export const ChatInputObjectSchema = Schema.Struct({
   invocation: Schema.optionalKey(ChatInvocationSchema),
   submissionIds: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
 });
-
-/** Durable user content, without transport dispatch correlation. Empty text permits attachment-only input. */
-export const DurableFollowUpInputSchema = Schema.Struct({
-  ...ChatInputObjectSchema.fields,
-  origin: Schema.optionalKey(Schema.Literal("human")),
-});

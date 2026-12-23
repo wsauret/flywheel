@@ -25,6 +25,5 @@ export function queue(): WorkflowView {
     cursor: 1,
     status: "completed",
     mutationLog: [{ timestamp: Date.parse(T0), action: "status-change", actor: "flywheel", reason: "completed", attemptIds: ["s1"] }],
-    followUpConversationId: "conv-follow",
   }
 }

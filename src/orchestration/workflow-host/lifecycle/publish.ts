@@ -25,7 +25,6 @@ import type { WorkflowCapabilityBoundary } from "../../../workflows/run/run-fact
 import type { RoleSettings } from "../../session/metadata/schemas.js"
 import { buildWorkflowDefinitionLineageFacts } from "./definition-lineage.js"
 import type { WorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
-import type { CommittedWorkflowControl } from "../../../workflows/control-facts/committed-control.js"
 import type { StoredAttachment } from "../../../infra/substrate/stored-images.js"
 
 /** A launch whose agents require a package the captured registry revision does
@@ -124,12 +123,20 @@ interface PrepareWorkflowLaunchInput {
   buildDefinitionLineageFacts?: typeof buildWorkflowDefinitionLineageFacts
 }
 
-/** Prepare the launch facts without writing them. Invalid input throws `WorkflowInputRejectedError`. */
+/** Prepare the launch facts without writing them. Invalid input throws
+ *  `WorkflowInputRejectedError`. A graph that the attempt limit of the launch
+ *  refuses (refer to `launchGuardrailLimits`) throws
+ *  `WorkflowStructureRejectedError`, which names each finding and its
+ *  remedy. */
 export async function prepareWorkflowLaunch(input: PrepareWorkflowLaunchInput): Promise<PreparedWorkflowLaunch> {
   const revision = input.definitionRevision
   const { workflow } = input
   const launchInput = decodeLaunchInput(workflow, input.input)
-  const { control: compiled, resolvedAgents } = prepareControl(workflow, input, null, launchInput)
+  const resolvedAgents = resolveLaunchAgents(workflow, revision)
+  const compiled = compileWorkflowControl(workflow, resolvedAgents, {
+    skills: revision.skills,
+    personas: revision.personas,
+  }, launchGuardrailLimits(workflow, input.deps.captureRuntimeConfig().workflow.max_attempts), launchInput)
   refuseUncitableAgents(workflow, resolvedAgents, input.deps.moduleSelection(), revision.personas)
   const skills = revision.skills
   const initialQueue = flattenWorkflowView(compiled, resolvedAgents)
@@ -174,46 +181,13 @@ export async function prepareWorkflowLaunch(input: PrepareWorkflowLaunchInput): 
   }
 }
 
-/** Resolve admitted agents and retain a recoverable control basis.
- * Compilation is needed only when the current root has no readable control
- * prefix. `launchInput` is the decoded structured input of the launch,
- * which a phase over the launch input expands over; recovery passes the
- * input that the launch recorded. Compilation runs structural admission
- * with the launch's guardrails (refer to `launchGuardrailLimits`), so a
- * graph that the attempt limit refuses throws
- * `WorkflowStructureRejectedError`, which names each finding and its
- * remedy, before any fact is written. A recovery basis was admitted when it
- * launched, so recovery does not judge it again. */
-export function prepareWorkflowAgents(
-  input: Pick<PrepareWorkflowLaunchInput, "workflow" | "definitionRevision" | "deps">,
-  basis: CommittedWorkflowControl | null = null,
-  launchInput: WorkflowInputValue | null = null,
-) {
-  return prepareControl(input.workflow, input, basis, launchInput)
-}
-
-function prepareControl(
-  workflow: WorkflowDefinition,
-  input: Pick<PrepareWorkflowLaunchInput, "definitionRevision" | "deps">,
-  basis: CommittedWorkflowControl | null,
-  launchInput: WorkflowInputValue | null,
-) {
-  const revision = input.definitionRevision
-  const resolvedAgents = resolveLaunchAgents(workflow, revision)
-  const control = basis ?? compileWorkflowControl(workflow, resolvedAgents, {
-    skills: revision.skills,
-    personas: revision.personas,
-  }, launchGuardrailLimits(workflow, input.deps.captureRuntimeConfig().workflow.max_attempts), launchInput)
-  return { control, resolvedAgents }
-}
-
-/** Resolve this launch's agents against the captured revision, or refuse
- *  the launch. Startup validation cannot decide this: packages and personas
+/** Resolve the agents of a launch or a Restart against the captured
+ *  revision, or refuse it. Startup validation cannot decide this: packages and personas
  *  hot reload, so a package present when definitions loaded, a dependency
  *  of one, or the persona that an agent runs as can be gone by launch time.
  *  The refusal happens before compilation, never later at prompt assembly
  *  or dispatch. */
-function resolveLaunchAgents(
+export function resolveLaunchAgents(
   workflow: WorkflowDefinition,
   revision: ProjectDefinitionRegistryRevision,
 ): ReadonlyMap<string, ResolvedAgent> {

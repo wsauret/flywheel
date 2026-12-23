@@ -1,36 +1,20 @@
 import type { AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { buildDefinitionDriftRejectedFact } from "../../provenance/definition-provenance-facts.js"
-import { resolveWorkflowAgents, type ResolvedAgent } from "../../definitions/agent-resolution.js"
+import { resolveWorkflowAgents } from "../../definitions/agent-resolution.js"
 import type { ProjectDefinitionRegistryRevision } from "../../definitions/definition-registry.js"
 import type { WorkflowDefinition } from "../../schema/workflow-schema.js"
 import type { WorkflowTransitionResult } from "../control/commands.js"
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js"
 import {
   buildDefinitionIdentity,
-  DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID,
-  DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID,
-  DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID,
-  DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_ID,
   DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
-  DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID,
   definitionIdentityMismatches,
-  dispatchingAgents,
   isContentOnlyIdentityChange,
   WorkflowDefinitionDriftError,
-  type DefinitionIdentity,
   type DefinitionIdentityOptions,
-  type DefinitionIdentityMigrationId,
   type DefinitionIdentityVersionOverride,
 } from "../../control-facts/definition-identity.js"
-import {
-  withCapabilityMarkers,
-  withFamilyRoleGrants,
-  withoutExplorerModelClaim,
-  withLeanPersonaText,
-  withUatReviewTrigger,
-  withUatScratchpadRule,
-} from "../../control-facts/persona-identity-proofs.js"
-import { leanPromptDroppedSkills, withoutLeanPromptDependencies } from "../../control-facts/skill-identity-proofs.js"
+import { withUatReviewTrigger } from "../../control-facts/persona-identity-proofs.js"
 import type { WorkflowEvent } from "../../control-facts/events.js"
 import { WorkflowDriftEvidencePersistenceError } from "./host-types.js"
 import { buildDefinitionIdentityAdoptedFact, buildDefinitionIdentityMigratedFact, type WorkflowControlFact } from "../../control-facts/family.js"
@@ -57,11 +41,10 @@ export async function continueWorkflowReplay(
 ): Promise<WorkflowTransitionResult> {
   const revision = deps.definitionRevision
   const { workflow } = deps
-  const agents = resolveWorkflowAgents(workflow)
   const options: DefinitionIdentityOptions = { skills: revision.skills, personas: revision.personas }
-  const current = buildDefinitionIdentity(workflow, agents, options, identityOverride)
-  const proofs = provenIdentityAdoptions(control.definitionIdentity, { workflow, agents, options })
-  const proven = proofs.at(-1)?.after ?? control.definitionIdentity
+  const current = buildDefinitionIdentity(workflow, resolveWorkflowAgents(workflow), options, identityOverride)
+  const recorded = control.definitionIdentity
+  const proven = withUatReviewTrigger(recorded, revision.personas)
   const changes = definitionIdentityMismatches(proven, current)
   const [firstChange, ...remainingChanges] = changes
   if (firstChange && !isContentOnlyIdentityChange(proven, current, changes)) {
@@ -95,8 +78,8 @@ export async function continueWorkflowReplay(
   }
 
   let committedControl = control
-  for (const { migrationId, before, after } of proofs) {
-    if (after !== before) committedControl = await appendIdentityFact(committedControl, buildDefinitionIdentityMigratedFact(migrationId, before, after), deps)
+  if (proven !== recorded) {
+    committedControl = await appendIdentityFact(committedControl, buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID, recorded, proven), deps)
   }
   if (firstChange) {
     committedControl = await appendIdentityFact(committedControl, buildDefinitionIdentityAdoptedFact(proven, current), deps)
@@ -107,45 +90,6 @@ export async function continueWorkflowReplay(
   return event.type === "RECOVER" && result.command.kind === "none" && result.state.lifecycle === "ready"
     ? transitionDecodedWorkflow(hydrated, { type: "START" })
     : result
-}
-
-interface IdentityAdoption {
-  readonly migrationId: DefinitionIdentityMigrationId
-  readonly before: DefinitionIdentity
-  readonly after: DefinitionIdentity
-}
-
-/** What the identity proofs of one Resume read: the current definition, its
- *  resolved agents, and the composition revision. */
-interface IdentityProofInput {
-  readonly workflow: WorkflowDefinition
-  readonly agents: ReadonlyMap<string, ResolvedAgent>
-  readonly options: DefinitionIdentityOptions
-}
-
-/** The definition-identity migrations that Resume proves against the current definitions, in chain order. Each
- *  adoption starts from the identity the one before it produced, and an adoption whose `after` is its `before`
- *  proved nothing and records no fact. */
-function provenIdentityAdoptions(recorded: DefinitionIdentity, input: IdentityProofInput): readonly IdentityAdoption[] {
-  const { workflow, agents, options } = input
-  const personas = options.personas ?? new Map()
-  const dropped = leanPromptDroppedSkills(workflow.id, dispatchingAgents(agents), options)
-  const migrations: readonly (readonly [DefinitionIdentityMigrationId, (identity: DefinitionIdentity) => DefinitionIdentity])[] = [
-    [DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID, (identity) => withUatScratchpadRule(identity, personas)],
-    [DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_ID, (identity) => withFamilyRoleGrants(identity, workflow.id, dispatchingAgents(agents), options)],
-    [DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID, (identity) => withCapabilityMarkers(identity, personas)],
-    [DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID, (identity) => withoutExplorerModelClaim(identity, personas)],
-    [DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID, (identity) => withoutLeanPromptDependencies(withLeanPersonaText(identity, personas), dropped)],
-    [DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID, (identity) => withUatReviewTrigger(identity, personas)],
-  ]
-  const adoptions: IdentityAdoption[] = []
-  let identity = recorded
-  for (const [migrationId, adopt] of migrations) {
-    const after = adopt(identity)
-    adoptions.push({ migrationId, before: identity, after })
-    identity = after
-  }
-  return adoptions
 }
 
 /** Append one identity fact at the aggregate tail and fold it into control. */

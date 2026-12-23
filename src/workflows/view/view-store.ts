@@ -171,7 +171,7 @@ function parseStatusRow(event: StatusRow): ParsedStatusRow {
   try {
     if (event instanceof CorruptEventRowError) throw event
     const fact = parseProjectionFact(event, parseWorkflowQueueFact)
-    return { ...row, status: fact.type === "queue.created" ? (fact.version === 9 ? fact.payload.queue.status : fact.payload.rows.status)
+    return { ...row, status: fact.type === "queue.created" ? fact.payload.rows.status
       : fact.type === "queue.state.changed" ? fact.payload.status : undefined }
   } catch (error) {
     return { ...row, error: errorMessage(error) }
@@ -180,8 +180,7 @@ function parseStatusRow(event: StatusRow): ParsedStatusRow {
 
 /** Drops the superseded rows of the view's replace-only families.
  *
- *  `queue.state.changed`, `queue.plan.changed`, `queue.tree.changed`, and
- *  `follow_up.resume_state.recorded` are one live value per workflow, and
+ *  `queue.state.changed` and `queue.tree.changed` are one live value per workflow, and
  *  `step.resume_revert.recorded` is one per attempt and `queue.tree.node.changed`
  *  one per tree node: every reader folds only the
  *  newest row, so older rows are loss-free dead weight the moment the next
@@ -204,9 +203,7 @@ export async function pruneSupersededWorkflowViewFacts(reader: AsyncEventStateRe
   if (await reader.countByAggregate(aggregateId) === 0) return 0
   let pruned = 0
   pruned += await writer.pruneSupersededEvents(aggregateId, "queue.state.changed")
-  pruned += await writer.pruneSupersededEvents(aggregateId, "queue.plan.changed")
   pruned += await writer.pruneSupersededEvents(aggregateId, "queue.tree.changed")
-  pruned += await writer.pruneSupersededEvents(aggregateId, "follow_up.resume_state.recorded")
   pruned += await writer.pruneSupersededKeyedEvents(aggregateId, "step.resume_revert.recorded", "$.attemptId")
   pruned += await writer.pruneSupersededKeyedEvents(aggregateId, "queue.tree.node.changed", "$.node.id")
   return pruned

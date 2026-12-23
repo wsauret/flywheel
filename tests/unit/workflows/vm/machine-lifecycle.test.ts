@@ -3,46 +3,35 @@ import type { WorkflowTransitionResult } from "../../../../src/workflows/vm/cont
 import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js";
 import {
   initializeWorkflow,
-  replayDecodedWorkflow,
   transitionDecodedWorkflow,
 } from "../../../../src/workflows/vm/control/transition.js";
-import type { DecodedWorkflowEvent } from "../../../../src/workflows/control-facts/events.js";
-import type { WorkflowMachineState } from "../../../../src/workflows/vm/control/control-types.js";
+import { testIdentity } from "./_machine-semantics-fixtures.js";
 
-/** A follow-up run event as a build before 2026-10-03 proposed it, at
- *  encoding 13, the last that holds one. */
-function recorded(state: WorkflowMachineState, event: DecodedWorkflowEvent) {
-  return transitionDecodedWorkflow(state, event, 13);
-}
-
-function control(status: CommittedWorkflowControl["status"] = "ready"): CommittedWorkflowControl {
+function control(): CommittedWorkflowControl {
   const ownership = { _tag: "workflow", workflowDefinitionId: "fake" } as const;
   return {
-    definitionIdentity: {
-      workflowDefinitionId: "fake", workflowSha256: "a".repeat(64),
-      bindings: [{ bindingId: "work", sha256: "b".repeat(64) }], vmVersion: "1", handoffRegistry: [], skills: [], personas: [],
-    },
+    definitionIdentity: testIdentity("fake", ["work"]),
     workflowName: "Fake",
     graph: {
       nodes: [{
         kind: "agent", id: "node-1", workflowDefinitionId: "fake", order: 0, ownership,
-        state: status === "ready" ? { _tag: "ready" } : { _tag: status === "completed" ? "completed" : "running" },
+        state: { _tag: "ready" },
         definitionId: "work", name: "Work", retry: null, condition: null,
       }],
-      dependencies: [], joins: [], budgets: [],
+      dependencies: [], joins: [],
     },
     attempts: [{
       id: "attempt-1", logicalNodeId: "node-1", workflowDefinitionId: "fake", definitionId: "work",
       sequence: 1, iteration: 1, resumeRevertCount: 0, provenance: { _tag: "authored" }, ownership,
-      state: status === "ready" ? { _tag: "pending" } : { _tag: status === "completed" ? "completed" : "running" },
+      state: { _tag: "pending" },
       parentAttemptId: null, conversationId: null, handoff: null, priorRetryFeedback: null, item: null,
     }],
-    frontier: status === "ready" ? ["node-1"] : [],
+    frontier: ["node-1"],
     guardrails: {
       maxAttempts: 50, maxMutationsPerAttempt: 3, maxInserts: 20, insertsUsed: 0,
       attemptMutationsUsed: [{ attemptId: "attempt-1", used: 0 }],
     },
-    status,
+    status: "ready",
     followUp: null,
     aggregateSeq: 0,
   };
@@ -98,10 +87,6 @@ describe("workflow machine lifecycle", () => {
     });
     expect(duplicate.command.kind).toBe("none");
     expect(duplicate.state).toEqual(executing.state);
-    expect(recorded(executing.state, {
-      type: "FOLLOW_UP_REQUESTED", input: { text: "Steer" }, identity: { kind: "identified", inputID: "steer-1" }, conversationId: "not-follow-up", requestSequence: 1,
-    })).toEqual({ state: executing.state, command: { kind: "none" } });
-
     const paused = acknowledge(transitionDecodedWorkflow(executing.state, { type: "PAUSE", reason: "operator" }));
     expect(paused.state.lifecycle).toBe("paused");
     expect(paused.command.kind).toBe("none");
@@ -119,48 +104,6 @@ describe("workflow machine lifecycle", () => {
     expect(aborted.state.context.committed.status).toBe("paused");
     expect(aborted.state.context.committed.attempts[0]?.state._tag).toBe("pending");
     expect(aborted.state.context.pending).toBeNull();
-  });
-
-  it("preserves a recorded follow-up across recovery and resumes it only after the resume commit", () => {
-    const completed = initializeWorkflow(control("completed"));
-    const followUp = acknowledge(recorded(completed.state, {
-      type: "FOLLOW_UP_REQUESTED", input: { text: "Keep this exact prompt" }, identity: { kind: "identified", inputID: "input-1" }, conversationId: "follow-up-1", requestSequence: 1,
-    }));
-    expect(followUp.state.lifecycle).toBe("follow_up");
-    expect(followUp.command).toEqual({ kind: "none" });
-    const done = acknowledge(recorded(followUp.state, { type: "FOLLOW_UP_SUCCEEDED", conversationId: "follow-up-1", requestSequence: 1 }));
-    expect(done.state.lifecycle).toBe("completed");
-
-    const recovered = acknowledge(transitionDecodedWorkflow(replayDecodedWorkflow(followUp.state.context.committed), { type: "RECOVER", progressed: [] }));
-    expect(recovered.command).toEqual({ kind: "none" });
-    expect(recovered.state.context.committed.followUp).toEqual({
-      conversationId: "follow-up-1",
-      requestSequence: 1,
-      identity: { kind: "identified", inputID: "input-1" },
-      pendingInput: { text: "Keep this exact prompt" },
-    });
-
-    const aborted = acknowledge(recorded(followUp.state, { type: "ABORT", reason: "operator" }));
-    const before = aborted.state.context.committed;
-    const proposed = recorded(replayDecodedWorkflow(before), { type: "RESUME", readers: {} });
-    expect(proposed.command.kind).toBe("commit");
-    expect(proposed.state.context.committed).toEqual(before);
-    expect(proposed.state.context.pending?.facts.map(({ type }) => type)).toEqual([
-      "workflow.resumed", "workflow.control.committed",
-    ]);
-    const resumed = acknowledge(proposed);
-    expect(resumed.command).toEqual(followUp.command);
-    expect(resumed.state.lifecycle).toBe("follow_up");
-    expect(resumed.state.context.committed).toEqual({
-      ...before, status: "follow_up", aggregateSeq: before.aggregateSeq + 2,
-    });
-    expect(transitionDecodedWorkflow(resumed.state, {
-      type: "COMMIT_SUCCEEDED", proposalId: proposed.state.context.pending!.proposalId,
-      aggregateSeq: resumed.state.context.committed.aggregateSeq,
-    }).command.kind).toBe("none");
-    expect(() => recorded(resumed.state, {
-      type: "FOLLOW_UP_SUCCEEDED", conversationId: "follow-up-1", requestSequence: 2,
-    })).toThrow("request 2");
   });
 
   it("does not consult wall-clock time", () => {

@@ -11,7 +11,6 @@ const VmLifecycleSchema = Schema.Union([
   Schema.Literal("awaiting_commit"),
   Schema.Literal("executing"),
   Schema.Literal("paused"),
-  Schema.Literal("follow_up"),
   Schema.Literal("completed"),
   Schema.Literal("failed"),
 ]);

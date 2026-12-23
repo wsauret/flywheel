@@ -8,19 +8,24 @@ import { workflowFamilyEvents } from "../../control-facts/workflow-root.js"
 import { WorkflowViewSchema } from "../../view/schemas.js"
 import type { WorkflowView } from "../../view/types.js"
 import { createWorkflowQueueProjection, foldQueueFacts, type QueueProjectionState, type UnreadableRowFact } from "../../view/view-projection.js"
-import { historicalWorkflowTree } from "./view-history-tree.js"
+import { workflowTree } from "../view/view-tree.js"
+import { recoverWorkflowControl, workflowRecoveryBasis } from "./recovery.js"
 
-/** Rebuild an absent tree, or a tree before version 4, from control,
- *  without changing immutable facts or execution authority. Both
- *  event-array and held readers cross this boundary. Remove the rebuild
- *  after 2027-04-30. */
+/** The view that a queue state holds. A tree that this build cannot read is
+ *  rebuilt from the control that `events`, the whole history, replays to,
+ *  without changing immutable facts. Both event-array and held readers cross
+ *  this boundary. */
 export function queueFromProjection(state: QueueProjectionState, events: readonly (StoredFact | CorruptEventRowError)[] = []): WorkflowView | null {
   if (state.unreadableRows) throw unreadableRowsViolation(state.unreadableRows)
   if (state.queue === null) return null
-  const tree = state.tree?.version === 4
-    ? state.tree.tree
-    : historicalWorkflowTree(state.queue, state.tree?.tree, state.historicalPlan, events)
-  return Schema.decodeUnknownSync(WorkflowViewSchema, { onExcessProperty: "error" })({ ...state.queue, tree: withTreeChanges(tree, state.treeChanges) })
+  return Schema.decodeUnknownSync(WorkflowViewSchema, { onExcessProperty: "error" })({ ...state.queue, tree: withTreeChanges(state.tree ?? treeFromControl(events), state.treeChanges) })
+}
+
+function treeFromControl(events: readonly (StoredFact | CorruptEventRowError)[]): WorkflowTree {
+  const recovery = recoverWorkflowControl(events)
+  const control = recovery.executable ? recovery.control : workflowRecoveryBasis(events)
+  if (!control) throw new Error("The workflow holds no readable tree, and its control does not replay to rebuild one")
+  return workflowTree(control)
 }
 
 /** The tree with each node that a later change replaced. */
@@ -35,33 +40,33 @@ function withTreeChanges(tree: WorkflowTree, changes: QueueProjectionState["tree
 }
 
 const normalizedViews = new WeakMap<QueueProjectionState, Promise<WorkflowView | null>>()
-const normalizedTrees = new WeakMap<object, Promise<WorkflowTree>>()
+const rebuiltTrees = new WeakMap<object, Promise<WorkflowTree>>()
 
-/** Current proposals write a v4 fact when the tree changes. A retained tree
+/** Proposals write a tree fact only when the tree changes. An unreadable tree
  *  therefore needs one reconstruction, shared across row-only live states. */
 function normalizedWorkflowView(reader: AsyncEventStateReadSurface, sessionId: string, state: QueueProjectionState, upperPosition: number): Promise<WorkflowView | null> {
   const existing = normalizedViews.get(state)
   if (existing) return existing
   const normalized = (async () => {
-    if (state.queue === null || state.unreadableRows || state.tree?.version === 4) return queueFromProjection(state)
-    const source = state.historicalTreeSource ?? state
-    let tree = normalizedTrees.get(source)
+    if (state.queue === null || state.unreadableRows || state.tree) return queueFromProjection(state)
+    const source = state.treeSource ?? state
+    let tree = rebuiltTrees.get(source)
     if (!tree) {
-      tree = normalizeHistoricalTree(reader, sessionId, state, upperPosition)
-      normalizedTrees.set(source, tree)
-      void tree.catch(() => { normalizedTrees.delete(source) })
+      tree = rebuildTree(reader, sessionId, state, upperPosition)
+      rebuiltTrees.set(source, tree)
+      void tree.catch(() => { rebuiltTrees.delete(source) })
     }
-    return queueFromProjection({ ...state, tree: { version: 4, tree: await tree } })
+    return queueFromProjection({ ...state, tree: await tree })
   })()
   normalizedViews.set(state, normalized)
   void normalized.catch(() => { normalizedViews.delete(state) })
   return normalized
 }
 
-/** Reconstruct one retained tree before current live proposals replace it. */
-async function normalizeHistoricalTree(reader: AsyncEventStateReadSurface, sessionId: string, state: QueueProjectionState, upperPosition: number): Promise<WorkflowTree> {
+/** Reconstruct one unreadable tree before current live proposals replace it. */
+async function rebuildTree(reader: AsyncEventStateReadSurface, sessionId: string, state: QueueProjectionState, upperPosition: number): Promise<WorkflowTree> {
   const { facts } = await reader.readSlice({ aggregateId: workflowAggregateId(sessionId), beforePosition: upperPosition + 1 }, true)
-  // SAFETY: only a readable, nonempty historical queue reaches reconstruction.
+  // SAFETY: only a readable, nonempty queue reaches reconstruction.
   return queueFromProjection(state, facts)!.tree
 }
 

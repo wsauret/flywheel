@@ -4,8 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { WorkflowCommitStorageError } from "../../../../src/workflows/vm/host/commit-host.js"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
-import { blockedSkills, blockedWorkflow, closedSqliteWriter, SqliteVmDriver } from "./_sqlite-vm-driver.js"
-import { asThenChain } from "../../../helpers/control-before-phases.js"
+import { closedSqliteWriter, SqliteVmDriver } from "./_sqlite-vm-driver.js"
 import { testSkillRevision } from "../../../helpers/skill-fixtures.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 
@@ -252,65 +251,5 @@ describe("SQLite workflow VM commit protocol", () => {
     })
     if (started.command.kind !== "run_attempts") throw new Error("Started retry must run")
     expect(started.command.attempts).toHaveLength(1)
-  })
-
-  it("a stored blocked commit replays to its blocker, its addressed report, and the authored reassessment", async () => {
-    // A build before blocked retirement chained the reassessment after the
-    // work, so the stored block routes to that follow-up.
-    const vm = driver({ workflow: blockedWorkflow, skills: blockedSkills, control: asThenChain })
-    await vm.initialize()
-    await vm.startAttempt("after")
-    const blocker = {
-      reason: "The acceptance packet names src/missing.ts, which the repository does not contain",
-      evidence: "list src/ reports no missing.ts",
-    }
-    const handoff = {
-      outcome: { state: "blocked", ...blocker },
-      summary: "Stopped before editing: the file the acceptance packet names is absent.",
-    }
-
-    const blocked = await vm.seedStoredBlock(handoff, "reassess")
-
-    const batch = vm.batches.at(-1)
-    if (!batch) throw new Error("Blocked batch is missing")
-    const types = batch.map(({ type }) => type)
-    expect(types.slice(0, 3)).toEqual(["handoff.written", "handoff.validated", "context.accumulated"])
-    expect(types).toContain("attempt.blocked")
-    expect(types).not.toContain("attempt.succeeded")
-    expect(types.at(-1)).toBe("workflow.control.committed")
-    const first = batch[0]
-    if (!first) throw new Error("Blocked batch is empty")
-    expect(batch.map(({ seq }) => seq)).toEqual(
-      Array.from({ length: batch.length }, (_, index) => first.seq + index),
-    )
-    expect(vm.handoffs()[0]).toMatchObject({ validationStatus: "passed", content: handoff })
-    const corrective = vm.committed.attempts.find(({ definitionId }) => definitionId === "reassess")
-    if (!corrective) throw new Error("The block must insert its corrective attempt")
-    expect((await vm.context())?.entries[0]).toMatchObject({
-      recipientAttemptId: corrective.id,
-      writes: [{ id: "blocked_work", lifetime: "transient" }],
-      handoff,
-    })
-    expect(batch.find(({ type }) => type === "attempt.blocked")?.payload).toMatchObject(blocker)
-    expect(vm.committed.attempts.map(({ state }) => state._tag)).toEqual(["blocked", "pending"])
-    expect(vm.committed.attempts[0]?.handoff).toEqual(handoff)
-    expect(vm.queue()?.attempts.map(({ status }) => status)).toEqual(["blocked", "pending"])
-    expect(blocked.command).toMatchObject({ kind: "prepare_attempt", attempt: { definitionId: "reassess" } })
-    expect(vm.freshViews().control).toEqual(vm.committed)
-  })
-
-  it("rejects a stored blocked event whose handoff is not blocked work before any fact is written", async () => {
-    const vm = driver({ workflow: blockedWorkflow, skills: blockedSkills, control: asThenChain })
-    await vm.initialize()
-    await vm.startAttempt("after")
-    const beforeEvents = vm.events()
-
-    expect(() => vm.propose(vm.blockEvent({
-      outcome: { state: "completed" },
-      summary: "Claimed the work finished while reporting a block.",
-    }, "reassess"))).toThrow()
-    expect(() => vm.propose(vm.blockEvent({ outcome: { state: "blocked", reason: "no evidence" } }, "reassess"))).toThrow()
-
-    expect(vm.events()).toEqual(beforeEvents)
   })
 })
