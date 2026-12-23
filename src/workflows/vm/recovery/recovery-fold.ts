@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util"
+import { advanceTogether } from "../../../infra/substrate/projection/advance-together.js"
 import { createEventProjection } from "../../../infra/substrate/projection/event-projection.js"
 import { CorruptEventRowError, type AsyncEventStateReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { heldProjection, pinHeldProjection, releaseHeldProjection } from "../../../infra/substrate/projection/projection-registry.js"
-import type { ContentResolver } from "../../../infra/substrate/runtime-facts/tool-content.js"
 import { parseWorkflowRunFact, workflowAggregateId } from "../../run/run-facts.js"
 import { recoverWorkflowContext } from "../../context-bundle/context-recovery.js"
 import type { DefinitionDriftRejectedPayload } from "../../provenance/definition-provenance-facts.js"
@@ -289,46 +289,16 @@ export async function readWorkflowControls(reader: AsyncEventStateReadSurface, w
       Promise.all(unseen.map(({ projection }) => projection.replay().catch(() => undefined))),
     ])
     const states = new Map<string, RecoveryState | undefined>([
-      ...folded.map(({ id }, index) => [id, advanced?.[index]] as const),
+      ...folded.map(({ id }, index) => {
+        const outcome = advanced?.[index]
+        return [id, outcome?.status === "fulfilled" ? outcome.value : undefined] as const
+      }),
       ...unseen.map(({ id }, index) => [id, seeded[index]] as const),
     ])
     return new Map(await Promise.all(ids.map(async (id) => [id, await controlEvidence(reader, id, states.get(id))] as const)))
   } finally {
     for (const release of releases) release()
   }
-}
-
-type RecoveryProjection = ReturnType<typeof workflowRecoveryProjection>
-
-interface AggregatePage {
-  readonly facts: (StoredFact | CorruptEventRowError)[]
-  readonly toolContent: ContentResolver
-}
-
-/** Advances every projection through one paged tolerant read of all their
- *  aggregates, from the lowest read position among them. A fold that fails
- *  leaves only its own workflow undefined. */
-async function advanceTogether(reader: AsyncEventStateReadSurface, members: readonly { aggregateId: string; projection: RecoveryProjection }[]): Promise<(RecoveryState | undefined)[]> {
-  if (members.length === 0) return []
-  const pages = new Map<string, AggregatePage[]>(members.map(({ aggregateId }) => [aggregateId, []]))
-  let afterPosition = Math.min(...members.map(({ projection }) => projection.getReadPosition()))
-  let upperPosition: number | undefined
-  for (;;) {
-    const page = await reader.readPage({ aggregateIds: members.map(({ aggregateId }) => aggregateId) }, upperPosition, afterPosition, true, "deferred")
-    upperPosition = page.upperPosition
-    const byAggregate = new Map<string, (StoredFact | CorruptEventRowError)[]>()
-    for (const fact of page.facts) {
-      const aggregateId = fact instanceof CorruptEventRowError ? fact.row.aggregateId : fact.aggregateId
-      const facts = byAggregate.get(aggregateId) ?? []
-      facts.push(fact)
-      byAggregate.set(aggregateId, facts)
-    }
-    for (const [aggregateId, facts] of byAggregate) pages.get(aggregateId)?.push({ facts, toolContent: page.toolContent })
-    if (page.continuationPosition === null) break
-    afterPosition = page.continuationPosition
-  }
-  const ceiling = upperPosition
-  return Promise.all(members.map(({ aggregateId, projection }) => projection.foldRead(pages.get(aggregateId) ?? [], ceiling).catch(() => undefined)))
 }
 
 /** The evidence a held state supplies, or that of one state seeded again

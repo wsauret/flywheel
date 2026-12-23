@@ -106,10 +106,12 @@ describe("the background index of a chat", () => {
     expect(rows.find((row) => row.id === "budget")?.status).toBe("partial")
   })
 
-  test("reads a subagent whose run history it cannot read as a child with no run, and still lists every other row", async () => {
+  test.each([
+    ["a shape that a newer build recorded", { type: "child_run.created", version: 99, payload: {} }],
+    ["a damaged row", { type: "subagent.completed", version: 1, payload: {}, payloadJson: "{{broken" }],
+  ])("reads a subagent whose run history holds %s as a child with no run, and still lists every other row", async (_, unreadable) => {
     const fixture = await chatWithWork()
-    // A newer build recorded a run in a shape this build cannot read.
-    fixture.store.append({ aggregateId: "session:finished", sessionId: "finished", timestamp: Date.now(), type: "child_run.created", version: 99, actor: "flywheel", payload: {} })
+    fixture.store.append({ aggregateId: "session:finished", sessionId: "finished", timestamp: Date.now(), actor: "flywheel", ...unreadable })
 
     const rows = backgroundIndexEntries(await fixture.index.rows("chat"), "all").map((entry) => entry.row)
 
@@ -154,6 +156,28 @@ describe("the background index of a chat", () => {
     expect(await activeTopLevel()).toEqual(statusIds())
     expect(statusIds()).toEqual(["toolu_worker"])
     expect((await fixture.index.rows("chat")).find((row) => row.id === "toolu_server")).toMatchObject({ status: "stopped", exitCode: 143 })
+  })
+
+  test("the state requests of a build do not grow with the finished subagents of the chat and their commands", async () => {
+    const build = async (count: number) => {
+      const fixture = closedProject()
+      const children = Array.from({ length: count }, (_, index) => `child-${index}`)
+      fixture.sessions.set("chat", { kind: "chat", createdAtMs: 0, label: "Chat", children })
+      for (const [index, childId] of children.entries()) {
+        fixture.sessions.set(childId, { kind: "subagent", createdAtMs: index, label: childId, lifecycleState: "inactive", parent: { sessionId: "chat", toolUseId: `toolu_${childId}` } })
+        await fixture.subagentRun(childId, "completed")
+        await fixture.command(childId, { toolUseId: `toolu_command_${index}`, processId: `bash-${index}`, description: "bun test", startedAtMs: index, state: "settled", status: "completed", exitCode: 0, settledAtMs: index + 1 })
+      }
+      const counter = countStateRequests(asAsyncEventReadSurface(fixture.store))
+      const rows = await fixture.indexOn(counter.reader).rows("chat")
+      return { requests: counter.take().map(({ method }) => method).sort(), rows: rows.map(({ kind, status }) => `${kind} ${status}`) }
+    }
+    const few = await build(2)
+    const many = await build(30)
+
+    expect(many.rows.filter((row) => row === "subagent completed")).toHaveLength(30)
+    expect(many.rows.filter((row) => row === "command completed")).toHaveLength(30)
+    expect(many.requests).toEqual(few.requests)
   })
 
   test("reads the kinds of more children than one state page holds in slices the state Worker serves", async () => {

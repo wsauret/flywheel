@@ -122,6 +122,13 @@ export async function keptCommandsOf(reader: Pick<AsyncEventStateReadSurface, "r
     : [{ id: row.processId, description: row.description, toolUseId: row.toolUseId, startedAtMs: row.startedAtMs }])
 }
 
+/** `keptCommandsOf` of each of `sessionIds`. One request names the sessions
+ *  that hold a row, which are few, so a session without one costs no read. */
+export async function keptCommandsOfEach(reader: Pick<AsyncEventStateReadSurface, "readInFlight" | "sessionsWithInFlight">, sessionIds: readonly string[]): Promise<ReadonlyMap<string, readonly KeptCommand[]>> {
+  const holders = new Set(await reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND))
+  return new Map(await Promise.all(sessionIds.filter((id) => holders.has(id)).map(async (id) => [id, await keptCommandsOf(reader, id)] as const)))
+}
+
 interface KeptCommand {
   readonly id: string
   readonly description: string

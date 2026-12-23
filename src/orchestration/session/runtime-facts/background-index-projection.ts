@@ -1,3 +1,4 @@
+import { advanceTogether } from "../../../infra/substrate/projection/advance-together.js"
 import { createEventProjection, parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import type { AsyncEventReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
@@ -20,15 +21,29 @@ interface BackgroundCommandsState {
  *  them. The projection holds no output and no titles beyond the command
  *  description, and no owner feeds it, so every read folds what is new. */
 export async function readBackgroundCommands(reader: AsyncEventReadSurface, sessionId: string): Promise<ReadonlyMap<string, BackgroundCommandRecord>> {
-  const state = await heldProjection(reader, `background-index:${sessionId}`, () => createEventProjection<BackgroundCommandsState>(reader, {
+  return (await backgroundCommands(reader, sessionId).replay()).commands
+}
+
+/** The background commands of each named session, as `readBackgroundCommands`
+ *  reads them, from one read of every session. */
+export async function readBackgroundCommandsOfEach(reader: AsyncEventReadSurface, sessionIds: readonly string[]): Promise<ReadonlyMap<string, ReadonlyMap<string, BackgroundCommandRecord>>> {
+  const outcomes = await advanceTogether(reader, sessionIds.map((sessionId) => ({ aggregateId: `session:${sessionId}`, projection: backgroundCommands(reader, sessionId) })), BACKGROUND_COMMAND_FACT_TYPES)
+  return new Map(outcomes.map((outcome, index) => {
+    if (outcome.status === "rejected") throw outcome.reason
+    // SAFETY: one outcome answers each session, in order.
+    return [sessionIds[index]!, outcome.value.commands]
+  }))
+}
+
+function backgroundCommands(reader: AsyncEventReadSurface, sessionId: string) {
+  return heldProjection(reader, `background-index:${sessionId}`, () => createEventProjection<BackgroundCommandsState>(reader, {
     name: "background-index",
     aggregateId: `session:${sessionId}`,
     factTypes: BACKGROUND_COMMAND_FACT_TYPES,
     initialState: () => ({ commands: new Map() }),
     draft: (current) => ({ commands: new Map(current.commands) }),
     reduce: reduceBackgroundCommand,
-  })).replay()
-  return state.commands
+  }))
 }
 
 function reduceBackgroundCommand(state: BackgroundCommandsState, event: StoredFact): BackgroundCommandsState {

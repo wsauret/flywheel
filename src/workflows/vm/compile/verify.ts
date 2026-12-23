@@ -1,3 +1,4 @@
+import { runToCompletion } from "../../../infra/process/task-scheduling.js";
 import type { ResolvedAgent } from "../../definitions/agent-resolution.js";
 import { WORKFLOW_INPUT_SOURCE_ID, type WorkflowDefinition } from "../../schema/workflow-schema.js";
 import { authoredGuardrailLimits, compileWorkflowControl } from "./compile.js";
@@ -333,12 +334,14 @@ interface Exploration {
 /** Drive the production machine from `control` through every synthetic
  *  event that `scope` admits. The initial transition decodes the control
  *  strictly; each later state is the machine's own output, so exploration
- *  drives it with the decoded transition, as the production host does. */
-function explore(control: CommittedWorkflowControl, scope: OutcomeScope = EVERY_OUTCOME): Exploration {
+ *  drives it with the decoded transition, as the production host does.
+ *  @yields {void} A boundary before each state that it drives. */
+function* explore(control: CommittedWorkflowControl, scope: OutcomeScope = EVERY_OUTCOME): Generator<void, Exploration> {
   const initial = initializeWorkflow(control);
   const paths: WorkflowStatePath[] = [{ ...initial, witness: ["INITIALIZE"] }];
   const visited = new Set([serializeTransition(initial)]);
   for (let index = 0; index < paths.length; index += 1) {
+    yield;
     const path = paths[index];
     if (!path) continue;
     for (const event of syntheticEvents(path, scope)) {
@@ -419,12 +422,12 @@ function controlReassesses(control: CommittedWorkflowControl): boolean {
   return control.graph.nodes.some((node) => (node.kind === "for" && node.body.length === 2) || (node.kind === "repeat" && node.loop._tag === "each" && node.loop.reassess !== null));
 }
 
-function verifyControl(control: CommittedWorkflowControl, reassessSlot: boolean): WorkflowVerificationReport {
+function* verifyControlWork(control: CommittedWorkflowControl, reassessSlot: boolean): Generator<void, WorkflowVerificationReport> {
   const defects = structuralDefects(control);
   const findings: ProofFinding[] = [];
   let exploration: Exploration | undefined;
   try {
-    exploration = explore(control, addedRoundsSucceed(control, lastItemsOutcomes));
+    exploration = yield* explore(control, addedRoundsSucceed(control, lastItemsOutcomes));
   } catch (error) {
     const message = errorText(error instanceof Error ? error : String(error));
     if (message === "Traversal limit exceeded") {
@@ -444,6 +447,7 @@ function verifyControl(control: CommittedWorkflowControl, reassessSlot: boolean)
   const reached = new Map<string, string[]>();
   const retries = new Map<string, string[]>();
   for (const path of exploration.paths) {
+    yield;
     const context = path.state.context;
     const controls = context.pending ? [context.committed, context.pending.proposedCommitted] : [context.committed];
     for (const candidate of controls) {
@@ -528,7 +532,7 @@ export function verifyInstantiatedWorkflow(value: UnparsedControl): WorkflowVeri
     );
     return parseWorkflowVerificationReport({ result: "invalid", findings: [finding], uncertainties: [] });
   }
-  return verifyControl(control, controlReassesses(control));
+  return runToCompletion(verifyControlWork(control, controlReassesses(control)));
 }
 
 /** Verify the control that a session's stored facts replay to, from the
@@ -536,7 +540,7 @@ export function verifyInstantiatedWorkflow(value: UnparsedControl): WorkflowVeri
  *  that already settled is not explored again, and each expanded group
  *  explores every outcome of only its last unfinished item. */
 export function verifyRecoveredWorkflow(control: CommittedWorkflowControl): WorkflowVerificationReport {
-  return verifyControl(control, controlReassesses(control));
+  return runToCompletion(verifyControlWork(control, controlReassesses(control)));
 }
 
 function ownerOf(byId: ReadonlyMap<string, LogicalNode>, node: LogicalNode): LogicalNode | undefined {
@@ -551,6 +555,18 @@ export function verifyAuthoredWorkflow(
   agents: ReadonlyMap<string, ResolvedAgent>,
   identityOptions: DefinitionIdentityOptions,
 ): WorkflowVerificationReport {
+  return runToCompletion(verifyAuthoredWorkflowWork(workflow, agents, identityOptions));
+}
+
+/** The verification of verifyAuthoredWorkflow in bounded units for
+ *  runInTaskSlices. The exploration of one workflow can take seconds, so a
+ *  host that serves other work runs this form.
+ *  @yields {void} A boundary between two units, where the runner can give the task queue a turn. */
+export function* verifyAuthoredWorkflowWork(
+  workflow: WorkflowDefinition,
+  agents: ReadonlyMap<string, ResolvedAgent>,
+  identityOptions: DefinitionIdentityOptions,
+): Generator<void, WorkflowVerificationReport> {
   let control: CommittedWorkflowControl;
   try {
     control = compileWorkflowControl(workflow, agents, identityOptions, authoredGuardrailLimits(workflow), SAMPLED_LAUNCH);
@@ -573,5 +589,5 @@ export function verifyAuthoredWorkflow(
       uncertainties: [],
     });
   }
-  return verifyControl(control, [...agents.values()].some((agent) => agent.reassesses));
+  return yield* verifyControlWork(control, [...agents.values()].some((agent) => agent.reassesses));
 }

@@ -614,6 +614,9 @@ export interface ModuleChildSessionHistory {
   readAgentType(reader: AsyncEventStateReadSurface, sessionId: string): Promise<string | undefined>
   loadRuns(events: readonly StoredFact[]): readonly ChildSessionRun[]
   readRuns(reader: AsyncEventStateReadSurface, sessionId: string): Promise<readonly ChildSessionRun[]>
+  /** The runs of each named child, as `readRuns` reads them, from one read of
+   *  every child. Unreadable history rejects only its own child's outcome. */
+  readRunsOfEach(reader: AsyncEventStateReadSurface, sessionIds: readonly string[]): Promise<ReadonlyMap<string, PromiseSettledResult<readonly ChildSessionRun[]>>>
   /** Records a resumable stop of the child's latest created run. */
   preparePaused(sessionId: string, childRunId: string, by: PausedBy): EventStoreAppend
   /** The runs of each named child of `parentSessionId`, from one held fold

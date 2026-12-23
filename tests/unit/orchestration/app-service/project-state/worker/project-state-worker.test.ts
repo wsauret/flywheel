@@ -4,7 +4,7 @@ import { Database } from "bun:sqlite"
 import { pack } from "msgpackr"
 import { encodeProjectStateRequest, encodeProjectStateResponse, PROJECT_STATE_MAX_BYTES } from "../../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import type { ProjectStateContentReference, ProjectStateControlOperation } from "../../../../../../src/orchestration/app-service/project-state/project-state-operation.js"
-import { InFlightSwapConflictError, type EventStoreAppend } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { InFlightSwapConflictError, MAX_STATE_PAGE_EXAMINED_ROWS, type EventStoreAppend } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { extractContent } from "../../../../../../src/infra/substrate/runtime-facts/tool-content.js"
 import type { SessionMetadataChange } from "../../../../../../src/orchestration/session/manager.js"
 import { createFrontendProjection } from "../../../../../../src/orchestration/app-service/projections/frontend-projection.js"
@@ -428,6 +428,21 @@ describe("project state read and write boundary", () => {
     expect(page).toEqual({ kind: "facts", facts: [first], contentRows: [], upperPosition: ceiling, continuationPosition: first.position, encodedBytes: bytes })
     const last = await client.control({ kind: "facts.page", query: {}, upperPosition: ceiling, afterPosition: first.position, maxRows: 1, maxBytes: 4096 })
     expect(last).toMatchObject({ kind: "facts", facts: [second], continuationPosition: null })
+  })
+
+  test("a lookup of tool calls in a long history lets a read that waits behind it run between its pages", async () => {
+    const { client, store } = await fixture()
+    const calls = Array.from({ length: 2 * MAX_STATE_PAGE_EXAMINED_ROWS + 1 }, (_, index) => `call-${index}`)
+    store.appendBatch(calls.map((toolUseId) => fact({ toolUseId })))
+    const wanted = [calls.at(0)!, calls.at(-1)!]
+    const settled: string[] = []
+
+    const lookup = client.readSlice({ aggregateId: "session:s", types: ["test.fact"], toolUseIds: wanted }).then((slice) => { settled.push("lookup"); return slice })
+    const waiting = client.readPage({ aggregateId: "session:other", types: ["test.fact"] }, undefined, 0).then(() => { settled.push("waiting read") })
+    const [{ facts }] = await Promise.all([lookup, waiting])
+
+    expect(settled).toEqual(["waiting read", "lookup"])
+    expect(facts.map((found) => found instanceof Error ? found : found.payload.toolUseId)).toEqual(wanted)
   })
 
   test("zero budgets are invalid, a lone fact over the budget is served alone, and an indivisible blob or a multi-fact exact slice refuses", async () => {

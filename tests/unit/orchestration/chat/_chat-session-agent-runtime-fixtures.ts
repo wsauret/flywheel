@@ -250,6 +250,7 @@ export function emptyEventReader(): EventStoreReadSurface {
     sessionsWithInFlight: () => [],
     inFlightProfileKeys: () => [],
     foldEvidence: () => ({ head: 0, generation: 0, anchor: null }),
+    examinedThrough: () => undefined,
   }
 }
 

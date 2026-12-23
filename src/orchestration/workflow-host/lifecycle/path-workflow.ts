@@ -19,6 +19,7 @@ import { ContainedFileTooLargeError, ContainedPathError, type ContainedDirectory
 import { openExistingContainedDirectory } from "../../../infra/platform/files/descriptor-directory.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { errnoCode } from "../../../infra/platform/files/system-error.js"
+import { runInTaskSlices } from "../../../infra/process/task-scheduling.js"
 import { WORKFLOW_FILE_EXTENSION } from "../../../infra/substrate/output/tools/workflow-call-source.js"
 import type { ToolAction } from "../../../infra/definitions/workflow/workflow-types.js"
 import type { DefinitionAssetReader } from "../../../workflows/definitions/definition-assets.js"
@@ -29,7 +30,7 @@ import { inside, sessionWorkflowsDir } from "../../agent-runtime/tools/definitio
 import { resolveWorkflowAgents, type ResolvedAgent } from "../../../workflows/definitions/agent-resolution.js"
 import { canonicalStepWorkflowRecord } from "../../../workflows/schema/retired-step-grammar/records.js"
 import { stepGrammarWarning } from "../../../workflows/schema/retired-step-grammar/convert.js"
-import { verifyAuthoredWorkflow } from "../../../workflows/vm/compile/verify.js"
+import { verifyAuthoredWorkflowWork } from "../../../workflows/vm/compile/verify.js"
 import { structuralRemedy, type WorkflowStructureRejectedError } from "../../../workflows/vm/graph/structural-admission.js"
 import { launchVerificationWarnings, type WorkflowVerificationReport } from "../../../workflows/vm/compile/verify-types.js"
 import {
@@ -305,7 +306,7 @@ export async function loadPathWorkflow(input: {
   if (reasons.length > 0 || accepted === undefined || agents === undefined) {
     return { ok: false, reason: reasons.join(", and ") || INVALID_FILE, diagnostics: [...read.diagnostics, ...escalations], recovery: WORKFLOW_FILE_RECOVERY }
   }
-  const verification = verifyAuthoredWorkflow(accepted.workflow, agents, { skills: revision.skills, personas: revision.personas })
+  const verification = await runInTaskSlices("workflow:verify", verifyAuthoredWorkflowWork(accepted.workflow, agents, { skills: revision.skills, personas: revision.personas }))
   return { ...accepted, verification, warnings: [...read.warnings, ...verificationWarnings(read.shown, accepted.workflow, verification)] }
 }
 
