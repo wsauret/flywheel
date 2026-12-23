@@ -3,7 +3,8 @@ import { composeModuleServices } from "../../../../../src/infra/definitions/modu
 import { composeRetainedOperationHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types.js"
 import { readPendingTurnEnd } from "../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
-import { liveChildRun } from "../../../../../src/orchestration/session/control/live-session-control.js"
+import { liveChildRun, liveChildRuns } from "../../../../../src/orchestration/session/control/live-session-control.js"
+import { readOwedWork } from "../../../../../src/orchestration/session/control/owed-work.js"
 import { createChildSessionControl } from "../../../../../src/orchestration/session/control/messaging/child-session-control.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
@@ -63,4 +64,35 @@ test.each(["person", "agent"] as const)("an interrupt of a subagent by the %s en
     expect(resumed.runtimeSurfaces!.background!.tasks.liveWorkReferences()).toContainEqual({ kind: "session", sessionId: running })
     expect([heldByPerson, heldByAgent].map((id) => liveChildRun(harness.reader, id))).toEqual([undefined, undefined])
   } finally { await host.close(); await rootHost.owner.close(); await harness.close() }
+})
+
+// The exit cuts every live run at once, the interrupted subagent's own
+// subagents among them. The person's interrupt reached them first, at every
+// depth, so the next start continues none of them, and the Resume does
+// (PI-AGENT-177, PI-INTERACTION-102).
+test("an exit right after a person's interrupt of a subagent leaves its subagents at every depth paused with it", async () => {
+  const runner = heldRunner()
+  const harness = createHarness(runner.createAgent)
+  try {
+    const root = await createRoot(harness.manager)
+    const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, availableTools: new Set(["read"]) })
+    const chain: string[] = []
+    let parent = root
+    for (const name of ["child", "grandchild", "great-grandchild"]) {
+      const tasks = runner.options.at(-1)?.runtimeSurfaces?.background?.tasks
+      const launched = await harness.tool(parent.sessionId, { agentRegistry: repoDefinitions().personas(), ...(tasks ? { backgroundTasks: tasks } : {}) })
+        .execute({ persona: "general", prompt: `Inspect as the ${name}.`, rationale: TEST_RATIONALE }, { ...context, conversationId: parent.conversationId, toolUseId: `launch-${name}` })
+      const sessionId: string = JSON.parse(launched.content).session_id
+      parent = { sessionId, conversationId: runs(harness.store, sessionId).at(-1)!.conversationId! }
+      chain.push(sessionId)
+    }
+
+    const interrupted = liveChildRun(harness.reader, chain[0]!)!.child.interrupt("person")
+    await Promise.all(liveChildRuns(harness.reader).map((control) => control.child.interrupt("exit")))
+    expect(await interrupted).toBe(true)
+
+    const withParent = { reason: "paused", pausedBy: "runtime", withParent: true } as const
+    expect(await Promise.all(chain.map((id) => readPendingTurnEnd(harness.reader, runs(harness.store, id).at(-1)!.conversationId!)))).toEqual([{ reason: "paused", pausedBy: "person" }, withParent, withParent])
+    expect(await Promise.all(chain.map((id) => readOwedWork(harness.reader, id)))).toEqual([undefined, undefined, undefined])
+  } finally { await harness.close() }
 })

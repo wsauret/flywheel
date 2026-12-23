@@ -261,6 +261,10 @@ export function createChildExecution(options: {
     isPaused,
     ...(commandHandover ? { handover: { authority: commandHandover, sessionId: childSessionId, conversationId: childConversationId } } : {}),
   });
+  // An interrupt pauses the child's work in the step that cuts the child, so
+  // at every depth it comes before an exit that cuts each run on its own.
+  // The registry pauses work that starts later (`isPaused`).
+  dispatchAbort.signal.addEventListener("abort", () => { if (isPaused()) childBackground.owner.tasks.pause(); }, { once: true });
   const unregisterLiveControl = deps.subagentSessions.registerLiveControl({
     sessionId: childSessionId,
     child: {

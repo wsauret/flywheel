@@ -79,7 +79,6 @@ interface CreateWorkflowHostResult {
   readQueue: () => Promise<WorkflowView>
   /** The addressed workers whose attempt cuts were accepted, including generation assembly. */
   interruptWorkers: (by: TurnInterruption, attemptIds?: readonly string[]) => readonly string[]
-  awaitWorkerParks(attemptIds: readonly string[]): Promise<void>
   continueMemberMessages(): Promise<void>
   /** Waits for an admitted agent's host, bounded by the caller's live workflow. */
   workerModules: (conversationId: string, signal: AbortSignal) => Promise<ModuleRuntimes | undefined>
@@ -282,7 +281,6 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     resolveRoles,
     readQueue,
     interruptWorkers: (by, attemptIds) => workerCallback?.interruptWorkers(by, attemptIds) ?? [],
-    awaitWorkerParks: async (attemptIds) => { await workerCallback?.awaitWorkerParks(attemptIds) },
     continueMemberMessages: async () => { await workerCallback?.continueMemberMessages() },
     workerModules: (conversationId, signal) => getWorkerCallback().workerModules(conversationId, signal),
     workerBackgroundTasks: (conversationId) => getWorkerCallback().workerBackgroundTasks(conversationId),

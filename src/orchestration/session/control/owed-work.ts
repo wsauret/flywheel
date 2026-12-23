@@ -201,7 +201,7 @@ async function interruptOwedWorkflow(input: OwedInterrupt): Promise<boolean> {
 
 /** Ends the saved turn of a session that no runner holds and deactivates it.
  *  An interrupt of an agent pauses its work with it (ARCH-SESSIONS-018). */
-async function endOwedTurn(input: OwedWorkPorts, turn: {
+export async function endOwedTurn(input: OwedWorkPorts, turn: {
   readonly by: Exclude<TurnInterruption, "exit">
   readonly kind: "chat" | "subagent" | "workflow-agent"
   readonly sessionId: string
@@ -222,11 +222,10 @@ async function endOwedTurn(input: OwedWorkPorts, turn: {
   await input.manager.updateLifecycleState(sessionId, "inactive")
 }
 
-/** Pauses the work of an agent at rest: its kept commands, and each of its
- *  subagents that would continue. It runs before the agent's own turn end, so
- *  an exit between them leaves the agent owed, whose continuation then
- *  continues the subagents. */
-async function pauseOwedChildren(input: OwedWorkPorts, parentSessionId: string): Promise<void> {
+/** Pauses the work of an agent at rest: its kept commands and each of its
+ *  subagents that would continue. The agent may have saved its own interrupt
+ *  after the supervisor stopped its children. */
+export async function pauseOwedChildren(input: OwedWorkPorts, parentSessionId: string): Promise<void> {
   const { reader } = input
   input.pauseCommands?.(parentSessionId)
   for (const sessionId of (await readSessionMetadata(reader, parentSessionId))?.childSessionIds ?? []) {

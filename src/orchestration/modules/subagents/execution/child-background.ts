@@ -17,8 +17,7 @@ import type { WorkflowInjectionQueue } from "../../../workflow-host/execution/in
  *  exactly like an agent of a workflow. The registry gates handoff until every
  *  grandchild result commits to the child's conversation. The
  *  dispatch closes this when the child settles, so no grandchild outlives the
- *  child that started it, and the close of an interrupted child pauses its
- *  work first, so that work says why it stopped. Every child gets an owner, since every child can
+ *  child that started it. Every child gets an owner, since every child can
  *  wait on a reply, and with `handover` its owner hands the child's running
  *  commands to the next build when a planned replacement pauses the child, and
  *  the resumed child adopts them. */
@@ -61,7 +60,6 @@ export function createChildBackgroundExecution(input: {
     owner,
     adoptHandedOver: () => owner.adoptHandedOver(),
     async close() {
-      if (input.isPaused?.()) owner.tasks.pause();
       const endOwner = trackLoopSpan("subagent-teardown", "background-owner.close");
       try {
         await probeLoopUnit("subagent-teardown", "background-owner.close", () => owner.close());
