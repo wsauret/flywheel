@@ -1,7 +1,7 @@
 /** Materializes revision-matched measurement drivers and their hashed manifest in scratch.
  * Run with `bun run tests/release/lib/materialize-revision-driver.ts --source <checkout> --archive <archive> --out <scratch-directory>`.
  * Without `--tag <published-tag>`, the checkout must be pre-D revision 01612ddbd5 with its sampler patch.
- * A tagged checkout supplies the published reconciliation client and fixture serializer.
+ * A tagged checkout supplies the published reconciliation client.
  * Both modes need installed dependencies; neither changes the source checkout or archive. */
 import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -46,19 +46,13 @@ if (values.tag) {
     "import { readFileSync, writeFileSync } from 'node:fs'",
     `import { runChatRunnerReconciliationScenario } from ${JSON.stringify(scenarioCopy)}`,
     `import { createTimeline } from ${JSON.stringify(join(sourceRoot, "tests/release/lib/timeline.ts"))}`,
-    `import { generateFixtureWorkspace } from ${JSON.stringify(join(sourceRoot, "tests/release/fixtures/generate-store.ts"))}`,
     "const input = JSON.parse(readFileSync(process.argv[2]!, 'utf8'))",
-    "if (input.scenario === 'runner-fixture') {",
-    "  const metrics = await generateFixtureWorkspace(input.context.workDir)",
-    "  writeFileSync(input.output, JSON.stringify({ metrics, failures: [] }))",
-    "  process.exit(0)",
-    "}",
     "if (input.scenario !== 'runner-reconciliation') throw new Error('unsupported published scenario')",
     "const result = await runChatRunnerReconciliationScenario({ ...input.context, timeline: createTimeline() })",
     "writeFileSync(input.output, JSON.stringify(result))",
   ].join("\n"))
-  // The cache outlives either checkout. Bundle both clients and the fixture writer,
-  // including package dependencies, rather than retaining imports into their trees.
+  // The cache outlives either checkout. Bundle the client with its package
+  // dependencies rather than retaining imports into their trees.
   const build = await Bun.build({
     entrypoints: [entrypoint], outdir: outputRoot, target: "bun", conditions: ["browser"],
   })

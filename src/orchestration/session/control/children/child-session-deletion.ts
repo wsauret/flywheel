@@ -7,7 +7,7 @@ import { workflowRunOwner, workflowRunReader } from "../../../module-contract/mo
 import { workflowMembershipReader } from "../../metadata/workflow-membership.js"
 import { readWorkflowActivity } from "../../../../workflows/vm/recovery/control-status.js"
 
-// Retained v1 cells keep their original key until the sessions migration consumes this decoder.
+// Both versions of a retained operation use this key, so recovery finds a stored v1 cell.
 export const CHILD_SESSION_DELETION_IN_FLIGHT_KIND = "session.subagent_recursive_deletion"
 
 interface ChildSessionDeletionEdge {
@@ -103,7 +103,7 @@ export function childSessionDeletionPlan(operation: RetainedChildSessionDeletion
   }
 }
 
-/** Strictly decodes the retained v1 cell. Migration and recovery use this same boundary. */
+/** Strictly decodes a retained operation of either version. Deletion and project recovery use this same boundary. */
 export function decodeRetainedChildSessionDeletion(
   value: { [key: string]: unknown },
   rootSessionId: string,

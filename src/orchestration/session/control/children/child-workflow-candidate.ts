@@ -56,9 +56,9 @@ interface DeliveredCandidate {
   readonly kind: "delivered"
 }
 
-/** Facts after a delivered result that one bounded read checks. Only a
- *  conversion adds facts there without running the workflow, one
- *  registration each, so a page full of them proves nothing. */
+/** Facts after a delivered result that one bounded read checks. The only one
+ *  that is no execution is the registration that the conversion in v0.1.0 to
+ *  v0.1.7 wrote, one for each run, so a page full of facts proves nothing. */
 const DELIVERED_TAIL_PAGE = 8
 
 /** Reads only the changed workflow's advancing control, output, and parent-call evidence. */

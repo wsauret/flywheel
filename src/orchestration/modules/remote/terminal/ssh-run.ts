@@ -8,7 +8,8 @@ import { errnoCode } from "../../../../infra/platform/files/system-error.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 
 /** The person's SSH command: its words from `ssh` on, and the variables it
- *  sets in SSH's environment, such as `AWS_PROFILE` for an SSM proxy. */
+ *  sets in SSH's environment, such as `AWS_PROFILE` for an SSM proxy. A run
+ *  takes the remote command as one more word, the last one. */
 export interface SshCommand {
   readonly words: readonly string[]
   readonly env: { readonly [name: string]: string }
@@ -92,7 +93,8 @@ export async function runSsh(scope: LauncherScope, command: SshCommand, terminal
     stopped?.throwIfAborted()
     // Only SSH sets the kind of a question, so an inherited value never shows a secret.
     const { SSH_ASKPASS_PROMPT: _inherited, ...env } = { ...process.env, ...command.env }
-    child = await scope.spawnOwned(command.words, { ...(command.stdin === undefined ? { stdin: "ignore" } : {}), env: { ...env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: "force" } })
+    const words = command.stdin === undefined ? [...command.words.slice(0, -1), endedWithConnection(command.words.at(-1) ?? "")] : command.words
+    child = await scope.spawnOwned(words, { env: { ...env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: "force" } })
   } catch (cause) {
     release()
     throw cause
@@ -143,6 +145,28 @@ export async function runSsh(scope: LauncherScope, command: SshCommand, terminal
       await exited.catch(() => {})
     },
   }
+}
+
+/** `command` for the machine's login shell, ended there once the connection
+ *  closes. SSH tells a remote command of that only through its input and
+ *  output, so one that uses neither, such as a sign-in that waits for a
+ *  browser, would run on. SSH's input stays open here for the whole run, and
+ *  its end on the machine ends the command, with the processes it started
+ *  where `setsid` can group them. A command with an input of its own reads
+ *  that end itself. */
+function endedWithConnection(command: string): string {
+  return `sh -c ${shellQuoted([
+    "exec 3<&0",
+    `$(command -v setsid) sh -c ${shellQuoted(command)} </dev/null 3<&- &`,
+    "command=$!",
+    `(while read -r _; do :; done; kill -- "-$command" || kill "$command") <&3 >/dev/null 2>&1 &`,
+    "watch=$!",
+    "exec 3<&-",
+    `wait "$command"`,
+    "status=$?",
+    `kill "$watch" 2>/dev/null`,
+    `exit "$status"`,
+  ].join("\n"))}`
 }
 
 /** Writes `input` and waits for the pipe to take each part. An input in

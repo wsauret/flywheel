@@ -252,8 +252,8 @@ function workflowMemberTotalsOwner(reader: AsyncEventReadSurface) {
             }
           }
         } else {
-          // Adoption can move a complete subtree. These rare person and migration
-          // actions rebuild membership; ordinary usage never traverses workflows.
+          // Adoption can move a complete subtree. An adoption, retirement, or deletion
+          // is rare and rebuilds membership; ordinary usage never traverses workflows.
           const ids = event.type === "session.ownership.adopted" ? [...workflows.keys()] : [...(byParent.get(event.sessionId) ?? [])]
           for (const id of ids) {
             const previous = workflows.get(id)

@@ -2,14 +2,12 @@ import { describe, expect, it } from "bun:test"
 import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { migrateWorkflowDefinitionIdentityContext } from "../../../../../src/orchestration/modules/workflows/migrations/workflow-definition-identity.js"
-import { migrateDefinitionIdentitySkillCatalog } from "../../../../../src/orchestration/modules/workflows/migrations/workflow-definition-identity-skill-catalog.js"
 import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
 import { workflowAggregateId } from "../../../../../src/workflows/run/run-facts.js"
 import { buildDefinitionIdentityMigratedFact } from "../../../../../src/workflows/control-facts/family.js"
 import { loadQueueSnapshotFromReader } from "../../../../../src/workflows/vm/recovery/workflow-view.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
-import { aggregateFacts, preCutoverIdentity, processDirectories, recordedPositionIds, seedLegacyAggregate, WORKFLOW_ID } from "./_legacy-workflow-aggregate.js"
+import { aggregateFacts, preCutoverIdentity, recordedPositionIds, WORKFLOW_ID } from "./_legacy-workflow-aggregate.js"
 import { RETIRED_BINDING_IDS, RETIRED_SKILL_IDS, RETIRED_WORKFLOW_ID, seedPreRenameAggregate } from "./_pre-rename-workflow-aggregate.js"
 
 const temporary = temporaryDirectories()
@@ -23,7 +21,7 @@ describe("pre-rename workflow history", () => {
   it("reads the recorded identity and every companion id of a paused named run", async () => {
     const dbFile = makeDbFile()
     const sessionId = "paused-session"
-    const staged = seedPreRenameAggregate(dbFile, sessionId, { companions: true, authoredFollowUp: true, controlHistory: true, sessionMetadata: true })
+    const staged = seedPreRenameAggregate(dbFile, sessionId, { companions: true, authoredFollowUp: true, controlHistory: true })
     if (!staged) throw new Error("Test fixture needs a driven control history")
 
     const resumed = replay(dbFile, sessionId)
@@ -61,7 +59,6 @@ describe("pre-rename workflow history", () => {
     const dbFile = makeDbFile()
     seedPreRenameAggregate(dbFile, kind, {
       companions: true,
-      sessionMetadata: true,
       rewriteIdentity: (identity) => kind === "old-vm" ? { ...identity, vmVersion: "1" }
         : kind === "uninstalled" ? { ...identity, workflowDefinitionId: "flywheel-full" }
           : { ...identity, bindings: [...identity.bindings, { bindingId: "plan-verify", sha256: "0".repeat(64) }] },
@@ -70,21 +67,5 @@ describe("pre-rename workflow history", () => {
     if (kind === "old-vm") expect(identity.vmVersion).toBe("1")
     else if (kind === "uninstalled") expect(identity.workflowDefinitionId).toBe("flywheel-full")
     else expect(identity).toMatchObject({ bindings: expect.arrayContaining([{ bindingId: "plan-verify", sha256: "0".repeat(64) }]) })
-  })
-
-  it("keeps the recorded workflow id after context repair zeroes the recorded skills", () => {
-    const dbFile = makeDbFile()
-    seedPreRenameAggregate(dbFile, "oldest-session", { omitContextMembers: true })
-    migrateWorkflowDefinitionIdentityContext(dbFile, processDirectories)
-    expect(replay(dbFile, "oldest-session").definitionIdentity.workflowDefinitionId).toBe(RETIRED_WORKFLOW_ID)
-  })
-
-  it("reads pre-catalog and pre-rename runs after the catalog representation pass", () => {
-    const dbFile = makeDbFile()
-    seedLegacyAggregate(dbFile, "pre-catalog")
-    seedPreRenameAggregate(dbFile, "pre-rename")
-    migrateDefinitionIdentitySkillCatalog(dbFile, processDirectories)
-    expect(replay(dbFile, "pre-catalog").definitionIdentity.workflowDefinitionId).toBe(WORKFLOW_ID)
-    expect(replay(dbFile, "pre-rename").definitionIdentity.workflowDefinitionId).toBe(RETIRED_WORKFLOW_ID)
   })
 })

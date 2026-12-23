@@ -10,7 +10,8 @@ import { createWorkflowVmHost } from "../../../../src/workflows/vm/host/host.js"
 import type { WorkflowVmHostDeps, WorkflowVmStartMode } from "../../../../src/workflows/vm/host/host-types.js";
 import type { AttemptExecutionInput } from "../../../../src/workflows/vm/control/commands.js";
 import type { AccumulatedContext } from "../../../../src/workflows/context-bundle/context.js";
-import { agentResults, terminalHandoff, workflowCompletionContent, workflowStopContent } from "../../../../src/workflows/vm/recovery/workflow-completion.js";
+import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js";
+import { readTerminalHandoff, readWorkflowCompletionEvidence, workflowCompletionContent, workflowStopContent } from "../../../../src/workflows/vm/recovery/workflow-completion.js";
 import { renderWorkflowRequestSection } from "../../../../src/workflows/context-bundle/workflow-request.js";
 import { INLINE_SECTIONS } from "../../../../src/workflows/context-bundle/context-files.js";
 import { attemptOf, branch, INPUT_GROUP, INPUT_TAIL, inputBranch, inputMapWorkflow, inputStage, items, MAP_GROUP, mapSkills, mapWorkflow, oneAtATime, PLAN, stage, SURVEY_GROUP, SURVEY_SYNTHESIZE, surveyAnswer, surveyStage, surveyWorkflow, TAIL, type SurveyTarget } from "./_map-fixtures.js";
@@ -477,16 +478,17 @@ describe("map pipeline through the production host", () => {
     // Stop and completion read the last workflow-scope handoff: never a
     // branch handoff, and the post-join artifact once the group settled.
     const events = vm.events();
+    const terminalHandoffOf = (facts: typeof events) => readTerminalHandoff(asAsyncEventReadSurface(inMemoryEventReader(facts)), vm.sessionId);
     const failedAt = events.findIndex(({ type }) => type === "attempt.failed");
-    expect(terminalHandoff(events.slice(0, failedAt))?.attemptId).toBe(attemptOf(PLAN));
+    expect((await terminalHandoffOf(events.slice(0, failedAt)))?.attemptId).toBe(attemptOf(PLAN));
     const tailWritten = events.findIndex(({ type, payload }) => type === "handoff.written" && payload.attemptId === attemptOf(TAIL));
-    const joined = terminalHandoff(events.slice(0, tailWritten));
+    const joined = await terminalHandoffOf(events.slice(0, tailWritten));
     expect(joined?.attemptId).toBe(`${MAP_GROUP}:join`);
     // The parent reads the post-join artifact as the tail step reads it: each
     // reference expanded, in item order.
     expect(joined?.content?.items).toEqual(tail?.artifacts.find(({ id }) => id === "reviews")?.value.items);
     expect(joined?.unexpandedReferences).toEqual([]);
-    expect(terminalHandoff(events)?.attemptId).toBe(attemptOf(TAIL));
+    expect((await terminalHandoffOf(events))?.attemptId).toBe(attemptOf(TAIL));
 
     // The tree that the run's tree facts carry is the tree of the replayed
     // control, and it settles with every slot accounted for.
@@ -685,7 +687,7 @@ describe("map pipeline through the production host", () => {
 
     // A Stop expands each branch handoff that the join references, in item
     // order. The completion lists each lane's handoff under its lane.
-    const result = terminalHandoff(events);
+    const { results, handoff: result } = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(vm.store), vm.sessionId);
     expect(result?.attemptId).toBe(`${INPUT_GROUP}:join`);
     expect(result?.content?.items).toMatchObject([
       { key: "a", disposition: "completed", handoff: { step_id: attemptOf(inputStage(1, 2)), content: { summary: `review of ${JSON.stringify(items("a")[0])}` } } },
@@ -693,7 +695,7 @@ describe("map pipeline through the production host", () => {
     ]);
     const queue = vm.queue();
     if (!queue) throw new Error("Expected the completed workflow queue");
-    const completion = workflowCompletionContent({ status: "completed", label: "Input mapped", sessionId: vm.sessionId, results: agentResults(events, queue), handoff: result, tree: queue.tree, failedAgents: [], resumable: false });
+    const completion = workflowCompletionContent({ status: "completed", label: "Input mapped", sessionId: vm.sessionId, results, handoff: result, tree: queue.tree, failedAgents: [], resumable: false });
     expect(completion).toContain(`, item b: completed\n\n### Summary\nreview of ${JSON.stringify(items("b")[0])}`);
     expect(completion).not.toContain("did not fit");
     // A reference past the cap stays a reference, and the message names it.

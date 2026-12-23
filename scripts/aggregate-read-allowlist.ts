@@ -14,12 +14,6 @@ import type { AggregateReadAllowance, AggregateReadRule } from "./aggregate-read
 const FULL: AggregateReadRule = "full-aggregate-read";
 const LOOP: AggregateReadRule = "durable-read-in-loop";
 
-const MIGRATION = "a one-time store migration pass, run once per workspace when the migration first applies";
-
-function migration(file: string, scope: string, rule: AggregateReadRule = FULL): AggregateReadAllowance {
-  return { file: `src/orchestration/modules/workflows/migrations/${file}`, scope, rule, reason: MIGRATION };
-}
-
 export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   // Person commands and CLI invocations.
   { file: "src/orchestration/app-service/project-state/worker/cloned-project-state.ts", scope: "dropCommandHandovers", rule: LOOP, reason: "one `flywheel remote machines setup` clone, once per session of the private copy that handed over a command" },
@@ -34,7 +28,7 @@ export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   { file: "src/orchestration/modules/learning/skills/skill-load-stats.ts", scope: "collectSkillLoadRecords", rule: FULL, reason: "one `flywheel skills why` CLI invocation" },
   { file: "src/orchestration/modules/learning/skills/skill-load-stats.ts", scope: "collectSkillWriteRecords", rule: FULL, reason: "one `flywheel skills why` CLI invocation" },
   { file: "src/orchestration/modules/papercuts/disposition-writer.ts", scope: "dispose", rule: FULL, reason: "one papercut_dispose tool call" },
-  { file: "src/orchestration/session/conversation/transcript/tool-result-meta.ts", scope: "readToolResultDisplayMeta", rule: FULL, reason: "scripts/regenerate-output-seam-corpus.ts:407 decorationFailureOutcomes reads one corpus case per regeneration; no production caller" },
+  { file: "src/orchestration/session/conversation/transcript/tool-result-meta.ts", scope: "readToolResultDisplayMeta", rule: FULL, reason: "decorationFailureOutcomes in scripts/regenerate-output-seam-corpus.ts reads one corpus case per regeneration; no production caller" },
   { file: "src/orchestration/workflow-host/lifecycle/controller.ts", scope: "terminalControl", rule: FULL, reason: "controller.ts:295,463 checks control per explicit Resume or send command; a send to a stopped host also checks again through Resume" },
   { file: "src/orchestration/session/publication/workflow-publication.ts", scope: "adopt", rule: LOOP, reason: "one session.adopt-workflow command, once per old and new parent and per linked member" },
   { file: "src/orchestration/modules/development/benchmark/persona/results-pages.ts", scope: "writeResultsPages", rule: LOOP, reason: "one `bench:tables` invocation or the end of one benchmark command, once per persona results page file, never a store read" },
@@ -55,7 +49,6 @@ export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   { file: "src/orchestration/session/file-mutations/file-mutation-recovery.ts", scope: "reconcileWorkspacePendingFileMutations", rule: FULL, reason: "workspace recovery at the start of one headless task" },
   { file: "src/orchestration/session/file-mutations/file-mutation-recovery.ts", scope: "reconcileWorkspacePendingFileMutations", rule: LOOP, reason: "workspace recovery at the start of one headless task, per session with pending mutation evidence" },
   { file: "src/orchestration/session/history/mutation-evidence-recovery.ts", scope: "changeIndex", rule: FULL, reason: "one historical mutation-evidence normalization pass, cached per session for the pass" },
-  { file: "src/orchestration/session/metadata/session-metadata-projection.ts", scope: "recoverSessionMetadata", rule: FULL, reason: "only synchronous migration readers read fully: modules/workflows/migrations/adopt-workflow-children.ts:132,210,291,468,565, workflow-agent-session-titles.ts:52, workflow-agent-sessions.ts:42,64,96, and child-history-transfer.ts:25; live async reads at session-metadata-store.ts:122 and session-catalog-read.ts:107 share the held advancing recovery fold" },
   { file: "src/orchestration/session/history/continuation-row-conversion.ts", scope: "convertContinuationRows", rule: LOOP, reason: "one startup conversion read per session with a continuation row from an earlier release" },
   { file: "src/orchestration/session/command-handover.ts", scope: "readHandovers", rule: LOOP, reason: "the background index passes one session; a successor reads all sessions once at command adoption" },
 
@@ -71,27 +64,4 @@ export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   { file: "src/workflows/vm/host/host.ts", scope: "performPreflight", rule: FULL, reason: "one workflow host preflight on launch or resume, cached for the run" },
   { file: "src/workflows/vm/host/host.ts", scope: "loop", rule: FULL, reason: "once when a workflow run fails and formats its terminal result" },
 
-
-  // Migrations.
-  migration("adopt-workflow-children.ts", "adoptionCandidates"),
-  migration("adopt-workflow-children.ts", "adoptionCandidates", LOOP),
-  migration("adopt-workflow-children.ts", "adoptionCompletionContent"),
-  migration("adopt-workflow-children.ts", "prepareWorkflowAdoption", LOOP),
-  migration("adopt-workflow-children.ts", "readControl"),
-  migration("adopt-workflow-children.ts", "readQueue"),
-  migration("adopt-workflow-children.ts", "workflowConversionDeletionTargets", LOOP),
-  migration("workflow-agent-generation-plan.ts", "workflowAgentGenerationPlan"),
-  migration("workflow-agent-session-titles.ts", "readPlan"),
-  migration("workflow-agent-sessions.ts", "convertWorkflow"),
-  migration("workflow-agent-transfer.ts", "executionOwnership"),
-  migration("workflow-definition-identity-handoff-revisions.ts", "planAdoption"),
-  migration("workflow-definition-identity-persona-shell.ts", "planAdoption"),
-  migration("workflow-definition-identity-retired-blocked.ts", "planAdoption"),
-  migration("workflow-definition-identity-retired-child-ask-user.ts", "planAdoption"),
-  migration("workflow-definition-identity-retired-self-review.ts", "planAdoption"),
-  { file: "src/orchestration/session/history/child-history-transfer.ts", scope: "transferNestedChildren", rule: FULL, reason: MIGRATION },
-  { file: "src/orchestration/session/history/child-history-transfer.ts", scope: "transferNestedChildren", rule: LOOP, reason: MIGRATION },
-  { file: "src/orchestration/session/conversation/conversation-projection.ts", scope: "readConversationSnapshotSync", rule: FULL, reason: MIGRATION },
-  { file: "src/orchestration/session/history/execution-history-transfer.ts", scope: "executionHistoryTransferPlan", rule: FULL, reason: MIGRATION },
-  { file: "src/orchestration/session/history/message-owner-transfer.ts", scope: "closeOrchestrationReplyWaits", rule: LOOP, reason: MIGRATION },
 ];

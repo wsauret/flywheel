@@ -2,7 +2,7 @@ import { subagentTasks } from "./subagents/agent-tasks.js"
 import { renderSubagentRoster } from "./subagents/execution/prompts.js"
 import { scopedAgentRegistry } from "./subagents/execution/dispatch/dispatch-configuration.js"
 import { readChildExecutionMetrics } from "./subagents/history/efficiency.js"
-import { SubagentRunFactSchemas, parseSubagentRunFact } from "./subagents/facts.js"
+import { SubagentRunFactSchemas } from "./subagents/facts.js"
 import { migrateSubagentPromptTaskInstructions } from "./subagents/migrations/subagent-prompt.js"
 import { createSubagentToolSummaryReader } from "./subagents/history/tool-summary.js"
 import { holdSubagentParentRuns, readSubagentParentReconciliationRuns } from "./subagents/history/subagent-history.js"
@@ -280,9 +280,6 @@ export const subagentsModule = {
   childSessionHistory: {
     openRunCandidates: openChildRunCandidates,
     readAgentType: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).at(-1)?.agentType,
-    prepareOwnershipRecovery: (sessionId, input) => prepareSessionFactAppend(sessionId, parseSubagentRunFact({
-      type: "child_run.ownership.recovered", version: 1, actor: "flywheel", payload: input,
-    })),
     factTypes: SUBAGENT_RUN_FACT_TYPES,
     loadRuns: (events) => loadSubagentRunsFromEvents(events).map(childSessionRun),
     readRuns: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).map(childSessionRun),

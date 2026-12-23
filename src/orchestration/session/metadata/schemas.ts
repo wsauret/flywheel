@@ -241,8 +241,8 @@ export const ReplayedSessionSchema = Schema.Union([
 ]);
 
 type ReplayedSessionVariant<S> = S extends { readonly kind: string } ? Omit<S, "executionCwd"> & { readonly executionCwd?: string } : never
-// Remove the historical workflow arm after 2027-10-17. Conversion and admitted
-// deletion recovery must read the previous representation before they replace it.
+// Remove the historical workflow arm after 2027-10-17. History replay reads it,
+// and so does the deletion of a chat that still links a workflow container.
 export type ReplayedSession = ReplayedSessionVariant<Session | typeof WorkflowSessionSchema.Type>
 
 /** The single-session metadata read that the session manager answers. */

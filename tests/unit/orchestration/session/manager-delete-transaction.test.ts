@@ -4,7 +4,6 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { createWorkflowViewStore } from "../../../../src/workflows/vm/recovery/workflow-view"
-import { workflowAggregateId } from "../../../../src/workflows/run/run-facts"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types"
 import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDeps, makeDepsWithStore, makeTmpDir, publishTestWorkflow } from "./_session-manager-fixtures"
 
@@ -46,36 +45,6 @@ describe("SessionManager deletion finalization atomicity", () => {
     }
 
     expect((await mgr.listMetadata()).sessions.find((s) => s.id === id)).toBeUndefined()
-  })
-
-  it("deletes a pre-cutover workflow whose aggregate has no initialization marker", async () => {
-    const baseDir = makeTmpDir()
-    const id = "pre-cutover-workflow"
-    const { deps, store } = makeDepsWithStore(baseDir)
-    store.append({
-      aggregateId: `session:${id}`, sessionId: id, timestamp: Date.now(),
-      type: "session.created", version: 5, actor: "flywheel",
-      payload: { label: "Legacy workflow", name: "Legacy workflow", kind: "workflow", command: "workflow", workflowDefinitionId: "legacy", executionCwd: baseDir, lifecycleState: "inactive", lastUpdated: new Date().toISOString() },
-    })
-    store.append({
-      aggregateId: workflowAggregateId(id),
-      sessionId: id,
-      timestamp: Date.now(),
-      type: "queue.created",
-      version: 9,
-      actor: "flywheel",
-      payload: { queue: { steps: [], cursor: 0, status: "running", mutationLog: [] } },
-    })
-    const mgr = createSessionManager(deps)
-
-    await expect(finalizeTestSessionDeletion(mgr, id)).resolves.toBeUndefined()
-
-    const sessionEvents = store.read({ aggregateId: `session:${id}` })
-    const workflowEvents = store.read({ aggregateId: workflowAggregateId(id) })
-    expect(sessionEvents.at(-1)?.type).toBe("session.deleted")
-    expect(workflowEvents.map(({ type }) => type)).toEqual(["queue.created", "queue.deleted"])
-    expect(workflowEvents.at(-1)?.position).toBe((sessionEvents.at(-1)?.position ?? 0) + 1)
-    expect((await mgr.listMetadata()).sessions.find((session) => session.id === id)).toBeUndefined()
   })
 
   it("deleting a chat leaves no workflow aggregate or stale catalog row after a later metadata update", async () => {

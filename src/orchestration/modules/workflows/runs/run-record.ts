@@ -23,7 +23,7 @@ interface RunRegistration {
 }
 /** Keyed with structural sharing, so a fact copies the path to its own run
  *  and never the index of every run. `completed` holds every workflow whose
- *  control completed, also one that a conversion registered later.
+ *  control completed, also one whose registration follows its completion.
  *  `byParent` holds each parent's runs, and a fact replaces only the map of
  *  the parent whose run it moves, so an unchanged map names an unchanged
  *  parent. */

@@ -172,11 +172,6 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // number of checks, the number of waits ended, and their session ids. It
   // fires only when a wait ends, never for a change that ends none.
   ["agent.capacity_wait.woken", { tier: "debug" }],
-  // One record per workflow whose stored definition identity a migration pass
-  // could not read, so the pass skipped it and left its bytes: the migration,
-  // the aggregate, and the position; no content. It fires only while a project
-  // opens, and a store without an unreadable workflow writes none.
-  ["workspace.migration.candidate_skipped", { tier: "info" }],
   // One record per bash command that ran in a private project copy: file,
   // conflict, and unsupported-change counts plus the apply duration.
   ["agent.bash.mutation.applied", { tier: "info" }],

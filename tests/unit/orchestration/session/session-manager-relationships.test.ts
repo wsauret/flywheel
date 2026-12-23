@@ -69,7 +69,7 @@ afterEach(() => {
 });
 
 describe("SessionManager workflow relationships", () => {
-  it("reads previous workflow containers for conversion but refuses them as current sessions", () => {
+  it("reads previous workflow containers from history but refuses them as current sessions", () => {
     const payload = {
       kind: "workflow", command: "workflow", workflowDefinitionId: "debug", label: "Debug",
       lifecycleState: "inactive", executionCwd: canonicalDirectory(makeTmpDir(), "historical directory"),

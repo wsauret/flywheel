@@ -7,8 +7,6 @@ import { Log } from "../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../infra/diagnostics/operation-log.js"
 import { ensureSessionDir } from "../../infra/platform/files/paths.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
-import { buildQueueDeletedFact } from "../../workflows/view/view-facts.js"
-import { workflowAggregateId } from "../../workflows/run/run-facts.js"
 import { deleteSessionArtifacts, deleteWorkflowArtifacts } from "./persistence/storage/session-artifacts.js"
 import { settleUnreadMessages, type ReturnedNotice } from "./control/messaging/session-input-delivery.js"
 import { buildSessionChildUnlinkedFact } from "./metadata/session-metadata-facts.js"
@@ -534,18 +532,6 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
           }, now),
           inFlight: [{ op: "clear_session" }],
         }]
-        if (session?.kind === "workflow") {
-          const queueFact = buildQueueDeletedFact()
-          facts.push({
-            aggregateId: workflowAggregateId(id),
-            type: queueFact.type,
-            version: queueFact.version,
-            timestamp: now,
-            actor: queueFact.actor,
-            sessionId: id,
-            payload: queueFact.payload,
-          })
-        }
         if (parentSessionId) {
           facts.push({
             ...buildSessionMetadataAppend(parentSessionId, buildSessionChildUnlinkedFact(id, new Date(now).toISOString()), now),

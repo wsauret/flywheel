@@ -15,8 +15,7 @@ export function retainedSettledContent(contents: string | readonly string[], wor
 }
 
 /** Prepares the canonical result without inventing provider identity for
- *  runtime invocations. An adoption names only the call it publishes in the
- *  same batch, which no timeline holds yet. */
+ *  runtime invocations. */
 export function childSessionResultFact(tool: Pick<ToolExecutionEntry, "toolUseId" | "modelRequestId" | "parentToolUseId">, content: string, outcome: ToolOutcome) {
   const [fact] = mapRuntimeEventToSessionRuntimeFacts(createRuntimeEvent("tool.result.recorded", {
     tool_use_id: tool.toolUseId,

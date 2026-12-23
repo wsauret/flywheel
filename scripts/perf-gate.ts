@@ -24,7 +24,7 @@
  *  that passes the gate is byte-identical to the archive it publishes.
  *  The pinned pre-D workflow comparison is a one-time design acceptance, not
  *  a release prerequisite. Set FLYWHEEL_RELEASE_BASELINE_DRIVER to its verified
- *  manifest to enable it. Published reconciliation drivers are materialized
+ *  manifest to add it to the release set. Published reconciliation drivers are materialized
  *  from the local release tag and cached with the archive; fetch missing tags
  *  with `git fetch --tags`. FLYWHEEL_RELEASE_PUBLISHED_DRIVER overrides that cache.
  *
@@ -69,14 +69,14 @@ import { tarExecutable } from "./readiness-package-smoke.js";
 import { downloadReleaseAsset, latestReleaseTag } from "./release-repo.js";
 import { RELEASE_HARNESS_ENVIRONMENT, stopHarnessProcesses, type TaggedProcess } from "../tests/helpers/real-process-fixture.js";
 import { readRevisionDriver } from "../tests/release/lib/revision-driver.js";
+import type { ScenarioSet } from "../tests/release/lib/scenario-sets.js";
 import { SERVICE_NAMES } from "../src/orchestration/app-service/account/installation/account-service-registration.js";
 
-/** Selects comparison families and validates an explicitly supplied pinned driver. */
-export function comparisonPlan(manifestPath?: string) {
-  return {
-    comparisons: manifestPath ? ["published", "workflow"] as const : ["published"] as const,
-    driver: manifestPath ? readRevisionDriver(manifestPath) : undefined,
-  };
+/** Selects comparison families and validates an explicitly supplied pinned
+ *  driver. Only the release set has workflow scenarios to pair with it. */
+export function comparisonPlan(set: ScenarioSet, manifestPath?: string) {
+  if (set !== "release" || !manifestPath) return { comparisons: ["published"] as const, driver: undefined };
+  return { comparisons: ["published", "workflow"] as const, driver: readRevisionDriver(manifestPath) };
 }
 
 /** Resolves the published manifest override or its persistent per-tag cache path. */
@@ -352,7 +352,7 @@ async function runGate(): Promise<void> {
   }
   const candidate = await timeline.time("install-candidate", () => install(candidateStaging, root, "candidate"));
   const manifestPath = process.env.FLYWHEEL_RELEASE_BASELINE_DRIVER;
-  const plan = comparisonPlan(manifestPath);
+  const plan = comparisonPlan(set, manifestPath);
   const driver = plan.driver;
   let pinned: { binary: string; home: string } | undefined;
   if (driver) {
@@ -360,7 +360,7 @@ async function runGate(): Promise<void> {
     mkdirSync(pinnedStaging, { recursive: true });
     runGateCommand([tarExecutable(), "-xzf", driver.archivePath, "-C", pinnedStaging]);
     pinned = install(join(pinnedStaging, `flywheel-${platformArch}`), root, "pre-d");
-  } else console.log("perf-gate: skipping the pinned pre-D workflow comparison; set FLYWHEEL_RELEASE_BASELINE_DRIVER to a verified manifest to enable it");
+  } else if (set === "release") console.log("perf-gate: skipping the pinned pre-D workflow comparison; set FLYWHEEL_RELEASE_BASELINE_DRIVER to a verified manifest to enable it");
 
   if (latest === undefined) console.log("perf-gate: the public repository serves no release; the gate runs absolute-only");
   const baseline = latest === undefined ? undefined : await installedBaseline(latest);

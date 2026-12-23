@@ -23,9 +23,7 @@ const ActorSchema = Schema.Literal("flywheel")
 
 /** Drop the retired handoff filename from historical step snapshots so the
  *  strict reader parses them again. Representation only: the field named a file
- *  no handoff path wrote, so removing it states nothing new about the run. The
- *  identity chain, not this pass, is what makes a session adopt the changed
- *  definition. */
+ *  no handoff path wrote, so removing it states nothing new about the run. */
 export function migrateDefinitionLoadedHandoffFilename(dbFile: string): FactMigrationResult {
   return migrateFactVersions(dbFile, DEFINITION_LOADED_HANDOFF_FILENAME_MIGRATION_ID, [
     {

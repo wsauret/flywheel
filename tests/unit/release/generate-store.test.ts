@@ -12,8 +12,10 @@ import { createRuntimeEvent } from "../../../src/infra/substrate/runtime-facts/r
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../src/infra/substrate/runtime-facts/runtime-fact-mapper"
 import { collectSkillLoadStats } from "../../../src/orchestration/modules/learning/skills/skill-load-stats"
 import { createConversationTree, tryOpenConversationTree } from "../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
+import { createWorkflowRunReader } from "../../../src/orchestration/modules/workflows/runs/run-record"
 import { createSessionManager } from "../../../src/orchestration/session/manager"
 import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/session-summary-index"
+import { replayWorkflowControl } from "../../../src/workflows/vm/recovery/fact-fold"
 import { appendSkillLoadHistory, generateFixtureWorkspace, giantTranscript, RELEASE_WORKLOAD, SCROLL_WORKLOAD, SKILL_HISTORY_SESSION_ID, type FixtureWorkload } from "../../release/fixtures/generate-store"
 
 const GIANT_SESSION_ID = "fixture-giant"
@@ -26,16 +28,6 @@ const TERMINAL_ANNOTATION = "End of giant fixture transcript."
  *  oversized tool results. 1,001 history calls make 2 tool batches of 1,000
  *  with a partial last batch. */
 const SMALL_WORKLOAD = { lightSessions: 3, giantEntries: 227, historyHeavyToolCalls: 1001 } satisfies FixtureWorkload
-
-/** Canonical JSON in which only publication wall clocks and the temporary workspace path vary. */
-function canonicalPublicationJson(value: unknown): string {
-  return JSON.stringify(value, (key, item: unknown) => {
-    if (["createdAt", "activatedAt", "lastUpdated"].includes(key)) return "<time>"
-    if (key === "executionCwd") return "<root>"
-    if (item === null || typeof item !== "object" || Array.isArray(item)) return item
-    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
-  })
-}
 
 let workDir: string | undefined
 
@@ -152,53 +144,27 @@ describe("release performance fixture", () => {
     )
 
     try {
-      // Captured from the pre-D publisher on 2026-10-17, before fixture extraction.
-      // This covers all 12 publications, including parent calls, links, and sequences.
-      const workflowFacts = store.read({}).filter((fact) =>
-        fact.sessionId.includes("-child-") || fact.type === "session.child.linked"
-        || (fact.type === "tool.input.completed" && fact.payload.toolName === "workflow"))
-      const publications = workflowFacts.map(({ aggregateId, sessionId, type, version, actor, payload, seq }) =>
-        ({ aggregateId, sessionId, type, version, actor, payload, seq }))
-      expect(workflowFacts).toHaveLength(96)
-      expect(contentEvidence(canonicalPublicationJson(publications)).sha256)
-        .toBe("cd2c034f29dd18f06932bedce731931fb3c14ff72ba03a4ddcb4651868d5051c")
-
-      const summaries = await summaryIndex.readImmediate(["fixture-giant", "fixture-reconciliation-child-0"])
+      const summaries = await summaryIndex.readImmediate(["fixture-giant", "fixture-reconciliation-parent"])
       expect(summaries.status).toBe("ready")
-      expect([...summaries.summaries.keys()]).toEqual(["fixture-giant", "fixture-reconciliation-child-0"])
+      expect([...summaries.summaries.keys()]).toEqual(["fixture-giant", "fixture-reconciliation-parent"])
       expect(summary.lightSessions).toBe(3)
       expect(summary.giantEntries).toBe(227)
       const lightSessions = store.read({ types: ["session.created"] }).filter((fact) =>
         typeof fact.payload.name === "string" && fact.payload.name.startsWith("Fixture chat "))
       expect(lightSessions).toHaveLength(3)
 
-      const projectRoot = canonicalDirectory(workDir, "historical fixture reader")
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
-      const childIds = Array.from({ length: 8 }, (_, index) => `fixture-reconciliation-child-${index}`)
-      const parent = await manager.read("fixture-reconciliation-parent")
-      expect(parent?.childSessionIds).toEqual(childIds)
-      for (const childId of childIds) {
-        const facts = store.read({ aggregateId: `session:${childId}`, types: ["session.created"] })
-        expect(facts).toHaveLength(1)
-        expect(facts[0]?.version).toBe(3)
-        // The published state Worker has no launchedFrom.conversationId in its
-        // catalog wire schema, so the shared fixture leaves the key out.
-        expect(facts[0]?.payload.launchedFrom).toEqual({
+      const runs = createWorkflowRunReader(asAsyncEventReadSurface(store))
+      const reconciliationRuns = await runs.listForParent("fixture-reconciliation-parent")
+      expect(reconciliationRuns.map(({ workflowId }) => workflowId).sort()).toEqual(Array.from({ length: 8 }, (_, index) => `fixture-reconciliation-child-${index}`))
+      for (const [index, { workflowId, run }] of reconciliationRuns.toSorted((a, b) => a.workflowId.localeCompare(b.workflowId)).entries()) {
+        expect(run.launchedFrom).toEqual({
           parentSessionId: "fixture-reconciliation-parent",
+          conversationId: "fixture-reconciliation-parent-conversation",
           workflowDefinitionId: "implement",
-          toolCallId: `workflow-${childId}`,
-          description: `Reconciliation child ${childIds.indexOf(childId)}`,
+          toolUseId: `workflow-${workflowId}`,
+          description: `Reconciliation child ${index}`,
         })
-        const child = await manager.read(childId)
-        expect(child).toMatchObject({
-          kind: "workflow",
-          workflowDefinitionId: "implement",
-          launchedFrom: {
-            parentSessionId: "fixture-reconciliation-parent",
-            workflowDefinitionId: "implement",
-            toolUseId: `workflow-${childId}`,
-          },
-        })
+        expect(replayWorkflowControl(store.read({ aggregateId: `workflow:${workflowId}` })).status).toBe(index % 2 === 0 ? "completed" : "ready")
       }
 
       // Every history call and every workflow launch call is on the parent.
@@ -208,10 +174,10 @@ describe("release performance fixture", () => {
         .toHaveLength(summary.heavyParentToolFacts)
       const heavyInputs = store.read({ aggregateId: `session:${heavyParentId}`, types: ["tool.input.completed"] })
       expect(new Set(heavyInputs.map((fact) => fact.version))).toEqual(new Set([currentToolInputVersion()]))
-      const heavyChildIds = Array.from({ length: 4 }, (_, index) => `fixture-history-heavy-child-${index}`)
-      expect((await manager.read(heavyParentId))?.childSessionIds).toEqual(heavyChildIds)
-      for (const childId of heavyChildIds) {
-        const launch = store.read({ aggregateId: `session:${heavyParentId}`, types: ["tool.input.completed"], toolUseIds: [`workflow-${childId}`] })
+      const heavyRuns = await runs.listForParent(heavyParentId)
+      expect(heavyRuns).toHaveLength(4)
+      for (const { workflowId } of heavyRuns) {
+        const launch = store.read({ aggregateId: `session:${heavyParentId}`, types: ["tool.input.completed"], toolUseIds: [`workflow-${workflowId}`] })
         expect(launch).toHaveLength(1)
       }
 

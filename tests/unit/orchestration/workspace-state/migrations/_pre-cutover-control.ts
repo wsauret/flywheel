@@ -1,31 +1,20 @@
-/** Workflow control as the last build before the step-content cutover
- *  compiled it, for the identity passes that adopt only a pre-cutover
- *  identity. The graph and attempts are the current compile of one phase
- *  with an inline brief for each authored binding. The identity has the shape that build recorded:
- *  a hash for each binding, and each handoff type that a binding named at its
- *  last pre-cutover revision. This file also holds the frozen
- *  identity evidence of that build and the pre-cutover view of a current
- *  definition, which the fixtures of those passes compose. Remove after
- *  2027-04-30, together with the passes that this fixture serves. */
+/** The definition identity that the last build before the step-content cutover
+ *  recorded: the frozen identity evidence of that build, and the pre-cutover
+ *  view of a current definition. */
 
-import type { AgentDefinition } from "../../../../../src/infra/definitions/agent-definition.js"
 import type { ToolScoping } from "../../../../../src/infra/definitions/workflow/workflow-types.js"
 import { hashContent, hashDefinition } from "../../../../../src/workflows/provenance/definition-hash.js"
 import { renderSkillContext } from "../../../../../src/workflows/skills/skill-render.js"
 import type { StepGrammarWorkflow, WorkflowStep } from "../../../../../src/workflows/schema/retired-step-grammar/schema.js"
 import type { RetiredBinding } from "../../../../../src/workflows/definitions/retired-bindings.js"
 import type { SkillRegistryRevision } from "../../../../../src/workflows/skills/skill-schema.js"
-import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js"
-import type { CommittedWorkflowControl } from "../../../../../src/workflows/control-facts/committed-control.js"
-import { isLegacyDefinitionIdentity, type LegacyDefinitionIdentity, type StepDefinitionIdentity } from "../../../../../src/workflows/control-facts/definition-identity.js"
-import { testResolvedAgent, testResolvedAgents } from "../../../../helpers/skill-fixtures.js"
-import { loadedWorkflow } from "../../../../helpers/workflow-files.js"
+import type { LegacyDefinitionIdentity, StepDefinitionIdentity } from "../../../../../src/workflows/control-facts/definition-identity.js"
 
 /** Frozen identity evidence of the last build before the step-content cutover.
  *
  *  That build recorded a workflow identity with `bindings` and
  *  `handoffRegistry` members. The cutover deletes the handoff registry and the
- *  workflow bindings, so the step-content identity migration cannot recompute
+ *  workflow bindings, so nothing can recompute
  *  the hashes that a paused run recorded. These tables hold them as plain
  *  history: the values are fixed as that build produced them, and a later edit
  *  to a step or an output contract must not move them.
@@ -112,19 +101,15 @@ export const LEGACY_WORKFLOW_BINDINGS = {
 
 /* The pre-cutover view of a current workflow definition.
  *
- *  The identity chain passes that run before the step-content migration
- *  compare and adopt identities in the shape the last pre-cutover build
- *  recorded: bindings, a handoff registry, and skills that include the skill
- *  each binding named. The step-content migration then converts the adopted
- *  identity, so every admitted run crosses the cutover through one proof.
- *  These fixtures rebuild that shape from the step-grammar view of a current
- *  definition (refer to `retiredStepView`).
+ *  The last pre-cutover build recorded bindings, a handoff registry, and
+ *  skills that include the skill each binding named. These fixtures rebuild
+ *  that shape from the step-grammar view of a current definition (refer to
+ *  `retiredStepView`).
  *
  *  The binding each step replaced comes from the provenance the loader kept
  *  when it converted a saved file, or else from the frozen table of the
  *  shipped workflows. A definition with a step that neither source covers has
- *  no pre-cutover view: no pre-cutover build recorded it, so a run that names
- *  it reports ordinary drift. */
+ *  no pre-cutover view, because no pre-cutover build recorded it. */
 
 /** What the pre-cutover build of one current definition recorded. */
 export interface LegacyCapture {
@@ -199,20 +184,15 @@ export function legacyCaptureOf(workflow: StepGrammarWorkflow): LegacyCapture | 
  *  definition. Two members are not recomputable and come from the recorded
  *  identity instead: the contract hashes of each handoff type, because the
  *  registry is gone, and the hash of each skill a binding named that is no
- *  longer installed, because its package left the catalog. `renameSkill`
- *  maps a recorded skill id and `renameHandoff` a recorded handoff type to
- *  the current name, for a pass that also renames ids. */
+ *  longer installed, because its package left the catalog. */
 export function legacyIdentityOf(
   current: StepDefinitionIdentity,
   capture: LegacyCapture,
   recorded: LegacyDefinitionIdentity,
   skills: SkillRegistryRevision,
-  rename: { readonly skill?: (id: string) => string; readonly handoff?: (name: string) => string } = {},
 ): LegacyDefinitionIdentity {
-  const renameSkill = rename.skill ?? ((id: string) => id)
-  const renameHandoff = rename.handoff ?? ((name: string) => name)
-  const recordedRegistry = new Map(recorded.handoffRegistry.map((entry) => [renameHandoff(entry.name), entry]))
-  const recordedSkills = new Map(recorded.skills.map(({ skillId, sha256 }) => [renameSkill(skillId), sha256]))
+  const recordedRegistry = new Map(recorded.handoffRegistry.map((entry) => [entry.name, entry]))
+  const recordedSkills = new Map(recorded.skills.map(({ skillId, sha256 }) => [skillId, sha256]))
   const handoffNames = [...new Set([...capture.bindings.values()].flatMap(({ handoff }) => handoff === undefined ? [] : [handoff]))].sort()
   const composed = new Map(current.skills.map(({ skillId, sha256 }) => [skillId, sha256]))
   for (const { skill } of capture.bindings.values()) {
@@ -228,63 +208,9 @@ export function legacyIdentityOf(
       .map(([bindingId, binding]) => ({ bindingId, sha256: retiredBindingSha256(bindingId, binding) })),
     handoffRegistry: handoffNames.map((name) => {
       const entry = recordedRegistry.get(name)
-      return entry
-        ? { ...entry, name }
-        : { name, contractRevision: null, fieldsSha256: null, rulesSha256: null, artifactPathFieldsSha256: null }
+      return entry ?? { name, contractRevision: null, fieldsSha256: null, rulesSha256: null, artifactPathFieldsSha256: null }
     }),
     skills: [...composed].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([skillId, sha256]) => ({ skillId, sha256 })),
     personas: current.personas,
-  }
-}
-
-/** The canonical record a pre-cutover build snapshotted and hashed for one
- *  binding: the authored binding with its `writes` default filled, plus its
- *  id. */
-export function preCutoverBindingRecord(bindingId: string, binding: RetiredBinding) {
-  return { ...binding, writes: binding.writes ?? [], bindingId }
-}
-
-export type PreCutoverControl = Omit<CommittedWorkflowControl, "definitionIdentity"> & {
-  readonly definitionIdentity: LegacyDefinitionIdentity
-}
-
-export function compilePreCutover(
-  bindings: { readonly [bindingId: string]: RetiredBinding },
-  skills: SkillRegistryRevision,
-  personas: ReadonlyMap<string, AgentDefinition>,
-): PreCutoverControl {
-  const ids = Object.keys(bindings)
-  if (ids.length === 0) throw new Error("Test fixture needs at least one binding")
-  const workflow = loadedWorkflow({
-    id: "flow",
-    name: "Flow",
-    phases: ids.map((id) => ({ phase: id, brief: `Do the ${id} work.`, name: id, writes: [] })),
-  })
-  const resolved = testResolvedAgents(Object.entries(bindings).map(([id, binding]) => {
-    const skill = skills.skills.get(binding.skill)
-    if (!skill) throw new Error(`Test fixture needs skill ${binding.skill}`)
-    return testResolvedAgent(id, skill)
-  }))
-  const compiled = compileWorkflowControl(workflow, resolved, { skills, personas })
-  const identity = compiled.definitionIdentity
-  if (isLegacyDefinitionIdentity(identity)) throw new Error("A compile records the step identity")
-  const contracts = new Map(LEGACY_HANDOFF_CONTRACTS.map((pin) => [pin.name, pin]))
-  const handoffs = [...new Set(Object.values(bindings).flatMap(({ handoff }) => handoff === undefined ? [] : [handoff]))].sort()
-  return {
-    ...compiled,
-    definitionIdentity: {
-      workflowDefinitionId: identity.workflowDefinitionId,
-      graphSha256: identity.graphSha256,
-      vmVersion: identity.vmVersion,
-      bindings: Object.entries(bindings).toSorted(([left], [right]) => left.localeCompare(right))
-        .map(([bindingId, binding]) => ({ bindingId, sha256: retiredBindingSha256(bindingId, binding) })),
-      handoffRegistry: handoffs.map((name) => {
-        const pin = contracts.get(name)
-        if (!pin) throw new Error(`Test fixture needs the pinned contract of ${name}`)
-        return { ...pin }
-      }),
-      skills: identity.skills,
-      personas: identity.personas,
-    },
   }
 }

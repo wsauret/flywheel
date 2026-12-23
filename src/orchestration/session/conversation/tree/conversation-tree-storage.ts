@@ -490,8 +490,8 @@ export class ConversationTreeStorage {
     })
   }
 
-  /** Shared guarded append builder for live writers and synchronous startup
-   *  migration: the entries fact, then any reasoning counts beside it. */
+  /** The guarded appends of one batch: the entries fact, then any reasoning
+   *  counts beside it. */
   static prepareAppend(input: {
     readonly conversationId: string
     readonly sessionId: string

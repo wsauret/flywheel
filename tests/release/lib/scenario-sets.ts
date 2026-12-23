@@ -2,9 +2,9 @@
  * The two scenario sets the release performance runner offers. `startup` is
  * the everyday gate: published startup comparisons, for a local launch and
  * for a remote first attach through the relay, and candidate summary-index
- * ceilings. `release` adds the remaining ceiling-bound scenarios. The separate
- * opt-in workflow family adds pinned pre-D upgrade pairs to startup and active
- * workflow pairs to release.
+ * ceilings. `release` adds the remaining ceiling-bound scenarios and the
+ * separate opt-in workflow family, which pairs active workflows with a pinned
+ * pre-D build.
  */
 import { runChatRunnerReconciliationScenario } from "../scenarios/chat-runner-reconciliation.js"
 import { executorResponsivenessRequiredMetrics, runExecutorResponsivenessScenario } from "../scenarios/executor-responsiveness.js"
@@ -16,7 +16,6 @@ import { runScrollScenario } from "../scenarios/scroll.js"
 import { runSessionModalScenario } from "../scenarios/session-modal.js"
 import { runSessionSummaryScenario } from "../scenarios/session-summary.js"
 import { runStartupScenario } from "../scenarios/startup.js"
-import { runWorkflowAgentUpgradeScenario } from "../scenarios/workflow-agent-upgrade.js"
 import type { Budgets, MetricValues } from "./metrics.js"
 
 export type ScenarioSet = "startup" | "release"
@@ -47,11 +46,6 @@ const STARTUP_SCENARIOS: readonly ScenarioRow[] = [
   { name: "remote-attach", reps: MEASURED_REPS, withFixture: false,
     requiredMetrics: (_platform, role) => role === "candidate" ? REMOTE_ATTACH_METRICS : [], run: runRemoteAttachScenario },
   { name: "session-summary", reps: 1, withFixture: false, roles: ["candidate"], run: runSessionSummaryScenario },
-  { name: "workflow-agent-upgrade", reps: MEASURED_REPS, withFixture: false,
-    requiredMetrics: (_platform, role) => [
-      ...["firstFrameMs", "firstOpenReadyMs", "summaryRebuildMs", "peakHeapMiB", "peakRssMiB", "secondOpenReadyMs", "convertedWorkflows", "convertedGenerations", "residualGapCount", "secondOpenConvertedWorkflows"].map(name => `workflowAgentMigration.${name}`),
-      ...(role === "candidate" ? ["workflowAgentMigration.conversionMs"] : []),
-    ], run: runWorkflowAgentUpgradeScenario },
 ]
 
 const RELEASE_SCENARIOS: readonly ScenarioRow[] = [
@@ -88,7 +82,7 @@ export type Comparison = "all" | "published" | "workflow"
 export function scenarioRows(set: ScenarioSet, role?: MeasurementRole, only?: string, comparison: Comparison = "all"): readonly ScenarioRow[] {
   const rows = set === "startup" ? STARTUP_SCENARIOS : RELEASE_SCENARIOS
   return rows.filter(row => {
-    const workflow = ["workflow-agent-upgrade", "parallel-workflow-agents", "parallel-children"].includes(row.name)
+    const workflow = ["parallel-workflow-agents", "parallel-children"].includes(row.name)
     return (comparison === "all" || workflow === (comparison === "workflow"))
       && (only === undefined || row.name === only) && (role === undefined || row.roles === undefined || row.roles.includes(role))
   })

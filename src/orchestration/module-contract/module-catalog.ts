@@ -679,16 +679,9 @@ export function effectiveModuleIds(stated: readonly ModuleId[], modules: readonl
 }
 
 /** Migrations run by declared semantic order, independent of live selection. */
-export function installedWorkspaceMigrations(phase: WorkspaceMigration["phase"], otherOwnersLive = false, modules: readonly FirstPartyModule[] = installedModules(), context?: Parameters<WorkspaceMigration["run"]>[0]): readonly WorkspaceMigration[] {
-  const declared: readonly WorkspaceMigration[] = modules.flatMap((module) => module.workspaceMigrations ?? []).filter((migration) => migration.phase === phase)
-  if (otherOwnersLive) {
-    for (const migration of declared) {
-      if (migration.requiresExclusiveOwner && migration.requiredWhen && (!context || migration.requiredWhen(context))) {
-        throw new Error(`Cannot upgrade ${migration.label} while another process owns this project's state`)
-      }
-    }
-  }
-  const migrations = declared.filter((migration) => !otherOwnersLive || !migration.requiresExclusiveOwner)
+export function installedWorkspaceMigrations(phase: WorkspaceMigration["phase"], otherOwnersLive = false, modules: readonly FirstPartyModule[] = installedModules()): readonly WorkspaceMigration[] {
+  const migrations = modules.flatMap((module): readonly WorkspaceMigration[] => module.workspaceMigrations ?? [])
+    .filter((migration) => migration.phase === phase && (!otherOwnersLive || !migration.requiresExclusiveOwner))
   const orders = new Set<number>()
   for (const migration of migrations) {
     if (orders.has(migration.order)) throw new Error(`Workspace migration order ${migration.order} is declared twice in ${phase}`)

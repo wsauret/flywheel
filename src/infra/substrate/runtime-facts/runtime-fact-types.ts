@@ -174,9 +174,10 @@ const RuntimeWorkflowAdoptionInvocationSchema = Schema.Struct({
 
 /** A non-model workflow call recorded in the parent's ordinary tool timeline.
  *  The union prevents a migration reference from claiming launch input, and a
- *  direct launch from claiming historical adoption. An adoption records the
- *  words its card shows, the workflow's definition and goal, as a launch
- *  records its input, so every reader of the call input treats both alike. */
+ *  direct launch from claiming historical adoption. An adoption is stored
+ *  history that the conversion in v0.1.0 to v0.1.7 wrote. It holds the words
+ *  its card shows, the workflow's definition and goal, as a launch holds its
+ *  input, so every reader of the call input treats both alike. */
 export const RuntimeWorkflowInvocationPayloadSchema = Schema.Union([
   RuntimeWorkflowLaunchInvocationSchema,
   RuntimeWorkflowAdoptionInvocationSchema,

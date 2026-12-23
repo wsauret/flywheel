@@ -43,7 +43,14 @@ export function createTolerantReprojectionWorkspace(directories: StartupDirector
     append(tolerantWorkspaceSessions.newerVersion, "session.created", 5, { shape: "newer-binary", opaque: [1, 2, 3] })
     append(tolerantWorkspaceSessions.tombstone, "session.created", 3, current(tolerantWorkspaceSessions.tombstone))
     append(tolerantWorkspaceSessions.tombstone, "session.deleted", 1, { lastUpdated: NOW })
-    append(tolerantWorkspaceSessions.strictWorkflow, "session.created", 3, { kind: "workflow", command: "workflow", workflowDefinitionId: "strict", label: "strict", name: "strict", lastUpdated: NOW, lifecycleState: "inactive", executionCwd: directories.executionCwd })
+    store.append({
+      aggregateId: `workflow:${tolerantWorkspaceSessions.strictWorkflow}`, sessionId: tolerantWorkspaceSessions.strictWorkflow, type: "workflow.run.registered", version: 1, actor: "flywheel", timestamp: Date.now(),
+      payload: {
+        settings: { workflowDefinitionId: "strict", label: "strict", name: "strict", createdAt: NOW, lastUpdated: NOW, executionCwd: directories.executionCwd, roleAssignments: { defaults: {}, overrides: {} } },
+        request: "strict",
+        launchedFrom: { parentSessionId: tolerantWorkspaceSessions.identityOnly, conversationId: "identity-only-conversation", toolUseId: "launch-strict" },
+      },
+    })
 
     for (const id of [tolerantWorkspaceSessions.legacyV1, tolerantWorkspaceSessions.legacyV2, tolerantWorkspaceSessions.retiredField, tolerantWorkspaceSessions.identityOnly, tolerantWorkspaceSessions.malformedTree, tolerantWorkspaceSessions.malformedDecorations]) {
       const conversationId = `${id}-conversation`

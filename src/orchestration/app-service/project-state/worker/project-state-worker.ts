@@ -527,7 +527,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
   let phase = "workspace preparation"
   try {
     report({ step: "workspace-state" })
-    prepared = prepareWorkspaceState(init.directories, report, "project-state")
+    prepared = prepareWorkspaceState(init.directories, report)
     phase = "event store runtime"
     report({ step: "event-store" })
     const composition = projectStateComposition({ directories: init.directories, dbFile: prepared.dbFile, executionCwd: init.executionCwd })

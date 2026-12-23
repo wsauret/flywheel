@@ -710,11 +710,3 @@ export function encodeHistoricalWorkflowEvent(event: DecodedWorkflowProposalEven
   if (event.type === "ATTEMPT_SUCCEEDED") return { ...event, outcome: { ...event.outcome, evidence: [] } };
   return event;
 }
-
-
-/** Strictly decode the control of a stored initialized v2 or recovered v2 root.
- *  An ordered migration that rewrites such a root proves its result with this
- *  reader, because it is the reader that replay applies to the row. */
-export function parseHistoricalWorkflowControlV2(value: unknown): HistoricalWorkflowControlV2 {
-  return Schema.decodeUnknownSync(HistoricalWorkflowControlV2Schema, { onExcessProperty: "error" })(value);
-}

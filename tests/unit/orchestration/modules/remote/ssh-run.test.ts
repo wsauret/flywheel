@@ -68,6 +68,7 @@ describe("the askpass channel", () => {
  *  command that waits for more input does. */
 function waitingSsh() {
   const taken: string[] = []
+  const commands: (readonly string[])[] = []
   const exit = Promise.withResolvers<OwnedProcessExit>()
   const child = (overrides: Partial<OwnedProcess>): OwnedProcess => ({
     pid: 7, token: "owned:ssh", stdin: undefined, stdout: undefined, stderr: undefined,
@@ -91,6 +92,7 @@ function waitingSsh() {
         for (const pipe of command.slice(-2)) writeFileSync(pipe, "")
         return child({})
       }
+      commands.push(command)
       return child({
         stdin,
         exited: exit.promise,
@@ -101,7 +103,7 @@ function waitingSsh() {
       })
     },
   }
-  return { scope, taken }
+  return { scope, taken, commands }
 }
 
 describe.skipIf(process.platform === "win32")("the input of an SSH run", () => {
@@ -115,5 +117,32 @@ describe.skipIf(process.platform === "win32")("the input of an SSH run", () => {
     const run = await runSsh(ssh.scope, { words: ["ssh", "box", "receive"], env: {}, stdin: input() }, terminal([]).io)
     await expect(run.exited).rejects.toBe(unreadable)
     expect(ssh.taken).toEqual(["part 1"])
+  })
+})
+
+/** The last word of SSH's command as the machine's login shell runs it, with
+ *  its input open for as long as the connection lasts. */
+async function onMachine(command: string) {
+  const ssh = waitingSsh()
+  const run = await runSsh(ssh.scope, { words: ["ssh", "box", command], env: {} }, terminal([]).io)
+  await run.end()
+  return Bun.spawn(["sh", "-c", ssh.commands[0]?.at(-1) ?? ""], { windowsHide: true, stdin: "pipe", stdout: "pipe", stderr: "ignore" })
+}
+
+describe.skipIf(process.platform === "win32")("the remote command of an SSH run", () => {
+  test("ends on the machine when the connection closes, although it never reads its input", async () => {
+    const shell = await onMachine("echo $$; exec sleep 60")
+    const { value } = await shell.stdout.getReader().read()
+    const waiting = Number(new TextDecoder().decode(value))
+    expect(process.kill(waiting, 0)).toBe(true)
+    await shell.stdin.end()
+    expect(await shell.exited).not.toBe(0)
+    expect(() => process.kill(waiting, 0)).toThrow()
+  })
+
+  test("keeps the command's output and exit status", async () => {
+    const shell = await onMachine("printf '%s' \"it's done\"; exit 3")
+    expect(await new Response(shell.stdout).text()).toBe("it's done")
+    expect(await shell.exited).toBe(3)
   })
 })

@@ -306,8 +306,6 @@ export interface WorkspaceMigration {
   readonly order: number
   readonly label: string
   readonly requiresExclusiveOwner?: true
-  /** Required conversions refuse a shared start while historical input remains. */
-  readonly requiredWhen?: (context: WorkspaceMigrationContext) => boolean
   run(context: WorkspaceMigrationContext): void
 }
 
@@ -618,11 +616,6 @@ export interface ModuleChildSessionHistory {
   openRunCandidates(dbFile: string): readonly string[]
   /** The retained child's persona identity, read once by the serving projection. */
   readAgentType(reader: AsyncEventStateReadSurface, sessionId: string): Promise<string | undefined>
-  prepareOwnershipRecovery(sessionId: string, input: {
-    readonly childRunId: string
-    readonly parentSessionId: string
-    readonly parentConversationId: string
-  }): EventStoreAppend
   loadRuns(events: readonly StoredFact[]): readonly ChildSessionRun[]
   readRuns(reader: AsyncEventStateReadSurface, sessionId: string): Promise<readonly ChildSessionRun[]>
   /** Records a resumable stop of the child's latest created run. */
