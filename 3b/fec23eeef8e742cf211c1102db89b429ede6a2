@@ -1,0 +1,14 @@
+tests/integration/local/subagent-interrupt-resume.test.ts
+  h_4b47e9e4a8b456 489-493
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3bfec23eeef8e742cf211c1102db89b429ede6a2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
