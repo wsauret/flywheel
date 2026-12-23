@@ -21,7 +21,7 @@ src/infra/substrate/store/sqlite-event-read-surface.ts
 src/infra/substrate/store/sqlite-event-store-core.ts
   h_4b47e9e4a8b456 413-415,417-420,527-528
 src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.ts
-  h_4b47e9e4a8b456 119
+  h_4b47e9e4a8b456 26,82,119,217-222,259-260,267-268,272,307
 src/orchestration/app-service/background/runtime-maintenance-worker.ts
   h_4b47e9e4a8b456 13,239
 src/orchestration/app-service/project-state/project-state-client.ts
@@ -29,7 +29,7 @@ src/orchestration/app-service/project-state/project-state-client.ts
 src/orchestration/app-service/project-state/project-state-operation.ts
   h_4b47e9e4a8b456 56-58
 src/orchestration/app-service/project-state/worker/project-state-worker.ts
-  h_4b47e9e4a8b456 663,666,669-670
+  h_4b47e9e4a8b456 332,663,666,669-670
 src/orchestration/module-contract/module-catalog.ts
   h_4b47e9e4a8b456 34,497-498,760-761,763
 src/orchestration/modules/learning.ts
@@ -81,13 +81,183 @@ tests/unit/orchestration/module-contract/module-lifecycles.test.ts
 tests/unit/orchestration/modules/workspace-migrations.test.ts
   h_4b47e9e4a8b456 6,35
 tests/unit/orchestration/session/finalized-tool-result-stale-recovery.test.ts
-  h_4b47e9e4a8b456 150
+  h_4b47e9e4a8b456 7,105,134,150,164,203,239,247,258,271,276,282,287,297
 tests/unit/orchestration/session/persistence/storage/event-store-maintenance.test.ts
   h_4b47e9e4a8b456 50,63,75,343,349,365
 tests/unit/orchestration/workspace-state/workspace-state-retirement.test.ts
   h_4b47e9e4a8b456 6-7
 tests/unit/tui/components/startup/startup-viewport.test.tsx
   h_4b47e9e4a8b456 39,53,55-56
+AGENTS.md
+  h_4b47e9e4a8b456 265
+docs/architecture-intent/directories.md
+  h_4b47e9e4a8b456 40
+docs/architecture.md
+  h_4b47e9e4a8b456 223,227,252,278,554,558
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 354
+src/infra/providers/llm/usage/usage-entry.ts
+  h_4b47e9e4a8b456 55
+src/infra/substrate/events/events.ts
+  h_4b47e9e4a8b456 130
+src/infra/substrate/store/event-store-types.ts
+  h_4b47e9e4a8b456 468
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 103,110
+src/orchestration/agent-runtime/llm/system-prompt-tiers.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/agent-runtime/loop/agent-loop-input-consumer.ts
+  h_4b47e9e4a8b456 86-89
+src/orchestration/agent-runtime/request/prompt/system-prompt.ts
+  h_4b47e9e4a8b456 164-165
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 5,10,52,199-200,226,284,396,417,609-610,631
+src/orchestration/agent-runtime/runner/runtime-assembly.ts
+  h_4b47e9e4a8b456 50
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-record.ts
+  h_4b47e9e4a8b456 11,51,72,79,87-89,97,106,129-130,146-148,151-172,175-178,181-183,185,187
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-tree.ts
+  h_4b47e9e4a8b456 30,83,87
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy.ts
+  h_4b47e9e4a8b456 27,39
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-project-mutation.ts
+  h_4b47e9e4a8b456 108,265-266,269-279,281-287,352
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-session-observation.ts
+  h_4b47e9e4a8b456 48,57
+src/orchestration/app-service/project-state/project-state-sessions.ts
+  h_4b47e9e4a8b456 236
+src/orchestration/app-service/project-state/worker/project-state-recovery.ts
+  h_4b47e9e4a8b456 25,89,473
+src/orchestration/app-service/projections/session-view.ts
+  h_4b47e9e4a8b456 91,140
+src/orchestration/app-service/supervisor/actor/reactivation-shell-options.ts
+  h_4b47e9e4a8b456 9-10
+src/orchestration/app-service/supervisor/actor/session-runtime-disposition.ts
+  h_4b47e9e4a8b456 12,24,27
+src/orchestration/chat/runner.ts
+  h_4b47e9e4a8b456 66
+src/orchestration/chat/types.ts
+  h_4b47e9e4a8b456 105
+src/orchestration/modules/experiments/operation-owner.ts
+  h_4b47e9e4a8b456 82,205,295,304
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 449-450
+src/orchestration/modules/subagents/execution/dispatch/dispatch-preparation.ts
+  h_4b47e9e4a8b456 74,78
+src/orchestration/session/control/children/child-session-deletion.ts
+  h_4b47e9e4a8b456 31,69,73-74,77,80-89,91-100,102,107,116,150,157,176-177,189-193,197-198,220,227,232,239-240,245,285,291,293,298-300
+src/orchestration/session/control/messaging/session-messaging.ts
+  h_4b47e9e4a8b456 60,484
+src/orchestration/session/conversation-records/conversation-checkpoint.ts
+  h_4b47e9e4a8b456 181-183,209
+src/orchestration/session/conversation-records/conversation-resources.ts
+  h_4b47e9e4a8b456 2,4-8
+src/orchestration/session/conversation/addressed-workflow-messages.ts
+  h_4b47e9e4a8b456 6,60,77
+src/orchestration/session/conversation/queued-user-inputs.ts
+  h_4b47e9e4a8b456 168,189-196
+src/orchestration/session/conversation/tree/conversation-history-correction-pass.ts
+  h_4b47e9e4a8b456 10-12,194-195,276-278
+src/orchestration/session/conversation/tree/conversation-history-correction.ts
+  h_4b47e9e4a8b456 64,72-73,76,116-117,138-140,142,146
+src/orchestration/session/conversation/tree/conversation-tree-storage.ts
+  h_4b47e9e4a8b456 574-575,584
+src/orchestration/session/file-mutations/file-mutation-fact-writers.ts
+  h_4b47e9e4a8b456 14,16,32-34,38,44,97,148,152-167,194,200,214,217
+src/orchestration/session/file-mutations/file-mutation-operation.ts
+  h_4b47e9e4a8b456 12-13,35-36,41,58,91,95,107,126,128-129,144,149
+src/orchestration/session/file-mutations/file-mutation-recovery.ts
+  h_4b47e9e4a8b456 2,6-7,29,51-52,57,63,72,94,97,118-119,121-125,157
+src/orchestration/session/history/checkpointed-images.ts
+  h_4b47e9e4a8b456 19
+src/orchestration/session/history/finalized-tool-result-checkpoint-schema.ts
+  h_4b47e9e4a8b456 8-12,17-18,22,54-55,63,66
+src/orchestration/session/history/mutation-evidence-recovery.ts
+  h_4b47e9e4a8b456 4,19,38-39,127,138,142,163,220
+src/orchestration/session/history/usage-settlement.ts
+  h_4b47e9e4a8b456 3,5,7,16-23,27-28,36,42-43,82,184-185,192,194-203,242,266-267
+src/orchestration/session/manager.ts
+  h_4b47e9e4a8b456 116,489
+src/orchestration/session/metadata/catalog/session-metadata-store.ts
+  h_4b47e9e4a8b456 63,318,322-323,329
+src/orchestration/session/persistence/storage/session-artifacts.ts
+  h_4b47e9e4a8b456 31,246,248-249,301
+src/orchestration/workflow-host/execution/agent-prior-context.ts
+  h_4b47e9e4a8b456 35,59-62,64
+src/workflows/context-bundle/context-facts.ts
+  h_4b47e9e4a8b456 177-178,237-238,272,280
+tests/integration/local/project-lane-failure-recovery.test.ts
+  h_4b47e9e4a8b456 70-76
+tests/unit/infra/substrate/projection/projection-fold-cache-families.test.ts
+  h_4b47e9e4a8b456 3
+tests/unit/orchestration/agent-runtime/context/notes-only-compaction.test.ts
+  h_4b47e9e4a8b456 3,22,45,50,79-80,103,110,162,168,182
+tests/unit/orchestration/agent-runtime/context/scratch-reminder.test.ts
+  h_4b47e9e4a8b456 39
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-development-tools.test.ts
+  h_4b47e9e4a8b456 342
+tests/unit/orchestration/agent-runtime/subagent/durable-conversation.test.ts
+  h_4b47e9e4a8b456 152,159,177,187-188
+tests/unit/orchestration/agent-runtime/subagent/execute-general.test.ts
+  h_4b47e9e4a8b456 97,101,106
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy.test.ts
+  h_4b47e9e4a8b456 74-76
+tests/unit/orchestration/agent-runtime/tools/sessions/session-note-tools.test.ts
+  h_4b47e9e4a8b456 244-245,247-249,257,273,277
+tests/unit/orchestration/app-service/event-read-surface-contract.test.ts
+  h_4b47e9e4a8b456 245,249,251-252
+tests/unit/orchestration/app-service/headless/headless-run.test.ts
+  h_4b47e9e4a8b456 47
+tests/unit/orchestration/app-service/project-state/worker/project-state-recovery.test.ts
+  h_4b47e9e4a8b456 46,62-63,111,113,126-128,130
+tests/unit/orchestration/app-service/usage-authority-lifecycle.test.ts
+  h_4b47e9e4a8b456 113
+tests/unit/orchestration/modules/experiments/operation-owner.test.ts
+  h_4b47e9e4a8b456 3,21
+tests/unit/orchestration/modules/learning/review/chat-review-recommendation.test.ts
+  h_4b47e9e4a8b456 59,132-133,137,205,227
+tests/unit/orchestration/modules/subagents/ship.test.ts
+  h_4b47e9e4a8b456 124
+tests/unit/orchestration/modules/subagents/subagent-child-controls.test.ts
+  h_4b47e9e4a8b456 173-174,221-222,273
+tests/unit/orchestration/session/_session-change-fixtures.ts
+  h_4b47e9e4a8b456 18,23-24,37-38
+tests/unit/orchestration/session/control/children/child-session-deletion.test.ts
+  h_4b47e9e4a8b456 68,84-88,210,248,250,364-365
+tests/unit/orchestration/session/control/messaging/session-input-delivery.test.ts
+  h_4b47e9e4a8b456 26,323
+tests/unit/orchestration/session/conversation-scratch.test.ts
+  h_4b47e9e4a8b456 4,8,11-12,15-20,22,24
+tests/unit/orchestration/session/conversation/tree/conversation-history-correction.test.ts
+  h_4b47e9e4a8b456 143
+tests/unit/orchestration/session/file-mutations/file-mutation-recovery.test.ts
+  h_4b47e9e4a8b456 16,35-39,54,57,157-158,206-212,214-215,325,334-336,343,359,383-384,460
+tests/unit/orchestration/session/history/mutation-evidence-recovery.test.ts
+  h_4b47e9e4a8b456 34-35,194,226
+tests/unit/orchestration/session/history/usage-settlement.test.ts
+  h_4b47e9e4a8b456 1,65,98-99,103-104,136,139,143,237-249,251-252,254-259,261-263,265-268,297
+tests/unit/orchestration/session/human-input-provenance.test.ts
+  h_4b47e9e4a8b456 198,202,216-217,220,224,239
+tests/unit/orchestration/session/interrupted-turn-recovery.test.ts
+  h_4b47e9e4a8b456 329,354,430,435,462,467
+tests/unit/orchestration/session/live-usage-settlement.test.ts
+  h_4b47e9e4a8b456 201,207
+tests/unit/orchestration/session/scratch-retention.test.ts
+  h_4b47e9e4a8b456 51,76,79-82,87,94-95,103
+tests/unit/orchestration/session/session-metadata-decoder.test.ts
+  h_4b47e9e4a8b456 14
+tests/unit/orchestration/session/session-persistence-crud.test.ts
+  h_4b47e9e4a8b456 125
+tests/unit/orchestration/session/session-view.test.ts
+  h_4b47e9e4a8b456 87
+tests/unit/orchestration/workflow-host/attempt/artifact-context.test.ts
+  h_4b47e9e4a8b456 129-130,260
+tests/unit/orchestration/workflow-host/execution/recovery-input.test.ts
+  h_4b47e9e4a8b456 23,32,542,554
+tests/unit/orchestration/workflow-host/worker-conversation-tree.test.ts
+  h_4b47e9e4a8b456 170,424-427,429,437-438
+tests/unit/orchestration/workflow-host/workflow-agent-recovery.test.ts
+  h_4b47e9e4a8b456 113
 ---
 {
   "schema_version": "authorship/3.0.0",
