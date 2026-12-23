@@ -663,6 +663,7 @@ interface ChildSessionRowBase extends SessionRowBase {
 type SessionCatalogTotals =
   | {
     readonly totalsLoading: true
+    readonly totalsUpdating?: never
     readonly totalCost?: never
     readonly totalBilledCost?: never
     readonly priceUnavailable?: never
@@ -675,6 +676,9 @@ type SessionCatalogTotals =
   }
   | {
     readonly totalsLoading: false
+    /** Present while these are the session's last known totals and the
+     *  runtime recalculates them (PI-INTERACTION-237). */
+    readonly totalsUpdating?: true
     readonly totalCost: number
     readonly totalBilledCost: number
     readonly priceUnavailable: boolean

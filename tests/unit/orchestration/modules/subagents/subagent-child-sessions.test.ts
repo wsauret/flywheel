@@ -14,7 +14,7 @@ import { emitContextUpdate, emitToolInputComplete, emitToolResult } from "../../
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveSessionDir } from "../../../../../src/infra/platform/files/paths.js"
 import type { AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
-import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import { reconcileChildSessionCompletions } from "../../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
 import { readOwedWork } from "../../../../../src/orchestration/session/control/owed-work.js"
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"

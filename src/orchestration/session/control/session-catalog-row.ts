@@ -1,5 +1,4 @@
 import type { ChildSessionRow, SessionCatalogRow, SessionRow, SessionDiffStats, WorkflowDefinitionDrift } from "../../../protocol/runtime/app-service-types.js"
-import { mergeCatalogRow } from "../../../protocol/client/session/known-totals.js"
 import type { DurableSessionCatalogRow, SessionLaunchedFrom } from "../metadata/catalog/session-catalog-types.js"
 import type { Session } from "../metadata/schemas.js"
 import { subagentRunOutcome, subagentSessionActions, subagentStoppedBy, type ChildSessionRunEvidence } from "./child-session-run-evidence.js"
@@ -54,8 +53,9 @@ export function parentIdentity({ kind, launchedFrom }: { readonly kind: Session[
 }
 
 type DistributiveOmit<T, Key extends PropertyKey> = T extends unknown ? Omit<T, Key & keyof T> : never
-type CatalogTotalKey = "totalsLoading" | "totalCost" | "totalBilledCost" | "priceUnavailable" | "totalTokens" | "contextPercent" | "contextPromptTokens" | "compactionTriggerTokens" | "durationMs" | "diffStats"
+type CatalogTotalKey = "totalsLoading" | "totalsUpdating" | "totalCost" | "totalBilledCost" | "priceUnavailable" | "totalTokens" | "contextPercent" | "contextPromptTokens" | "compactionTriggerTokens" | "durationMs" | "diffStats"
 interface CatalogTotalsDraft {
+  readonly totalsUpdating?: true
   readonly totalCost?: number
   readonly totalBilledCost?: number
   readonly priceUnavailable?: boolean
@@ -68,7 +68,7 @@ interface CatalogTotalsDraft {
 }
 type CatalogRowDraft = DistributiveOmit<SessionRow, CatalogTotalKey> & CatalogTotalsDraft
 type CatalogRowPresentation = DistributiveOmit<CatalogRowDraft, "executionCwd">
-type CatalogTotals = Pick<Extract<SessionRow, { readonly totalsLoading: false }>, "totalCost" | "totalBilledCost" | "priceUnavailable" | "totalTokens" | "contextPercent" | "contextPromptTokens" | "compactionTriggerTokens" | "durationMs" | "diffStats">
+type CatalogTotals = Pick<Extract<SessionRow, { readonly totalsLoading: false }>, "totalsUpdating" | "totalCost" | "totalBilledCost" | "priceUnavailable" | "totalTokens" | "contextPercent" | "contextPromptTokens" | "compactionTriggerTokens" | "durationMs" | "diffStats">
 
 /** Project durable metadata without inventing runtime activity or uncomputed
  *  statistics. Admitted actions come from durable evidence: a caller that
@@ -136,6 +136,7 @@ export function mergeListMetadata(row: CatalogRowPresentation, metadata: Durable
     ...(metadata.childSessionIds !== undefined ? { childSessionIds: metadata.childSessionIds } : {}),
   }
   const totals: CatalogTotalsDraft = {
+    ...((row.totalsUpdating ?? metadata.totalsUpdating) ? { totalsUpdating: true } : {}),
     ...statField("totalCost", row.totalCost ?? metadata.totalCost),
     ...statField("totalBilledCost", row.totalBilledCost ?? metadata.totalBilledCost),
     ...((metadata.priceUnavailable ?? row.priceUnavailable) !== undefined ? { priceUnavailable: metadata.priceUnavailable ?? row.priceUnavailable } : {}),
@@ -159,11 +160,30 @@ export function replaceCatalogTotals<Row extends SessionRow>(
   return readyCatalogRow(row, summary.row)
 }
 
+type TotalsReading = { readonly totalsLoading: true } | { readonly totalsLoading: false; readonly totalsUpdating?: true }
+
+/** Whether a new reading of a session's totals replaces the one that the
+ *  runtime holds (PI-INTERACTION-237). Every owner in the runtime decides it
+ *  here. An exact reading always does. Last known totals only fill a gap, so
+ *  a late one never marks what this build already computed exactly, and a
+ *  reading that still loads replaces nothing.
+ *
+ *  A client decides otherwise (`known-totals.ts`): the totals it holds can be
+ *  from before a restart, so an updating reading marks them. */
+export function replacesTotals(held: TotalsReading, next: TotalsReading): boolean {
+  return !next.totalsLoading && (held.totalsLoading || next.totalsUpdating !== true)
+}
+
+/** The incoming catalog row, with the held totals unless it replaces them. */
+export function holdCatalogTotals(prior: SessionCatalogRow | undefined, next: SessionCatalogRow): SessionCatalogRow {
+  return prior === undefined || prior.totalsLoading || replacesTotals(prior, next) ? next : replaceCatalogTotals(next, { totalsLoading: false, row: prior })
+}
+
 /** Durable refreshes own metadata, not the executor's newer presentation. */
 export function mergeDurableRow(prior: SessionCatalogRow | undefined, next: SessionCatalogRow, paused = false): SessionCatalogRow {
   if (!prior) return next
   return {
-    ...mergeCatalogRow(prior, next),
+    ...holdCatalogTotals(prior, next),
     activity: paused ? "absent" : prior.activity,
     notices: prior.notices,
     ...(!paused && prior.step !== undefined ? { step: prior.step } : {}),
@@ -179,7 +199,8 @@ export function withoutStep({ step: _step, ...row }: SessionCatalogRow): Session
  *  the executor's row carries the live presentation (notices, activity, the
  *  actions its runner admits, and the totals) and the directory a live chat
  *  moved to, which no metadata change reports (ARCH-DIRECTORIES-027), and
- *  `prior` keeps the rest of the durable metadata. */
+ *  `prior` keeps the rest of the durable metadata. An executor that has not
+ *  read exact totals yet does not replace the ones already known. */
 export function mergeExecutionRow(prior: SessionCatalogRow, execution: SessionCatalogRow): SessionCatalogRow {
   const presentation = {
     ...withoutStep(prior),
@@ -189,10 +210,10 @@ export function mergeExecutionRow(prior: SessionCatalogRow, execution: SessionCa
     ...(execution.activity === undefined ? {} : { activity: execution.activity }),
     ...(execution.admittedActions === undefined ? {} : { admittedActions: execution.admittedActions }),
   }
-  return replaceCatalogTotals(presentation, execution.totalsLoading ? { totalsLoading: true } : { totalsLoading: false, row: execution })
+  return holdCatalogTotals(prior, replaceCatalogTotals(presentation, execution.totalsLoading ? { totalsLoading: true } : { totalsLoading: false, row: execution }))
 }
 
-/** Completes one catalog row with an exact aggregate replacement. */
+/** Completes one catalog row with a whole replacement of its totals. */
 function readyCatalogRow<Row extends SessionRow>(
   row: Row,
   totals: CatalogTotals,
@@ -200,6 +221,7 @@ function readyCatalogRow<Row extends SessionRow>(
   return {
     ...loadingCatalogRow(row),
     totalsLoading: false,
+    ...(totals.totalsUpdating ? { totalsUpdating: true } : {}),
     totalCost: totals.totalCost,
     totalBilledCost: totals.totalBilledCost,
     priceUnavailable: totals.priceUnavailable,
@@ -238,6 +260,7 @@ function loadingCatalogRow<Row extends SessionRow>(row: Row): Extract<Row, { rea
 function loadingCatalogRow(row: CatalogRowDraft): SessionRow
 function loadingCatalogRow(row: CatalogRowDraft | SessionRow): SessionRow {
   const {
+    totalsUpdating: _totalsUpdating,
     totalCost: _totalCost,
     totalBilledCost: _totalBilledCost,
     priceUnavailable: _priceUnavailable,

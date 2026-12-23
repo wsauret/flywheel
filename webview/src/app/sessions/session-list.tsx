@@ -348,7 +348,7 @@ function SessionBody(props: { row: Row; now: () => number }) {
       <Show when={description()}>{(line) => <span class="session-subtitle">{line()}</span>}</Show>
       <SessionStep session={session()} />
       <span class="session-meta" aria-busy={session().totalsLoading || undefined}>
-        <Show when={session().totalsLoading}><span class="session-totals-loading">totals loading</span></Show>
+        <Show when={session().totalsLoading || session().totalsUpdating}><span class="session-totals-loading">{session().totalsLoading ? "totals loading" : "totals updating"}</span></Show>
         <Show when={props.row.need}>
           {(need) => <span class="session-badge" classList={{ waiting: need() === "question", stopped: need() === "stopped" && !errored(), error: errored() }} title={errored() && need() === "stopped" ? "The chat stopped on an error" : NEED_TITLES[need()]}>{errored() ? "error" : need()}</span>}
         </Show>

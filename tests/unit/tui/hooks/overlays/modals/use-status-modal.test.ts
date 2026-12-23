@@ -217,6 +217,26 @@ describe("statusRows", () => {
     expect(rows.find((row) => row.label === "Usage")?.value).toBe("100 tokens · $0.50 · ~$0.75 · price unavailable")
   })
 
+  it.each([
+    [{ tokens: 100, cost: 1.25, billedCost: 0.5, contextPercent: 10, contextPromptTokens: 50 }, "10% of window · 50 prompt tokens · totals updating", "100 tokens · $0.50 · ~$0.75 · price unavailable · totals updating"],
+    [{ tokens: 0, cost: 0, billedCost: 0, contextPercent: 0, contextPromptTokens: 0 }, "no usage yet · totals updating", "no usage yet · totals updating"],
+  ])("keeps the last known statistics and marks them while they are recalculated", (known, context, usage) => {
+    const rows = statusRows({
+      sessionId: "abc123",
+      sessionKind: "chat",
+      sessionState: "active",
+      budget: { totalsLoading: false, totalsUpdating: true, priceUnavailable: true, ...known },
+      activeSessionCount: 1,
+      sessionCount: 1,
+      appVersion: "1.0.0",
+      projectRoot: "/repo",
+      executionCwd: "/repo",
+      update: undefined,
+    })
+    expect(rows.find((row) => row.label === "Context")?.value).toBe(context)
+    expect(rows.find((row) => row.label === "Usage")?.value).toBe(usage)
+  })
+
   it("replaces every aggregate statistic while totals load", () => {
     const rows = statusRows({
       sessionId: "abc123",

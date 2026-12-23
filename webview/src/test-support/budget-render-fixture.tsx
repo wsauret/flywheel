@@ -179,6 +179,7 @@ export function mountCommandPanelBudget() {
     return {
       dispose,
       setReady() { setCurrent(withCompact(READY_BUDGET)) },
+      setUpdating(compactionTriggerTokens?: number) { setCurrent(withCompact({ ...READY_BUDGET, totalsUpdating: true, ...(compactionTriggerTokens === undefined ? {} : { compactionTriggerTokens }) })) },
       /** The ready budget with the trigger that the runtime published for the session. */
       setPublishedTrigger(compactionTriggerTokens: number) { setCurrent(withCompact({ ...READY_BUDGET, compactionTriggerTokens })) },
       spendRow: () => panelRow("Spend"),
@@ -233,6 +234,7 @@ export function mountSessionListBudget() {
       selectedRow: () => nodes(root).find((node) => node.properties["aria-selected"] === true),
       setNeed(overrides: Partial<SessionSummary>) { setSessions([summary(overrides)]) },
       badge: () => withClass(root, "session-badge"),
+      setUpdating() { setSessions([summary({ ...metadata, totalsLoading: false, totalsUpdating: true, totalCost: 1.25 })]) },
       setReady(diffStats = metadata.diffStats) { setSessions([summary({ ...metadata, diffStats, totalsLoading: false, totalCost: 1.25 })]) },
       text: () => textContent(root),
       meta: () => withClass(root, "session-meta"),

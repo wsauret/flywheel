@@ -156,7 +156,7 @@ export function createRuntimeBackgroundLane(
     },
     snapshot: () => call("runtime background snapshot", {}, (active) => active.snapshot(), { failureLevel: "warn", summarize: (result) => ({ rows: result.rows.length, errors: result.errors.length }) }),
     sessionSummaryImmediate: (sessionIds) => call("runtime background session summary", { sessions: sessionIds.length }, (active) => active.sessionSummaryImmediate(sessionIds), { failureLevel: "warn", summarize: (result) => ({ rows: result.rows.length, errors: result.errors.length, totalsLoading: result.totalsLoading }) }),
-    waitForTotals: (sessionIds) => ownedCall("runtime background wait for totals", { sessions: sessionIds.length }, (active) => active.waitForTotals(sessionIds), { failureLevel: "warn", summarize: (result) => ({ rows: result.rows.length, errors: result.errors.length }) }),
+    waitForTotals: (sessionIds, wanted) => ownedCall("runtime background wait for totals", { sessions: sessionIds.length, wanted }, (active) => active.waitForTotals(sessionIds, wanted), { failureLevel: "warn", summarize: (result) => ({ rows: result.rows.length, errors: result.errors.length }) }),
     sessionDetail: (query) => call("runtime background session detail", { sessionId: query.sessionId }, (active) => active.sessionDetail(query), { summarize: (result) => ({ view: result.view ? "present" : "null", source: result.view?.source, kind: result.view?.kind }) }),
     moduleSnapshot: (domain, sessionId) => call("runtime background module snapshot", { domain, sessionId }, (active) => active.moduleSnapshot(domain, sessionId)),
     ...conversationSearch,

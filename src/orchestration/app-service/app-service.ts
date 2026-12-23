@@ -9,7 +9,7 @@ import { projectShellFor } from "../../infra/substrate/person-shell.js"
 import { runningDisplayBuildId } from "../../infra/update/distribution/running-build.js"
 import { isUnreadChatsMutation } from "../../protocol/session/unread-protocol-types.js"
 import type { MutationResult, FrontendMutation, FrontendEvent, RuntimeClient, RuntimeQuery, RuntimeQueryOptions, RuntimeQueryResult, SessionCatalogRow, Unsubscribe } from "../../protocol/runtime/app-service-types.js"
-import { mergeCatalogRow } from "../../protocol/client/session/known-totals.js"
+import { holdCatalogTotals } from "../session/control/session-catalog-row.js"
 import { commandCatalogCursor } from "../../protocol/commands/command-catalog-protocol-types.js"
 import type { CommandCatalogProjection } from "./definitions/commands/command-catalog-projection.js"
 import { authStatusCursor } from "../../protocol/auth/auth-status-protocol-types.js"
@@ -185,7 +185,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
   /** Runtime-lifetime derived catalog rows. A cold summary snapshot contributes
    * metadata immediately and exact totals only when its derived index is ready. */
   const catalogRows = new Map<string, SessionCatalogRow>()
-  const remember = (row: SessionCatalogRow): void => { catalogRows.set(row.id, mergeCatalogRow(catalogRows.get(row.id), row)) }
+  const remember = (row: SessionCatalogRow): void => { catalogRows.set(row.id, holdCatalogTotals(catalogRows.get(row.id), row)) }
 
   function ensureCatalogSubscription(): void {
     projectionUnsubscribe ??= deps.projection.subscribe(broadcastChanges)
@@ -231,7 +231,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
       case "snapshot": {
         const snapshotPosition = bus.snapshotPosition(runtimeReadAnchor(request.type))
         const local = await deps.projection.snapshot()
-        return { ...local, rows: local.rows.map((row) => mergeCatalogRow(catalogRows.get(row.id), row)), snapshotPosition, projectRoot: deps.projectRoot, projectShell: projectShellFor(process.platform), runtimeVersion: await runtimeVersion, runtimeBuildId: runningDisplayBuildId(), chatDefault: deps.chatDefault(),
+        return { ...local, rows: local.rows.map((row) => holdCatalogTotals(catalogRows.get(row.id), row)), snapshotPosition, projectRoot: deps.projectRoot, projectShell: projectShellFor(process.platform), runtimeVersion: await runtimeVersion, runtimeBuildId: runningDisplayBuildId(), chatDefault: deps.chatDefault(),
           // A runtime that answers this read is the process serving the
           // sessions; only the account that owns its generations, and serves
           // this process, states more.

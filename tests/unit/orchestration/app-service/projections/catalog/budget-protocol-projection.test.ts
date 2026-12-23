@@ -67,6 +67,24 @@ describe("budget protocol projection", () => {
     projection.dispose()
   })
 
+  test("publishes last known totals as updating, and the same numbers again once they are exact", async () => {
+    const summary = summaries({ totalsLoading: true })
+    const patches: { readonly payload: unknown }[] = []
+    const projection = createBudgetProtocolProjection({
+      sessionStore: fakeSessionStore(new Map([["chat-1", chatEntry()]])),
+      summaries: summary.projection,
+      publish: (input) => { patches.push(input); return { ...input, position: 1, prevPosition: 0 } },
+    })
+    await projection.snapshot("chat-1")
+    summary.replace({ totalsLoading: false, row: { ...row(42), totalsUpdating: true } })
+    await flush()
+    summary.replace({ totalsLoading: false, row: row(42) })
+    await flush()
+    const exact = { totalsLoading: false, tokens: 42, cost: 1, billedCost: 0.5, priceUnavailable: false, contextPercent: 20, contextPromptTokens: 200 }
+    expect(patches.map(({ payload }) => payload)).toEqual([{ kind: "budget.updated", budget: { ...exact, totalsUpdating: true } }, { kind: "budget.updated", budget: exact }])
+    projection.dispose()
+  })
+
   // bun test fails the running test on an unhandled rejection.
   test("interrupted and failed snapshots leave totals loading without unhandled rejection until the next admission succeeds", async () => {
     const reads = [new DOMException("Runtime background call interrupted", "AbortError"), new Error("summary index unavailable")]

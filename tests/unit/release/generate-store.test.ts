@@ -16,7 +16,7 @@ import { createWorkflowRunReader } from "../../../src/orchestration/modules/work
 import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state"
 import { testDirectories } from "../../helpers/directories"
 import { createSessionManager } from "../../../src/orchestration/session/manager"
-import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/session-summary-index"
+import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index"
 import { replayWorkflowControl } from "../../../src/workflows/vm/recovery/fact-fold"
 import { appendSkillLoadHistory, generateFixtureWorkspace, giantTranscript, RELEASE_WORKLOAD, SCROLL_WORKLOAD, SKILL_HISTORY_SESSION_ID, type FixtureWorkload } from "../../release/fixtures/generate-store"
 

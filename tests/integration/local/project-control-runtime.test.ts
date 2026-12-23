@@ -156,8 +156,8 @@ test("a locked transcript index leaves public control and executor admission res
   if (!tree) throw new Error("Missing seeded chat tree")
   await tree.appendMessages([{ kind: "user", content: "Read this after Stop", origin: "human" }])
 
-  const accountBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome })
-  const executorBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: root })
+  const accountBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
+  const executorBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: root, rebuildsSummaries: false })
   const initializer = executorBackground.acquire(root)
   expect(await bounded("initial FTS watermark", initializer.transcriptSearch({ query: "lockneedle", page: 1 }))).toMatchObject({ hits: [], total: 0 })
   await bounded("initial FTS client close", initializer.close())
@@ -281,7 +281,7 @@ test("a stalled executor start ends on its own wedge proof, every account record
   process.chdir(root)
   const launcher = await createCliLauncher()
   const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
-  const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome })
+  const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
   const log = await recordAccountLog(join(root, "account-log"))
   const stalled = Promise.withResolvers<void>()
   const firstEnded = Promise.withResolvers<void>()
@@ -473,7 +473,7 @@ test("provider-issued recall stays in the executor background Worker while accou
     const passiveTree = await tryOpenConversationTree({ sessionId: passiveSessionId, conversationId: "passive-conversation", store: asAsyncEventReadSurface(store), writer })
     if (!passiveTree) throw new Error("Missing seeded passive chat tree")
     const cancelTreeCleanup = defer("recall passive tree", () => { passiveTree.dispose() })
-    const prewarm = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: root })
+    const prewarm = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: root, rebuildsSummaries: false })
     const cancelPrewarmCleanup = defer("recall prewarm Worker", () => bounded("initial recall index Worker cleanup", prewarm.dispose()))
     const prewarmLane = prewarm.acquire(root)
     const cancelPrewarmLaneCleanup = defer("recall prewarm lease", () => bounded("initial recall index lease cleanup", prewarmLane.close()))
@@ -496,7 +496,7 @@ test("provider-issued recall stays in the executor background Worker while accou
     defer("recall launcher", () => bounded("recall launcher cleanup", launcher.dispose()))
     const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
     defer("recall registry", () => bounded("recall registry cleanup", registry.dispose()))
-    const accountBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome })
+    const accountBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
     defer("recall account Worker", () => bounded("recall account Worker cleanup", accountBackground.dispose()))
     const runtime = await createProjectControlRuntime({
     directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),

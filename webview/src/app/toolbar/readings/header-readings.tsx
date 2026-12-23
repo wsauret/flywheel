@@ -113,7 +113,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
     const described = () => {
       if (!isContext || statistics() === undefined) return `${row().label}: ${row().words}`
       const copy = context()
-      return copy === undefined ? "Context totals loading" : `Context usage ${Math.round(copy.used * 100)}%. ${copy.reading}`
+      return copy === undefined ? "Context totals loading" : `Context usage ${Math.round(copy.used * 100)}%${statistics()?.updating ? ", totals updating" : ""}. ${copy.reading}`
     }
     const tooltip = () => {
       if (reorder.held(id) || explained()) return undefined
@@ -141,9 +141,9 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
         onPointerDown={(event) => { if (event.pointerType === "mouse") reorder.press(id, event) }}
         onClick={(event) => { if (!reorder.endsDrag(event)) run(row()) }}
       >
-        <Show when={isContext} fallback={
-          <Index each={row().parts}>{(part) => <span class={`reading-${part().tone ?? "plain"}`}>{part().text}</span>}</Index>
-        }><ContextRing copy={context()} empty={statistics() === undefined} /></Show>
+        <Show when={isContext}><ContextRing copy={context()} empty={statistics() === undefined} /></Show>
+        {/* The ring stands for the first part of the context reading, so a remark still follows it. */}
+        <Index each={isContext ? row().parts.slice(1) : row().parts}>{(part) => <span class={`reading-${part().tone ?? "plain"}`}>{part().text}</span>}</Index>
       </button>
     )
   }

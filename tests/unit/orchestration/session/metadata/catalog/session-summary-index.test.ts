@@ -4,7 +4,7 @@ import { DebugLog } from "../../../../../../src/infra/diagnostics/debug-log.js"
 import * as fs from "node:fs"
 import { dbFile, readyBudget, recorded, sourceFor, streamSummaryFact, removeIndexDirectories } from "../../_summary-index-fixtures.js"
 import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js"
-import { acquireSessionSummaryIndex } from "../../../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex } from "../../../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import { generationStatistics, initialGenerationEvidence, reduceGenerationEvidence } from "../../../../../../src/orchestration/session/metadata/catalog/session-generation-statistics.js"
 import { sessionSummaryFact, usageFact } from "../../../../../fixtures/session-summary-history.js"
 
@@ -53,7 +53,7 @@ describe("session summary index", () => {
     try {
       expect((await index.readImmediate(["a"])).status).toBe("loading")
       expect(log.mock.calls.filter(([record]) => record.type === "startup.finished")).toHaveLength(0)
-      const rebuilt = await index.waitForTotals(["a"])
+      const rebuilt = await index.waitForTotals(["a"], "rebuilt")
       expect(rebuilt.status).toBe("ready")
       expect(rebuilt.summaries.get("a")?.budget?.totalCost).toBe(2)
       expect(log.mock.calls.find(([record]) => record.type === "startup.finished")?.[0].payload).toMatchObject({ outcome: "ready", stages: { readyRead: { status: "failed", count: 2 } } })
@@ -133,7 +133,7 @@ describe("session summary index", () => {
       await expect(index.replay()).rejects.toThrow("read failed")
       expect(log.mock.calls.filter(([record]) => record.type === "startup.finished")).toHaveLength(0)
       fail = false
-      await index.waitForTotals(["a"])
+      await index.waitForTotals(["a"], "rebuilt")
       expect(log.mock.calls.find(([record]) => record.type === "startup.finished")?.[0].payload).toMatchObject({ outcome: "ready", stages: { readPage: { status: "failed", count: 2 } } })
     } finally {
       await index.dispose()
@@ -246,7 +246,7 @@ describe("session summary index", () => {
     }
     const index = acquireSessionSummaryIndex(dbFile(), controlled, { shared: false })
     try {
-      const waiting = index.waitForTotals(["a"])
+      const waiting = index.waitForTotals(["a", "b"], "rebuilt")
       await firstPageStarted.promise
       history.append(usageFact(3, "a", "three"))
       releaseFirstPage.resolve()
@@ -309,7 +309,7 @@ describe("session summary index", () => {
     }
     const index = acquireSessionSummaryIndex(dbFile(), controlled, { shared: false })
     try {
-      const waiting = index.waitForTotals(["a"])
+      const waiting = index.waitForTotals(["a", "b"], "rebuilt")
       await firstPageStarted.promise
       index.cancel()
       releaseFirstPage.resolve()
@@ -340,7 +340,7 @@ describe("session summary index", () => {
       yieldToNextTask: async () => { yields++; index.cancel() },
     })
     try {
-      await index.waitForTotals(["a"])
+      await index.waitForTotals(["a", "b"], "rebuilt")
       expect(yields).toBe(1)
     } finally {
       await index.dispose()
@@ -371,7 +371,7 @@ describe("session summary index", () => {
     }
     const index = acquireSessionSummaryIndex(dbFile(), counted, { shared: false })
     try {
-      const result = await index.waitForTotals(["a"])
+      const result = await index.waitForTotals(["a", "b"], "rebuilt")
 
       expect(result.status).toBe("ready")
       expect(result.summaries.get("a")?.budget).toBeUndefined()
@@ -562,7 +562,7 @@ describe("session summary index", () => {
     // A damaged tree in a retired format can stay in the store.
     const index = acquireSessionSummaryIndex(file, sourceFor([{ ...settled, version: 5 }, other]).source)
     try {
-      const read = await index.waitForTotals(["old", "other"])
+      const read = await index.waitForTotals(["old", "other"], "rebuilt")
       expect(read.summaries.get("old")?.budget).toBeUndefined()
       expect(read.summaries.get("old")?.errors.budget).toContain("model.usage.measured")
       expect(read.summaries.get("other")?.budget?.totalTokens).toBe(110)
@@ -578,7 +578,7 @@ describe("session summary index", () => {
     await first.replay()
     await first.dispose()
     const previous = new Database(file)
-    previous.exec("alter table session_summary_local drop column generation_output_tokens; alter table session_summary_local drop column generation_duration_ms; pragma user_version = 11")
+    previous.exec("drop view session_summary_totals; alter table session_summary_local drop column generation_output_tokens; alter table session_summary_local drop column generation_duration_ms; pragma user_version = 11")
     previous.close()
     const second = acquireSessionSummaryIndex(file, history.source)
     try {
@@ -588,5 +588,4 @@ describe("session summary index", () => {
       await second.dispose()
     }
   })
-
 })

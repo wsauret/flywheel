@@ -26,6 +26,10 @@ function frame(fields: Partial<ClientViewState> = {}): ClientViewState {
   })
 }
 
+/** The open chat once no runner holds it, with the time that its row recorded. */
+export const stoppedSession = (durationMs: number) =>
+  fakeSessionSummary({ id: "session-a", kind: "chat", title: "Session A", lifecycleState: "inactive", active: false, totalsLoading: false, durationMs })
+
 /** The phone's screen stack showing the open chat under `placement`. */
 function chatStack(placement: PlacementLabels | undefined): ScreenStack {
   return {

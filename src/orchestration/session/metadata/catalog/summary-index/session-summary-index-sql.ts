@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite"
 import { Schema } from "effect"
 
-import type { BudgetProjectionState } from "../../runtime-facts/budget-projection.js"
-import type { UsageTotals } from "./budget-summary.js"
-import type { DiffStatState } from "./diff-stat-summary.js"
-import type { SessionDurationProjectionState } from "../../runtime-facts/session-duration-projection.js"
+import { contextUtilizationFromProjection, type BudgetProjectionState } from "../../../runtime-facts/budget-projection.js"
+import type { UsageTotals } from "../budget-summary.js"
+import type { DiffStatState } from "../diff-stat-summary.js"
+import type { SessionDurationProjectionState } from "../../../runtime-facts/session-duration-projection.js"
 
 // The index is derived state: raise the generation whenever the fold changes
 // what it derives, so an index of another generation rebuilds from the log.
@@ -70,13 +70,152 @@ const EMPTY_USAGE: UsageTotals = {
   totalOutputTokens: 0,
 }
 
-export function initializeSessionSummarySchema(db: Database): void {
-  const generation = db.query<{ user_version: number }, []>("pragma user_version").get()?.user_version
-  if (generation === SESSION_SUMMARY_INDEX_GENERATION && sessionSummarySchemaMatches(db)) return
-  rebuildSessionSummarySchema(db)
+/** What one reset of the index found and kept. */
+export interface SummaryReset {
+  readonly foundGeneration: number
+  readonly wantedGeneration: number
+  /** The sessions whose last known totals stay on display. */
+  readonly lastKnownTotals: number
 }
 
-export function rebuildSessionSummarySchema(db: Database): void {
+/** Opens the index of this generation, or resets one that is not current. */
+export function initializeSessionSummarySchema(db: Database): SummaryReset | undefined {
+  const generation = storedGeneration(db)
+  if (generation === SESSION_SUMMARY_INDEX_GENERATION && sessionSummarySchemaMatches(db)) {
+    db.exec(CREATE_TOTALS_VIEW)
+    return undefined
+  }
+  // Damaged tables of this generation state no totals worth showing.
+  return resetSessionSummaryIndex(db, { keepsTotals: generation !== SESSION_SUMMARY_INDEX_GENERATION })
+}
+
+function storedGeneration(db: Database): number {
+  return db.query<{ user_version: number }, []>("pragma user_version").get()?.user_version ?? 0
+}
+
+// The totals of every session as one generation shows them. The name and the
+// columns are a contract between builds: a build that meets the index of
+// another generation reads them there, whatever tables lie under the view. So
+// a generation changes the select below, never the columns. A column is null
+// when an error withholds its value.
+const TOTALS_COLUMNS = "session_id, total_cost, billed_cost, price_unavailable, total_tokens, context_prompt_tokens, context_window, compaction_trigger_tokens, duration_ms, diff_added, diff_modified, diff_removed, generation_output_tokens, generation_duration_ms"
+const unlessError = (scope: SessionSummaryScope, value: string): string =>
+  `case when exists (select 1 from session_summary_error e where e.session_id = known.session_id and e.scope = '${scope}') then null else ${value} end`
+const CREATE_TOTALS_VIEW = `
+  create view if not exists session_summary_totals (${TOTALS_COLUMNS}) as
+  select known.session_id,
+    coalesce(json_extract(local.budget_json, '$.totalCost'), 0) + coalesce(below.total_cost, 0),
+    coalesce(json_extract(local.budget_json, '$.totalBilledCost'), 0) + coalesce(below.total_billed_cost, 0),
+    max(coalesce(json_extract(local.budget_json, '$.priceUnavailable'), 0), coalesce(below.price_unavailable, 0)),
+    coalesce(json_extract(local.budget_json, '$.totalInputTokens') + json_extract(local.budget_json, '$.totalOutputTokens'), 0) + coalesce(below.input_tokens + below.output_tokens, 0),
+    coalesce(json_extract(local.budget_json, '$.contextPromptTokens'), 0),
+    coalesce(json_extract(local.budget_json, '$.contextWindow'), 0),
+    json_extract(local.budget_json, '$.compactionTriggerTokens'),
+    ${unlessError("duration", "coalesce(local.duration_ms, 0)")},
+    ${unlessError("diffStats", "local.diff_added")},
+    ${unlessError("diffStats", "local.diff_modified")},
+    ${unlessError("diffStats", "local.diff_removed")},
+    ${unlessError("generation", "coalesce(local.generation_output_tokens, 0)")},
+    ${unlessError("generation", "coalesce(local.generation_duration_ms, 0)")}
+  from (select session_id from session_summary_kind union select session_id from session_summary_local union select session_id from session_summary_descendant) known
+  left join session_summary_local local on local.session_id = known.session_id
+  left join session_summary_descendant below on below.session_id = known.session_id
+  where not exists (select 1 from session_summary_error e where e.session_id = known.session_id and e.scope in ('budget', 'descendants'))`
+
+/** Empties the index for a rebuild. With `keepsTotals`, the totals it stated
+ *  stay on display until the rebuild ends (ARCH-SUBSTRATE-054). The
+ *  last-known table exists exactly while a rebuild runs, so it marks one also
+ *  when it is empty. When it exists already, an earlier rebuild did not
+ *  finish: its totals are complete and those of the tables are not. */
+export function resetSessionSummaryIndex(db: Database, options: { readonly keepsTotals: boolean }): SummaryReset {
+  const foundGeneration = storedGeneration(db)
+  if (!sessionSummaryRebuilds(db)) {
+    db.exec(`create table session_summary_last_known (
+      session_id text primary key,
+      total_cost real not null,
+      billed_cost real not null,
+      price_unavailable integer not null,
+      total_tokens integer not null,
+      context_prompt_tokens integer not null,
+      context_window integer not null,
+      compaction_trigger_tokens integer,
+      duration_ms integer,
+      diff_added integer,
+      diff_modified integer,
+      diff_removed integer,
+      generation_output_tokens integer,
+      generation_duration_ms real
+    )`)
+    if (options.keepsTotals) copyLastKnownTotals(db)
+  }
+  createSessionSummaryTables(db)
+  db.exec(`drop view if exists session_summary_totals; ${CREATE_TOTALS_VIEW}`)
+  const lastKnownTotals = db.query<{ count: number }, []>("select count(*) count from session_summary_last_known").get()?.count ?? 0
+  return { foundGeneration, wantedGeneration: SESSION_SUMMARY_INDEX_GENERATION, lastKnownTotals }
+}
+
+/** Copies what the index shows now. An index that a build from before the view
+ *  wrote, such as v0.1.7, has tables that this generation's view reads too.
+ *  An index that no view fits has no last known totals. */
+function copyLastKnownTotals(db: Database): void {
+  try {
+    db.exec(CREATE_TOTALS_VIEW)
+    db.exec(`insert into session_summary_last_known (${TOTALS_COLUMNS}) select ${TOTALS_COLUMNS} from session_summary_totals`)
+  } catch {
+    // The statement failed as a whole, so the table is empty and the rebuild goes on.
+  }
+}
+
+/** Whether a rebuild runs: the totals of the tables are not complete yet. */
+export function sessionSummaryRebuilds(db: Database): boolean {
+  return db.query("select 1 from sqlite_master where type = 'table' and name = 'session_summary_last_known'").get() != null
+}
+
+export function endSessionSummaryRebuild(db: Database): void {
+  db.exec("drop table if exists session_summary_last_known")
+}
+
+/** One session's last known totals. They are shown, and nothing folds from them. */
+export function readLastKnownTotals(db: Database, sessionId: string) {
+  const row = db.query<{
+    total_cost: number
+    billed_cost: number
+    price_unavailable: number
+    total_tokens: number
+    context_prompt_tokens: number
+    context_window: number
+    compaction_trigger_tokens: number | null
+    duration_ms: number | null
+    diff_added: number | null
+    diff_modified: number | null
+    diff_removed: number | null
+    generation_output_tokens: number | null
+    generation_duration_ms: number | null
+  }, [string]>("select * from session_summary_last_known where session_id = ?").get(sessionId)
+  if (!row) return undefined
+  const context = contextUtilizationFromProjection({
+    contextPromptTokens: row.context_prompt_tokens,
+    contextWindow: row.context_window,
+    ...(row.compaction_trigger_tokens === null ? {} : { compactionTriggerTokens: row.compaction_trigger_tokens }),
+  })
+  return {
+    budget: {
+      totalCost: row.total_cost,
+      totalBilledCost: row.billed_cost,
+      priceUnavailable: row.price_unavailable !== 0,
+      totalTokens: row.total_tokens,
+      contextPromptTokens: context.promptTokens,
+      contextPercent: context.percent,
+      ...(context.compactionTriggerTokens === undefined ? {} : { compactionTriggerTokens: context.compactionTriggerTokens }),
+    },
+    ...(row.duration_ms === null ? {} : { duration: { accumulatedActiveMs: row.duration_ms } }),
+    diffStats: row.diff_added === null ? null : { added: row.diff_added, modified: row.diff_modified ?? 0, removed: row.diff_removed ?? 0 },
+    generation: { outputTokens: row.generation_output_tokens ?? 0, durationMs: row.generation_duration_ms ?? 0 },
+  }
+}
+
+/** Creates the empty tables that the summary fold fills. */
+export function createSessionSummaryTables(db: Database): void {
   db.exec(`
     drop table if exists session_summary_watermark;
     drop table if exists session_summary_local;
@@ -287,14 +426,38 @@ export function propagateEligibleChild(db: Database, childId: string, parentId?:
   // A child whose creation is unreadable has no kind, but it can still be a
   // counted child. Its error marks its ancestors; its usage stays uncounted.
   if (kind === undefined) return
+  const direct = readUsageRow(db, "session_summary_direct", childId)
+  const below = readUsageRow(db, "session_summary_descendant", childId)
+  // Most children are placed before any usage under them is folded.
+  if (direct === EMPTY_USAGE && below === EMPTY_USAGE) return
   const ancestors = ancestorIds(db, childId, parentId)
   if (ancestors.length === 0) return
   if (subtreeHasSecondParent(db, childId)) {
     for (const ancestorId of ancestors) recomputeDescendantUsage(db, ancestorId)
     return
   }
-  const usage = addUsage(readUsageRow(db, "session_summary_direct", childId), readUsageRow(db, "session_summary_descendant", childId))
+  const usage = addUsage(direct, below)
   for (const ancestorId of ancestors) addUsageRow(db, "session_summary_descendant", ancestorId, usage)
+}
+
+/** The session and every session whose usage it counts, at any depth. */
+export function readCountedSubtree(db: Database, sessionId: string): string[] {
+  return db.query<{ session_id: string }, [string]>(`
+    with recursive subtree(session_id) as (
+      select ?
+      union
+      select edge.child_id from subtree
+      join session_summary_edge edge on edge.parent_id = subtree.session_id
+      join session_summary_kind kind on kind.session_id = edge.child_id
+      where kind.kind in (${LAUNCHED_DESCENDANT_KINDS_SQL})
+    )
+    select session_id from subtree`).all(sessionId).map((row) => row.session_id)
+}
+
+/** The parents that count this session's usage. */
+export function readCountingParents(db: Database, sessionId: string): string[] {
+  if (!isLaunchedDescendantKind(sessionSummaryKind(db, sessionId))) return []
+  return db.query<{ parent_id: string }, [string]>("select parent_id from session_summary_edge where child_id = ?").all(sessionId).map((row) => row.parent_id)
 }
 
 /** Tells whether the session or any session it counts has more than one

@@ -42,8 +42,8 @@ const RESTING: StatusView = {
 
 /** The detail the runtime reads for a session titled `title` now, whose
  *  totals are loading unless `totalTokens` says they are ready. */
-function detail(sessionId: string, title: string, totalTokens?: number): RuntimeSessionDetailView {
-  const totals = (row: SessionRow) => totalTokens === undefined ? row : replaceCatalogTotals(row, { totalsLoading: false, row: { totalTokens, totalCost: 0, totalBilledCost: 0, priceUnavailable: false, contextPercent: 0, contextPromptTokens: 0, durationMs: 0 } })
+function detail(sessionId: string, title: string, totalTokens?: number, updating = false): RuntimeSessionDetailView {
+  const totals = (row: SessionRow) => totalTokens === undefined ? row : replaceCatalogTotals(row, { totalsLoading: false, row: { ...(updating ? { totalsUpdating: true as const } : {}), totalTokens, totalCost: 0, totalBilledCost: 0, priceUnavailable: false, contextPercent: 0, contextPromptTokens: 0, durationMs: 0 } })
   if (sessionId.startsWith("child")) {
     const metadata = durableRow(sessionId, { label: title, conversationId: `conv-${sessionId}` })
     if (metadata.kind !== "chat") throw new Error("Expected chat fixture")
@@ -57,7 +57,7 @@ function detail(sessionId: string, title: string, totalTokens?: number): Runtime
 }
 
 /** One account publisher over a fake read whose answers the test sets. */
-function publisher(options: { read?: (sessionId: string) => Promise<RuntimeSessionDetailResult>; onStored?: (listener: (facts: readonly StoredFact[]) => void) => () => void; retryDelayMs?: (failures: number) => number; totalsReady?: (sessionId: string) => Promise<void>; publishOnChange?: boolean } = {}) {
+function publisher(options: { read?: (sessionId: string) => Promise<RuntimeSessionDetailResult>; onStored?: (listener: (facts: readonly StoredFact[]) => void) => () => void; retryDelayMs?: (failures: number) => number; withTotals?: (view: RuntimeSessionDetailView) => RuntimeSessionDetailView; publishOnChange?: boolean } = {}) {
   const titles = new Map<string, string>()
   const tokens = new Map<string, number>()
   const reads: string[] = []
@@ -76,7 +76,7 @@ function publisher(options: { read?: (sessionId: string) => Promise<RuntimeSessi
     own: (work) => { tasks.push(work.catch((error: unknown) => { failures.push(error) })) },
     closing: () => false,
     ...(options.retryDelayMs ? { retryDelayMs: options.retryDelayMs } : {}),
-    ...(options.totalsReady ? { totalsReady: options.totalsReady } : {}),
+    withTotals: options.withTotals ?? ((view) => view),
     async read(sessionId) {
       reads.push(sessionId)
       await gates.get(sessionId)?.promise
@@ -446,71 +446,29 @@ describe("session detail publisher", () => {
     expect(p.reads).toEqual(["child", "child"])
   })
 
-  test("a held child read while its totals load is read again once they are ready, and its holders receive them", async () => {
-    const ready = Promise.withResolvers<void>()
-    const waited: string[] = []
-    const p = publisher({ totalsReady: async (sessionId) => { waited.push(sessionId); await ready.promise } })
-    p.titles.set("child", "Child")
-    const snapshot = await p.details.snapshot(undefined, ["child"], async () => {})
-    expect(snapshot.views[0]?.view?.row.totalsLoading).toBe(true)
-    // A refresh that reads the row still loading waits for the same totals.
-    p.details.refresh(["child"])
+  test("a detail that waits beside a slower read goes out with the totals that were computed meanwhile", async () => {
+    let exact = false
+    const p = publisher({ withTotals: (view) => exact ? detail(view.id, view.row.title, 42) : view })
+    for (const sessionId of ["child-1", "child-2"]) p.titles.set(sessionId, sessionId)
+    p.gates.set("child-2", Promise.withResolvers())
+    const snapshot = p.details.snapshot(undefined, ["child-1", "child-2"], async () => {})
     await Bun.sleep(0)
-    expect(waited).toEqual(["child"])
-    p.tokens.set("child", 42)
-    ready.resolve()
+    expect(p.reads).toEqual(["child-1", "child-2"])
+    exact = true
+    p.gates.get("child-2")?.resolve()
+    expect((await snapshot).views.map(({ view }) => view?.row.totalTokens)).toEqual([42, 42])
+    // The rows lack nothing, so the budget that states the totals reads nothing.
+    p.details.apply({ cursor: budgetCursor("child-1"), payload: { kind: "budget.updated", budget: { totalsLoading: false, tokens: 42, cost: 0, billedCost: 0, priceUnavailable: false, contextPercent: 0, contextPromptTokens: 0 } } })
     await p.settled()
-    const delivered = p.patches.flatMap((patch) => patch.payload.kind === "session_detail.changed" ? [patch.payload.row] : [])
-    expect(delivered.map((row) => row?.totalsLoading === false ? row.totalTokens : "loading")).toEqual([42])
-    expect(p.reads).toEqual(["child", "child", "child"])
+    expect(p.reads).toEqual(["child-1", "child-2"])
   })
 
-  test("a held row whose totals stay loading after they are ready waits once, then reads only at the backoff or on a real change", async () => {
-    // The summary index is ready at once, but the row stays loading, as it
-    // does for a live session whose executor summary failed. A defect waits
-    // and reads again without end; the fake refuses past five waits so the
-    // test ends even then.
-    let waits = 0
-    const p = publisher({ retryDelayMs: () => 20, totalsReady: async () => { waits += 1; if (waits > 5) throw new Error("waited in a loop") } })
-    p.titles.set("child", "Child")
-    await p.details.snapshot(undefined, ["child"], async () => {})
-    await p.settled()
-    expect(waits).toBe(1)
-    expect(p.reads).toEqual(["child", "child"])
-    // A real change, such as a turn end, still reads the row, because only
-    // its totals are late. It arms no new wait.
-    p.details.refresh(["child"])
-    await p.settled()
-    expect(waits).toBe(1)
-    expect(p.reads).toEqual(["child", "child", "child"])
-    // Each backoff reads it once and arms no new wait.
-    await Bun.sleep(25)
-    await p.settled()
-    expect(waits).toBe(1)
-    expect(p.reads).toHaveLength(4)
-    // The totals arrive, and the next backoff read delivers them.
-    p.tokens.set("child", 42)
-    await Bun.sleep(25)
-    await p.settled()
-    expect(p.reads).toHaveLength(5)
-    const delivered = p.patches.flatMap((patch) => patch.payload.kind === "session_detail.changed" ? [patch.payload.row] : [])
-    expect(delivered.map((row) => row?.totalsLoading === false ? row.totalTokens : "loading")).toEqual([42])
-    // The row is ready, so a later change reads it at once again.
-    p.details.refresh(["child"])
-    await p.settled()
-    expect(p.reads).toHaveLength(6)
-    expect(p.failures).toEqual([])
-    p.details.dispose()
-  })
-
-  test("the executor's totals arriving for a held row that shows them loading reads it once", async () => {
-    const p = publisher({ totalsReady: async () => {} })
-    const sequencer = createRuntimeUiPatchSequencer()
-    const budget = (sessionId: string, totalsLoading: boolean) => p.details.apply(sequencer.publish({
+  test.each([undefined, 5])("the first exact totals of a held row that showed %p read it once", async (lastKnown) => {
+    const p = publisher({ read: async () => ({ view: detail("child", "Child", p.tokens.get("child") ?? lastKnown, !p.tokens.has("child")) }) })
+    const budget = (sessionId: string, totalsLoading: boolean) => p.details.apply({
       cursor: budgetCursor(sessionId),
       payload: { kind: "budget.updated", budget: totalsLoading ? { totalsLoading } : { totalsLoading, tokens: 42, cost: 0, billedCost: 0, priceUnavailable: false, contextPercent: 0, contextPromptTokens: 0 } },
-    }))
-    p.titles.set("child", "Child")
+    })
     await p.details.snapshot(undefined, ["child"], async () => {})
     await p.settled()
     p.reads.length = 0

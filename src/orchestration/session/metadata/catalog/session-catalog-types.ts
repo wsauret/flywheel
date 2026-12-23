@@ -48,6 +48,9 @@ interface DurableSessionCatalogMetadata {
    *  omits them. Absent means "not computed", never zero - consumers keep a
    *  previously computed value rather than clobbering it with a placeholder. */
   totalCost?: number
+  /** Present while the totals are the session's last known ones and the
+   *  summary index recalculates them (PI-INTERACTION-237). */
+  totalsUpdating?: true
   totalBilledCost?: number
   priceUnavailable?: boolean
   totalTokens?: number

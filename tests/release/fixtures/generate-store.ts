@@ -32,7 +32,7 @@ import { createRuntimeEvent } from "../../../src/infra/substrate/runtime-facts/r
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../src/infra/substrate/runtime-facts/runtime-fact-mapper.js"
 import { createConversationTree } from "../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { refreshSkillLoadStatsSnapshot } from "../../../src/orchestration/modules/learning/skills/skill-load-stats.js"
-import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import { createSessionFactWriter, prepareSessionFactAppend, type SessionFact } from "../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state.js"
 import { historicalWorkflowPublicationFacts } from "./historical-workflow-publication.js"
@@ -167,7 +167,7 @@ export async function generateFixtureWorkspace(workDir: string, workload: Fixtur
       { shared: false },
     )
     try {
-      const summaries = await summaryIndex.waitForTotals(sessionIds)
+      const summaries = await summaryIndex.waitForTotals(sessionIds, "rebuilt")
       if (summaries.status !== "ready") throw new Error("release fixture session summary index did not become ready")
     } finally {
       await summaryIndex.dispose()

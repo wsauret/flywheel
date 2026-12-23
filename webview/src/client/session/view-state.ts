@@ -202,10 +202,13 @@ export interface SessionSummary {
   /** ISO timestamp of the session's creation. */
   readonly createdAt?: string
   readonly totalsLoading: boolean
+  /** Present while the totals are the last known ones and the runtime
+   *  recalculates them (PI-INTERACTION-237). */
+  readonly totalsUpdating?: true
   readonly totalCost?: number
   readonly priceUnavailable?: boolean
   /** The time the session worked, as its row recorded it; a header shows it
-   *  once no runner reports active time (`sessionHeaderElapsedMs`). */
+   *  once no runner reports active time (`sessionHeaderTime`). */
   readonly durationMs?: number
   readonly diffStats?: SessionRow["diffStats"]
   readonly parentSessionId?: string
@@ -498,6 +501,7 @@ function sameSummary(left: SessionSummary, right: SessionSummary): boolean {
     && left.lastUpdated === right.lastUpdated
     && left.createdAt === right.createdAt
     && left.totalsLoading === right.totalsLoading
+    && left.totalsUpdating === right.totalsUpdating
     && left.totalCost === right.totalCost
     && left.priceUnavailable === right.priceUnavailable
     && left.durationMs === right.durationMs
@@ -533,6 +537,7 @@ function toSummary(row: SessionRow, detail: SessionReading): SessionSummary {
     lastUpdated: row.lastUpdated,
     ...(row.createdAt === undefined ? {} : { createdAt: row.createdAt }),
     totalsLoading: row.totalsLoading,
+    ...(row.totalsUpdating === undefined ? {} : { totalsUpdating: row.totalsUpdating }),
     ...(row.totalCost === undefined ? {} : { totalCost: row.totalCost }),
     ...(row.priceUnavailable === undefined ? {} : { priceUnavailable: row.priceUnavailable }),
     ...(row.durationMs === undefined ? {} : { durationMs: row.durationMs }),

@@ -4,7 +4,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { isRetiredFactVersion } from "../../../../infra/substrate/store/fact-retention-registry.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import { decodeSessionMetadataFactForReplay, parseSessionMetadataFact } from "../session-metadata-facts.js"
-import { isLaunchedDescendantKind } from "./session-summary-index-sql.js"
+import { isLaunchedDescendantKind } from "./summary-index/session-summary-index-sql.js"
 
 /** Where every session of the workspace sits in the launch tree, and each
  *  session's kind. Links only grow:

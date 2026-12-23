@@ -178,6 +178,10 @@ A workflow launched from a chat appears in its transcript marked with the workfl
 
 Session statistics update as each model request in the session reports usage, including running subagents while the parent waits. Parent statistics count each request of their subagents and workflows, at any depth, once in every total, while context-window readings stay local. Final statistics remain visible after work stops, and known statistics remain visible during a refresh. While aggregate statistics are unknown, the session picker and a new terminal chat leave them blank, other surfaces mark loading, and no surface presents partial aggregates as final.
 
+## PI-INTERACTION-237: Recalculated totals replace the last known ones in place
+
+When Flywheel must recalculate a project's session totals, each session keeps showing its last known totals, marked as updating. The session in front gets its new totals first, then the other open sessions, then the rest. Each session's new totals appear as soon as they are complete, without waiting for other sessions, and the mark then goes away.
+
 ## PI-INTERACTION-126: Stats shows the session's usage readings
 
 Users can inspect the current session's live cache reuse, token and request usage, tool outcomes, and cost breakdowns, including descendant work, from Stats on every client. Each reading names its scope and any missing data. Cache reuse is the share of reported input read from cache, and missing cache detail reads as unavailable, never zero. When a refresh fails, Stats keeps that session's latest reading, shows the failure, and offers Retry, and it never shows another session's reading.

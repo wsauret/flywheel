@@ -183,6 +183,7 @@ const BudgetViewSchema = Schema.Union([
   Schema.Struct({ totalsLoading: Schema.Literal(true) }),
   Schema.Struct({
     totalsLoading: Schema.Literal(false),
+    totalsUpdating: Schema.optionalKey(Schema.Literal(true)),
     tokens: Schema.Number,
     cost: Schema.Number,
     billedCost: Schema.Number,
@@ -611,7 +612,7 @@ export const RuntimeBackgroundRpc = RpcGroup.make(
   Rpc.make("RuntimeBackgroundChatSearch", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, request: ChatSearchRequestSchema }), success: ChatSearchResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   Rpc.make("RuntimeBackgroundSnapshot", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString }), success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   Rpc.make("RuntimeBackgroundSessionSummaryImmediate", { payload: RuntimeBackgroundSummaryRequestSchema, success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
-  Rpc.make("RuntimeBackgroundWaitForTotals", { payload: RuntimeBackgroundSummaryRequestSchema, success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
+  Rpc.make("RuntimeBackgroundWaitForTotals", { payload: Schema.Struct({ ...RuntimeBackgroundSummaryRequestSchema.fields, wanted: Schema.Literals(["now", "rebuilt"]) }), success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   Rpc.make("RuntimeBackgroundSessionDetail", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, sessionId: Schema.String }), success: RuntimeSessionDetailResultSchema, error: RuntimeProtocolError }),
   // One RPC serves every module domain that declares a background codec; the
   // Worker encodes and the client decodes with `protocolBackgroundSchema(domain)`.

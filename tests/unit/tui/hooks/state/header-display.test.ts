@@ -44,15 +44,12 @@ describe("header readings", () => {
     expect(header.contextCopy()?.detail).toBe("900,000 tokens in context; auto-compact is deferred.")
   }))
 
-  it("keeps the time, the context slot, and the agent's own speed while totals load, then shows the totals", () => owned(() => {
+  it("keeps the time and the context slot while no totals are known, then shows the first that are", () => owned(() => {
     const [budget, setBudget] = createSignal<BudgetView>({ totalsLoading: true })
-    const [row, setRow] = createSignal<SessionRow | null>(loadingRow)
-    const header = headerDisplay({ signals: { budgetView: budget, foregroundSummary: row, elapsed: () => 60_000 } })
+    const header = headerDisplay({ signals: { budgetView: budget, foregroundSummary: () => loadingRow, elapsed: () => 60_000 } })
     expect(readingsText(header.drawn())).toBe("… ctx · totals loading · 1m 00s")
     expect(header.contextCopy()).toBeNull()
     setBudget(readyBudget({ cost: 1, billedCost: 1, averageGenerationTokensPerSecond: 18.24 }))
-    expect(readingsText(header.drawn())).toBe("… ctx · totals loading · 1m 00s · 18 tok/s")
-    setRow(null)
     expect(readingsText(header.drawn())).toBe("24% ctx · $1.00 · 1m 00s · 18 tok/s")
   }))
 
@@ -62,6 +59,22 @@ describe("header readings", () => {
     expect(readingsText(header.drawn())).toBe("64% ctx · ~$9.65 · 3h 25m 45s")
     setRow(chatRow({ durationMs: 120_000 }))
     expect(readingsText(header.drawn())).toBe("0% ctx · 1m 00s")
+  }))
+
+  it("keeps the updating mark at every width that shows a number it is about", () => owned(() => {
+    const [columns, setColumns] = createSignal(158)
+    const budget = readyBudget({ cost: 2, billedCost: 1, averageGenerationTokensPerSecond: 18.24, totalsUpdating: true })
+    const row = chatRow({ lifecycleState: "inactive", durationMs: 60_000, totalsUpdating: true })
+    const header = headerDisplay({ columns, signals: { budgetView: () => budget, foregroundSummary: () => row } })
+    const shown = new Set<string>()
+    for (let width = 158; width > 0; width--) {
+      setColumns(width)
+      shown.add(readingsText(header.drawn()))
+    }
+    expect([...shown]).toEqual([
+      "24% ctx · totals updating · $1.00 · ~$1.00 · 1m 00s · 18 tok/s", "24% ctx · totals updating · $1.00 · ~$1.00 · 1m 00s",
+      "24% ctx · totals updating · $1.00 · ~$1.00", "24% ctx · totals updating · $1.00", "24% ctx · totals updating", "",
+    ])
   }))
 
   it("says once that a price is unavailable, after both costs", () => owned(() => {

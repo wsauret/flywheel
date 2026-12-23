@@ -22,6 +22,11 @@ test("command panel keeps Compact conversation loading copy without adding a Spe
     assert.equal(mounted.compactValueText(), "50% left")
     mounted.setPublishedTrigger(0)
     assert.match(mounted.compactValueText() ?? "", /% of window used$/)
+    mounted.setUpdating()
+    assert.equal(mounted.compactValueText(), "96% left · updating")
+    mounted.setUpdating(0)
+    assert.equal(mounted.compactValueText(), "25% used · updating")
+    assert.equal(mounted.compactRow(), stable)
   } finally {
     mounted.dispose()
   }

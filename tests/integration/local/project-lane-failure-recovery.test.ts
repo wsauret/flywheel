@@ -173,7 +173,7 @@ async function withLaneRuntime(
     process.chdir(root)
     const launcher = await createCliLauncher()
     const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
-    const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome })
+    const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
     const opened = Promise.withResolvers<ProjectControlRuntime>()
     const wakes = options.automaticWake ? createProjectWakes({
       lane: "installed", store: registry,

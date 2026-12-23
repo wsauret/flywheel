@@ -189,6 +189,37 @@ test("a failed history baseline keeps the changes heard meanwhile and is read ag
     await bus.clear()
   })
 
+  test("exact totals of the executor stay in the catalog while the account knows only last known ones, and an updating executor row never marks them", async () => {
+    const executor = privateExecutor()
+    const f = fixture(executor.client)
+    f.metadata.set("one", durableRow("one", { label: "One" }))
+    const row = (totalTokens: number, totalsUpdating = false) => ({ ...listedRow(durableRow("one", { label: "One" })), totalsLoading: false as const, ...(totalsUpdating ? { totalsUpdating: true as const } : {}), totalCost: 1, totalBilledCost: 1, priceUnavailable: false, totalTokens, contextPercent: 10, contextPromptTokens: 100, durationMs: 50 })
+    const lastKnown = { rows: [row(5, true)], errors: [], totalsLoading: true, generationSpeeds: {} }
+    const totals = Promise.withResolvers<RuntimeBackgroundSummaryResult>()
+    const client = createProjectControlClient({ ...f.options, history: { ...f.options.history, snapshot: async () => lastKnown, sessionSummaryImmediate: async () => lastKnown, waitForTotals: () => totals.promise } })
+    const listed = async () => {
+      for (let turn = 0; turn < 5; turn++) await Bun.sleep(0)
+      const [shown] = (await client.query({ type: "snapshot" })).rows
+      return [shown?.title, shown?.totalTokens, shown?.totalsUpdating]
+    }
+    const execution = (next: ReturnType<typeof row>) => { executor.bus.publish({ cursor: sessionCursor("one"), payload: { kind: "session.updated", row: next } }) }
+    try {
+      expect(await listed()).toEqual(["One", 5, true])
+      execution(row(40))
+      expect(await listed()).toEqual(["One", 40, undefined])
+      f.metadata.set("one", durableRow("one", { label: "Renamed" }))
+      f.notify({ kind: "changed", sessionIds: ["one"] })
+      expect(await listed()).toEqual(["Renamed", 40, undefined])
+      execution(row(5, true))
+      expect(await listed()).toEqual(["Renamed", 40, undefined])
+      totals.resolve({ ...lastKnown, rows: [row(41)], totalsLoading: false })
+      expect(await listed()).toEqual(["Renamed", 41, undefined])
+    } finally {
+      totals.resolve({ ...lastKnown, totalsLoading: false })
+      await client.close()
+    }
+  })
+
   test("renaming a degraded workflow agent keeps its degradation, membership, and admitted actions", async () => {
     const f = fixture()
     const workflowMembership = { kind: "attempt", workflowId: "run", attemptId: "step" } as const

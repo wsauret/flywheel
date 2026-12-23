@@ -130,7 +130,7 @@ afterEach(async () => {
 describe("Worker background client", () => {
   test("detail session identity crosses the real RPC codec", async () => {
     Object.defineProperty(globalThis, "Worker", { configurable: true, value: InThreadServerWorker })
-    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client" })
+    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client", rebuildsSummaries: true })
     const client = owner.acquire("/scratch/flywheel-background-client")
     try {
       await client.sessionDetail({ sessionId: "s1" })
@@ -144,7 +144,7 @@ describe("Worker background client", () => {
 
   test("a withdrawn search rejects as an abort and interrupts the Worker's search", async () => {
     Object.defineProperty(globalThis, "Worker", { configurable: true, value: InThreadServerWorker })
-    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client" })
+    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client", rebuildsSummaries: true })
     const client = owner.acquire("/scratch/flywheel-background-client")
     try {
       await client.warm()
@@ -162,7 +162,7 @@ describe("Worker background client", () => {
 
   test("an unused account owner has no Worker to warm or dispose", async () => {
     Object.defineProperty(globalThis, "Worker", { configurable: true, value: InitFailingWorker })
-    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client" })
+    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client", rebuildsSummaries: true })
     expect(InitFailingWorker.instances).toHaveLength(0)
     await owner.dispose()
     expect(InitFailingWorker.instances).toHaveLength(0)
@@ -170,7 +170,7 @@ describe("Worker background client", () => {
 
   test("joins an allocated Worker when initialization fails", async () => {
     Object.defineProperty(globalThis, "Worker", { configurable: true, value: InitFailingWorker })
-    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client" })
+    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client", rebuildsSummaries: true })
     const client = owner.acquire("/scratch/flywheel-background-client")
     const warming = client.warm().catch(() => undefined)
 
@@ -188,7 +188,7 @@ describe("Worker background client", () => {
 
   test("a call that the owner's disposal interrupts rejects as an abort, not as a failure", async () => {
     Object.defineProperty(globalThis, "Worker", { configurable: true, value: InThreadServerWorker })
-    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client" })
+    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client", rebuildsSummaries: true })
     const client = owner.acquire("/scratch/flywheel-background-client")
     const read = client.sessionSummaryImmediate(["s1"]).then(() => undefined, (error: unknown) => error)
     await client.warm()
@@ -203,7 +203,7 @@ describe("Worker background client", () => {
     InThreadServerWorker.summaryRead = (released) => Effect.promise(() => released).pipe(
       Effect.andThen(Effect.fail(new RuntimeProtocolError({ message: "Runtime background project is closing", kind: "internal" }))),
     )
-    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client" })
+    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client", rebuildsSummaries: true })
     const client = owner.acquire("/scratch/flywheel-background-client")
     const read = client.sessionSummaryImmediate(["s1"]).then(() => undefined, (error: unknown) => error)
     await client.warm()
@@ -221,7 +221,7 @@ describe("Worker background client", () => {
   test("the Worker's refusal of an open client stays a failure", async () => {
     Object.defineProperty(globalThis, "Worker", { configurable: true, value: InThreadServerWorker })
     InThreadServerWorker.summaryRead = () => Effect.fail(new RuntimeProtocolError({ message: "Runtime background project is closing", kind: "internal" }))
-    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client" })
+    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client", rebuildsSummaries: true })
     const client = owner.acquire("/scratch/flywheel-background-client")
     const refusal: unknown = await client.sessionSummaryImmediate(["s1"]).then(() => undefined, (error: unknown) => error)
     await client.close()

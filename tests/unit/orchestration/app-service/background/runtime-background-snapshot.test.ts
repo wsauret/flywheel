@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -8,7 +9,7 @@ import { resolveEventStoreDbFile, resolveSessionSummaryDbFile } from "../../../.
 import { createRuntimeBackgroundSnapshotProjector } from "../../../../../src/orchestration/app-service/background/runtime-background-snapshot.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
-import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import { buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { createSessionMetadataProjection } from "../../../../../src/orchestration/session/metadata/session-metadata-projection.js"
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
@@ -73,7 +74,7 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
       expect(immediate.rows[0]?.totalCost).toBeUndefined()
       expect(immediate.rows[0]?.durationMs).toBeUndefined()
 
-      const snapshot = await projector.waitForTotals()
+      const snapshot = await projector.waitForTotals(undefined, "rebuilt")
 
       expect(snapshot.rows.map((row) => row.id)).toEqual([sessionId])
       expect(snapshot.totalsLoading).toBe(false)
@@ -93,6 +94,29 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
     }
   })
 
+  test("a catalog read after a format change lists last known totals as updating beside sessions that have none", async () => {
+    const workspace = storeOfSessions(2)
+    try {
+      await workspace.index.replay()
+      const db = new Database(resolveSessionSummaryDbFile(workspace.root))
+      try { db.exec("pragma user_version = 15") } finally { db.close() }
+      workspace.store.append(buildSessionMetadataAppend("later", buildSessionCreatedFact(minimalSession({ label: "later", lifecycleState: "inactive" }))))
+      const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(workspace.root), asAsyncEventReadSurface(workspace.store), { shared: false, rebuilds: false })
+      try {
+        const projector = createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(workspace.store), index, workspace.root)
+        const read = await projector.readImmediate()
+        expect(read.totalsLoading).toBe(true)
+        expect(Object.fromEntries(read.rows.map((row) => [row.id, row.totalsLoading ? "loading" : row.totalsUpdating]))).toEqual({ later: "loading", s0: true, s1: true })
+        expect((await projector.waitForTotals(["s0"], "now")).rows).toEqual([expect.objectContaining({ id: "s0", totalsLoading: false, totalCost: 0 })])
+        expect((await projector.waitForTotals(["s0"], "now")).rows[0]?.totalsUpdating).toBeUndefined()
+      } finally {
+        await index.dispose()
+      }
+    } finally {
+      await workspace.close()
+    }
+  })
+
   test("a corrupt stream summary states a budget error naming the generation speed and keeps the totals", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-background-snapshot-generation-"))
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
@@ -105,7 +129,7 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
       writer.dispose()
       store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "model.stream.summary.recorded", version: 3, actor: "flywheel", timestamp: Date.now(), payload: {}, payloadJson: "{{not-json" })
 
-      const snapshot = await createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(store), index, tmpDir).waitForTotals()
+      const snapshot = await createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(store), index, tmpDir).waitForTotals(undefined, "rebuilt")
 
       expect(snapshot.rows[0]).toMatchObject({ id: sessionId, totalsLoading: false, totalCost: 1.5, totalTokens: 1_200 })
       expect(snapshot.generationSpeeds).toEqual({})
@@ -126,7 +150,7 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
       const sessionId = await manager.createChat({ name: "Incremental", initialState: "inactive" })
       const projector = createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(store), index, tmpDir)
 
-      const first = await projector.waitForTotals()
+      const first = await projector.waitForTotals(undefined, "rebuilt")
       expect(first.rows.map((row) => row.id)).toEqual([sessionId])
       expect(first.rows[0]).toMatchObject({
         id: sessionId,
@@ -154,7 +178,7 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
       })
       writer.dispose()
 
-      const second = await projector.waitForTotals()
+      const second = await projector.waitForTotals(undefined, "rebuilt")
       expect(second.rows[0]).toMatchObject({
         id: sessionId,
         totalCost: 1.5,
@@ -178,13 +202,13 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
         const { reader, take } = countStateRequests(asAsyncEventReadSurface(workspace.store))
         const projector = createRuntimeBackgroundSnapshotProjector(reader, workspace.index, workspace.root)
         const requested = ["s2", "s0", "s1"]
-        await projector.waitForTotals(requested)
+        await projector.waitForTotals(requested, "rebuilt")
         workspace.store.append(buildSessionMetadataAppend("s1", { type: "session.label.updated", version: 1, actor: "flywheel", payload: { label: "changed", shortLabel: "changed", name: "changed", lastUpdated: "2026-01-01T00:00:00.000Z" } }))
         take()
         let rows: readonly { readonly id: string; readonly title: string }[] = []
         const visits = await entriesVisited(async () => {
           rows = (await projector.readImmediate(requested)).rows
-          rows = (await projector.waitForTotals(requested)).rows
+          rows = (await projector.waitForTotals(requested, "rebuilt")).rows
         }, { state: createSessionMetadataProjection(reader).getState() })
         expect(rows.map((row) => row.id).toSorted()).toEqual(["s0", "s1", "s2"])
         expect(rows.find((row) => row.id === "s1")?.title).toBe("changed")
@@ -202,7 +226,7 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
     try {
       const projector = createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(workspace.store), workspace.index, workspace.root)
       expect((await projector.readImmediate()).rows.map((row) => row.id)).toEqual(["s2", "s1", "s0"])
-      expect((await projector.waitForTotals()).rows.map((row) => row.id)).toEqual(["s2", "s1", "s0"])
+      expect((await projector.waitForTotals(undefined, "rebuilt")).rows.map((row) => row.id)).toEqual(["s2", "s1", "s0"])
     } finally {
       await workspace.close()
     }
@@ -227,7 +251,7 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
       })
 
       const foreground = (await manager.listMetadata()).sessions[0]
-      const background = (await createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(store), index, tmpDir).waitForTotals()).rows[0]
+      const background = (await createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(store), index, tmpDir).waitForTotals(undefined, "rebuilt")).rows[0]
 
       expect(foreground).toMatchObject({ id: sessionId, degraded: true, unavailableFields: ["metadata"] })
       expect(background).toMatchObject({ id: sessionId, degraded: true, unavailableFields: ["metadata"] })
