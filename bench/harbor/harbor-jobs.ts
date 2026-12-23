@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { PUBLIC_REPO, publishedReleaseTags } from "../../scripts/release-repo.js";
+import { createStatusLine } from "../../scripts/status-line.js";
 import { command, harborPython } from "./harbor-process.js";
 import { TRIAL_AUTH_PROFILE, type JsonMap, type ResolvedHarborConfig } from "./harbor-config.js";
 
@@ -227,14 +228,23 @@ export function launchedJobId(output: string): string {
 }
 
 /** Waits for a hosted job to settle through Harbor's own status command,
- *  checking once a minute and giving up after `deadlineSeconds`. */
+ *  checking once a minute and giving up after `deadlineSeconds`. The counts
+ *  redraw in place, and the last ones stay however the wait ends. */
 export async function awaitHostedJob(jobId: string, deadlineSeconds: number): Promise<JsonMap> {
   const deadline = Date.now() + deadlineSeconds * 1000;
-  while (true) {
-    const status = decodeJobStatus(JSON.parse(await command(["harbor", "hub", "job", "status", jobId, "--json"], REPOSITORY_ROOT)));
-    console.error(`hosted job ${jobId}: ${String(status.status)} pending=${String(status.pending)} running=${String(status.running)} completed=${String(status.completed)} failed=${String(status.failed)} canceled=${String(status.canceled)}`);
-    if (status.pending === 0 && status.running === 0 && typeof status.total === "number" && status.total > 0) return status;
-    if (Date.now() >= deadline) throw new Error(`hosted job ${jobId} did not settle within ${deadlineSeconds} seconds`);
-    await Bun.sleep(STATUS_INTERVAL_MS);
+  const statusLine = createStatusLine();
+  let counts: string | undefined;
+  try {
+    while (true) {
+      const status = decodeJobStatus(JSON.parse(await command(["harbor", "hub", "job", "status", jobId, "--json"], REPOSITORY_ROOT)));
+      counts = `hosted job ${jobId}: ${String(status.status)} pending=${String(status.pending)} running=${String(status.running)} completed=${String(status.completed)} failed=${String(status.failed)} canceled=${String(status.canceled)}`;
+      statusLine.show(counts);
+      if (status.pending === 0 && status.running === 0 && typeof status.total === "number" && status.total > 0) return status;
+      if (Date.now() >= deadline) throw new Error(`hosted job ${jobId} did not settle within ${deadlineSeconds} seconds`);
+      await Bun.sleep(STATUS_INTERVAL_MS);
+    }
+  } finally {
+    statusLine.clear();
+    if (counts !== undefined) statusLine.print(counts);
   }
 }

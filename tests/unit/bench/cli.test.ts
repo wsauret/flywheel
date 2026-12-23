@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { resolve } from "node:path";
-import { main as personaMain, parseArgs as parsePersonaArgs } from "../../../bench/ab-persona/bench.js";
+import { createEventRenderer, main as personaMain, parseArgs as parsePersonaArgs } from "../../../bench/ab-persona/bench.js";
+import { createStatusLine } from "../../../scripts/status-line.js";
+import { sanitizeTerminalOutput } from "../../../src/infra/substrate/output/control-characters.js";
 import { repoDefinitions } from "../../helpers/project-definitions.js";
 import { testCapabilityModules } from "../../helpers/provider-authority.js";
 
@@ -27,6 +29,20 @@ describe("persona benchmark CLI", () => {
     expect(() => parsePersonaArgs(["--calibrate", "--judge", "j:high", "--dry-run"])).toThrow("--calibrate judges the calibration controls and cannot be used with --dry-run");
     expect(parsePersonaArgs(["--regrade"])).toMatchObject({ regrade: true });
     expect(() => parsePersonaArgs(["--regrade", "--persona", "implementer"])).toThrow("--regrade takes no other option");
+  });
+  it("keeps a line per result and shows the cells that run in one status", () => {
+    let written = "";
+    const render = createEventRenderer(createStatusLine((text) => { written += text; }, () => undefined));
+    const first = { variant: "m:low", task: "a", repeat: 0 };
+    const second = { variant: "m:low", task: "b", repeat: 0 };
+    render({ kind: "benchmark.started", resultsDir: "/scratch/r", pendingCells: 2 });
+    render({ kind: "cell.started", cell: first });
+    render({ kind: "cell.started", cell: second });
+    render({ kind: "cell.failed", cell: first, message: "no answer" });
+    const afterFirst = "Results: /scratch/r (2 cells to run)\n  m:low/a/0 failed: no answer\n";
+    expect(sanitizeTerminalOutput(written)).toBe(`${afterFirst}1/2 cells done, running m:low/b/0`);
+    render({ kind: "cell.failed", cell: second, message: "no answer" });
+    expect(sanitizeTerminalOutput(written)).toBe(`${afterFirst}  m:low/b/0 failed: no answer\n`);
   });
   it("disposes the dry-run runtime when provider preflight fails", async () => {
     let created = 0;

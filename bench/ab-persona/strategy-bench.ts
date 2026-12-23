@@ -20,6 +20,7 @@ import { loadBenchmarkPersona } from "../../src/orchestration/modules/developmen
 import type { BenchmarkPlan } from "../../src/orchestration/modules/development/benchmark/persona/benchmark-plan.js";
 import { validateAttempts, validateJudgeAttempts, validateRuns, validateScores } from "../../src/orchestration/modules/development/benchmark/persona/persona-evidence-validation.js";
 import { sameVariants } from "../../src/orchestration/modules/development/benchmark/variant.js";
+import { createStatusLine } from "../../scripts/status-line.js";
 import { createBenchmarkRuntime, type OwnedBenchmarkRuntime } from "../shared/runtime.js";
 import { judgePairs, type JudgeCandidate } from "../../src/orchestration/modules/development/benchmark/scoring/judge.js";
 import { judgeOverhead, renderReport, sourceReport, unsuccessfulOverhead } from "../../src/orchestration/modules/development/benchmark/scoring/reports.js";
@@ -437,17 +438,20 @@ export async function main(
 
   if (args.operation !== "rescore") {
     const ctx: CellContext = { deps, seat, registry, explorer, facetBrief };
+    const status = createStatusLine();
+    const cells = args.repeats * PLAN_TASKS.length * variants.length;
     for (let repeat = 0; repeat < args.repeats; repeat++) {
       for (const task of PLAN_TASKS) {
         for (const variant of variants) {
           const key = runKey({ variant: variant.id, task: task.id, repeat });
           if (completed.has(key)) continue;
           const label = `${variant.id}/${task.id}/${repeat}`;
-          console.error(`Running ${label}...`);
+          status.show(`${completed.size}/${cells} cells done, running ${label}`);
           let outcome: CellOutcome;
           try {
             outcome = await runCell(ctx, task, variant.id, label);
           } catch (error) {
+            status.clear();
             if (!(error instanceof PersonaTaskFailure)) throw error;
             const attempt: AttemptRecord = {
               kind: "agent-run-attempt",
@@ -478,7 +482,8 @@ export async function main(
           completed.add(key);
           const estimated = outcome.accounting.estimatedUsd.kind === "observed" ? `$${outcome.accounting.estimatedUsd.value.toFixed(4)}` : "estimated spend unavailable";
           const tokens = outcome.accounting.tokens.kind === "observed" ? `${outcome.accounting.tokens.value} tokens` : "tokens unavailable";
-          console.error(`  ${estimated}, ${tokens}, ${outcome.durationMs} ms`);
+          status.clear();
+          status.print(`  ${label}: ${estimated}, ${tokens}, ${outcome.durationMs} ms`);
         }
       }
     }

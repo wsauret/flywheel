@@ -20,6 +20,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isProcessAlive } from "../src/infra/platform/process-liveness.js";
+import { createStatusLine, type StatusLine } from "./status-line.js";
 
 export interface LaneTicket {
   readonly name: string;
@@ -63,15 +64,16 @@ export function liveTickets(directory: string): LaneTicket[] {
   return tickets;
 }
 
-/** Enter the lane and resolve once admitted. The returned function leaves the
- *  lane; it also runs at process exit so a gate that exits from a signal
- *  handler or a failure path still hands the lane on. */
+/** Enter the lane and resolve once admitted. A wait shows as one status line,
+ *  which the admission replaces. The returned function leaves the lane; it
+ *  also runs at process exit so a gate that exits from a signal handler or a
+ *  failure path still hands the lane on. */
 export async function enterValidationLane(
   label: string,
-  options: { readonly directory?: string; readonly report?: (line: string) => void; readonly pollMs?: number } = {},
+  options: { readonly directory?: string; readonly status?: StatusLine; readonly pollMs?: number } = {},
 ): Promise<() => void> {
   const directory = options.directory ?? defaultLaneDirectory();
-  const report = options.report ?? ((line) => process.stderr.write(`${line}\n`));
+  const status = options.status ?? createStatusLine();
   mkdirSync(directory, { recursive: true });
   const mine = ticketName(Date.now(), process.pid);
   // Written under a name the pattern rejects, then renamed: a scan never sees a
@@ -96,7 +98,10 @@ export async function enterValidationLane(
     const position = queue.findIndex((ticket) => ticket.name === mine);
     if (position === -1) throw new Error(`validation lane ticket ${mine} disappeared while waiting`);
     if (position === 0) {
-      if (lastReport !== 0) report(`validation lane: admitted ${label} after ${Math.round((Date.now() - waitingSince) / 1000)}s`);
+      if (lastReport !== 0) {
+        status.clear();
+        status.print(`validation lane: admitted ${label} after ${Math.round((Date.now() - waitingSince) / 1000)}s`);
+      }
       return leave;
     }
     const now = Date.now();
@@ -104,7 +109,7 @@ export async function enterValidationLane(
       lastReport = now;
       const holder = queue[0]!;
       const ahead = position === 1 ? "" : `, ${position - 1} more ahead`;
-      report(`validation lane: ${label} waiting for ${holder.label} (pid ${holder.pid}, ${Math.round((now - holder.enteredAt) / 1000)}s in)${ahead}`);
+      status.show(`validation lane: ${label} waiting for ${holder.label} (pid ${holder.pid}, ${Math.round((now - holder.enteredAt) / 1000)}s in)${ahead}`);
     }
     await Bun.sleep(options.pollMs ?? POLL_MS);
   }

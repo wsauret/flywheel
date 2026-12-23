@@ -22,6 +22,7 @@ import { realDirectoryUnder } from "../../src/orchestration/modules/development/
 import { createPersonaStore } from "../../src/orchestration/modules/development/benchmark/persona/persona-store.js";
 import { runningSourceIdentity } from "../../src/orchestration/modules/development/benchmark/campaign/content-identity.js";
 import { describeGrade } from "../../src/orchestration/modules/development/benchmark/implement-task/check-grade.js";
+import { createStatusLine, type StatusLine } from "../../scripts/status-line.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -146,37 +147,58 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   };
 }
 
-function render(event: BenchmarkEvent): void {
-  switch (event.kind) {
-    case "benchmark.started":
-      console.error(`Results: ${event.resultsDir} (${event.pendingCells} cell${event.pendingCells === 1 ? "" : "s"} to run)`);
-      return;
-    case "cell.started":
-      console.error(`Running ${event.cell.variant}/${event.cell.task}/${event.cell.repeat}...`);
-      return;
-    case "cell.completed": {
-      const acceptance = event.grade ? `, ${describeGrade(event.grade)}` : "";
-      const estimated = event.accounting.estimatedUsd.kind === "observed" ? `$${event.accounting.estimatedUsd.value.toFixed(4)}` : "estimated spend unavailable";
-      const tokens = event.accounting.tokens.kind === "observed" ? `${event.accounting.tokens.value} tokens` : "tokens unavailable";
-      console.error(`  ${event.cell.variant}/${event.cell.task}/${event.cell.repeat}: ${estimated}, ${tokens}, ${event.durationMs} ms${acceptance}`);
-      return;
+/** Renders the service's events: each result stays as a line, and the running
+ *  cells are one status line that redraws below the results. */
+export function createEventRenderer(status: StatusLine): (event: BenchmarkEvent) => void {
+  const running = new Set<string>();
+  let pendingCells = 0;
+  let settledCells = 0;
+  const label = (cell: { variant: string; task: string; repeat: number }): string => `${cell.variant}/${cell.task}/${cell.repeat}`;
+  const showRunning = (): void => {
+    if (running.size === 0) status.clear();
+    else status.show(`${settledCells}/${pendingCells} cells done, running ${[...running].join(", ")}`);
+  };
+  const settle = (cell: string, line: string): void => {
+    running.delete(cell);
+    settledCells++;
+    showRunning();
+    status.print(line);
+  };
+  return (event) => {
+    switch (event.kind) {
+      case "benchmark.started":
+        pendingCells = event.pendingCells;
+        status.print(`Results: ${event.resultsDir} (${event.pendingCells} cell${event.pendingCells === 1 ? "" : "s"} to run)`);
+        return;
+      case "cell.started":
+        running.add(label(event.cell));
+        showRunning();
+        return;
+      case "cell.completed": {
+        const acceptance = event.grade ? `, ${describeGrade(event.grade)}` : "";
+        const estimated = event.accounting.estimatedUsd.kind === "observed" ? `$${event.accounting.estimatedUsd.value.toFixed(4)}` : "estimated spend unavailable";
+        const tokens = event.accounting.tokens.kind === "observed" ? `${event.accounting.tokens.value} tokens` : "tokens unavailable";
+        settle(label(event.cell), `  ${label(event.cell)}: ${estimated}, ${tokens}, ${event.durationMs} ms${acceptance}`);
+        return;
+      }
+      case "cell.failed":
+        settle(label(event.cell), `  ${label(event.cell)} failed: ${event.message}`);
+        return;
+      case "scoring.started":
+        status.print(`Scoring ${event.phase}...`);
+        return;
+      case "scoring.skipped":
+        status.print(`Skipping ${event.phase} scoring: ${event.reason}`);
+        return;
+      case "benchmark.completed":
+        status.print(`Report: ${event.reportPath}`);
+        return;
+      case "benchmark.cancelled":
+        status.clear();
+        status.print(`Cancelled. Partial results: ${event.resultsDir}`);
+        return;
     }
-    case "cell.failed":
-      console.error(`  ${event.cell.variant}/${event.cell.task}/${event.cell.repeat} failed: ${event.message}`);
-      return;
-    case "scoring.started":
-      console.error(`Scoring ${event.phase}...`);
-      return;
-    case "scoring.skipped":
-      console.error(`Skipping ${event.phase} scoring: ${event.reason}`);
-      return;
-    case "benchmark.completed":
-      console.error(`Report: ${event.reportPath}`);
-      return;
-    case "benchmark.cancelled":
-      console.error(`Cancelled. Partial results: ${event.resultsDir}`);
-      return;
-  }
+  };
 }
 
 export async function main(
@@ -258,12 +280,13 @@ export async function main(
   const onInterrupt = (): void => controller.abort();
   process.once("SIGINT", onInterrupt);
   process.once("SIGTERM", onInterrupt);
+  const status = createStatusLine();
   try {
     const outcome = await runPersonaBenchmark(plan, {
       runtime: admission.runtime,
       catalog,
       ...judge,
-      onEvent: render,
+      onEvent: createEventRenderer(status),
       signal: controller.signal,
       concurrency: args.concurrency,
       sourceIdentity: await runningSourceIdentity([join(REPO_ROOT, "bench", "shared")]),
@@ -273,6 +296,7 @@ export async function main(
       await publishPages(catalog);
     } else process.exitCode = 1;
   } finally {
+    status.clear();
     process.off("SIGINT", onInterrupt);
     process.off("SIGTERM", onInterrupt);
   }
