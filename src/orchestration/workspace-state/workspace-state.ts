@@ -10,7 +10,6 @@ import { migrateAgentInputAnswers } from "./migrations/agent-input-answer.js"
 import { readFactPassSettlement, recordFactPassSettlement } from "./migrations/engine.js"
 import { excludeStateFromGit } from "./state-git-exclude.js"
 import type { StartupReached } from "../../protocol/runtime/startup-steps.js"
-import { observeReleaseMemoryPhase, startReleaseMemorySampler } from "../../infra/diagnostics/startup-trace.js"
 
 const PRIVATE = { privateDirectories: true } as const
 
@@ -36,7 +35,7 @@ export interface WorkspaceStatePreparation {
  *  The one-time overlay definition migration runs in the same window, so a
  *  generation this release cannot classify refuses the start with this
  *  project's definitions exactly as they were. */
-export function prepareWorkspaceState(directories: ProjectDirectories, onStartupStep?: (reached: StartupReached) => void, measurementRole = "workspace-preparation"): WorkspaceStatePreparation {
+export function prepareWorkspaceState(directories: ProjectDirectories, onStartupStep?: (reached: StartupReached) => void): WorkspaceStatePreparation {
   const projectRoot = directories.projectRoot
   // Every contained operation below is rooted at this base, so the base must
   // exist before one can open it. A workspace opened for the first time need
@@ -46,28 +45,22 @@ export function prepareWorkspaceState(directories: ProjectDirectories, onStartup
   const flywheel = openContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME], PRIVATE)
   const generation = acquireProjectStateGeneration(flywheel)
   let downgraded: ProjectStateLease | undefined
-  const measurement = startReleaseMemorySampler({ role: measurementRole })
-  observeReleaseMemoryPhase("workspace.begin")
   try {
     const dbFile = resolveEventStoreDbFile(projectRoot)
-    // Admission precedes every migration, including definition overlays.
-    for (const phase of ["definition-overlays", "stored-facts", "startup-recovery"] as const) {
-      installedWorkspaceMigrations(phase, generation.otherOwnersLive, undefined, { dbFile, directories })
-    }
     const outcome = settleWorkspaceGeneration(flywheel, dbFile, generation.otherOwnersLive)
     // Overlay definitions are this project's own durable state, so they are
     // migrated only once the generation they belong to is admitted or retired,
     // and while the exclusive gate still holds every other start out. Nothing
     // has read a definition registry yet, including the fact upgrades below,
     // which capture the current definitions of this project.
-    for (const migration of installedWorkspaceMigrations("definition-overlays", generation.otherOwnersLive, undefined, { dbFile, directories })) {
+    for (const migration of installedWorkspaceMigrations("definition-overlays", generation.otherOwnersLive)) {
       migration.run({ dbFile, directories })
     }
     // A peer owner's writes would wait on the build's lock for its whole
     // length, so a shared start leaves the build to the next sole one.
     if (!generation.otherOwnersLive) buildMissingSessionTypeIndex(dbFile, () => onStartupStep?.({ step: "event-index" }))
     if (outcome.migrate) runMigrations(dbFile, directories, generation.otherOwnersLive, onStartupStep)
-    for (const recovery of installedWorkspaceMigrations("startup-recovery", generation.otherOwnersLive, undefined, { dbFile, directories })) {
+    for (const recovery of installedWorkspaceMigrations("startup-recovery", generation.otherOwnersLive)) {
       recovery.run({ dbFile, directories })
     }
     downgraded = generation.downgrade()
@@ -76,8 +69,6 @@ export function prepareWorkspaceState(directories: ProjectDirectories, onStartup
     excludeStateFromGit(projectRoot)
     return { dbFile, generation: downgraded }
   } finally {
-    observeReleaseMemoryPhase("workspace.end")
-    measurement?.dispose()
     if (!downgraded) generation.release()
   }
 }
@@ -103,9 +94,8 @@ export function openWorkspaceState(projectRoot: string): string {
   }
 }
 
-/** Historical facts are upgraded before any reader opens the store. Queue facts
- * are upgraded first because the identity chain's catalog pass rewrites the same
- * rows. Each migration isolates unreadable historical rows from healthy work.
+/** Historical facts are upgraded before any reader opens the store. Each
+ * migration isolates unreadable historical rows from healthy work.
  *
  * Every pass is incremental, so an open where nothing was appended since the
  * last complete run has no work: one read of the settled row decides that, and
@@ -115,7 +105,7 @@ export function openWorkspaceState(projectRoot: string): string {
 function runMigrations(dbFile: string, directories: ProjectDirectories, otherOwnersLive: boolean, onStartupStep?: (reached: StartupReached) => void): void {
   const passes: ReadonlyArray<readonly [string, () => void]> = [
     ["agent input contracts", () => { migrateAgentInputAnswers(dbFile) }],
-    ...installedWorkspaceMigrations("stored-facts", otherOwnersLive, undefined, { dbFile, directories }).map((migration) => [migration.label, () => migration.run({ dbFile, directories })] as const),
+    ...installedWorkspaceMigrations("stored-facts", otherOwnersLive).map((migration) => [migration.label, () => migration.run({ dbFile, directories })] as const),
   ]
   const labels = passes.map(([label]) => label)
   const settlement = readFactPassSettlement(dbFile, labels)

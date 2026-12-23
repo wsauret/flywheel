@@ -12,7 +12,6 @@ import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store"
 import type { AgentFactory, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types"
 import { CONTINUATION_MESSAGES } from "../../../../../src/orchestration/session/conversation/turn-end-record"
-import { convertWorkflowAgentSessions } from "../../../../../src/orchestration/modules/workflows/migrations/workflow-agent-sessions"
 import { workflowMembershipReader } from "../../../../../src/orchestration/session/metadata/workflow-membership"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
@@ -30,6 +29,7 @@ import { makeWorkflowDeps } from "../_workflow-controller-fixtures"
 import { definition } from "../../../workflows/vm/host-test-support"
 
 const sessionId = "historical-worker-task"
+const agentSessionId = "historical-agent"
 const conversationId = "synthesized-conversation"
 const operatorText = "  Keep the completed edits.\nContinue only the remaining work.  "
 const canonicalPrompt = "# Original request\nImplement the requested feature.\n\n# Current skill\nVerify the remaining changes."
@@ -51,7 +51,7 @@ afterEach(() => {
 // Literal historical wire versions, not current recovery/tree builders.
 function oldFootprint() {
   const workflowEnvelope = { aggregateId: `workflow:${sessionId}`, sessionId, timestamp: 9000, actor: "flywheel" }
-  const conversationEnvelope = { aggregateId: `conversation:${conversationId}`, sessionId, timestamp: 1000, actor: "flywheel" }
+  const conversationEnvelope = { aggregateId: `conversation:${conversationId}`, sessionId: agentSessionId, timestamp: 1000, actor: "flywheel" }
   const ownership = { _tag: "workflow", workflowDefinitionId: "wf" }
   const attempt = {
     id: step.id, logicalNodeId: "logical-step", workflowDefinitionId: "wf", definitionId: "work",
@@ -99,18 +99,32 @@ function seed() {
   const { root, recovered, created, appended } = oldFootprint()
   expect(parseWorkflowSessionFact({ type: root.type, version: root.version, actor: root.actor, payload: root.payload }).type).toBe("workflow.control.recovered")
   const facts = store.appendBatch([root, recovered, created, appended])
-  convertHistory()
+  appendConvertedRun()
   return { facts, key: `workflow-task-recovery:${facts[0]!.id}:${step.id}` }
 }
 
-function convertHistory(): void {
+/** The run and the agent session that v0.1.0 to v0.1.7 recorded when they converted a workflow stored as a session. */
+function appendConvertedRun(): void {
+  const launchedFrom = { parentSessionId: "parent", conversationId: "parent-conversation", toolUseId: "launch" }
+  const lastUpdated = "2026-10-16T00:00:00.000Z"
+  const createdAt = "1970-01-01T00:00:00.000Z"
   store.appendBatch([
     { aggregateId: "session:parent", sessionId: "parent", timestamp: 0, actor: "flywheel", type: "session.created", version: 5,
-      payload: JSON.parse('{"kind":"chat","command":"chat","conversationId":"parent-conversation","label":"Parent","lifecycleState":"inactive","lastUpdated":"2026-10-16T00:00:00.000Z"}') },
-    { aggregateId: `session:${sessionId}`, sessionId, timestamp: 0, actor: "flywheel", type: "session.created", version: 5,
-      payload: JSON.parse('{"kind":"workflow","command":"workflow","workflowDefinitionId":"wf","label":"Historical","lifecycleState":"inactive","lastUpdated":"2026-10-16T00:00:00.000Z","roleAssignments":{"defaults":{"workflow-agent":{"model":"gpt-5.4","effort":"medium"}},"overrides":{}},"launchedFrom":{"parentSessionId":"parent","conversationId":"parent-conversation","toolUseId":"launch","workflowDefinitionId":"wf","description":"Historical"}}') },
+      payload: { kind: "chat", command: "chat", conversationId: "parent-conversation", label: "Parent", lifecycleState: "inactive", lastUpdated } },
+    { aggregateId: `workflow:${sessionId}`, sessionId, timestamp: 9001, actor: "flywheel", type: "workflow.run.registered", version: 1,
+      payload: {
+        settings: { workflowDefinitionId: "wf", label: "Historical", createdAt, lastUpdated, historicalResidualAggregateId: `session:${sessionId}`,
+          roleAssignments: { defaults: { "workflow-agent": { model: "gpt-5.4", effort: "medium" } }, overrides: {} } },
+        request: "Historical", launchedFrom: { ...launchedFrom, workflowDefinitionId: "wf", description: "Historical" },
+      } },
+    { aggregateId: `session:${agentSessionId}`, sessionId: agentSessionId, timestamp: 9001, actor: "flywheel", type: "session.created", version: 6,
+      payload: {
+        kind: "workflow-agent", command: "workflow-agent", label: "Historical", lifecycleState: "inactive", createdAt, lastUpdated, launchedFrom, conversationId,
+        workflowMembership: { kind: "attempt", workflowId: sessionId, attemptId: step.id }, importedResources: { workflowId: sessionId, conversationId },
+      } },
+    { aggregateId: "session:parent", sessionId: "parent", timestamp: 9001, actor: "flywheel", type: "session.child.linked", version: 1,
+      payload: { childSessionId: agentSessionId, lastUpdated } },
   ])
-  expect(convertWorkflowAgentSessions(resolveEventStoreDbFile(baseDir)).converted).toBe(1)
 }
 
 async function tree() {
@@ -311,7 +325,7 @@ test("a newer complete root supplies canonical context without erasing the older
   const currentContext = recoverWorkflowContext(workflowFacts)
   expect(currentContext.seed?.fact.payload.userRequest).toBe(newPrompt)
   const userPrompt = `${currentContext.seed!.fact.payload.userRequest}\n\n# Current skill\nEnriched binding context`
-  convertHistory()
+  appendConvertedRun()
   const captured: AgentOptions[] = []
   await worker(capturingFactory(captured))(step, attemptBrief(userPrompt), undefined, conversationId)
   expect(captured).toHaveLength(1)

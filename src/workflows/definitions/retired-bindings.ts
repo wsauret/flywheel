@@ -6,9 +6,7 @@
  *  name, and an array `steps` that held the graph. Project and account
  *  folders can still hold such a file, including a copy that masks a
  *  built-in workflow. The loader converts it in memory to the `steps` and
- *  `flow` form and keeps each original binding as provenance, so the
- *  identity migration can prove that a paused run from the previous build
- *  names the same policy.
+ *  `flow` form and keeps each original binding as provenance.
  *
  *  The binding shape here is frozen as the last pre-cutover build decoded
  *  it. A later change to the current step schema must not change it.
@@ -119,7 +117,7 @@ type RetiredOutput = typeof SHIPPED_PLAN_CONTRACT | OutputObject;
 /** One saved file in the current form, with the evidence of what changed. */
 export interface RetiredWorkflowConversion {
   readonly document: RawDocument;
-  /** The original bindings, keyed by step id, for the identity migration. */
+  /** The original bindings, keyed by step id. */
   readonly bindings: ReadonlyMap<string, RetiredBinding>;
   /** Steps whose content is a custom skill package keep that skill's id as
    *  their content id, so the model seat `brief.<skill id>` still applies. */

@@ -323,9 +323,9 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     return drive(transition.result, stop)
   }
 
-  /** Follow-up input belongs to the parent chat (PI-INTERACTION-022). The startup
-   *  migration moves what history left pending there, so control that still
-   *  holds it is history the migration could not move. The workflow never
+  /** Follow-up input belongs to the parent chat (PI-INTERACTION-022). The
+   *  conversion in v0.1.0 to v0.1.7 moved pending input there, so control that
+   *  still holds it is history that no conversion moved. The workflow never
    *  runs it as its own turn: the run fails, writes nothing, and says where
    *  to continue. */
   function refusedFollowUp(followUp: { readonly conversationId: string; readonly requestSequence: number }): WorkflowHostFollowUpError {

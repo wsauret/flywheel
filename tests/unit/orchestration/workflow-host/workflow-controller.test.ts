@@ -23,8 +23,7 @@ import { WorkflowPreflightError } from "../../../../src/orchestration/workflow-h
 import { registerLiveWorkflowControl } from "../../../../src/orchestration/session/control/live-session-control"
 import type { ChatInput } from "../../../../src/infra/substrate/events/chat-input"
 import { Database } from "bun:sqlite"
-import { legacyWorkflowFixture } from "../../../helpers/workflow-agent-legacy-fixtures.js"
-import { convertWorkflowAgentSessions } from "../../../../src/orchestration/modules/workflows/migrations/workflow-agent-sessions.js"
+import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 
 afterEach(() => {
   cleanupProjectRoots()
@@ -153,26 +152,18 @@ describe("WorkflowController", () => {
     it("Restart refuses a converted workflow without its original request and publishes no recovery", async () => {
       const workflowHosts = createMockWorkflowHosts()
       const deps = createDeps({ workflowHosts })
-      await seedWorkflowRequest(deps, "definition-source", "Other request")
-      const f = legacyWorkflowFixture(deps.projectRoot)
-      const definitions = await deps.eventReader.readSlice({ aggregateId: "workflow:definition-source", types: ["definition.loaded"] })
-      for (const fact of definitions.facts) {
-        if (fact instanceof Error) throw new Error(fact.message)
-        f.store.append({ ...fact, aggregateId: "workflow:old", sessionId: "old" })
-      }
-      f.store.close()
-      const db = new Database(f.dbFile)
+      await seedWorkflowRequest(deps, "converted", "Unrecorded request")
+      const db = new Database(resolveEventStoreDbFile(deps.projectRoot))
       try {
-        db.run("update event set version = 4, payload = json_set(json_remove(payload, '$.label'), '$.workflowDefinitionId', ?) where aggregate_id = 'session:old' and type = 'session.created'", [FIXTURE_WORKFLOW_ID])
-        db.run("delete from event where aggregate_id = 'workflow:old' and type = 'context.input.seeded'")
+        db.run("update event set payload = json_set(payload, '$.request', null) where aggregate_id = 'workflow:converted' and type = 'workflow.run.registered'")
+        db.run("delete from event where aggregate_id = 'workflow:converted' and type = 'context.input.seeded'")
       } finally { db.close() }
-      expect(convertWorkflowAgentSessions(f.dbFile).converted).toBe(1)
 
-      expect(await createWorkflowController(deps).restartWorkflow("old")).toEqual({
+      expect(await createWorkflowController(deps).restartWorkflow("converted")).toEqual({
         kind: "failed",
         message: "This workflow's saved progress is missing its original request. The workflow remains paused because the original workflow request is unreadable, so Restart cannot run it again.",
       })
-      expect((await deps.eventReader.readSlice({ aggregateId: "workflow:old", types: ["workflow.control.recovered"] })).facts).toEqual([])
+      expect((await deps.eventReader.readSlice({ aggregateId: "workflow:converted", types: ["workflow.control.recovered"] })).facts).toEqual([])
       expect(workflowHosts._startCalls).toHaveLength(0)
     })
 

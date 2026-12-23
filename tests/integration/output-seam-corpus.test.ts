@@ -6,7 +6,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreAppend } fr
 import { createSqliteEventStore } from "../../src/infra/substrate/store/sqlite-event-store.js"
 import { createConversationTree } from "../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { readSessionMetadata } from "../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
-import { appendOutputSeamCorpusFacts, assertCorpusSanitized, corruptPersistedCreation, parseOutputSeamCorpus, parseOutputSeamManifest, longestAgentOutput, openOutputSeamCorpus, SANITIZED_PROJECT_DIR, type CorpusCase } from "../../scripts/regenerate-output-seam-corpus.js"
+import { assertCorpusSanitized, corruptPersistedCreation, parseOutputSeamCorpus, parseOutputSeamManifest, longestAgentOutput, SANITIZED_PROJECT_DIR, type CorpusCase } from "../../scripts/regenerate-output-seam-corpus.js"
 import { tolerantReprojectionFixtures } from "../fixtures/tolerant-reprojection-fixtures.js"
 import { testSessionDetailProjection } from "../helpers/session-detail-projection.js"
 
@@ -76,8 +76,9 @@ describe("committed output seam corpus", () => {
     for (const corpusCase of corpus.cases) {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-corpus-replay-")))
       const path = join(root, "facts.sqlite")
-      let store = openOutputSeamCorpus(corpusCase, root)
+      let store = createSqliteEventStore(path)
       try {
+        store.appendBatch(corpusCase.facts)
         if (corpusCase.id === "corrupt-json-creation") {
           store.close()
           corruptPersistedCreation(path, corpusCase.sessionId, tolerantReprojectionFixtures.session_metadata.failures["invalid JSON"].payloadBytes)
@@ -153,7 +154,7 @@ describe("output seam corpus generator entrypoint", () => {
     if (!sourceCase?.conversationId) throw new Error("Expected extracted chat corpus fixture")
     const source = createSqliteEventStore(sourcePath)
     try {
-      appendOutputSeamCorpusFacts(source, sourceCase)
+      source.appendBatch(sourceCase.facts)
     } finally { source.close() }
     try {
       writeFileSync(temporaryManifestPath, JSON.stringify({

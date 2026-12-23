@@ -360,8 +360,9 @@ export function turnEndEntryId(end: TurnEnd, key: string): string {
 
 const HISTORICAL_COMPLETION_PREFIX = turnEndEntryId({ reason: "settled" }, "workflow-completion:")
 
-/** The entry under which an adoption records a completion that happened
- *  before the workflow had its current parent. It is a settled record: the
+/** The entry under which the conversion in v0.1.0 to v0.1.7 recorded a
+ *  completion that happened before the workflow had its current parent. No
+ *  current code writes one. It is a settled record: the
  *  model sees the result in later turns, but the parent owes no answer to
  *  it, offers no Resume for it, and gets no wake.
  *  The reconciler reads this entry as the delivered completion. */
@@ -369,7 +370,7 @@ export function historicalCompletionEntryId(childSessionId: string): string {
   return `${HISTORICAL_COMPLETION_PREFIX}${childSessionId}`
 }
 
-/** Whether an entry is an adoption's historical completion. The adopted
+/** Whether an entry is a stored historical completion. The adopted
  *  card states the same result, so the transcript shows the entry no row of
  *  its own, as it shows no row for a live completion. */
 export function isHistoricalCompletionEntry(entryId: string): boolean {

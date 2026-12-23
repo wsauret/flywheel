@@ -285,8 +285,6 @@ Resumable conversation history flows through the durable conversation tree, keye
 
 The rendered transcript is not read from an independent durable output index. Each agent's transcript folds its own conversation and execution facts. Workflow cards and headers read run/control projections separately. Live `OutputSession` mints output deltas for the owning session. No rendered-output cache facts are written.
 
-Workspace preparation runs the workflows module's registered `workflow-agent-session-ownership` conversion after adoption. Each stored workflow converts transactionally into run registration and member sessions. Complete conversation, execution, auxiliary recovery, and content units move only with proven ownership; unreadable bytes and unallocated usage remain explicit. Imported resource identities retain scratch and note paths. Admitted deletions keep their target set, and a second open performs no conversion. The conversion does not invoke tools.
-
 ### Diagnostics
 
 The rules that govern every diagnostic record are ARCH-RUNTIME-075 (no content), ARCH-RUNTIME-076 (one record per decision; per-call paths below the default level), ARCH-RUNTIME-077 (repeats coalesce), and ARCH-RUNTIME-078 (one registry decides each family's tier). The mechanics:
@@ -553,7 +551,7 @@ Chat runner stack -> `orchestration/chat/`
 Shared runner turn machinery (chat and workflow) -> `orchestration/agent-runtime/runner/turn-host/`; the `Runner` contract and the bus bridge -> `orchestration/agent-runtime/runner/`; the chat turn slot -> `orchestration/chat/turn-slot.ts`
 Durable learning stores, package publication, reviews, and reconciliation -> `orchestration/modules/learning/`
 Workflow host wiring and agent callbacks -> `orchestration/workflow-host/`
-Workflow run configuration, ownership contributions, passive reads, and conversion -> `orchestration/modules/workflows/`; run fact schemas -> `workflows/run/run-facts.ts`; workflow domains -> `protocol/modules/workflows.ts`
+Workflow run configuration, ownership contributions, and passive reads -> `orchestration/modules/workflows/`; run fact schemas -> `workflows/run/run-facts.ts`; workflow domains -> `protocol/modules/workflows.ts`
 Workflow membership and atomic member publication -> `orchestration/session/metadata/workflow-membership.ts` and `orchestration/session/publication/workflow-publication.ts`; membership shape -> `infra/definitions/workflow/session-workflow-membership.ts`
 Shared child execution resources and imported legacy-note/scratch resolution -> `orchestration/chat/children/child-execution-resources.ts` and `orchestration/session/conversation-records/conversation-resources.ts`
 Ordinary child conversation body -> `tui/child-viewer/child-session-body.tsx` and `webview/src/app/composer/conversation-body.tsx`; workflow header and navigation -> each client's workflows module home

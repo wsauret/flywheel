@@ -1,6 +1,6 @@
 import { createEventProjection } from "../../../infra/substrate/projection/event-projection.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
-import { CorruptEventRowError, type AsyncEventReadSurface, type EventStoreReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import type { MessageProducer } from "../../../infra/substrate/events/chat-input.js"
 import { reduceSessionMetadataEvent } from "./session-metadata-projection.js"
 
@@ -41,22 +41,6 @@ export function sessionMessageSources(reader: AsyncEventReadSurface) {
     reduceCorruptRow: (state) => state,
     draft: (state) => ({ workflows: new Set(state.workflows), agents: new Map(state.agents) }),
   }))
-}
-
-/** Startup and historical snapshots use the same sender recovery as live conversation reads.
- * The returned read folds only the creations committed since its previous call, so a
- * migration that converts many workflows and creates their agent sessions as it goes
- * decodes each session creation once, not once per workflow. */
-export function sessionMessageSourcesSync(reader: EventStoreReadSurface): () => SessionMessageSources {
-  let state = initialSources()
-  let through = 0
-  return () => {
-    for (const event of reader.readTolerant({ types: ["session.created"], afterPosition: through })) {
-      if (!(event instanceof CorruptEventRowError)) state = reduceSources(state, event)
-      through = event.position
-    }
-    return state
-  }
 }
 
 /** Resolve only the exact historical conversation. A gap deliberately carries no agent reply address. */

@@ -8,10 +8,8 @@ type FollowUpRunEvent = Extract<DecodedWorkflowProposalEvent, { type: "FOLLOW_UP
 /** The frozen transitions of a recorded follow-up run, which replay
  *  re-derives at the encoding of the proposal (13 or earlier). No current
  *  writer proposes one: a person's message after a workflow goes to the chat
- *  that launched it, and a pending request that a run recorded moves there
- *  through the adoption migration. The `follow_up` status that these
- *  transitions enter always holds pending input, which the host refuses at
- *  preflight. Recorded runs replay for the life of the store
+ *  that launched it. The `follow_up` status that these transitions enter
+ *  always holds pending input, which the host refuses at preflight. Recorded runs replay for the life of the store
  *  (ARCH-WORKFLOWS-032), so this reader has no removal date. */
 export function replayFollowUpRun(control: CommittedWorkflowControl, event: FollowUpRunEvent, encoding: WorkflowProposalEncoding): ProposedTransition {
   switch (event.type) {

@@ -20,12 +20,9 @@ import {
 } from "./control-types.js";
 import {
   CURRENT_PROPOSAL_ENCODING,
-  parseFollowUpTransferEvent,
   type WorkflowEvent,
   type DecodedWorkflowEvent,
   type DecodedWorkflowProposalEvent,
-  type FollowUpTransferEvent,
-  type FollowUpTransferInput,
   type WorkflowProposalEncoding,
 } from "../../control-facts/events.js";
 import {
@@ -36,8 +33,6 @@ import {
 import { proposedTransition } from "./machine.js";
 import { buildWorkflowControlCommittedFact } from "../../control-facts/family.js";
 import type { WorkflowSessionFact } from "../facts/session-facts.js";
-import { composeControlRestatement } from "./companions.js";
-import type { WorkflowView } from "../../view/types.js";
 
 /** An event as `transitionDecodedWorkflow` sends it, with the encoding that
  *  its proposal commits at. The encoding is required here, so the caller's
@@ -357,33 +352,4 @@ function driveMachine(state: WorkflowMachineState, invocation: InvocationEvent):
     throw new Error("Workflow invariant rejected external execution while a commit is pending");
   }
   return result;
-}
-
-interface FollowUpTransferProposal {
-  readonly event: FollowUpTransferEvent;
-  readonly proposal: Extract<WorkflowTransitionResult["command"], { kind: "commit" }>["proposal"];
-  readonly proposedControl: CommittedWorkflowControl;
-}
-
-/**
- * Build the production proposal that transfers one pending follow-up.
- *
- * The proposal carries the queue view restated from the transferred control,
- * as every control commit carries its projection, so `queue` is the
- * workflow's current queue view. The caller commits `proposal.facts` with the
- * destination parent append under one guarded transaction. This function
- * performs no I/O and starts no worker.
- */
-export function proposeFollowUpTransfer(
-  control: CommittedWorkflowControl,
-  queue: WorkflowView | null,
-  input: FollowUpTransferInput,
-): FollowUpTransferProposal {
-  const event = parseFollowUpTransferEvent({ ...input, type: "FOLLOW_UP_TRANSFERRED" });
-  const result = composeControlRestatement(transitionDecodedWorkflow(replayDecodedWorkflow(parseCommittedWorkflowControl(control)), event), queue);
-  const pending = result.state.context.pending;
-  if (result.command.kind !== "commit" || !pending) {
-    throw new Error("Workflow follow-up transfer proposal requires a pending follow-up");
-  }
-  return { event, proposal: result.command.proposal, proposedControl: pending.proposedCommitted };
 }

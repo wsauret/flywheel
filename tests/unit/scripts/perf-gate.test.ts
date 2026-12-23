@@ -15,10 +15,11 @@ import { createTimeline } from "../../release/lib/timeline.js"
 const temporary = temporaryDirectories()
 
 describe("perf gate suite launch", () => {
-  test("runs only the published comparison unless a pinned driver is supplied", () => {
-    const plan = comparisonPlan()
-    expect(plan.comparisons).toEqual(["published"])
-    expect(plan.driver).toBeUndefined()
+  test("runs only the published comparison unless a pinned driver is supplied for the release set", () => {
+    for (const plan of [comparisonPlan("release"), comparisonPlan("startup"), comparisonPlan("startup", "/pinned/manifest.json")]) {
+      expect(plan.comparisons).toEqual(["published"])
+      expect(plan.driver).toBeUndefined()
+    }
   })
 
   test("uses an explicit driver before the published cache and rematerializes a stale cache", () => {
@@ -84,20 +85,20 @@ describe("perf gate suite launch", () => {
 
   test("rejects ambiguous baseline routing and infers a single scenario's comparison before setup", () => {
     const args = ["--binary", "/candidate", "--binary-home", "/candidate-home", "--out", "/evidence"]
-    for (const set of ["startup", "release"]) {
-      expect(() => parseReleaseArgs([...args, "--set", set])).toThrow("one comparison family")
-      expect(() => parseReleaseArgs([...args, "--set", set, "--comparison", "all"])).toThrow("one comparison family")
-      for (const comparison of ["published", "workflow"] as const) {
-        expect(parseReleaseArgs([...args, "--set", set, "--comparison", comparison]).comparison).toBe(comparison)
-      }
+    expect(() => parseReleaseArgs([...args, "--set", "release"])).toThrow("one comparison family")
+    expect(() => parseReleaseArgs([...args, "--set", "release", "--comparison", "all"])).toThrow("one comparison family")
+    for (const comparison of ["published", "workflow"] as const) {
+      expect(parseReleaseArgs([...args, "--set", "release", "--comparison", comparison]).comparison).toBe(comparison)
     }
+    expect(parseReleaseArgs([...args, "--set", "startup"]).comparison).toBe("published")
+    expect(() => parseReleaseArgs([...args, "--set", "startup", "--comparison", "workflow"])).toThrow("the workflow comparison is not in")
     for (const only of ["startup-empty", "runner-reconciliation", "account-service"]) {
       expect(parseReleaseArgs([...args, "--only", only]).comparison).toBe("published")
     }
-    for (const only of ["workflow-agent-upgrade", "parallel-workflow-agents", "parallel-children"]) {
+    for (const only of ["parallel-workflow-agents", "parallel-children"]) {
       expect(parseReleaseArgs([...args, "--only", only]).comparison).toBe("workflow")
     }
-    expect(() => parseReleaseArgs([...args, "--only", "workflow-agent-upgrade", "--comparison", "published"])).toThrow("not in")
+    expect(() => parseReleaseArgs([...args, "--only", "parallel-children", "--comparison", "published"])).toThrow("not in")
     expect(() => parseReleaseArgs([...args, "--only", "runner-reconciliation", "--comparison", "workflow"])).toThrow("not in")
   })
 
@@ -162,11 +163,11 @@ describe("perf gate suite launch", () => {
       files: [{ path: dependency, sha256: hash(dependency) }],
     }
     const path = join(root, "manifest.json")
-    expect(() => comparisonPlan(path)).toThrow()
+    expect(() => comparisonPlan("release", path)).toThrow()
     writeFileSync(path, "{}")
-    expect(() => comparisonPlan(path)).toThrow()
+    expect(() => comparisonPlan("release", path)).toThrow()
     writeFileSync(path, JSON.stringify(manifest))
-    const plan = comparisonPlan(path)
+    const plan = comparisonPlan("release", path)
     expect(plan.comparisons).toEqual(["published", "workflow"])
     expect(plan.driver?.archivePath).toBe(archivePath)
     writeFileSync(path, JSON.stringify({ ...manifest, sourceRevision: "9a4b264de790cc309908c957dba1e8057ef00fbb", releaseTag: "v0.0.12" }))
@@ -177,9 +178,9 @@ describe("perf gate suite launch", () => {
     expect(() => readRevisionDriver(path)).toThrow("pinned")
     writeFileSync(path, JSON.stringify(manifest))
     writeFileSync(archivePath, "different")
-    expect(() => comparisonPlan(path)).toThrow("archive hash")
+    expect(() => comparisonPlan("release", path)).toThrow("archive hash")
     unlinkSync(archivePath)
-    expect(() => comparisonPlan(path)).toThrow()
+    expect(() => comparisonPlan("release", path)).toThrow()
     writeFileSync(archivePath, archivePath)
     writeFileSync(dependency, "different")
     expect(() => readRevisionDriver(path)).toThrow("dependency changed")

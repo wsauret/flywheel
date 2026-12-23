@@ -10,8 +10,9 @@
  *
  * Each invocation selects one baseline family: published-release comparisons
  * or pinned pre-D workflow comparisons. The performance gate always runs the
- * published family and adds workflow only with FLYWHEEL_RELEASE_BASELINE_DRIVER.
- * A single --only scenario infers its family; a whole set requires --comparison.
+ * published family and adds workflow to the release set only with
+ * FLYWHEEL_RELEASE_BASELINE_DRIVER. The startup set and a single --only scenario
+ * infer their family; the whole release set requires --comparison.
  *
  *   bun run test:release -- --binary <installed flywheel> --binary-home <installation HOME> [--baseline <installed flywheel> --baseline-home <installation HOME>] [--set startup|release] [--out <dir>] [--work <dir>] [--comparison published|workflow] [--only <scenario>]
  *
@@ -25,20 +26,17 @@
  * workspace of a failed run is preserved there for forensics, and the run's
  * evidence directory names it in `workspace.txt`.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
-import { createHash } from "node:crypto"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { RELEASE_HARNESS_ENVIRONMENT } from "../helpers/real-process-fixture.js"
 import { removeWhenReleased } from "../helpers/remove-when-released.js"
 import { copyActiveBuild } from "../helpers/placed-build.js"
 import { generateFixtureWorkspace, RELEASE_WORKLOAD, SCROLL_WORKLOAD } from "./fixtures/generate-store.js"
-import { generateUpgradeFixture } from "./fixtures/workflow-agent-previous-shape.js"
 import { releaseWorkspace } from "./lib/workspaces.js"
 import { assertBudgets, assertPairedBudgets, formatViolation, median, parseBudgets, type MetricValues, type MetricPair, type BudgetViolation } from "./lib/metrics.js"
 import { measuresAccountService, missingRequiredMetrics, parseScenarioSet, repRoles, scenarioPairedBudgets, scenarioRows, type MeasurementRole, type ScenarioSet, type ScenarioRow, type Comparison } from "./lib/scenario-sets.js"
 import { createTimeline, type Timeline } from "./lib/timeline.js"
-import { readRevisionDriver, runRevisionDriver } from "./lib/revision-driver.js"
 import type { ScenarioContext } from "./scenarios/scenario-context.js"
 import { runAccountServiceScenario } from "./scenarios/account-service.js"
 import { runStartupScenario } from "./scenarios/startup.js"
@@ -104,7 +102,7 @@ export function parseReleaseArgs(argv: string[]): CliArgs {
       || (family === "published" && measuresAccountService(set, "candidate") && (only === undefined || only === "account-service"))))
   if (families.length > 1) throw new Error("select one comparison family with --comparison published|workflow; perf-gate orchestrates both")
   const selected = families[0]
-  if (!selected) throw new Error(`scenario ${only} is not in the selected ${set} comparison`)
+  if (!selected) throw new Error(`${only === undefined ? `the ${comparison} comparison` : `scenario ${only}`} is not in the selected ${set} set`)
   const outDir = out ? resolve(out) : mkdtempSync(join(tmpdir(), "fwrel-"))
   return {
     binary: resolve(binary),
@@ -155,15 +153,7 @@ async function runOnce(args: CliArgs, role: MeasurementRole, row: ScenarioRow, r
   mkdirSync(runDir, { recursive: true })
   const repTimeline = timeline.scope(repName)
   const workDir = await repTimeline.time("workspace", () => prepareWorkspace(args.work, runDir, home, role))
-  const runnerFixture = process.env.FLYWHEEL_RELEASE_RUNNER_FIXTURE
-  if (scenarioName === "runner-reconciliation") {
-    if (!runnerFixture) throw new Error("runner reconciliation requires its tagged fixture")
-    cpSync(join(runnerFixture, ".flywheel"), join(workDir, ".flywheel"), { recursive: true })
-    const identity = JSON.parse(readFileSync(join(runnerFixture, "fixture.json"), "utf8"))
-    const copiedHash = createHash("sha256").update(readFileSync(join(workDir, ".flywheel", "flywheel.sqlite"))).digest("hex")
-    if (copiedHash !== identity.sha256) throw new Error("runner fixture copy differs from the tagged bytes")
-    writeFileSync(join(runDir, "fixture.json"), `${JSON.stringify({ ...identity, copiedHash, preparation: "one unmeasured TUI open before runner measurement on both variants" }, null, 2)}\n`)
-  } else if (row.withFixture) await repTimeline.time("fixture", () => generateFixtureWorkspace(workDir,
+  if (row.withFixture) await repTimeline.time("fixture", () => generateFixtureWorkspace(workDir,
     scenarioName === "scroll" ? SCROLL_WORKLOAD : RELEASE_WORKLOAD))
   const context: ScenarioContext = {
     measurementRole: role,
@@ -175,6 +165,7 @@ async function runOnce(args: CliArgs, role: MeasurementRole, row: ScenarioRow, r
     environment: ISOLATED_HUB_ENVIRONMENT,
     timeline: repTimeline,
   }
+  // One unmeasured open by either role keeps the one-time work of a new store out of the runner measurement.
   if (scenarioName === "runner-reconciliation") {
     const prepareDir = join(runDir, "prepare")
     mkdirSync(prepareDir, { recursive: true })
@@ -307,39 +298,8 @@ async function main(): Promise<void> {
   const budgets = parseBudgets(await Bun.file(join(import.meta.dir, "budgets.json")).json())
 
   const timeline = createTimeline()
-  if (args.comparison !== "workflow" && scenarioRows(args.set, "candidate", args.only, "published").some(row => row.name === "runner-reconciliation")) {
-    const manifestPath = process.env.FLYWHEEL_RELEASE_PUBLISHED_DRIVER
-    const tag = process.env.FLYWHEEL_RELEASE_PUBLISHED_TAG
-    if (!manifestPath || !tag) throw new Error("runner fixture requires the published tag and revision driver")
-    const manifest = readRevisionDriver(manifestPath, tag)
-    const directory = mkdtempSync(join(args.work, "runner-fixture-"))
-    const evidenceDir = join(args.out, "runner-fixture")
-    mkdirSync(evidenceDir, { recursive: true })
-    const generated = await runRevisionDriver({
-      measurementRole: "baseline", binaryPath: args.baseline ?? args.binary, workDir: directory,
-      evidenceDir, tmuxServer: join(args.work, "tmux"), sessionName: `fwfixture-${process.pid}`, environment: ISOLATED_HUB_ENVIRONMENT, timeline,
-    }, "runner-fixture", true)
-    if (generated.failures.length > 0) throw new Error(generated.failures.join("; "))
-    const identity = {
-      sourceRevision: manifest.sourceRevision, releaseTag: tag, driverSha256: manifest.driverSha256,
-      sha256: createHash("sha256").update(readFileSync(join(directory, ".flywheel", "flywheel.sqlite"))).digest("hex"),
-      workload: generated.metrics,
-    }
-    writeFileSync(join(directory, "fixture.json"), `${JSON.stringify(identity, null, 2)}\n`)
-    writeFileSync(join(evidenceDir, "fixture.json"), `${JSON.stringify(identity, null, 2)}\n`)
-    process.env.FLYWHEEL_RELEASE_RUNNER_FIXTURE = directory
-  }
   const workflowRows = args.comparison === "published" ? [] : scenarioRows(args.set, "candidate", args.only, "workflow")
   if (workflowRows.length > 0 && (!args.baseline || !args.baselineHome)) throw new Error("workflow comparisons require the compatible pre-D baseline")
-  if (workflowRows.some(row => row.name === "workflow-agent-upgrade")) {
-    const manifestPath = process.env.FLYWHEEL_RELEASE_BASELINE_DRIVER
-    if (!manifestPath) throw new Error("previous-shape generation requires FLYWHEEL_RELEASE_BASELINE_DRIVER")
-    const manifest = readRevisionDriver(manifestPath)
-    writeFileSync(join(args.out, "baseline-driver.json"), `${JSON.stringify(manifest, null, 2)}\n`)
-    const fixture = mkdtempSync(join(args.work, "previous-shape-"))
-    await timeline.time("previous-shape-generation", () => generateUpgradeFixture(fixture, manifest.sourceRoot))
-    process.env.FLYWHEEL_RELEASE_UPGRADE_FIXTURE = fixture
-  }
   const writeTimings = () => {
     writeFileSync(join(args.out, "timings.json"), `${JSON.stringify(timeline.entries(), null, 2)}\n`)
     console.log(`\nwhere the time went:\n${timeline.summary()}`)

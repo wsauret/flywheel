@@ -1,9 +1,6 @@
 import { readAttemptExecutionHistory } from "./workflows/history/efficiency.js"
 import { createWorkflowToolSummaryReader } from "./workflows/history/tool-summary.js"
-import { adoptWorkflowChildren, workflowChildrenNeedAdoption } from "./workflows/migrations/adopt-workflow-children.js"
 import { readWorkflowAgentSessionTitle } from "./workflows/agent-title.js"
-import { titleWorkflowAgentSessions } from "./workflows/migrations/workflow-agent-session-titles.js"
-import { convertWorkflowAgentSessions, workflowAgentSessionsNeedConversion } from "./workflows/migrations/workflow-agent-sessions.js"
 import { workflowsProtocol } from "../../protocol/modules/workflows.js"
 import { settingCatalogRow } from "../../protocol/settings/setting-catalog.js"
 import { moduleProtocol } from "../app-service/module-protocol-host.js"
@@ -17,15 +14,7 @@ import { migrateStepRowContentId } from "./workflows/migrations/step-row-content
 import { migrateLoopBodyRows } from "./workflows/migrations/loop-body-rows.js"
 import { migrateResumeRevertAttemptId } from "./workflows/migrations/resume-revert-attempt-id.js"
 import { migrateContextRecipientStepId } from "./workflows/migrations/context-recipient-step-id.js"
-import { migrateWorkflowDefinitionIdentityContext } from "./workflows/migrations/workflow-definition-identity.js"
 import { migrateDefinitionLoadedHandoffFilename } from "./workflows/migrations/definition-loaded-handoff-filename.js"
-import { migrateDefinitionIdentitySkillCatalog } from "./workflows/migrations/workflow-definition-identity-skill-catalog.js"
-import { migrateWorkflowDefinitionIdentityGraph } from "./workflows/migrations/workflow-definition-identity-graph.js"
-import { migrateWorkflowDefinitionIdentityRetiredSelfReview } from "./workflows/migrations/workflow-definition-identity-retired-self-review.js"
-import { migrateWorkflowDefinitionIdentityRetiredChildAskUser } from "./workflows/migrations/workflow-definition-identity-retired-child-ask-user.js"
-import { migrateWorkflowDefinitionIdentityRetiredBlocked } from "./workflows/migrations/workflow-definition-identity-retired-blocked.js"
-import { migrateWorkflowDefinitionIdentityPersonaShell } from "./workflows/migrations/workflow-definition-identity-persona-shell.js"
-import { HANDOFF_REVISION_MIGRATIONS, migrateHandoffRevisions } from "./workflows/migrations/workflow-definition-identity-handoff-revisions.js"
 import { dropLegacyWorkflowPruneEvidence } from "./workflows/migrations/workflow-prune-evidence.js"
 import { DefinitionProvenanceFactSchemas } from "../../workflows/provenance/definition-provenance-facts.js"
 import { HandoffFactSchemas } from "../../workflows/output-contract/facts.js"
@@ -230,19 +219,8 @@ export const workflowsModule = {
     { phase: "stored-facts", order: 18, label: "loop body rows", run: ({ dbFile }) => { migrateLoopBodyRows(dbFile) } },
     { phase: "stored-facts", order: 19, label: "resume revert attempt ids", run: ({ dbFile }) => { migrateResumeRevertAttemptId(dbFile) } },
     { phase: "stored-facts", order: 20, label: "context recipient step ids", run: ({ dbFile }) => { migrateContextRecipientStepId(dbFile) } },
-    { phase: "stored-facts", order: 30, label: "workflow definition identity", run: ({ dbFile, directories }) => { migrateWorkflowDefinitionIdentityContext(dbFile, directories) } },
     { phase: "stored-facts", order: 40, label: "handoff filenames", run: ({ dbFile }) => { migrateDefinitionLoadedHandoffFilename(dbFile) } },
-    { phase: "stored-facts", order: 50, label: "definition skill catalog", run: ({ dbFile, directories }) => { migrateDefinitionIdentitySkillCatalog(dbFile, directories) } },
-    { phase: "stored-facts", order: 70, label: "workflow graph identities", run: ({ dbFile, directories }) => { migrateWorkflowDefinitionIdentityGraph(dbFile, directories) } },
-    { phase: "stored-facts", order: 75, label: "retired self-review identities", run: ({ dbFile }) => { migrateWorkflowDefinitionIdentityRetiredSelfReview(dbFile) } },
-    { phase: "stored-facts", order: 76, label: "retired child ask_user identities", run: ({ dbFile }) => { migrateWorkflowDefinitionIdentityRetiredChildAskUser(dbFile) } },
-    { phase: "stored-facts", order: 77, label: "retired blocked identities", run: ({ dbFile }) => { migrateWorkflowDefinitionIdentityRetiredBlocked(dbFile) } },
-    { phase: "stored-facts", order: 78, label: "persona shell identities", run: ({ dbFile }) => { migrateWorkflowDefinitionIdentityPersonaShell(dbFile) } },
-    { phase: "stored-facts", order: 79, label: "handoff revision identities", run: ({ dbFile }) => { for (const migration of HANDOFF_REVISION_MIGRATIONS) migrateHandoffRevisions(dbFile, migration) } },
     { phase: "stored-facts", order: 80, label: "remove obsolete workflow prune evidence", requiresExclusiveOwner: true, run: ({ dbFile }) => { dropLegacyWorkflowPruneEvidence(dbFile) } },
-    { phase: "stored-facts", order: 85, label: "workflow child ownership", requiresExclusiveOwner: true, requiredWhen: ({ dbFile }) => workflowChildrenNeedAdoption(dbFile), run: ({ dbFile, directories }) => { adoptWorkflowChildren(dbFile, directories.projectRoot) } },
-    { phase: "stored-facts", order: 86, label: "workflow agent session ownership", requiresExclusiveOwner: true, requiredWhen: ({ dbFile }) => workflowAgentSessionsNeedConversion(dbFile), run: ({ dbFile }) => { convertWorkflowAgentSessions(dbFile) } },
-    { phase: "stored-facts", order: 87, label: "workflow agent session titles", run: ({ dbFile }) => { titleWorkflowAgentSessions(dbFile) } },
   ],
   retainedDiagnostics: { attempts: readAttemptExecutionHistory },
   retainedOperations: [workflowLaunchRetainedOperation],
@@ -261,43 +239,6 @@ export const workflowsModule = {
   runtimeInvocationTool: WORKFLOW_RUNTIME_INVOCATION_TOOL,
   // A deleted workflow loses its tool content at once and its facts with its chat's erase, like a deleted session.
   conversationDeletionFacts: ["workflow.run.deleted"] satisfies readonly WorkflowRunFact["type"][],
-  sessionDeletion: {
-    kind: "workflow",
-    settle: async (input) => {
-      if (input.session.kind !== "workflow") throw new Error("Workflow deletion requires workflow metadata")
-      const [{ recordChildWorkflowStop }, { reconcileChildSessionCompletions }] = await Promise.all([
-        import("../session/control/children/child-workflow-result.js"),
-        import("../session/control/children/child-session-reconciliation.js"),
-      ])
-      const binding = input.session.launchedFrom
-      // Deletion stops the child as a person's Stop does, unless its call
-      // already holds a result. It reconciles the parent either way, before
-      // the child is unlinked, so the one notification of how the call ended
-      // reaches the parent also when an earlier Stop's own reconciliation has
-      // not run yet; after the unlink, no reconciliation finds the child.
-      if (binding?.toolUseId !== undefined) {
-        await recordChildWorkflowStop({
-          reader: input.reader,
-          projectionReader: input.projectionReader,
-          writer: input.writer,
-          parentSessionId: binding.parentSessionId,
-          toolUseId: binding.toolUseId,
-          childSessionId: input.sessionId,
-          workflowDefinitionId: input.session.workflowDefinitionId,
-          stoppedBy: "person",
-        })
-        const { deliverNotification } = input
-        await reconcileChildSessionCompletions({
-          parentSessionId: binding.parentSessionId,
-          reader: input.reader,
-          projectionReader: input.projectionReader,
-          writer: input.writer,
-          ...(deliverNotification ? { deliverNotification: (notification) => deliverNotification(binding.parentSessionId, notification) } : {}),
-        })
-      }
-      await input.abort?.(input.sessionId)
-    },
-  },
   contributions: [
     { domain: "workflowRuns", id: "runs", value: {
       protocolServices: workflowProtocolServices, cut: workflowCutAppend, deleted: workflowIsDeleted, settles: workflowSettlement,

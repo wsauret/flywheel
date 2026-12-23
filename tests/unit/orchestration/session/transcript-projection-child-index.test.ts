@@ -17,11 +17,7 @@ import { fakeSessionStore } from "../app-service/app-service-doubles"
 import { createRuntimeUiPatchSequencer } from "../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer"
 import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks"
 import { turnEndEntryId, CONTINUATION_MESSAGES } from "../../../../src/orchestration/session/conversation/turn-end-record"
-import { loadQueueFromEvents } from "../../../../src/workflows/vm/recovery/workflow-view"
-import { publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures"
-import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold"
-import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition"
-import { composeControlRestatement } from "../../../../src/workflows/vm/control/companions"
+import { advanceTestWorkflow, publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures"
 import { workflowCardHeaderParts } from "../../../../src/protocol/client/work/workflow/workflow-card"
 import { Schema } from "effect"
 import { FrontendOutputBlockSchema } from "../../../../src/protocol/transcript/transcript-protocol-schemas"
@@ -48,18 +44,7 @@ async function publishMember(parentSessionId: string, conversationId: string) {
   return { manager, memberId, member }
 }
 
-async function pauseWorkflow(manager: ReturnType<typeof createSessionManager>, timestamp: number) {
-  const facts = store.read({ aggregateId: "workflow:workflow-child" })
-  const control = replayWorkflowControl(facts)
-  const result = composeControlRestatement(transitionDecodedWorkflow(replayDecodedWorkflow(control), { type: "PAUSE", reason: "Test interrupt" }), loadQueueFromEvents(facts))
-  if (result.command.kind !== "commit") throw new Error("Expected pause proposal")
-  const committed = await manager.commitWorkflow({ workflowId: "workflow-child", events: result.command.proposal.facts.map((fact, index) => ({
-    ...fact, aggregateId: "workflow:workflow-child", sessionId: "workflow-child", timestamp,
-    ...(index === 0 && result.command.kind === "commit" ? { expectedSeq: result.command.proposal.expectedSeq } : {}),
-  })) })
-  expect(committed.kind).toBe("stored")
-  expect(replayWorkflowControl(store.read({ aggregateId: "workflow:workflow-child" })).status).toBe("paused")
-}
+const PAUSE = { type: "PAUSE", reason: "Test interrupt" } as const
 
 describe("SessionTranscriptProjection child indexes", () => {
   it("gives one live card ownership of a resumed subagent run", async () => {
@@ -140,7 +125,7 @@ describe("SessionTranscriptProjection child indexes", () => {
     // host can record a few milliseconds after the attempt started.
     const start = store.read({ aggregateId: "workflow:workflow-child", types: ["workflow.control.committed"] }).at(-1)
     if (!start) throw new Error("Expected workflow start")
-    await pauseWorkflow(manager, start.timestamp + 4_000)
+    await advanceTestWorkflow(manager, store, "workflow-child", PAUSE, start.timestamp + 4_000)
     // The parent's live tail: the launch was acknowledged, so the builder's
     // card stays in flight until the workflow's result settles it.
     const live: AnyBlock = {
@@ -179,7 +164,7 @@ describe("SessionTranscriptProjection child indexes", () => {
   it("states a workflow card that a person stopped or interrupted with its operations and tokens", async () => {
     const { sessionId, conversationId } = await createChat()
     const { manager, memberId } = await publishMember(sessionId, conversationId)
-    await pauseWorkflow(manager, Date.now())
+    await advanceTestWorkflow(manager, store, "workflow-child", PAUSE)
     appendSessionFact(sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
       toolUseId: "workflow-tool", toolName: "workflow", input: { workflow_definition_id: "workflow", description: "Review" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
       executionMode: "background", traceKind: "subagent", childHasOwnViewport: true,
@@ -256,7 +241,7 @@ describe("SessionTranscriptProjection child indexes", () => {
     const { sessionId, conversationId } = await createChat()
     const { manager, memberId, member } = await publishMember(sessionId, conversationId)
     const start = store.read({ aggregateId: "workflow:workflow-child", types: ["attempt.started"] })[0]!.timestamp
-    await pauseWorkflow(manager, start + 4_000)
+    await advanceTestWorkflow(manager, store, "workflow-child", PAUSE, start + 4_000)
     const child: Extract<SessionEntry, { kind: "workflow-agent" }> = { ...entryRuntimeDefaults(() => [], start), kind: "workflow-agent", workflowId: "workflow-child", operations: null, runner: null, conversationId: member.conversationId, description: "Review", runnerState: "streaming", streamingStartedAt: start + 5_000 }
     const cache = createTranscriptProjectionCache({ reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), sessionStore: { get: (id) => id === memberId ? child : undefined }, projectRoot: baseDir })
     const pending: AnyBlock = {

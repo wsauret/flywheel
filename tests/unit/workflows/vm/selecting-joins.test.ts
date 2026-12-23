@@ -9,7 +9,8 @@ import { attemptScope } from "../../../../src/workflows/vm/transitions/list-tran
 import { queuedAttempts } from "../../../../src/workflows/vm/graph/structural-admission.js";
 import { CURRENT_PROPOSAL_ENCODING } from "../../../../src/workflows/control-facts/events.js";
 import { validateWorkflowBootstrap } from "../../../../src/workflows/vm/recovery/bootstrap-validation.js";
-import { failedAgents } from "../../../../src/workflows/vm/recovery/workflow-completion.js";
+import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js";
+import { readWorkflowCompletionEvidence } from "../../../../src/workflows/vm/recovery/workflow-completion.js";
 import { workflowTree } from "../../../../src/workflows/vm/view/view-tree.js";
 import { attemptOf, FINDINGS_CHECKS, FINDINGS_FILES, FINDINGS_REVIEWS, findingsAnswer, findingsWorkflow, mapSkills, VOTES_CHECKS, VOTES_REPORT, votesAnswer, votesWorkflow } from "./_map-fixtures.js";
 import { mapHost, SqliteVmDriver } from "./_sqlite-vm-driver.js";
@@ -331,7 +332,7 @@ describe("the Resume of a run whose item agent failed", () => {
     expect(launched.kind).toBe("failed");
     expect(launch.control.status).toBe("failed");
     expect(resumesFailedAgents(vm.events(), launch.control)).toBe(true);
-    expect(failedAgents(vm.events(), launch.queue!.attempts)).toEqual([{ name: "Review, item b", reason: "provider rejected the request" }]);
+    expect((await readWorkflowCompletionEvidence(asAsyncEventReadSurface(vm.store), vm.sessionId)).failedAgents).toEqual([{ name: "Review, item b", reason: "provider rejected the request" }]);
 
     expect((await mapHost(vm, "operator_resume", answer).run()).kind).toBe("completed");
     const { control, queue } = vm.freshViews();

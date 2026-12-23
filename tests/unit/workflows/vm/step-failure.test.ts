@@ -13,7 +13,8 @@ import type { WorkflowTransitionResult } from "../../../../src/workflows/vm/cont
 import type { WorkflowDefinition } from "../../../../src/workflows/schema/workflow-schema.js";
 import { testSkillRevision } from "../../../helpers/skill-fixtures.js";
 import { loadedWorkflow } from "../../../helpers/workflow-files.js";
-import { failedAgents, agentResults, workflowCompletionContent } from "../../../../src/workflows/vm/recovery/workflow-completion.js";
+import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js";
+import { readWorkflowCompletionEvidence, workflowCompletionContent } from "../../../../src/workflows/vm/recovery/workflow-completion.js";
 import { loadQueueFromEvents } from "../../../../src/workflows/vm/recovery/workflow-view.js";
 
 // A step that fails after its retries fails only itself, and the work that
@@ -246,12 +247,10 @@ describe("a Resume of a run that a failed step ended", () => {
     expect(control.attempts.map(({ definitionId, state }) => [definitionId, state._tag])).toEqual([["work", "completed"], ["review", "failed"], ["review", "completed"]])
     expect(store.events.filter(({ type }) => type === "attempt.started")).toHaveLength(3)
     // The parent's completion names no failed step once the step finished.
-    const queue = loadQueueFromEvents(store.events)
-    if (!queue) throw new Error("Expected the resumed workflow queue")
-    expect(failedAgents(store.events, queue.attempts)).toEqual([])
+    expect((await readWorkflowCompletionEvidence(asAsyncEventReadSurface(store), "session")).failedAgents).toEqual([])
   })
 
-  it("tells the parent which agent failed and that a Resume runs it again", () => {
+  it("tells the parent which agent failed and that a Resume runs it again", async () => {
     expect(runKind).toBe("failed")
     expect(failedControl.status).toBe("failed")
     expect(failedControl.graph.nodes.find(({ id }) => id === failedControl.attempts.at(-1)?.logicalNodeId)?.state._tag).toBe("failed")
@@ -259,10 +258,8 @@ describe("a Resume of a run that a failed step ended", () => {
     if (!queue) throw new Error("Expected the failed workflow queue")
     expect(queue.attempts.find(({ definitionId }) => definitionId === "review")?.toolUses).toBe(5)
     const content = workflowCompletionContent({
-      status: "failed", label: "Host sequential", sessionId: "session",
-      results: agentResults(failedEvents, queue), handoff: null, tree: queue.tree,
-      failedAgents: failedAgents(failedEvents, queue.attempts),
-      resumable: resumesFailedAgents(failedEvents, failedControl),
+      ...await readWorkflowCompletionEvidence(asAsyncEventReadSurface(createMemoryStore(failedEvents)), "session"),
+      status: "failed", label: "Host sequential", sessionId: "session", handoff: null,
     })
     expect(content).toContain(`1 agent failed: "Review" (fatal error - unauthorized).`)
     // The parent reads each agent's result, failed ones as such, in graph order.

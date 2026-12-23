@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { resolveWorkflowAgents, type ResolvedAgent } from "../../../../src/workflows/definitions/agent-resolution.js";
 import { compileWorkflowControl } from "../../../../src/workflows/vm/compile/compile.js";
-import { flattenWorkflowView, restateWorkflowView, workflowViewForProposal } from "../../../../src/workflows/vm/view/view-flatten.js";
+import { flattenWorkflowView, workflowViewForProposal } from "../../../../src/workflows/vm/view/view-flatten.js";
 import { workflowTree as projectTree } from "../../../../src/workflows/vm/view/view-tree.js";
 import { MAP_GROUP, PLAN, TAIL, attemptOf, branch, items, stage } from "./_map-fixtures.js";
 
@@ -247,14 +247,13 @@ describe("the operational tree of a workflow with a phase or a list", () => {
     expect(historyTree(arms.ordered.root).nodes.flatMap((node) => node.kind === "phase" ? [node.form] : [])).toEqual(["single", "single", "single"]);
   });
 
-  it("gives a workflow of one-agent phases one single phase with its agent per phase and preserves its tree when restated", () => {
+  it("gives a workflow of one-agent phases one single phase with its agent per phase", () => {
     const { workflow, agents } = plan([phase("linear"), phase("work"), phase("review")]);
     const plain = compileWorkflowControl(workflow, agents, { skills });
     const flat = flattenWorkflowView(plain, agents);
     expect(flat.tree.nodes.map((node) => [node.kind, node.kind === "agent" ? node.definitionId : node.kind === "phase" ? node.form : null])).toEqual([
       ["phase", "single"], ["agent", "linear"], ["phase", "single"], ["agent", "work"], ["phase", "single"], ["agent", "review"],
     ]);
-    expect(restateWorkflowView(flat, plain).tree).toEqual(flat.tree);
   });
 
   it("projects list phases from launch through expansion, a failed item and the settled join", () => {

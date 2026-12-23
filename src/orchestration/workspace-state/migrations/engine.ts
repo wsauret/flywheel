@@ -29,8 +29,8 @@
  *
  *  This module is the one migration engine. Passes that rewrite versioned
  *  facts call `migrateFactVersions`; a pass with its own repair shape (the
- *  definition-identity migration) composes the exported helpers instead of
- *  copying them. */
+ *  tool-content dedup) composes the exported helpers instead of copying
+ *  them. */
 
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
@@ -324,7 +324,7 @@ export function checkedThrough(db: Database, migrationId: string): number {
   `).get({ $id: migrationId })?.position ?? 0
 }
 
-export function headPosition(db: Database): number {
+function headPosition(db: Database): number {
   return db.query<{ position: number }, []>("select coalesce(max(position), 0) as position from event").get()?.position ?? 0
 }
 

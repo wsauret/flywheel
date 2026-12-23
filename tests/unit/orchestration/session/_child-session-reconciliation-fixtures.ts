@@ -29,7 +29,6 @@ interface SetupOptions {
   readonly taskInput?: { readonly summary?: string; readonly task_summary?: string }
   /** Publish the parent as a store written before `session.created` v4 would. */
   readonly historicalParent?: true
-  readonly historicalWorkflow?: true
   readonly refusal?: true
   readonly runtimeOrigin?: true
   readonly survey?: Parameters<typeof completedSurveyFacts>[0]
@@ -58,17 +57,6 @@ export async function setupWorkflowParent(store: LocalSqliteEventStore, projectR
   let conversationSequence = 0
   if (options.survey) facts = await completedSurveyFacts(options.survey, () => `survey-conversation-${++conversationSequence}`)
   if (options.rejectedContinuation) facts = historicalGatedCompletionFacts()
-  if (options.historicalWorkflow) {
-    store.append({
-      aggregateId: `session:child${suffix}`, sessionId: `child${suffix}`, type: "session.created", version: 5, actor: "flywheel", timestamp: Date.now(),
-      payload: { kind: "workflow", command: "workflow", workflowDefinitionId: "workflow", label: description, lifecycleState: "inactive", lastUpdated: new Date().toISOString(),
-        launchedFrom: { parentSessionId, conversationId: `conversation${suffix}`, workflowDefinitionId: "workflow", toolUseId, description } },
-    })
-    store.append({ aggregateId: `session:${parentSessionId}`, sessionId: parentSessionId, type: "session.child.linked", version: 1, actor: "flywheel", timestamp: Date.now(),
-      payload: { childSessionId: `child${suffix}`, lastUpdated: new Date().toISOString() } })
-    for (const fact of facts) store.append({ ...fact, aggregateId: `workflow:child${suffix}`, sessionId: `child${suffix}`, timestamp: Date.now() })
-    return { store, writer, parentSessionId, conversationId: `conversation${suffix}`, toolUseId, description }
-  }
   await publishHistory(manager, store, {
     id: `child${suffix}`,
     description,

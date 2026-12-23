@@ -22,14 +22,7 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
 import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-retirement.js"
 import { startRefusalOf } from "../../../../src/protocol/runtime/serve-handshake.js"
-import { retainedDefinitions, retainedProject } from "../../../fixtures/retired-workflows/retained-project.js"
-import { retiredFixtureWorkflow } from "../../../helpers/retired-fixture-briefs.js"
-import { retiredStepIdentity } from "../../../../src/workflows/control-facts/retired-step-grammar/retired-step-identity.js"
-import { retiredBuiltInDefinition } from "../../../../src/workflows/control-facts/retired-step-grammar/retired-built-in-definitions.js"
-import { prePhaseControl } from "./migrations/_pre-phase-control.js"
 import { LockRefusal } from "../../../../src/infra/process/locks/ownership-file-lock.js"
-import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js"
-import { workflowAggregateId } from "../../../../src/workflows/run/run-facts.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { startupPhase, type StartupReached } from "../../../../src/protocol/runtime/startup-steps.js"
@@ -267,13 +260,9 @@ describe("prepareWorkspaceState", () => {
     expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
   })
 
-  it("repairs readable control only and reruns upgrades only for new facts or changed passes", async () => {
+  it("reruns upgrades only for new facts or changed passes", async () => {
     const directories = makeWorkspace()
-    const dbFile = seededWorkspace(directories, (file) => {
-      seedIdentitylessWorkflowControl(file, "malformed-session")
-      seedLegacyWorkflowControl(file, "legacy-session")
-    })
-    const malformedBefore = workflowControlPayload(dbFile, "malformed-session")
+    const dbFile = seededWorkspace(directories, seedEarlierMemoryWrite)
 
     const open = () => {
       const upgrades: StartupReached[] = []
@@ -284,8 +273,7 @@ describe("prepareWorkspaceState", () => {
 
     const first = open()
     expect(first.length).toBeGreaterThan(1)
-    expectLegacyContextRepair(dbFile)
-    expect(workflowControlPayload(dbFile, "malformed-session")).toBe(malformedBefore)
+    expectMemoryWriteUpgradedOnce(dbFile)
     expect(first[0]!.label).toBe(`Upgrading stored facts, pass 1 of ${first.length}: agent input contracts`)
     const progress = startupPhase({ step: "stored-facts" }).progress
     for (const [index, phase] of first.entries()) {
@@ -362,13 +350,13 @@ describe("prepareWorkspaceState", () => {
     }
   })
 
-  it("repairs legacy control without appending adoption facts when two starts race", async () => {
+  it("upgrades each earlier fact once when two starts race", async () => {
     const directories = makeWorkspace()
-    const dbFile = seededWorkspace(directories, (file) => { seedLegacyWorkflowControl(file, "legacy-session") })
+    const dbFile = seededWorkspace(directories, seedEarlierMemoryWrite)
 
     await raceWithSecondStart(directories)
 
-    expectLegacyContextRepair(dbFile)
+    expectMemoryWriteUpgradedOnce(dbFile)
   })
 })
 
@@ -408,30 +396,24 @@ async function seedChatSession(baseDir: string, dbFile: string): Promise<void> {
   fs.rmSync(seedRoot, { recursive: true, force: true })
 }
 
-/** Workflow control as it was committed before definition identity covered
- *  composed skills and reachable personas. */
-function seedLegacyWorkflowControl(dbFile: string, sessionId: string): void {
-  const projectRoot = retainedProject()
-  const revision = retainedDefinitions(projectRoot).captureRevision()
-  const workflow = retiredFixtureWorkflow(revision, "debug", projectRoot)
-  const view = retiredBuiltInDefinition("debug")
-  if (!view) throw new Error("Test fixture needs the step-grammar view of the debug workflow")
-  // The control that the last build before phases compiled, under the
-  // identity that it recorded, at the sequence that its root counted.
-  const identity = retiredStepIdentity(view, workflow, resolveWorkflowAgents(workflow), { skills: revision.skills, personas: revision.personas })
-  const recorded = prePhaseControl("debug", identity)
-  const control = { ...recorded, aggregateSeq: recorded.aggregateSeq + 1 }
-  const { skills: _skills, personas: _personas, ...definitionIdentity } = identity
+/** A memory write as version 3 recorded it, without its changes. */
+function seedEarlierMemoryWrite(dbFile: string): void {
   const store = createSqliteEventStore(dbFile)
   try {
     store.append({
-      aggregateId: workflowAggregateId(sessionId),
-      type: "workflow.control.initialized",
-      version: 2,
+      aggregateId: "session:earlier",
+      type: "memory.written",
+      version: 3,
       timestamp: 1,
-      actor: "flywheel",
-      sessionId,
-      payload: { control: { ...control, issues: [], seals: [], definitionIdentity } },
+      actor: "agent",
+      sessionId: "earlier",
+      payload: {
+        target: "project",
+        action: "add",
+        origin: { kind: "agent", sessionId: "earlier" },
+        identity: { kind: "recorded", mutationId: "mutation-1" },
+        contentHash: "hash",
+      },
     })
   } finally {
     store.close()
@@ -447,7 +429,7 @@ type StartOutcome = "admitted" | "refused"
  *  two seconds (`acquireLockSyncIn`). A peer whose migrations hold the gate
  *  longer, as on a loaded machine, refuses the waiting start with a
  *  `LockRefusal` that clears itself, and that refusal changes nothing in the
- *  store. Either way the admitted start must repair the control in place. */
+ *  store. Either way the admitted start must upgrade the fact in place. */
 async function raceWithSecondStart(directories: ProjectDirectories): Promise<void> {
   const worker = new Worker(new URL("fixtures/prepare-workspace-state-worker.ts", import.meta.url), {
     workerData: { directories },
@@ -478,44 +460,13 @@ async function raceWithSecondStart(directories: ProjectDirectories): Promise<voi
   }
 }
 
-/** A staged control fact whose missing identity makes only that session unreadable. */
-function seedIdentitylessWorkflowControl(dbFile: string, sessionId: string): void {
-  const store = createSqliteEventStore(dbFile)
-  try {
-    store.append({
-      aggregateId: workflowAggregateId(sessionId),
-      type: "workflow.control.initialized",
-      version: 2,
-      timestamp: 1,
-      actor: "flywheel",
-      sessionId,
-      payload: { control: {} },
-    })
-  } finally {
-    store.close()
-  }
-}
-
-function workflowControlPayload(dbFile: string, sessionId: string): string {
+function expectMemoryWriteUpgradedOnce(dbFile: string): void {
   const db = new Database(dbFile, { readonly: true })
   try {
-    const row = db.query<{ payload: string }, [string]>(
-      "select payload from event where aggregate_id = ? and type = 'workflow.control.initialized'",
-    ).get(workflowAggregateId(sessionId))
-    if (!row) throw new Error(`Missing workflow control for ${sessionId}`)
-    return row.payload
-  } finally {
-    db.close()
-  }
-}
-
-function expectLegacyContextRepair(dbFile: string): void {
-  expect(JSON.parse(workflowControlPayload(dbFile, "legacy-session"))).toMatchObject({
-    control: { definitionIdentity: { skills: [], personas: [] } },
-  })
-  const db = new Database(dbFile, { readonly: true })
-  try {
-    expect(db.query("select 1 from event where type = 'workflow.definition_identity.migrated'").get()).toBeNull()
+    const payloads = (type: string) => db.query<{ version: number; payload: string }, [string]>("select version, payload from event where type = ?").all(type)
+      .map(({ version, payload }) => ({ version, payload: JSON.parse(payload) }))
+    expect(payloads("memory.written")).toMatchObject([{ version: 4, payload: { changes: { kind: "unrecorded" } } }])
+    expect(payloads("workspace.facts.migrated").filter(({ payload }) => payload.migrationId === "memory-written-v4")).toMatchObject([{ payload: { repaired: 1 } }])
   } finally {
     db.close()
   }

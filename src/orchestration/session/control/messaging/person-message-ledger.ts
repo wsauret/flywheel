@@ -3,7 +3,7 @@ import { normalizeChatInput, type ChatInputLike } from "../../../../infra/substr
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { workflowContextRecordsAddendum } from "../../../../workflows/context-bundle/context-projection.js"
 import { ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND } from "../../conversation/addressed-workflow-messages.js"
-import { QUEUED_USER_INPUT_IN_FLIGHT_KIND, RETAINED_INPUT_GAP_IN_FLIGHT_KIND } from "../../conversation/queued-user-inputs.js"
+import { QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../conversation/queued-user-inputs.js"
 import { conversationHoldsEntries } from "../../conversation/session-message-entries.js"
 import { owningChat } from "../../metadata/session-metadata-projection.js"
 import { returnedInputNoticeId } from "../../../../protocol/transcript/composer-returns.js"
@@ -24,11 +24,10 @@ export type PersonMessageRecord = "entry" | "cell" | "addendum" | "returned"
 const log = Log.create({ service: "person-message-ledger" })
 
 /** Where one conversation of `sessionId` holds the person's message keyed
- *  `key`, if it does. A retained gap is a held cell that a conversion set
- *  aside under its key, so it counts as a held cell too. */
+ *  `key`, if it does. */
 export async function conversationPersonMessage(reader: AsyncEventStateReadSurface, place: { readonly sessionId: string; readonly conversationId: string; readonly kind: "chat" | "subagent" | "workflow-agent" }, key: string): Promise<PersonMessageRecord | undefined> {
   if ((await conversationHoldsEntries(reader, place.conversationId, [key])).has(key)) return "entry"
-  if (await holdsCell(reader, place.sessionId, [QUEUED_USER_INPUT_IN_FLIGHT_KIND, RETAINED_INPUT_GAP_IN_FLIGHT_KIND], key)) return "cell"
+  if (await holdsCell(reader, place.sessionId, [QUEUED_USER_INPUT_IN_FLIGHT_KIND], key)) return "cell"
   if (place.kind !== "subagent") return undefined
   const parent = await owningChat(reader, place.sessionId)
   const noticeId = returnedInputNoticeId(place.sessionId, key)

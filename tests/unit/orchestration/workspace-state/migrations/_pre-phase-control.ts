@@ -1,17 +1,14 @@
 /** Workflow control as the last build before phases compiled it, and the
- *  control history that the legacy fixtures drove on it. The identity passes
- *  meet only rows that such a build wrote, so their fixtures stage these rows
- *  and compute only the recorded identity from the current definitions. The
- *  base build (301e51b8b) froze the rows in `golden/pre-phase-controls.json`:
- *  the compile of each shipped workflow and of the `dual-bind` project file,
- *  and two driven histories. Remove after 2027-04-30, together with the
- *  passes that these fixtures serve. */
+ *  control history that the legacy fixtures drove on it. The fixtures stage
+ *  these rows and compute only the recorded identity from the current
+ *  definitions. The base build (301e51b8b) froze the rows in
+ *  `golden/pre-phase-controls.json`: the compile of each shipped workflow and
+ *  of the `dual-bind` project file, and two driven histories. Remove together
+ *  with the reader of version 10 control. */
 
 import { Schema } from "effect"
 import type { EventPayload } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { WorkflowControlV10Schema } from "../../../../../src/workflows/control-facts/historical-codecs.js"
-import { normalizeWorkflowControlV10 } from "../../../../../src/workflows/control-facts/historical-normalization.js"
-import type { CommittedWorkflowControl } from "../../../../../src/workflows/control-facts/committed-control.js"
 import type { DefinitionIdentity } from "../../../../../src/workflows/control-facts/definition-identity.js"
 import frozen from "./golden/pre-phase-controls.json"
 
@@ -51,16 +48,6 @@ export function prePhaseControl(workflowId: string, definitionIdentity: Definiti
 export function prePhaseHistory(name: keyof typeof frozen.histories, definitionIdentity: DefinitionIdentity): PrePhaseHistory {
   const { facts, final } = frozen.histories[name]
   return { facts, final: decodeControl({ ...final, definitionIdentity }) }
-}
-
-const decodeRecorded = Schema.decodeUnknownSync(WorkflowControlV10Schema)
-
-/** The control of a staged initialized row in the current shape, under
- *  `definitionIdentity` in place of the recorded identity, which a pass may
- *  not have normalized yet. A test compares the attempts and the frontier of
- *  a staged run with those of its resume through it. */
-export function stagedControl(recorded: PrePhaseControl, definitionIdentity: DefinitionIdentity): CommittedWorkflowControl {
-  return normalizeWorkflowControlV10(decodeRecorded({ ...recorded, definitionIdentity }))
 }
 
 /** The initialized root of `control` at version 10, as the last build

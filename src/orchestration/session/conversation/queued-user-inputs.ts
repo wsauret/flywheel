@@ -19,12 +19,10 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
  *  in the commit that makes the message durable, and crash recovery restores
  *  whatever was never committed (ARCH-SUBSTRATE-024). */
 export const QUEUED_USER_INPUT_IN_FLIGHT_KIND = "chat.queued_user_input"
-export const RETAINED_INPUT_GAP_IN_FLIGHT_KIND = "chat.retained_input_gap"
 
 const log = Log.create({ service: "queued-user-inputs" })
 
 export interface QueuedUserInput extends ChatInput {
-  readonly retainedGap?: true
   /** Absent on held input written before explicit human provenance. */
   readonly origin?: "human"
   /** The in-flight cell key, minted at dispatch. Doubles as the recovered
@@ -128,8 +126,8 @@ export async function holdQueuedUserInput(
 
 /** Retires one cell outside an append: the user recalled the queued message
  *  back into the editor, so there is no commit for the retirement to ride. */
-export async function dropQueuedUserInput(writer: AsyncEventWriter, sessionId: string, key: string, retainedGap = false): Promise<void> {
-  await writer.dropInFlight(sessionId, retainedGap ? RETAINED_INPUT_GAP_IN_FLIGHT_KIND : QUEUED_USER_INPUT_IN_FLIGHT_KIND, key)
+export async function dropQueuedUserInput(writer: AsyncEventWriter, sessionId: string, key: string): Promise<void> {
+  await writer.dropInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND, key)
 }
 
 /** Decodes one queued human input without accepting another in-flight kind. */
@@ -244,9 +242,9 @@ export async function readWorkflowQueuedUserInputs(store: AsyncEventStateReadSur
 export async function readUnreadMessages(store: AsyncEventStateReadSurface, sessionId: string): Promise<QueuedUserInputCell[]> {
   const cells: QueuedUserInputCell[] = []
   const sources = await sessionMessageSources(store).replay()
-  for (const row of await readHeldInputRows(store, sessionId, [QUEUED_USER_INPUT_IN_FLIGHT_KIND, RETAINED_INPUT_GAP_IN_FLIGHT_KIND])) {
-    const cell = decodeQueuedUserInputCell(row.kind === RETAINED_INPUT_GAP_IN_FLIGHT_KIND ? { ...row, kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND } : row, sessionId)
-    if (cell) cells.push(recoveredInput(row.kind === RETAINED_INPUT_GAP_IN_FLIGHT_KIND ? { ...cell, retainedGap: true } : cell, sources))
+  for (const row of await readHeldInputRows(store, sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)) {
+    const cell = decodeQueuedUserInputCell(row, sessionId)
+    if (cell) cells.push(recoveredInput(cell, sources))
   }
   return cells
 }

@@ -25,7 +25,7 @@ export class SqliteAggregateSeqConflict extends Error {
   }
 }
 
-export interface SqliteEventInserter {
+interface SqliteEventInserter {
   stageSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void
   insertEventRows(events: readonly SqliteEventInsert[]): StoredFact[]
   /** In-flight recovery state written with no fact beside it, for the moment
@@ -409,9 +409,9 @@ function initializeSqliteEventStore(db: Database): void {
   db.exec("create table if not exists event_sequence (aggregate_id text primary key, seq integer not null)")
   createInFlightTable(db)
   // parent_event_id and caused_by_event_id hold only the causal links that
-  // releases before 2026-11-15 wrote. No append sets them. Two readers keep
-  // them: the workflow ownership migration (event-owner-transfer.ts) and the
-  // row read (event-row.ts), which shows historical links in event search.
+  // releases before 2026-11-15 wrote. No append sets them. The row read
+  // (event-row.ts) keeps them, because it shows historical links in event
+  // search.
   db.exec(`
     create table if not exists event (
       position integer primary key autoincrement,

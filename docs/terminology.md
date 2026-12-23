@@ -91,7 +91,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **session**: the runtime container for user-visible work, keyed by `sessionId`. Chats alone occupy navigation catalog rows and tabs; workflow and subagent sessions remain child runtime containers.
 - **live ownership**: the current parent binding that authorizes child control, completion, and deletion. Adoption changes this binding without rewriting the original launch.
 - **ancestry**: immutable creation, link, and adoption relationships used for inspection and request accounting, never deletion authority.
-- **runtime-origin invocation**: a tool invocation recorded by Flywheel for a person's launch or a migration reference, without fabricated provider identity. Stored invocations with a `headless` initiator remain readable.
+- **runtime-origin invocation**: a tool invocation recorded by Flywheel for a person's launch, without fabricated provider identity. Stored invocations of a migration reference or with a `headless` initiator remain readable.
 - **account service**: the resident `flywheel serve` process that owns the account socket, opens isolated project compositions on demand, and serves terminal, editor, browser, and paired-phone clients. It is the only interactive serving owner.
 - **Process initiation**: the explicit `on`, `off`, or `unavailable` state of the login-session installation that starts the account service. The user-facing spelling is title case. Retires: host installed, remote startup service.
 - **auth profile**: a named account credential scope identified by an immutable, lowercase profile ID. Session metadata persists the selected ID; the environment selector is a non-mutating effective override.

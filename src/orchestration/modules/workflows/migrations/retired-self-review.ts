@@ -31,8 +31,7 @@ export const RETIRED_SELF_REVIEW_QUEUE_UPGRADES: readonly FactUpgrade[] = [
  *  Representation only. The key named whether a step ran the self-review pass,
  *  which Flywheel removed, so no reader can act on it and dropping it states
  *  nothing new about the run. A session's definition identity still pins the
- *  hashes it recorded; the retired-self-review identity migration, not this
- *  pass, is what lets a paused workflow adopt bindings without the key.
+ *  hashes it recorded.
  *
  *  A row that is unreadable for another reason stays as it is. Older builds
  *  wrote rows that today's strict parser already refused before this pass

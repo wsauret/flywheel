@@ -222,18 +222,15 @@ describe("the erase of deleted chats", () => {
   })
 
   test("the store's newest row stays until another write follows it, so the store's position never moves back", async () => {
-    // A workflow of a release before run registration stands alone, and its queue marker follows its deletion marker.
+    // A write that settles after the deletion follows the deletion marker.
     const root = makeTmpDir()
     const dbPath = resolveEventStoreDbFile(root)
     const { deps, store } = makeDepsWithStore(root)
-    store.append({
-      aggregateId: "session:old", sessionId: "old", timestamp: 1, type: "session.created", version: 5, actor: "flywheel",
-      payload: { label: "Old", name: "Old", kind: "workflow", command: "workflow", workflowDefinitionId: "legacy", executionCwd: root, lifecycleState: "inactive", lastUpdated: new Date(1).toISOString() },
-    })
-    store.append({ aggregateId: "workflow:old", sessionId: "old", timestamp: 1, type: "queue.created", version: 9, actor: "flywheel", payload: { queue: { steps: [], cursor: 0, status: "running", mutationLog: [] } } })
     const manager = createSessionManager(deps)
+    await manager.createChat({ id: "old", name: "old" })
     await finalizeTestSessionDeletion(manager, "old")
-    expect(rows(dbPath).at(-1)?.type).toBe("queue.deleted")
+    store.append({ aggregateId: "session:old", sessionId: "old", timestamp: 1, type: "session.duration.recorded", version: 1, actor: "flywheel", payload: { accumulatedActiveMs: 1 } })
+    expect(rows(dbPath).at(-1)?.type).toBe("session.duration.recorded")
 
     expect(planDeletedSessionErase(root)).toEqual([])
     expect(eraseDeletedSessionsStep(dbPath, ["old"])).toBe(0)

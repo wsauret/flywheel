@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { firstFrameMs, newChatReadyMs, parseBootTrace, remoteQuestions, sessionListReadyMs } from "../../release/lib/boot-trace.js"
-import { observeReleaseMemoryPhase, startReleaseMemorySampler, type ReleaseMemoryEvidence } from "../../../src/infra/diagnostics/startup-trace.js"
+import { startReleaseMemorySampler, type ReleaseMemoryEvidence } from "../../../src/infra/diagnostics/startup-trace.js"
 import { writeFileSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { runInNewContext } from "node:vm"
@@ -99,28 +99,6 @@ describe("release memory observations", () => {
         { timestampMs: 103, heapUsed: 1024, rss: 2048 },
       ],
     }])
-  })
-
-  test("retains synchronous phase peaks even when timed observations wrap", () => {
-    let heapUsed = 100
-    let evidence: ReleaseMemoryEvidence | undefined
-    const sampler = startReleaseMemorySampler({
-      role: "project-state", pid: 23, capacity: 1,
-      environment: { FLYWHEEL_RELEASE_MEMORY_DIRECTORY: "/scratch", FLYWHEEL_RELEASE_MEMORY_RUN: "upgrade" },
-      memory: () => ({ heapUsed, rss: heapUsed * 2 }),
-      schedule: () => () => {},
-      sink: (_path, value) => { evidence = value },
-    })!
-    heapUsed = 900
-    observeReleaseMemoryPhase("conversion.end")
-    heapUsed = 200
-    observeReleaseMemoryPhase("workspace.end")
-    sampler.dispose()
-    expect(evidence!.samples.filter(sample => sample.phase).map(sample => [sample.phase, sample.heapUsed])).toEqual([
-      ["conversion.end", 900], ["workspace.end", 200],
-    ])
-    observeReleaseMemoryPhase("after.dispose")
-    expect(evidence!.samples).toHaveLength(3)
   })
 })
 

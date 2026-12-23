@@ -11,12 +11,9 @@ describe("release performance scenario sets", () => {
       ["startup-large", MEASURED_REPS, true],
       ["remote-attach", MEASURED_REPS, false],
       ["session-summary", 1, false],
-      ["workflow-agent-upgrade", 3, false],
     ])
-    expect(scenarioRows("startup", "baseline").map((row) => row.name)).toEqual(["startup-empty", "startup-large", "remote-attach", "workflow-agent-upgrade"])
-    expect(scenarioRows("startup", "candidate").map((row) => row.name)).toEqual(["startup-empty", "startup-large", "remote-attach", "session-summary", "workflow-agent-upgrade"])
-    expect(scenarioRows("startup", "candidate", "workflow-agent-upgrade").map(row => row.name)).toEqual(["workflow-agent-upgrade"])
-    expect(scenarioRows("startup", "baseline", "workflow-agent-upgrade").map(row => row.name)).toEqual(["workflow-agent-upgrade"])
+    expect(scenarioRows("startup", "baseline").map((row) => row.name)).toEqual(["startup-empty", "startup-large", "remote-attach"])
+    expect(scenarioRows("startup", "candidate").map((row) => row.name)).toEqual(["startup-empty", "startup-large", "remote-attach", "session-summary"])
   })
 
   test("the release set starts with the startup scenarios and adds every ceiling-bound scenario", () => {
@@ -26,7 +23,6 @@ describe("release performance scenario sets", () => {
       "startup-large",
       "remote-attach",
       "session-summary",
-      "workflow-agent-upgrade",
       "session-modal",
       "runner-reconciliation",
       "scroll",
@@ -78,7 +74,8 @@ describe("release performance scenario sets", () => {
 
   test("keeps the pinned workflow comparison separate from published startup and validates each role", () => {
     expect(scenarioRows("startup", "baseline", undefined, "published").map(row => row.name)).toEqual(["startup-empty", "startup-large", "remote-attach"])
-    expect(scenarioRows("startup", "baseline", undefined, "workflow").map(row => row.name)).toEqual(["workflow-agent-upgrade"])
+    expect(scenarioRows("startup", undefined, undefined, "workflow")).toEqual([])
+    expect(scenarioRows("release", "baseline", undefined, "workflow").map(row => row.name)).toEqual(["parallel-children", "parallel-workflow-agents"])
     for (const role of ["candidate", "baseline"] as const) {
       for (const row of scenarioRows("release", role, undefined, "workflow").filter(candidate => candidate.reps === 3)) {
         const metrics = Object.fromEntries((row.requiredMetrics?.("darwin", role) ?? []).map(key => [key, 1]))

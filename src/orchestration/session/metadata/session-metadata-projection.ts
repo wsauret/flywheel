@@ -2,7 +2,7 @@ import { HashMap, Option } from "effect"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { createEventProjection, parseProjectionFact, type EventProjection, type PositionedEventProjection } from "../../../infra/substrate/projection/event-projection.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
-import { CorruptEventRowError, type AsyncEventReadSurface, type AsyncEventStateReadSurface, type EventReader, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import { CorruptEventRowError, type AsyncEventReadSurface, type AsyncEventStateReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { canonicalRoleId, normalizeRoleAssignments } from "../../config/retired-config-names.js"
 import { normalizeRoleAssignmentSnapshot, recoverRoleAssignmentSnapshot, type ReplayedSession, type RoleAssignmentSnapshot } from "./schemas.js"
@@ -178,18 +178,10 @@ export function* sessionMetadataErrors(state: PerSessionMetadataState): Generato
   }
 }
 
-/** Recovers only fields that survive the strict metadata boundary. Async live
- * reads share one advancing workspace fold; synchronous migration readers
- * replay the requested aggregate from its start. */
-export function recoverSessionMetadata(reader: EventReader, sessionId: string): ReplayedSession | null
-export function recoverSessionMetadata(reader: AsyncEventReadSurface, sessionId: string): Promise<ReplayedSession | null>
-export function recoverSessionMetadata(reader: AsyncEventReadSurface | EventReader, sessionId: string): Promise<ReplayedSession | null> | ReplayedSession | null {
-  const query = {
-    aggregateId: `session:${sessionId}`,
-    types: SESSION_METADATA_FACT_TYPES,
-  }
-  if ("readTolerant" in reader) return foldRecoverableSessionMetadata(reader.readTolerant(query)).sessions[sessionId] ?? null
-  return recoverableMetadataProjection(reader).replay().then((state) => sessionMetadataStateOf(state, sessionId).sessions[sessionId] ?? null)
+/** Recovers only fields that survive the strict metadata boundary. Every read
+ * shares one advancing workspace fold. */
+export async function recoverSessionMetadata(reader: AsyncEventReadSurface, sessionId: string): Promise<ReplayedSession | null> {
+  return sessionMetadataStateOf(await recoverableMetadataProjection(reader).replay(), sessionId).sessions[sessionId] ?? null
 }
 
 function recoverableMetadataProjection(reader: AsyncEventReadSurface) {
