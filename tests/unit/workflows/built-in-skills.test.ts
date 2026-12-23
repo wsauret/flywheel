@@ -220,14 +220,18 @@ describe("bundled skill packages", () => {
 
     expect(lifecycle?.modelInvocable).toBe(true);
     expect(lifecycle?.trigger.length).toBeLessThanOrEqual(60);
-    expect(lifecycle?.body).toContain("merge-base --is-ancestor <published commit> HEAD");
-    expect(lifecycle?.body).toContain("An agent that another agent started creates no worktree");
-    expect(lifecycle?.body).toContain("The person never deals with this.");
+    expect(lifecycle?.body).toContain("git merge-base --is-ancestor");
+    expect(lifecycle?.body).toContain("Keep integration and cleanup ownership in the parent");
     expect(lifecycle?.body).not.toContain("load the `ship` skill");
-    // A refused update of the project's checkout replaces only a file that is proved not to hold the person's edits (ARCH-DIRECTORIES-028).
-    expect(lifecycle?.body).toContain("byte-identical to the published tip, or when you published it and it is byte-identical to the copy that you kept in your scratchpad at the start");
-    expect(lifecycle?.body).toContain("Leave the checkout as it is, and tell the person");
-    expect(lifecycle?.body).toContain("Use `git worktree remove <path>` without force");
+    // Every edit goes in a worktree, and the agents choose how to divide the work (PI-AGENT-178).
+    expect(lifecycle?.body).toContain("Every edit to a file that Git tracks is made in a worktree, never in the project's checkout");
+    expect(lifecycle?.body).toContain("How you divide the work is your choice");
+    // A refused update replaces only a file that the published tip already holds (ARCH-DIRECTORIES-028).
+    expect(lifecycle?.body).toContain("Any other file holds edits that are not yours. Leave the checkout as it is");
+    expect(lifecycle?.body).not.toContain("session scratch");
+    // Force removes only a check-only worktree whose every change is published or in the shared checkout (ARCH-DIRECTORIES-016).
+    expect(lifecycle?.body).toContain("byte-identical to the published commit or to the shared checkout; remove that worktree only with `git worktree remove --force <path>`");
+    expect(lifecycle?.body).toContain("Remove every worktree you created before you hand off or report");
     expect(lifecycle?.body).not.toMatch(/git (?:checkout --|reset --hard|stash|clean)/);
     expect(ship?.body).toContain("Leave uncommitted edits outside the supplied list untouched");
     expect(ship?.body).toContain("never use `--autostash`");

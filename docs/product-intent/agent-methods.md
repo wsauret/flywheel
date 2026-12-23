@@ -128,7 +128,7 @@ After verification and review, the working agent sends Ship its changed files an
 
 ## PI-AGENT-178: Agents change repositories in worktrees that the person never deals with
 
-Every change that an interactive chat or its agents make to a Git repository is made in a worktree. The chat starts in the project's checkout, creates the worktree, moves into it, starts its agents there or in further worktrees that it creates, publishes from it, and removes it. Agents do not mention worktrees to the person or ask about them. A chat works in place in a directory without Git history, on files that Git ignores, and when the person asks for uncommitted changes in their checkout. An unattended run works in place.
+Every edit that an interactive chat, its agents, or its workflows make to a file that Git tracks is made in a worktree. The agents choose how to divide the work among worktrees, so one chat can run and publish several pieces of work in parallel. The agent that creates a worktree removes it. Agents do not mention worktrees to the person or ask about them. Work happens in the project's checkout only without Git history, on files that Git ignores, or when the person asks for uncommitted changes there. An unattended run works in place.
 
 ## PI-AGENT-179: Published work arrives in the project's checkout
 

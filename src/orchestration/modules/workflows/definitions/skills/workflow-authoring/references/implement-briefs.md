@@ -33,7 +33,8 @@ The brief wires the phase. It does not teach the method. The `implementation` sk
 {{else}}
 - **Shape.** Default to one agent for one bounded unit. For several units with disjoint files, stream the build over the units and end with one verify loop (Skeleton). The `implementation` skill owns the verification of each unit.
 {{end}}
-- **Directory.** Launch from the chat's worktree, or with `cwd` at a worktree that you made for the run. Agents of one run share that directory and create no worktree. When units run at the same time, give each an `owns` list of files in its brief. A unit edits its own files and any file that no other unit owns, and returns a change that it needs in another unit's file in a `handed_over` output field, which a later phase or the chat applies. Keep edits to a shared registry, index, or README in one phase or in the chat, so the units stay file-disjoint and can run at the same time.
+- **Shared directory.** Agents of one run share the directory that it starts in, unless a unit has a worktree of its own. When units run at the same time, give each an `owns` list of files in its brief. A unit edits its own files and any file that no other unit owns, and returns a change that it needs in another unit's file in a `handed_over` output field, which a later phase or the chat applies. Keep edits to a shared registry, index, or README in one phase or in the chat, so the units stay file-disjoint and can run at the same time.
+- **Worktrees.** An agent that creates a Git worktree, for example a check-only one to run gates apart from the edits of its siblings, removes it before handoff. Give each build, repair, and verify output a `worktrees` list field: each worktree that the agent created, with removed, or kept and why.
 - **Base.** If HEAD moved since you explored, read each site that your notes name again before you launch, and pass the commit at launch as `base`. File and line notes are implementation design: an agent that finds a target moved locates it in the current tree and records a deviation, and escalates only when the move contradicts the Design intent.
 {{if:type:reviewer-uat}}
 - **Live-only units.** A unit that needs only a live check and no source edit goes to `reviewer-uat`. Defects it finds are follow-up work.
@@ -56,7 +57,7 @@ The brief wires the phase. It does not teach the method. The `implementation` sk
 {{if:type:reviewer-quality&type:reviewer-elegance&type:implementer}}
 For one unit, copy `examples/build-review-loop.workflow.yaml`: a build and review that each size their work, triage that ranks causes and assigns repair units, and one check per cause. A `group` join releases each confirmed repair unit once. One verifier runs the shared gates after all repairs, even when none ran. For several units with disjoint files, stream their builds and run the whole-tree gates once after every unit is done. Give each unit focused checks of its own files. Stream only units that the review method sizes for no reviewer; launch the single-unit example once for each unit that it sizes for review. Write each brief in full for the real task.
 {{else}}
-For several units with disjoint files, stream their builds: each unit builds at its own pace in the same directory, and one verify loop runs the whole-tree gates once after every unit is done. Give each unit focused checks of its own files, because a whole-tree gate that runs while other units edit judges their unfinished work. Stream only units that need no review, and give each other unit its own run that builds, reviews, and repairs it. Write each brief in full for the real task.
+For several units with disjoint files, stream their builds: each unit builds at its own pace in the same working tree, and one verify loop runs the whole-tree gates once after every unit is done. Give each unit focused checks of its own files, because a whole-tree gate that runs while other units edit judges their unfinished work. Stream only units that need no review, and give each other unit its own run that builds, reviews, and repairs it. Write each brief in full for the real task.
 {{end}}
 
 ```yaml
@@ -93,6 +94,7 @@ phases:
         deviations: { type: list, of: { type: string } }
         files: { type: list, of: { type: string } }
         handed_over: { type: list, of: { type: string } }
+        worktrees: { type: list, of: { type: string }, description: "Each worktree that you created: removed, or kept and why." }
   - repeat: { while: verify.open, max: 2 }
     phases:
       - phase: verify
@@ -115,6 +117,7 @@ phases:
                   evidence: { type: string, description: "What settles the verdict. If uncertain, name the missing proof and next check." }
                   verdict: { type: enum, values: [verified, failed, uncertain] }
             open: { type: list, max: 20, of: { type: string }, description: "Only confirmed failures in a changed file or a required handover, with the failed check and site." }
+            worktrees: { type: list, of: { type: string }, description: "Each worktree that you created: removed, or kept and why." }
       - phase: integrate
 {{if:type:implementer}}
         persona: implementer
@@ -122,8 +125,9 @@ phases:
         dependencies: [implementation]
 {{end}}
         reads: [build]
-        brief: Resolve only the open items you receive. Run every command of gates after a change.
+        brief: Resolve only the open items you receive. Run every command of gates after a change, and remove each worktree that you created before handoff.
         output:
           summary: "Changes and gate results. Carry forward any unresolved checks and what would settle them."
           fields:
+            worktrees: { type: list, of: { type: string }, description: "Each worktree that you created: removed, or kept and why." }
 ```

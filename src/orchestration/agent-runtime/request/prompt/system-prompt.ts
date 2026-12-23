@@ -101,6 +101,10 @@ function renderAgentAsset(text: string, name: AgentAssetName, has: CapabilityChe
  *  and workflow agents. */
 const SELF_DEBUG_GUIDELINE = "To debug session, workflow, or provider behavior, query session facts and traces with `flywheel events search` (see --help). Before you rerun completed background work after a missed notification, search its completion facts, its handoff facts, and `chat.entries.appended`; a completion fact can hold only a preview and a hash.";
 
+/** The one home of the worktree rule that both child-starting tools share (ARCH-CONTEXT-035). */
+const WORKTREE_OWNERSHIP_GUIDELINE = "When cwd targets a Git worktree, the parent keeps ownership of integrating and cleaning up that worktree.";
+const CHILD_STARTING_TOOLS: ReadonlySet<string> = new Set(["subagent", "workflow"]);
+
 /** An unattended chat completes one request for a client with no person available to answer questions
  *  (PI-AGENT-121): its final reply is the result, so it never ends with an offer of more work. A subagent and a
  *  workflow agent learn that they run unattended from their finishing section (`renderAgentGuidance`). */
@@ -216,6 +220,7 @@ export function buildSystemPromptParts(opts: BuildSystemPromptOptions): SystemPr
   const guidelines = [
     ...baseGuidelines,
     ...(selectedGuidelineIds === null && opts.selfDebug === true && hasShell ? [SELF_DEBUG_GUIDELINE] : []),
+    ...(tools.some((tool) => CHILD_STARTING_TOOLS.has(tool.name)) ? [WORKTREE_OWNERSHIP_GUIDELINE] : []),
   ];
   const toolContext = renderToolContext(tools, guidelines);
 

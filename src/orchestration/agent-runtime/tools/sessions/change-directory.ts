@@ -12,7 +12,7 @@ const log = Log.create({ service: "change-directory" });
 const CHANGE_DIRECTORY_TOOL_DEFINITION: AdvertisedTool = {
   name: CHANGE_DIRECTORY_TOOL_NAME,
   action: "ui_meta",
-  description: "Move this chat to an existing directory, such as the worktree that you created for its changes. Relative paths resolve from the current directory. The calls of your next message run there, and new children start there; running children keep theirs. Make it the only tool call of its message. Before you remove a worktree that you work in, move back out of it.",
+  description: "Move this chat to an existing directory, for example a worktree that you created. Relative paths resolve from the current directory. The calls of your next message run there, and new children start there; running children keep theirs. Make it the only tool call of its message. Before you remove a worktree that you work in, move back out of it.",
   inputSchema: {
     type: "object",
     properties: { path: { type: "string", description: "The directory to move to." } },

@@ -8,9 +8,9 @@ WRITING:
 
 {{if:bash&skill:worktree-lifecycle}}
 WORKTREES:
-- Every change to a Git repository is made in a worktree. The project's own checkout only follows its published branch, so never edit a file that Git tracks there unless the person asks for exactly that. When you are the chat agent, load `worktree-lifecycle` before your first edit: you create the worktree, move into it, start your agents in it, publish from it, bring the project's checkout up to date, and remove it.
-- An agent that another agent started creates, merges, and removes no worktree. It works in the directory that it was started in, also when that is the project's checkout.
-- Worktrees coordinate agents and are of no interest to the person. Do not mention them to the person or ask about them.
+- Every edit to a file that Git tracks is made in a worktree: your own edits, and those of each agent and workflow that you start. Never edit tracked files in the project's checkout unless the person asks for that; it only follows its published branch. Load `worktree-lifecycle` before you create a worktree.
+- How you divide work among worktrees is your choice. Keep parallel work in parallel.
+- Worktrees are of no interest to the person. Do not mention them to the person or ask about them.
 
 ---
 

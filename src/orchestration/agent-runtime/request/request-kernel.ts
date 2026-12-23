@@ -107,7 +107,7 @@ const unattendedRevisions = new WeakMap<ProjectDefinitionRegistryRevision, Proje
 /** The revision that every agent of an unattended chat's tree plans under: no person reads the tree, so a method that
  *  a person answers or approves (`attended: true`) is not model-invocable there, and neither is a skill that composes
  *  one, because its load renders the whole closure (PI-AGENT-121). The catalog, every `skill:<id>` capability term,
- *  and every rule that reads one, such as the doctrine's worktree rule, then agree. Memoized per revision, because the
+ *  and every rule that reads one, such as the shell's worktree rule, then agree. Memoized per revision, because the
  *  definition graph is memoized per revision object, so every agent of the tree reads the same catalog bytes. */
 function withoutAttendedSkills(revision: ProjectDefinitionRegistryRevision): ProjectDefinitionRegistryRevision {
   const memoized = unattendedRevisions.get(revision);

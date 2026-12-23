@@ -89,7 +89,7 @@ describe("the workflow-authoring reference", () => {
   it("carries gaps through repair even when the verifier has no further edits to request", async () => {
     const verify = exampleOutput(buildReview, "verify")
     const repair = exampleOutput(buildReview, "refix")
-    const draft = { criteria: ["save: device check pending"], deviations: [], files: ["editor.ts"] }
+    const draft = { criteria: ["save: device check pending"], deviations: [], files: ["editor.ts"], worktrees: [] }
     const gap = { check: "save", expected: "The draft reopens.", observed: "No device.", evidence: "Reopen the draft on a device.", verdict: "uncertain" }
     const failure = { check: "cancel", expected: "Cancel retains edits.", observed: "The edit disappeared.", evidence: "editor.ts:12 clears the draft.", verdict: "failed" }
     const open = [{ group: "editor.ts", owns: ["editor.ts", "editor.test.ts"], repairs: ["cancel: retain the draft at editor.ts:12"] }]
@@ -98,7 +98,7 @@ describe("the workflow-authoring reference", () => {
     expect(await verify({ ...draft, summary: "Cancel loses data.", open: [...open, ...open], results: [failure, gap] }))
       .toMatchObject({ ok: false, problems: [{ path: "open" }] })
     const unresolved = ["save: no device. Reopen the draft on a device."]
-    const fixed = await repair({ summary: "Fixed cancel.", files: ["editor.ts"], deviations: [], resolved: ["Retain edits on cancel."], unresolved })
+    const fixed = await repair({ summary: "Fixed cancel.", files: ["editor.ts"], deviations: [], resolved: ["Retain edits on cancel."], unresolved, worktrees: [] })
     expect(fixed).toMatchObject({ ok: true, notes: [], payload: { files: ["editor.ts"], unresolved } })
     const pass = { ...failure, observed: "The edit remained.", evidence: "The reopened draft contains the edit.", verdict: "verified" }
     expect(await verify({ ...draft, summary: "Cancel retains edits. Save is unverified.", open: [], results: [pass, gap] }))

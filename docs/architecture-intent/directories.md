@@ -84,16 +84,15 @@ The definition-override baseline manifest lives under the account data root so t
 
 A benchmark trial maps both the project root and the execution directory to the workspace that the benchmark harness supplies for that trial, and its settings, persistent processes included, come from the trial's Flywheel config. A trial never runs in the live checkout: its workspace holds a copy of the task's fixture source. That source is a pinned commit limited to an explicit list of paths, the files inside the task, or an empty tree. The trial's store is exported as evidence only after the headless host settles, and that export is a copy, not another durable authority.
 
-## ARCH-DIRECTORIES-016: The chat owns the lifecycle of every worktree
+## ARCH-DIRECTORIES-016: The agent that makes a worktree owns its lifecycle
 
-A Git worktree changes only execution placement, never directory authorities. The chat creates each worktree of its work, for itself and for the agents that it starts, and owns its verification, durable publication, integration proof, and cleanup. An agent that another agent started creates none, and owns only its assigned edits and verification in the directory that it was given. The chat removes the worktree before it reports. Only a worktree with unpublished work stays, and the chat's checkpoint says why: an uncommitted or untracked change, or a commit on no remote branch.
+A Git worktree changes only execution placement, never directory authorities. The agent that creates or adopts a worktree owns its verification, durable publication, integration proof, and cleanup, and a child given the worktree owns only its assigned edits and verification. The owner removes the worktree before it hands off or reports, and never passes it to a parent or the person. Only a worktree with unpublished work stays, and the owner records why: an uncommitted or untracked change, or a commit on no remote branch. A worktree whose every change matches a published commit or the shared checkout is integrated.
 
 Because: No lost diffs is stronger than unconditional removal.
-Not: Several agents that edit one checkout and publish each other's changes in whole files.
 
-## ARCH-DIRECTORIES-028: The chat that publishes also updates the project's checkout
+## ARCH-DIRECTORIES-028: The agent that publishes from a worktree also updates the local checkout
 
-After publication from a worktree, the chat brings the project's checkout to the published tip by a fast-forward, while that checkout is on the destination branch. It resolves a refused fast-forward instead of leaving it. It replaces only a file that is byte-identical to the published commit, or a published file that is byte-identical to the copy that the work started from.
+After publication from a worktree, its owner brings the local checkout of the branch to the published tip by a fast-forward. It resolves a refused fast-forward instead of leaving it. It replaces only a file that is byte-identical to the published tip.
 Because: A refused update that nobody owned leaves a checkout behind its branch, and a service that restarts from it runs old code.
 
 ## ARCH-DIRECTORIES-027: A chat moves through one recorded action

@@ -50,13 +50,14 @@ phases:
   - phase: build
     persona: implementer
     subagents: [implementer]
-    brief: Deliver the unit that the design at design_path states. Size it by the sizing rule of the implementation skill; your output accounts for the whole unit, including each part that you delegate. Everything below its intent is design that you may revise; record each revision as a deviation. Escalate a choice that belongs to the person, or evidence that contradicts the Design intent, to your parent. Search the tests for each symbol, field, and text that you remove or rename, and update each hit. Before handoff, run every command of gates and fix each failure in a file that you changed.
+    brief: Deliver the unit that the design at design_path states. Size it by the sizing rule of the implementation skill; your output accounts for the whole unit, including each part that you delegate. Everything below its intent is design that you may revise; record each revision as a deviation. Escalate a choice that belongs to the person, or evidence that contradicts the Design intent, to your parent. Search the tests for each symbol, field, and text that you remove or rename, and update each hit. Before handoff, run every command of gates and fix each failure in a file that you changed. Remove each worktree that you created before handoff.
     output:
       summary: "What changed, each warning, and each file that needs a careful review."
       fields:
         criteria: { type: list, of: { type: string }, description: "One entry per criterion id: done with observation and evidence, replaced by named work, deviated with reason and risk, or uncertain with missing proof and the next check." }
         deviations: { type: list, of: { type: string }, description: "Each material deviation: the original choice, the evidence, the replacement, and its verification. Also each material choice that the brief left open, with the option taken and why." }
         files: { type: list, of: { type: string }, description: "Every repository file that the unit changed or created." }
+        worktrees: { type: list, of: { type: string }, description: "Each worktree that you created: removed, or kept and why." }
   - phase: review
     reads: [build]
     agents:
@@ -142,6 +143,7 @@ phases:
       If another unit also names an owned file, or a repair depends on another unit, report the dependency and affected files in unresolved. Do not make the coupled edit in this round.
       Escalate a fix that would change Design intent to your parent.
       Run focused checks for your edits. Leave shared gates to verify.
+      Remove each worktree that you create.
     output:
       summary: "What this repair changed, what its focused checks showed, and which files need a careful review."
       fields:
@@ -149,6 +151,7 @@ phases:
         files: { type: list, of: { type: string }, description: "Only files this repair changed." }
         resolved: { type: list, of: { type: string }, description: "Each assigned cause id or follow-up check that this repair resolved, with evidence." }
         unresolved: { type: list, of: { type: string }, description: "Assigned work left open, with its reason and next check or dependency." }
+        worktrees: { type: list, of: { type: string }, description: "Each worktree that you created: removed, or kept and why." }
   - repeat: { while: verify.open, max: 2 }
     phases:
       - phase: verify
@@ -195,6 +198,7 @@ phases:
                   group: { type: string, description: "The first path in owns when sorted by path." }
                   owns: { type: list, min: 1, of: { type: string }, description: "Every repository-relative path this unit may edit, including tests. No path may appear in two units." }
                   repairs: { type: list, min: 1, of: { type: string }, description: "The failed checks that justify this repair, with their check ids and sites." }
+            worktrees: { type: list, of: { type: string }, description: "Each worktree that you created: removed, or kept and why." }
       - phase: refix
         over: verify.open
         label: group

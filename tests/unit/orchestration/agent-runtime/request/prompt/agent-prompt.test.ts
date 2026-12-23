@@ -250,3 +250,21 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
     expect(prompt).not.toContain("as a top-level key of the input");
   });
 });
+
+describe("buildSystemPrompt subagent guidance", () => {
+  test("states worktree ownership once when the subagent tool is loaded", () => {
+    const prompt = buildSystemPrompt(promptOptions({
+      promptKind: "chat",
+      tools: specs("bash", "read", "subagent"),
+    }));
+    expect(prompt.split("When cwd targets a Git worktree, the parent keeps ownership of integrating and cleaning up that worktree.")).toHaveLength(2);
+  });
+
+  test("omits worktree ownership without a child-launching tool", () => {
+    const prompt = buildSystemPrompt(promptOptions({
+      promptKind: "chat",
+      tools: specs("bash", "read"),
+    }));
+    expect(prompt).not.toContain("Git worktree");
+  });
+});

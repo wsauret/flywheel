@@ -63,14 +63,14 @@ describe("commit publication prompt contract", () => {
   });
 
   // The rule sends a chat to the worktree method, so it renders only where the shell and that skill exist (PI-AGENT-178).
-  it("requires worktrees, owned by the chat and hidden from the person, only where an agent can load the method", () => {
+  it("requires a worktree for every edit, hidden from the person, only where an agent can load the method", () => {
     const render = (terms: readonly string[]) => renderSystemPrompt(buildSystemPrompt(promptOptions({
       corePrompt: "core", engineeringDoctrine, promptKind: "chat", tools: [], capabilities: (term) => terms.includes(term),
     })));
     const rule = render(["bash", "skill:worktree-lifecycle"]);
-    expect(rule).toContain("Every change to a Git repository is made in a worktree.");
-    expect(rule).toContain("load `worktree-lifecycle` before your first edit");
-    expect(rule).toContain("An agent that another agent started creates, merges, and removes no worktree.");
+    expect(rule).toContain("Every edit to a file that Git tracks is made in a worktree: your own edits, and those of each agent and workflow that you start.");
+    expect(rule).toContain("Load `worktree-lifecycle` before you create a worktree");
+    expect(rule).toContain("How you divide work among worktrees is your choice.");
     expect(rule).toContain("Do not mention them to the person or ask about them.");
     for (const terms of [["bash"], ["skill:worktree-lifecycle"]]) expect(render(terms)).not.toContain("WORKTREES:");
   });
