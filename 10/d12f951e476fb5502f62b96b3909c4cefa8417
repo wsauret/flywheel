@@ -1,0 +1,87 @@
+docs/architecture.md
+  s_87a060f01c97fa::t_3ce411b0d9578c 261-269
+src/cli/subcommands.ts
+  s_87a060f01c97fa::t_d54197b5a3d061 90
+src/infra/substrate/store/conversation-fts.ts
+  s_87a060f01c97fa::t_c6e9d5540426ad 220-221,240
+src/infra/substrate/store/fact-retention-registry.ts
+  s_87a060f01c97fa::t_d9050aa6e6d3c0 328-353
+src/orchestration/module-contract/module-seams.ts
+  s_87a060f01c97fa::t_f367baa7bff2c1 81-84
+src/orchestration/modules/subagents/history/open-run-candidates.ts
+  s_87a060f01c97fa::t_1091c8677aecbd 5-6,22-25
+src/orchestration/modules/workflows/run-facts.ts
+  s_87a060f01c97fa::t_f4315a6b16335d 9,13-16
+src/orchestration/modules/workflows/runs/run-record.ts
+  s_87a060f01c97fa::t_53ef73718ea0ae 3-4,7,18-19,38-40,56,86-92,94,105,112-117,129-147,176-185,219
+src/orchestration/session/control/children/child-reconciliation-index.ts
+  s_87a060f01c97fa::t_e6e3de92c3d3e1 1,62
+src/orchestration/session/control/children/child-session-deletion.ts
+  s_87a060f01c97fa::t_0847d8bf98c947 126-134
+src/orchestration/session/control/messaging/session-input-delivery.ts
+  s_87a060f01c97fa::t_8b6bee402811ef 3,519-534,548
+src/orchestration/session/manager.ts
+  s_87a060f01c97fa::t_a5156246eb0c04 13,516
+src/orchestration/session/metadata/catalog/session-metadata-store.ts
+  s_87a060f01c97fa::t_643f1d88d31382 1-2,163-177
+src/orchestration/session/metadata/catalog/session-subtree.ts
+  s_87a060f01c97fa::t_a70d615cfaf619 4,83-84
+src/orchestration/session/metadata/catalog/session-summary-index.ts
+  s_87a060f01c97fa::t_431d7f697c7817 2-3,91-94,270-271,274,290-291,334-335,351,367-369,468,472
+src/orchestration/session/metadata/catalog/stored-ownership.ts
+  s_87a060f01c97fa::t_d04bef9d0fcba4 1-104
+src/orchestration/session/metadata/session-metadata-projection.ts
+  s_87a060f01c97fa::t_e7ff59d2995e51 7,9,52-57,62-74,270-271,276-277,361,365-371,410-412,419-420
+src/orchestration/session/metadata/workflow-run-record.ts
+  s_87a060f01c97fa::t_9564160dc08214 49-50
+src/orchestration/session/persistence/storage/deleted-session-erase.ts
+  s_87a060f01c97fa::t_989857d4e929d4 8-10,34,58-64,158
+src/orchestration/workspace-state/migrations/engine.ts
+  s_87a060f01c97fa::t_7e21644bb4fa0c 274,285,293,411
+src/orchestration/workspace-state/migrations/retired-format-chats.ts
+  s_87a060f01c97fa::t_94c7912c705dfa 1-259
+src/orchestration/workspace-state/workspace-state.ts
+  s_87a060f01c97fa::t_164f1bd0b0b80d 8,79-82,91,94-105,108
+tests/fixtures/create-tolerant-reprojection-workspace.ts
+  s_87a060f01c97fa::t_c087dfefe89263 7,24,72-74,77
+tests/fixtures/session-summary-history.ts
+  s_87a060f01c97fa::t_6e08cf543a0211 2-3,92,246-251,265-286,289,292-294,297,300,308
+tests/release/budgets.json
+  s_87a060f01c97fa::t_5029a602515cd5 20
+tests/release/fixtures/generate-store.ts
+  s_87a060f01c97fa::t_89430cb533fa92 381
+tests/release/scenarios/session-summary.ts
+  s_87a060f01c97fa::t_5552efc3608f3a 165-166,169-170,173
+tests/unit/infra/substrate/store/conversation-recall-search.test.ts
+  s_87a060f01c97fa::t_dd6dee2e119c69 229-243
+tests/unit/infra/substrate/store/fact-retention-registry.test.ts
+  s_87a060f01c97fa::t_5946d711feacf8 2,4-5,37-46
+tests/unit/orchestration/modules/subagents/subagent-child-recovery.test.ts
+  s_87a060f01c97fa::t_d9b2bd81b9b295 197-205
+tests/unit/orchestration/modules/workflows/runs/run-record.test.ts
+  s_87a060f01c97fa::t_3aee6cd86332f6 62-82
+tests/unit/orchestration/session/control/children/child-session-deletion.test.ts
+  s_87a060f01c97fa::t_59cf58acbd1423 57-87
+tests/unit/orchestration/workspace-state/migrations/retired-format-chats.test.ts
+  s_87a060f01c97fa::t_fa8c6e53a3beaf 1-392
+tests/unit/orchestration/workspace-state/workspace-state.test.ts
+  s_87a060f01c97fa::t_8f7569ad71588e 253
+tests/unit/release/generate-store.test.ts
+  s_87a060f01c97fa::t_081c5c21646a88 16-17,149-150
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "10d12f951e476fb5502f62b96b3909c4cefa8417",
+  "prompts": {},
+  "sessions": {
+    "s_87a060f01c97fa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b3aae68a-2a75-4d19-8405-c16469cb4179",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
