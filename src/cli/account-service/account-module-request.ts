@@ -2,9 +2,8 @@ import { createAccountModuleAnswerReader, type AccountModuleAnswerHandler } from
 
 /** One `module` attach: writes its preface and reads answers until the
  *  service ends the request. A close before the first byte cannot say why on
- *  the wire: a service refuses an attach it cannot read by closing it, which
- *  is what an older build does with the `module` intent, and a current
- *  service that accepted the request and then exited closes the same way. */
+ *  the wire: a service closes an attach it refuses, and one that accepted the
+ *  request and then exited closes the same way. */
 export function requestAccountModule(socketPath: string, preface: Uint8Array, onAnswer: AccountModuleAnswerHandler): Promise<void> {
   const reader = createAccountModuleAnswerReader()
   return new Promise((resolve, reject) => {
@@ -37,7 +36,7 @@ export function requestAccountModule(socketPath: string, preface: Uint8Array, on
         close() {
           finish(undefined, new Error(answered
             ? "The account service closed before it ended the request."
-            : "The account service closed before it answered. A running service of an older build that does not accept this request is a likely cause: run /restart in a Flywheel terminal to restart it, then run this command again."))
+            : "The account service closed before it answered."))
         },
       },
     }).catch((error: unknown) => { finish(undefined, error) })

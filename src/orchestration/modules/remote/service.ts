@@ -10,7 +10,6 @@ import { createRemoteAccess, type RemoteAccess } from "./remote-access.js"
 import { accountServicePlatform, createAccountServiceInstallation } from "../../app-service/account/installation/account-service-installation.js"
 import { createRemoteNotifier } from "./remote-notifier.js"
 import { relaySocketServerLayer } from "./relay-socket-server.js"
-import { retiredServiceInstallation } from "./account-relay-service.js"
 import { servedClientOf } from "./relay-control-channel.js"
 
 export interface RemoteService extends ModuleServiceInstance {
@@ -48,7 +47,7 @@ export function createRemoteService(services: AccountProjectModuleServices, fact
       ...(services.webClient === undefined ? {} : { client: servedClientOf(services.webClient) }),
       ...(services.accountModuleFaults === undefined ? {} : { accountModuleFaults: services.accountModuleFaults }),
       projectRegistry: services.projectRegistry,
-      installation: createAccountServiceInstallation(() => accountServicePlatform({ userDataRoot, accountHome, retired: [retiredServiceInstallation], runCommand: ownedCommandRunner(services.launcher) })),
+      installation: createAccountServiceInstallation(() => accountServicePlatform({ userDataRoot, accountHome, runCommand: ownedCommandRunner(services.launcher) })),
       publish: (patch) => { if (admitted && services.enabled() && !closed) services.publish(patch) },
       notify: (episode) => { if (admitted && services.enabled() && !closed) void services.notify(episode) },
     })

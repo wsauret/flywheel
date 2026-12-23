@@ -8,7 +8,6 @@ import {
   type SystemMessageOptions,
   type WatchCommandSeed,
   type ToolEntry,
-  type ToolPresentation,
   type UserMessageImage,
   type UserMessageBlock,
   type MessageSender,
@@ -440,16 +439,6 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     this.insertBlock({ kind: "divider", id: id ?? this.mintId(), label, timestamp });
     this.enforceBlocksCap();
     this.notifyChange();
-  }
-  pushTool(name: string, presentation: ToolPresentation, timestamp: number, diff?: string, filetype?: string, content?: string, linkUri?: string, streaming?: boolean): number {
-    return this.pushStandaloneToolEntry({
-      kind: "tool", id: this.mintId(), name, presentation, timestamp,
-      status: streaming ? "streaming" : "pending",
-      ...(linkUri ? { linkUri } : {}),
-      ...(diff ? { diff } : {}),
-      ...(content ? { content } : {}),
-      ...(filetype ? { filetype } : {}),
-    });
   }
   pushStandaloneToolEntry(tool: ToolEntry): number {
     if (!tool.personShell) this.completeThinking(tool.timestamp);

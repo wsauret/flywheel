@@ -380,63 +380,6 @@ describe("account runtime attach", () => {
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 
-  test("waits for the published v0.0.9 service poll when cutover is unsupported", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-attach-legacy-cutover-"))
-    let probes = 0
-    let launches = 0
-    try {
-      const attach = createAccountRuntimeAttach({
-        projectRoot: root,
-        executionCwd: root,
-        accountHome: root,
-        userDataRoot: join(root, ".flywheel"),
-        allowPersistentProcesses: true,
-      }, {
-        isRuntimeListening: async () => {
-          probes += 1
-          return probes < 3
-        },
-        readRuntimeIdentity: () => ({ pid: 1, holder: { kind: "without-identity", pid: 1 }, version: "0.0.9", protocolVersion: RUNTIME_PROTOCOL_VERSION, buildId: "old" }),
-        installedBuildId: () => "current",
-        requestReplacement: async () => { throw new Error("connection closed") },
-        sleep: async () => {},
-        launchRuntime: async () => { launches += 1 },
-      })
-
-      await attach.ensure(() => {})
-
-      expect(probes).toBe(3)
-      expect(launches).toBe(1)
-    } finally { rmSync(root, { recursive: true, force: true }) }
-  })
-
-  test("keeps a published v0.0.9 service when work outlives its next build poll", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-attach-legacy-busy-"))
-    let now = 0
-    let launches = 0
-    try {
-      const attach = createAccountRuntimeAttach({
-        projectRoot: root,
-        executionCwd: root,
-        accountHome: root,
-        userDataRoot: join(root, ".flywheel"),
-        allowPersistentProcesses: true,
-      }, {
-        isRuntimeListening: async () => true,
-        readRuntimeIdentity: () => ({ pid: 1, holder: { kind: "without-identity", pid: 1 }, version: "0.0.9", protocolVersion: RUNTIME_PROTOCOL_VERSION, buildId: "old" }),
-        installedBuildId: () => "current",
-        requestReplacement: async () => { throw new Error("connection closed") },
-        sleep: async () => {},
-        now: () => { now += 70_000; return now },
-        launchRuntime: async () => { launches += 1 },
-      })
-
-      await attach.ensure(() => {})
-
-      expect(launches).toBe(0)
-    } finally { rmSync(root, { recursive: true, force: true }) }
-  })
-
   test("asks another build to retire whatever protocol it speaks and waits out its work when it cannot serve this client", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-attach-older-protocol-"))
     const events: string[] = []

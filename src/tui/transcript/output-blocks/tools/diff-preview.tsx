@@ -2,7 +2,6 @@
 
 import { TOOL_PREVIEW_LINE_LIMIT, type DiffOmission, type ProvisionalDiffFile } from "@infra/substrate/events/output-blocks"
 import type { MutationDiff } from "@infra/substrate/file-mutations/mutation-diff.js"
-import { diffOmittedLinesForFile } from "../../../../protocol/transcript/diff-omission.js"
 import { RGBA, ScrollBoxRenderable, StyledText, bg as stBg, fg as stFg, type BoxRenderable, type TextChunk } from "@opentui/core"
 import { renderHunk, renderTypedDiffRows, type DiffSyntaxHighlighter } from "@tui/adapters/color-diff"
 import { parseUnifiedDiff, type Hunk, type TypedDiffRow } from "@tui/adapters/diff-parser"
@@ -180,8 +179,9 @@ export function DiffPreview(props: DiffPreviewProps) {
     }
   })
 
+  // The wire edge cuts the diff's tail, so the last file states the lines it omitted.
   const fileRemoteOmittedLines = (index: number): number =>
-    diffOmittedLinesForFile(props.diffOmission, index, props.parsed.files.length)
+    index === props.parsed.files.length - 1 ? props.diffOmission?.omittedLines ?? 0 : 0
 
   const fileRows = (file: DiffFile, highlightSyntax: DiffSyntaxHighlighter | undefined, diffColors: ReturnType<typeof colors>): PreviewLine[] =>
     [

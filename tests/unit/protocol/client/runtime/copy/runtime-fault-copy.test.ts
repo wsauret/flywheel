@@ -14,18 +14,8 @@ describe("runtime notice copy", () => {
     })
   })
 
-  // `flywheel kill` clears neither of these, so a notice that asked for it
-  // would name a remedy that does not work.
-  test("a start that an earlier release's empty claim holds names the claim, says that it clears itself, and asks for no reset", () => {
-    const path = "/Users/me/.flywheel/serve/serve.start.lock.reclaim.9a77c488"
-    const copy = runtimeFaultCopy({ kind: "faulted", since: 1, cause: "Failed to acquire lock 'serve.start.lock' after 9 attempts", refusal: { kind: "claim-settling", path } }, "installed")
-    expect(copy).toMatchObject({
-      tone: "warning",
-      title: "Flywheel's background service is waiting to start: an earlier version of Flywheel left an empty start claim.",
-      remedy: `The claim clears itself once it is 10 minutes old, and Flywheel can start after that. The claim is \`${path}\`.`,
-    })
-  })
-
+  // `flywheel kill` does not clear this, so a notice that asked for it would
+  // name a remedy that does not work.
   test("a start that its address refuses names the address and says to fix its permissions or remove it, and asks for no reset", () => {
     const path = "/Users/me/.flywheel/serve/serve.sock"
     const copy = runtimeFaultCopy({ kind: "faulted", since: 1, cause: "the account service address answered EACCES to a connection", refusal: { kind: "address-access", path, code: "EACCES" } }, "dev")

@@ -66,7 +66,7 @@ const capabilities: HostCapabilities = {
   writeClipboardText: (text) => request({ name: "writeClipboardText", text }),
   openFile: (path, executionCwd) => request({ name: "openFile", path, executionCwd }),
   openExternal: (url) => request({ name: "openExternal", url }),
-  replacement: editorClientReplacement(request, Number(root.dataset.hostContract), generation),
+  replacement: editorClientReplacement(request, generation),
   // Only the extension can start the runtime; it answers once one listens.
   ensureRuntime: () => request({ name: "ensureRuntime" }),
   commands: {

@@ -101,10 +101,8 @@ const UNEXPECTED_EXIT_SUFFIX = ".unexpected-exit.jsonl"
 /** The writer a file name names. The name is
  *  `<timestamp>-<pid>-<threadId>-<uuid>.jsonl`, and the timestamp keeps its
  *  date dashes, so the pid is the run of digits after the timestamp's `Z`,
- *  never the first dash-delimited field. The thread id is present only when a
- *  UUID follows it, which tells it apart from the first UUID group of a name
- *  in the shape before it, `<timestamp>-<pid>-<uuid>.jsonl`. */
-const LOG_FILE_WRITER = /^\d{4}-\d{2}-\d{2}T\d+Z-(\d+)-(?:(\d+)-(?=[0-9a-f]{8}-[0-9a-f]{4}-))?/
+ *  never the first dash-delimited field. */
+const LOG_FILE_WRITER = /^\d{4}-\d{2}-\d{2}T\d+Z-(\d+)-(\d+)-/
 
 interface LogFileWriter {
   readonly pid: string
@@ -121,16 +119,8 @@ export function launchStamp(date: Date): string {
 /** The writer a log file name names, or undefined for a name in no known
  *  shape. */
 function logFileWriter(file: string): LogFileWriter | undefined {
-  const match = LOG_FILE_WRITER.exec(file)
-  const pid = match?.[1]
-  if (pid === undefined) return undefined
-  const thread = match?.[2]
-  // Remove after 2026-12-23: a name written before 2026-09-23 carries no
-  // thread id, so each such process reads as one writer, as those builds
-  // were swept. By that date no build that writes that shape still runs, and
-  // its files have aged out.
-  if (thread === undefined) return { pid, writer: pid }
-  return { pid, writer: `${pid}:${thread}` }
+  const [, pid, thread] = LOG_FILE_WRITER.exec(file) ?? []
+  return pid === undefined || thread === undefined ? undefined : { pid, writer: `${pid}:${thread}` }
 }
 
 /** Byte cap for one `.jsonl` file. A long-lived writer holds its newest file
@@ -160,17 +150,15 @@ interface LogFileEntry {
   readonly size: number
 }
 
-/** Retention for the diagnostics directory. A `.log` file is deleted on
- *  sight: nothing writes text logs anymore, so one is stale by definition.
- *  The file a running writer is writing is never touched; that is its
- *  newest, since a running writer holds it open, and without this rule a
- *  service that respawns every few seconds sweeps away the diagnostics of the
- *  one resident service that outlives them all. Every other `.jsonl` file is
- *  closed, including the files a running writer rolled away from, and goes
- *  once it is older than the age limit. While the directory is still over its
- *  byte budget or its file count, closed files go oldest first: ordinary
- *  files before the files of a process that exited unexpectedly, so the logs
- *  that explain a crash outlive routine ones. Every failure is contained:
+/** Retention for the diagnostics directory. The file a running writer is
+ *  writing is never touched; that is its newest, since a running writer holds
+ *  it open, and without this rule a service that respawns every few seconds
+ *  sweeps away the diagnostics of the one resident service that outlives them
+ *  all. Every other `.jsonl` file is closed, including the files a running
+ *  writer rolled away from, and goes once it is older than the age limit.
+ *  While the directory is still over its byte budget or its file count, closed
+ *  files go oldest first: ordinary files before the files of a process that
+ *  exited unexpectedly, so the logs that explain a crash outlive routine ones. Every failure is contained:
  *  retention is best-effort and must never disrupt logging. */
 async function sweep(dir: string, policy: RetentionPolicy): Promise<void> {
   let names: string[]
@@ -186,7 +174,6 @@ async function sweep(dir: string, policy: RetentionPolicy): Promise<void> {
       // Another process's sweep can delete the file first.
     }
   }
-  for (const name of names.filter((f) => f.endsWith(".log"))) await remove(name)
   const jsonl = names.filter((file) => file.endsWith(".jsonl"))
   // The file each live writer is writing: its newest by name, since the name
   // opens with the launch or roll timestamp in sortable form.

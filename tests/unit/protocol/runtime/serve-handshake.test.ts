@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import { createServeStatusReader, decodeServeListeningVersions, decodeServeStartRefusal, decodeServeStatusLine, encodeServeStartFailure, encodeServeStatusRecord, readServeDiagnostic, ServeStartupFailure, startHeldByHost, type ServeStartRefusal, type ServeStatusRecord } from "../../../../src/protocol/runtime/serve-handshake";
-import { decodeServeStatusLine as decodeV009StatusLine } from "../../../fixtures/serve-handshake-v0-0-9";
 
 describe("serve handshake", () => {
   it.each<ServeStatusRecord>([
@@ -21,26 +20,23 @@ describe("serve handshake", () => {
   });
 
   const REFUSALS: ServeStartRefusal[] = [
-    { kind: "claim-settling", path: "/Users/me/.flywheel/serve/serve.start.lock.reclaim.9a77" },
     { kind: "address-access", path: "/Users/me/.flywheel/serve/serve.sock", code: "EACCES" },
     { kind: "port-in-use", port: 41000 },
     { kind: "state-from-newer-release", stateEpoch: 99, readableEpoch: 2 },
   ];
   const lines = (text: string) => text.split("\n").filter((line) => line.length > 0);
 
-  it.each<ServeStartRefusal>(REFUSALS)("pairs a $kind refusal with its failure while v0.0.9 reads the failure alone", (refusal) => {
+  it.each<ServeStartRefusal>(REFUSALS)("pairs a $kind refusal with its failure", (refusal) => {
     const records = lines(encodeServeStartFailure("start refused", refusal));
     const failure = { flywheel: "serve.startup.failed" as const, error: "start refused" };
     expect(records.map((line) => JSON.parse(line))).toEqual([{ flywheel: "serve.startup.refused", refusal }, failure]);
     expect(records.map(createServeStatusReader())).toEqual([undefined, { ...failure, refusal }]);
-    // An older terminal starts this build's service during an update.
-    expect(records.map(decodeV009StatusLine)).toEqual([undefined, failure]);
   });
 
   it("decodes only the refusals it knows, in their exact shape", () => {
     expect(decodeServeStartRefusal({ kind: "port-in-use", port: "41000" })).toBeUndefined();
     expect(decodeServeStartRefusal({ kind: "port-in-use", port: 41000, path: "/x" })).toBeUndefined();
-    expect(decodeServeStartRefusal({ kind: "claim-settling" })).toBeUndefined();
+    expect(decodeServeStartRefusal({ kind: "address-access" })).toBeUndefined();
     expect(decodeServeStartRefusal({ kind: "later-kind", port: 41000 })).toBeUndefined();
     expect(decodeServeStartRefusal("port-in-use")).toBeUndefined();
   });

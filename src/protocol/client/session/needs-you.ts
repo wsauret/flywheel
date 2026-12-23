@@ -23,8 +23,7 @@ export interface NeedsYou {
  *  project's waiting set, its unread set, and the chats the client lists
  *  (PI-INTERACTION-057, PI-INTERACTION-186). A session that the client does
  *  not list, such as a deleted chat or a subagent, shows nowhere. A view the
- *  client has not read, as from an older runtime that refuses the read,
- *  counts as empty. */
+ *  client has not read counts as empty. */
 export function selectNeedsYou(input: {
   readonly waiting: WaitingSessionsView | undefined
   readonly unread: UnreadChatsView | undefined

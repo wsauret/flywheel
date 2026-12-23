@@ -474,7 +474,7 @@ describe("output projection", () => {
     builder.pushStandaloneToolEntry({
       kind: "tool",
       id: "ask-1",
-      name: "ask_user",
+      name: "ask_user", action: "ask_user",
       presentation: { name: "Ask", detail: "Question" },
       timestamp: 1,
       status: "pending",
@@ -542,7 +542,7 @@ describe("output projection", () => {
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
     s.patches.length = 0
-    const tool = (detail: string): AnyBlock => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1 })
+    const tool = (detail: string): AnyBlock => ({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1 })
     const grown = { ...first, content: "first and more" }
     fake.changeBlocks([grown, tool("c")], [
       insertChange(1, tool("a")),

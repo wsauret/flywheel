@@ -108,8 +108,8 @@ describe("bounded output history protocol", () => {
     const batch: HydratedOutputGroupChildrenBatch = {
       groups: [
         { groupBlockId: "agentGroup:a1", totalChildren: 3, contentBytes: 2, children: [
-          { kind: "tool", id: "skill-1", name: "skill_manage", presentation: { name: "Save Skill", detail: "example" }, status: "completed", resultAction: "created", timestamp: 1 },
-          { kind: "tool", id: "memory-1", name: "memory", presentation: { name: "Add Memory", detail: "Prefers tabs" }, status: "completed", mutationEvidence, timestamp: 2 },
+          { kind: "tool", id: "skill-1", name: "skill_manage", action: "ui_meta", presentation: { name: "Save Skill", detail: "example" }, status: "completed", resultAction: "created", timestamp: 1 },
+          { kind: "tool", id: "memory-1", name: "memory", action: "ui_meta", presentation: { name: "Add Memory", detail: "Prefers tabs" }, status: "completed", mutationEvidence, timestamp: 2 },
         ] },
         { groupBlockId: "agentGroup:code-1", totalChildren: 0, contentBytes: 0, children: [] },
       ],
@@ -135,7 +135,7 @@ describe("bounded output history protocol", () => {
     const block: AnyBlock = {
       kind: "tool",
       id: "code-1",
-      name: "code",
+      name: "code", action: "shell_exec",
       presentation: { name: "Code", detail: "" },
       status: "completed",
       invocationBody,
@@ -159,7 +159,7 @@ describe("bounded output history protocol", () => {
 
   it("rejects a tool-body request whose identity is absent or not a tool block", async () => {
     const tool: AnyBlock = {
-      kind: "tool", id: "edit-1", name: "edit", presentation: { name: "Edit", detail: "src/sanitized-example.ts" },
+      kind: "tool", id: "edit-1", name: "edit", action: "file_edit", presentation: { name: "Edit", detail: "src/sanitized-example.ts" },
       status: "completed", timestamp: 1,
     }
     const history = { ...indexOutputBlocks([tool, textBlock(1)]), consistencyToken: "sequence:v1" }

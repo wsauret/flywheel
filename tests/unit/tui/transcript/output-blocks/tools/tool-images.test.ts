@@ -27,7 +27,7 @@ describe("images of a tool result", () => {
     }), options)],
   ])("preview in %s, which asks for their bytes only once it is open", async (_name, render) => {
     const closed: ToolRenderEntry = {
-      kind: "tool", id: "shot", name: "capture", presentation: { name: "Capture", detail: "home" }, timestamp: 0, status: "completed",
+      kind: "tool", id: "shot", name: "capture", action: "shell_exec", presentation: { name: "Capture", detail: "home" }, timestamp: 0, status: "completed",
       imageCount: 1, imageText: "[image: shot.png]", content: "640x480",
     }
     const [block, setBlock] = createSignal(closed)
@@ -55,7 +55,7 @@ describe("images of a tool result", () => {
 
   it("show at once in the row of a generated picture, until the reader closes it", async () => {
     const picture: ToolRenderEntry = {
-      kind: "tool", id: "made", name: "generate_image", presentation: { name: "Generate image", detail: "art/hero.png" }, timestamp: 0, status: "completed",
+      kind: "tool", id: "made", name: "generate_image", action: "file_write", presentation: { name: "Generate image", detail: "art/hero.png" }, timestamp: 0, status: "completed",
       imageCount: 1, images: [{ mediaType: "image/png", data: twoColorPng(32, 16) }],
     }
     const result = await renderToolEntry(() => picture, { width: 100, height: 24 })
@@ -75,7 +75,7 @@ describe("images of a tool result", () => {
     const stored = await mutationEvidenceFixture([{ path: "art/boat.png", change: "added" }])
     expect(stored.entries).toMatchObject([{ kind: "applied", file: { change: "added", patch: { kind: "unavailable" } } }])
     const picture: ToolRenderEntry = {
-      kind: "tool", id: "made", name: "generate_image", presentation: { name: "Generate image", detail: "art/boat.png" }, timestamp: 0, status: "completed",
+      kind: "tool", id: "made", name: "generate_image", action: "file_write", presentation: { name: "Generate image", detail: "art/boat.png" }, timestamp: 0, status: "completed",
       content: "Saved art/boat.png (1024x1024)", mutationEvidence: stored.evidence, imageCount: 1, images: [{ mediaType: "image/png", data: twoColorPng(32, 16) }],
     }
     const result = await renderToolEntry(() => picture, { width: 100, height: 40, evidenceReader: stored.reader })
@@ -86,7 +86,7 @@ describe("images of a tool result", () => {
       expect(lines.join("\n")).not.toContain("Change evidence is unavailable")
       const saved = lines.findIndex((text) => text.includes("Saved art/boat.png"))
       expect(lines[saved]?.trim()).toBe("Saved art/boat.png (1024x1024)")
-      expect(lines.filter((text) => text.includes("art/boat.png"))).toHaveLength(2)
+      expect(lines.filter((text) => text.includes("boat.png"))).toHaveLength(2)
       expect(images[0]?.height).toBeGreaterThan(0)
       expect(images[0]!.screenY).toBeLessThan(saved)
     } finally { result.renderer.destroy() }
@@ -95,9 +95,9 @@ describe("images of a tool result", () => {
   // PI-INTERACTION-217: nobody asked for a picture that is off screen.
   it("are fetched for a row that opens by itself only when it enters the view, and at once for a row that the reader opened", async () => {
     const above = Array.from({ length: 30 }, (_, index): ToolRenderEntry => ({
-      kind: "tool", id: `above-${index}`, name: "capture", presentation: { name: "Capture", detail: String(index) }, timestamp: 0, status: "completed",
+      kind: "tool", id: `above-${index}`, name: "capture", action: "shell_exec", presentation: { name: "Capture", detail: String(index) }, timestamp: 0, status: "completed",
     }))
-    const picture: ToolRenderEntry = { kind: "tool", id: "made", name: "generate_image", presentation: { name: "Generate image", detail: "art/boat.png" }, timestamp: 0, status: "completed", imageCount: 1, contentOmittedLines: 1 }
+    const picture: ToolRenderEntry = { kind: "tool", id: "made", name: "generate_image", action: "file_write", presentation: { name: "Generate image", detail: "art/boat.png" }, timestamp: 0, status: "completed", imageCount: 1, contentOmittedLines: 1 }
     for (const opened of [false, true]) {
       const requested: string[] = []
       const disclosure = createBlockDisclosureChannel()

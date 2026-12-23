@@ -22,7 +22,6 @@ const EXEMPT_DIRS = new Set(["research", "qa", "solutions", "audits", "plans", "
 const ALLOWED_UNRESOLVED = new Set([
   "src/...", // literal placeholder for "any source path"
   "src/effect/", // ARCH-STRUCTURE-005 anti-pattern: the directory must not exist
-  "src/workflows/steps/example.md", // playbook illustration, not a real step
 ]);
 
 interface Violation {

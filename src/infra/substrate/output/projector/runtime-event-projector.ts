@@ -149,7 +149,7 @@ export class RuntimeEventProjector {
       if (delta.presentation === "progress") this.assistantDraft.streamText(blockKey, redactSecrets(delta.thinking), now);
       else this.assistantDraft.streamThinking(blockKey, delta.thinking, now, estimatedTokens);
     } else if (delta?.type === "thinking_complete" && typeof delta.thinking === "string") {
-      this.assistantDraft.finalizeThinking(blockKey, delta.thinking, now, extractStringField(delta, "provisional_block_key"));
+      this.assistantDraft.finalizeThinking(blockKey, delta.thinking, now);
     } else if (delta?.type === "text_delta" && typeof delta.text === "string") {
       this.assistantDraft.streamText(blockKey, delta.text, now);
     }

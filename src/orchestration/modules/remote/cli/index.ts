@@ -1,6 +1,6 @@
 import { serveLaneFor } from "../../../../infra/platform/cli-subprocess.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
-import { defaultRelayUrl, importLegacyRemotePlacements, readRemotePairingStore } from "../remote-pairing-store.js"
+import { defaultRelayUrl, readRemotePairingStore } from "../remote-pairing-store.js"
 import type { LauncherContext } from "../../../../infra/process-supervisor.js"
 import { REMOTE_USAGE } from "./usage.js"
 import { PAIR_FROM_INSTALLED_APP } from "../../../../protocol/modules/remote.js"
@@ -13,7 +13,6 @@ import { accountServicePlatform, createAccountServiceInstallation } from "../../
 import type { AccountServiceInstallation } from "../../../app-service/account/installation/account-service-platform.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
 import { createAccountProjectRegistry } from "../../../app-service/account/account-project-registry.js"
-import { retiredServiceInstallation } from "../account-relay-service.js"
 
 interface RemoteCliIo {
   readonly log: (line: string) => void
@@ -31,7 +30,7 @@ const QR_ON = "\x1b[47m\x1b[30m"
 const QR_OFF = "\x1b[0m"
 
 function serviceInstallationFor(directories: StartupDirectories, launcher: LauncherContext) {
-  const platform = accountServicePlatform({ userDataRoot: directories.userDataRoot, accountHome: directories.accountHome, retired: [retiredServiceInstallation], runCommand: ownedCommandRunner(launcher.scope) })
+  const platform = accountServicePlatform({ userDataRoot: directories.userDataRoot, accountHome: directories.accountHome, runCommand: ownedCommandRunner(launcher.scope) })
   return platform === undefined ? undefined : createAccountServiceInstallation(() => platform)
 }
 
@@ -41,7 +40,6 @@ function serviceInstallationFor(directories: StartupDirectories, launcher: Launc
 export async function runStatus(directories: StartupDirectories, launcher: LauncherContext, io: RemoteCliIo = defaultIo, installation: AccountServiceInstallation | undefined = serviceInstallationFor(directories, launcher)): Promise<void> {
   const store = readRemotePairingStore(directories.userDataRoot, LANE)
   const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
-  await importLegacyRemotePlacements(directories.userDataRoot, LANE, registry)
   io.log(`Relay:     ${store.relayUrl ?? defaultRelayUrl(LANE)}`)
   io.log(`Identity:  ${store.identity === undefined ? "not created (created on first pairing)" : store.identity.publicKey}`)
   io.log(`Devices:   ${store.devices.length}`)
@@ -122,7 +120,6 @@ export async function runProjects(args: readonly string[], context: RemoteComman
   }
   const registry = createAccountProjectRegistry({ userDataRoot: context.directories.userDataRoot })
   try {
-    await importLegacyRemotePlacements(context.directories.userDataRoot, LANE, registry)
     const projects = await registry.list()
     if (projects.length === 0) {
       io.log("No projects yet. A project is recorded when a runtime for it attaches to the relay while a device is paired.")

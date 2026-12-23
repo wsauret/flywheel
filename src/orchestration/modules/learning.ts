@@ -223,8 +223,7 @@ export const learningModule = {
       id: "learn",
       title: "Learn",
       description: "Run the learning review on this session now",
-      // Retired spelling; retires at the launch cut.
-      aliases: ["reflect"],
+      aliases: [],
       execute: async (host) => {
         const reviewed = await host.session?.review()
         return reviewed ? { kind: "none" } : { kind: "warning", message: "No active chat session to review" }

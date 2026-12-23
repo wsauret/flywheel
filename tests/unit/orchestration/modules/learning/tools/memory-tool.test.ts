@@ -526,41 +526,23 @@ describe("memory tool apply_curation", () => {
   const tool = () => createMemoryTool({ accountHome: join(TMP, "home"), sessionId: "sess-test", store: asAsyncEventReadSurface(proposals) }, ALL_CAPABILITIES);
   const entries = (): string[] => JSON.parse(readFileSync(memoryFile(), "utf8")).entries.map((entry: { content: string }) => entry.content);
 
-  // The previous release applied a proposal in two calls: chosen alone, which
-  // left each move to an instruction file or a skill pending, then moved
-  // alone once the destination held the entry. A turn that read those
-  // instructions before an update completes the same way.
-  it("completes a proposal through the previous release's two calls", async () => {
-    const id = await proposal();
-
-    const first = await call(tool(), { action: "apply_curation", proposal_id: id, chosen: [1, 2] });
-    expect(first.outcome).toBe("ok");
-    expect(first.body.pending_moves).toEqual([{ operation: 1, destination: "instruction file AGENTS.md", entry: "Release notes come from commits." }]);
-    expect(entries()).toEqual(["Release notes come from commits."]);
-
-    const second = await call(tool(), { action: "apply_curation", proposal_id: id, moved: [1] });
-    expect(second.outcome).toBe("ok");
-    expect(second.body.pending_moves).toBeUndefined();
-    expect(entries()).toEqual([]);
-  });
-
-  it("refuses the previous release's moved call when the moved entry changed since the proposal", async () => {
+  it("refuses a move whose entry changed since the proposal", async () => {
     const id = await proposal();
     await applyMemoryBatch(createMemoryStoreConfig(join(TMP, "project"), join(TMP, "home")), "project", [{ action: "replace", oldText: "Release notes", content: "Release notes come from tags." }]);
 
-    const result = await call(tool(), { action: "apply_curation", proposal_id: id, moved: [1] });
+    const result = await call(tool(), { action: "apply_curation", proposal_id: id, chosen: [1], moved: [1] });
     expect(result.outcome).toBe("error");
     expect(String(result.body.error)).toContain("changed since the proposal");
     expect(entries()).toEqual(["Prefers short replies.", "Release notes come from tags."]);
   });
 
-  it("leaves out pending_moves when the call names moved", async () => {
+  it("names a chosen move that the call leaves in memory", async () => {
     const id = await proposal();
 
     const result = await call(tool(), { action: "apply_curation", proposal_id: id, chosen: [1, 2], moved: [] });
     expect(result.outcome).toBe("ok");
     expect(result.body.left_in_memory).toEqual([1]);
-    expect(result.body.pending_moves).toBeUndefined();
+    expect(entries()).toEqual(["Release notes come from commits."]);
   });
 });
 

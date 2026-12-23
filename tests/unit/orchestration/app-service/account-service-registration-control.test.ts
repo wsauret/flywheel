@@ -282,12 +282,11 @@ describe("launchd re-registration", () => {
     expect(setup.commands).toEqual([helperPrint, printDisabled, print, bootstrap, print, printDisabled, bootstrap])
   })
 
-  test("reads the registration on disk and the job's process", async () => {
+  test("reads the registration on disk", async () => {
     const plist = await currentPlist()
-    const setup = fixture("darwin", new Map([[print.join("\0"), ok(printedJob(undefined))]]), new Map([[plistPath, plist]]))
+    const setup = fixture("darwin", new Map(), new Map([[plistPath, plist]]))
 
     expect(await launchd(setup).registeredFingerprint()).toBe(registrationFingerprint(plist))
-    expect(await launchd(setup).jobPid()).toBe(31016)
     setup.files.delete(plistPath)
     expect(await launchd(setup).registeredFingerprint()).toBeUndefined()
   })

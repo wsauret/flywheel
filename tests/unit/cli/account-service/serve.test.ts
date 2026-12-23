@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -24,7 +23,6 @@ import { decodeServeStatusLine, ServeStartupFailure } from "../../../../src/prot
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
 import { runningBuildId } from "../../../../src/orchestration/app-service/runtime-executable.js"
 import { countStart, IDLE_SERVE, INSTALLED, startRecordText, statusRecords, unprobedLoginShellPath, unusedLauncher, waitFor } from "./_serve-fixtures.js"
-import { decodeServeStatusLine as decodeV009StatusLine } from "../../../fixtures/serve-handshake-v0-0-9.js"
 import { socketTemporaryRoot } from "../../../helpers/directories.js"
 import { SHELL_RESTRICTED_HARNESS_ID, shellRestrictionEnvironment } from "../../../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
@@ -524,23 +522,16 @@ describe("flywheel serve", () => {
     expect(JSON.parse(startRecordText(userDataRoot))).toEqual({ version: 2, unlistened: { buildId: INSTALLED.buildId, starts: 1 } })
   }, 15_000)
 
-  test.each([
-    // An earlier build's record, which names no identity: its pid runs, so
-    // it is waited for and never taken over. `flywheel kill` clears it.
-    ["a live holder keeps names the holder's pid", { pid: process.pid, owner: "held" }, false],
-    // A holder that is gone, and the empty claim on it that an earlier
-    // release leaves while it reclaims. The claim clears itself only once it
-    // is ten minutes old, and no reset clears it sooner, so it names itself.
-    ["an earlier release's fresh empty claim keeps names the claim", { pid: 2_147_483_647, owner: "gone" }, true],
-  ] as const)("a start whose start lock %s, exits to be asked again, and takes its count back", async (_name, holder, emptyClaim) => {
+  test("a start whose start lock a live holder keeps names the holder's pid, exits to be asked again, and takes its count back", async () => {
+    // A record that names no identity: its pid runs, so it is waited for and
+    // never taken over. `flywheel kill` clears it.
+    const holder = { pid: process.pid, owner: "held" }
     temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fw-serve-held-"))
     const accountHome = path.join(temporaryRoot, "home")
     const userDataRoot = path.join(accountHome, ".flywheel")
     const lockPath = accountServeStartLockPath(userDataRoot, lane)
     fs.mkdirSync(path.dirname(lockPath), { recursive: true })
     fs.writeFileSync(lockPath, JSON.stringify(holder))
-    const claimPath = `${lockPath}.reclaim.${createHash("sha256").update(holder.owner).digest("hex")}`
-    if (emptyClaim) fs.writeFileSync(claimPath, "")
     const output: string[] = []
     const write = spyOn(process.stdout, "write").mockImplementation((chunk) => { output.push(String(chunk)); return true })
     await countStart(userDataRoot)
@@ -552,13 +543,8 @@ describe("flywheel serve", () => {
     }
     expect(exitCode).toBe(SERVE_EXIT.restart)
     const failed = statusRecords(output).find((record) => record.flywheel === "serve.startup.failed")
-    // An older terminal starts this build's service during an update, and
-    // still reads the failure: it skips the refusal record it does not know.
-    expect(output.join("").split("\n").flatMap((line) => decodeV009StatusLine(line) ?? [])).toEqual([{ flywheel: "serve.startup.failed", error: expect.any(String) }])
     // A holder that a reset clears names no refusal, so a client shows the reset.
-    expect(failed).toEqual(emptyClaim
-      ? { flywheel: "serve.startup.failed", error: expect.stringContaining("is empty"), refusal: { kind: "claim-settling", path: claimPath } }
-      : { flywheel: "serve.startup.failed", error: expect.stringContaining(`pid ${holder.pid}`) })
+    expect(failed).toEqual({ flywheel: "serve.startup.failed", error: expect.stringContaining(`pid ${holder.pid}`) })
     expect(JSON.parse(startRecordText(userDataRoot))).toEqual({ version: 2, failing: expect.objectContaining({ starts: 1 }) })
     expect(JSON.parse(fs.readFileSync(lockPath, "utf8"))).toEqual(holder)
   })

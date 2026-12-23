@@ -22,7 +22,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/font` |  |  | Check or install the recommended terminal font: status, install, dismiss, or reset |
 | `/fork` |  |  | Fork the active conversation into a new chat |
 | `/help` |  | `ctrl+p` | List every command |
-| `/learn` | `/reflect` |  | Run the learning review on this session now |
+| `/learn` |  |  | Run the learning review on this session now |
 | `/mcp` |  |  | View MCP server status and reauthenticate |
 | `/memory` |  |  | Run memory maintain to propose a memory curation and choose what to apply, or memory history to list memory writes |
 | `/model` |  |  | Choose each role's model and effort |

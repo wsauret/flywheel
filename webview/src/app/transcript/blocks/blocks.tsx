@@ -12,7 +12,6 @@ import { parseSessionLink } from "../../../../../src/protocol/client/session/ses
 import { isReturnedInputNotice } from "../../../../../src/protocol/transcript/composer-returns.js"
 import { actionKey } from "../../../client/action-key.js"
 import type { FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText } from "../../../../../src/protocol/runtime/app-service-types.js"
-import { totalDiffOmittedLines } from "../../../../../src/protocol/transcript/diff-omission.js"
 import { disclosedCommand, isShellMutationEntry, mutationEvidenceNotices, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput, type FileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import type { WriteSyntaxThemeId } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 
@@ -420,7 +419,7 @@ export function createToolPresentation(props: ToolProps) {
    *  the preview and ignores them tells the reader an excerpt is the whole
    *  thing, which for a diff means reviewing a flattering part of a change. */
   const omitted = () => ({
-    diffLines: hasEvidenceReference() ? 0 : totalDiffOmittedLines(props.entry.diffOmission),
+    diffLines: hasEvidenceReference() ? 0 : props.entry.diffOmission?.omittedLines ?? 0,
     contentLines: suppressesShellOutput() || hidesMessageOutput() ? 0 : props.entry.contentOmittedLines ?? 0,
     invocationBytes: props.entry.invocationBodyOmittedBytes ?? 0,
   })

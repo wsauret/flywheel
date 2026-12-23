@@ -26,7 +26,7 @@
       // loads through the relay.
       // Tests are entries by name: the test script carries the browser
       // condition, which knip's script parser does not read through.
-      "entry": ["src/index.ts", "local/main.tsx", "editor/main.tsx", "phone/main.tsx", "src/**/*.test.{ts,tsx}", "phone/**/*.test.ts", "local/**/*.test.ts", "editor/**/*.test.ts"],
+      "entry": ["src/index.ts", "local/main.tsx", "editor/main.tsx", "phone/main.tsx", "src/**/*.test.{ts,tsx}", "phone/**/*.test.ts", "local/**/*.test.ts"],
       "project": ["src/**/*.{ts,tsx}", "local/**/*.{ts,tsx}", "editor/**/*.{ts,tsx}", "phone/**/*.{ts,tsx}"],
       // The build resolves the Babel presets by name and hands Babel their paths.
       "ignoreDependencies": ["babel-preset-solid", "@babel/preset-typescript"]

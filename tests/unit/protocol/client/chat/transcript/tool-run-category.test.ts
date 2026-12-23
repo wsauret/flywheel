@@ -15,17 +15,17 @@ describe("toolRunCategoryFor", () => {
     }
   })
 
-  it("groups web searches, historical subagent calls and tools without an action", () => {
+  it("groups web searches, historical subagent calls and unknown tools", () => {
     expect(toolRunCategoryFor({ name: "web", action: "web_search" })).toBe("explore")
     expect(toolRunCategoryFor({ name: "subagent", action: "task_subagent" })).toBe("exec")
-    expect(toolRunCategoryFor({ name: "mystery" })).toBe("exec")
+    expect(toolRunCategoryFor({ name: "mystery", action: getToolDisplay("mystery").action })).toBe("exec")
   })
 
   it("stands changes and handoffs alone whether they run directly or inside a script", () => {
     for (const runCategoryOverride of [undefined, "execute"] as const) {
       expect(toolRunCategoryFor({ name: "bash", action: "shell_exec", declaresMutation: true, status: "pending", runCategoryOverride })).toBeNull()
       expect(toolRunCategoryFor({ name: "edit", action: "file_edit", runCategoryOverride })).toBeNull()
-      expect(toolRunCategoryFor({ name: "write", fileChangeKind: "create", runCategoryOverride })).toBeNull()
+      expect(toolRunCategoryFor({ name: "skill_manage", action: getToolDisplay("skill_manage").action, fileChangeKind: "create", runCategoryOverride })).toBeNull()
       expect(toolRunCategoryFor({ name: "write", action: "file_write", runCategoryOverride })).toBeNull()
       expect(toolRunCategoryFor({ name: "handoff", action: getToolDisplay("handoff").action, runCategoryOverride })).toBeNull()
     }
@@ -33,7 +33,7 @@ describe("toolRunCategoryFor", () => {
 
   it("lets the execute override and the script carrier win over the action", () => {
     expect(toolRunCategoryFor({ name: "read", action: "file_read", runCategoryOverride: "execute" })).toBe("execute")
-    expect(toolRunCategoryFor({ name: "code" })).toBe("execute")
+    expect(toolRunCategoryFor({ name: "code", action: getToolDisplay("code").action })).toBe("execute")
     expect(toolRunCategoryFor({ name: "code", action: "shell_exec" })).toBe("execute")
   })
 

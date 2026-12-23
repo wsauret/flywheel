@@ -65,7 +65,7 @@ function editEntry(): ToolEntryType {
   return {
     kind: "tool",
     id: "edit-1",
-    name: "edit",
+    name: "edit", action: "file_edit",
     presentation: resolveToolRowPresentation("edit", { path: "src/sanitized-example.ts" }, CWD).presentation,
     // Production edit rows carry the file link that abbreviates the path.
     linkUri: `file://${CWD}/src/sanitized-example.ts`,
@@ -89,7 +89,7 @@ function memoryEntry(): ToolEntryType {
   return {
     kind: "tool",
     id: "memory-write",
-    name: "memory",
+    name: "memory", action: "ui_meta",
     presentation: resolveToolRowPresentation("memory", { action: "add", title: "Use Bun for project scripts" }, CWD).presentation,
     status: "completed",
     timestamp: 1,

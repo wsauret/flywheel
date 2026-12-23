@@ -157,7 +157,7 @@ describe("shared file diff model", () => {
 
   test("highlights known path languages while escaping partial markup immediately", () => {
     const write: FrontendToolEntry = {
-      kind: "tool", id: "write-live", name: "write", presentation: { name: "Write", detail: "src/live.ts" },
+      kind: "tool", id: "write-live", name: "write", action: "file_write", presentation: { name: "Write", detail: "src/live.ts" },
       timestamp: 0, status: "streaming", fileChangeKind: "create",
       proposedDiff: { files: [{ id: "live", path: "src/live.ts", action: "add", hunks: [{ id: "h", oldStart: 0, newStart: 1, omittedBefore: 0, omittedAfter: 0, lines: [
         { id: "line", kind: "add", text: "const node = <tag>", partial: true },
@@ -300,7 +300,7 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     })
   }
   const initial: FrontendToolEntry = {
-    kind: "tool", id: "edit", name: "apply_patch", fileChangeKind: "patch", declaresMutation: true,
+    kind: "tool", id: "edit", name: "apply_patch", action: "file_edit", fileChangeKind: "patch", declaresMutation: true,
     presentation: { name: "Edit", detail: "" }, timestamp: 0, status: "completed", mutationEvidence: evidence,
     content: "hidden command output", diffOmission: { kind: "aggregate", omittedLines: 999 },
   }

@@ -72,12 +72,6 @@ describe("writeDurationRecord", () => {
     expect(readDurationRecord(path)).toEqual(new Map([["tests/unit/a.test.ts", [150, 140]]]));
   });
 
-  it("reads a record of one duration per file, as runs before 2026-10-18 wrote it, as one run each", () => {
-    const path = join(temporaryDirectory("durations-"), "test-durations.json");
-    writeFileSync(path, JSON.stringify({ "tests/unit/a.test.ts": 150, "tests/unit/b.test.ts": 0 }));
-    expect(readDurationRecord(path)).toEqual(new Map([["tests/unit/a.test.ts", [150]], ["tests/unit/b.test.ts", [0]]]));
-  });
-
   // The record is a cache. A run whose tests all passed must still report its
   // tally when the cache directory cannot be written, for example a read-only
   // HOME in a container.

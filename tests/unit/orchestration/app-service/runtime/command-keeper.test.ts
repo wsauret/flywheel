@@ -395,7 +395,7 @@ describe("the executor's keeper of handed-over commands", () => {
       },
       prior: {
         blocks: [{
-          kind: "tool", id: "toolu_previous", name: "bash",
+          kind: "tool", id: "toolu_previous", name: "bash", action: "shell_exec",
           presentation: { name: "Bash", detail: "serve" },
           status: "completed", timestamp: 1, content: "old seeded body",
         }],

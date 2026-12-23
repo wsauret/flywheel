@@ -66,8 +66,8 @@ describe("SessionTranscriptProjection child indexes", () => {
     appendCall("rejected", { kind: "resume", session_id: "child" }, "error")
     const cache = createTranscriptProjectionCache({ reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), sessionStore: { get: () => undefined }, projectRoot: baseDir })
     const card = (id: string, status: "completed" | "error" = "completed"): AnyBlock => status === "error"
-      ? { kind: "tool", id, name: "subagent", presentation: { name: "Subagent resume", detail: "Read files" }, status, errorMessage: "Already running", timestamp: 1 }
-      : { kind: "tool", id, name: "subagent", presentation: { name: "Subagent", detail: "Read files" }, status, timestamp: 1 }
+      ? { kind: "tool", id, name: "subagent", action: "task_subagent", presentation: { name: "Subagent resume", detail: "Read files" }, status, errorMessage: "Already running", timestamp: 1 }
+      : { kind: "tool", id, name: "subagent", action: "task_subagent", presentation: { name: "Subagent", detail: "Read files" }, status, timestamp: 1 }
     try {
       expect(await cache.projector(sessionId)(card("dispatch"))).toMatchObject({ kind: "agentGroup", id: "dispatch", status: "interrupted", totalToolCount: 0 })
       expect(await cache.projector(sessionId)(card("resume"))).toMatchObject({ kind: "agentGroup", id: "resume", status: "active", totalToolCount: 0 })
@@ -287,7 +287,7 @@ describe("SessionTranscriptProjection child indexes", () => {
     // The failed dispatch's active time: what the running retry card states while no runner holds the child.
     appendSessionFact("child", { type: "session.duration.recorded", version: 1, actor: "flywheel", payload: { accumulatedActiveMs: 7000 } })
     const entry: ChatSessionEntry = {
-      ...entryRuntimeDefaults(() => [{ kind: "tool", id: "retry", name: "subagent", presentation: { name: "Retry", detail: "child" }, status: "completed", timestamp: Date.now() }], Date.now()),
+      ...entryRuntimeDefaults(() => [{ kind: "tool", id: "retry", name: "subagent", action: "task_subagent", presentation: { name: "Retry", detail: "child" }, status: "completed", timestamp: Date.now() }], Date.now()),
       kind: "chat", runner: null, conversationId, description: "Chat",
     }
     let child: ChatSessionEntry | undefined
@@ -344,7 +344,7 @@ describe("SessionTranscriptProjection child indexes", () => {
         toolUseId: "resume", toolName: "subagent", input: { kind: "resume", session_id: "child" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
       appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "resume", outcome: "ok" } })
-      entry.outputBlocks = () => [{ kind: "tool", id: "resume", name: "subagent", presentation: { name: "Resume", detail: "child" }, status: "completed", timestamp: 1 }]
+      entry.outputBlocks = () => [{ kind: "tool", id: "resume", name: "subagent", action: "task_subagent", presentation: { name: "Resume", detail: "child" }, status: "completed", timestamp: 1 }]
       child = { ...entry, accumulatedActiveMs: 12000, streamingStartedAt: 50000, tokens: 1100 }
       revision += 1
       await publication.flush(sessionId)
@@ -360,7 +360,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "subagent.completed", version: 5, payload: {
         childRunId: "retry", status: "failed", isError: true, durationMs: 5000, totalTokens: 200, toolUses: 2, result: "Provider overloaded", resultBytes: 19, resultSha256: "sha", resultPreview: "Provider overloaded",
       } })
-      entry.outputBlocks = () => [{ kind: "tool", id: "retry", name: "subagent", presentation: { name: "Retry", detail: "child" }, status: "error", errorMessage: "Provider overloaded", timestamp: 1 }]
+      entry.outputBlocks = () => [{ kind: "tool", id: "retry", name: "subagent", action: "task_subagent", presentation: { name: "Retry", detail: "child" }, status: "error", errorMessage: "Provider overloaded", timestamp: 1 }]
       revision += 1
       await publication.flush(sessionId)
       expect(published.at(-1)).toMatchObject({ kind: "agentGroup", label: "Explorer retry", status: "interrupted", totalToolCount: 7 })
@@ -372,7 +372,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       appendSessionFact("child", { type: "child_run.created", version: 2, actor: "flywheel", payload: {
         ...priorCreated.payload, childRunId: "later-retry", parentToolCallId: "later-retry",
       } })
-      const earlierResume: AnyBlock = { kind: "tool", id: "resume", name: "subagent", presentation: { name: "Resume", detail: "child" }, status: "completed", timestamp: 1 }
+      const earlierResume: AnyBlock = { kind: "tool", id: "resume", name: "subagent", action: "task_subagent", presentation: { name: "Resume", detail: "child" }, status: "completed", timestamp: 1 }
       expect(await cache.projector(sessionId)(earlierResume)).toMatchObject({ kind: "agentGroup", label: "Explorer resume", status: "error", totalToolCount: 7 })
       const retainedResume = await cache.read(sessionId, conversationId, baseDir)
       const resumeIndex = retainedResume?.indexOf("tool:resume") ?? -1

@@ -10,7 +10,7 @@ import { CommandsSheet } from "../sheets/commands/commands-sheet.js"
 import { commandRefusal } from "../sheets/commands/surfaces.js"
 import { insertMention, mentionAt } from "../../../../src/protocol/client/chat/mention.js"
 import { offCommandRefusal } from "../../../../src/protocol/client/commands/off-command.js"
-import { parseSlashCommand, retiredWorkflowCommandRefusal } from "../../../../src/protocol/commands/slash-command.js"
+import { parseSlashCommand } from "../../../../src/protocol/commands/slash-command.js"
 import { UNKNOWN_COMMAND_NOTICE, type SettledSlashRoute } from "../../../../src/protocol/client/commands/slash-route.js"
 import type { SlashOwner } from "../../client/actions.js"
 import { sessionControls, subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
@@ -239,7 +239,7 @@ export function Composer(props: {
         const surface = client.surface(exact.opens)
         if (!surface || surface.listed?.() === false) return undefined
       }
-    } else if (offCommandRefusal(state().offCommands, command.name) || retiredWorkflowCommandRefusal(command.name)) return undefined
+    } else if (offCommandRefusal(state().offCommands, command.name)) return undefined
     return text.slice(1)
   })
 

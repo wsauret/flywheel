@@ -4,7 +4,7 @@
  *  that measure the runtime through the protocol, not through a terminal,
  *  start it here, open projects through the hub's wake route, and attach the
  *  same socket client a foreground client uses. */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { AuthProfileStore } from "../../../src/infra/providers/auth/store/auth-profile-store.js"
@@ -97,7 +97,6 @@ export async function registerProject(userDataRoot: string, projectRoot: string,
 export interface IsolatedServe {
   readonly lane: ServeLane
   readonly pid: number
-  readonly memoryEvidence: { readonly directory: string; readonly runId: string }
   /** Wakes the project through the hub and attaches a runtime client to it,
    *  once the runtime answers a query. */
   openProject(project: RegisteredProject): Promise<AttachedRuntimeClient>
@@ -158,8 +157,6 @@ export async function startIsolatedServe(context: ScenarioContext, options: { re
   const userDataRoot = join(options.accountHome, ".flywheel")
   const stderrPath = join(context.evidenceDir, "serve.stderr.log")
   const hubRecordPath = join(context.workDir, "hub-origin")
-  const memoryEvidence = { directory: join(context.evidenceDir, "memory"), runId: context.sessionName }
-  mkdirSync(memoryEvidence.directory, { recursive: true })
   const child = Bun.spawn([context.binaryPath, "serve"], {
     cwd: options.projectRoot,
     env: {
@@ -172,8 +169,6 @@ export async function startIsolatedServe(context: ScenarioContext, options: { re
       FLYWHEEL_INTERNAL_RELEASE_HARNESS: "account-service-isolation-v1",
       FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "0",
       FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD: hubRecordPath,
-      FLYWHEEL_RELEASE_MEMORY_DIRECTORY: memoryEvidence.directory,
-      FLYWHEEL_RELEASE_MEMORY_RUN: memoryEvidence.runId,
     },
     stdout: Bun.file(join(context.evidenceDir, "serve.stdout.log")),
     stderr: Bun.file(stderrPath),
@@ -195,7 +190,6 @@ export async function startIsolatedServe(context: ScenarioContext, options: { re
     return {
       lane: servedLane,
       pid: identity.pid,
-      memoryEvidence,
       async openProject(project) {
         await context.timeline.time("open-project", () => wakeProject(project.id, project.projectRoot, hubOrigin))
         const client = attachClient(userDataRoot, servedLane, project.projectRoot)

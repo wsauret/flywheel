@@ -120,44 +120,6 @@ test("a pairing window opens one channel, on the socket that announced it, and s
   }
 }, 30_000)
 
-test("rows an earlier relay kept for tickets and pairing windows are deleted when a machine attaches", async () => {
-  // Those rows named sockets the deploy that moved them already ended.
-  const relay = await startLocalRelay(COUNTING_RELAY)
-  try {
-    const runtime = await relayIdentity()
-    const device = await relayIdentity()
-    await testRoute(relay, runtime, "seed", {
-      devices: [device.id],
-      "pending:old": { ticket: "t", deviceSocketId: "d", runtimeSocketId: "r", openedAt: 1, device: { placementId: "p".repeat(43), deviceId: device.id } },
-      "window:old": { placementId: "p".repeat(43), socketId: "r", expiresAt: Date.now() + 60_000 },
-    })
-    const control = await attachRuntime(relay.url, runtime, device, "p".repeat(43))
-    expect(await testRoute(relay, runtime, "keys")).toEqual(["devices"])
-    control.ws.close(1000)
-  } finally {
-    await relay.miniflare.dispose()
-  }
-}, 30_000)
-
-test("a storage error in the cleanup of an earlier relay's rows leaves the machine attached", async () => {
-  // The cleanup is optional work on the attach path; a refusal there must
-  // not park the machine's remote link.
-  const relay = await startLocalRelay(COUNTING_RELAY)
-  try {
-    const runtime = await relayIdentity()
-    const device = await relayIdentity()
-    await testRoute(relay, runtime, "fail", ["list"])
-    const control = await attachRuntime(relay.url, runtime, device, "p".repeat(43))
-    const next = await Promise.race([control.frames.next(), Bun.sleep(500).then(() => "none")])
-    expect(next).toBe("none")
-    expect(control.ws.readyState).toBe(WebSocket.OPEN)
-    expect((await testRoute(relay, runtime, "invocations")).find(({ handler }) => handler === "message:attach")?.calls).toContain("list")
-    control.ws.close(1000)
-  } finally {
-    await relay.miniflare.dispose()
-  }
-}, 30_000)
-
 test("a storage error while storing the allowlist closes the machine's control socket for a retry instead of refusing it", async () => {
   // The fault is the relay's own condition. A refusal (`malformed`) would tell
   // the machine to stop dialing; a close with no refusal is a drop it retries.

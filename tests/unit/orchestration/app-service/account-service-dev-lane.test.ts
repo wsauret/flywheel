@@ -4,20 +4,19 @@ import { join } from "node:path"
 import { sourceCheckout } from "../../../../src/infra/platform/cli-subprocess.js"
 import { accountServicePlatform, createAccountServiceInstallation } from "../../../../src/orchestration/app-service/account/installation/account-service-installation.js"
 import { SERVICE_NAMES } from "../../../../src/orchestration/app-service/account/installation/account-service-registration.js"
-import { bytesOf, fixture, missing, plistPath, retired, taskXmlPath, textOf, unitPath } from "./_account-service-fixtures.js"
+import { bytesOf, fixture, missing, plistPath, taskXmlPath, textOf, unitPath } from "./_account-service-fixtures.js"
 
 /** The dev lane registers its own job, which runs the checkout's entry
  *  through Bun, beside the installed lane's job (ARCH-RUNTIME-008, PI-REMOTE-024). */
 describe("dev lane registration", () => {
-  const devPlatform = (setup: ReturnType<typeof fixture>, command: readonly [string, ...string[]]) => createAccountServiceInstallation(() => ({ ...setup.platform, names: SERVICE_NAMES.dev, command, launcher: undefined, retired: [] }))
+  const devPlatform = (setup: ReturnType<typeof fixture>, command: readonly [string, ...string[]]) => createAccountServiceInstallation(() => ({ ...setup.platform, names: SERVICE_NAMES.dev, command, launcher: undefined }))
 
-  test("a source run's platform names the dev registration, runs the checkout's entry, and retires no earlier registration", () => {
-    const platform = accountServicePlatform({ userDataRoot: "/scratch/home/.flywheel", accountHome: "/scratch/home", retired: [retired], runCommand: async () => { throw new Error("building a platform runs no command") } })
+  test("a source run's platform names the dev registration and runs the checkout's entry", () => {
+    const platform = accountServicePlatform({ userDataRoot: "/scratch/home/.flywheel", accountHome: "/scratch/home", runCommand: async () => { throw new Error("building a platform runs no command") } })
 
     expect(platform?.names).toEqual(SERVICE_NAMES.dev)
     expect(platform?.command).toEqual([process.execPath, "--conditions=browser", join(sourceCheckout(), "scripts", "dev.ts")])
     expect(platform?.launcher).toBeUndefined()
-    expect(platform?.retired).toEqual([])
   })
 
   test("launchd loads the dev job under its own label, runs the checkout through Bun, and installs no launcher bundle", async () => {

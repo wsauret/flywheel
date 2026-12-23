@@ -12,10 +12,8 @@ import type { MetricValues } from "../lib/metrics.js"
 import { launchApp } from "../../../scripts/uat/tmux-driver.js"
 import { INTRO_TITLE_MARKER, READY_MARKER, READY_TIMEOUT_MS, type ScenarioContext, type ScenarioResult } from "./scenario-context.js"
 
-const BASELINE_SESSION_LIST_OBSERVATION_MS = 4_000
-
-async function waitForSessionListPhase(stderrFile: string, timeoutMs: number): Promise<void> {
-  const deadline = performance.now() + timeoutMs
+async function waitForSessionListPhase(stderrFile: string): Promise<void> {
+  const deadline = performance.now() + READY_TIMEOUT_MS
   while (performance.now() < deadline) {
     if (phaseElapsedMs(readBootPhases(stderrFile), SESSION_LIST_READY_PHASE) !== undefined) return
     await Bun.sleep(50)
@@ -47,23 +45,22 @@ export async function runStartupScenario(context: ScenarioContext, metricPrefix:
       failures.push(`${metricPrefix}: ${String(error)}`)
     }
     if (metricPrefix === "startup.large") {
-      const observationMs = context.measurementRole === "candidate" ? READY_TIMEOUT_MS : BASELINE_SESSION_LIST_OBSERVATION_MS
-      await context.timeline.time("session-list", () => waitForSessionListPhase(stderrFile, observationMs))
+      await context.timeline.time("session-list", () => waitForSessionListPhase(stderrFile))
     }
   } finally {
     await context.timeline.time("dispose", () => app.dispose())
   }
   const phases = readBootPhases(stderrFile)
-  const firstFrame = firstFrameMs(phases, context.measurementRole)
-  const ready = newChatReadyMs(phases, context.measurementRole)
+  const firstFrame = firstFrameMs(phases)
+  const ready = newChatReadyMs(phases)
   if (firstFrame.kind === "missing") failures.push(`${metricPrefix}: boot trace has no "${firstFrame.phase}" phase`)
   else metrics[`${metricPrefix}.firstFrameMs`] = firstFrame.elapsedMs
   if (ready.kind === "missing") failures.push(`${metricPrefix}: boot trace has no "${ready.phase}" phase`)
   else metrics[`${metricPrefix}.readyMs`] = ready.elapsedMs
   if (metricPrefix === "startup.large") {
-    const sessionList = sessionListReadyMs(phases, context.measurementRole)
+    const sessionList = sessionListReadyMs(phases)
     if (sessionList.kind === "missing") failures.push(`${metricPrefix}: boot trace has no "${sessionList.phase}" phase`)
-    else if (sessionList.kind === "ready") metrics[`${metricPrefix}.sessionListMs`] = sessionList.elapsedMs
+    else metrics[`${metricPrefix}.sessionListMs`] = sessionList.elapsedMs
   }
   return { metrics, failures }
 }

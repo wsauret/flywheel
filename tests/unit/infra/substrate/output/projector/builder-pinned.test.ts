@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { StructuredOutputBuilder } from "../../../../../../src/infra/substrate/output/projector/structured-output-builder";
+import { getToolDisplay } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry";
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks";
 
 function resolvedTool(name: string, detail: string, timestamp: number): ToolEntry {
-  return { kind: "tool", id: `tool-${detail}`, name, presentation: { name, detail }, timestamp, status: "completed" };
+  return { kind: "tool", id: `tool-${detail}`, name, action: getToolDisplay(name).action, presentation: { name, detail }, timestamp, status: "completed" };
 }
 
 describe("StructuredOutputBuilder — pinned zone", () => {

@@ -177,7 +177,7 @@ describe("createTranscriptWindowProjector (transcript prefix cache)", () => {
   it("keeps the open group's key when older scripts and calls join, even after it enters the settled prefix", () => {
     const project = createTranscriptWindowProjector()
     const calls = [tool("child", 3), tool("last", 4), text("answer", "Done", 5)]
-    const script = { ...tool("script", 2), name: "code", action: undefined }
+    const script = { ...tool("script", 2), name: "code", action: "shell_exec" as const }
     const paged = [tool("older", 1), script, ...calls]
     const keys = (blocks: FrontendOutputBlock[], start: number, index: number) => {
       const view = project(snapshotOf(blocks, 1, start), false)

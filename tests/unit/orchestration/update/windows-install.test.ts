@@ -442,14 +442,14 @@ describe("a flat installation", () => {
 
   test.each([
     ["an install record of a shape this build does not know", (target: Account) => { fs.writeFileSync(path.join(target.wrapperDir, RECORD), '{"installedBy":"flywheel","layout":"versions-v2","owns":["flywheel.exe"]}'); }, "does not know"],
-    ["a flywheel.exe that no record claims", () => {}, "is not a Flywheel entry this installer may replace"],
+    ["a flywheel.exe that no record claims", () => {}, "is not a Flywheel entry this installer may replace. Move it away, then run the installer again."],
     ["an install record that is a link", (target: Account) => { fs.writeFileSync(path.join(target.payloads, "planted.json"), FLAT_RECORD_0_0_8); fs.symlinkSync(path.join(target.payloads, "planted.json"), path.join(target.wrapperDir, RECORD)); }, "not an install record this installer can read"],
     ["a flywheel-service.exe that the flat record does not claim", (target: Account) => {
       fs.writeFileSync(path.join(target.wrapperDir, RECORD), FLAT_RECORD_0_0_8);
       fs.mkdirSync(path.join(target.wrapperDir, "fonts"));
       fs.mkdirSync(path.join(target.wrapperDir, "native"));
       fs.writeFileSync(path.join(target.wrapperDir, "flywheel-service.exe"), "someone else's");
-    }, 'flywheel-service.exe" is not a Flywheel entry this installer may replace'],
+    }, 'flywheel-service.exe" is not a Flywheel entry this installer may replace. Move it away, then run the installer again.'],
   ])("refuses %s and changes nothing", async (_case, arrange, refusal) => {
     const target = account();
     fs.mkdirSync(target.wrapperDir, { recursive: true });

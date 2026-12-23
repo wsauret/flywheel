@@ -95,7 +95,7 @@ it("targets stop after an active grouped row wraps", async () => {
   const tool = {
     kind: "tool" as const,
     id: "benchmark-row",
-    name: "bash",
+    name: "bash", action: "shell_exec" as const,
     presentation: { name: "Bash", detail: "abcdefghijklmnopqrst" },
     status: "completed" as const,
     timestamp: Date.now(),

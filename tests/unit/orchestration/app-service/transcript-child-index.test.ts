@@ -38,7 +38,7 @@ describe("subagent card projection", () => {
       inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     })
     for (const id of ["sub-0", "sub-1", "sub-2"]) subagent(id)
-    const block = { kind: "tool", id: "sub-0", name: "subagent", presentation: { name: "Agent", detail: "" }, status: "pending", timestamp: 1 } as const
+    const block = { kind: "tool", id: "sub-0", name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: "" }, status: "pending", timestamp: 1 } as const
     const reads = spyOn(reader, "read")
     const positionReads = () => reads.mock.calls.filter(([query]) => query?.positions !== undefined).length
     await cache.projector("session")(block)

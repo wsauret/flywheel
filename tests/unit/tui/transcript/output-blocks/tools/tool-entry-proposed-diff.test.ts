@@ -15,7 +15,7 @@ function provisionalFileEntry(path?: string): ToolEntryType {
   return {
     kind: "tool",
     id: "streaming-write",
-    name: "write",
+    name: "write", action: "file_write",
     presentation: resolveToolRowPresentation("write", { path: path ?? "" }, "/workspace").presentation,
     status: "streaming",
     fileChangeKind: "create",

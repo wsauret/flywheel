@@ -8,7 +8,7 @@ import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-eviden
 
 it.each(["grouped", "standalone"])("opens only the selected %s checkpoint and previews the saved text directly", async (layout) => {
   const [block, setBlock] = createSignal<ToolEntry>({
-    kind: "tool", id: "update", name: "checkpoint_replace", status: "completed", timestamp: 1,
+    kind: "tool", id: "update", name: "checkpoint_replace", action: "ui_meta", status: "completed", timestamp: 1,
     presentation: { name: "Update Checkpoint", detail: "Working notes" },
     invocationBodyOmittedBytes: 1208,
   })
@@ -106,7 +106,7 @@ it.each(["write", "streaming"] as const)("caps wrapped %s previews and expands w
 
 it("wraps a collapsed legacy diff line, caps it at the preview rows, and expands it to full text", async () => {
   const result = await renderToolEntry({
-    kind: "tool", id: "edit-1", name: "edit", status: "completed", timestamp: 0,
+    kind: "tool", id: "edit-1", name: "edit", action: "file_edit", status: "completed", timestamp: 0,
     presentation: resolveToolRowPresentation("edit", { path: "example.ts" }, "/workspace").presentation,
     diff: `--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n+${"wrapped ".repeat(180)}tail-end`,
   }, { width: 48, height: 96 })
@@ -140,7 +140,7 @@ it("wraps a collapsed legacy diff line, caps it at the preview rows, and expands
 it("states wrapped rows, not a line count, as the hidden content of a collapsed diff past both budgets", async () => {
   const added = Array.from({ length: 30 }, (_, index) => `+row${index} ${"word ".repeat(10)}`)
   const result = await renderToolEntry({
-    kind: "tool", id: "edit-1", name: "edit", status: "completed", timestamp: 0,
+    kind: "tool", id: "edit-1", name: "edit", action: "file_edit", status: "completed", timestamp: 0,
     presentation: resolveToolRowPresentation("edit", { path: "example.ts" }, "/workspace").presentation,
     diff: `--- a/example.ts\n+++ b/example.ts\n@@ -1,0 +1,30 @@\n${added.join("\n")}`,
   }, { width: 48, height: 96 })
@@ -167,7 +167,7 @@ it("wraps each collapsed file to the preview rows and keeps an expansion control
   }))
   const fixture = await mutationEvidenceFixture({ version: 1, files, omissions: [] })
   const result = await renderToolEntry({
-    kind: "tool", id: "edit-many", name: "edit", status: "completed", timestamp: 0,
+    kind: "tool", id: "edit-many", name: "edit", action: "file_edit", status: "completed", timestamp: 0,
     presentation: resolveToolRowPresentation("edit", {}, "/workspace").presentation,
     fileChangeKind: "patch",
     mutationEvidence: fixture.evidence,

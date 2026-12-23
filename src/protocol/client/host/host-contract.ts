@@ -23,8 +23,6 @@ import type { NotificationAction } from "../../../infra/substrate/events/notific
  *  client can live without is not a new version, because capabilities
  *  degrade by absence. */
 export const HOST_CONTRACT_VERSION = 2
-/** Version 1 can mount the client, but cannot commit a lossless replacement. */
-export const MINIMUM_HOST_CONTRACT_VERSION = 1
 
 /** What a turn has cost so far, as the panel shows it. */
 export type BudgetSummary =

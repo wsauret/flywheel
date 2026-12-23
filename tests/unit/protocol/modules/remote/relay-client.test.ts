@@ -268,14 +268,6 @@ describe("relay client presence recovery", () => {
     expect(client.snapshot().selected).toEqual(selected)
   })
 
-  test("keeps the paired name when an earlier runtime's machine placement carries no name", async () => {
-    const client = await openClient(selected)
-    watches[0]![3]([{ ...live, id: "machine", projectLabel: creating.LEGACY_MACHINE_PLACEMENT_LABEL }, live])
-    expect(client.snapshot().runtimes[0]?.label).toBe("Machine")
-    await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
-    expect(stored.runtimes).toEqual([paired])
-  })
-
   test("shows the picker when pairing is revoked and does not retry", async () => {
     const client = await openClient(selected)
     watches[0]![3]([live])

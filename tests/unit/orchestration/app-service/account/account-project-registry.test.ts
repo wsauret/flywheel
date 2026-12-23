@@ -125,21 +125,4 @@ describe("account project registry", () => {
       store.close()
     }
   })
-
-  // A version 1 row is what a build before the command handover leaves its
-  // successor across an update.
-  it("reads a version 1 handoff row as naming no project held awake for the phone", async () => {
-    const { userDataRoot, firstProject } = fixture()
-    const accounts = registry(userDataRoot)
-    const store = createSqliteEventStore(accountEventStoreDbFile(userDataRoot))
-    try {
-      await store.putInFlight("serve:installed", "account.replacement_handoff", "h1", { version: 1, handoffId: "h1", requestedAt: 5, predecessorPid: 4242, projectRoots: [firstProject] })
-    } finally {
-      store.close()
-    }
-
-    expect(accounts.releasedHandoffs("installed")).toEqual([
-      { handoffId: "h1", predecessorPid: 4242, projectRoots: [firstProject], phoneAwakeRoots: [] },
-    ])
-  })
 })

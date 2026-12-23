@@ -179,7 +179,7 @@ export async function mutationTranscriptFixture(files: number) {
   }])))
   const owners = new Map<string, typeof fixtures[number]>()
   const blocks = fixtures.flatMap((fixture, index): FrontendOutputBlock[] => {
-    const tool: FrontendOutputBlock = { kind: "tool", id: `edit${index}`, name: "edit", status: "completed", fileChangeKind: "patch",
+    const tool: FrontendOutputBlock = { kind: "tool", id: `edit${index}`, name: "edit", action: "file_edit", status: "completed", fileChangeKind: "patch",
       presentation: { name: "Edit", detail: `file${index}.ts` }, timestamp: 1, mutationEvidence: fixture.evidence }
     owners.set(blockIdentity(tool), fixture)
     return [{ kind: "text", id: `t${index}`, content: `MARKER-${index} prose`, timestamp: 1 }, tool]

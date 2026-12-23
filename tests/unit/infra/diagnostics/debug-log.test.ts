@@ -316,12 +316,11 @@ describe("retention sweep", () => {
     return name
   }
 
-  /** A name in the shape written before 2026-09-23, with no thread id. */
+  /** The name of a main thread's file, the same for the same arguments. */
   function launchName(pid: number, index: number, tag = "run"): string {
-    return `2026-01-01T0000${String(index).padStart(2, "0")}000Z-${pid}-${tag}${index}.jsonl`
+    return `2026-01-01T0000${String(index).padStart(2, "0")}000Z-${pid}-0-${tag}${index}.jsonl`
   }
 
-  /** A name in the current shape: the writer's thread id follows its pid. */
   function threadName(pid: number, thread: number, index: number): string {
     return `2026-01-01T0000${String(index).padStart(2, "0")}000Z-${pid}-${thread}-${crypto.randomUUID()}.jsonl`
   }
@@ -367,10 +366,9 @@ describe("retention sweep", () => {
     expect(remaining.filter((name) => ordinary.includes(name)).sort()).toEqual(ordinary.slice(2))
   })
 
-  it("deletes .log and expired .jsonl files but keeps all recent small files within budget", async () => {
+  it("deletes expired files but keeps all recent small files within budget", async () => {
     const baseDir = makeTmpDir()
     const logDir = logDirOf(baseDir)
-    plant(logDir, "20260101-stale.log", 0)
     const expired = plant(logDir, launchName(deadPid, 0), 8 * DAY_MS)
     const recent = plant(logDir, launchName(deadPid, 1), 6 * DAY_MS)
     // A crash-looping executor leaves one small file per launch.
@@ -382,7 +380,6 @@ describe("retention sweep", () => {
     await DebugLog.close()
 
     const remaining = fs.readdirSync(logDir)
-    expect(remaining.filter((name) => name.endsWith(".log"))).toEqual([])
     expect(remaining).not.toContain(expired)
     expect(remaining).toContain(recent)
     for (const name of planted) expect(remaining).toContain(name)
@@ -454,13 +451,11 @@ describe("retention sweep", () => {
 })
 
 describe("retention sweep with a live writer", () => {
-  // Feeds the name shape written before 2026-09-23. Remove after 2026-12-23
-  // with the old-shape rule in logFileWriter.
-  it("never deletes the file of a process that is still running, however old or large it is, in the name shape without a thread", async () => {
+  it("never deletes the file of a process that is still running, however old or large it is", async () => {
     const baseDir = makeTmpDir()
     const logDir = path.join(baseDir, ".flywheel", "log")
     fs.mkdirSync(logDir, { recursive: true })
-    const live = `2026-01-01T000000000Z-${process.pid}-live.jsonl`
+    const live = `2026-01-01T000000000Z-${process.pid}-1-live.jsonl`
     fs.writeFileSync(path.join(logDir, live), "x".repeat(500))
     fs.utimesSync(path.join(logDir, live), new Date(2025, 0, 1), new Date(2025, 0, 1))
 
@@ -480,7 +475,7 @@ describe("retention sweep with a live writer", () => {
     const rolled: string[] = []
     for (let i = 0; i < 5; i++) {
       // Successive roll timestamps, so the newest by name is the open file.
-      const name = `2026-01-01T0000${String(i).padStart(2, "0")}000Z-${process.pid}-roll.jsonl`
+      const name = `2026-01-01T0000${String(i).padStart(2, "0")}000Z-${process.pid}-0-roll.jsonl`
       rolled.push(name)
       fs.writeFileSync(path.join(logDir, name), "x".repeat(1_000))
       const mtime = new Date(Date.now() - (10 - i) * 60_000)

@@ -4,7 +4,7 @@ import { createAccountServiceInstallation, currentLoginHome, isLoginHome, servic
 import { osAccount } from "../../../../../../src/infra/platform/os-account.js"
 import { registrationFingerprint, SERVICE_NAMES, SERVICE_STOP_TIMEOUT_SECONDS } from "../../../../../../src/orchestration/app-service/account/installation/account-service-registration.js"
 import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "../../../../../../src/orchestration/app-service/runtime/runtime-shutdown.js"
-import { retired, ok, missing, unanswered, eio, launchdAbsent, launcher, plistPath, unitPath, service, print, printDisabled, bootstrap, removeHelper, submitHelper, taskXmlPath, OLD_PLIST, OLD_UNIT, OLD_TASK_QUERY, printedJob, printedDisabled, listedTask, listedTasks, textOf, bytesOf, fixture, currentPlist, currentUnit, currentTaskXml, isActive, isEnabled, daemonReload, systemctlCommands, taskQuery, taskStatus, taskList, taskUserQuery, type Response } from "../../_account-service-fixtures.js"
+import { ok, missing, unanswered, eio, launchdAbsent, launcher, plistPath, unitPath, service, print, printDisabled, bootstrap, removeHelper, submitHelper, taskXmlPath, OLD_PLIST, OLD_UNIT, OLD_TASK_QUERY, printedJob, printedDisabled, listedTask, listedTasks, textOf, bytesOf, fixture, currentPlist, currentUnit, currentTaskXml, isActive, isEnabled, daemonReload, systemctlCommands, taskQuery, taskStatus, taskList, taskUserQuery, type Response } from "../../_account-service-fixtures.js"
 
 describe("account service registration text", () => {
   test("every manager waits for a stop longer than the account's own drain bound", () => {
@@ -340,16 +340,12 @@ describe("account service start", () => {
 })
 
 describe("account service installation", () => {
-  test("creates and starts missing launchd registration before retiring the old service", async () => {
+  test("creates and starts missing launchd registration", async () => {
     const setup = fixture("darwin", new Map([[print.join("\0"), missing]]))
 
     await setup.installation.install()
 
-    expect(setup.commands).toEqual([
-      print,
-      bootstrap,
-      ["launchctl", "bootout", "gui/1000/sh.flywl.flywheel.remote-host"],
-    ])
+    expect(setup.commands).toEqual([print, bootstrap])
     expect(setup.installedBundles).toEqual([[launcher.source, launcher.target]])
   })
 
@@ -394,7 +390,7 @@ describe("account service installation", () => {
     await setup.installation.install()
 
     expect(setup.files.get(plistPath)).toBe(await currentPlist())
-    expect(setup.commands).toEqual([print, ["launchctl", "bootout", "gui/1000/sh.flywl.flywheel.remote-host"]])
+    expect(setup.commands).toEqual([print])
   })
 
   test("re-registers a changed definition when the loaded job is not running", async () => {
@@ -416,7 +412,7 @@ describe("account service installation", () => {
     expect(setup.commands).not.toContainEqual(bootstrap)
   })
 
-  test("creates and starts missing systemd registration before retiring the old service", async () => {
+  test("creates and starts missing systemd registration", async () => {
     const setup = fixture("linux", new Map([[isActive.join("\0"), missing], [isEnabled.join("\0"), missing]]))
 
     await setup.installation.install()
@@ -427,8 +423,6 @@ describe("account service installation", () => {
       isEnabled,
       daemonReload,
       ["systemctl", "--user", "enable", "--no-reload", "--now", SERVICE_NAMES.installed.systemdUnit],
-      ["systemctl", "--user", "disable", "--no-reload", "--now", "flywheel-remote-host.service"],
-      daemonReload,
     ])
   })
 
@@ -461,11 +455,7 @@ describe("account service installation", () => {
 
     expect(setup.files.get(unitPath)).toBe(OLD_UNIT)
     expect(setup.written).toEqual([])
-    expect(systemctlCommands(setup.commands)).toEqual([
-      isActive,
-      isEnabled,
-      ["systemctl", "--user", "disable", "--no-reload", "--now", "flywheel-remote-host.service"],
-    ])
+    expect(systemctlCommands(setup.commands)).toEqual([isActive, isEnabled])
   })
 
   test("enables a disabled running systemd service without restarting it, writing its unit, or reloading the manager", async () => {
@@ -618,22 +608,6 @@ describe("account service installation", () => {
 
     expect(setup.commands[0]).toEqual(print)
     expect(setup.files.has(plistPath)).toBe(true)
-  })
-
-  test("preserves retired registration when new registration fails", async () => {
-    const enable = ["systemctl", "--user", "enable", "--no-reload", "--now", SERVICE_NAMES.installed.systemdUnit]
-    const setup = fixture("linux", new Map([
-      [isActive.join("\0"), missing],
-      [isEnabled.join("\0"), missing],
-      [enable.join("\0"), { ...missing, stderr: "manager unavailable" }],
-    ]))
-    const retiredPath = unitPath.replace(SERVICE_NAMES.installed.systemdUnit, retired.systemdUnit)
-    setup.files.set(retiredPath, "old")
-
-    await expect(setup.installation.install()).rejects.toThrow("manager unavailable")
-
-    expect(setup.files.has(retiredPath)).toBe(true)
-    expect(setup.commands).not.toContainEqual(expect.arrayContaining([retired.systemdUnit]))
   })
 })
 

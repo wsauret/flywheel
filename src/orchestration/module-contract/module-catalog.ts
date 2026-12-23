@@ -6,7 +6,6 @@ import type { WorkflowRunReader, WorkflowRunWriter } from "../session/metadata/w
 import type { SessionManager } from "../session/manager.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { MODULE_IDS, type ModuleId as WireModuleId } from "../../protocol/runtime/module-ids.js"
-import type { RetiredServiceInstallation } from "../app-service/account/installation/account-service-platform.js"
 import type { ModuleRuntimeHandle, ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
 import type { ChatModuleHostContribution } from "../chat/chat-module-host.js"
 import type { TerminalRemoteContribution } from "./terminal-remote.js"
@@ -442,9 +441,6 @@ interface AccountModuleServiceContribution {
    * retain the live service and its resources across unrelated configuration writes. */
   readonly configuration: (config: { readonly [key: string]: unknown }) => AccountModuleServiceInputs
   create<Runtime extends { dispose(): Promise<void> }>(options: AccountModuleServiceOptions<Runtime>): AccountModuleService
-  /** A service registration an earlier release of this module installed on
-   *  its own; installing the account service removes it. */
-  readonly retiredInstallation?: RetiredServiceInstallation
 }
 
 interface WorkflowObserverContext extends ObservedAgent {

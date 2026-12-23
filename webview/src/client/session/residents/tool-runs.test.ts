@@ -11,27 +11,27 @@ import { mutationEvidenceFixture } from "../../../../../tests/fixtures/mutation-
 type Status = FrontendToolEntry["status"]
 
 function script(id: string, timestamp: number, status: Status = "completed"): FrontendOutputBlock {
-  return tool(id, "code", "Code", timestamp, status)
+  return tool(id, "code", "shell_exec", "Code", timestamp, status)
 }
 
 function call(id: string, timestamp: number, status: Status = "completed"): FrontendOutputBlock {
-  return { ...tool(id, "mcp.query", "context7.query-docs", timestamp, status), runCategoryOverride: "execute" }
+  return { ...tool(id, "mcp.query", "ui_meta", "context7.query-docs", timestamp, status), runCategoryOverride: "execute" }
 }
 
 function read(id: string, timestamp: number, path: string, status: Status = "completed"): FrontendToolEntry {
-  return { ...tool(id, "read", "Read", timestamp, status, path), action: "file_read", linkUri: `file://${path}` }
+  return { ...tool(id, "read", "file_read", "Read", timestamp, status, path), linkUri: `file://${path}` }
 }
 
 function search(id: string, timestamp: number, status: Status = "completed"): FrontendToolEntry {
-  return { ...tool(id, "search", "Search", timestamp, status, "TODO in src"), action: "search" }
+  return tool(id, "search", "search", "Search", timestamp, status, "TODO in src")
 }
 
 function bash(id: string, timestamp: number, status: Status = "completed"): FrontendToolEntry {
-  return { ...tool(id, "bash", "Bash", timestamp, status, "ls"), action: "shell_exec" }
+  return tool(id, "bash", "shell_exec", "Bash", timestamp, status, "ls")
 }
 
-function tool(id: string, name: string, title: string, timestamp: number, status: Status, detail = ""): FrontendToolEntry {
-  const base = { kind: "tool" as const, id, name, presentation: { name: title, detail }, timestamp }
+function tool(id: string, name: string, action: FrontendToolEntry["action"], title: string, timestamp: number, status: Status, detail = ""): FrontendToolEntry {
+  const base = { kind: "tool" as const, id, name, action, presentation: { name: title, detail }, timestamp }
   if (status === "error") return { ...base, status, errorMessage: "failed" }
   if (status === "blocked") return { ...base, status, statusMessage: "blocked" }
   return { ...base, status }
@@ -68,7 +68,7 @@ describe("web presentation: one group per stretch", () => {
       read("r1", 100, "/p/a.ts"),
       search("s1", 110),
       bash("b1", 200),
-      { ...tool("e1", "edit", "Edit", 210, "completed"), action: "file_edit" },
+      tool("e1", "edit", "file_edit", "Edit", 210, "completed"),
       text("t1", 300),
       bash("b2", 400),
     ])
@@ -146,7 +146,7 @@ describe("web presentation preserves the shared model", () => {
   const user = (id: string, timestamp: number, pending = false): FrontendOutputBlock => ({ kind: "userMessage", id, content: id, timestamp, pending, injected: false })
   const agent = (id: string): FrontendOutputBlock => ({ kind: "agentGroup", containerKind: "subagent", id, toolUseId: `tool-${id}`, label: "implementer", description: id, agentType: "implementer", children: [], totalToolCount: 0, timestamp: 11, status: "completed" })
   const blocks: FrontendOutputBlock[] = [
-    user("ask", 1), thinking("th0", 2), read("r1", 3, "/p/a.ts"), read("r2", 4, "/p/b.ts"), search("s1", 5), bash("b1", 6), tool("e1", "edit", "Edit", 7, "completed"),
+    user("ask", 1), thinking("th0", 2), read("r1", 3, "/p/a.ts"), read("r2", 4, "/p/b.ts"), search("s1", 5), bash("b1", 6), tool("e1", "edit", "file_edit", "Edit", 7, "completed"),
     thinking("th1", 8), bash("b2", 9), text("t1", 10), agent("first"), script("sc", 11, "interrupted"), call("c1", 12), agent("next"), text("done", 13), user("follow-up", 14), user("q", 15, true),
   ]
   for (const showThinking of [false, true]) {
@@ -181,7 +181,7 @@ describe("tool group summary", () => {
   test("counts failures and interruptions after the tally", () => {
     assert.equal(toolGroupSummaryParts([read("r1", 1, "/p/a.ts", "error"), read("r2", 2, "/p/b.ts"), search("s1", 3)]).failed, 1)
     // A call whose work waits, such as a held message, did not fail.
-    assert.deepEqual(toolGroupSummaryParts([bash("b1", 1, "error"), bash("b2", 2, "interrupted"), tool("k1", "mcp", "MCP", 3, "blocked")]), { heading: "Ran 2 commands, used 1 tool", commands: 2, tools: 1, failed: 1, interrupted: 1 })
+    assert.deepEqual(toolGroupSummaryParts([bash("b1", 1, "error"), bash("b2", 2, "interrupted"), tool("k1", "mcp", "ui_meta", "MCP", 3, "blocked")]), { heading: "Ran 2 commands, used 1 tool", commands: 2, tools: 1, failed: 1, interrupted: 1 })
     assert.equal(toolWorkCounts([{ ...bash("b1", 1), exitCode: 1 }, bash("b2", 2)]).failed, 1)
   })
 })

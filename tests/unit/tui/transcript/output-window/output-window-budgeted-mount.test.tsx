@@ -325,7 +325,7 @@ describe("OutputWindow budgeted mounting", () => {
     const bytes = Promise.withResolvers<void>()
     fixture.holdFiles(metadata.promise)
     fixture.holdPatches(bytes.promise)
-    const edit: FrontendOutputBlock = { kind: "tool", id: "edit-1", name: "edit", presentation: { name: "Edit", detail: "src/example.ts" }, status: "completed", fileChangeKind: "patch", mutationEvidence: fixture.evidence, timestamp: 1 }
+    const edit: FrontendOutputBlock = { kind: "tool", id: "edit-1", name: "edit", action: "file_edit", presentation: { name: "Edit", detail: "src/example.ts" }, status: "completed", fileChangeKind: "patch", mutationEvidence: fixture.evidence, timestamp: 1 }
     const blocks = [textBlock(0), edit, textBlock(2)]
     const snap = snapshotOf(blocks, { startBlockIndex: 0, endBlockIndex: 2, hasBefore: false, hasAfter: false, estimatedRows: 3, contentBytes: 0 }, 3)
     const layoutSlot: TranscriptLayoutSlot = {}
@@ -395,7 +395,7 @@ describe("OutputWindow budgeted mounting", () => {
     const metadata = Promise.withResolvers<void>()
     fixture.holdFiles(metadata.promise)
     // The evidence row sits far above the bottom-anchored viewport, outside the overscan.
-    const edit: FrontendOutputBlock = { kind: "tool", id: "edit-1", name: "edit", presentation: { name: "Edit", detail: "src/example.ts" }, status: "completed", fileChangeKind: "patch", mutationEvidence: fixture.evidence, timestamp: 1 }
+    const edit: FrontendOutputBlock = { kind: "tool", id: "edit-1", name: "edit", action: "file_edit", presentation: { name: "Edit", detail: "src/example.ts" }, status: "completed", fileChangeKind: "patch", mutationEvidence: fixture.evidence, timestamp: 1 }
     const blocks = [textBlock(0), edit, ...Array.from({ length: 240 }, (_value, offset) => textBlock(offset + 2))]
     const snap = snapshotOf(blocks, { startBlockIndex: 0, endBlockIndex: blocks.length - 1, hasBefore: false, hasAfter: false, estimatedRows: blocks.length, contentBytes: 0 }, blocks.length)
     const layoutSlot: TranscriptLayoutSlot = {}

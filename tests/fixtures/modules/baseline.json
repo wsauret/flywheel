@@ -1345,9 +1345,7 @@
         "id": "learn",
         "title": "Learn",
         "description": "Run the learning review on this session now",
-        "aliases": [
-          "reflect"
-        ],
+        "aliases": [],
         "keybinding": null
       },
       {

@@ -52,7 +52,7 @@ describe("output projection shipped copies", () => {
     s.patches.length = 0
     const client: MutableOutputView = { blocks: [], streamingToolText: {} }
     const blockIndex = new Map<string, number>()
-    const tool = (detail: string, status: "streaming" | "completed" = "streaming"): AnyBlock => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail }, status, timestamp: 1 })
+    const tool = (detail: string, status: "streaming" | "completed" = "streaming"): AnyBlock => ({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail }, status, timestamp: 1 })
     const steps: Array<() => void> = [
       () => fake.changeBlocks([answer], [insertChange(0, answer)]),
       () => fake.changeBlocks([answer, tool("cat")], [insertChange(1, tool("cat"))]),
@@ -141,7 +141,7 @@ describe("output projection shipped copies", () => {
       textBlock("said"),
       { kind: "thinking", id: "th-1", content: "pondered", status: "completed", timestamp: 1 },
       { kind: "userMessage", id: "u-1", content: "asked", timestamp: 1, pending: false, injected: false },
-      { kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail: "ls" }, status: "completed", content: "a\nb\n", timestamp: 1 },
+      { kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "ls" }, status: "completed", content: "a\nb\n", timestamp: 1 },
     ]
     fake.changeBlocks(blocks, blocks.map((block, index) => insertChange(index, block)))
     await projection.flush("chat-long")
@@ -162,7 +162,7 @@ describe("output projection shipped copies", () => {
     const fake = fakeOutputStore([])
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
-    const settled = (resultAction?: "created"): ToolEntry => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail: "ls" }, status: "completed", content: "a\nb\n", timestamp: 1, ...(resultAction ? { resultAction } : {}) })
+    const settled = (resultAction?: "created"): ToolEntry => ({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "ls" }, status: "completed", content: "a\nb\n", timestamp: 1, ...(resultAction ? { resultAction } : {}) })
     fake.changeBlocks([settled()], [insertChange(0, settled())])
     await projection.flush("chat-long")
     s.patches.length = 0
@@ -178,7 +178,7 @@ describe("output projection shipped copies", () => {
   })
 
   test("a settle ships the removal of its streaming entry and its settled block in one delta", async () => {
-    const tool = (status: "streaming" | "completed"): AnyBlock => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail: "ls" }, status, timestamp: 1 })
+    const tool = (status: "streaming" | "completed"): AnyBlock => ({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "ls" }, status, timestamp: 1 })
     const fake = fakeOutputStore([])
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
@@ -322,7 +322,7 @@ describe("output projection shipped copies", () => {
   })
 
   test("a read ahead of the shipped copy leaves no stale tool fields or streaming metadata", async () => {
-    const tool = (detail: string, linkUri?: string): Extract<FrontendOutputBlock, { kind: "tool" }> => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1, ...(linkUri ? { linkUri } : {}) })
+    const tool = (detail: string, linkUri?: string): Extract<FrontendOutputBlock, { kind: "tool" }> => ({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1, ...(linkUri ? { linkUri } : {}) })
     for (const inFlight of [false, true]) {
       const fake = fakeOutputStore([])
       const s = sink()
@@ -352,7 +352,7 @@ describe("output projection shipped copies", () => {
 
   test("a read that matches what clients hold keeps resyncs and changes small", async () => {
     const [a, b] = [textBlock("a"), textBlock("b")]
-    const tool = (detail: string): AnyBlock => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1 })
+    const tool = (detail: string): AnyBlock => ({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1 })
     const fake = fakeOutputStore([])
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })

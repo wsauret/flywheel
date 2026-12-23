@@ -33,7 +33,7 @@
  *  directory path. */
 
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { ContainedFileTooLargeError, ContainedPathError } from "../../platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { errorMessage } from "../../diagnostics/error-message.js";
@@ -56,12 +56,6 @@ const MAX_CLAIM_DEPTH = 3;
 /** One pass of an attempt removes at most one stale entry, so a bounded chain
  *  of claims, the lock itself, and the publication fit in one attempt. */
 const PASSES_PER_ATTEMPT = MAX_CLAIM_DEPTH + 2;
-
-/** Earlier releases created a reclaim claim empty and wrote nothing into it, so
- *  a claim such a release leaked names no claimant to prove gone. A reclaim
- *  holds its claim for a few file operations, so an empty claim this old is a
- *  leak. Remove after 2026-12-25, when no earlier release can still run. */
-const EMPTY_CLAIM_EXPIRY_MS = 10 * 60_000;
 
 const log = Log.create({ service: "ownership-file-lock" });
 
@@ -97,12 +91,8 @@ type Entry =
  *  proves nothing about one. No acquisition removes it, except an empty or
  *  malformed lock that a caller removes on its own proof that no holder runs. A foreign
  *  occupant is permanent, so an acquisition that meets one refuses at once
- *  instead of waiting. An empty claim that an earlier release left is waited
- *  for like a holder, and names itself, because it clears itself once it is
- *  old enough. */
-type Blocked =
-  | { readonly kind: "held" | "occupied" | "foreign"; readonly reason: string }
-  | { readonly kind: "empty-claim"; readonly claim: string; readonly reason: string };
+ *  instead of waiting. */
+type Blocked = { readonly kind: "held" | "occupied" | "foreign"; readonly reason: string };
 
 /** Why a lock record was removed: the kernel's proof, or the caller's own
  *  proof of a holder that the kernel reads as alive or unknown. */
@@ -158,9 +148,6 @@ export interface LockDirectory {
   /** The names this directory holds. A gate reads them to find its shared
    *  holders, which are entries beside it. */
   entryNames(): readonly string[];
-  /** When one regular-file entry was last written. It throws for an entry that
-   *  is absent or not a regular file. */
-  regularFileModifiedAt(name: string): number;
 }
 
 /** One held lock inside a directory the caller already names. */
@@ -178,14 +165,11 @@ export interface LockOwnership {
  *  alive or unanswered through the whole ladder, an entry that names no
  *  holder this build can read, or a foreign object at the name.
  *  `clearsItself` says whether the cause ends with no person's action: a
- *  holder ends its hold, and an empty claim is removed once it is old enough,
- *  where only a person removes an entry that names no holder. `emptyClaim`
- *  names the empty reclaim claim, an earlier release's, that kept the lock
- *  through the ladder: it is removed once it is proven old enough, and no
- *  reset clears it sooner. Any other error from an acquisition is a failure
- *  of the directory itself. */
+ *  holder ends its hold, where only a person removes an entry that names no
+ *  holder. Any other error from an acquisition is a failure of the directory
+ *  itself. */
 export class LockRefusal extends Error {
-  constructor(message: string, readonly clearsItself: boolean, readonly emptyClaim?: string) {
+  constructor(message: string, readonly clearsItself: boolean) {
     super(message);
     this.name = "LockRefusal";
   }
@@ -510,38 +494,19 @@ function removeNameless(directory: LockDirectory, name: string, entry: NamelessE
 }
 
 /** Handle a reclaim claim that already exists at `claim`, published at `depth`:
- *  a claim whose claimant is proven gone, or an earlier release's empty claim
- *  old enough to be a leak, is removed under a claim one level up. */
+ *  a claim whose claimant is proven gone is removed under a claim one level up. */
 function observeClaim(directory: LockDirectory, lock: string, claim: string, depth: number): Observation {
   const entry = readEntry(directory, claim);
-  switch (entry.kind) {
-    case "absent":
-      return RETRY;
-    case "record": {
-      const { pid, owner } = entry.record;
-      const verdict = verdictOf(entry.record);
-      if (verdict.kind !== "gone") return held(`reclaim claim '${claim}' is held by pid ${pid}, which ${describeLive(verdict)}`);
-      if (depth === MAX_CLAIM_DEPTH) return chainTooDeep(claim);
-      const removal = removeUnderClaim(directory, lock, claim, owner, stillGone(owner), depth + 1);
-      if (removal.kind !== "removed") return removal;
-      log.info("removed a reclaim claim whose claimant is gone", { lock, claim, pid, proof: removal.proof });
-      return RETRY;
-    }
-    case "empty": {
-      // Remove after 2026-12-25, with EMPTY_CLAIM_EXPIRY_MS.
-      if (!emptyClaimExpired(directory, claim)) {
-        return { kind: "empty-claim", claim, reason: `reclaim claim '${claim}' is empty, the shape an earlier release leaves, and is removed once it is proven ${EMPTY_CLAIM_EXPIRY_MS / 60_000} minutes old` };
-      }
-      if (depth === MAX_CLAIM_DEPTH) return chainTooDeep(claim);
-      const expired = (current: Entry): "empty-claim-expired" | undefined => current.kind === "empty" && emptyClaimExpired(directory, claim) ? "empty-claim-expired" : undefined;
-      const removal = removeUnderClaim(directory, lock, claim, "empty", expired, depth + 1);
-      if (removal.kind !== "removed") return removal;
-      log.warn("removed an empty reclaim claim that an earlier release left", { lock, claim });
-      return RETRY;
-    }
-    default:
-      return occupied(`reclaim claim '${claim}' ${describeUnread(entry)}`);
-  }
+  if (entry.kind === "absent") return RETRY;
+  if (entry.kind !== "record") return occupied(`reclaim claim '${claim}' ${describeUnread(entry)}`);
+  const { pid, owner } = entry.record;
+  const verdict = verdictOf(entry.record);
+  if (verdict.kind !== "gone") return held(`reclaim claim '${claim}' is held by pid ${pid}, which ${describeLive(verdict)}`);
+  if (depth === MAX_CLAIM_DEPTH) return occupied(`reclaim claim '${claim}' ends a chain of ${MAX_CLAIM_DEPTH} leaked claims, which no claim above it may remove`);
+  const removal = removeUnderClaim(directory, lock, claim, owner, stillGone(owner), depth + 1);
+  if (removal.kind !== "removed") return removal;
+  log.info("removed a reclaim claim whose claimant is gone", { lock, claim, pid, proof: removal.proof });
+  return RETRY;
 }
 
 /** Remove `target` under a claim keyed on what the observer saw there, asking
@@ -576,20 +541,6 @@ function removeUnderClaim<Proof extends string>(
 function claimName(lock: string, target: string, key: string): string {
   const identity = target === lock ? key : `${target}\0${key}`;
   return `${lock}.reclaim.${createHash("sha256").update(identity).digest("hex")}`;
-}
-
-function chainTooDeep(claim: string): Blocked {
-  return occupied(`reclaim claim '${claim}' ends a chain of ${MAX_CLAIM_DEPTH} leaked claims, which no claim above it may remove`);
-}
-
-/** Whether an empty claim is proven older than the expiry. A read that fails
- *  proves nothing, so the claim stays. */
-function emptyClaimExpired(directory: LockDirectory, claim: string): boolean {
-  try {
-    return Date.now() - directory.regularFileModifiedAt(claim) > EMPTY_CLAIM_EXPIRY_MS;
-  } catch {
-    return false;
-  }
 }
 
 function verdictOf(record: LockRecord, ownerProvenGone?: (pid: number) => boolean): Verdict {
@@ -627,9 +578,7 @@ function describeUnread(entry: Exclude<Entry, { readonly kind: "absent" | "recor
 
 function refusal(name: string, blocked: Blocked, attempts: number = MAX_RETRIES + 1): LockRefusal {
   if (blocked.kind === "foreign") return new LockRefusal(blocked.reason, false);
-  const message = `Failed to acquire lock '${name}' after ${attempts} attempts: ${blocked.reason}`;
-  if (blocked.kind === "empty-claim") return new LockRefusal(message, true, blocked.claim);
-  return new LockRefusal(message, blocked.kind === "held");
+  return new LockRefusal(`Failed to acquire lock '${name}' after ${attempts} attempts: ${blocked.reason}`, blocked.kind === "held");
 }
 
 function backoffMs(baseDelayMs: number, attempt: number): number {
@@ -683,7 +632,6 @@ function pathLockDirectory(directory: string): LockDirectory {
     linkFile: (existing, name) => linkPathFile(join(directory, existing), join(directory, name)),
     removeFile: (name) => unlinkIfPresent(join(directory, name)),
     entryNames: () => readdirSync(directory),
-    regularFileModifiedAt: (name) => regularPathFileModifiedAt(join(directory, name)),
   };
 }
 
@@ -708,12 +656,6 @@ function readPathFile(filePath: string, maxBytes: number): Buffer | undefined {
   } finally {
     closeSync(fd);
   }
-}
-
-function regularPathFileModifiedAt(filePath: string): number {
-  const stats = lstatSync(filePath);
-  if (!stats.isFile()) throw new ContainedPathError(`'${filePath}' is not a regular file`);
-  return stats.mtimeMs;
 }
 
 function createPathFile(filePath: string, content: string): boolean {

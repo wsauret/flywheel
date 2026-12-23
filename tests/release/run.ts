@@ -8,16 +8,10 @@
  * The two binaries take turns rep by rep, in an order that flips every rep, so
  * load that changes during the run falls on both alike.
  *
- * Each invocation selects one baseline family: published-release comparisons
- * or pinned pre-D workflow comparisons. The performance gate always runs the
- * published family and adds workflow to the release set only with
- * FLYWHEEL_RELEASE_BASELINE_DRIVER. The startup set and a single --only scenario
- * infer their family; the whole release set requires --comparison.
- *
- *   bun run test:release -- --binary <installed flywheel> --binary-home <installation HOME> [--baseline <installed flywheel> --baseline-home <installation HOME>] [--set startup|release] [--out <dir>] [--work <dir>] [--comparison published|workflow] [--only <scenario>]
+ *   bun run test:release -- --binary <installed flywheel> --binary-home <installation HOME> [--baseline <installed flywheel> --baseline-home <installation HOME>] [--set startup|release] [--out <dir>] [--work <dir>] [--only <scenario>]
  *
  * Installation homes supply only immutable builds, never account state. Each scenario gets its own activated copy before measurement.
- * The stable installed launchers remain under test. A self-contained legacy baseline can have no activation in its installation HOME.
+ * The stable installed launchers remain under test.
  *
  * Exit code 1 on any budget violation or candidate scenario failure. Evidence
  * (boot stderr, pane captures, metrics.json) lands in the out directory. Each
@@ -34,8 +28,8 @@ import { removeWhenReleased } from "../helpers/remove-when-released.js"
 import { copyActiveBuild } from "../helpers/placed-build.js"
 import { generateFixtureWorkspace, RELEASE_WORKLOAD, SCROLL_WORKLOAD } from "./fixtures/generate-store.js"
 import { releaseWorkspace } from "./lib/workspaces.js"
-import { assertBudgets, assertPairedBudgets, formatViolation, median, parseBudgets, type MetricValues, type MetricPair, type BudgetViolation } from "./lib/metrics.js"
-import { measuresAccountService, missingRequiredMetrics, parseScenarioSet, repRoles, scenarioPairedBudgets, scenarioRows, type MeasurementRole, type ScenarioSet, type ScenarioRow, type Comparison } from "./lib/scenario-sets.js"
+import { assertBudgets, formatViolation, median, parseBudgets, type MetricValues, type MetricPair } from "./lib/metrics.js"
+import { measuresAccountService, missingRequiredMetrics, parseScenarioSet, repRoles, scenarioRows, type MeasurementRole, type ScenarioSet, type ScenarioRow } from "./lib/scenario-sets.js"
 import { createTimeline, type Timeline } from "./lib/timeline.js"
 import type { ScenarioContext } from "./scenarios/scenario-context.js"
 import { runAccountServiceScenario } from "./scenarios/account-service.js"
@@ -64,10 +58,9 @@ interface CliArgs {
   work: string
   /** One scenario by name, for iterating on it; the whole set otherwise. */
   only?: string
-  comparison: Exclude<Comparison, "all">
 }
 
-/** Resolves one baseline family before creating output directories. Rejects ambiguous or empty selections. */
+/** Resolves the selection before creating output directories. Rejects a scenario that the set does not have. */
 export function parseReleaseArgs(argv: string[]): CliArgs {
   let binary: string | undefined
   let binaryHome: string | undefined
@@ -77,7 +70,6 @@ export function parseReleaseArgs(argv: string[]): CliArgs {
   let out: string | undefined
   let work: string | undefined
   let only: string | undefined
-  let comparison: Comparison = "all"
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--binary") binary = argv[++i]
     else if (argv[i] === "--binary-home") binaryHome = argv[++i]
@@ -87,22 +79,13 @@ export function parseReleaseArgs(argv: string[]): CliArgs {
     else if (argv[i] === "--out") out = argv[++i]
     else if (argv[i] === "--work") work = argv[++i]
     else if (argv[i] === "--only") only = argv[++i]
-    else if (argv[i] === "--comparison") {
-      const value = argv[++i]
-      if (value !== "all" && value !== "published" && value !== "workflow") throw new Error("invalid --comparison")
-      comparison = value
-    }
     else throw new Error(`Unknown argument: ${argv[i]}`)
   }
   if (!binary || !binaryHome) throw new Error("--binary and --binary-home are required")
   if (Boolean(baseline) !== Boolean(baselineHome)) throw new Error("--baseline and --baseline-home must be given together")
-  const families = (["published", "workflow"] as const).filter(family =>
-    (comparison === "all" || comparison === family)
-    && (scenarioRows(set, undefined, only, family).length > 0
-      || (family === "published" && measuresAccountService(set, "candidate") && (only === undefined || only === "account-service"))))
-  if (families.length > 1) throw new Error("select one comparison family with --comparison published|workflow; perf-gate orchestrates both")
-  const selected = families[0]
-  if (!selected) throw new Error(`${only === undefined ? `the ${comparison} comparison` : `scenario ${only}`} is not in the selected ${set} set`)
+  if (only !== undefined && scenarioRows(set, undefined, only).length === 0 && !(only === "account-service" && measuresAccountService(set, "candidate"))) {
+    throw new Error(`scenario ${only} is not in the ${set} set`)
+  }
   const outDir = out ? resolve(out) : mkdtempSync(join(tmpdir(), "fwrel-"))
   return {
     binary: resolve(binary),
@@ -110,7 +93,6 @@ export function parseReleaseArgs(argv: string[]): CliArgs {
     ...(baseline ? { baseline: resolve(baseline) } : {}),
     ...(baselineHome ? { baselineHome: resolve(baselineHome) } : {}),
     set,
-    comparison: selected,
     ...(only ? { only } : {}),
     out: outDir,
     work: work ? resolve(work) : join(outDir, "w"),
@@ -121,11 +103,11 @@ export function parseReleaseArgs(argv: string[]): CliArgs {
  *  root. The repo's flywheel.toml rides along when present, matching the e2e
  *  harness, so the binary runs the project's own configuration. `evidenceDir`
  *  names the workspace, which lives under the work directory. */
-function prepareWorkspace(workRoot: string, evidenceDir: string, binaryHome: string, role: MeasurementRole): string {
+function prepareWorkspace(workRoot: string, evidenceDir: string, binaryHome: string): string {
   const workDir = releaseWorkspace(workRoot, workspaceCount++)
   mkdirSync(join(workDir, ".flywheel"), { recursive: true })
   writeFileSync(join(evidenceDir, "workspace.txt"), `${workDir}\n`)
-  copyActiveBuild(binaryHome, workDir, role === "baseline")
+  copyActiveBuild(binaryHome, workDir)
   const projectToml = join(REPO_ROOT, "flywheel.toml")
   if (existsSync(projectToml)) copyFileSync(projectToml, join(workDir, ".flywheel", "flywheel.toml"))
   return workDir
@@ -152,7 +134,7 @@ async function runOnce(args: CliArgs, role: MeasurementRole, row: ScenarioRow, r
   const runDir = join(args.out, role, `${scenarioName}-${repName}`)
   mkdirSync(runDir, { recursive: true })
   const repTimeline = timeline.scope(repName)
-  const workDir = await repTimeline.time("workspace", () => prepareWorkspace(args.work, runDir, home, role))
+  const workDir = await repTimeline.time("workspace", () => prepareWorkspace(args.work, runDir, home))
   if (row.withFixture) await repTimeline.time("fixture", () => generateFixtureWorkspace(workDir,
     scenarioName === "scroll" ? SCROLL_WORKLOAD : RELEASE_WORKLOAD))
   const context: ScenarioContext = {
@@ -173,7 +155,7 @@ async function runOnce(args: CliArgs, role: MeasurementRole, row: ScenarioRow, r
     if (prepared.failures.length > 0) return { metrics: {}, failures: prepared.failures.map(failure => `unmeasured runner preparation: ${failure}`) }
   }
   const result = await repTimeline.time("scenario", () => row.run(context))
-  result.failures.push(...missingRequiredMetrics(row, result.metrics, process.platform, role)
+  result.failures.push(...missingRequiredMetrics(row, result.metrics)
     .map(metric => `required metric ${metric} is absent or not finite`))
   writeFileSync(join(runDir, "result.json"), `${JSON.stringify(result, null, 2)}\n`)
   console.log(`[${role}] ${scenarioName} ${repName}: ${JSON.stringify(result)}`)
@@ -238,21 +220,21 @@ interface PairedEvidence {
   [scenario: string]: MetricPair[]
 }
 
-interface PublishedOutcome {
+interface SuiteOutcome {
   candidate: VariantOutcome
   baseline?: VariantOutcome
   pairs: PairedEvidence
 }
 
-/** The published family. Each role's metric is the median of its successful
+/** Runs the selected rows. Each role's metric is the median of its successful
  *  runs, which the ceilings judge; every rep of a row in which both roles
  *  succeeded is a matched pair, which the tolerances judge. */
-async function runPublished(args: CliArgs, timeline: Timeline): Promise<PublishedOutcome> {
+async function runScenarios(args: CliArgs, timeline: Timeline): Promise<SuiteOutcome> {
   const roles = args.baseline === undefined ? (["candidate"] as const) : (["candidate", "baseline"] as const)
   for (const role of roles) console.log(`[${role}] measuring ${variant(args, role).binary} (${args.set} set)`)
   const outcomes: RoleOutcomes = { candidate: { metrics: {}, failures: [] }, baseline: { metrics: {}, failures: [] } }
   const pairs: PairedEvidence = {}
-  for (const [index, row] of scenarioRows(args.set, undefined, args.only, "published").entries()) {
+  for (const [index, row] of scenarioRows(args.set, undefined, args.only).entries()) {
     const reps = await timeline.time(row.name, () => runRowReps(args, row, index === 0, timeline.scope(row.name)))
     for (const role of roles) {
       const runs = reps.flatMap(rep => rep[role] ?? [])
@@ -267,7 +249,7 @@ async function runPublished(args: CliArgs, timeline: Timeline): Promise<Publishe
     const scenarioName = "account-service"
     const runDir = join(args.out, "candidate", scenarioName)
     mkdirSync(runDir, { recursive: true })
-    const workDir = await timeline.time("account-service-workspace", () => prepareWorkspace(args.work, runDir, args.binaryHome, "candidate"))
+    const workDir = await timeline.time("account-service-workspace", () => prepareWorkspace(args.work, runDir, args.binaryHome))
     const accountService = await timeline.time(scenarioName, () => runAccountServiceScenario({
       measurementRole: "candidate",
       binaryPath: args.binary,
@@ -298,37 +280,13 @@ async function main(): Promise<void> {
   const budgets = parseBudgets(await Bun.file(join(import.meta.dir, "budgets.json")).json())
 
   const timeline = createTimeline()
-  const workflowRows = args.comparison === "published" ? [] : scenarioRows(args.set, "candidate", args.only, "workflow")
-  if (workflowRows.length > 0 && (!args.baseline || !args.baselineHome)) throw new Error("workflow comparisons require the compatible pre-D baseline")
-  const writeTimings = () => {
-    writeFileSync(join(args.out, "timings.json"), `${JSON.stringify(timeline.entries(), null, 2)}\n`)
-    console.log(`\nwhere the time went:\n${timeline.summary()}`)
-  }
-
-  const published: PublishedOutcome = args.comparison === "workflow" ? { candidate: { metrics: {}, failures: [] }, pairs: {} }
-    : await timeline.time("published", () => runPublished(args, timeline.scope("published")))
-  const { candidate, baseline } = published
-  if (args.comparison !== "workflow" && (args.only === undefined || args.only === "session-summary")) candidate.failures.push(...missingCandidateSessionSummaryEvidence(candidate.metrics)
+  const { candidate, baseline, pairs } = await runScenarios(args, timeline)
+  if (args.only === undefined || args.only === "session-summary") candidate.failures.push(...missingCandidateSessionSummaryEvidence(candidate.metrics)
     .map((metric) => `session-summary: required candidate metric ${metric} is absent or malformed`))
   if (baseline) candidate.failures.push(...baseline.failures.map(failure => `baseline: ${failure}`))
-  const violations = assertBudgets(candidate.metrics, budgets, Object.values(published.pairs).flat())
-  const pairedEvidence: PairedEvidence = { ...published.pairs }
-  const pairedViolations: BudgetViolation[] = []
-  for (const row of workflowRows) {
-    const pairs: MetricPair[] = []
-    pairedEvidence[row.name] = pairs
-    for (const { candidate: current, baseline: previous } of await timeline.time(row.name, () => runRowReps(args, row, false, timeline.scope(row.name)))) {
-      if (!current || !previous) throw new Error("missing paired outcome")
-      candidate.failures.push(...current.failures, ...previous.failures.map(failure => `baseline: ${failure}`))
-      const pair = { candidate: current.metrics, baseline: previous.metrics }
-      pairs.push(pair)
-      violations.push(...assertBudgets(current.metrics, budgets, [pair]))
-    }
-    try { pairedViolations.push(...assertPairedBudgets(pairs, scenarioPairedBudgets(row, budgets))) }
-    catch (error) { candidate.failures.push(`${row.name}: ${String(error)}`) }
-  }
-  violations.push(...pairedViolations)
-  writeTimings()
+  const violations = assertBudgets(candidate.metrics, budgets, Object.values(pairs).flat())
+  writeFileSync(join(args.out, "timings.json"), `${JSON.stringify(timeline.entries(), null, 2)}\n`)
+  console.log(`\nwhere the time went:\n${timeline.summary()}`)
   const report = {
     generatedAt: new Date().toISOString(),
     binary: args.binary,
@@ -336,7 +294,7 @@ async function main(): Promise<void> {
     set: args.set,
     candidate: candidate.metrics,
     baseline: baseline?.metrics,
-    pairedEvidence,
+    pairedEvidence: pairs,
     violations,
     failures: candidate.failures,
   }

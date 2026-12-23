@@ -203,14 +203,7 @@ async function applyCurationCall(input: RuntimeToolInput, deps: MemoryToolDeps, 
   const moved = integers(input.moved);
   if (!proposalId) return errorResult("apply_curation needs proposal_id.");
   if (input.moved !== undefined && moved === undefined) return errorResult("apply_curation needs moved as a list of operation numbers.");
-  // The previous release applied a proposal in two calls: chosen alone, whose
-  // result listed each chosen move to an instruction file or a skill as
-  // pending_moves, then moved alone once each destination held its entry. A
-  // turn that read those instructions before an update still completes: moved
-  // alone chooses exactly those moves, and chosen alone answers with
-  // pending_moves. Remove both after 2027-03-06.
-  const selection = chosen ?? moved;
-  if (selection === undefined) return errorResult("apply_curation needs chosen, as a list of operation numbers.");
+  if (chosen === undefined) return errorResult("apply_curation needs chosen, as a list of operation numbers.");
   let auditPending = false;
   const outcome = await applyMemoryCuration({
     reader,
@@ -219,23 +212,19 @@ async function applyCurationCall(input: RuntimeToolInput, deps: MemoryToolDeps, 
       if (!evidenceRecorded) auditPending = true;
       deps.onWritten?.({ target, action: "batch" });
     }),
-  }, { proposalId, chosen: selection, ...(moved ? { moved } : {}) });
+  }, { proposalId, chosen, ...(moved ? { moved } : {}) });
   const audit = auditPending ? { audit: "A memory.written record is journalled for recovery; tell the person the audit record is pending." } : {};
   if (outcome.kind === "refused") {
     return { content: JSON.stringify({ success: false, done: true, error: outcome.error, written: outcome.written, ...audit }), outcome: "error" };
   }
-  const pendingMoves = input.moved === undefined ? outcome.leftInMemory : [];
   return {
     content: JSON.stringify({
       success: true,
       done: true,
       written: outcome.written,
-      ...(outcome.leftInMemory.length > 0 ? { left_in_memory: outcome.leftInMemory.map((left) => left.operation) } : {}),
-      ...(pendingMoves.length > 0 ? { pending_moves: pendingMoves } : {}),
+      ...(outcome.leftInMemory.length > 0 ? { left_in_memory: outcome.leftInMemory } : {}),
       ...audit,
-      note: pendingMoves.length > 0
-        ? "The chosen operations are applied except pending_moves, whose entries are still in memory. Write the destination of each pending move that does not hold its entry yet, then call apply_curation once more with the same proposal_id and moved set to the numbers of the pending moves whose destination now holds the entry. A pending move left out stays in memory."
-        : "The chosen operations are applied. Do not repeat this call. Tell the person in a reply what changed and what stays in memory.",
+      note: "The chosen operations are applied. Do not repeat this call. Tell the person in a reply what changed and what stays in memory.",
     }),
     outcome: auditPending ? "error" : "ok",
   };

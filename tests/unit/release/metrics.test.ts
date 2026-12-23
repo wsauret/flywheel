@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { assertBudgets, assertPairedBudgets, median, parseBudgets, percentile } from "../../release/lib/metrics.js"
+import { assertBudgets, median, parseBudgets, percentile } from "../../release/lib/metrics.js"
 import releaseBudgets from "../../release/budgets.json" with { type: "json" }
 
 describe("median", () => {
@@ -10,49 +10,6 @@ describe("median", () => {
 
   test("no values throws", () => {
     expect(() => median([])).toThrow("median of no values")
-  })
-})
-
-describe("paired budgets", () => {
-  const budgets = {
-    latency: { ceiling: 1.2, paired: "ratio" as const },
-    heap: { ceiling: 10, paired: "difference" as const },
-  }
-  const pair = (candidate: number, baseline: number) => ({
-    candidate: { latency: candidate, heap: candidate },
-    baseline: { latency: baseline, heap: baseline },
-  })
-
-  test("uses the median of three pair ratios and signed differences, not variant medians or the worst pair", () => {
-    expect(assertPairedBudgets([pair(121, 100), pair(22, 20), pair(300, 400)], budgets)).toEqual([])
-    const failures = assertPairedBudgets([pair(121, 100), pair(25, 20), pair(300, 400)], budgets)
-    expect(failures).toHaveLength(1)
-    expect(failures[0]).toMatchObject({ metric: "latency", measured: 1.21, limit: 1.2 })
-    expect(assertPairedBudgets([pair(110, 100), pair(30, 20), pair(410, 400)], budgets)).toEqual([])
-    expect(assertPairedBudgets([pair(111, 100), pair(31, 20), pair(410, 400)], budgets)[0]).toMatchObject({ metric: "heap", measured: 11, limit: 10 })
-  })
-
-  test("enforces every shipped paired bound and the candidate-only status ceiling at equality", () => {
-    const shipped = parseBudgets(releaseBudgets)
-    for (const [metric, budget] of Object.entries(shipped).filter(([, value]) => value.paired)) {
-      const baseline = 100
-      const at = budget.paired === "ratio" ? 120 : baseline + budget.ceiling
-      const pairs = [1, 2, 3].map(() => ({ candidate: { [metric]: at }, baseline: { [metric]: baseline } }))
-      expect(assertPairedBudgets(pairs, { [metric]: budget })).toEqual([])
-      const over = pairs.map(value => ({ ...value, candidate: { [metric]: at + 0.01 } }))
-      expect(assertPairedBudgets(over, { [metric]: budget })).toHaveLength(1)
-    }
-    const metric = "parallelWorkflowAgents.statusSnapshotP95Ms"
-    expect(assertBudgets({ [metric]: 150 }, shipped)).toEqual([])
-    expect(assertBudgets({ [metric]: 150.01 }, shipped)).toHaveLength(1)
-  })
-
-  test("rejects incomplete pairs, nonfinite samples and nonpositive ratio baselines", () => {
-    expect(() => assertPairedBudgets([pair(1, 1)], budgets)).toThrow("three")
-    expect(() => assertPairedBudgets([pair(1, 1), pair(1, 1), { candidate: { heap: 1 }, baseline: { heap: 1 } }], budgets)).toThrow("latency")
-    for (const value of [0, -1, Infinity, Number.NaN]) {
-      expect(() => assertPairedBudgets([pair(1, 1), pair(1, value), pair(1, 1)], budgets)).toThrow("latency")
-    }
   })
 })
 

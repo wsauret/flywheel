@@ -213,8 +213,7 @@ export function createOutputTranscriptCache(deps: {
 
   function withBody(block: Extract<FrontendOutputBlock, { kind: "tool" | "system" }>, body: HydratedOutputBlockBody): FrontendOutputBlock {
     if (block.kind === "system") {
-      const { diffOmission: _noticeOmission, ...shell } = block
-      return { ...shell, ...(body.mutationEvidence !== undefined ? { mutationEvidence: body.mutationEvidence } : {}) }
+      return { ...block, ...(body.mutationEvidence !== undefined ? { mutationEvidence: body.mutationEvidence } : {}) }
     }
     const { invocationBodyOmittedBytes: _invocationOmitted, diffOmission: _diffOmission, contentOmittedLines: _contentOmitted, proposedDiff: _proposal, ...shell } = block
     return {

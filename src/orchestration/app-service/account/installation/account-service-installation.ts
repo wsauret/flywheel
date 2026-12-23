@@ -11,7 +11,7 @@ import { accountServeErrorLogPath, accountServeLauncherExecutablePath, accountSe
 import { trustedProbeLaunch, type TrustedProbeLaunch } from "../../../../infra/platform/trusted-probe-launch.js"
 import { WINDOWS_SERVICE_LAUNCHER_NAME } from "../../../../infra/update/wrapper-directory.js"
 import { launchdPlist, REGISTRATION_FINGERPRINT_ENV, registrationFingerprint, type RegistrationReloadRecord, SERVICE_NAMES, type ServiceCommand, SERVICE_STOP_TIMEOUT_SECONDS, windowsTaskXml, windowsTaskXmlBytes } from "./account-service-registration.js"
-import type { AccountServiceInstallation, AccountServicePlatform, AccountServiceRegistrationControl, RetiredServiceInstallation, ServiceEnvironment, ServiceManager } from "./account-service-platform.js"
+import type { AccountServiceInstallation, AccountServicePlatform, AccountServiceRegistrationControl, ServiceEnvironment, ServiceManager } from "./account-service-platform.js"
 import { logindLingerOffFor, systemdControl, systemdManager } from "./account-service-systemd.js"
 import { installedExecutable, sourceRuntimeCommand } from "../../runtime-executable.js"
 import { AccountServiceInstallationError, answered, assertOk, failure, type ServiceCommandOutput, type ServiceCommandRunner } from "./service-manager-command.js"
@@ -103,13 +103,10 @@ export function accountLaunchdHost(input: { readonly accountHome: string; readon
 }
 
 /** This process's lane's service platform. Nothing for a compiled build
- *  outside the account's versions home, which has no installed command.
- *  `retired` names the installed lane's earlier registrations; the dev lane
- *  has none. */
+ *  outside the account's versions home, which has no installed command. */
 export function accountServicePlatform(input: {
   readonly userDataRoot: string
   readonly accountHome: string
-  readonly retired: readonly RetiredServiceInstallation[]
   readonly runCommand: ServiceCommandLauncher
 }): AccountServicePlatform | undefined {
   const lane = serveLaneFor(process.execPath)
@@ -126,7 +123,6 @@ export function accountServicePlatform(input: {
     env: host.env,
     command,
     launcher,
-    retired: lane === "installed" ? input.retired : [],
   }
 }
 
@@ -192,7 +188,6 @@ function sameHome(platform: NodeJS.Platform, left: string, right: string): boole
   return canonical(left) === canonical(right)
 }
 
-const launchdPlistPath = (accountHome: string, label: string): string => posix.join(accountHome, "Library", "LaunchAgents", `${label}.plist`)
 
 /** `accountHomeIsLoginHome` is the caller's own answer to whether the
  *  account home is the login home, as `isLoginHome` states it. A service
@@ -328,7 +323,7 @@ function loadedLaunchdFingerprint(printed: string): string | undefined {
 function launchdJob(host: LaunchdHost) {
   const run = host.runCommand
   const names = host.names
-  const plist = launchdPlistPath(host.accountHome, names.launchd)
+  const plist = posix.join(host.accountHome, "Library", "LaunchAgents", `${names.launchd}.plist`)
   const domain = (): string => {
     if (host.uid === undefined) throw new AccountServiceInstallationError("launchd needs the account's user id")
     return `gui/${host.uid}`
@@ -371,7 +366,6 @@ function launchdJob(host: LaunchdHost) {
     run,
     names,
     plist,
-    domain,
     target,
     probe,
     bootstrap,
@@ -431,10 +425,6 @@ function launchdManager(platform: AccountServicePlatform, isForeign: () => Promi
       // A running job with a changed file keeps its work: the service finds
       // the new file on its build tick and re-registers from outside its own
       // process tree.
-      for (const retired of platform.retired) {
-        await job.run(["launchctl", "bootout", `${job.domain()}/${retired.launchdLabel}`])
-        platform.files.remove(launchdPlistPath(platform.accountHome, retired.launchdLabel))
-      }
     },
     async uninstall() {
       // A removal stops nothing, and it alone holds Off at the next login and
@@ -476,7 +466,6 @@ function launchdControl(platform: AccountServicePlatform): NonNullable<AccountSe
   const job = launchdJob(platform)
   return {
     async registeredFingerprint() { return registrationFingerprint(platform.files.read(job.plist)) },
-    async jobPid() { return pidOf((await job.state()).status.stdout) },
     async reloadInFlight() { return (await job.state(job.names.reloadHelper)).state !== "absent" },
     handOffReload: () => job.submitReloadHelper(platform.command),
   }
@@ -640,10 +629,6 @@ function taskSchedulerManager(platform: AccountServicePlatform, isForeign: () =>
       const status = await run(statusQuery)
       if (!/(?:^|\r?\n)\s*Status:\s*Running\s*(?:\r?\n|$)/i.test(status.stdout)) {
         assertOk("schtasks run", await run(["schtasks", "/Run", "/TN", task]))
-      }
-      for (const retired of platform.retired) {
-        await run(["schtasks", "/End", "/TN", retired.windowsTask])
-        await run(["schtasks", "/Delete", "/F", "/TN", retired.windowsTask])
       }
     },
     async uninstall() {

@@ -126,9 +126,7 @@ export class PanelMount {
   }
 
   /** Mounts the runtime's client in the view: a loading page first, then the
-   *  page whose script and stylesheet the runtime names. Version-1 clients
-   *  also use this transition when their bundle is refused.
-   *  A failure to learn the bundle shows the status page for it, which the
+   *  page whose script and stylesheet the runtime names. A failure to learn the bundle shows the status page for it, which the
    *  next `retryClient` replaces. */
   private async serve(): Promise<void> {
     const target = this.runtimeTarget()
@@ -198,11 +196,6 @@ export class PanelMount {
 
   private async runCapability(request: CapabilityRequest): Promise<void> {
     switch (request.name) {
-      case "reload":
-        // Version-1 clients remain reachable from older resident runtimes.
-        // Remove this transition after 2027-01-19 with its protocol variant.
-        await this.serve()
-        return
       case "prepareReload": {
         const target = this.runtimeTarget()
         if (target === undefined || request.generation !== this.generation) throw new Error("The Flywheel page changed before replacement preparation.")

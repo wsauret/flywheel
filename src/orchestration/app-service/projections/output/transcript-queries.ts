@@ -131,7 +131,7 @@ export async function hydrateDerivedOutputBlockBody(history: Pick<IndexedBlockRe
   return {
     blockId: request.blockId,
     ...(block.invocationBody !== undefined ? { invocationBody: block.invocationBody } : {}),
-    ...(block.mutationEvidence === undefined && block.diff !== undefined ? { diff: block.diff } : {}),
+    ...(block.diff !== undefined ? { diff: block.diff } : {}),
     ...(block.content !== undefined ? { content: block.content } : {}),
     ...(block.filetype !== undefined ? { filetype: block.filetype } : {}),
     ...(images !== undefined ? { images } : {}),
@@ -188,10 +188,6 @@ function visibleDerivedBlock(block: ReturnType<typeof projectFrontendOutputBlock
   if (block.kind !== "tool") return block
   const toolAction = getToolDisplay(block.name).action
   let tool = block
-  if (tool.mutationEvidence !== undefined && tool.diff !== undefined) {
-    const { diff: _legacyDiff, ...canonical } = tool
-    tool = canonical
-  }
   if (tool.diff !== undefined) {
     const preview = truncateUnifiedDiff(tool.diff, TOOL_PREVIEW_LINE_LIMIT)
     if (preview.omitted > 0) {

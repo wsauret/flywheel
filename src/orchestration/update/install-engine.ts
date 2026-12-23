@@ -41,14 +41,14 @@
  *    true.
  *  - Activation comes before the launcher is touched. Every refusal and every
  *    crash window therefore falls where the old command is still whole: the
- *    launcher is replaced, and a previous flat installation converted, only
+ *    launcher is replaced, and a flat Windows installation converted, only
  *    after `current` already names the new build.
  *  - Nothing this engine did not write is removed. The POSIX wrapper is
  *    replaced only over an absent entry or one proved byte for byte to be
  *    Flywheel's, and the Windows launcher only under an install record in a
- *    shape this engine writes. A flat layout of an earlier installer is
- *    converted only when the wrapper or the record vouching for it is exactly
- *    what that installer wrote. Any other file, directory, link, or extra hard
+ *    shape this engine writes. A flat Windows layout of an earlier installer
+ *    is converted only when the record vouching for it is exactly what that
+ *    installer wrote. Any other file, directory, link, or extra hard
  *    link blocks installation instead of being deleted. */
 
 import { isExecutableFile } from "../../infra/platform/executable-file.js";
@@ -74,13 +74,8 @@ import { provedBuild } from "../../infra/update/service-start-record.js";
 import { writeRefusedBuild } from "./refused-build.js";
 import { collectWindowsLauncherDirectory, descendsFromFlatBuild, proveWindowsLauncher, publishWindowsLauncher, WINDOWS_LAUNCHERS, type WindowsLauncherOwnership, type WindowsLaunchers } from "./windows-install.js";
 
-/** The fonts directory the flat POSIX installer kept beside its wrapper. */
-const FONTS_DIR = "fonts";
-
-/** The name the POSIX wrapper is published under, and the flat entries the
- *  previous POSIX installer owned beside it. */
+/** The name the POSIX wrapper is published under. */
 const WRAPPER_NAME = launcherName("linux");
-const LEGACY_ENTRIES = [buildExecutable("linux"), NATIVE_DIR, FONTS_DIR] as const;
 
 /** The exact opening of a wrapper this installer wrote. It is the only proof
  *  that the entry at `flywheel` is Flywheel's to replace, so the match is on
@@ -679,7 +674,7 @@ type LauncherOwnership =
   | { readonly platform: "win32"; readonly ownership: WindowsLauncherOwnership };
 
 function proveLauncher(request: InstallRequest): LauncherOwnership {
-  if (request.platform !== "win32") return { platform: "posix", ownership: proveWrapperOwnership(request.wrapperDir, request.platformArch) };
+  if (request.platform !== "win32") return { platform: "posix", ownership: proveWrapperOwnership(request.wrapperDir) };
   const directory = openWrapperDirectory(request.wrapperDir);
   try {
     return { platform: "win32", ownership: proveWindowsLauncher(directory, request.wrapperDir, windowsLaunchersOf(request.sourceDir, request.platformArch)) };
@@ -733,29 +728,26 @@ function windowsLaunchersOf(buildDir: string, platformArch: string): WindowsLaun
  *  before anything is placed so an unrecognized entry refuses the whole
  *  installation instead of half of it.
  *
- *  `absent` is nothing at `flywheel` and no flat entry beside it.
- *  `legacy-exact` is byte for byte the wrapper the previous flat installer
- *  wrote, which is the one proof that the flat entries beside it are that
- *  installation's remains. `current-exact` is a wrapper this installer wrote:
- *  it names no sibling, so it vouches for none and authorizes no cleanup. */
-type WrapperOwnership = "absent" | "legacy-exact" | "current-exact";
+ *  `absent` is nothing at `flywheel`. `owned` is a wrapper this installer
+ *  wrote: it names no sibling, so it vouches for none. */
+type WrapperOwnership = "absent" | "owned";
 
-function proveWrapperOwnership(wrapperDir: string, platformArch: string): WrapperOwnership {
+function proveWrapperOwnership(wrapperDir: string): WrapperOwnership {
   const directory = openWrapperDirectory(wrapperDir);
   try {
     const existing = readOwnedWrapper(directory, wrapperDir);
-    if (existing === undefined) {
-      for (const name of LEGACY_ENTRIES) {
-        if (directory.hasEntry(name)) refuse(`${JSON.stringify(path.join(wrapperDir, name))} is not a Flywheel entry this installer may replace`);
-      }
-      return "absent";
-    }
-    if (existing === legacyWrapperScript(platformArch)) return "legacy-exact";
-    if (existing.startsWith(WRAPPER_HEADER) || existing.startsWith(PREVIOUS_WRAPPER_HEADER)) return "current-exact";
-    refuse(`${JSON.stringify(path.join(wrapperDir, WRAPPER_NAME))} was not written by Flywheel`);
+    if (existing === undefined) return "absent";
+    if (existing.startsWith(WRAPPER_HEADER) || existing.startsWith(PREVIOUS_WRAPPER_HEADER)) return "owned";
+    refuseWrapper(wrapperDir, "was not written by Flywheel");
   } finally {
     directory.close();
   }
+}
+
+/** Refuse the entry at the wrapper's name, which stays as it is, and say how
+ *  the person continues (ARCH-DISTRIBUTION-029). */
+function refuseWrapper(wrapperDir: string, problem: string): never {
+  refuse(`${JSON.stringify(path.join(wrapperDir, WRAPPER_NAME))} ${problem}. Move it away, then run the installer again.`);
 }
 
 function readOwnedWrapper(directory: ContainedDirectory, wrapperDir: string): string | undefined {
@@ -763,10 +755,10 @@ function readOwnedWrapper(directory: ContainedDirectory, wrapperDir: string): st
   try {
     owned = directory.readOwnedFile(WRAPPER_NAME, WRAPPER_MAX_BYTES);
   } catch (error) {
-    refuse(`${JSON.stringify(path.join(wrapperDir, WRAPPER_NAME))} is not a regular file this installer may replace: ${errorMessage(error)}`);
+    refuseWrapper(wrapperDir, `is not a regular file this installer may replace: ${errorMessage(error)}`);
   }
   if (!owned) return undefined;
-  if (owned.linkCount !== 1) refuse(`${JSON.stringify(path.join(wrapperDir, WRAPPER_NAME))} is also reachable under another name, so replacing it would change a file this installer does not own`);
+  if (owned.linkCount !== 1) refuseWrapper(wrapperDir, "is also reachable under another name, so replacing it would change a file this installer does not own");
   return owned.content.toString("utf-8");
 }
 
@@ -788,12 +780,11 @@ function openWrapperDirectory(wrapperDir: string): ContainedDirectory {
   }
 }
 
-/** Publish the launcher over the entry the same ownership proof still admits,
- *  and then remove what the previous flat installer left. The build is already
- *  active, so the wrapper being replaced reaches a runnable command right up to
- *  the rename that replaces it. */
+/** Publish the launcher over the entry the same ownership proof still admits.
+ *  The build is already active, so the wrapper being replaced reaches a
+ *  runnable command right up to the rename that replaces it. */
 function publishWrapper(request: InstallRequest, context: { readonly platformArch: string; readonly ownership: WrapperOwnership }): void {
-  if (proveWrapperOwnership(request.wrapperDir, context.platformArch) !== context.ownership) {
+  if (proveWrapperOwnership(request.wrapperDir) !== context.ownership) {
     refuse("the wrapper installation changed while the build was being prepared");
   }
   const directory = openWrapperDirectory(request.wrapperDir);
@@ -804,10 +795,6 @@ function publishWrapper(request: InstallRequest, context: { readonly platformArc
       wrapperScript(request.userDataRoot, context.platformArch, request.wrapperDir),
       0o755,
     );
-    if (context.ownership !== "legacy-exact") return;
-    directory.removeFile(buildExecutable("linux"));
-    directory.removeTree(NATIVE_DIR);
-    directory.removeTree(FONTS_DIR);
   } finally {
     directory.close();
   }
@@ -836,23 +823,6 @@ if [ "$(dirname "$(dirname "$BUILD_DIR")")" != "$VERSIONS_ROOT" ]; then
 fi
 export FLYWHEEL_NATIVE_DIR="$BUILD_DIR/${NATIVE_DIR}/${platformArch}"
 exec "$BUILD_DIR/${buildExecutable("linux")}" "$@"
-`;
-}
-
-/** The wrapper the flat installer wrote, byte for byte. It exists only so an
- *  installation that finds one can prove it is Flywheel's and migrate it. */
-function legacyWrapperScript(platformArch: string): string {
-  return `#!/usr/bin/env bash
-set -euo pipefail
-SOURCE="\${BASH_SOURCE[0]}"
-while [ -L "$SOURCE" ]; do
-  DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
-  SOURCE="$(readlink "$SOURCE")"
-  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
-done
-SELF_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
-export FLYWHEEL_NATIVE_DIR="$SELF_DIR/native/${platformArch}"
-exec "$SELF_DIR/flywheel-bin" "$@"
 `;
 }
 

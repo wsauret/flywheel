@@ -148,7 +148,6 @@ describe("remote access against a relay", () => {
     expect(published.some((input) => input.payload.kind === "remote.changed")).toBe(true)
     const subscription = { endpoint: "https://push.test/phone", expirationTime: null, keys: { p256dh: "key", auth: "auth" } }
     await remote.setPushSubscription(device.id, subscription)
-    expect(readRemotePairingStore(userDataRoot, lane).devices[0]?.pushSubscription).toBeUndefined()
     expect(remote.view().devices[0]?.notifies).toBe(true)
     await pairDevice(stub.url, remote, "Renamed phone", device)
     await viewWhere(remote, (current) => current.pairing === null && current.devices[0]?.label === "Renamed phone")
@@ -171,25 +170,6 @@ describe("remote access against a relay", () => {
     await remote.forgetPushSubscription(device.id, rotated)
     expect(remote.pushTargets()).toEqual([])
     expect(remote.view().devices[0]?.notifies).toBe(false)
-    expect(readRemotePairingStore(userDataRoot, lane).devices[0]?.pushSubscription).toBeUndefined()
-  })
-
-  test("a dev-only phone subscribed under a different previous key no longer reads as notifying", async () => {
-    await ensureRemoteIdentity(userDataRoot, "dev")
-    const sharedKey = readRemotePairingStore(userDataRoot, "installed").vapid!.publicKey
-    await mutateRemotePairingStore(userDataRoot, "dev", (store) => {
-      store.vapid = { publicKey: "different", privateKey: Redacted.make("different") }
-      store.devices = [{
-        id: "phone", label: "Phone", publicKey: "AAAA", pairedAt: 1,
-        pushSubscription: { endpoint: "https://push.test/old-dev", expirationTime: null, keys: { p256dh: "key", auth: "auth" } },
-      }]
-    })
-    rmSync(join(userDataRoot, "auth", "remote-push.json"))
-    const remote = createRemote({ lane: "dev" })
-    const view = await viewWhere(remote, (current) => current.devices.length === 1)
-    expect(view.devices[0]?.notifies).toBe(false)
-    expect(view.pushPublicKey).toBe(sharedKey)
-    expect(remote.pushTargets()).toEqual([])
   })
 
   test("a paired device attaches, exchanges sealed bytes with the accepted socket, and counts as attached", async () => {
@@ -434,8 +414,6 @@ describe("remote access against a relay", () => {
     await dev.setPushSubscription(device.id, subscription)
     await pairDevice(stub.url, installed, "same phone", device)
     expect(installed.pushTargets()[0]?.subscription).toEqual(subscription)
-    expect(readRemotePairingStore(userDataRoot, "installed").devices[0]?.pushSubscription).toBeUndefined()
-    expect(readRemotePairingStore(userDataRoot, "dev").devices[0]?.pushSubscription).toBeUndefined()
     await viewWhere(installed, (view) => view.devices[0]?.notifies === true)
     expect(installed.pushTargets()[0]?.subscription).toEqual(subscription)
     expect(dev.view().devices[0]?.notifies).toBe(true)
@@ -472,8 +450,6 @@ describe("remote access against a relay", () => {
     expect(installed.pushTargets()).toEqual([])
     expect(dev.pushTargets()).toEqual([])
     expect(dev.view().devices[0]?.notifies).toBe(false)
-    expect(readRemotePairingStore(userDataRoot, "installed").devices[0]?.pushSubscription).toBeUndefined()
-    expect(readRemotePairingStore(userDataRoot, "dev").devices[0]?.pushSubscription).toBeUndefined()
     await dev.setPushSubscription(device.id, renewed)
     await viewWhere(dev, (view) => view.devices[0]?.notifies === true)
     await viewWhere(installed, (view) => view.devices[0]?.notifies === true)

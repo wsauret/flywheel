@@ -84,18 +84,11 @@ export function parseCommitMessage(message: string): ParsedCommit | undefined {
 
 const VSCODE_ONLY_SCOPES = new Set(["vscode", "ide"]);
 const TERMINAL_ONLY_SCOPES = new Set(["tui", "cli"]);
-const HISTORICAL_VSCODE_COMMITS = new Set([
-  "5814bd1798739446830958636a64331baff65907",
-  "3da322d6a6cfae5f6430571a1891f359ae411d43",
-]);
-
 
 /** Classify where a user can observe one commit. Product scopes are the
- * user-facing authority. Paths fill in unscoped work, while two exact legacy
- * commits preserve the extension boundary from before surface scopes settled. */
+ * user-facing authority. Paths fill in unscoped work. */
 export function classifyReleaseSurface(commit: ReleaseCommit): CommitSurface {
   const parsed = parseCommitMessage(commit.message);
-  if (HISTORICAL_VSCODE_COMMITS.has(commit.hash)) return "vscode";
   if (parsed?.scope !== undefined && VSCODE_ONLY_SCOPES.has(parsed.scope)) return "vscode";
   if (parsed?.scope !== undefined && TERMINAL_ONLY_SCOPES.has(parsed.scope)) return "terminal";
   if (commit.files.length > 0 && commit.files.every((file) => file.startsWith("vscode/"))) return "vscode";

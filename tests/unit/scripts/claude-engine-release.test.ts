@@ -78,11 +78,10 @@ describe("the Claude engine pin's freshness", () => {
 });
 
 describe("an engine bump", () => {
-  test("is a pinned SDK that differs from the one the last release tag pinned, a pin that release did not have, or any pin before a first release", () => {
+  test("is a pinned SDK that differs from the one the last release tag pinned, or any pin before a first release", () => {
     expect(engineBump(lock("0.3.297"), { tag: "v0.0.12", lockText: lock("0.3.296") })).toEqual({ bumped: true, detail: `${SDK} 0.3.296 in v0.0.12 is now 0.3.297` });
     expect(engineBump(lock("0.3.296"), { tag: "v0.0.12", lockText: lock("0.3.296") })).toEqual({ bumped: false, detail: `v0.0.12 already shipped ${SDK} 0.3.296` });
     expect(engineBump(lock("0.3.296"), undefined)).toEqual({ bumped: true, detail: `no release tag precedes ${SDK} 0.3.296` });
-    expect(engineBump(lock("0.3.296"), { tag: "v0.0.12", lockText: JSON.stringify({ lockfileVersion: 1, packages: {} }) })).toEqual({ bumped: true, detail: `v0.0.12 shipped no ${SDK}; this release adds 0.3.296` });
   });
 });
 

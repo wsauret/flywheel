@@ -34,12 +34,6 @@ export function isMachinePlacement(runtimeId: string, placement: Pick<Placement,
   return placement.id === machinePlacementId(runtimeId)
 }
 
-/** What the machine placement of v0.1.1 and v0.1.2 names itself in presence,
- *  in place of the machine's name. A device keeps the label it paired with
- *  when it sees this one. Remove once the relay protocol version moves past
- *  5, because no runtime that sends it can attach then. */
-export const LEGACY_MACHINE_PLACEMENT_LABEL = "New project from repository"
-
 const ProjectCreateRequestSchema = Schema.Struct({ type: Schema.Literal("project.create"), repository: Schema.NonEmptyString })
 /** Asks which project a placement id that releases before 2026-11-25 gave
  *  out names. Those releases announced the unkeyed SHA-256 of the project

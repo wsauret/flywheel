@@ -12,8 +12,8 @@ import { stretchNoticeEntry } from "../../../../../../src/protocol/transcript/no
 
 type Status = FrontendToolEntry["status"]
 
-function tool(id: string, name: string, action: ToolAction | undefined, timestamp: number, status: Status = "completed", detail = name): FrontendToolEntry {
-  const base = { kind: "tool" as const, id, name, presentation: { name, detail }, timestamp, ...(action === undefined ? {} : { action }) }
+function tool(id: string, name: string, action: ToolAction, timestamp: number, status: Status = "completed", detail = name): FrontendToolEntry {
+  const base = { kind: "tool" as const, id, name, presentation: { name, detail }, timestamp, action }
   if (status === "error") return { ...base, status, errorMessage: "failed" }
   if (status === "blocked") return { ...base, status, statusMessage: "blocked" }
   return { ...base, status }
@@ -122,7 +122,7 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(closesToolStretch(notice)).toBe(false)
     }
     expect(listing(foldTranscript([text("t0", 1), review, read("r1", 3)], false))).toEqual(["text:t0", `system:${review.id}`, "stretch[r1]"])
-    const script = tool("s", "code", undefined, 1)
+    const script = tool("s", "code", "shell_exec", 1)
     expect(listing(foldTranscript([script, review, text("done", 3)], false))).toEqual([`system:${review.id}`, "text:done"])
     const cut = foldTranscript([{ ...script, status: "interrupted" }, review, text("done", 3)], false)
     expect(cut.rows).toMatchObject([{ kind: "toolStretch", members: [], status: "interrupted" }, review, { kind: "text" }])
@@ -441,11 +441,10 @@ describe("foldReadRuns", () => {
     const skill = tool("k1", "skill", "file_read", 100, "completed", "ship/guide")
     const unnamed = tool("k2", "skill", "file_read", 110, "completed", "")
     const file = read("r1", 120)
-    const legacy = tool("r2", "read", undefined, 130)
     const lookup = tool("r3", "read", "search", 140)
     const last = read("r4", 150)
-    const rows = foldReadRuns([unnamed, skill, { ...skill, id: "k3", presentation: { name: "skill", detail: "uat" } }, file, legacy, lookup, last])
-    expect(rows).toEqual([unnamed, expect.objectContaining({ kind: "readRun", presentation: { name: "skill", detail: "ship/guide, uat" } }), file, legacy, lookup, last])
+    const rows = foldReadRuns([unnamed, skill, { ...skill, id: "k3", presentation: { name: "skill", detail: "uat" } }, file, lookup, last])
+    expect(rows).toEqual([unnamed, expect.objectContaining({ kind: "readRun", presentation: { name: "skill", detail: "ship/guide, uat" } }), file, lookup, last])
   })
   it("is active while a member still runs and carries the first error", () => {
     const active = foldReadRuns([read("r1", 100, "/p/a.ts"), read("r2", 110, "/p/b.ts", "pending")])

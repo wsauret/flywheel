@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Redacted } from "effect"
 import * as fs from "node:fs"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
@@ -30,6 +30,9 @@ import { deviceIdentity, sealDevice, text } from "./_remote-device-fixtures.js"
 import { announced, fakeControlChannels } from "./_relay-control-fixtures.js"
 
 const temporary = temporaryDirectories()
+/** A store that holds a paired device holds the identity it paired with and the machine's push key. A mocked read
+ *  never shows a write, so a missing key would be made again on every read. */
+const STORED_KEY = { publicKey: "AAAA", privateKey: Redacted.make("AAAA") }
 /** No device ever asks these services to create a project. */
 const NO_CLONE = { clone: async () => { throw new Error("no clone in this test") } }
 
@@ -85,7 +88,7 @@ describe("account relay service", () => {
       }
     })
     const store = spyOn(pairing, "readRemotePairingStore").mockImplementation(() => ({
-      identity: undefined, vapid: undefined, relayUrl: undefined,
+      identity: STORED_KEY, vapid: STORED_KEY, relayUrl: undefined,
       devices: [{ id: "phone", publicKey: "key", pairedAt: 0, label: "Phone" }],
     }))
     const opening = Promise.withResolvers<void>()
@@ -205,7 +208,7 @@ describe("account relay service", () => {
       }
     })
     const store = spyOn(pairing, "readRemotePairingStore").mockImplementation(() => ({
-      identity: undefined, vapid: undefined, relayUrl: undefined,
+      identity: STORED_KEY, vapid: STORED_KEY, relayUrl: undefined,
       devices: [{ id: "phone", publicKey: "key", pairedAt: 0, label: "Phone" }],
     }))
     let service!: ReturnType<typeof createAccountRelayService>
@@ -260,7 +263,7 @@ describe("account relay service", () => {
       return { send: () => false, channelOpened: () => () => {}, connected: () => false, reconcile() {}, async dispose() {} }
     })
     const store = spyOn(pairing, "readRemotePairingStore").mockImplementation(() => ({
-      identity: undefined, vapid: undefined, relayUrl: undefined,
+      identity: STORED_KEY, vapid: STORED_KEY, relayUrl: undefined,
       devices: [{ id: "phone", publicKey: "key", pairedAt: 0, label: "Phone" }],
     }))
     const keepAwake = { holds: 0, releases: 0 }
@@ -369,7 +372,10 @@ describe("account relay service", () => {
     projects.openAdmission()
     let service: ReturnType<typeof createAccountRelayService> | undefined
     try {
-      await pairing.mutateRemotePairingStore(root, "installed", (store) => { store.devices = [device("phone"), device("tablet")] })
+      await pairing.mutateRemotePairingStore(root, "installed", (store) => {
+        store.identity = STORED_KEY
+        store.devices = [device("phone"), device("tablet")]
+      })
       await registry.record({ projectRoot: root, label: "Project" })
       service = createAccountRelayService({ userDataRoot: root, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: NO_KEEP_AWAKE })
       await until(() => sent.has("Project") && sent.has("machine"))

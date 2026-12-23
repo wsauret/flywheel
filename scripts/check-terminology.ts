@@ -90,10 +90,6 @@ const STORED_LINES: readonly RegExp[] = [
   /(kind|_tag|component)\s*(:|===|!==)\s*["']step["']|Literals?\(\[[^\]]*["']step["']|TaggedStruct\("step"|case "step"/,
   // Imports of history modules.
   /from "[^"]*(retired-step-|\/migrations\/|legacy-step)/,
-  // Divider block ids that clients hold.
-  /:step:/,
-  // The stored entry id prefix of a workflow task.
-  /workflow-step-task:/,
   // Recorded migration reasons.
   /^\s*"Control (recorded|was staged)/,
   // The ARIA token "step".
@@ -261,7 +257,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   { pattern: /\bWorkerOutcome\b/, replacement: "AgentOutcome", slice: 6, active: true },
   { pattern: /\bWorkerOutput\b/, replacement: "AgentOutput", slice: 6, active: true },
   { pattern: /\bWorkerFailureKind\b/, replacement: "AgentFailureKind", slice: 6, active: true },
-  { pattern: /\bstep-worker\b/, replacement: "workflow-agent", slice: 6, active: true, allowPaths: ["src/orchestration/config/retired-config-names.ts"], allowLines: [/Retired spelling/] },
+  { pattern: /\bstep-worker\b/, replacement: "workflow-agent", slice: 6, active: true, allowPaths: ["src/orchestration/config/retired-config-names.ts"] },
   { pattern: /\bOrchestrator\b/, replacement: "Workflow Agent (the label names the workflow-agent role)", slice: 6, active: true },
   { pattern: /\bChatHostPorts\b/, replacement: "ChatPorts", slice: 6, active: true },
   { pattern: /\bopenChatShell\b/, replacement: "openSessionRuntime", slice: 6, active: true },
@@ -270,7 +266,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   { pattern: /quiesc/i, replacement: "settle stem (settled, settlement)", slice: 6, active: true },
 
   // Slice 7: module and capability.
-  { pattern: /\bcapability_modules\b/, replacement: "modules (config key)", slice: 7, active: true, allowLines: [/retired spelling/i, /capability_modules is its retired/, /hasRetiredSpelling/, /Object.hasOwn/, /removeRootAssignment/, /\?\? parsed\[/]  },
+  { pattern: /\bcapability_modules\b/, replacement: "modules (config key)", slice: 7, active: true, allowLines: [/retired spelling/i, /Object.hasOwn/] },
   { pattern: /\bCapabilityModule\w*/, replacement: "ModuleDescriptor / ModuleId", slice: 7, active: true },
   { pattern: /\bGuardianCapability\b/, replacement: "GuardianToken", slice: 7, active: true },
   { pattern: /\bMcpCapability\b/, replacement: "McpPorts", slice: 7, active: true },
@@ -292,7 +288,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   // two vocabularies. The glossary records the correction; toolCallId retired.
   // Agent Client Protocol version 1 fixes toolCallId as an external wire field
   // name, so its codecs and the benchmark's ACP client spell it.
-  { pattern: /\btoolCallId\b/, replacement: "toolUseId (stored payload key is canonical)", slice: 9, active: true, allowPaths: ["src/protocol/rpc/acp.ts", "src/orchestration/modules/development/benchmark/execution/headless-execution.ts", "src/orchestration/modules/provider-google-antigravity/acp/schema.ts"], allowLines: [/stored spelling/i, /toolCallId: toolUseId/, /toolCallId\?: string/, /tool_call_id/, /LaunchedFrom/, /launchedFrom/] },
+  { pattern: /\btoolCallId\b/, replacement: "toolUseId (stored payload key is canonical)", slice: 9, active: true, allowPaths: ["src/protocol/rpc/acp.ts", "src/orchestration/modules/development/benchmark/execution/headless-execution.ts", "src/orchestration/modules/provider-google-antigravity/acp/schema.ts"], allowLines: [/stored spelling/i, /toolCallId: toolUseId/, /LaunchedFrom/, /launchedFrom/] },
   { pattern: /\bToolInvocation\w*/, replacement: "tool call vocabulary", slice: 9, active: true },
 
   // Slice 10: providers.
@@ -312,7 +308,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   { pattern: /\bnormalizeCompactWorkerHandoff\b/, replacement: "Terse* naming (compact means compaction)", slice: 11, active: true },
   { pattern: /\breflect(Session|Conversation|Chat)\b/, replacement: "learn verb", slice: 11, active: true },
   { pattern: /\bchat\.reflect\b/, replacement: "chat.learn", slice: 11, active: true },
-  { pattern: /self[-_]improvement/i, replacement: "learning review", slice: 11, active: true, allowLines: [/OBSOLETE_LEARNING_SECTION/, /"self_improvement"/, /retired spelling/i]  },
+  { pattern: /self[-_]improvement/i, replacement: "learning review", slice: 11, active: true, allowLines: [/"self_improvement"/] },
   { pattern: /\bskill-review\b/, replacement: "learning-review", slice: 11, active: true, allowPaths: ["src/orchestration/config/retired-config-names.ts"] },
   { pattern: /\bLearningReach\b/, replacement: "LearningScope", slice: 11, active: true },
   { pattern: /audit-journal/, replacement: "learning-journal", slice: 11, active: true },
@@ -329,7 +325,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   // config sense instead of this gate.
   { pattern: /\bpreferences\b/i, replacement: "settings (config sense only)", slice: 13, active: false },
   { pattern: /\b(events|trace|skills|memory|workflow):(search|list|why|restore|prune|show|verify|maintain)\b/, replacement: "space subcommand grammar (flywheel events search)", slice: 13, active: true, scope: "docs", allowLines: [/bun run/] },
-  { pattern: /--base-dir\b/, replacement: "--project-root", slice: 13, active: true, allowLines: [/retired spelling/i] },
+  { pattern: /--base-dir\b/, replacement: "--project-root", slice: 13, active: true },
 
   // Slice 14: subagents, prompt, composer, TUI chrome.
   { pattern: /\bsubagent_type\b/, replacement: "persona", slice: 14, active: true },
@@ -379,15 +375,12 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
       PROTOCOL_VERSION_NOTES,
       // The config reader converts the role ids that earlier releases saved.
       "src/orchestration/config/retired-config-names.ts",
-      // The task prompts are hashed into the identity of every recorded
-      // persona benchmark run, so their text stays as recorded.
-      "src/orchestration/modules/development/benchmark/catalog.ts",
     ]],
     [/\bstepBoundary\b/, "divider", [PROTOCOL_VERSION_NOTES]],
     [/\bleafId\b/, "agentNodeId or nodeId", [
       // The conversation tree names the newest entry of a branch its leaf (ARCH-SESSIONS-047).
       "src/orchestration/session/",
-    ], [/"leafId" in /]],
+    ]],
     [/\blaneSteps?\b/, "agentParts"],
     [/\bcontentId\b/, "briefId", [
       // A hash key of briefContentSha256 that recorded runs hold.
@@ -413,9 +406,9 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   ]),
   // A workflow shows its card, whose phase lines list their agents; the
   // version notes name the block kind that version 56 retired.
-  { pattern: /\broster\b/i, replacement: "the agents of a phase", slice: 18, active: true, onlyPaths: WORKFLOW_PATHS, allowPaths: [...HISTORY_PATHS, PROTOCOL_VERSION_NOTES] },
+  { pattern: /\broster\b/i, replacement: "the agents of a phase", slice: 18, active: true, onlyPaths: WORKFLOW_PATHS, allowPaths: HISTORY_PATHS },
   { pattern: /\bworkflowRoster\b/, replacement: "the card's agent lines; version 56 retired the roster block", slice: 18, active: true, allowPaths: [...HISTORY_PATHS, PROTOCOL_VERSION_NOTES] },
-  { pattern: /\bstrip\b/i, replacement: "the card's phase line", slice: 18, active: true, onlyPaths: WORKFLOW_PATHS, allowPaths: [...HISTORY_PATHS, PROTOCOL_VERSION_NOTES] },
+  { pattern: /\bstrip\b/i, replacement: "the card's phase line", slice: 18, active: true, onlyPaths: WORKFLOW_PATHS, allowPaths: HISTORY_PATHS },
   // Slice 19: agents write and launch workflows through one module.
   // In a string literal, an escaped newline before the term has no word boundary.
   ...[

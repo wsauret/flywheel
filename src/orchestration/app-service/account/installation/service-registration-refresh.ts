@@ -156,28 +156,14 @@ export function createServiceRegistrationRefresh(deps: {
   readonly control: () => AccountServiceRegistrationControl | undefined
 }): ServiceRegistrationRefresh {
   const own = deps.env[REGISTRATION_FINGERPRINT_ENV]
-  // A launchd job that a release before 2026-09-23 registered carries no
-  // fingerprint, so launchd's label is what says the job started this
-  // process. Remove this conversion after 2027-03-23: by then every launchd
-  // registration carries a fingerprint, and the fingerprint alone says so.
-  const byLabel = own === undefined && deps.env.XPC_SERVICE_NAME === deps.names.launchd
   const guard = registrationReloadGuard(deps.serveDirectory)
 
-  /** The fingerprint on disk, when this process is the launchd job's own and
-   *  a registration other than the one that started it is on disk. A
-   *  registration on disk without one is the earlier release's, which the
-   *  next install replaces; it is never re-applied as it is. */
+  /** The fingerprint on disk, when a registration other than the one that
+   *  started this process is on disk. A registration on disk without one is
+   *  replaced by the next install; it is never re-applied as it is. */
   const staleTarget = async (launchd: LaunchdControl): Promise<string | undefined> => {
     const registered = await launchd.registeredFingerprint()
-    if (registered === undefined || registered === own) return undefined
-    // The label is in the environment every descendant inherits, so in the
-    // conversion only the job's own process, or the service its launcher
-    // runs as a child, acts for the job. Remove with the conversion above.
-    if (byLabel) {
-      const jobPid = await launchd.jobPid()
-      if (jobPid !== deps.pid && jobPid !== deps.ppid) return undefined
-    }
-    return registered
+    return registered === own ? undefined : registered
   }
 
   /** Each manager's own start marker, read with what the kernel states, so

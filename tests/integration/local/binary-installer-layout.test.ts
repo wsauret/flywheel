@@ -9,7 +9,7 @@
  *  is. */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -311,42 +311,6 @@ unixInstallation("installing one build", () => {
 });
 
 unixInstallation("the wrapper directory", () => {
-  const legacyWrapper = `#!/usr/bin/env bash
-set -euo pipefail
-SOURCE="\${BASH_SOURCE[0]}"
-while [ -L "$SOURCE" ]; do
-  DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
-  SOURCE="$(readlink "$SOURCE")"
-  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
-done
-SELF_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
-export FLYWHEEL_NATIVE_DIR="$SELF_DIR/native/${PLATFORM_ARCH}"
-exec "$SELF_DIR/flywheel-bin" "$@"
-`;
-
-  function writeLegacyLayout(dir: string = wrapperDir): void {
-    mkdirSync(join(dir, "native", PLATFORM_ARCH), { recursive: true });
-    mkdirSync(join(dir, "fonts"), { recursive: true });
-    writeFileSync(join(dir, "flywheel"), legacyWrapper);
-    chmodSync(join(dir, "flywheel"), 0o755);
-    writeFileSync(join(dir, "flywheel-bin"), "#!/bin/sh\nexit 0\n");
-    writeFileSync(join(dir, "native", PLATFORM_ARCH, "libopentui.txt"), "old");
-    writeFileSync(join(dir, "fonts", "monaspace.txt"), "old");
-  }
-
-  test("migrates exactly the flat layout the previous installer wrote", async () => {
-    writeLegacyLayout();
-    const payload = await makePayload("first", { version: "1.2.3" });
-
-    const outcome = await install(payload.dir);
-
-    expect(readFileSync(outcome.wrapperPath, "utf-8")).toContain(userDataRoot);
-    expect(existsSync(join(wrapperDir, "flywheel-bin"))).toBe(false);
-    expect(existsSync(join(wrapperDir, "native"))).toBe(false);
-    expect(existsSync(join(wrapperDir, "fonts"))).toBe(false);
-    expect(runWrapper(outcome.wrapperPath)).toContain("flywheel 1.2.3");
-  });
-
   test("replaces a wrapper this installer wrote and keeps its mode", async () => {
     mkdirSync(wrapperDir, { recursive: true });
     const prior = await writeProductionWrapperFixture();
@@ -384,21 +348,20 @@ exec "$SELF_DIR/flywheel-bin" "$@"
     expect(readFileSync(outcome.wrapperPath, "utf-8")).toContain(userDataRoot);
   });
 
+  const REMEDY = ". Move it away, then run the installer again.";
+
   const intruders: readonly (readonly [string, (dir: string) => void])[] = [
     ["an unrelated file at flywheel", (dir) => { writeFileSync(join(dir, "flywheel"), "#!/bin/sh\necho someone else\n"); }],
     ["a directory at flywheel", (dir) => { mkdirSync(join(dir, "flywheel")); }],
     ["a symlink at flywheel", (dir) => { symlinkSync("/bin/sh", join(dir, "flywheel")); }],
-    ["an unrelated file at flywheel-bin", (dir) => { writeFileSync(join(dir, "flywheel-bin"), "someone else\n"); }],
-    ["an unrelated directory at native", (dir) => { mkdirSync(join(dir, "native")); }],
-    ["an unrelated directory at fonts", (dir) => { mkdirSync(join(dir, "fonts")); }],
   ];
 
-  test.each(intruders)("refuses %s, and installs nothing", async (_name, plant) => {
+  test.each(intruders)("refuses %s with a remedy, and installs nothing", async (_name, plant) => {
     mkdirSync(wrapperDir, { recursive: true });
     plant(wrapperDir);
     const payload = await makePayload("first", { version: "1.2.3" });
 
-    expect(await install(payload.dir).catch((error: unknown) => error)).toMatchObject({ _tag: "Install", reason: expect.any(String) });
+    expect(await install(payload.dir).catch((error: unknown) => error)).toMatchObject({ _tag: "Install", reason: expect.stringContaining(REMEDY) });
     expect(existsSync(join(userDataRoot, "current"))).toBe(false);
     expect(existsSync(join(userDataRoot, "versions", "1.2.3", payload.buildId))).toBe(false);
   });
@@ -407,7 +370,7 @@ exec "$SELF_DIR/flywheel-bin" "$@"
     await writeProductionWrapperFixture();
     linkSync(join(wrapperDir, "flywheel"), join(wrapperDir, "flywheel-also"));
 
-    expect(await install((await makePayload("first", { version: "1.2.3" })).dir).catch((error: unknown) => error)).toMatchObject({ _tag: "Install", reason: expect.any(String) });
+    expect(await install((await makePayload("first", { version: "1.2.3" })).dir).catch((error: unknown) => error)).toMatchObject({ _tag: "Install", reason: expect.stringContaining(REMEDY) });
     expect(existsSync(join(userDataRoot, "current"))).toBe(false);
   });
 
@@ -427,27 +390,35 @@ exec "$SELF_DIR/flywheel-bin" "$@"
     expect(readFileSync(join(wrapperDir, "fonts", "monaspace.txt"), "utf-8")).toBe("someone else's font");
   });
 
-  test("a wrapper whose file only quotes the ownership marker is not this installer's to replace", async () => {
+  test("a wrapper whose file only quotes the ownership marker stays in place until the person moves it away", async () => {
     mkdirSync(wrapperDir, { recursive: true });
-    writeFileSync(join(wrapperDir, "flywheel"), "#!/bin/sh\n# quoting # flywheel-owned-wrapper v1 proves nothing\necho someone else\n");
+    const foreign = "#!/bin/sh\n# quoting # flywheel-owned-wrapper v1 proves nothing\necho someone else\n";
+    writeFileSync(join(wrapperDir, "flywheel"), foreign);
+    const payload = await makePayload("first", { version: "1.2.3" });
 
-    expect(await install((await makePayload("first", { version: "1.2.3" })).dir).catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining("was not written by Flywheel"));
+    expect(await install(payload.dir).catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining(`was not written by Flywheel${REMEDY}`));
     expect(existsSync(join(userDataRoot, "current"))).toBe(false);
+    expect(readFileSync(join(wrapperDir, "flywheel"), "utf-8")).toBe(foreign);
+
+    renameSync(join(wrapperDir, "flywheel"), join(wrapperDir, "someone-elses"));
+    const outcome = await install(payload.dir);
+
+    expect(realpathSync(join(userDataRoot, "current"))).toBe(realpathSync(outcome.buildDir));
+    expect(readFileSync(join(wrapperDir, "someone-elses"), "utf-8")).toBe(foreign);
   });
 
-  test("a refusal at activation leaves the launcher it would have migrated whole", async () => {
+  test("a refusal at activation leaves the launcher it would have replaced whole", async () => {
     await install((await makePayload("newer", { version: "1.3.0" })).dir);
 
     const stale = join(home, "bin-stale");
-    writeLegacyLayout(stale);
+    mkdirSync(stale, { recursive: true });
+    const launcher = readFileSync(join(wrapperDir, "flywheel"), "utf-8").replaceAll(userDataRoot, "/somewhere/else");
+    writeFileSync(join(stale, "flywheel"), launcher);
     const older = await makePayload("older", { version: "1.2.3" });
 
     expect(await install(older.dir, stale).catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining("activation must move forward"));
 
-    expect(readFileSync(join(stale, "flywheel"), "utf-8")).toBe(legacyWrapper);
-    expect(readFileSync(join(stale, "flywheel-bin"), "utf-8")).toBe("#!/bin/sh\nexit 0\n");
-    expect(existsSync(join(stale, "native", PLATFORM_ARCH, "libopentui.txt"))).toBe(true);
-    expect(existsSync(join(stale, "fonts", "monaspace.txt"))).toBe(true);
+    expect(readFileSync(join(stale, "flywheel"), "utf-8")).toBe(launcher);
   });
 });
 

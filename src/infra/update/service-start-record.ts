@@ -63,9 +63,11 @@ const unreadable = coalesceRepeats<string>({
 const StartCauseKindSchema = Schema.Literals(["thrown", "refused", "clears-itself"]);
 export type StartCauseKind = typeof StartCauseKindSchema.Type;
 
-/** The facts of the record other than the proved build, which every shape
- *  shares. */
-const startFacts = {
+const StartRecordSchema = Schema.Struct({
+  version: Schema.Literal(2),
+  /** The last installed build one of whose project executors reported ready
+   *  on this account. */
+  proved: Schema.optionalKey(BuildRefSchema),
   /** Starts of one build in a row that began and have not listened. A start
    *  in progress is one of them until it listens or takes its count back. */
   unlistened: Schema.optionalKey(Schema.Struct({
@@ -105,40 +107,9 @@ const startFacts = {
       starts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
     })),
   })),
-};
-
-const StartRecordSchema = Schema.Struct({
-  version: Schema.Literal(2),
-  /** The last installed build one of whose project executors reported ready
-   *  on this account. */
-  proved: Schema.optionalKey(BuildRefSchema),
-  ...startFacts,
 });
 type StartRecord = typeof StartRecordSchema.Type;
 const decodeRecord = Schema.decodeUnknownSync(StartRecordSchema);
-
-/** The shape a build from before 2026-09-28 writes, in which the build whose
- *  service listened was the proved build. It reads as a record that names
- *  that build as proved, and keeps its count and streak, so an update from
- *  such a build keeps its rollback target. Remove this conversion after
- *  2026-12-28, when no supported build writes it.
- *
- *  Such a build, when a rollback or a person returns the account to it,
- *  meets a record of this shape as one it does not know: it reports it and
- *  replaces it with its own shape, which drops `proved` and the failing
- *  streak, and its listen then writes itself as `listened`, which this
- *  conversion reads as proved. The loss is bounded. The build a rollback
- *  returns to was the proved one already, so the record names the same build
- *  again after its first listen; a build a person installs is read as proved
- *  from its listen, as that build itself defines proof; and the streak it
- *  drops is only the lane's recent failures, which the next failure begins
- *  again. */
-const ListenedRecordSchema = Schema.Struct({
-  version: Schema.Literal(1),
-  listened: Schema.optionalKey(BuildRefSchema),
-  ...startFacts,
-});
-const decodeListenedRecord = Schema.decodeUnknownSync(ListenedRecordSchema);
 
 /** The lane's failing streak as the record keeps it. */
 type ServiceStartFailure = NonNullable<StartRecord["failing"]>;
@@ -290,16 +261,9 @@ function readRecord(recordPath: string): Stored {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return { kind: "absent" };
     throw error;
   }
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
-    return { kind: "known", record: decodeRecord(parsed) };
+    return { kind: "known", record: decodeRecord(JSON.parse(raw)) };
   } catch (error) {
-    try {
-      const { listened, version: _version, ...facts } = decodeListenedRecord(parsed);
-      return { kind: "known", record: { ...facts, version: 2, ...(listened === undefined ? {} : { proved: listened }) } };
-    } catch {
-      return { kind: "unknown", reason: errorMessage(error) };
-    }
+    return { kind: "unknown", reason: errorMessage(error) };
   }
 }

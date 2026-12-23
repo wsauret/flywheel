@@ -158,26 +158,15 @@ export function createLaunchState(deps: LaunchStateDeps): TerminalPlace {
       if (!result.ok) throw new Error(result.error ?? `Could not open chat ${sessionId}`)
       return
     }
-    // Each saved tab resolves on its own: one lookup that fails, such as a
-    // read that times out during a reconnect, skips only that tab. A
-    // version 1 predecessor can save a workflow's own tab; that tab opens its
-    // root chat's tab once, and the workflow stays reachable from its card.
-    // Remove the mapping to the root with the version 1 conversion in
-    // `launch-state.ts`, after 2027-04-02.
+    // Each saved tab resolves on its own: a chat that is gone, or one lookup
+    // that fails, such as a read that times out during a reconnect, skips only
+    // that tab.
     const tabs = handed?.tabs ?? []
-    const routes = await Promise.allSettled(tabs.map((id) => deps.resolveSessionRoute(id)))
+    const lookups = await Promise.allSettled(tabs.map(async (id) => await deps.resolveSessionRoute(id) ? id : undefined))
     if (disposed) return
-    const roots = new Set<string>()
-    for (const [index, settled] of routes.entries()) {
-      if (settled.status === "rejected") {
-        log.warn("saved tab skipped on restore", { sessionId: tabs[index], error: errorMessage(settled.reason) })
-        continue
-      }
-      const route = settled.value
-      if (route && !roots.has(route.root.id)) {
-        roots.add(route.root.id)
-        deps.openSessionTab(route.root.id)
-      }
+    for (const [index, settled] of lookups.entries()) {
+      if (settled.status === "rejected") log.warn("saved tab skipped on restore", { sessionId: tabs[index], error: errorMessage(settled.reason) })
+      else if (settled.value) deps.openSessionTab(settled.value)
     }
     if (handed?.foreground == null) {
       await openFirstChat()

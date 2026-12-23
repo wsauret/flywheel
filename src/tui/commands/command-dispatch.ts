@@ -5,7 +5,7 @@ import type { RuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { OffCommandDescriptor } from "../../protocol/commands/command-catalog-protocol-types.js"
 import { lostWithLane } from "../../protocol/client/runtime/connection-failures.js"
 import { offCommandRefusal } from "../../protocol/client/commands/off-command.js"
-import { parseSlashCommand, retiredWorkflowCommandRefusal } from "../../protocol/commands/slash-command.js"
+import { parseSlashCommand } from "../../protocol/commands/slash-command.js"
 import { routeSlashToken, UNKNOWN_COMMAND_NOTICE, type CommandCatalogReadiness } from "../../protocol/client/commands/slash-route.js"
 import { createAcceptanceReporter } from "../context/toast-presenter.js"
 import type { ShellServices } from "../hooks/state/shell-state.js"
@@ -94,7 +94,7 @@ export function createCommandDispatch<Context>(deps: CommandDispatchDeps<Context
     })
     const settled = routing.kind === "waiting" ? await routing.settled : routing
     if (settled.kind === "routed") return await settled.route
-    const refusal = settled.kind === "loading" ? settled.notice : offCommandRefusal(deps.offCommands(), token) ?? retiredWorkflowCommandRefusal(token) ?? UNKNOWN_COMMAND_NOTICE
+    const refusal = settled.kind === "loading" ? settled.notice : offCommandRefusal(deps.offCommands(), token) ?? UNKNOWN_COMMAND_NOTICE
     deps.showToast({ message: refusal, variant: "warning" })
     return false
   }

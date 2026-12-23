@@ -6,7 +6,7 @@ export function writeEntry(content: string, options: { path?: string; filetype?:
   return {
     kind: "tool",
     id: "write-1",
-    name: "write",
+    name: "write", action: "file_write",
     presentation: resolveToolRowPresentation("write", { path }, "/workspace").presentation,
     status: "completed",
     content,

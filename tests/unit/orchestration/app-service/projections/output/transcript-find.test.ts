@@ -11,10 +11,10 @@ import { countStateRequests } from "../../../../../helpers/state-requests.js"
 const text = (id: string, content: string): AnyBlock => ({ kind: "text", id, content, timestamp: 1 })
 const user = (id: string, content: string, pending = false): AnyBlock => ({ kind: "userMessage", id, content, timestamp: 1, pending, injected: false })
 const thinking = (id: string, content: string): AnyBlock => ({ kind: "thinking", id, content, status: "completed", timestamp: 1 })
-const tool = (id: string, content: string): AnyBlock => ({ kind: "tool", id, name: "bash", presentation: { name: "Bash", detail: "ls" }, status: "completed", content, timestamp: 1 })
+const tool = (id: string, content: string): AnyBlock => ({ kind: "tool", id, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "ls" }, status: "completed", content, timestamp: 1 })
 const card = (id: string, childContent: string): AnyBlock => ({
   kind: "agentGroup", containerKind: "subagent", id, toolUseId: id, label: "Reviewer", description: "check the plan", status: "completed", timestamp: 1, totalToolCount: 1,
-  children: [{ kind: "tool", id: `${id}-child`, name: "bash", presentation: { name: "Bash", detail: "" }, status: "completed", content: childContent, timestamp: 1 }],
+  children: [{ kind: "tool", id: `${id}-child`, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "" }, status: "completed", content: childContent, timestamp: 1 }],
 })
 
 // The find thread runs `countFindMatches`; the test runs it on its own thread.
@@ -34,7 +34,7 @@ describe("findInTranscript", () => {
   })
 
   it("finds the image of a tool result by the name that its row's body leaves out", async () => {
-    const shot: AnyBlock = { kind: "tool", id: "s1", name: "capture", presentation: { name: "Capture", detail: "" }, status: "completed", imageCount: 1, imageText: "[image: art/boat.png]", timestamp: 1 }
+    const shot: AnyBlock = { kind: "tool", id: "s1", name: "capture", action: "shell_exec", presentation: { name: "Capture", detail: "" }, status: "completed", imageCount: 1, imageText: "[image: art/boat.png]", timestamp: 1 }
     expect((await find([shot], { pattern: "boat.png" })).matches).toEqual([{ blockId: "tool:s1", blockIndex: 0, occurrence: 0 }])
   })
 
@@ -92,7 +92,7 @@ describe("findInTranscript", () => {
 
   it.each([65, 513])("reads only the open part of a capped prefix across %i blocks and still notices a rewind", async size => {
     jest.useFakeTimers()
-    const first = { kind: "tool", id: "first", name: "bash", presentation: { name: "Bash", detail: "" }, status: "streaming", content: "x".repeat(1001), timestamp: 1 } as const
+    const first = { kind: "tool", id: "first", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "" }, status: "streaming", content: "x".repeat(1001), timestamp: 1 } as const
     const blocks = [first, ...Array.from({ length: size - 1 }, (_, i) => text(String(i), ""))]
     let sequence = countStateRequests(indexOutputBlocks(blocks))
     const requests: number[] = []
@@ -150,7 +150,7 @@ describe("findInTranscript", () => {
   })
 
   it("finds from a block on and names the first block that can still change", async () => {
-    const running: AnyBlock = { kind: "tool", id: "t2", name: "bash", presentation: { name: "Bash", detail: "make" }, status: "pending", content: "needle", timestamp: 1 }
+    const running: AnyBlock = { kind: "tool", id: "t2", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "make" }, status: "pending", content: "needle", timestamp: 1 }
     const blocks = [user("u1", "needle"), text("a1", "needle"), running, text("a2", "needle"), text("a3", "done")]
     const result = await find(blocks, { pattern: "needle", fromBlockIndex: 1 })
     expect(result.matches.map((match) => match.blockIndex)).toEqual([1, 2, 3])

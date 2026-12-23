@@ -36,17 +36,11 @@ export interface MemoryCurationApplyDeps {
   readonly write: (target: LearningScope, operations: readonly MemoryOperation[]) => Promise<MemoryMutationResult>
 }
 
-/** A chosen move to an instruction file or a skill that `moved` omitted:
- *  its operation number, where it goes, and the entry that stays in memory. */
-interface LeftInMemoryMove {
-  readonly operation: number
-  readonly destination: string
-  readonly entry: string
-}
-
+/** `leftInMemory` numbers each chosen move to an instruction file or a skill
+ *  that `moved` omitted, whose entry stays in memory. */
 export type MemoryCurationApplyResult =
   | { readonly kind: "refused"; readonly error: string; readonly written: readonly LearningScope[] }
-  | { readonly kind: "applied"; readonly written: readonly LearningScope[]; readonly leftInMemory: readonly LeftInMemoryMove[] }
+  | { readonly kind: "applied"; readonly written: readonly LearningScope[]; readonly leftInMemory: readonly number[] }
 
 type MoveOperation = Extract<MemoryCurationOperation, { kind: "move" }>
 
@@ -79,10 +73,8 @@ export async function applyMemoryCuration(deps: MemoryCurationApplyDeps, request
     if (!operation) return refused(`moved names operation ${number}, which chosen does not name.`)
     if (!isExternalMove(operation)) return refused(`Operation ${number} is not a move to an instruction file or a skill.`)
   }
-  const leftInMemory = [...chosen].flatMap(([number, operation]) => isExternalMove(operation) && !moved.includes(number)
-    ? [{ operation: number, destination: destinationName(operation.destination), entry: operation.entry.content }]
-    : [])
-  const operations = [...chosen].flatMap(([number, operation]) => leftInMemory.some((left) => left.operation === number) ? [] : [{ number, operation }])
+  const leftInMemory = [...chosen].flatMap(([number, operation]) => isExternalMove(operation) && !moved.includes(number) ? [number] : [])
+  const operations = [...chosen].flatMap(([number, operation]) => leftInMemory.includes(number) ? [] : [{ number, operation }])
 
   // Every source entry is checked before the first write, so a chosen entry
   // that changed never leaves one store written and the other not.
@@ -116,14 +108,6 @@ export async function applyMemoryCuration(deps: MemoryCurationApplyDeps, request
     if (!written.includes(target)) written.push(target)
   }
   return { kind: "applied", written, leftInMemory }
-}
-
-function destinationName(destination: MoveOperation["destination"]): string {
-  switch (destination.kind) {
-    case "instructions": return `instruction file ${destination.file}`
-    case "skill": return `${destination.existing ? "skill" : "new skill"} ${destination.skillId}`
-    case "memory": return `${destination.target} memory`
-  }
 }
 
 function sources(operation: MemoryCurationOperation): readonly MemoryCuratedEntry[] {

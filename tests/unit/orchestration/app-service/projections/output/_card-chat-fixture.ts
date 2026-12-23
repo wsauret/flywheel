@@ -46,7 +46,7 @@ export async function createCardChat(store: ReturnType<typeof createSqliteEventS
     append(childSessionId, { type: "subagent.completed", version: 5, actor: "flywheel", payload: {
       childRunId: dispatch, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 1, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
     } })
-    subagentCards.push({ kind: "tool", id: dispatch, name: "subagent", presentation: { name: "Subagent", detail: "Read files" }, status: "completed", timestamp: 1 })
+    subagentCards.push({ kind: "tool", id: dispatch, name: "subagent", action: "task_subagent", presentation: { name: "Subagent", detail: "Read files" }, status: "completed", timestamp: 1 })
 
     const launch = `launch-${index}`
     const workflowId = `${sessionId}-workflow-${index}`

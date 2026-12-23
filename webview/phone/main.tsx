@@ -199,15 +199,15 @@ async function main(): Promise<void> {
   // leads. The installed app's name comes from its own meta tag.
   const pageTitle = document.title
   const initialAddress = takeSessionAddress(window)
-  if (initialAddress?.selection) relay.capability.select(initialAddress.selection)
-  const client = mountPerPlacement(relay, (initialSessionId, initialAttention) => {
-    let pendingAddress = initialSessionId === undefined ? undefined : { sessionId: initialSessionId, attention: initialAttention === true, selection: relay.capability.snapshot().selected }
+  if (initialAddress) relay.capability.select(initialAddress.selection)
+  const client = mountPerPlacement(relay, (address) => {
+    let pendingAddress = address
     return mountClient(root, {
       surface: "phone",
       inputScope: () => inputScopeOf(relay.capability.snapshot().selected),
       socket: relay.socket,
-      ...(initialSessionId === undefined ? {} : { initialSessionId }),
-      ...(initialAttention ? { initialAttention: true } : {}),
+      ...(address === undefined ? {} : { initialSessionId: address.sessionId }),
+      ...(address?.attention ? { initialAttention: true } : {}),
       ...(root.dataset.clientIdentity === undefined ? {} : { clientIdentity: root.dataset.clientIdentity }),
       ...(root.dataset.hostContract === undefined ? {} : { hostContract: Number(root.dataset.hostContract) }),
       capabilities: {

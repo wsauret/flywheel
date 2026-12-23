@@ -38,9 +38,9 @@ test("rejects with the service's reason when it fails the request", async () => 
 })
 
 test.each([
-  // A refused attach (an older build cannot read the `module` intent) and an
-  // accepted request whose service exited both close with no byte.
-  ["before it answers", [], "The account service closed before it answered. A running service of an older build that does not accept this request is a likely cause: run /restart in a Flywheel terminal to restart it, then run this command again."],
+  // A refused attach and an accepted request whose service exited both close
+  // with no byte.
+  ["before it answers", [], "The account service closed before it answered."],
   ["after an answer but before it ends the request", [{ type: "pairing" }], "The account service closed before it ended the request."],
 ] as const)("states what it knows when the service closes %s", async (_when, sent, message) => {
   const service = serve((socket) => {

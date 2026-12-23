@@ -407,7 +407,7 @@ test.skipIf(process.platform === "win32")("a socket whose probe proves nothing s
   ])
 })
 
-test("a lane whose start lock an earlier release's fresh empty claim keeps is named with the reason and left as it is", async () => {
+test("a lane whose start lock a claim that names no claimant keeps is named with the reason and left as it is", async () => {
   const { userDataRoot, record, lockPath } = laneHeldBy(4_000_000)
   const claimPath = `${lockPath}.reclaim.${createHash("sha256").update("old").digest("hex")}`
   writeFileSync(claimPath, "")
@@ -417,7 +417,7 @@ test("a lane whose start lock an earlier release's fresh empty claim keeps is na
   expect(existsSync(claimPath)).toBe(true)
   expect(existsSync(record)).toBe(true)
   expect(printed.slice(1)).toEqual([
-    `The dev lane's rendezvous was not cleared, because its start lock ${lockPath} is taken: reclaim claim '${basename(claimPath)}' is empty, the shape an earlier release leaves, and is removed once it is proven 10 minutes old.`,
+    `The dev lane's rendezvous was not cleared, because its start lock ${lockPath} is taken: reclaim claim '${basename(claimPath)}' is empty.`,
   ])
 })
 

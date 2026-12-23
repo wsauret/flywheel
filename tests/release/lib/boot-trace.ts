@@ -39,10 +39,6 @@ export function phaseElapsedMs(phases: readonly BootPhase[], label: string): num
 /** Emitted by src/tui/shell/shell.tsx on the first frame the renderer presents after
  *  the shell mounted, so the frame shows the shell and not an empty tree. */
 const CONTENT_FRAME_PHASE = "content frame"
-/** The renderer's first frame. On OpenTUI 0.6.8 a terminal capability reply
- *  can present the empty tree before the shell mounts, so it times a blank
- *  frame; it stands in only for a baseline that predates the content frame. */
-const OPENTUI_FIRST_FRAME_PHASE = "opentui first frame"
 export const CHAT_INPUT_READY_PHASE = "chat input mode ready"
 /** Emitted by src/tui/transcript/welcome-notice.tsx when the first welcome card shows its full title. */
 export const SESSION_INTRO_VISIBLE_PHASE = "session intro visible"
@@ -52,46 +48,29 @@ export type PhaseReading =
   | { readonly kind: "ready"; readonly elapsedMs: number }
   | { readonly kind: "missing"; readonly phase: string }
 
-/** When the first frame with content reached the screen. The candidate must
- *  report the content frame. A published baseline that predates it reports
- *  the renderer's first frame, which v0.1.1 presented after the shell mounted
- *  in 24 of 24 measured runs; the reading can only come earlier than the
- *  content frame, so it makes the relative comparison stricter for the
- *  candidate, never looser.
- *  Remove the baseline fallback after 2027-04-30, once every published
- *  baseline that the gate fetches emits the content frame. */
-export function firstFrameMs(phases: readonly BootPhase[], role: "candidate" | "baseline"): PhaseReading {
-  const contentFrame = phaseElapsedMs(phases, CONTENT_FRAME_PHASE)
-  if (contentFrame !== undefined) return { kind: "ready", elapsedMs: contentFrame }
-  const rendererFrame = role === "baseline" ? phaseElapsedMs(phases, OPENTUI_FIRST_FRAME_PHASE) : undefined
-  return rendererFrame === undefined ? { kind: "missing", phase: CONTENT_FRAME_PHASE } : { kind: "ready", elapsedMs: rendererFrame }
+/** When the first frame with content reached the screen. */
+export function firstFrameMs(phases: readonly BootPhase[]): PhaseReading {
+  return phaseReading(phases, CONTENT_FRAME_PHASE)
 }
 
 /** When a new chat looks ready to the user: the prompt accepts input AND the
- *  welcome card is on screen, so the later of the two phases. Both phases are
- *  required of the candidate. A published baseline that predates the intro
- *  phase reports only chat input readiness; that is the one place the gate
- *  accepts a partial reading, and it can only understate the baseline, which
- *  makes the relative comparison stricter for the candidate, never looser. */
-export function newChatReadyMs(phases: readonly BootPhase[], role: "candidate" | "baseline"): PhaseReading {
-  const inputReady = phaseElapsedMs(phases, CHAT_INPUT_READY_PHASE)
-  if (inputReady === undefined) return { kind: "missing", phase: CHAT_INPUT_READY_PHASE }
-  const introVisible = phaseElapsedMs(phases, SESSION_INTRO_VISIBLE_PHASE)
-  if (introVisible !== undefined) return { kind: "ready", elapsedMs: Math.max(inputReady, introVisible) }
-  return role === "baseline" ? { kind: "ready", elapsedMs: inputReady } : { kind: "missing", phase: SESSION_INTRO_VISIBLE_PHASE }
+ *  welcome card is on screen, so the later of the two phases. */
+export function newChatReadyMs(phases: readonly BootPhase[]): PhaseReading {
+  const inputReady = phaseReading(phases, CHAT_INPUT_READY_PHASE)
+  if (inputReady.kind === "missing") return inputReady
+  const introVisible = phaseReading(phases, SESSION_INTRO_VISIBLE_PHASE)
+  if (introVisible.kind === "missing") return introVisible
+  return { kind: "ready", elapsedMs: Math.max(inputReady.elapsedMs, introVisible.elapsedMs) }
 }
 
-export type SessionListReady =
-  | { readonly kind: "ready"; readonly elapsedMs: number }
-  | { readonly kind: "missing"; readonly phase: string }
-  | { readonly kind: "unavailable" }
+/** Complete eager catalog hydration. */
+export function sessionListReadyMs(phases: readonly BootPhase[]): PhaseReading {
+  return phaseReading(phases, SESSION_LIST_READY_PHASE)
+}
 
-/** Complete eager catalog hydration. Older baselines can predate this phase,
- *  but every candidate must emit it. */
-export function sessionListReadyMs(phases: readonly BootPhase[], role: "candidate" | "baseline"): SessionListReady {
-  const elapsedMs = phaseElapsedMs(phases, SESSION_LIST_READY_PHASE)
-  if (elapsedMs !== undefined) return { kind: "ready", elapsedMs }
-  return role === "baseline" ? { kind: "unavailable" } : { kind: "missing", phase: SESSION_LIST_READY_PHASE }
+function phaseReading(phases: readonly BootPhase[], phase: string): PhaseReading {
+  const elapsedMs = phaseElapsedMs(phases, phase)
+  return elapsedMs === undefined ? { kind: "missing", phase } : { kind: "ready", elapsedMs }
 }
 
 /** Emitted by src/cli/remote-terminal.ts around each question of the remote

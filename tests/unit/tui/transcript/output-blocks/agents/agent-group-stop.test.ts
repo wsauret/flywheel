@@ -29,7 +29,7 @@ it("cancels a linked durable child through its parent's tool call", async () => 
     children: [{
       kind: "tool",
       id: childToolUseId,
-      name: "bash",
+      name: "bash", action: "shell_exec",
       presentation: { name: "Bash", detail: "bun run test" },
       status: "streaming",
       timestamp: Date.now(),

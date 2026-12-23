@@ -116,7 +116,7 @@ describe("tool groups", () => {
       const singleton = renderGroup([{ ...bash("one"), exitCode: 3 }, notice], { reopened: true, collapsed: true })
       assert.match(textOf(singleton), /Ran a command, used 1 tool \(1 failed\)/)
       assert.match(textOf(singleton), /Bashone --flag.*exit 3.*Update Skill/)
-      const script = tool({ id: "script", name: "code", status: "completed", fileChangeKind: undefined })
+      const script = tool({ id: "script", name: "code", action: "shell_exec", status: "completed", fileChangeKind: undefined })
       const noChange = { kind: "system" as const, id: reviewNoticeId("empty"), message: "The learning review found nothing to save from this chat.", timestamp: 2 }
       const standalone = mountToolGroup([script, noChange])
       try {
@@ -305,7 +305,7 @@ test("running stretches show every call, then hide all children once settled", (
   assert.match(open, /unique-call-5/)
   assert.ok(open.includes("unique-call-0"))
   assert.equal((open.match(/<time/g) ?? []).length, 7)
-  const empty = renderGroup([tool({ name: "code", status: "interrupted", fileChangeKind: undefined })], { end: 5000 })
+  const empty = renderGroup([tool({ name: "code", action: "shell_exec", status: "interrupted", fileChangeKind: undefined })], { end: 5000 })
   assert.match(textOf(empty), / · 5s/)
   assert.match(textOf(empty), /interrupted/i)
 })

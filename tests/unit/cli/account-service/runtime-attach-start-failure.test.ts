@@ -80,14 +80,14 @@ describe("a start the client asked the service manager for", () => {
   })
 
   test("keeps waiting when the failure after the request did not park, though the lane parked before the request", async () => {
-    const settling = { kind: "claim-settling", path: "/Users/me/.flywheel/serve/serve.start.lock.reclaim" } as const
+    const held = { kind: "port-in-use", port: 41000 } as const
     const client = registeredServiceThatNeverListens((userDataRoot) => {
-      recordFailure(userDataRoot, { lastAt: REQUESTED_AT, cause: "the start lock's claim is empty", refusal: settling, parkedAt: REQUESTED_AT - 30_000 })
+      recordFailure(userDataRoot, { lastAt: REQUESTED_AT, cause: "port 41000 is in use", refusal: held, parkedAt: REQUESTED_AT - 30_000 })
     })
 
     const failure = await client.failure()
 
-    expect(failure).toMatchObject({ message: "the start lock's claim is empty", refusal: settling })
+    expect(failure).toMatchObject({ message: "port 41000 is in use", refusal: held })
     expect(client.waitedMs()).toBeGreaterThanOrEqual(ACCOUNT_DRAIN_HARD_EXIT_MS)
   })
 

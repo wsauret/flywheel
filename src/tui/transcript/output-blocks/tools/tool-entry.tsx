@@ -5,7 +5,6 @@ import { blockIdentity } from "../../../../protocol/transcript/block-identity.js
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { showsMadePicture } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
-import { totalDiffOmittedLines } from "../../../../protocol/transcript/diff-omission.js"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { StyledText, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
@@ -174,7 +173,7 @@ function AgentToolEntry(props: ToolEntryProps) {
   const hasExecutionOutput = () => (!presentsEdit() || showsSettledShellOutput()) && !!executionOutput()?.content
   // Lines the derived-history wire edge omitted from this block; the full body
   // is fetched lazily on expand (onHydrateBody).
-  const remoteDiffOmitted = () => presentsDiff() && !suppressesFileBody() ? totalDiffOmittedLines(props.block.diffOmission) : 0
+  const remoteDiffOmitted = () => presentsDiff() && !suppressesFileBody() ? props.block.diffOmission?.omittedLines ?? 0 : 0
   const remoteContentOmitted = () => suppressesFileBody() || (isShellMutation() && !showsSettledShellOutput()) || authored() || hasOutcome() ? 0 : props.block.contentOmittedLines ?? 0
   const hasImages = () => (props.block.imageCount ?? 0) > 0
   const hasRemoteBody = () => remoteDiffOmitted() > 0 || remoteContentOmitted() > 0 || (props.block.invocationBodyOmittedBytes ?? 0) > 0

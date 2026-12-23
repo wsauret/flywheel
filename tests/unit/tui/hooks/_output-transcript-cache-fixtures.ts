@@ -40,7 +40,7 @@ export function userMessageBlock(id: string, text: string, pending = false): Fro
 }
 
 export function toolEntry(id: string, path = id): FrontendToolEntry {
-  return { kind: "tool", id, name: "read", presentation: { name: "Read", detail: path }, status: "completed", timestamp: 1 }
+  return { kind: "tool", id, name: "read", action: "file_read", presentation: { name: "Read", detail: path }, status: "completed", timestamp: 1 }
 }
 
 const GEN = "g1"

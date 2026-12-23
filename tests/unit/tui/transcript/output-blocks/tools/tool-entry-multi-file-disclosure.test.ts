@@ -25,7 +25,7 @@ async function canonicalMultiFileEditEntry() {
   const block: ToolEntryType = {
     kind: "tool",
     id: "edit-many",
-    name: "edit",
+    name: "edit", action: "file_edit",
     presentation: resolveToolRowPresentation("edit", { input: patchInput }, CWD).presentation,
     status: "completed",
     fileChangeKind: "patch",
@@ -128,6 +128,7 @@ describe("tool entry multi-file disclosure", () => {
       fileChangeKind: undefined,
       id: "replace-many",
       name: "replace",
+      action: "shell_exec" as const,
       presentation: resolveToolRowPresentation("replace", { files: ["src/first.ts", "src/second.ts"] }, CWD).presentation,
     }
     const result = await renderToolEntry(block, { height: 64, evidenceReader: fixture.reader })

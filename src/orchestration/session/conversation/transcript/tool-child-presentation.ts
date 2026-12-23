@@ -46,7 +46,7 @@ export function projectHistoricalExecuteChild(tool: ToolExecutionEntry, executio
       ? `${tool.contentPreview}\n${LEGACY_RESULT_TRUNCATION_MARKER}` : undefined),
     meta?.executionOutput, meta)
   const base = {
-    kind: "tool" as const, id: tool.toolUseId, name,
+    kind: "tool" as const, id: tool.toolUseId, name, action: contract.action,
     ...childHeader(tool, name, executionCwd, meta, true),
     ...body,
     runCategoryOverride: "execute" as const,
@@ -86,7 +86,6 @@ function childHeader(tool: ToolExecutionEntry, name: string, executionCwd: strin
   return {
     // The call carries only a session id; its result names the session, as the live row shows it.
     ...resolveToolRowPresentation(name, input, executionCwd, { targetDescription: meta?.targetName }),
-    action: contract.action,
     ...(fileChangeKind ? { fileChangeKind, executionCwd } : {}),
     ...(proposal ? { proposedDiff: provisionalDiffDisplayPaths(proposal.snapshot(), executionCwd) } : {}),
     ...(rawPath ? { linkUri: toFileUri(rawPath, executionCwd) } : {}),
@@ -99,7 +98,7 @@ function childHeader(tool: ToolExecutionEntry, name: string, executionCwd: strin
 export function projectHistoricalContainerChild(tool: ToolExecutionEntry, executionCwd: string, meta: ToolResultDisplayMeta | undefined, nestedHeader = false): ToolEntry {
   const name = canonicalize(tool.toolName)
   const base = {
-    kind: "tool" as const, id: tool.toolUseId, name,
+    kind: "tool" as const, id: tool.toolUseId, name, action: getToolDisplay(name).action,
     ...childHeader(tool, name, executionCwd, meta, nestedHeader),
     ...(nestedHeader ? { runCategoryOverride: "execute" as const } : {}),
     ...resultFields(meta, executionCwd),

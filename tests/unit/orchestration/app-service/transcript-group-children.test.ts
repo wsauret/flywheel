@@ -25,7 +25,7 @@ import { buildMutationDiff } from "../../../../src/infra/substrate/file-mutation
 import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 
 function child(id: string): Extract<AnyBlock, { kind: "tool" }> {
-  return { kind: "tool", id, name: "read", presentation: { name: "Read", detail: `${id}.ts` }, status: "completed", timestamp: 1 }
+  return { kind: "tool", id, name: "read", action: "file_read", presentation: { name: "Read", detail: `${id}.ts` }, status: "completed", timestamp: 1 }
 }
 
 async function readChildren(group: ReturnType<typeof hydrateDerivedOutputGroupChildren>) {

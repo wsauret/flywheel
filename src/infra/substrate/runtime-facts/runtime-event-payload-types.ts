@@ -129,7 +129,6 @@ export const ContentBlockDeltaDataSchema = Schema.StructWithRest(Schema.Struct({
     presentation: Schema.optionalKey(Schema.Literal("progress")),
     text: Schema.optionalKey(Schema.String),
     estimated_tokens: Schema.optionalKey(Schema.Number),
-    provisional_block_key: Schema.optionalKey(Schema.String),
   }), [UnknownRecordSchema])),
   parent_tool_use_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   block_key: Schema.optionalKey(Schema.String),

@@ -11,7 +11,7 @@ import { mountTimedRows, mountUserMessage, mountTool, mountToolGroup, mountAgent
 
 function tool(content: string): FrontendToolEntry {
   return {
-    kind: "tool", id: "ownership-tool", name: "example",
+    kind: "tool", id: "ownership-tool", name: "example", action: "shell_exec",
     presentation: { name: "Example", detail: "" },
     timestamp: 0, status: "completed", content, filetype: "ts",
   }
@@ -145,7 +145,7 @@ describe("mounted render ownership", () => {
     const operation = (id: string, detail: string): FrontendToolEntry => ({
       kind: "tool",
       id,
-      name: "read",
+      name: "read", action: "file_read",
       presentation: { name: "Read", detail },
       timestamp: id === "first" ? 1000 : 9000,
       status: "completed",
@@ -183,7 +183,7 @@ describe("mounted render ownership", () => {
 
   test("a complete agent group opens immediately without hydration", () => {
     const child: FrontendToolEntry = {
-      kind: "tool", id: "only", name: "read",
+      kind: "tool", id: "only", name: "read", action: "file_read",
       presentation: { name: "Read", detail: "only.ts" },
       timestamp: 0, status: "completed",
     }

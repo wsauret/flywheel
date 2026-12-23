@@ -50,10 +50,6 @@
   "parallelSessions.queryFailures": { "ceiling": 0 },
   "parallelSessions.outputKbPerRequest": { "ceiling": 80 },
   "parallelSessions.maxOutputPatchKb": { "ceiling": 24 },
-  "parallelChildren.outputKbPerRequest": { "ceiling": 45 },
-  "parallelChildren.maxOutputPatchKb": { "ceiling": 4 },
-  "parallelChildren.catalogPatches": { "ceiling": 0 },
-  "parallelChildren.queryFailures": { "ceiling": 0 },
   "executorResponsiveness.maxLagMs": { "ceiling": 100 },
   "executorResponsiveness.codeResultMaxGapMs": { "ceiling": 50 },
   "executorResponsiveness.reviewMaxGapMs": { "ceiling": 50 },
@@ -61,10 +57,5 @@
   "executorResponsiveness.capacityIncrementalRssMiB": { "ceiling": 1280 },
   "executorResponsiveness.capacityMacosBatchMs": { "ceiling": 5000 },
   "executorResponsiveness.computeInterruptMs": { "ceiling": 250 },
-  "executorResponsiveness.pendingBridgeInterruptMs": { "ceiling": 250 },
-  "parallelWorkflowAgents.launchToFirstRequestMs": { "ceiling": 1.2, "paired": "ratio" },
-  "parallelWorkflowAgents.launchStateRequestsPerMember": { "ceiling": 1.2, "paired": "ratio" },
-  "parallelWorkflowAgents.statusDeliveryP95Ms": { "ceiling": 1.2, "paired": "ratio" },
-  "parallelWorkflowAgents.activeHeapMb": { "ceiling": 10, "paired": "difference" },
-  "parallelWorkflowAgents.statusSnapshotP95Ms": { "ceiling": 150 }
+  "executorResponsiveness.pendingBridgeInterruptMs": { "ceiling": 250 }
 }

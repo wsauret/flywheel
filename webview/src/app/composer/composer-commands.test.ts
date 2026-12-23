@@ -406,10 +406,10 @@ test("a catalog wait never runs a command against a different chat or replaces a
   } finally { mounted.dispose() }
 })
 
-test("a command only a turned-off module provides, or a retired workflow command, answers its refusal, opens no panel, and keeps the draft", () => {
+test("a command only a turned-off module provides answers its refusal, opens no panel, and keeps the draft", () => {
   const mounted = mountComposerSubmission()
   try {
-    for (const text of ["/drain", "/sweep", "/workflow:debug", "/workflow:debug fix the flaky test"]) {
+    for (const text of ["/drain", "/sweep"]) {
       mounted.type(text)
       assert.deepEqual(mounted.labels(), [])
       mounted.enter()
@@ -418,8 +418,6 @@ test("a command only a turned-off module provides, or a retired workflow command
     assert.deepEqual(mounted.reports, [
       '"/drain" needs the Papercuts module, which is off. Turn it on in Settings.',
       '"/sweep" needs the Papercuts module, which is off. Turn it on in Settings.',
-      'Unknown command "/workflow:debug". Ask the chat to write and launch a workflow.',
-      'Unknown command "/workflow:debug". Ask the chat to write and launch a workflow.',
     ])
     assert.deepEqual(mounted.sent, [])
     assert.deepEqual(mounted.commands, [])

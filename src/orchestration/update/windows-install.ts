@@ -190,7 +190,7 @@ function launcherOwnership(directory: ContainedDirectory, wrapperDir: string, la
   const record = readRecord(directory, wrapperDir);
   const unclaimed = (claimed: readonly string[]): void => {
     for (const name of INSTALL_NAMES) {
-      if (!claimed.includes(name) && directory.hasEntry(name)) refuse(`${JSON.stringify(path.join(wrapperDir, name))} is not a Flywheel entry this installer may replace`);
+      if (!claimed.includes(name) && directory.hasEntry(name)) refuse(`${JSON.stringify(path.join(wrapperDir, name))} is not a Flywheel entry this installer may replace. Move it away, then run the installer again.`);
     }
   };
   if (record === undefined) {

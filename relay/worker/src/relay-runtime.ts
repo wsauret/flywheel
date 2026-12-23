@@ -159,10 +159,6 @@ function earliest(left: number | undefined, right: number | undefined): number |
   return right === undefined ? left : Math.min(left, right)
 }
 
-/** The rows relays deployed before 2026-10-22 kept for waiting opens and
- *  pairing windows. Remove after 2027-01-22, with `dropLegacyRows`. */
-const LEGACY_PREFIXES = ["pending:", "window:"] as const
-
 function tagFor(attachment: Attachment): string[] {
   switch (attachment.role) {
     case "runtime":
@@ -212,8 +208,6 @@ export class RelayRuntime extends DurableObject<Env> {
    *  delivered none for longer than the platform's idle window, so its pings
    *  alone judge it. */
   private readonly heardAt = new WeakMap<WebSocket, number>()
-  /** Whether this instance has deleted the rows an earlier relay kept. */
-  private legacyRowsDropped = false
   /** Today's pumped bytes: `stored` as `PUMPED_KEY` holds it, and `total`
    *  with what every open channel carries besides. Read once per instance. */
   private pumped: { readonly day: string; stored: number; total: number } | undefined
@@ -344,7 +338,6 @@ export class RelayRuntime extends DurableObject<Env> {
       this.send(ws, { type: "attached" })
       await this.broadcastPresence()
       this.followPlacements()
-      await this.dropLegacyRows()
       return
     }
     if (attachment.placement === undefined) return this.reject(ws, "malformed")
@@ -699,26 +692,6 @@ export class RelayRuntime extends DurableObject<Env> {
     const stored = await this.ctx.storage.get<readonly string[]>("devices")
     if (stored?.length === devices.length && stored.every((deviceId, index) => deviceId === devices[index])) return
     await this.ctx.storage.put("devices", devices)
-  }
-
-  /** Deletes the rows relays deployed before 2026-10-22 kept for waiting
-   *  opens and pairing windows, once per instance, on a machine's attach and never in
-   *  the sweep. Each row named a socket that the deploy which moved this
-   *  state into attachments already ended, so none of them can still be
-   *  used, and nothing reads them. The cleanup is optional, so a storage
-   *  error it meets is contained: it must never reach the attach handler,
-   *  whose catch-all would refuse the machine as malformed and park its
-   *  remote link. The next attach tries again. Remove after 2027-01-22. */
-  private async dropLegacyRows(): Promise<void> {
-    if (this.legacyRowsDropped) return
-    this.legacyRowsDropped = true
-    try {
-      const keys: string[] = []
-      for (const prefix of LEGACY_PREFIXES) keys.push(...(await this.ctx.storage.list({ prefix })).keys())
-      if (keys.length > 0) await this.ctx.storage.delete(keys)
-    } catch {
-      this.legacyRowsDropped = false
-    }
   }
 
   /** When the sweep must next look at a socket: when it falls silent past

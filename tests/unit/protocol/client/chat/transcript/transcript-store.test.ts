@@ -131,7 +131,7 @@ describe("transcript store", () => {
     }
   })
   test("drops the fetched body of a call whose images arrive after it", async () => {
-    const block = { kind: "tool" as const, id: "code-1#1", name: "capture", presentation: { name: "Capture", detail: "" }, content: "page text", status: "completed" as const, timestamp: 0 }
+    const block = { kind: "tool" as const, id: "code-1#1", name: "capture", action: "shell_exec" as const, presentation: { name: "Capture", detail: "" }, content: "page text", status: "completed" as const, timestamp: 0 }
     const fake = fakeConnection({ windows: [{ blocks: [block], startBlockIndex: 0, totalBlocks: 1 }], body: async (id) => ({ blockId: id, content: "page text" }) })
     const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
     try {
@@ -440,11 +440,11 @@ describe("transcript store", () => {
   test("installs the authoritative reconnect status and proposal", async () => {
     const mutationEvidence = await (await import("../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js")).buildMutationEvidence([], async () => {})
     const canonical: FrontendToolEntry = {
-      kind: "tool", id: "write-1", name: "write", presentation: { name: "Write", detail: "a.ts" },
+      kind: "tool", id: "write-1", name: "write", action: "file_write", presentation: { name: "Write", detail: "a.ts" },
       status: "completed", timestamp: 1, fileChangeKind: "create", mutationEvidence,
     }
     const proposal: FrontendToolEntry = {
-      kind: "tool", id: "write-1", name: "write", presentation: { name: "Write", detail: "a.ts" },
+      kind: "tool", id: "write-1", name: "write", action: "file_write", presentation: { name: "Write", detail: "a.ts" },
       status: "interrupted", timestamp: 1, fileChangeKind: "create",
       proposedDiff: { files: [{ id: "file", path: "a.ts", action: "add", hunks: [] }] },
     }

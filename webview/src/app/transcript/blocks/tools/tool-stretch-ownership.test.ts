@@ -204,7 +204,7 @@ test("a disclosed session message keeps its native identity and body as a comman
 })
 
 test("a visible thought separates a script's calls without replacing the first heading", () => {
-  const script: FrontendToolEntry = { ...call("script", "streaming"), name: "code", action: undefined }
+  const script: FrontendToolEntry = { ...call("script", "streaming"), name: "code", action: "shell_exec" }
   const thought: FrontendOutputBlock = { kind: "thinking", id: "thought", content: "Inspecting", timestamp: 1, status: "completed" }
   const mounted = mountToolGroup([script, call("first", "streaming"), thought], undefined, true)
   try {

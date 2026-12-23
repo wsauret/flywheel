@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { openContainedDirectory } from "../../../../../src/infra/platform/files/descriptor-directory.js";
 import {
@@ -63,26 +63,24 @@ const LOCK = "auth.json.lock";
  *  I/O of a full parallel suite those nine fsyncs stretch one case from about
  *  90 ms to more than the 5 s test deadline. */
 function memoryLockDirectory(initial: ReadonlyArray<readonly [string, string]>): LockDirectory {
-  const entries = new Map<string, { readonly content: string; readonly modifiedAt: number }>();
+  const entries = new Map<string, string>();
   const create = (name: string, content: string): boolean => {
     if (entries.has(name)) return false;
-    entries.set(name, { content, modifiedAt: Date.now() });
+    entries.set(name, content);
     return true;
   };
   for (const [name, content] of initial) create(name, content);
-  const entry = (name: string) => entries.get(name) ?? expect.unreachable(`no entry '${name}'`);
   return {
     readFile: (name) => {
       const found = entries.get(name);
-      return found === undefined ? undefined : Buffer.from(found.content);
+      return found === undefined ? undefined : Buffer.from(found);
     },
     createExclusive: create,
-    linkFile: (existing, name) => create(name, entry(existing).content),
+    linkFile: (existing, name) => create(name, entries.get(existing) ?? expect.unreachable(`no entry '${existing}'`)),
     removeFile: (name) => {
       entries.delete(name);
     },
     entryNames: () => [...entries.keys()],
-    regularFileModifiedAt: (name) => entry(name).modifiedAt,
   };
 }
 
@@ -253,26 +251,12 @@ describe("ownership file lock", () => {
     expect(JSON.parse(contentOf(directory, LOCK) ?? "null").owner).toBe(hold.owner);
   });
 
-  // An earlier release created its claim empty and wrote nothing into it, so
-  // a claim it leaked names no claimant to prove gone. Its age is the proof.
-  // Remove after 2026-12-25, with the empty-claim rule.
-  test("removes an earlier release's empty claim once it is ten minutes old", async () => {
-    const lockPath = makeTmpLockPath();
-    writeFileSync(lockPath, JSON.stringify({ pid: DEAD_PID, owner: "dead-owner" }));
-    const claim = ownerClaimPath(lockPath, "dead-owner");
-    writeFileSync(claim, "");
-    const elevenMinutesAgo = new Date(Date.now() - 11 * 60_000);
-    utimesSync(claim, elevenMinutesAgo, elevenMinutesAgo);
-    ownership = await acquireLock(lockPath, 1);
-    expect(reclaimEntries(lockPath)).toEqual([]);
-  });
-
-  test("waits on an earlier release's empty claim that is younger than ten minutes, and names it", async () => {
+  test("waits on a claim that names no claimant, and names the claim", async () => {
     const claim = ownerClaimPath(LOCK, "dead-owner");
     const directory = memoryLockDirectory([[LOCK, JSON.stringify({ pid: DEAD_PID, owner: "dead-owner" })], [claim, ""]]);
     const refusal = acquireLockIn(directory, LOCK, 0);
     await expect(refusal).rejects.toThrow(claim);
-    await expect(refusal).rejects.toThrow("earlier release");
+    await expect(refusal).rejects.toThrow("is empty");
     expect(contentOf(directory, claim)).toBe("");
   });
 
@@ -355,7 +339,6 @@ describe("ownership file lock", () => {
       },
       removeFile: (name) => contained.removeFile(name),
       entryNames: () => contained.entryNames(),
-      regularFileModifiedAt: (name) => contained.regularFileModifiedAt(name),
     };
     try {
       const hold = await acquireLockIn(spy, LOCK, 1);

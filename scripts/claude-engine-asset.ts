@@ -43,23 +43,10 @@ async function lockedPackage(root: string, name: string): Promise<LockedPackage>
 /** The entry of one package in the text of a `bun.lock`, such as one that git reads from an earlier commit. Throws
  *  when the lockfile names no such package or its entry has no version or sha512 integrity. */
 export function lockedPackageIn(lockText: string, name: string): LockedPackage {
-  const locked = lockEntry(lockText, name);
-  if (locked === undefined) throw new Error(`bun.lock has no entry for ${name}`);
-  return locked;
-}
-
-/** Whether the text of a `bun.lock` has an entry for the package, such as an earlier release that predates it. */
-export function lockHasPackage(lockText: string, name: string): boolean {
-  return lockEntry(lockText, name) !== undefined;
-}
-
-/** The package's entry, or undefined when the lockfile names no such package. Throws when the entry has no version
- *  or sha512 integrity. */
-function lockEntry(lockText: string, name: string): LockedPackage | undefined {
   const lock: unknown = Bun.JSONC.parse(lockText);
   const packages = isRecord(lock) ? lock["packages"] : undefined;
   const entry: unknown = isRecord(packages) ? packages[name] : undefined;
-  if (!Array.isArray(entry)) return undefined;
+  if (!Array.isArray(entry)) throw new Error(`bun.lock has no entry for ${name}`);
   const spec: unknown = entry[0];
   const integrity: unknown = entry[3];
   const version = typeof spec === "string" && spec.startsWith(`${name}@`) ? spec.slice(name.length + 1) : undefined;

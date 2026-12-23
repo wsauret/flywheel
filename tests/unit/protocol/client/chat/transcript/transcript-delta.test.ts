@@ -3,7 +3,7 @@ import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../s
 import { applyOutputDelta, buildBlockIndex, type MutableOutputView } from "../../../../../../src/protocol/client/chat/transcript/transcript-delta.js"
 
 function child(id: string, status: "pending" | "streaming" | "completed" | "interrupted" = "completed"): FrontendToolEntry {
-  return { kind: "tool", id, name: "read", presentation: { name: "Read", detail: `${id}.ts` }, status, timestamp: 1 }
+  return { kind: "tool", id, name: "read", action: "file_read", presentation: { name: "Read", detail: `${id}.ts` }, status, timestamp: 1 }
 }
 
 function agentGroup(children: FrontendToolEntry[], totalToolCount: number, status: "active" | "completed" | "error" = "active"): FrontendOutputBlock {
@@ -93,7 +93,7 @@ describe("applyOutputDelta block placement", () => {
     // index with a bare upsert. Both key to tool:<toolUseId>, so the resident
     // row refreshes instead of tripping the coordinate-drift verdict (which
     // blanked the transcript behind every question).
-    const provisional: FrontendToolEntry = { kind: "tool", id: "ask-1", name: "ask_user", presentation: { name: "Ask User", detail: "" }, status: "streaming", timestamp: 1 }
+    const provisional: FrontendToolEntry = { kind: "tool", id: "ask-1", name: "ask_user", action: "ask_user", presentation: { name: "Ask User", detail: "" }, status: "streaming", timestamp: 1 }
     const view: MutableOutputView = { blocks: [{ kind: "text", id: "t1", content: "x", timestamp: 1 }, provisional], streamingToolText: {} }
     const blockIndex = buildBlockIndex(view.blocks)
     const question: FrontendOutputBlock = { kind: "question", toolUseId: "ask-1", questions: [], timestamp: 2 }
@@ -106,7 +106,7 @@ describe("applyOutputDelta block placement", () => {
 })
 
 describe("applyOutputDelta block edits", () => {
-  const streamingBash = (detail: string): FrontendToolEntry => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1 })
+  const streamingBash = (detail: string): FrontendToolEntry => ({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1 })
 
   it("appends to a tool detail and reports the replacement", () => {
     const edited: MutableOutputView = { blocks: [streamingBash("cat <<EOF")], streamingToolText: {} }

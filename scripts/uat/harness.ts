@@ -308,7 +308,7 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
   let sessionName: string | undefined
   try {
     const binaryPath = await resolveInstalledBinary(options.sourceProjectRoot)
-    copyActiveBuild(options.installationHome ?? process.env.HOME ?? homedir(), sandbox.home, false)
+    copyActiveBuild(options.installationHome ?? process.env.HOME ?? homedir(), sandbox.home)
     sessionName = sessionNameFor(sandbox.root)
     const env = sandboxEnvironment(sandbox, options.nonSecretEnv)
     app = launchApp({

@@ -96,7 +96,7 @@ it("keeps the work of a status change independent of how often the pointer cross
   const tool: ToolEntry = {
     kind: "tool",
     id: "call",
-    name: "bash",
+    name: "bash", action: "shell_exec",
     presentation: { name: "Bash", detail: "bun run build" },
     status: "streaming",
     timestamp: Date.now(),

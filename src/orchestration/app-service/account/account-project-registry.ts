@@ -280,12 +280,9 @@ function handoffScope(lane: ServeLane): string {
 /** Only a recognized release shape can be converted and retired (ARCH-RUNTIME-034). */
 function decodeReleasedHandoff({ key, payload }: InFlightRecord): ReleasedHandoff | undefined {
   const { version, handoffId, predecessorPid, requestedAt } = payload
-  if (version !== 1 && version !== 2) return undefined
-  const expectedKeys = version === 1
-    ? "handoffId,predecessorPid,projectRoots,requestedAt,version"
-    : "handoffId,phoneAwakeRoots,predecessorPid,projectRoots,requestedAt,version"
   if (
-    Object.keys(payload).sort().join(",") !== expectedKeys
+    version !== 2
+    || Object.keys(payload).sort().join(",") !== "handoffId,phoneAwakeRoots,predecessorPid,projectRoots,requestedAt,version"
     || handoffId !== key
     || typeof requestedAt !== "number"
     || typeof predecessorPid !== "number"
@@ -293,7 +290,7 @@ function decodeReleasedHandoff({ key, payload }: InFlightRecord): ReleasedHandof
     || predecessorPid <= 0
   ) return undefined
   const projectRoots = projectRootList(payload.projectRoots)
-  const phoneAwakeRoots = version === 1 ? [] : projectRootList(payload.phoneAwakeRoots)
+  const phoneAwakeRoots = projectRootList(payload.phoneAwakeRoots)
   if (projectRoots === undefined || phoneAwakeRoots === undefined) return undefined
   return { handoffId, predecessorPid, projectRoots, phoneAwakeRoots }
 }

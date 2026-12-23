@@ -41,7 +41,7 @@ const build = await Bun.build({
         `, loader: "js",
       }))
       builder.onLoad({ filter: /[\\/]index\.ts$/ }, async ({ path }) => ({
-        contents: `${await Bun.file(path).text()}\nexport { setConnection, session, mismatch, exit, onComposer, inputCheckpoint } from "test-host";\nexport function mountForTest(host) { return mountClient({ ownerDocument: document, isConnected: false, addEventListener() {}, removeEventListener() {}, replaceChildren() {}, append() {} }, { inputScope: "headless", inputStorage: { load: async () => undefined, save: async () => {}, consume: async () => {} }, ...host }) }`,
+        contents: `${await Bun.file(path).text()}\nexport { setConnection, session, mismatch, exit, onComposer, inputCheckpoint } from "test-host";\nexport function mountForTest(host, root = { ownerDocument: document, isConnected: false, addEventListener() {}, removeEventListener() {}, replaceChildren() {}, append() {} }) { return mountClient(root, { inputScope: "headless", inputStorage: { load: async () => undefined, save: async () => {}, consume: async () => {} }, ...host }) }`,
         loader: "ts",
       }))
       builder.onResolve({ filter: /\/connection\.js$/ }, ({ importer }) =>
@@ -72,6 +72,7 @@ export const headlessClient: {
   exit(): void
   onComposer(handle: ComposerCheckpointSource): void
   readonly inputCheckpoint: ComposerCheckpoint | undefined
-  mountForTest(host: ClientHost): ClientHandle
+  /** `root` is for a mount that only writes text on it, such as a refusal. */
+  mountForTest(host: ClientHost, root?: Pick<HTMLElement, "textContent">): ClientHandle
   readonly session: RuntimeSession
 } = await importBuiltModule(artifact)

@@ -12,7 +12,7 @@ describe("output-blocks: tightened required fields", () => {
       { kind: "text", id: "text", content: "answer", timestamp: 1 },
       { kind: "userMessage", id: "delivered", content: "sent", timestamp: 2, pending: false, injected: false },
       { kind: "userMessage", id: "pending", content: "sending", timestamp: 3, pending: true, injected: false },
-      { kind: "tool", id: "tool", name: "read", presentation: { name: "Read", detail: "file" }, timestamp: 4, status: "completed" },
+      { kind: "tool", id: "tool", name: "read", action: "file_read", presentation: { name: "Read", detail: "file" }, timestamp: 4, status: "completed" },
       { kind: "agentGroup", id: "group", label: "Agent", description: "work", children: [], totalToolCount: 0, timestamp: 5, toolUseId: "agent", containerKind: "subagent", status: "completed" },
       { kind: "system", id: "system", message: "notice", timestamp: 6 },
       { kind: "thinking", id: "thinking", content: "thought", status: "completed", timestamp: 7 },

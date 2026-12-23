@@ -32,7 +32,7 @@ export async function renderBashRow(
   tool: ToolEntry | (() => ToolEntry) = {
     kind: "tool",
     id: "bash-row",
-    name: "bash",
+    name: "bash", action: "shell_exec",
     presentation: bashPresentation("bun run test"),
     status: "completed",
     content: "line one\nline two",

@@ -1,5 +1,4 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import * as path from "node:path"
 
@@ -81,28 +80,6 @@ describe("a start whose lane keeps failing", () => {
     // start parks, so the cause states only what refused it.
     expect(recorded.failing.cause).not.toContain("asks again")
   }, 15_000)
-
-  test("never parks while an empty claim holds its start lock, because the claim clears itself", async () => {
-    const { directories, userDataRoot } = await failingAccount()
-    const lockPath = accountServeStartLockPath(userDataRoot, lane)
-    fs.mkdirSync(path.dirname(lockPath), { recursive: true })
-    const holder = { pid: 2_147_483_647, owner: "gone" }
-    fs.writeFileSync(lockPath, JSON.stringify(holder))
-    const claimPath = `${lockPath}.reclaim.${createHash("sha256").update(holder.owner).digest("hex")}`
-    fs.writeFileSync(claimPath, "")
-    const write = spyOn(process.stdout, "write").mockImplementation(() => true)
-    let exitCode: number | undefined
-    try {
-      exitCode = await runServe([], directories, unusedLauncher(), createPersistentProcessManager(), false, { startLockBaseDelayMs: 1 })
-    } finally {
-      write.mockRestore()
-    }
-    expect(exitCode).toBe(SERVE_EXIT.restart)
-    expect(JSON.parse(startRecordText(userDataRoot))).toEqual({
-      version: 2,
-      failing: { since: expect.any(Number), lastAt: expect.any(Number), starts: 6, cause: expect.stringContaining("is empty"), causeKind: "clears-itself", refusal: { kind: "claim-settling", path: claimPath } },
-    })
-  })
 
   // No acquisition removes an occupant that is not a holder's record, so it
   // keeps the lock until a person removes it.

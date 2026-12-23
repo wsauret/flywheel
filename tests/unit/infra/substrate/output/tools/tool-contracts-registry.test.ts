@@ -176,7 +176,7 @@ describe("resolveToolRowPresentation", () => {
     for (const input of [{ action: "windows", app: "Private app" }, { action: "fill", ref: "@e4", text: "Private value" }]) {
       const row = resolveToolRowPresentation("computer", input, executionCwd);
       expect(row.presentation).toEqual({ name: "Computer use", detail: input.action });
-      expect(newestCall([{ ...row, kind: "tool", name: "computer", id: "call", status: "pending", timestamp: 1 }])).toEqual(row.presentation);
+      expect(newestCall([{ ...row, kind: "tool", name: "computer", action: "shell_exec", id: "call", status: "pending", timestamp: 1 }])).toEqual(row.presentation);
     }
   });
 

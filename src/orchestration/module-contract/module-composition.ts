@@ -6,7 +6,6 @@ import type { SubscriptionUsageReader } from "../../infra/providers/llm/usage/su
 import { composeModules } from "../../infra/definitions/module-descriptor.js"
 import type { AuthProviderStatus } from "../../protocol/auth/auth-status-protocol-types.js"
 import { EMPTY_MODULE_IDS, MODULE_IDS } from "../../protocol/runtime/module-ids.js"
-import type { RetiredServiceInstallation } from "../app-service/account/installation/account-service-platform.js"
 import { credentialSlotClassifier, installedCredentialProviderModules, installedCustomProviderModules, installedModules, validateModuleFactPrefixes, type FirstPartyModule, type FirstPartyModuleComposition, type ModuleId } from "./module-catalog.js"
 
 // The compositions of the installed catalog and the credential vocabulary
@@ -91,13 +90,6 @@ export function webAuthProviderDefinitions(composition: FirstPartyModuleComposit
       if (contribution.id !== contribution.value.id) throw new Error(`Web auth contribution ${contribution.id} contains definition ${contribution.value.id}`)
       return contribution.value
     })
-}
-
-/** Every service registration a module retired, for the account service installer to remove. */
-export function retiredServiceInstallations(composition: FirstPartyModuleComposition = composeFirstPartyModules()): readonly RetiredServiceInstallation[] {
-  return composition.contributions
-    .filter((contribution) => contribution.domain === "accountServices")
-    .flatMap((contribution) => contribution.value.retiredInstallation ? [contribution.value.retiredInstallation] : [])
 }
 
 interface CredentialVocabulary {

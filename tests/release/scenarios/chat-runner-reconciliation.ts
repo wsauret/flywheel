@@ -16,21 +16,25 @@ import type { RuntimeClient } from "../../../src/protocol/runtime/app-service-ty
 import { readDebugLogRecords, type DebugLogRecord } from "../lib/debug-log-reader.js"
 import { runRevisionDriver } from "../lib/revision-driver.js"
 import { writeAccountConfig } from "../lib/isolated-serve.js"
-import { startWorkflowLoadProvider, WORKFLOW_LOAD_MODEL } from "./workflow-load-provider.js"
 import type { MetricValues } from "../lib/metrics.js"
 import { launchApp, sleep } from "../../../scripts/uat/tmux-driver.js"
 import { dismissFirstRunModals, READY_MARKER, READY_TIMEOUT_MS, type ScenarioContext, type ScenarioResult } from "./scenario-context.js"
 
 const OPEN_TIMEOUT_MS = 45_000
 const PARENT_SESSION_ID = "fixture-reconciliation-parent"
+const MODEL = "reconciliation-model"
 
 export async function runChatRunnerReconciliationScenario(context: ScenarioContext): Promise<ScenarioResult> {
-  if (context.measurementRole === "baseline") return runRevisionDriver(context, "runner-reconciliation", true)
-  const provider = startWorkflowLoadProvider()
+  if (context.measurementRole === "baseline") return runRevisionDriver(context, "runner-reconciliation")
+  // No model turn starts, so the provider answers only its model list.
+  const provider = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch: () => Response.json({ data: [{ id: MODEL, object: "model", created: 0, owned_by: "fixture" }] }),
+  })
   try {
-    await writeAccountConfig(join(context.workDir, ".flywheel"), { baseUrl: provider.baseUrl, models: [WORKFLOW_LOAD_MODEL] })
+    await writeAccountConfig(join(context.workDir, ".flywheel"), { baseUrl: `http://127.0.0.1:${provider.port}/v1`, models: [MODEL] })
     return await measureRunnerReconciliation(context)
-  } finally { provider.settle(); await provider.stop() }
+  } finally { await provider.stop(true) }
 }
 
 async function measureRunnerReconciliation(context: ScenarioContext): Promise<ScenarioResult> {

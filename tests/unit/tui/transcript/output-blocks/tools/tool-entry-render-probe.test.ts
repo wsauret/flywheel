@@ -24,7 +24,7 @@ describe("tool entry render probe", () => {
     const entry: ToolEntry = {
       kind: "tool",
       id: "write-1",
-      name: "write",
+      name: "write", action: "file_write",
       presentation: { name: "Write", detail: "example.ts" },
       status: "completed",
       content: "const settled = true",

@@ -13,9 +13,8 @@ import { skillChangePresentation } from "../../../transcript/review-notice.js"
  *  rows used on agent cards. */
 type ToolRunCategory = "explore" | "exec" | "execute"
 
-type GroupTool = Pick<FrontendToolEntry, "name" | "declaresMutation" | "mutationEvidence" | "background" | "endedAt" | "watchCommand" | "fileChangeKind" | "personShell"> & {
+type GroupTool = Pick<FrontendToolEntry, "name" | "action" | "declaresMutation" | "mutationEvidence" | "background" | "endedAt" | "watchCommand" | "fileChangeKind" | "personShell"> & {
   readonly status?: FrontendToolEntry["status"]
-  readonly action?: ToolAction | undefined
   readonly runCategoryOverride?: "execute" | undefined
 }
 
@@ -43,7 +42,7 @@ export function toolRunCategoryFor(tool: GroupTool): ToolRunCategory | null {
 
 /** The call wrote a picture, which its row shows without a click (PI-INTERACTION-223). Any other row with images,
  * such as a screenshot or a read, starts closed. */
-export function showsMadePicture(tool: { readonly action?: ToolAction | undefined; readonly imageCount?: number | undefined }): boolean {
+export function showsMadePicture(tool: { readonly action: ToolAction; readonly imageCount?: number | undefined }): boolean {
   return tool.action === "file_write" && (tool.imageCount ?? 0) > 0
 }
 

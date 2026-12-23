@@ -1,4 +1,4 @@
-import { dirname, posix } from "node:path"
+import { posix } from "node:path"
 
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { AccountServicePlatform, AccountServiceRegistrationControl, ServiceManager } from "./account-service-platform.js"
@@ -46,11 +46,6 @@ export function systemdManager(platform: AccountServicePlatform, isForeign: () =
       } else if (!active) {
         assertOk("systemctl start", await run(["systemctl", "--user", "start", platform.names.systemdUnit]))
       }
-      for (const retired of platform.retired) {
-        await run(["systemctl", "--user", "disable", "--no-reload", "--now", retired.systemdUnit])
-        platform.files.remove(posix.join(dirname(unit), retired.systemdUnit))
-      }
-      if (!active) await run(["systemctl", "--user", "daemon-reload"])
     },
     async uninstall() {
       // Neither step here stops anything. A stop from inside the unit's own

@@ -435,8 +435,8 @@ function describeReclaimedStartLock(reclaimed: ReclaimedStartLock): string {
  *  Returns how many services were cleared and which start locks were
  *  reclaimed. A lane that the reset leaves as it is, other than one whose
  *  service still runs, is named with the reason, and the reset goes on with
- *  the next lane: a start lock that another holder or an earlier release's
- *  empty claim keeps, a lane directory the file system fails, and an address
+ *  the next lane: a start lock that another holder or a claim that names no
+ *  claimant keeps, a lane directory the file system fails, and an address
  *  that a connection proves nothing about. */
 async function removeStaleRendezvous(directories: AccountDirectories, lanes: ReadonlySet<ServeLane>, deps: KillDependencies): Promise<{ readonly removed: number; readonly reclaimedStartLocks: readonly ReclaimedStartLock[] }> {
   let removed = 0
