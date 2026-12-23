@@ -46,6 +46,9 @@ const SynchronousBashResultDetailsSchema = Schema.Struct({
   background: Schema.Literal(false),
   exitCode: Schema.Number,
   durationMs: Schema.Number,
+  /** The command is a search that ran correctly and found no match (PI-INTERACTION-238). Absent for every other
+   *  command and in a result recorded before the field existed, so it needs no conversion. */
+  noMatch: Schema.optionalKey(Schema.Literal(true)),
   /** What a mutating command did to the project; absent for every other command. */
   mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
 });
@@ -69,6 +72,7 @@ const BashResultDetailsSchema = Schema.Union([
 
 const BashResultDetailsProjectionSchema = Schema.Struct({
   exitCode: Schema.optionalKey(Schema.Number),
+  noMatch: Schema.optionalKey(Schema.Literal(true)),
   durationMs: Schema.optionalKey(Schema.Number),
   background: Schema.optionalKey(Schema.Boolean),
   releaseReason: Schema.optionalKey(BashReleaseReasonSchema),
@@ -80,6 +84,7 @@ export function parseBashResultDetails(value: unknown): BashResultDetails {
   const parsed = Schema.decodeUnknownSync(BashResultDetailsSchema, { onExcessProperty: "error" })(value);
   return {
     ...("exitCode" in parsed ? { exitCode: parsed.exitCode } : {}),
+    ...("noMatch" in parsed ? { noMatch: parsed.noMatch } : {}),
     ...("durationMs" in parsed ? { durationMs: parsed.durationMs } : {}),
     ...("background" in parsed ? { background: parsed.background } : {}),
     ...("releaseReason" in parsed ? { releaseReason: parsed.releaseReason } : {}),
@@ -265,7 +270,7 @@ export function createBashDefinition(options: BashAdvertisement & {
   });
 
 
-  // The policy's parse of each call, which execution reads for the file-read ledger. The dispatcher passes one
+  // The policy's parse of each call, which execution reads for the file-read ledger and the exit status. The dispatcher passes one
   // input object to `executionPolicy` and then to `execute`, and an entry lives only as long as that object.
   const resolvedCommands = new WeakMap<Readonly<RuntimeToolInput>, ResolvedShellCommands>();
 
@@ -354,6 +359,7 @@ export function createBashDefinition(options: BashAdvertisement & {
       ...(held && deadlineAllowsYield ? { totalYieldMs } : {}),
       ...(timeoutSec !== undefined ? { timeoutSec } : {}),
       ...(watch ? { watch: true as const } : {}),
+      statusSource: resolved?.statusSource,
     });
     const scratchDir = context.scratchDir ?? tempDir;
     const result = mutates

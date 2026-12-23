@@ -5,8 +5,9 @@ import * as path from "node:path";
 
 import { createBashDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { loadBashParser } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
-import { makeContext } from "../../../../../unit/orchestration/agent-runtime/tools/_fixtures.js";
-import { bashExecution } from "../../../../../unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.js";
+import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js";
+import { capabilityAccessHolding, makeContext } from "../../../../../unit/orchestration/agent-runtime/tools/_fixtures.js";
+import { bashExecution, dispatchTool } from "../../../../../unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.js";
 import { createPersistentProcessManager } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js";
 import { MAX_FILE_EDIT_BYTES } from "../../../../../../src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
@@ -196,6 +197,42 @@ describe("bash tool: held foreground command (real subprocess)", () => {
 
     expect(result.details).toMatchObject({ background: false, exitCode: 3 });
     expect(result.content).toContain("[exit code: 3]");
+  });
+
+  it.skipIf(process.platform === "win32")("names a failure that the last pipeline hides, and keeps the exit code and the output", async () => {
+    fs.writeFileSync(path.join(tmpDir, "file"), "text\n");
+    const content = async (command: string) => String((await dispatchTool(bashDefinition, { command }, heldContext("toolu_pipeline"))).content);
+    const hidden = "[An earlier command of the last pipeline failed with exit code 3. Exit code 0 is from its last command.]\n";
+
+    for (const setting of ["", "set -e; ", "set -u; ", "set -C; ", "IFS=0; ", "trap 'echo no' ERR; "]) {
+      expect(await content(`${setting}sh -c 'echo out; exit 3' | tail -1`)).toBe(`out\n${hidden}[exit code: 0]`);
+    }
+    expect(await content("set -x; sh -c 'exit 3' | tail -1")).not.toContain("PIPESTATUS");
+    expect(await content("yes | head -1")).toBe("y\n[exit code: 0]");
+    expect(await content("rg nothing file | head")).toBe("(no output)\n[exit code: 0]");
+    expect(await content("trap 'echo bye' EXIT; sh -c 'exit 3' | tail -1")).toBe("bye\n[exit code: 0]");
+    expect(await content("exec sh -c 'echo replaced'")).toBe("replaced\n[exit code: 0]");
+    expect(await content("echo a\nif then")).toContain("line 4: syntax error");
+    expect(fs.readdirSync(scratchDir).filter((name) => name.startsWith("flywheel-agent-"))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")("marks a search that found nothing, and no search that could not run", async () => {
+    fs.writeFileSync(path.join(tmpDir, "file"), "text\n");
+    const details = async (command: string) => (await dispatchTool(bashDefinition, { command }, heldContext("toolu_search"))).details;
+
+    expect(await details("rg nothing file")).toMatchObject({ exitCode: 1, noMatch: true });
+    expect(await details("rg '(' file")).not.toHaveProperty("noMatch");
+    expect(await details("cd missing && rg text")).not.toHaveProperty("noMatch");
+    expect(await details("rg text file > missing/out")).not.toHaveProperty("noMatch");
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the recorded status of a background command private to the account", async () => {
+    const notified = Promise.withResolvers<string>();
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: notified.resolve });
+    await createBashDefinition(bashExecution(registry)).execute({ command: "sh -c 'exit 3' | tail -1", background: true }, makeContext({ executionCwd: tmpDir, scratchDir, toolUseId: "toolu_status", capabilityAccess: capabilityAccessHolding(["background-commands"]) }));
+    expect(await notified.promise).toContain("failed with exit code 3. Exit code 0 is from its last command.]");
+    const status = fs.readdirSync(scratchDir).find((name) => name.endsWith(".status"));
+    expect(fs.statSync(path.join(scratchDir, status!)).mode & 0o777).toBe(0o600);
   });
 
   it("keeps a bounded log private to the account and leaves nothing behind for a small one", async () => {

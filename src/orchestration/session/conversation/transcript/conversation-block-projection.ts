@@ -657,6 +657,7 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage | CollapsedR
   const projected = {
     ...settled,
     ...(meta?.exitCode !== undefined ? { exitCode: meta.exitCode } : {}),
+    ...(meta?.noMatch ? { noMatch: meta.noMatch } : {}),
     ...(meta?.mutationEvidence !== undefined ? { mutationEvidence: mutationEvidenceSummaryDisplayPaths(meta.mutationEvidence, executionCwd) } : {}),
     ...(meta?.resultAction !== undefined ? { resultAction: meta.resultAction } : {}),
     ...(meta?.endedAt !== undefined ? { endedAt: meta.endedAt } : {}),

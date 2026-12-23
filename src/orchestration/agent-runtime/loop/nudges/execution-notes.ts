@@ -32,10 +32,11 @@ export function createExecutionNotesHook(): AfterToolCallHook {
 
   return (call, result, context) => {
     if ((context.toolNames?.logical(call.name) ?? call.name) !== "bash" || typeof result.content !== "string") return result;
-    const { exitCode } = parseBashResultDetails(result.details ?? {});
+    const { exitCode, noMatch } = parseBashResultDetails(result.details ?? {});
     // Background launches, blocked commands, and policy rejections carry no
-    // exit code; they are not execution evidence either way.
-    if (exitCode === undefined) return result;
+    // exit code, and a search that found nothing did not fail; they are not
+    // execution evidence either way.
+    if (exitCode === undefined || noMatch) return result;
 
     if (exitCode === 0) {
       lastSignature = null;

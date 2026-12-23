@@ -11,7 +11,7 @@ function bashCall(command: string): ToolCall {
   return { id: `tc-${nextId++}`, name: "bash", input: { command } };
 }
 
-function bashResult(content: string, details: { exitCode?: number; durationMs?: number }): ToolResult {
+function bashResult(content: string, details: { exitCode?: number; durationMs?: number; noMatch?: true }): ToolResult {
   return { content, outcome: "ok", details: details.exitCode === undefined ? { background: true } : { background: false, durationMs: 1, ...details } };
 }
 
@@ -39,6 +39,17 @@ describe("execution notes hook", () => {
     hook(bashCall("ok"), bashResult("fine", { exitCode: 0 }), ctx);
     expect(fail()).not.toContain("Execution note:");
     expect(fail()).toContain("Execution note: the same error has now occurred twice");
+  });
+
+  it("neither counts a search that found nothing nor lets it end a streak", () => {
+    const hook = createExecutionNotesHook();
+    const search = () => hook(bashCall("rg x"), bashResult("(no output)\n[exit code: 1]", { exitCode: 1, noMatch: true }), ctx).content;
+    const compile = () => hook(bashCall("tsc"), bashResult("src/a.ts(1,1): error TS2304: Cannot find name 'x'.\n[exit code: 2]", { exitCode: 2 }), ctx).content;
+    search();
+    expect(search()).not.toContain("Execution note:");
+    expect(compile()).not.toContain("Execution note:");
+    expect(search()).not.toContain("Execution note:");
+    expect(compile()).toContain("Execution note: the same error has now occurred twice");
   });
 
   it("notes every registration of the shell and no other tool", () => {

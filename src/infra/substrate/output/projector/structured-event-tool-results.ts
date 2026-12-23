@@ -24,6 +24,7 @@ import { summaryLine } from "../text/summary-line.js";
  * canonical artifact of a durable mutation. */
 export interface ToolResultDisplayFields {
   exitCode?: number;
+  noMatch?: true;
   background?: boolean;
   mutationEvidence?: MutationEvidence;
   resultAction?: ToolResultAction;
@@ -45,6 +46,7 @@ export interface SettledExecution {
 export function childRowDisplayFields(fields: ToolResultDisplayFields): ToolResultDisplayFields {
   return {
     ...(fields.exitCode !== undefined ? { exitCode: fields.exitCode } : {}),
+    ...(fields.noMatch ? { noMatch: true } : {}),
     ...(fields.mutationEvidence !== undefined ? { mutationEvidence: fields.mutationEvidence } : {}),
     ...(fields.resultAction !== undefined ? { resultAction: fields.resultAction } : {}),
   };
@@ -81,6 +83,7 @@ export function extractDisplayMeta(details: unknown, identity: ToolResultIdentit
     ...(resultAction !== undefined ? { resultAction } : {}),
     ...(agentFailure !== undefined ? { agentFailure } : {}),
     ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(d.noMatch === true ? { noMatch: true } : {}),
     ...(d.background === true ? { background: true } : {}),
   };
 }

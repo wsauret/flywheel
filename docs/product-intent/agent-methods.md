@@ -386,6 +386,10 @@ The transcript names each watch by its command's summary. A watch without a summ
 
 Every shell command carries a short summary that its agent writes before the command. The summary says what the command is for, in a few words that start with a verb. Flywheel never refuses a command because its summary is missing.
 
+## PI-AGENT-180: A command result names a failure that a pipe hides
+
+On macOS and Linux, a shell command can end with success although a command that piped its output to a later one failed. The result then tells the agent the exit code of the earlier command. An earlier command that stopped only because the next one had read enough is not a failure. Neither is a search that found nothing, or a comparison that found a difference.
+
 ## PI-AGENT-081: A parent reads its child's progress without waking it
 
 An agent can read the progress of its own child without waking it or sending it a message. A workflow's progress shows the current phase, the agents done out of the planned total, and which agents completed. A subagent's progress shows its state, operations, and tokens.

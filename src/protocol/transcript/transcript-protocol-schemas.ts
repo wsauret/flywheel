@@ -77,6 +77,7 @@ const ToolEntryBaseSchema = Schema.Struct({
   content: Schema.optionalKey(Schema.String),
   filetype: Schema.optionalKey(Schema.String),
   exitCode: Schema.optionalKey(Schema.Number),
+  noMatch: Schema.optionalKey(Schema.Literal(true)),
   resultAction: Schema.optionalKey(ToolResultActionSchema),
   fileChangeKind: Schema.optionalKey(Schema.Literals(["create", "replace", "patch"])),
   declaresMutation: Schema.optionalKey(Schema.Literal(true)),

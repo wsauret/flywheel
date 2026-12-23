@@ -157,7 +157,7 @@ export function toolWorkCounts(rows: readonly FrontendToolEntry[]) {
   const children = rows.filter((row) => !isStretchNoticeEntry(row) || isSkillChangeEntry(row))
   const commands = children.filter((child) => child.action === "shell_exec" && !shellEdit(child)).length
   const tools = children.length - commands
-  const failed = children.filter((child) => child.status === "error" || (child.exitCode !== undefined && child.exitCode !== 0)).length
+  const failed = children.filter((child) => child.status === "error" || (child.exitCode !== undefined && child.exitCode !== 0 && !child.noMatch)).length
   const interrupted = children.filter((child) => child.status === "interrupted").length
   return { commands, tools, failed, interrupted }
 }
@@ -165,7 +165,8 @@ export function toolWorkCounts(rows: readonly FrontendToolEntry[]) {
 /** The counting heading of a run, such as "Ran 2 commands, used 3 tools",
  *  with the counts a client shows after it as "(1 failed, 1 interrupted)".
  *  A shell edit counts as a tool. Nonzero command exits count as
- *  failures; blocked calls do not, since their own rows state why they wait. */
+ *  failures, except a search that found nothing (PI-INTERACTION-238); blocked
+ *  calls do not, since their own rows state why they wait. */
 export function toolGroupSummaryParts(members: readonly StretchMember[]) {
   const children = members.filter(member => member.kind === "tool")
   const counts = toolWorkCounts(children)

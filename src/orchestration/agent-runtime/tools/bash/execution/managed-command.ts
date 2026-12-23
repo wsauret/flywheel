@@ -8,7 +8,7 @@ import { formatDuration } from "../../../../../protocol/client/format.js";
 import { formatNotAppliedFiles } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
 import type { BackgroundWorkRegistry, SettledProjectMutation } from "../../../../session/control/background-work/background-work.js";
 import type { BackgroundKillSource, BackgroundWorkResult, CommandExit, ToolCallIdentity } from "../../../../session/control/background-work/background-work-types.js";
-import { boundedExecutionOutputTail, createShellOutputAccumulator, createTailEmitter, readBackgroundProcessOutput, readSpoolGrowth, type ServerLaunch, type SettledShellOutput, shellObservation, stoppedAtExitNote } from "./bash-output-tail.js";
+import { boundedExecutionOutputTail, createShellOutputAccumulator, createTailEmitter, isNoOutput, readBackgroundProcessOutput, readSpoolGrowth, type ServerLaunch, type SettledShellOutput, shellObservation, stoppedAtExitNote } from "./bash-output-tail.js";
 import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
 import type { PrivateCopy, ProjectMutationLanding } from "./shell-runtime-types.js";
 import { createStderrTail, drainStderr, silentFailureStderr } from "./shell-stderr.js";
@@ -17,23 +17,25 @@ import { Log } from "../../../../../infra/diagnostics/log.js";
 import { watchEndKey } from "../../../../../infra/substrate/events/watch-notices.js";
 import { formatWatchEnded } from "../../../../session/control/background-work/background-work-notifications.js";
 import { createWatchStream, type WatchLimiterState, type WatchOverLimit } from "./watch-stream.js";
-import { scriptExtension } from "../bash-script.js";
+import { exitStatusPath, scriptExtension, type RuntimePlatform } from "../bash-script.js";
+import type { ShellStatusSource } from "../policy/bash-status-source.js";
+import { exitEvidence, type ExitEvidence } from "./exit-evidence.js";
 import { errnoCode } from "../../../../../infra/platform/files/system-error.js";
 
 const log = Log.create({ service: "watch" });
 const spoolLog = Log.create({ service: "shell-runtime" });
 
-/** Removes the script and the log of a person's command, which hold its
- *  unredacted text and output in agent-readable scratch. Call it only once
+/** Removes the script, the log, and the recorded exit status of a person's
+ *  command, which hold its unredacted text and output in agent-readable scratch. Call it only once
  *  the command's redacted settled tail is durable, because until then a
- *  successor settles the command from its log. The script sits beside the
- *  log under the same name. An agent's command keeps both, because its
- *  agent reads the log after the end. */
+ *  successor settles the command from its log. The files sit
+ *  beside each other under the same name. An agent's command keeps them,
+ *  because its agent reads the log after the end. */
 export async function removePersonShellFiles(command: { readonly toolUseId?: string | undefined; readonly logPath: string }): Promise<void> {
   if (!isPersonShellId(command.toolUseId)) return;
   const scriptPath = command.logPath.replace(/\.log$/, `.${scriptExtension(process.platform)}`);
   try {
-    await Promise.all([rm(command.logPath, { force: true }), rm(scriptPath, { force: true })]);
+    await Promise.all([rm(command.logPath, { force: true }), rm(scriptPath, { force: true }), rm(exitStatusPath(command.logPath), { force: true })]);
   } catch (error) {
     spoolLog.warn("failed to remove a person's command files", { toolUseId: command.toolUseId, code: errnoCode(error) });
   }
@@ -114,12 +116,18 @@ interface ManagedCommandInput {
   /** How the agent can keep a server running, which the completion of a
    *  command whose exit stopped processes names (PI-AGENT-170). */
   readonly serverLaunch?: ServerLaunch | undefined;
+  /** The policy's parse of the command. Absent for a command that no policy
+   *  of this process parsed, such as one a previous build launched. */
+  readonly statusSource?: ShellStatusSource | undefined;
+  /** The platform whose shell runs the command; this host's by default. */
+  readonly platform?: RuntimePlatform;
 }
 
 interface ManagedSettlement {
   readonly end: ManagedCommandEnd;
   readonly output: SettledShellOutput;
   readonly durationMs: number;
+  readonly evidence: ExitEvidence;
   readonly landing?: ProjectMutationLanding;
 }
 
@@ -430,13 +438,16 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     await finishTailer();
     const endedAtMs = end.kind === "exited" && end.recorded ? end.recorded.endedAtMs : Date.now();
     const output = settlementOutput.finalize(logPath);
+    const evidence = end.kind === "exited"
+      ? await exitEvidence({ exitCode: end.code, command: description, logPath, statusSource: input.statusSource, silent: isNoOutput(output.foreground), platform: input.platform })
+      : {};
     // A command whose own exit no one recorded ended with a runtime that
     // died, as a crash ends one, so its changes are discarded as an
     // interrupt's are.
     const landing = released ? undefined : await input.privateCopy?.land({ interrupted: interrupted || end.kind !== "exited", signal: input.landingSignal, output: shellObservation(description, output.foreground, true).text });
     const displayOutput = settledLandingOutput(output.executionOutputTail, landing);
     if (!released && displayOutput !== output.executionOutputTail) emitTail?.(displayOutput);
-    return { end, output, durationMs: endedAtMs - startedAtMs, ...(landing ? { landing } : {}) };
+    return { end, output, durationMs: endedAtMs - startedAtMs, evidence, ...(landing ? { landing } : {}) };
   })();
   /** Whether the watch's deadline passed, which bounds how long its ending
    *  waits for a turn, also after the command exited on its own. */
@@ -462,7 +473,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
    *  how the watch ended, its counts, and the unfinished last line. After a
    *  stop no event is sent, and the notice says where in the log the lines
    *  that reached no event start. */
-  const watchEnding = async ({ end, durationMs, expired, landing }: { readonly end: ManagedCommandEnd; readonly durationMs: number; readonly expired: boolean; readonly landing: ProjectMutationLanding | undefined }): Promise<string> => {
+  const watchEnding = async ({ end, durationMs, evidence, expired, landing }: Pick<ManagedSettlement, "end" | "durationMs" | "evidence"> & { readonly expired: boolean; readonly landing: ProjectMutationLanding | undefined }): Promise<string> => {
     if (watch === undefined || watchPlace === undefined) throw new Error("watchEnding called for a command that is not a watch");
     await watchPump;
     let logBytes = observedBytes;
@@ -488,13 +499,13 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       events,
     });
     const undelivered = caughtUp || watchOverLimit !== undefined ? "" : ` The output after byte ${watch.settledPosition()} of the log reached no event; read it at log_path.`;
-    const stopped = stoppedNote(end);
+    const notes = [evidence.hiddenFailure, stoppedNote(end)].filter((note) => note !== undefined);
     log.info("watch ended", { processId, cause: summary.cause, events, dropped: watch.pendingDropped(), position: watch.settledPosition(), undeliveredBytes: caughtUp ? 0 : logBytes - watch.settledPosition(), ms: durationMs, ...(stoppedBy === undefined ? {} : { stoppedBy }) });
     return formatWatchEnded({
       processId,
       description,
       ...(input.summary === undefined ? {} : { commandSummary: input.summary }),
-      summary: `${summary.text}${undelivered}${stopped === undefined ? "" : ` ${stopped}`}`,
+      summary: [`${summary.text}${undelivered}`, ...notes].join(" "),
       logPath,
       dropped: watch.pendingDropped(),
       unfinished: caughtUp ? watch.unfinished() : "",
@@ -505,7 +516,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
   let done: Promise<BackgroundWorkResult> | undefined;
   const completion = async (): Promise<BackgroundWorkResult> => {
     try {
-      const { end, output, durationMs, landing } = await settlement;
+      const { end, output, durationMs, evidence, landing } = await settlement;
       const { notificationTail } = output;
       const executionOutputTail = settledLandingOutput(output.executionOutputTail, landing);
       const exit = end.kind === "exited" ? commandExit(end) : undefined;
@@ -519,7 +530,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
         // notice, which stays its outermost element, so its row survives.
         return {
           status: stoppedBy === "user" ? "stopped" : stoppedBy === "pause" ? "cancelled" : status,
-          content: await watchEnding({ end, durationMs, expired, landing }),
+          content: await watchEnding({ end, durationMs, evidence, expired, landing }),
           ...(exit !== undefined ? { exit } : {}),
           ...(executionOutputTail ? { executionOutputTail } : {}),
           ...landingEvidence(landing),
@@ -528,6 +539,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       const content = [
         expired && deadlineAtMs !== undefined ? `Background command reached its ${(deadlineAtMs - startedAtMs) / 1000}s hard deadline and was terminated.` : undefined,
         endLine(end, durationMs, description),
+        evidence.hiddenFailure,
         stoppedNote(end),
         notificationTail ? `Log tail (full log: ${logPath}):\n${notificationTail}` : `(log is empty; full log: ${logPath})`,
         // A launch that failed before the script ran exits with a code. A

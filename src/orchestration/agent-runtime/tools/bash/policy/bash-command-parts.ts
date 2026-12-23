@@ -12,6 +12,23 @@ function unquoteShellPart(text: string): string {
   return (first === '"' || first === "'") && first === text.at(-1) ? text.slice(1, -1) : text;
 }
 
+// Skip git's global options (e.g. `git -C path stash`) to find the subcommand.
+const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
+
+export function gitSubcommandIndex(args: readonly string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) return -1;
+    if (!arg.startsWith("-")) return i;
+    if (GIT_VALUE_OPTIONS.has(arg)) i++;
+  }
+  return -1;
+}
+
+export function gitSubcommand(args: readonly string[]): string | null {
+  return args[gitSubcommandIndex(args)] ?? null;
+}
+
 /** Output destinations of a redirect. Descriptor duplication names no file. */
 export function outputRedirectTarget(node: Node): string | null | undefined {
   if (!/^\d*(?:>|&>)/.test(node.text.trim()) || /^\d*>{1,2}&\d+$/.test(node.text.trim())) return undefined;

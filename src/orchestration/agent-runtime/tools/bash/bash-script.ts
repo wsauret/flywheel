@@ -104,13 +104,28 @@ export function quoteBashSingle(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
+/** Where a POSIX script records its exit status, beside its log. */
+export function exitStatusPath(logPath: string): string {
+  return `${logPath.replace(/\.log$/, "")}.status`;
+}
+
 /** The POSIX log is created first in a subshell with a private umask, so it
  *  is readable only by this account; the redirect then keeps that mode, and
- *  the command runs under its own umask. */
+ *  the command runs under its own umask.
+ *
+ *  Bash reports only the last stage of a pipeline, so an EXIT trap records the
+ *  exit code and then the status of each stage of the last pipeline
+ *  (PI-AGENT-180). The trap shares the line of the redirect, because Bash
+ *  numbers the lines of its syntax errors from the start of the script. The
+ *  group hides the trap from `set -x`, `>|` writes under `set -C`, and `:`
+ *  keeps the exit code when the write fails under `set -e`. A command that
+ *  sets its own EXIT trap or ends in `exec` records nothing. */
 export function buildBackgroundScript(command: string, logPath: string, platform: RuntimePlatform): string {
   if (isWindows(platform)) return buildPowerShellBackgroundScript(command, logPath);
   const log = quoteBashSingle(logPath);
-  return [`(umask 077 && : >${log})`, `exec >${log} 2>&1`, command].join("\n");
+  const status = quoteBashSingle(exitStatusPath(logPath));
+  const record = `{ printf '%s ' "$?" "\${PIPESTATUS[@]}" >|${status}; } 2>/dev/null || :`;
+  return [`(umask 077 && : >${log} && : >${status})`, `exec >${log} 2>&1; trap ${quoteBashSingle(record)} EXIT`, command].join("\n");
 }
 
 /** The `bun` and `bunx` launchers that make a packaged Flywheel binary act as

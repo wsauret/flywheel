@@ -10,6 +10,7 @@ import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/ou
 import { formatDuration } from "../../../../../protocol/client/format.js";
 import type { BackgroundOutputRequest } from "../../../../session/control/background-work/background-work-processes.js";
 import { rankableLines, renderShellLines, type ShellGap, type ShellLines } from "./bash-compressor.js";
+import type { ExitEvidence } from "./exit-evidence.js";
 import type { LineRanker } from "./shell-runtime-types.js";
 import { silentFailureStderr } from "./shell-stderr.js";
 import type { RetainedFullContent, ToolResult } from "../../types.js";
@@ -409,7 +410,7 @@ interface ShellObservation extends Pick<ToolResult, "fullContent" | "retainedFul
   readonly text: string;
 }
 
-const isNoOutput = (foreground: ForegroundView): boolean => foreground.kind === "complete" && foreground.text.trim() === "";
+export const isNoOutput = (foreground: ForegroundView): boolean => foreground.kind === "complete" && foreground.text.trim() === "";
 
 /** Shapes one settled foreground command for the model. `raw` keeps every
  *  captured line. Whitespace-only output is no output; other output keeps
@@ -483,8 +484,9 @@ export function stoppedAtExitNote(stopped: readonly TerminatedProcess[], launch:
 /** The tool result of a command that settled in its tool call, whichever
  *  path ran it: its output, a note when its lines were chosen by relevance, a
  *  note when its deadline ended it, a stderr note when it failed with no
- *  output, a note naming the processes its exit stopped, and its exit code
- *  with the duration of a slow run. A deadline reports exit code 124, as
+ *  output, a note naming the processes its exit stopped, a note naming the
+ *  failures that its last pipeline hides, and its exit code with the duration
+ *  of a slow run. A deadline reports exit code 124, as
  *  `timeout` does. */
 export function settledForegroundResult(input: {
   readonly command: string;
@@ -494,14 +496,16 @@ export function settledForegroundResult(input: {
     readonly exit: { readonly code: number | null; readonly stoppedAtExit?: readonly TerminatedProcess[] };
     readonly output: SettledShellOutput;
     readonly durationMs: number;
+    readonly evidence: ExitEvidence;
   };
   readonly stderrTail: string;
   /** The deadline in seconds, when it ended the command. */
   readonly expiredDeadlineSec: number | undefined;
   readonly serverLaunch: ServerLaunch | undefined;
 }): ToolResult {
-  const { command, rawOutput, ranking, settled: { exit, output, durationMs }, expiredDeadlineSec } = input;
+  const { command, rawOutput, ranking, settled: { exit, output, durationMs, evidence }, expiredDeadlineSec } = input;
   const timedOut = expiredDeadlineSec !== undefined;
+  const { hiddenFailure, noMatch } = timedOut ? {} : evidence;
   const { text, ...recovery } = shellObservation(command, output.foreground, rawOutput, ranking?.scores);
   const exitCode = timedOut ? 124 : (exit.code ?? 1);
   const parts: string[] = [];
@@ -512,12 +516,13 @@ export function settledForegroundResult(input: {
   const stderrNote = silentFailureStderr(exitCode, text, input.stderrTail);
   if (stderrNote) parts.push(stderrNote);
   if (exit.stoppedAtExit !== undefined) parts.push(stoppedAtExitNote(exit.stoppedAtExit, input.serverLaunch));
+  if (hiddenFailure) parts.push(hiddenFailure);
   const commandOutput = parts.join("\n");
   const exitLine = durationMs >= DURATION_SUFFIX_THRESHOLD_MS ? `[exit code: ${exitCode} in ${formatDuration(durationMs)}]` : `[exit code: ${exitCode}]`;
   return {
     content: commandOutput === "" ? exitLine : `${commandOutput}\n${exitLine}`,
     outcome: timedOut ? "error" : "ok",
-    details: { background: false, exitCode, durationMs },
+    details: { background: false, exitCode, durationMs, ...(noMatch ? { noMatch } : {}) },
     commandOutput: { output: commandOutput },
     ...recovery,
     ...(output.executionOutputTail ? { executionOutputTail: output.executionOutputTail } : {}),

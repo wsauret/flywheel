@@ -238,6 +238,7 @@ describe("live/derived output equivalence", () => {
     try {
       Date.now = () => 1_000
       const backgroundSettled = { toolUseId: "background-1", processId: "proc-1", description: "sleep 45", startedAtMs: 1_000, state: "settled" as const, status: "completed" as const, exitCode: 0, settledAtMs: 46_600 }
+      const searchDetails = { background: false, exitCode: 1, durationMs: 5, noMatch: true }
       const mutationEvidence = await buildMutationDiffEvidence(fileMutation, "example", async nodes => { store.stageSessionContentNodes(sessionId, nodes) })
       const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
       const userEntryId = await tree.allocateId()
@@ -257,6 +258,7 @@ describe("live/derived output equivalence", () => {
           { type: "tool_use", id: "memory-1", name: "memory", input: { action: "add", content: "Prefers Bun." } },
           { type: "tool_use", id: "process-1", name: "process", input: { action: "list" } },
           checkpoint,
+          { type: "tool_use", id: "search-1", name: "bash", input: { command: "rg nothing" } },
           { type: "tool_use", id: "background-1", name: "bash", input: { command: "sleep 45", run_in_background: true } },
         ] } },
       })
@@ -268,6 +270,7 @@ describe("live/derived output equivalence", () => {
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "memory-1", is_error: true, content: [{ type: "text", text: "Memory write failed" }] } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "process-1", content: [{ type: "text", text: "No processes." }] } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "save", content: [{ type: "text", text: "Saved" }] } })
+      live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "search-1", content: [{ type: "text", text: "(no output)" }], details: searchDetails } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "background-1", content: [{ type: "text", text: "started" }] } })
       live.dispatchRuntimeEvent({ type: "tool.background_command.recorded", data: backgroundSettled })
       live.pushSystemMessage("Sanitized stream interrupted", 1_000)
@@ -287,6 +290,7 @@ describe("live/derived output equivalence", () => {
           { type: "tool_use", id: "memory-1", name: "memory", input: { action: "add", content: "Prefers Bun." } },
           { type: "tool_use", id: "process-1", name: "process", input: { action: "list" } },
           checkpoint,
+          { type: "tool_use", id: "search-1", name: "bash", input: { command: "rg nothing" } },
           { type: "tool_use", id: "background-1", name: "bash", input: { command: "sleep 45", run_in_background: true } },
         ] },
         { kind: "toolResult", toolUseId: "write-1", content: [{ type: "text", text: "written" }] },
@@ -297,12 +301,13 @@ describe("live/derived output equivalence", () => {
         { kind: "toolResult", toolUseId: "memory-1", content: [{ type: "text", text: "Memory write failed" }], isError: true },
         { kind: "toolResult", toolUseId: "process-1", content: [{ type: "text", text: "No processes." }] },
         { kind: "toolResult", toolUseId: "save", content: [{ type: "text", text: "Saved" }] },
+        { kind: "toolResult", toolUseId: "search-1", content: [{ type: "text", text: "(no output)" }] },
         { kind: "toolResult", toolUseId: "background-1", content: [{ type: "text", text: "started" }] },
         { kind: "system", content: "Sanitized stream interrupted" },
       ], [userEntryId, assistantEntryId])
       if (appended.kind !== "committed") throw new Error("expected durable pipeline messages")
       await tree.dispose()
-      for (const toolUseId of ["edit-1", "replace-1", "write-1"]) {
+      for (const [toolUseId, details] of [["edit-1", { mutationEvidence }], ["replace-1", { mutationEvidence }], ["write-1", { mutationEvidence }], ["search-1", searchDetails]] as const) {
         store.append({
           aggregateId: `session:${sessionId}`,
           type: "tool.result.recorded",
@@ -310,7 +315,7 @@ describe("live/derived output equivalence", () => {
           timestamp: 1_000,
           actor: "flywheel",
           sessionId,
-          payload: { toolUseId, outcome: "ok", details: { mutationEvidence } },
+          payload: { toolUseId, outcome: "ok", details },
         })
       }
 
@@ -351,10 +356,11 @@ describe("live/derived output equivalence", () => {
       const detail = projection
       const durableWire = await hydrated(durable.blocks, (blockId) => detail.outputBlockBody(sessionId, { blockId }))
       assertOutputBlocksEquivalent("runtime-events-vs-chat-tree", liveWire, durableWire)
-      expect(liveWire.map((block) => block.identity)).toEqual(["userMessage", "text", "tool:write", "tool:edit", "tool:replace", "tool:bash", "tool:code", "tool:memory", "tool:checkpoint_replace", "tool:bash", "system"])
+      expect(liveWire.map((block) => block.identity)).toEqual(["userMessage", "text", "tool:write", "tool:edit", "tool:replace", "tool:bash", "tool:code", "tool:memory", "tool:checkpoint_replace", "tool:bash", "tool:bash", "system"])
       const saved = liveWire.find((block) => block.identity === "tool:checkpoint_replace")
       expect(saved).toMatchObject({ invocationBody: { content: checkpoint.input.value, presentation: "disclosure" } })
       expect(saved).not.toHaveProperty("content")
+      expect(liveWire.at(-3)).toMatchObject({ identity: "tool:bash", status: "completed", exitCode: 1, noMatch: true })
       // The settled background command's end reaches the row on both routes.
       expect(liveWire.at(-2)).toMatchObject({ identity: "tool:bash", status: "completed", endedAt: 46_600 })
       expect(liveWire.find((block) => block.identity === "tool:write")).toMatchObject({ status: "completed", mutationEvidence })

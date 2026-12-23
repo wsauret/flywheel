@@ -183,6 +183,9 @@ describe("tool group summary", () => {
     // A call whose work waits, such as a held message, did not fail.
     assert.deepEqual(toolGroupSummaryParts([bash("b1", 1, "error"), bash("b2", 2, "interrupted"), tool("k1", "mcp", "ui_meta", "MCP", 3, "blocked")]), { heading: "Ran 2 commands, used 1 tool", commands: 2, tools: 1, failed: 1, interrupted: 1 })
     assert.equal(toolWorkCounts([{ ...bash("b1", 1), exitCode: 1 }, bash("b2", 2)]).failed, 1)
+    // A search that found nothing did not fail; one that could not run did (PI-INTERACTION-238).
+    assert.equal(toolGroupSummaryParts([{ ...bash("b1", 1), exitCode: 1, noMatch: true }]).failed, 0)
+    assert.equal(toolGroupSummaryParts([{ ...bash("b1", 1), exitCode: 1, noMatch: true }, { ...bash("b2", 2), exitCode: 2 }]).failed, 1)
   })
 })
 

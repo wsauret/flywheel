@@ -14,7 +14,7 @@ import { Log } from "../../../../../infra/diagnostics/log.js";
 import type { BackgroundWorkRegistry } from "../../../../session/control/background-work/background-work.js";
 import type { ForegroundBashReleaseReason } from "../../../../session/control/background-work/foreground-bash-hold.js";
 import { rankForegroundLines, settledForegroundResult } from "./bash-output-tail.js";
-import { buildBackgroundScript, scriptExtension, shellInvocation } from "../bash-script.js";
+import { buildBackgroundScript, exitStatusPath, scriptExtension, shellInvocation } from "../bash-script.js";
 import { BACKGROUND_COMMAND_FILE_PREFIX } from "../../../../../infra/platform/files/paths.js";
 import { landingEvidence, settledLandingOutput, startManagedCommand } from "./managed-command.js";
 import { runningCommandFacts, runningCommandQuestion } from "./running-command-check.js";
@@ -91,6 +91,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
   const script = options.personShell ? command : command.trim();
   const releaseSpool = async (keepLog: boolean): Promise<void> => {
     if (!keepLog) await removeSpoolFile(logPath);
+    await removeSpoolFile(exitStatusPath(logPath));
     try {
       await operations.deleteScript(scriptPath);
     } catch (cleanupError) {
@@ -144,6 +145,8 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     ...(privateCopy ? { privateCopy } : {}),
     ...(options.watch ? { watch: { position: 0, events: 0 } } : {}),
     serverLaunch: options.serverLaunch,
+    statusSource: options.statusSource,
+    platform,
     // The landing outlives the turn that launched the command, so only the
     // background-work lifetime cancels it.
     ...(context.backgroundSignal ?? context.disposalSignal ? { landingSignal: context.backgroundSignal ?? context.disposalSignal } : {}),

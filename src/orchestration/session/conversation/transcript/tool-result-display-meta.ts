@@ -24,6 +24,7 @@ export interface ToolResultDisplayMeta {
   /** Full user-facing result body, independent of model-context budgeting. */
   readonly displayContent?: string
   readonly exitCode?: number
+  readonly noMatch?: true
   readonly background?: boolean
   readonly executionOutput?: string
   readonly resultAction?: ToolResultAction

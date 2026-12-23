@@ -1,6 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import { bashCommandNodes, loadBashParser } from "./bash-parser.js";
-import { extractShellCommand, type ParsedCommand } from "./bash-command-parts.js";
+import { extractShellCommand, gitSubcommand, gitSubcommandIndex, type ParsedCommand } from "./bash-command-parts.js";
+import { shellStatusSource, type ShellStatusSource } from "./bash-status-source.js";
 import { scopeAdmission, shellWriteViolation, type WriteScope } from "./bash-write-targets.js";
 import { resolveShellWrappers } from "./bash-write-wrappers.js";
 import type { CapabilityCheck } from "../../../../../infra/definitions/capability-text.js";
@@ -129,23 +130,6 @@ interface ForbiddenRule {
   message: string;
 }
 
-// Skip git's global options (e.g. `git -C path stash`) to find the subcommand.
-const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
-
-function gitSubcommandIndex(args: readonly string[]): number {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined) return -1;
-    if (!arg.startsWith("-")) return i;
-    if (GIT_VALUE_OPTIONS.has(arg)) i++;
-  }
-  return -1;
-}
-
-function gitSubcommand(args: readonly string[]): string | null {
-  return args[gitSubcommandIndex(args)] ?? null;
-}
-
 // The `git stash` subcommands that only report state. Every other one changes
 // the stash list, and a bare `git stash` pushes. The text fallback cannot tell
 // them apart and blocks all.
@@ -245,6 +229,7 @@ interface ResolvedShellCommand {
 export interface ResolvedShellCommands {
   readonly hasError: boolean;
   readonly commands: readonly ResolvedShellCommand[];
+  readonly statusSource: ShellStatusSource;
 }
 
 interface BashCommandInspection {
@@ -301,13 +286,22 @@ async function inspectBashCommand(command: string, onProgram?: (name: string) =>
     if (!tree) throw new Error("bash parse produced no tree");
     phase = "extract";
     const parsed = tree;
-    const resolved = { hasError: parsed.rootNode.hasError, commands: bashCommandNodes(parsed.rootNode).map(node => resolveShellCommand(node, onProgram)) };
+    const commands = bashCommandNodes(parsed.rootNode).map(node => resolveShellCommand(node, onProgram));
+    const resolved = { hasError: parsed.rootNode.hasError, commands, statusSource: shellStatusSource(parsed.rootNode, commands.map(judged)) };
     return { tree: parsed, resolved, close: () => parsed.delete() };
   } catch {
     tree?.delete();
     analysisFailures.observe(phase, undefined);
     return null;
   }
+}
+
+/** Which programs set the exit status of a command that no policy parse of this process reached, such as one that a
+ *  previous build launched. Undefined when analysis is unavailable. */
+export async function readShellStatusSource(command: string): Promise<ShellStatusSource | undefined> {
+  const inspection = await inspectBashCommand(command);
+  inspection?.close();
+  return inspection?.resolved.statusSource;
 }
 
 /** A refused command and the reason the agent reads. */

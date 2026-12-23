@@ -280,6 +280,9 @@ interface FrontendToolEntryBase {
   readonly content?: string
   readonly filetype?: string
   readonly exitCode?: number
+  /** The command is a search that ran correctly and found no match, so its
+   *  nonzero exit code is not a failure (PI-INTERACTION-238). */
+  readonly noMatch?: true
   readonly background?: boolean
   readonly personShell?: PersonShell
   /** When work that outlived the call ended, such as a background command

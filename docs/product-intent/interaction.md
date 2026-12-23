@@ -146,6 +146,10 @@ On every client, consecutive reads, listings, searches, agent shell commands, be
 
 On every client, a call that fails without changing a file or starting a child joins the tool group around it, and the heading counts it as failed. This covers edits, writes, handoffs, questions, and subagent or workflow launches. Its row names the tool, its subject and the reason. In the terminal, the closed row of a refused launch takes one line, and opening it shows the whole reason.
 
+## PI-INTERACTION-238: A search that finds nothing is not a failure
+
+On every client, a tool group does not count a search command as failed when it ran correctly and found no match. Its row still shows the exit code. A search that could not run, such as one with an invalid pattern, counts as failed.
+
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
 On every client, a group's heading opens or closes the group. On every client, consecutive reads of the same kind share one line. Other calls keep separate rows. A group starts open while it can grow or has work running. It collapses when finished unless the person opened it or opened a call in it. A group that the person opened or closed stays that way. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. Closing the group closes its calls.

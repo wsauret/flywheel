@@ -356,8 +356,11 @@
  *  lists the earlier generations of an attempt as `history`, and a workflow
  *  agent's membership is always an attempt. An older client rejects an
  *  attempt without `history`.
+ *  Version 106: a tool row carries `noMatch` for a search command that ran
+ *  correctly and found no match, which no tool group counts as failed. An
+ *  older peer rejects the field.
  */
-export const RUNTIME_PROTOCOL_VERSION = 105
+export const RUNTIME_PROTOCOL_VERSION = 106
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

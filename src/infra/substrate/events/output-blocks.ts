@@ -16,7 +16,7 @@ import { SessionRelationSchema } from "./chat-input-schema.js"
 //   - QuestionEntry.choices: writers always append a freeform choice, so every question
 //     has at least one choice and the renderer never needs an "is freeform allowed?" check.
 // Optional fields are genuinely conditional or set later in the lifecycle:
-//   - ToolEntry.{invocationBody,linkUri,diff,content,filetype,exitCode}: set only when the tool surfaces them.
+//   - ToolEntry.{invocationBody,linkUri,diff,content,filetype,exitCode,noMatch}: set only when the tool surfaces them.
 //     Generated mutation input uses content/filetype as provisional evidence
 //     through pending and failure; mutationEvidence names settled evidence.
 //   - ToolEntry.executionCwd: the directory in effect when the model's call ran, or the project root
@@ -152,6 +152,9 @@ const ToolEntryBaseSchema = Schema.Struct({
   content: Schema.optionalKey(Schema.String),
   filetype: Schema.optionalKey(Schema.String),
   exitCode: Schema.optionalKey(Schema.Number),
+  /** The command is a search that ran correctly and found no match, so its
+   *  nonzero exit code is not a failure (PI-INTERACTION-238). */
+  noMatch: Schema.optionalKey(Schema.Literal(true)),
   /** Semantic outcome supplied by the tool result when the request action alone is ambiguous. */
   resultAction: Schema.optionalKey(ToolResultActionSchema),
   fileChangeKind: Schema.optionalKey(Schema.Literals(["create", "replace", "patch"])),

@@ -6,6 +6,7 @@ import type { ForegroundView, ServerLaunch } from "./bash-output-tail.js";
 import type { PrivateCopyPool } from "../private-copy/bash-private-copy-pool.js";
 import type { CreatedWorktrees } from "../git/created-worktrees.js";
 import type { RuntimePlatform } from "../bash-script.js";
+import type { ShellStatusSource } from "../policy/bash-status-source.js";
 import type { ShellEnvironment } from "../shell-environment.js";
 import type { BashOperations, ToolContext, ToolResult } from "../../types.js";
 
@@ -77,6 +78,9 @@ export type ManagedShellExecutionOptions = ShellCommandHold & {
    *  of a command whose exit stopped processes names it (PI-AGENT-170).
    *  Absent for a person's command, whose end no agent reads. */
   serverLaunch?: ServerLaunch;
+  /** Which programs set the exit status, from the policy's parse of the
+   *  command. Absent when that parse is not at hand. */
+  statusSource?: ShellStatusSource | undefined;
   /** How long settlement waits after the exit for the parent-side stderr to end. */
   postExitDrainGraceMs?: number;
   /** Called once when the launched process exits, in the foreground or in

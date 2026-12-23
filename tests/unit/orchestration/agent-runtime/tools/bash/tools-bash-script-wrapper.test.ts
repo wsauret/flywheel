@@ -39,7 +39,7 @@ function context() {
 }
 
 describe("bash tool: managed command script", () => {
-  it("creates a private log, records every stream in it, and keeps heredoc delimiters on their own line", async () => {
+  it("creates a private log and status file, records every stream and stage status in them, and keeps the command on its own lines", async () => {
     const { def, recorded } = recordingDefinition("linux");
 
     const result = await def.execute({ command: "python3 << 'EOF'\nprint('ok')\nEOF" }, context());
@@ -47,7 +47,12 @@ describe("bash tool: managed command script", () => {
     expect(result.outcome).toBe("ok");
     const log = backgroundLogPath(recorded.script);
     if (!log) throw new Error("the script names its log");
-    expect(recorded.script).toBe(`(umask 077 && : >'${log}')\nexec >'${log}' 2>&1\npython3 << 'EOF'\nprint('ok')\nEOF`);
+    const status = log.replace(/\.log$/, ".status");
+    const [create, record, ...command] = recorded.script.split("\n");
+    expect(create).toBe(`(umask 077 && : >'${log}' && : >'${status}')`);
+    expect(record).toStartWith(`exec >'${log}' 2>&1; trap '`);
+    expect(record).toEndWith("' EXIT");
+    expect(command.join("\n")).toBe("python3 << 'EOF'\nprint('ok')\nEOF");
   });
 
   it("writes PowerShell text output as UTF-8", async () => {

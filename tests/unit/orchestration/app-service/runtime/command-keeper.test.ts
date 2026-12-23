@@ -4,6 +4,7 @@ import * as path from "node:path"
 
 import { asAsyncEventReadSurface, asAsyncEventWriter, CorruptEventRowError, type AsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { readOutcomeRecord, writeOutcomeRecord } from "../../../../../src/infra/supervision/launch/command-handover.js"
+import { exitStatusPath } from "../../../../../src/orchestration/agent-runtime/tools/bash/bash-script.js"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { newPersonShellId } from "../../../../../src/infra/substrate/person-shell.js"
@@ -64,10 +65,11 @@ describe("the executor's keeper of handed-over commands", () => {
       takeKept: (stored, receiveOutput) => keeper.take(stored, receiveOutput),
     })
     const row: CommandHandoverRow = handedOverRow(dir, STEP, options.row)
-    // The script beside the log, as a launch leaves it.
+    // The script and the status file beside the log, as a launch leaves it.
     const scriptPath = row.logPath.replace(/\.log$/, process.platform === "win32" ? ".ps1" : ".sh")
     await Bun.write(row.logPath, "server ready\n")
     await Bun.write(scriptPath, "printf 'server ready'\n")
+    await Bun.write(exitStatusPath(row.logPath), "0 0 ")
     await Bun.write(row.recordPath, JSON.stringify({ version: 1, handedOverAtMs: 1 }))
     await writer.putInFlight(row.sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, row)
     closing.push(async () => {
@@ -77,7 +79,7 @@ describe("the executor's keeper of handed-over commands", () => {
     })
     return {
       keeper, authority, row, events, container,
-      rawFiles: () => [row.logPath, scriptPath].filter((file) => existsSync(file)).length,
+      rawFiles: () => [row.logPath, scriptPath, exitStatusPath(row.logPath)].filter((file) => existsSync(file)).length,
       rows: async () => (await commandHandoversOfAsync(reader, STEP.sessionId, STEP.conversationId)).map((stored) => stored.row),
       shown: () => keptCommandsOf(reader, STEP.sessionId),
       held: () => store.readInFlight(STEP.sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map((stored) => ({ key: stored.key, conversationId: stored.payload.conversationId })),
@@ -235,7 +237,7 @@ describe("the executor's keeper of handed-over commands", () => {
     // The completion carries what the record held, so the record goes.
     expect(existsSync(fixture.row.recordPath)).toBe(false)
     // The agent reads its command's log after the end.
-    expect(fixture.rawFiles()).toBe(2)
+    expect(fixture.rawFiles()).toBe(3)
     expect(fixture.keeper.sessions()).toEqual([])
   })
 
