@@ -1,0 +1,14 @@
+src/orchestration/session/metadata/catalog/summary-index/session-summary-scoped.ts
+  h_4b47e9e4a8b456 59-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0f277eb939832f5676ab302c19cd2722bdebe29a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
