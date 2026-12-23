@@ -4,8 +4,7 @@ import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runt
 import type { HeldBackgroundNotification } from "../session/conversation/queued-background-notifications.js"
 import type { DeliveryOutcome, LiveRecipientState } from "../session/message-disposition.js"
 import type { ChatTurnEnding, createChatInvocationCompletion } from "./runner-completion.js"
-import type { TurnCut } from "./runner-wait-state.js"
-import type { TurnInterruption } from "../session/conversation/turn-end-record.js"
+import type { ChatInterruption, TurnCut } from "./runner-wait-state.js"
 import type { BackgroundWorkTracking } from "../session/control/background-work/background-work.js"
 
 /** Interactive controls and projections layered over the shared runner host. */
@@ -68,7 +67,7 @@ export interface ChatPorts {
    *  person's turn end recorded over that abort. A person's cut lasts until
    *  their message or Resume continues the turn; the runtime's lasts for the
    *  turn's life. With no turn in the slot it records nothing. */
-  cutTurn(by: TurnInterruption): void
+  cutTurn(by: ChatInterruption): void
   /** Ends the running turn for the runtime's planned stop: the run is cut,
    *  what it committed lands at its last save point, and the turn slot is
    *  released so a resume after the restart starts a fresh request from the

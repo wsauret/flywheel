@@ -25,9 +25,13 @@ import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 import type { TurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { appendTurnEnd } from "../chat/_chat-session-agent-runtime-fixtures"
+import type { ChildSessionControl } from "../../../../src/orchestration/session/control/messaging/child-session-control"
+import type { BackgroundExecutionOwner } from "../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner"
+import { unusedChildSessionControl } from "../../../helpers/child-session-control"
 
-/** The first agent can fail without a handoff or wait for model capacity while its sibling runs. */
-export async function fixture(queuedSuccessor = false, opening?: "before" | "assembling", messageAtPublication = false, firstFailure?: "no handoff" | { capacityAt: number }) {
+/** The first agent can fail without a handoff or wait for model capacity while its sibling runs. With `resumeChild`,
+ *  the agents control their own subagents through it. */
+export async function fixture(queuedSuccessor = false, opening?: "before" | "assembling", messageAtPublication = false, firstFailure?: "no handoff" | { capacityAt: number }, resumeChild?: ChildSessionControl["resume"]) {
   const root = mkdtempSync(join(tmpdir(), "workflow-target-interrupt-"))
   const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(root)))
   const store = await runtime.runPromise(EventStoreService)
@@ -44,6 +48,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
   const ready = Promise.withResolvers<void>()
   const counts = new Map<string, number>()
+  const backgrounds = new Map<string, BackgroundExecutionOwner>()
   const parks = new Map<string, PromiseWithResolvers<void>>()
   const resumed = new Map<string, PromiseWithResolvers<string>>()
   const finishes = new Map<string, PromiseWithResolvers<void>>()
@@ -99,9 +104,11 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
           : { ok: false, missing: ["workflows"], reason: "Workflows are disabled" },
       },
       definitionRevision: revision,
+      ...(resumeChild ? { childSessions: { ...unusedChildSessionControl(), resume: resumeChild } } : {}),
       createAgent(options) {
         if (options.purpose.kind !== "workflow-agent") return { send() {}, abort() {}, done: Promise.resolve({ servedRequests: 0, durationMs: 0, terminal: { kind: "completed" } }) }
         const id = options.purpose.workflowAttemptId
+        if (options.runtimeSurfaces?.background) backgrounds.set(id, options.runtimeSurfaces.background)
         if (typeof firstFailure === "object" && capacityAttempt === undefined) {
           capacityAttempt = id
           counts.set(id, 1)
@@ -180,7 +187,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   const attempts = [...new Set([...counts.keys(), ...parks.keys()])]
   for (const id of attempts) { if (!parks.has(id)) parks.set(id, Promise.withResolvers<void>()); resumed.set(id, Promise.withResolvers<string>()); completed.set(id, Promise.withResolvers<void>()) }
   return {
-    failed, opened, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
+    failed, opened, backgrounds, manager, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
     capacityAttempt,
     control: liveWorkflowControl(runtime.runSync(EventReaderService), "session")!,
     async pair() {

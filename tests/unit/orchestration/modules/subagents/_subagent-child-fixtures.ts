@@ -36,6 +36,7 @@ import { chatRunner } from "../../app-service/_frontend-projection-fixtures.js"
 import type { ChatRunner } from "../../../../../src/orchestration/chat/runner-types.js"
 import { createSessionMessaging } from "../../../../../src/orchestration/session/control/messaging/session-messaging.js"
 import { unusedChildSessionControl } from "../../../../helpers/child-session-control.js"
+import type { ChildSessionControl } from "../../../../../src/orchestration/session/control/messaging/child-session-control.js"
 import type { CapabilityAccess } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
 import { roleCapture } from "../../../../helpers/role-capture.js"
 import { buildDurableSubagentCreated, buildSubagentPrompted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
@@ -95,7 +96,7 @@ export function subagentChildHarnesses(): (createRunner: (options: AgentOptions)
 }
 
 /** Uses real session admission and continuation ownership with a local provider seam. */
-export function continuationParentHost(harness: SubagentChildHarness, sessionId: string, conversationId: string, createAgent: WorkflowDeps["createAgent"], existingOwner?: BackgroundExecutionOwner, capabilityAccess: CapabilityAccess | undefined = makeContext().capabilityAccess) {
+export function continuationParentHost(harness: SubagentChildHarness, sessionId: string, conversationId: string, createAgent: WorkflowDeps["createAgent"], existingOwner?: BackgroundExecutionOwner, capabilityAccess: CapabilityAccess | undefined = makeContext().capabilityAccess, children: ChildSessionControl = unusedChildSessionControl()) {
   const base = makeDeps()
   const owner = existingOwner ?? createBackgroundExecutionOwner(harness.backgroundTasks)
   const foregroundBashHold = createForegroundBashHoldController(() => {})
@@ -111,7 +112,7 @@ export function continuationParentHost(harness: SubagentChildHarness, sessionId:
     availableModels: new Map([[base.modelFamily, base.availableModels ?? new Set<string>()]]),
     createRunner: createAgent, onEvent: () => {},
     accountRequests: noAccountRequests,
-    inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, foregroundBashHold, sessions: createSessionMessaging({ manager: harness.manager, projectionReader: harness.reader, eventWriter: harness.writer }, unusedChildSessionControl()) },
+    inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, foregroundBashHold, sessions: createSessionMessaging({ manager: harness.manager, projectionReader: harness.reader, eventWriter: harness.writer }, children) },
     sessionEventStore: harness.reader, capabilityAccess,
   }
   const runtime = subagentsModule.runtime.create(services)

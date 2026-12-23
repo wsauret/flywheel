@@ -57,7 +57,8 @@ export const TASKS = {
   exitsEarly: "TASK-EXITS-EARLY: start the fixture server that ends between the builds",
   killedExecutor: "TASK-KILLED-EXECUTOR: start the fixture server before its executor dies",
   mutates: "TASK-EDITS: start the fixture command that edits the project in a private copy",
-  pausedStep: "TASK-PAUSED-STEP: investigate with the fixture server running until a person pauses the step",
+  stoppedWait: "TASK-STOPPED-WAIT: investigate with the fixture server running until the model has no capacity",
+  interruptedWait: "TASK-INTERRUPTED-WAIT: investigate with the fixture server running until the model has no capacity",
 } as const
 export type TaskKey = keyof typeof TASKS
 // A request takes the first task its user text names.
@@ -67,7 +68,7 @@ const TASK_KEYS: readonly TaskKey[] = [
   "childForeground", "foregroundParent",
   "cutFirst", "holding", "cutLimit", "cutKilled", "killHolding", "lateChat", "lateOpen", "lateWorkflow", "restarted",
   "serverCutFirst", "serverHolding", "admittedServer", "stopTarget", "deadline", "exitsEarly", "killedExecutor", "mutates",
-  "pausedStep",
+  "stoppedWait", "interruptedWait",
 ]
 
 /** The hard deadline of the deadline task's command, in seconds: long enough
@@ -244,6 +245,12 @@ export function startReplacementProvider(options: { readonly markerDir: string }
   const commandChat = (id: string, launch?: Parameters<typeof backgroundTurn>[5]) => (request: Request, body: unknown, _text: string, task: TaskTrace, continued: boolean): Response => continued
     ? answer({ content: "The command keeps running." })
     : backgroundTurn(request, body, task, id, () => held(request), launch)
+  /** A step whose server runs while the step waits for model capacity.
+   *  Resumed on the successor, it parks on a question, which keeps the
+   *  attempt open. */
+  const waitingStep = (key: TaskKey, id: string) => (request: Request, body: unknown, _text: string, task: TaskTrace): Response => successors.has(key)
+    ? call(`${id}-ask`, "ask_user", { context: "The step resumed.", question: "Continue?", header: "Step", options: [{ label: "Yes" }, { label: "No" }] })
+    : backgroundTurn(request, body, task, id, () => Response.json({ error: { message: "Rate limit reached.", type: "rate_limit_error", code: "rate_limit_exceeded" } }, { status: 429, headers: { "retry-after": "60" } }))
   const handlers: TaskHandlers = {
     idle: () => answer({ content: "Finished." }),
     parent: (_request, body, text, task) => parentTurn(body, text, task, "dispatch-1", "explorer", TASKS.child, () => answer({ content: "Parent finished." })),
@@ -310,11 +317,8 @@ export function startReplacementProvider(options: { readonly markerDir: string }
       return backgroundTurn(request, body, task, "child-foreground-1", () => held(request), { background: false })
     },
     foregroundParent: (_request, body, text, task) => parentTurn(body, text, task, "foreground-dispatch-1", "general", TASKS.childForeground, () => answer({ content: "Parent finished." })),
-    // A step whose server runs while a person pauses it; resumed on the
-    // successor, it parks on a question, which keeps the attempt open.
-    pausedStep: (request, body, _text, task) => successors.has("pausedStep")
-      ? call("paused-step-ask", "ask_user", { context: "The step resumed.", question: "Continue?", header: "Step", options: [{ label: "Yes" }, { label: "No" }] })
-      : backgroundTurn(request, body, task, "paused-step-1", () => held(request)),
+    stoppedWait: waitingStep("stoppedWait", "stopped-wait-1"),
+    interruptedWait: waitingStep("interruptedWait", "interrupted-wait-1"),
     lateWorkflow: (request, _body, _text, task, continued) => {
       if (continued) return call("late-step-handoff", "handoff", STEP_HANDOFF)
       task.entered.resolve()

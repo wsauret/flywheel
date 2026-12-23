@@ -18,7 +18,7 @@ import { continuedTurnBudgetNotice, SUBAGENT_HANDOFF_SCHEMA } from "./prompts.js
 import { publicationHandoff, publicationScope } from "./publication.js";
 import { recordSubagentCompletion } from "./run-recorder.js";
 import { buildSubagentPaused } from "../history/subagent-run-fact-writers.js";
-import { interruptedTurnEnd, isVisibleTurnEnd, CONTINUATION_MESSAGES } from "../../../session/conversation/turn-end-record.js";
+import { interruptedTurnEnd, isRuntimeInterruption, isVisibleTurnEnd, CONTINUATION_MESSAGES } from "../../../session/conversation/turn-end-record.js";
 import { publishLiveParentResult, reconcileParentCompletion } from "./parent-delivery.js";
 import { HandoffCorrectionExhausted } from "../../../agent-runtime/handoff-correction-exhausted.js";
 import { maxLLMCallsOf } from "../../../../infra/definitions/turn-budget.js";
@@ -256,10 +256,12 @@ export function createChildExecution(options: {
     () => recallQueuedInput({ queue: runInputs.queue, retire: (keys) => published.conversation.dropQueuedUserInputs(keys), projection: published.projection }));
   const injectionQueue = runInputs.queue;
   const { commandHandover } = deps.inheritableRuntimeSurfaces;
+  const isPaused = (): boolean => runEnd.current.kind === "paused" && !isRuntimeInterruption(runEnd.current.by);
   const childBackground = createChildBackgroundExecution({
     conversation: childConversation, queue: injectionQueue, abort: () => runner?.abort(), onChildEvent: onEventWithStallBump,
     awaitDurableFacts: () => published.awaitDurableFacts(),
     onCommandsChanged: (commands) => published.projection?.updateBackgroundCommands(commands),
+    isPaused,
     ...(commandHandover ? { handover: { authority: commandHandover, sessionId: childSessionId, conversationId: childConversationId } } : {}),
   });
   const unregisterLiveControl = deps.subagentSessions.registerLiveControl({
@@ -329,9 +331,11 @@ export function createChildExecution(options: {
       onRuntimeAssembled: async (runtime) => {
         modules = runtime.modules;
         firstAssembly.resolve(modules);
+        const children = deps.inheritableRuntimeSurfaces.sessions?.children;
         if (continuation) await restoreChildWork({
           reader: published.eventStore, projectionReader: published.projectionReader,
           parentSessionId: childSessionId, parentConversationId: childConversationId, tasks: childBackground.owner.tasks,
+          agent: children && { children, isPaused },
         });
       },
       onTurnParked: async (ctx) => {

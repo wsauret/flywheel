@@ -215,7 +215,7 @@ function eventCount(count: number): string {
   return `${count} ${count === 1 ? "event" : "events"}`;
 }
 
-const STOPPED_BY = { user: "the person", agent: "the agent", runtime: "the runtime" } as const satisfies { readonly [source in BackgroundKillSource]: string };
+const STOPPED_BY = { user: "the person", agent: "the agent", runtime: "the runtime", pause: "the interrupt of this agent" } as const satisfies { readonly [source in BackgroundKillSource]: string };
 
 /** How a watch ended, as its last notice and its transcript row state it. */
 interface WatchSummary {
@@ -515,10 +515,10 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       if (isPersonShellId(meta.toolUseId)) return { status, content: "", executionOutputTail, ...(exit ? { exit } : {}) };
       const expired = deadlineExpired || (end.kind === "exited" && end.recorded?.deadlineExpired === true);
       if (watch !== undefined && watchPlace !== undefined) {
-        // A person's Stop is stated inside the watch's own notice, which
-        // stays its outermost element, so its row survives the stop.
+        // A person's Stop and a pause are stated inside the watch's own
+        // notice, which stays its outermost element, so its row survives.
         return {
-          status: stoppedBy === "user" ? "stopped" : status,
+          status: stoppedBy === "user" ? "stopped" : stoppedBy === "pause" ? "cancelled" : status,
           content: await watchEnding({ end, durationMs, expired, landing }),
           ...(exit !== undefined ? { exit } : {}),
           ...(executionOutputTail ? { executionOutputTail } : {}),

@@ -38,7 +38,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
   const reader = deps.projectionReader
   const eventWriter = deps.writer
   const actors = new Map<string, SessionRuntimeActor>()
-  const owedWork = { reader, writer: eventWriter, manager: deps.manager, ...(deps.settleRecovery === undefined ? {} : { settle: deps.settleRecovery }) }
+  const owedWork = { reader, writer: eventWriter, manager: deps.manager, pauseCommands: deps.keeper.pause, ...(deps.settleRecovery === undefined ? {} : { settle: deps.settleRecovery }) }
   let disposed = false
   async function executeChildSessionDeletion(plan: ChildSessionDeletionPlan): Promise<void> {
     await executeDeletionPlan({

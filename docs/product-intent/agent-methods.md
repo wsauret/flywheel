@@ -290,6 +290,10 @@ A Resume of a run that is already running continues only the agents that are int
 
 A person, the parent agent, or the runtime can interrupt a running subagent from any surface. Interrupting stops it at once, keeps every result it already committed, and shows on its card who interrupted it, never as failed. Resume continues the child's saved conversation without a new assignment and without running recorded tool calls again. A resumed workflow or subagent counts as its parent's running background work, the same as a newly launched one.
 
+## PI-AGENT-177: Interrupting a child pauses its work, and Resume continues it
+
+Interrupting a subagent or a workflow agent also ends its background commands and pauses its subagents, at every depth. Resume also continues the subagents that the interrupt paused, and tells the agent which of its commands were stopped. The agent decides whether to run a stopped command again. A subagent that a person interrupted on its own stays interrupted. An interrupted chat pauses none of its work (PI-INTERACTION-043).
+
 ## PI-AGENT-072: Any non-final subagent can resume under its running parent
 
 Every interrupted, partial, or failed subagent admits explicit Resume from a person or its parent agent. A completed or canceled subagent is final and admits no Resume. A failed agent of a non-final workflow admits Resume whatever its error, also while its siblings run. Resume continues the saved conversation, and the agents that wait for it run after it completes. A child resumes only while its parent runs; resuming opens an idle chat parent without starting its turn. Otherwise Resume says what prevents it, such as a parent to resume first.

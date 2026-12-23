@@ -2,7 +2,7 @@ import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/
 import type { ConversationTreeWriterController } from "../../chat/tree-writer.js"
 import { readChatTurnEndEvidence } from "../../session/control/chat-session-run-evidence.js"
 import { AssistantPrefillSessionContextError } from "../../session/conversation/tree/conversation-tree-context.js"
-import { CONTINUATION_MESSAGES, reopenedContinuation } from "../../session/conversation/turn-end-record.js"
+import { CONTINUATION_MESSAGES } from "../../session/conversation/turn-end-record.js"
 import { historicalWorkerTaskRootId } from "../attempt/historical-worker-task.js"
 
 type AgentContext = Awaited<ReturnType<ConversationTreeWriterController["buildContext"]>>
@@ -93,4 +93,10 @@ async function buildContextCommittingContinuation(tree: ConversationTreeWriterCo
     await tree.commitSystemTurn(CONTINUATION_MESSAGES.unexpected_exit)
     return await tree.buildContext()
   }
+}
+
+/** The continuation of a failed workflow agent that a person or its parent
+ *  resumed, with `failure`, the reason its attempt recorded. */
+function reopenedContinuation(failure: string): string {
+  return `Your previous attempt at this work failed, and a person or your parent resumed you. The recorded failure: ${failure}\n\nContinue from where you stopped. Do not repeat work that finished. Finish with your handoff.`
 }

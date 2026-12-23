@@ -100,8 +100,10 @@ export type BackgroundWorkMeta = BackgroundWorkMetaBase & (
  *  platform named none. */
 export type CommandExit = { readonly code: number } | { readonly signal: string | null };
 
-/** Who asked a task to stop: its requesting agent, a person, or the runtime. */
-export type BackgroundKillSource = "agent" | "user" | "runtime";
+/** What asked a task to stop: its requesting agent, a person, the runtime,
+ *  or `pause`, the interrupt of the agent that started it. A pause ends a
+ *  command, and a subagent keeps its run for its parent's Resume. */
+export type BackgroundKillSource = "agent" | "user" | "runtime" | "pause";
 
 /** Who interrupted a tracked child now, as the child's own runner reports
  *  it, or nothing while it is not interrupted. A child that its parent agent

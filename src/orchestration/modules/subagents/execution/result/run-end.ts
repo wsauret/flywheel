@@ -32,7 +32,9 @@ type DecidedRunEnd = Exclude<RunEnd, { readonly kind: "open" } | { readonly kind
  *  - `stop` and the registry's `kill` abort what the run still does unless
  *    the run handed off, whose settlement only records its result. So a Stop
  *    still ends a failed run's summary, and its failure stays the result.
- *  - `kill` by the runtime, as its parent's host closes, decides nothing.
+ *  - `kill` by a `pause`, the interrupt of the run's own parent, interrupts
+ *    the run with it (PI-AGENT-177). `kill` by the runtime, as its parent's
+ *    host closes, decides nothing.
  *  - `loopReturned` fails a loop whose write was refused, which
  *    `runner/agent-turn.ts` returns rather than throws: a handoff that was
  *    not saved did not complete, and a turn that was not saved cannot resume.
@@ -60,20 +62,22 @@ export function createRunEnd(input: { readonly childSessionId: string; readonly 
     if (!decide({ kind: "stopped", by })) refused("stopped", by);
     cancel();
   };
+  const interrupt = (by: TurnInterruption): boolean => {
+    if (!decide({ kind: "paused", by })) {
+      refused("paused", by);
+      return false;
+    }
+    input.abort();
+    return true;
+  };
   return {
     get current(): RunEnd { return current; },
     handOff(payload: SubagentInput): void { decide({ kind: "handed_off", payload }); },
-    interrupt(by: TurnInterruption): boolean {
-      if (!decide({ kind: "paused", by })) {
-        refused("paused", by);
-        return false;
-      }
-      input.abort();
-      return true;
-    },
+    interrupt,
     stop,
     kill(source: BackgroundKillSource): void {
-      if (source === "runtime") cancel();
+      if (source === "pause") interrupt("with-parent");
+      else if (source === "runtime") cancel();
       else stop(source);
     },
     loopReturned(terminal: AgentRunTerminal): void {

@@ -191,6 +191,15 @@ interface TaskLifecycle extends BackgroundWorkProgress {
   deliverWatchEvent(meta: BackgroundWorkMeta, event: { readonly text: string; readonly position: number; readonly dropped: number }): boolean;
   /** Whether a watch must hold its events now (`RegistryOptions.holdsWatchEvents`). */
   holdsWatchEvents(): boolean;
+  /** Pauses the agent's work with the agent, as its interrupt does
+   *  (PI-AGENT-177): ends each command and pauses each subagent, each of
+   *  which pauses its own work the same way. A reply wait and standing work
+   *  stay, and so does a person's own command. */
+  pause(): void;
+  /** Resolves once each subagent that a pause is still stopping has settled.
+   *  Its saved turn end, which a Resume reads, comes only after its own
+   *  commands end. */
+  pausedSubagentsSettled(): Promise<void>;
   /** Terminates all controllable tasks and waits for every tracked task to settle. */
   terminateAll(): Promise<void>;
 }
@@ -271,6 +280,11 @@ interface RegistryOptions {
    *  reads nothing meanwhile and keeps its place (PI-AGENT-136). Absent, it
    *  never holds. */
   holdsWatchEvents?: () => boolean;
+  /** Whether a person's or a parent agent's interrupt holds the owner's agent
+   *  now. Work that registers meanwhile, such as the launch of a call that
+   *  the interrupt overtook or an adopted command, pauses at once. Absent for
+   *  a chat, whose interrupt leaves its work running (PI-INTERACTION-043). */
+  isPaused?: () => boolean;
 }
 
 /** When settled work started and ended. */
@@ -287,6 +301,12 @@ function clearStall(entry: ActiveEntry): void {
     clearTimeout(entry.stallTimer);
     entry.stallTimer = null;
   }
+}
+
+/** Whether a pause of the agent leaves this work running: a reply wait,
+ *  standing work, or a person's own command. */
+function outlivesPause(entry: ActiveEntry): boolean {
+  return entry.wait === true || entry.standing === true || isPersonShellId(entry.meta.toolUseId);
 }
 
 /** A subagent and a workflow run in a child session, which a Resume can run
@@ -411,7 +431,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       if (active.get(args.meta.id) !== entry) return;
       release(entry);
       const result = backgroundWorkOutcome({
-        description: entry.meta.description, stallFired: entry.stallFired, stallTimeoutMs: entry.stall?.timeoutMs,
+        description: entry.meta.description, isChildRun: isChildRun(entry.meta.type), stallFired: entry.stallFired, stallTimeoutMs: entry.stall?.timeoutMs,
         killedBy: entry.stopRequestedBy,
       }, outcome);
       const evictedToolUseId = processes.settle(entry, { status: result.status, exit: result.exit });
@@ -439,6 +459,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       (err) => settle({ ok: false, err }),
     );
 
+    if (opts.isPaused?.() === true) pauseEntry(entry);
     // Admission can close while a task is launching. Host-owned work dies at
     // once; session-owned work only loses this host's observer.
     if (!admitting) {
@@ -468,9 +489,10 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
    *  child no longer holds a wait, so the notice is also what wakes a park
    *  that waited only on it. The parent's own interrupt needs no notice: its
    *  call's result says so. A person's interrupt and Resume send none: the
-   *  child stays the parent's work (PI-AGENT-025). */
+   *  child stays the parent's work (PI-AGENT-025). A pause sends none: the
+   *  parent's own Resume continues the child. */
   function announceInterruption(entry: ActiveEntry, by: PausedBy | undefined): void {
-    if (by !== "runtime" || !admitting || entry.suppressNotification) return;
+    if (by !== "runtime" || entry.stopRequestedBy === "pause" || !admitting || entry.suppressNotification) return;
     const sessionId = entry.meta.type === "subagent" ? entry.meta.roleSessionId : entry.meta.id;
     log.info("child interruption announced to its parent", { id: entry.meta.id, type: entry.meta.type });
     opts.enqueueNotification(formatChildInterruptedNotification({ description: entry.meta.description, ...(sessionId ? { sessionId } : {}) }), undefined, true);
@@ -582,6 +604,19 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     admitting = false;
     interruptedByPerson.clear();
     for (const entry of active.values()) entry.suppressNotification = entry.meta.type !== "background_command";
+  }
+
+  function pauseEntry(entry: ActiveEntry): boolean {
+    return !outlivesPause(entry) && requestStop(entry, "pause", true) === "requested";
+  }
+
+  function pause(): void {
+    const paused = [...active.values()].filter(pauseEntry);
+    if (paused.length > 0) log.info("an interrupt paused its agent's background work", { ids: paused.map(({ meta }) => meta.id) });
+  }
+
+  async function pausedSubagentsSettled(): Promise<void> {
+    await Promise.allSettled([...active.values()].filter((entry) => entry.meta.type === "subagent" && entry.stopRequestedBy === "pause").map((entry) => entry.done));
   }
 
   async function terminateAll(): Promise<void> {
@@ -750,6 +785,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       return true;
     },
     holdsWatchEvents: () => opts.holdsWatchEvents?.() === true,
+    pause,
+    pausedSubagentsSettled,
     terminateAll,
   };
 

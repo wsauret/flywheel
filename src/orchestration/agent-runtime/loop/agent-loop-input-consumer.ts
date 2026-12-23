@@ -124,7 +124,7 @@ interface LoopInputWaiter {
   /** The run's background tasks: what a park delivers and what it waits on. */
   readonly backgroundTasks?: Pick<BackgroundWorkRegistry, "awaitedTaskCount" | "processRecords" | "liveCommands" | "readProcessOutput">;
   onTurnParked?(context: TurnParkedContext): void | Promise<void>;
-  onTurnResumed?(): void;
+  onTurnResumed?(): void | Promise<void>;
   /** Gives the person the turn, which ends the open wait, and, when
    *  `recordTurnEnd`, records the interrupted turn's end in the tree and in
    *  the loop's history. The waiter calls it once for each interrupt,
@@ -269,7 +269,7 @@ export function createAgentLoopInputWaiter(input: LoopInputWaiter) {
           providerSessionKey: input.providerSessionKey,
           turnCount: resumedState.turnCount,
         });
-        input.onTurnResumed?.();
+        await input.onTurnResumed?.();
       }
       const consumed = await input.consume(raw, {
         startLogicalTurn: resumes,

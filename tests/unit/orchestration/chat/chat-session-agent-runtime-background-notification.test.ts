@@ -175,8 +175,10 @@ describe("chat session with agent runtime — background-work notification (f06c
     expect(logicalTurnCount).toBe(2)
 
     const interruptedTask = Promise.withResolvers<{ status: "completed"; content: string }>()
+    const kills: string[] = []
     capturedBackground?.tasks.track({
       done: interruptedTask.promise,
+      kill: { run: (source) => { kills.push(source) } },
       meta: { id: "task-after-interrupt", type: "subagent", description: "Interrupted wait" },
     })
     deliverWhenSettled("task-after-interrupt", "Interrupted wait", interruptedTask.promise)
@@ -191,6 +193,8 @@ describe("chat session with agent runtime — background-work notification (f06c
     expect(session.interrupt()).toBe(true)
     await interruptedPark
     expect(waitingOnBackgroundWork).toBe(false)
+    // A chat's interrupt pauses none of its work (PI-INTERACTION-043).
+    expect(kills).toEqual([])
 
     const taskSettlementPark = nextPark.promise
     interruptedTask.resolve({ status: "completed", content: "result held for user" })

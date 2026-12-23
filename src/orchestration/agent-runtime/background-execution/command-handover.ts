@@ -14,7 +14,7 @@
  * the command when it ends, as it would have on the build that launched it.
  *
  * A command whose conversation no host of the next build holds, such as one
- * of an agent of a workflow that a person paused, is adopted by that executor's keeper
+ * of an agent of a workflow that waits for model capacity, is adopted by that executor's keeper
  * through the same path, with Stop and its deadline. The keeper marks the row
  * kept and leaves it standing, which is what every status of the session
  * shows, until a host that holds the conversation takes the command over and

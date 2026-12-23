@@ -137,7 +137,7 @@ export interface RuntimeSupervisorDeps {
    *  Stop reaches a kept command through it, and the stop closes it once
    *  every host has closed with its runner, so at a planned replacement its
    *  commands are handed over with the rest. */
-  readonly keeper: Pick<CommandKeeper, "terminate" | "close">
+  readonly keeper: Pick<CommandKeeper, "terminate" | "pause" | "close">
   /** Override the grace a lifecycle command waits for an in-flight startup to
    *  settle before tearing down. Defaults to the production constant; tests set it
    *  small so a deliberately-wedged cold-start can be asserted without a real wait. */

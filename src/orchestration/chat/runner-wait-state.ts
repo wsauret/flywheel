@@ -8,6 +8,9 @@ import { isRuntimeInterruption, type ControlInterruption, type TurnInterruption 
 
 const log = Log.create({ service: "chat" })
 
+/** Who can cut a chat's turn. A chat has no parent to be interrupted with. */
+export type ChatInterruption = Exclude<TurnInterruption, "with-parent">
+
 /** Who cut the turn that holds the turn slot, and what the cut left of it.
  *  `interrupted`: a person's interrupt cut its generation, and its loop
  *  parks for them; their message or Resume continues the same turn.
@@ -16,7 +19,7 @@ const log = Log.create({ service: "chat" })
  *  person's that queued behind it (`ChatControls.interruptExitCut`). */
 export type TurnCut =
   | { readonly kind: "interrupted"; readonly by: ControlInterruption }
-  | { readonly kind: "aborted"; readonly by: TurnInterruption }
+  | { readonly kind: "aborted"; readonly by: ChatInterruption }
 
 /** One turn of the slot, as its loop and its interrupts report it. */
 interface SlotTurn {
@@ -46,7 +49,7 @@ export interface ChatWaitState {
    *  runtime's abort, or a person's turn end recorded over that abort. A
    *  cut stays the turn's: a turn that starts later holds a new lease and
    *  starts uncut. With no turn in the slot, nothing runs to cut. */
-  cut(by: TurnInterruption): void
+  cut(by: ChatInterruption): void
   /** Whether the person must act before the next request: the stall, or the
    *  durable turn end that an interrupt or an unexpected exit recorded. */
   awaitsPerson(): Promise<boolean>

@@ -5,8 +5,8 @@
  * A planned replacement hands every running command to the next build, and
  * the host that holds the command's conversation there adopts it. Only a
  * chat's host can be built without a run: an agent of a workflow, a follow-up, and a
- * child exist only while they run, and one a person paused runs again only
- * when the person resumes it. The keeper adopts every command no host takes
+ * child exist only while they run, and one that waits for model capacity runs
+ * again only at its time. The keeper adopts every command no host takes
  * at the successor's continuation or at a later generation's sweep, so from
  * its adoption on the command has a guardian, its hard deadline, and Stop.
  *
@@ -66,6 +66,9 @@ export interface CommandKeeper {
   liveCommands(sessionId: string, conversationId: string): readonly ActiveBackgroundCommandDescriptor[] | undefined
   /** Stop from a kept command's card; false when no kept command answers. */
   terminate(sessionId: string, toolUseId: string): boolean
+  /** Pauses the commands kept for a session whose agent an interrupt reached
+   *  while no host held it (PI-AGENT-177). */
+  pause(sessionId: string): void
   /** Told the session whose kept commands changed. */
   onChange(listener: (sessionId: string) => void): () => void
   /** The live output tails of the commands the keeper holds for `sessionId`,
@@ -253,6 +256,9 @@ export function createCommandKeeper(input: {
     liveCommands: (sessionId, conversationId) => conversations.get(keyOf({ sessionId, conversationId }))?.owner.tasks.activeBackgroundCommands(),
     terminate(sessionId, toolUseId) {
       return [...conversations.values()].some((kept) => kept.sessionId === sessionId && kept.owner.tasks.terminate(toolUseId))
+    },
+    pause(sessionId) {
+      for (const kept of conversations.values()) if (kept.sessionId === sessionId) kept.owner.tasks.pause()
     },
     onChange(listener) {
       listeners.add(listener)
