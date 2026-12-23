@@ -1,0 +1,76 @@
+docs/architecture-intent/README.md
+  h_4b47e9e4a8b456 25
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 101-104
+docs/architecture.md
+  h_4b47e9e4a8b456 414-415,544
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 585-588
+src/protocol/client/modules/module-domain.ts
+  h_4b47e9e4a8b456 4,6,23-25,40,55
+src/protocol/client/work/workflow/workflow-card-preparation.ts
+  h_4b47e9e4a8b456 1-70
+src/protocol/client/work/workflow/workflow-model-settings.ts
+  h_4b47e9e4a8b456 82-87,90,108-111,113,117
+src/protocol/client/work/workflow/workflow-readings.ts
+  h_4b47e9e4a8b456 1-148
+src/protocol/client/work/workflow/workflow-surface.ts
+  h_4b47e9e4a8b456 18-19
+src/tui/hooks/state/domains/create-workflow-domain-intake.ts
+  h_4b47e9e4a8b456 1-2,4-5,7,9-10,12,16-17,22-27,29,31-33
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 258-260,270-273,277,437,449-450,757,761-764
+src/tui/modules/workflows/activity-block.tsx
+  h_4b47e9e4a8b456 71-73,88-90,92,171-172
+src/tui/modules/workflows/cards.ts
+  h_4b47e9e4a8b456 22
+src/tui/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 2,15,60-68,92
+src/tui/modules/workflows/serving-labels.ts
+  h_4b47e9e4a8b456 1,3,7-8,14,24
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 102-103
+src/tui/tui-module-client.ts
+  h_4b47e9e4a8b456 4,9,18-21
+tests/unit/orchestration/modules/persistent-mode/protocol.test.ts
+  h_4b47e9e4a8b456 55
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 15
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 3,8-9,16,41,56,61-73
+tests/unit/tui/hooks/state/domains/create-workflow-domain-intake.test.ts
+  h_4b47e9e4a8b456 1-2,17-22,50,67,69,72-73,113-217
+tests/unit/tui/modules/workflows.test.tsx
+  h_4b47e9e4a8b456 1-168
+webview/src/client/domains/module-domain-monitor.ts
+  h_4b47e9e4a8b456 18,21,27
+webview/src/client/domains/workflow-monitor.test.ts
+  h_4b47e9e4a8b456 27-31,36-38,40,44,47,49-50,53,79-80,84-91,93
+webview/src/client/session/residents/session-roles.test.ts
+  h_4b47e9e4a8b456 75-106
+webview/src/client/session/residents/session-roles.ts
+  h_4b47e9e4a8b456 13-16,18-19,30-32,34-35,42,56,75-81,83,94,109-136,178,182-194,202,208
+webview/src/client/session/session-state.ts
+  h_4b47e9e4a8b456 79-81
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 644
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 3,7-10,13-49
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 16,26-28
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 5,9,99,111-169,217,225-230,244,253,255,257,260-269,272-276,279,282,284-285,288,293
+webview/src/modules/workflows/inspection.ts
+  h_4b47e9e4a8b456 4-6,20-42,45,47,49-67,69-72,74-77,79,82-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5ce2e6765c39f432b68b9cabf922a063c54f7ce2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
