@@ -84,7 +84,7 @@ export const bashModule = {
   contributions: [
     { domain: "chatHosts", id: "bash", value: { handle: bashHost, create: createBashHost } },
     { domain: "tools", id: "bash", value: { kind: "tool", name: "bash", declaration: bash } },
-    // Methods that only a shell can run, such as the worktree lifecycle that the shell's worktree gate names (ARCH-STRUCTURE-031).
+    // Methods that only a shell can run, such as the worktree lifecycle that the engineering doctrine names (ARCH-STRUCTURE-031).
     { domain: "definitions", id: "bash", value: { kind: "bundle", root: fileURLToPath(new URL("definitions", import.meta.url)) } },
     { domain: "settings", id: "bash", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Bash", description: "Warning: disabling Bash removes subprocess execution." } },
   ],

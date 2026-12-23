@@ -285,18 +285,20 @@ describe("system prompt of an unattended chat", () => {
 
     expect(unattended.tools).toContain("skill");
     for (const id of ["test-driven-development", "systematic-debugging", "root-cause-analysis", "verification", "implementation"]) expect(unattendedSkills).toContain(id);
-    const attended = ["design", "experiment-charter", "experiment-finalize", "prompt-optimization"];
+    // An unattended run changes the project in place (PI-AGENT-178), so the worktree method is not offered to it.
+    const attended = ["design", "experiment-charter", "experiment-finalize", "prompt-optimization", "worktree-lifecycle"];
     for (const id of [...attended, "ship"]) expect(unattendedSkills).not.toContain(id);
     expect(chatSkills.filter((id) => !unattendedSkills.includes(id))).toEqual(attended);
     expect(chatSkills).not.toContain("ship");
     expect(plannedCapabilities(chat.planned)("skill:design")).toBe(true);
     const has = plannedCapabilities(unattended.planned);
     expect(has("skill:design")).toBe(false);
-    expect(has("skill:worktree-lifecycle")).toBe(true);
+    expect(has("skill:worktree-lifecycle")).toBe(false);
+    expect(has("skill:verification")).toBe(true);
 
-    const revision = revisionWith({ ...installedSkill("worktree-lifecycle"), attended: true });
+    const revision = revisionWith({ ...installedSkill("verification"), attended: true });
     const changed = await request(UNATTENDED, { revision });
-    expect(plannedCapabilities(changed.planned)("skill:worktree-lifecycle")).toBe(false);
+    expect(plannedCapabilities(changed.planned)("skill:verification")).toBe(false);
   });
 
   // Loading a skill renders every skill that it composes, so a skill that composes an attended method is as attended

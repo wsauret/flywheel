@@ -16,7 +16,7 @@ const selection = Schema.Struct({
 const selections = Schema.Array(selection).check(Schema.isMinLength(1))
 export const publicationInput = {
   ...Schema.toJsonSchemaDocument(selections).schema,
-  description: "Required only when delegating publication. One entry per repository: repository is . for the current repository or a nested repository directory, files are paths from that repository's root. Omit remote and branch for the normal target. For a requested PR set pull_request and name the feature branch.",
+  description: "Required only when delegating publication. One entry per repository: repository is . for the current repository or a nested repository directory, files are paths from that repository's root. Omit remote and branch for the current branch's normal target; a detached worktree needs both. For a requested PR set pull_request and name the feature branch.",
 }
 const target = Schema.Struct({
   ...selection.fields,
@@ -157,7 +157,7 @@ async function bindTarget(selectionInput: typeof selection.Type, context: Contex
     if (refusal) return { refusal }
     const { git } = repo
     const current = await git("branch", "--show-current")
-    // The method can leave a detached merge checkout for a parent recheck.
+    // A chat's worktree is detached at the destination's tip.
     if (!current && !(scope.remote && scope.branch)) throw new CheckFailed("Detached checkout needs an explicit destination")
     const refs = current
       ? await git("for-each-ref", "--format=%(objectname)%00%(push:remotename)%00%(push:remoteref)%00%(upstream:remoteref)", `refs/heads/${current}`)

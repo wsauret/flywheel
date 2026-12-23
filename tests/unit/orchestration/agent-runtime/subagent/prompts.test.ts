@@ -60,8 +60,7 @@ describe("subagent prompt", () => {
     expect(prompt).toContain("approved checkpoint Design intent and Decisions");
     expect(prompt).toContain("Keep them current before dispatch; do not copy them into the brief");
     expect(prompt).toContain("suite-level or project-wide gates are yours");
-    // The worktree rule that the dispatch and workflow tools share lives in the system prompt (ARCH-CONTEXT-035).
-    expect(prompt).not.toContain("the parent keeps ownership of integrating and cleaning up that worktree");
+    // The worktree rule lives in the engineering doctrine, which every agent of the tree reads (ARCH-CONTEXT-035).
     expect(prompt).not.toContain("worktree-lifecycle");
     expect(prompt).not.toContain('kind: "steer"');
     expect(prompt).toContain("Steer a running child with message_session; it replies only to a question.");
@@ -93,7 +92,7 @@ describe("subagent prompt", () => {
     expect(prompt).toContain("Do not run Git analysis, prepare a commit message, or send verification evidence");
     expect(prompt).toContain("For a PR, also send what changed from the approved design, the proof that the change works, and what that proof does not cover");
     expect(prompt).toContain("Ship puts it in the pull request description as written, without assessing it");
-    expect(prompt).toContain("do not ask Ship to verify, separate authorship, select hunks, or create isolation worktrees");
+    expect(prompt).toContain("do not ask Ship to verify, select hunks, or create worktrees. From a worktree, put the destination's remote and branch in publication.");
     expect(prompt).not.toContain("optional path constraints");
     expect(prompt).not.toContain("fresh verification evidence");
     expect(prompt).not.toContain("exact commit message or user-facing outcome");

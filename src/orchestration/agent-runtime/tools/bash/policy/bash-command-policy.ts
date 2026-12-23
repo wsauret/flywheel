@@ -112,9 +112,10 @@ function interactiveBlock(command: string, guidance: string): BashInterception {
 }
 
 // Unconditionally blocked commands: no dedicated-tool substitute, the
-// operation itself is disallowed. Other agents work in this tree
-// concurrently, so commands that discard or hide worktree state they
-// don't own (stash, hard reset, forced clean) can lose their work.
+// operation itself is disallowed. A tree can hold uncommitted work of the
+// person or of a sibling agent, and every worktree of a repository shares
+// one stash list, so a command that discards or hides uncommitted state
+// (stash, hard reset, forced clean) can lose work that the agent does not own.
 // Long sleeps are blocked too: a sleep is a permanent guess - too long
 // wastes wall-clock after the awaited work finishes, too short burns a
 // model turn just to sleep again - while background completion
@@ -191,32 +192,32 @@ function sleepSeconds(args: readonly string[]): number {
   return total;
 }
 
-// These rules protect the shared working tree, so every shell tool answers to
+// These rules protect uncommitted work, so every shell tool answers to
 // them, whatever its contract.
 const TREE_SAFETY_RULES: readonly ForbiddenRule[] = [
   {
     matches: (c) => c.name === "git" && changesStash(c.args),
     fallbackPattern: /\bgit\b[^;|&\n]*\bstash\b/,
     message:
-      "Command blocked: `git stash` is disallowed; only `git stash list` and `git stash show` run. Other agents work in this tree concurrently and stashing hides their in-flight changes. Leave unrelated changes in place; if you need a clean checkpoint of your own work, commit it to a branch instead.",
+      "Command blocked: `git stash` is disallowed; only `git stash list` and `git stash show` run. Every worktree of the repository shares one stash list, and a stash hides changes that are not yours. Leave other changes in place; to save your own work, commit it instead.",
   },
   {
     matches: (c) => c.name === "git" && gitSubcommand(c.args) === "reset" && c.args.includes("--hard"),
     fallbackPattern: /\bgit\b[^;|&\n]*\breset\b[^;|&\n]*--hard/,
     message:
-      "Command blocked: `git reset --hard` is disallowed. Other agents work in this tree concurrently and a hard reset wipes their uncommitted changes along with yours. Revert your own files with a path-scoped `git restore <path>` instead.",
+      "Command blocked: `git reset --hard` is disallowed. A hard reset wipes every uncommitted change in the directory, also those that are not yours. Revert your own files with a path-scoped `git restore <path>` instead.",
   },
   {
     matches: (c) => c.name === "git" && gitSubcommand(c.args) === "clean" && hasForceFlag(c.args),
     fallbackPattern: /\bgit\b[^;|&\n]*\bclean\b[^;|&\n]*(--force|\s-[A-Za-z]*f)/,
     message:
-      "Command blocked: forced `git clean` is disallowed. Other agents work in this tree concurrently and cleaning deletes their untracked files. Delete only the specific files you created, by path.",
+      "Command blocked: forced `git clean` is disallowed. It deletes every untracked file, also those that are not yours. Delete only the specific files you created, by path.",
   },
   {
     matches: (c) => c.name === "git" && pushesObjectId(c.args),
     fallbackPattern: /\bgit\b[^;|&\n]*\bpush\b[^;|&\n]*\s\+?[0-9a-f]{4,40}:/i,
     message:
-      "Command blocked: pushing a raw commit id is disallowed; push the checked-out branch. A commit built outside the branch can carry stale copies of files over newer remote work. When the remote is ahead and changed files you publish, apply your change in a worktree at the fetched remote tip, verify it there, and publish from that worktree. A branch whose name is all hexadecimal pushes as `refs/heads/<name>:<ref>`.",
+      "Command blocked: pushing a raw commit id is disallowed; push the checked-out branch. A commit built outside the branch can carry stale copies of files over newer remote work. When the remote is ahead, merge its tip into HEAD, verify the files that the merge changed, and push `HEAD:<branch>`. A branch whose name is all hexadecimal pushes as `refs/heads/<name>:<ref>`.",
   },
 ];
 

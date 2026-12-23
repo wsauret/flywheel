@@ -3,7 +3,7 @@ description: Use when finalizing kept experiments into clean, reviewable branche
 attended: true
 agents:
   - explorer
-direct-output: Report the audit findings and any override, the branches created, what each contains, the overall metric improvement, whether the experiment worktree was removed or why it stays, and the cleanup commands directly in chat.
+direct-output: Report the audit findings and any override, the branches created, what each contains, the overall metric improvement, any part that is unfinished, and the cleanup commands directly in chat.
 ---
 
 # Finalize Experiments
@@ -35,11 +35,11 @@ The script creates one branch per group from the merge-base, verifies the union 
 
 ## Step 4: Leave the experiment worktree
 
-Do this step only when the text after this method names a worktree that this experiment owns. When finalize.sh did not create every branch, keep the worktree and say in your report why it stays. Otherwise call `change_directory` with the project root that the text names, alone in its message. Then remove the worktree through the skill tool: `skill` with `action:"child-run"`, `skill_id:"experiment-finalize"`, `script:"remove-worktree"`, and `input` set to `{ "worktree": "<worktree path>" }`. Flywheel removes it without force only when finalize.sh created every branch of it in this chat, stashed nothing, and the worktree holds nothing that a finalize branch does not hold; otherwise it keeps the worktree and answers why. Report its answer. Never push the experiment branch; it stays local.
+Do this step only when the text after this method names a worktree that this experiment owns. When finalize.sh did not create every branch, keep the worktree, record its path and the reason in your checkpoint, and report which branches are missing. Otherwise call `change_directory` with the project root that the text names, alone in its message. Then remove the worktree through the skill tool: `skill` with `action:"child-run"`, `skill_id:"experiment-finalize"`, `script:"remove-worktree"`, and `input` set to `{ "worktree": "<worktree path>" }`. Flywheel removes it without force only when finalize.sh created every branch of it in this chat, stashed nothing, and the worktree holds nothing that a finalize branch does not hold; otherwise it keeps the worktree and answers why. Record that answer in your checkpoint, and tell the person only what is unfinished. Never push the experiment branch; it stays local.
 
 ## Step 5: Report
 
-Report the audit findings and any override, the branches created and what each contains, the overall metric improvement (baseline to best), whether the experiment worktree was removed or why it stays, the cleanup commands from the script's summary, and any untried ideas from your session notes.
+Report the audit findings and any override, the branches created and what each contains, the overall metric improvement (baseline to best), any part that is unfinished, the cleanup commands from the script's summary, and any untried ideas from your session notes.
 
 ## Edge cases
 

@@ -6,10 +6,19 @@ WRITING:
 
 ---
 
+{{if:bash&skill:worktree-lifecycle}}
+WORKTREES:
+- Every change to a Git repository is made in a worktree. The project's own checkout only follows its published branch, so never edit a file that Git tracks there unless the person asks for exactly that. When you are the chat agent, load `worktree-lifecycle` before your first edit: you create the worktree, move into it, start your agents in it, publish from it, bring the project's checkout up to date, and remove it.
+- An agent that another agent started creates, merges, and removes no worktree. It works in the directory that it was started in, also when that is the project's checkout.
+- Worktrees coordinate agents and are of no interest to the person. Do not mention them to the person or ask about them.
+
+---
+
+{{end}}
 COMMITS:
 {{if:bash}}
 - A repository-changing unit is complete only when relevant verification passes and the unit is committed and pushed. Publish each unit before starting another unit or reporting completion. When the user did not request a pull request, publish with `commit + push` without asking for a publication-mode decision.
-- Run the repository's standard gates first. If unrelated concurrent work makes a global gate fail, prove that the failure is unrelated, run the narrowest relevant tests and lint or type checks for the unit's changed files, then publish the unit. Unrelated concurrent failures are not blockers. Do not fix or include unrelated files. When a build fails on another agent's uncommitted work, build and verify from a separate worktree at your own commit.
+- Run the repository's standard gates first. A gate that also fails at the destination's tip without your change is not a blocker: prove that, run the narrowest relevant tests and lint or type checks for the unit's changed files, then publish the unit.
 {{end}}
 {{if:!persona:ship|!bash}}
 - One commit per unit: the unit's supporting refactors and tests ride in its commit, and the type comes from the unit's user-facing outcome.

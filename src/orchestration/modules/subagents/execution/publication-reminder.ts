@@ -81,5 +81,5 @@ export const publicationReminder: NonNullable<ModuleAgentTasks["completionRemind
   if (!fresh.length) return undefined
   const ids = [...new Set(fresh.map(({ runId }) => runId))].join(",")
   const problems = [...new Set(fresh.map(({ reason }) => reason))].join("\n")
-  return `[publication recovery: ${ids}] Publication is unverified. Do not finish. Resolve the problem and delegate publication again before reporting completion. Include concurrent edits in whole selected files. Do not repeat a failed action without progress. If no permitted recovery remains, ask for the exact decision needed.\n${problems}`
+  return `[publication recovery: ${ids}] Publication is unverified. Do not finish. Resolve the problem and delegate publication again before reporting completion. Do not repeat a failed action without progress. If no permitted recovery remains, ask for the exact decision needed.\n${problems}`
 }

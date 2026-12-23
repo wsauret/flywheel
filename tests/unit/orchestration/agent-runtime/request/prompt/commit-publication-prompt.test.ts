@@ -15,9 +15,8 @@ const COMMIT_MARKERS = [
   "Publish each unit before starting another unit or reporting completion.",
   "publish with `commit + push` without asking for a publication-mode decision",
   "Run the repository's standard gates first.",
-  "If unrelated concurrent work makes a global gate fail, prove that the failure is unrelated",
+  "A gate that also fails at the destination's tip without your change is not a blocker: prove that",
   "run the narrowest relevant tests and lint or type checks for the unit's changed files, then publish the unit.",
-  "Unrelated concurrent failures are not blockers.",
 ] as const;
 const COMMIT_MESSAGE_RULES = [
   "One commit per unit: the unit's supporting refactors and tests ride in its commit",
@@ -61,5 +60,18 @@ describe("commit publication prompt contract", () => {
       expect(render(true, true)).not.toContain(rule);
     }
     for (const marker of COMMIT_MARKERS) expect(render(true, true)).toContain(marker);
+  });
+
+  // The rule sends a chat to the worktree method, so it renders only where the shell and that skill exist (PI-AGENT-178).
+  it("requires worktrees, owned by the chat and hidden from the person, only where an agent can load the method", () => {
+    const render = (terms: readonly string[]) => renderSystemPrompt(buildSystemPrompt(promptOptions({
+      corePrompt: "core", engineeringDoctrine, promptKind: "chat", tools: [], capabilities: (term) => terms.includes(term),
+    })));
+    const rule = render(["bash", "skill:worktree-lifecycle"]);
+    expect(rule).toContain("Every change to a Git repository is made in a worktree.");
+    expect(rule).toContain("load `worktree-lifecycle` before your first edit");
+    expect(rule).toContain("An agent that another agent started creates, merges, and removes no worktree.");
+    expect(rule).toContain("Do not mention them to the person or ask about them.");
+    for (const terms of [["bash"], ["skill:worktree-lifecycle"]]) expect(render(terms)).not.toContain("WORKTREES:");
   });
 });

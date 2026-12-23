@@ -40,7 +40,7 @@ export function availableToolNames(toolNames: readonly string[], composition: Fi
 
 const GIT_DISCIPLINE = `## Git Discipline
 
-You know what you changed: track the files you touch yourself and report that list in your handoff. Do not run git status, git diff, git log, or git stash to discover, confirm, or protect changes. The working tree may hold other agents' concurrent work; preserve it by avoiding files outside your assignment, not by surveying the tree. Consult git only when your assignment explicitly requires git state. Never rebuild a prior state (worktree, checkout, stash) to manufacture red-run evidence; when a required red run cannot fail because the change already exists, say so in your handoff instead.`;
+You know what you changed: track the files you touch yourself and report that list in your handoff. Do not run git status, git diff, git log, or git stash to discover, confirm, or protect changes. Your parent can run other agents in the same directory, so change only the files of your assignment. Your parent owns that directory: create no worktree, and do not commit or push unless your assignment says so. Consult git only when your assignment explicitly requires git state. Never rebuild a prior state (checkout, stash) to manufacture red-run evidence; when a required red run cannot fail because the change already exists, say so in your handoff instead.`;
 
 /** The git discipline of an agent that can change files and run git through
  *  its shell, whose premise is that the agent knows its own changes, or

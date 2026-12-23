@@ -117,7 +117,7 @@ describe("experiment skill packages", () => {
     expect(finalize.body).toContain("call `change_directory` with the project root that the text names, alone in its message")
     expect(finalize.body).toContain('`script:"remove-worktree"`, and `input` set to `{ "worktree": "<worktree path>" }`')
     expect(finalize.body).not.toContain("worktree remove")
-    expect(finalize.body).toContain("keep the worktree and say in your report why it stays")
+    expect(finalize.body).toContain("keep the worktree, record its path and the reason in your checkpoint")
     expect(finalize.body).toContain("Never push the experiment branch")
     const gaming = readFileSync(join(EXPERIMENT_SKILLS, "experiment-finalize", "references", "gaming-audit.md"), "utf8")
     for (const trick of ["Hardcoded outputs", "Lookup tables keyed by input", "Timer or clock manipulation", "Grader or benchmark detection", "Skipped cases", "Loosened numerical tolerances or weakened checks", "Special-casing benchmark inputs or case names", "New outside dependencies", "Anti-gaming rules", "Hard gates"]) {

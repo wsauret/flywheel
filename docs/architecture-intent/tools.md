@@ -106,8 +106,8 @@ Attribution receives only mutations whose durable publication settled, as one im
 ## ARCH-TOOLS-020: Only a declared mutating shell command lands its file changes
 
 A command declared as mutating runs in a private copy of the project as it was when it started. An interrupted command lands nothing. Any other lands only its accepted file-content changes, with the real project root wherever it wrote the copy's root, and removes each directory it removed once that directory is empty. Its evidence names each removed directory once and records, at every settlement, its writes to the session's own folder, which it shares and never publishes. A plain shell command, and every command of a headless runtime, writes in place and enters no file-change record or attribution.
-Because: A private copy is the only way that another agent's concurrent writes never appear in the command or get attributed to it.
-Not: Diffing the shared working tree after a command, which attributes concurrent work to it.
+Because: Agents of one chat can share a worktree, and a private copy is the only way that another agent's concurrent writes never appear in the command or get attributed to it.
+Not: Diffing the worktree after a command, which attributes concurrent work to it.
 
 ## ARCH-TOOLS-053: A session reuses its mutating-command copy only from a clean, settled state
 
@@ -298,7 +298,7 @@ Not: a first call that always returns the contract.
 
 ## ARCH-TOOLS-060: The runtime reminds an agent of each worktree it left
 
-The command analyzer records each Git worktree that a session's commands create. When that session ends its turn or hands off while such a worktree still exists, the runtime names it once. It names the worktree once more when it becomes published: clean, with every commit on a remote branch. A worktree that contains the session's execution directory is named only once it is published, and that reminder directs the agent to move out first. The owner then removes it or states why it stays.
+The command analyzer records each Git worktree that a session's commands create. When that session ends its turn or hands off while such a worktree still exists, the runtime names it once. It names the worktree once more when it becomes published: clean, with every commit on a remote branch. A worktree that contains the session's execution directory is named only once it is published, and that reminder directs the agent to move out first. The agent then removes it or records why it stays: in its handoff, or, for a chat, in its checkpoint.
 
 ## ARCH-TOOLS-062: The runtime reminds an agent of large scratch it left
 

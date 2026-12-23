@@ -137,7 +137,7 @@ describe("persona tool grants", () => {
     expect(skillContext[0]).toContain("# Ship Changes");
     expect(skillContext[0]).not.toContain("# Verification");
     expect(skillContext[0]).toContain("Use this method directly or through the Ship subagent");
-    expect(skillContext[0]).toContain("The supplied whole-file group is the publication unit, including concurrent edits");
+    expect(skillContext[0]).toContain("The supplied whole-file group is the publication unit. ");
     expect(ship.systemPrompt).toContain("files to publish and a short summary of user intent and implemented design");
     expect(ship.systemPrompt).toContain("write the commit message yourself");
     expect(ship.systemPrompt).toContain("Do not request verification evidence");

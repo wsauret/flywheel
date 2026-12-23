@@ -120,11 +120,19 @@ Flywheel agents preserve durable memory that users mark as protected. Each memor
 
 ## PI-AGENT-008: Completed repository work is published
 
-Flywheel agents verify, commit, and push each repository-changing unit before starting another unit or reporting completion. Chat owns publication until the destination contains the verified change, the person cancels, or no permitted recovery remains. When standard gates fail only because of proven unrelated concurrent changes, agents use relevant unit-scoped verification and continue publication. When remote commits change a selected file, the agent verifies its change again on the remote tip before publishing.
+Flywheel agents verify, commit, and push each repository-changing unit before starting another unit or reporting completion. Chat owns publication until the destination contains the verified change, the person cancels, or no permitted recovery remains. When a standard gate also fails at the destination without the change, agents prove that, use relevant unit-scoped verification, and continue publication. When remote commits change a selected file, the agent verifies its change again on the remote tip before publishing.
 
 ## PI-AGENT-071: Ship publishes delegated changes
 
-After verification and review, the working agent sends Ship its changed files and a short summary of intent and implementation. It does no Git analysis and writes no commit message. Ship publishes whole selected files, including concurrent edits. Flywheel verifies the destination and reports an unsuccessful publication separately from agent completion. Ship inspects changes, writes the commit message, commits and pushes. It does not repeat verification, separate changes by author, select hunks, or isolate edits in worktrees.
+After verification and review, the working agent sends Ship its changed files and a short summary of intent and implementation. It does no Git analysis and writes no commit message. Ship publishes whole selected files. Flywheel verifies the destination and reports an unsuccessful publication separately from agent completion. Ship inspects changes, writes the commit message, commits and pushes. It does not repeat verification, select hunks, or create worktrees.
+
+## PI-AGENT-178: Agents change repositories in worktrees that the person never deals with
+
+Every change that an interactive chat or its agents make to a Git repository is made in a worktree. The chat starts in the project's checkout, creates the worktree, moves into it, starts its agents there or in further worktrees that it creates, publishes from it, and removes it. Agents do not mention worktrees to the person or ask about them. A chat works in place in a directory without Git history, on files that Git ignores, and when the person asks for uncommitted changes in their checkout. An unattended run works in place.
+
+## PI-AGENT-179: Published work arrives in the project's checkout
+
+The project's checkout only follows its published branch. Except for a pull request, a change is delivered when that checkout has it. The chat never discards the person's own uncommitted edits there. When they overlap with the change, it tells the person which files overlap and what the choices are.
 
 ## PI-AGENT-009: Runtime steering stays private
 

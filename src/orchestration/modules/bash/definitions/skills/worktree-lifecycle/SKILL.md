@@ -1,41 +1,73 @@
 ---
-description: Use when creating or adopting a Git worktree.
+description: Use when a chat will change a Git repository.
+attended: true
 related: ship
 ---
 
 # Worktree Lifecycle
 
-A worktree is temporary isolation, not disposable work. Preserve ownership, destination, and every diff until it is on a remote branch, and, when the work integrates, until integration is proved.
+Every change to a Git repository is made in a worktree, and the project's own checkout only follows its published branch. The chat agent owns each worktree from creation to removal, for itself and for the agents that it starts. An agent that another agent started creates no worktree: it works in the directory that it was started in and hands back the files that it changed.
 
-## Input and ownership
+The person never deals with this. Do not mention a worktree, its path, a detached commit, or a merge in a message to the person. Name each file by its path in the project.
 
-Start with create or adopt action, canonical path, branch or base, intended destination, integration method, and owner. Record these before mutation. Require Bash and Git before mutation, use a stable sibling path, and never overwrite existing work or place a worktree in disposable session storage.
+## When to work in place
 
-A check-only worktree is detached at one commit and exists only to run gates, for example when the shared checkout cannot build. You may copy uncommitted files into it. It holds no work of its own, so its creator removes it before handoff.
+Work in the project's checkout only when one of these is true:
 
-## Method
+- It is not a Git repository, or it has no commit yet.
+- Git ignores every file that you change.
+- The person asked for uncommitted changes in their checkout.
 
-1. Create or adopt the worktree and keep its ownership record current. Create a new worktree from a freshly fetched destination tip. In a new worktree, install dependencies from the lockfile before the first gate. Post the full absolute path of the worktree to the user as soon as it exists, so that they can open it in a file manager and inspect its files and diffs.
-2. Keep work durable through commits or an explicit handoff before the owner exits.
-3. After a rebase with conflicts, compare the old and new commits with `git range-diff` and confirm that each change from the destination side in the conflicted files survives.
-4. Before final verification, fetch the destination and rebase onto its tip. When the base changed, run the gates again, because verification on the old base does not cover the rebased tree.
+When Flywheel or you already created the worktree that the chat is in, use that one.
+
+## Start
+
+1. Fetch. The destination is the branch that the project's checkout is on, at its normal push target. For a requested pull request, it is a new feature branch from the base that the person named.
+2. Create the worktree beside the repository's top-level directory: `git worktree add --detach <repository>-<task> <base>`. The base is the destination's remote tip. It is the local branch instead when the repository has no remote or the local branch has commits that the remote tip lacks. Never overwrite an existing directory, and never put a worktree in disposable session storage.
+3. The new worktree holds no uncommitted and no ignored file. When the request builds on uncommitted changes in the project's checkout, copy those files in and keep a second copy of each in your scratchpad. Copy in each ignored file that the work needs, such as a local environment file, and install dependencies from the lockfile.
+4. Call `change_directory` with the project's directory in the worktree, which is a subdirectory when the project is one. The agents that you start next start there.
+5. Record the worktree's path, the project's checkout, and the destination in your checkpoint, so that you can continue after a restart.
+
+Use one worktree for all the work of the chat. After you publish a unit, start the next one in the same worktree from the new destination tip.
+
+## Agents that you start
+
+Agents that work one after another, or on files that do not overlap, share your worktree. Give units that run at the same time and change the same files, or that each need gates of the whole tree, one worktree each: create it, and start the agent with `cwd` set to its path. When such an agent finishes, verify its change, commit it there, and merge that commit into your worktree.
+
+## Publish
+
+1. Verify the change in the worktree. Then restore or delete each file that you copied in, do not publish, and did not change, because it blocks integration and removal.
 {{if:persona:ship&type:general}}
-5. When publication is required, dispatch `ship` once without forked history in the existing worktree. Send the files to publish and a short summary of user intent and implemented design. Add a destination only when it differs from the normal push target. Keep integration and cleanup ownership in the parent, consume Ship's publication evidence, then resume destination integration and cleanup. When the parent's integration advances the remote destination, bring that branch's local checkout to the new tip with `git merge --ff-only`; when Git refuses, leave that checkout untouched.
+2. Dispatch `ship` once without forked history from the worktree. Send the files to publish, a short summary of user intent and implemented design, and the destination's remote and branch.
 {{end}}
 {{if:persona:ship&!type:general}}
-5. When publication is required, dispatch `ship` once in the existing worktree. Send the files to publish and a short summary of user intent and implemented design. Add a destination only when it differs from the normal push target. Keep integration and cleanup ownership in the parent, consume Ship's publication evidence, then resume destination integration and cleanup. When the parent's integration advances the remote destination, bring that branch's local checkout to the new tip with `git merge --ff-only`; when Git refuses, leave that checkout untouched.
+2. Dispatch `ship` once from the worktree. Send the files to publish, a short summary of user intent and implemented design, and the destination's remote and branch.
 {{end}}
 {{if:!persona:ship}}
-5. When publication is required, publish the selected files yourself from the existing worktree: commit them whole and push the branch to the destination, adding a destination only when it differs from the normal push target. Keep the commit and the pushed remote ref as publication evidence, then resume destination integration and cleanup. When the parent's integration advances the remote destination, bring that branch's local checkout to the new tip with `git merge --ff-only`; when Git refuses, leave that checkout untouched.
+2. Commit the changed files whole in the worktree, merge a newer destination tip, and push with `git push <remote> HEAD:<branch>`.
 {{end}}
-6. Consume fresh verification evidence. Run only lifecycle-specific clean-state and destination-containment proofs here.
-7. Prove ancestry where applicable with `git merge-base --is-ancestor <commit> <destination>`.
-8. Remove the owned worktree once it holds no unpublished work: `git status --porcelain --untracked-files=all` lists nothing in it, and `git rev-list --count HEAD --not --remotes` prints 0, so every commit is on a remote branch and `git worktree add <path> <branch>` restores it. When its job is to integrate, remove it only after integration proof. Before you remove it, check its ignored files: dependency installs, caches, and build output can go, and you move out any other ignored file that you still need. Use `git worktree remove <path>` without force. A check-only worktree is integrated when every path that `git status --porcelain` lists in it is byte-identical to the published commit or to the shared checkout; remove that worktree only with `git worktree remove --force <path>`.
+3. When the destination moved and integration changed a file that you publish, verify again on the integrated commit before the push. After a rebase with conflicts, compare the old and new commits with `git range-diff` and confirm that each change from the destination side in the conflicted files survives.
+4. When the repository has no remote, commit in the worktree yourself. That commit takes the place of the published one in the next section.
 
-## Stop and result
+## Update the project's checkout
 
-Remove every worktree you created before you hand off or report. Never pass one to a parent or the person. Keep a worktree only when it holds unpublished work, which is an uncommitted or untracked change or a commit on no remote branch, and then state in the report why it stays. Report the full absolute path, branch, owner, destination, publication or handoff state, integration proof, cleanup state, and remaining action.
+The change is delivered only when the project's checkout has it. Skip this section for a pull request.
+
+1. Fetch. Check that the checkout is still on the destination branch. When it is on another branch, leave it and tell the person which branch has the change.
+2. Run `git -C <project> merge --ff-only <remote>/<branch>`, or name your own commit when there is no remote.
+3. When Git refuses because the branch has commits that the published tip lacks, merge that branch into your worktree, verify, publish again, and repeat from step 1.
+4. When Git refuses because uncommitted files are in the way, check each file that it names. A file is safe to replace when it is byte-identical to the published tip, or when you published it and it is byte-identical to the copy that you kept in your scratchpad at the start. Run `git restore` on a safe tracked file, delete a safe untracked file, and merge again.
+5. Any other file holds the person's own edits. Leave the checkout as it is, and tell the person which of their files has edits that overlap with the published change, and what each choice does. Do not report the work as complete without this.
+6. Prove the result with `git -C <project> merge-base --is-ancestor <published commit> HEAD`.
+
+## Remove
+
+Remove every worktree that you created before you report. First call `change_directory` with the project's checkout.
+
+A worktree can go when `git status --porcelain --untracked-files=all` lists nothing in it, and `git rev-list --count HEAD --not --remotes` prints 0, or, without a remote, the project's branch contains its HEAD. Move out any ignored file that you still need; dependency installs, caches, and build output can go. Use `git worktree remove <path>` without force.
+
+Keep a worktree only while it holds unpublished work. Then keep its path and the reason in your checkpoint, and tell the person what is unfinished, in terms of the work.
 
 ## Failure and recovery
 
-Missing Bash or Git blocks before mutation. Any uncommitted or untracked change, commit on no remote branch, uncertain owner, publication failure, or missing integration proof of work whose job is to integrate preserves the worktree and branch. Never reset, stash, clean, or use checkout-based recovery, and never force removal of a worktree other than an integrated check-only one. After restart, rediscover the path, branch, and commit, then resume the first incomplete lifecycle step.
+An uncommitted or untracked change, a commit that is on no remote branch, or a failed publication preserves the worktree. Never reset, stash, clean, or force removal. After a restart, read the path and the destination from your checkpoint or from `git worktree list`, then continue at the first step that is not done.
