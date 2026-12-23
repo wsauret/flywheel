@@ -56,7 +56,7 @@ describe("loadConfig: file read errors", () => {
   it.skipIf(!POSIX_FAILURE_STAGING)("throws ConfigLoadError with FILE_READ_ERROR code for unreadable file", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-test-"));
     const tmpFile = path.join(tmpDir, "unreadable.toml");
-    fs.writeFileSync(tmpFile, "[roles.chat]\nmodel = 'test'");
+    fs.writeFileSync(tmpFile, "[profiles.default.roles.chat]\nmodel = 'test'");
     fs.chmodSync(tmpFile, 0o000);
 
     try {
@@ -153,14 +153,13 @@ describe("loadConfig: strict diagnostics", () => {
     }
   });
 
-  it("accepts dynamic records and normalizes retired roots before strict decoding", () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-config-retired-"));
+  it("accepts dynamic records", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-config-records-"));
     const tmpFile = path.join(tmpDir, "flywheel.toml");
-    fs.writeFileSync(tmpFile, 'disabled_modules = []\n[queue]\nmax_steps = 7\n[keybindings]\n"ctrl+x" = "quit"\n');
+    fs.writeFileSync(tmpFile, 'disabled_modules = []\n[keybindings]\n"ctrl+x" = "quit"\n');
     try {
       const result = loadConfig(tmpFile, {}, tmpDir);
       expect(result.config.modules.length).toBeGreaterThan(0);
-      expect(result.config.workflow.max_attempts).toBe(7);
       expect(result.config.keybindings["ctrl+x"]).toBe("quit");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -198,20 +197,20 @@ describe("loadConfig: warnings reach the global log", () => {
       `[profiles.personal.roles.${sentinel}]`,
       'model = "gpt-5.4"',
       "",
-      `[profiles.personal.roles."step.${sentinel}"]`,
+      "[profiles.personal.roles.chat]",
       'model = "gpt-5.4"',
-      'provider = "anthropic_api"',
+      `${sentinel} = true`,
     ].join("\n");
     fs.writeFileSync(tmpFile, invalid);
     const warn = spyOn(Log.create({ service: "config" }), "warn");
     try {
       const { warnings } = loadConfig(tmpFile, {});
-      expect(warnings).toHaveLength(3);
+      expect(warnings).toHaveLength(2);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(warn.mock.calls)).not.toContain(sentinel);
       expect(warn.mock.calls[0]).toEqual([
         "Configuration values were ignored or normalized",
-        { code: "config-normalized", warningCount: 3 },
+        { code: "config-normalized", warningCount: 2 },
       ]);
 
       warn.mockClear();

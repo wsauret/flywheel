@@ -1,18 +1,16 @@
 /** The one guarded claimant of an answered typed decision.
  *
- *  Two surfaces need the same authority: a global managed-skill mutation and a
- *  model-originated workflow launch. Both read the answered interaction from the
- *  session aggregate, verify that the recorded binding matches the intent the
- *  operation carries, verify that the user picked the declared approving choice,
- *  and then append one `agent_input.consumed` fact under an expected-sequence
- *  guard. The claim is the durable authority, so there is no approval table, no
- *  in-memory token set, and no per-surface consumed marker.
+ *  Two surfaces need the same authority: a model-originated workflow launch and
+ *  a definition override. Both read the answered interaction from the session
+ *  aggregate, verify that the recorded binding matches the intent the operation
+ *  carries, verify that the user picked the declared approving choice, and then
+ *  append one `agent_input.consumed` fact under an expected-sequence guard. The
+ *  claim is the durable authority, so there is no approval table, no in-memory
+ *  token set, and no per-surface consumed marker.
  *
- *  The two surfaces differ only in consumption policy. A global skill mutation is
- *  crash-idempotent: its claim id names the operation, so re-reading its own
- *  claim is a replay of the same work. A workflow launch is not idempotent: any
- *  consumed claim, including the same tool-call id after a publication failure,
- *  is refused, because the second launch would be a second workflow.
+ *  An answer authorizes one operation once. Any consumed answer is refused, also
+ *  for the claim id that consumed it, because a second launch after a
+ *  publication failure would be a second workflow.
  *
  *  Refusals are returned as typed reasons, not prose: each caller renders the
  *  wording its own surface promises the model. */
@@ -55,10 +53,6 @@ export interface DecisionClaimRequest {
   readonly interactionId: string
   /** Identity of the operation consuming this answer, recorded as the claim. */
   readonly claimId: string
-  /** `replayable`: this claim id may re-read its own consumed answer, so a
-   *  crash-interrupted idempotent operation finishes. `exactly-once`: any
-   *  consumed claim is refused. */
-  readonly consumption: "replayable" | "exactly-once"
   /** Why the recorded decision does not match this operation's intent, or
    *  undefined when it does. A wrong decision kind is a mismatch. The interaction
    *  the answer belongs to is supplied, so a caller that binds a conversation
@@ -67,7 +61,7 @@ export interface DecisionClaimRequest {
   readonly verify: (decision: AgentInputDecision, interaction: { readonly conversationId: string }) => string | undefined
 }
 
-export type DecisionInspectionRequest = Omit<DecisionClaimRequest, "writer">
+export type DecisionInspectionRequest = Omit<DecisionClaimRequest, "writer" | "claimId">
 
 /** Checks whether an answer is claimable without consuming it. A caller uses
  *  this before reversible preflight work, then uses claimAnsweredDecision at
@@ -90,7 +84,6 @@ export async function claimAnsweredDecision(request: DecisionClaimRequest): Prom
     const entry = (await loadAgentInputProjection(request.store, request.sessionId)).get(request.interactionId)
     const assessment = assessDecisionEntry(entry, request)
     if (assessment.kind === "refused") return assessment
-    if (entry?.kind === "answered" && entry.consumedBy !== undefined) return assessment
 
     const result = await request.writer.recordGuarded(
       agentInputConsumedFact({ interactionId: request.interactionId, claimId: request.claimId }),
@@ -113,9 +106,7 @@ function assessDecisionEntry(entry: AgentInputEntry | undefined, request: Decisi
   if (!approved(entry.answers[decision.question], decision.approve.choiceId)) {
     return refused({ kind: "rejected", answer: entry.answers[decision.question]?.text ?? "none" })
   }
-  if (entry.consumedBy === undefined) return { kind: "granted" }
-  const replay = request.consumption === "replayable" && entry.consumedBy === request.claimId
-  return replay ? { kind: "granted" } : refused({ kind: "consumed" })
+  return entry.consumedBy === undefined ? { kind: "granted" } : refused({ kind: "consumed" })
 }
 
 export interface VoidDecisionsRequest {

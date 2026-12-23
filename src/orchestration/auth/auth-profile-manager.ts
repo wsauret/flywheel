@@ -9,7 +9,7 @@ import { loadConfig, readCanonicalConfigFile } from "../config/loader.js";
 import { profileModuleSectionKeys } from "../config/schema/config-section.js";
 import { isRecord } from "../../infra/guards/record.js";
 import { CONFIG_DEFAULTS, type FlywheelConfig } from "../config/schema/schema.js";
-import { migrateRootProviderSettings, removeAuthProjectProfile, retireAuthProfileConfig, setAuthProjectProfile, type ConfigWriteResult } from "../config/writer.js";
+import { removeAuthProjectProfile, retireAuthProfileConfig, setAuthProjectProfile, type ConfigWriteResult } from "../config/writer.js";
 
 const DEFAULT_PROFILE = "default";
 const AUTH_PROFILE_ENV = "FLYWHEEL_AUTH_PROFILE";
@@ -87,15 +87,6 @@ export class AuthProfileManager {
   /** Resolve the effective profile without changing the auth store. */
   inspect(): AuthProfileResolution {
     return this.#resolve(this.#store.inspect());
-  }
-
-  /** Move the retired account-global provider settings under every auth profile while holding the canonical profile operation lock. */
-  async migrateProviderSettings(): Promise<ConfigWriteResult> {
-    return this.#store.withOperation((operation) => {
-      const stored = operation.list().map(({ id }) => id);
-      const profiles = stored.includes(DEFAULT_PROFILE) || operation.retirements()[DEFAULT_PROFILE] !== undefined ? stored : [DEFAULT_PROFILE, ...stored];
-      return migrateRootProviderSettings(profiles, this.#configLocation());
-    });
   }
 
   /** Admit the effective immutable profile directory. A missing implicit default

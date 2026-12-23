@@ -6,9 +6,7 @@ import * as path from "node:path"
 import { isRuntimeListening } from "../../../src/cli/account-service/runtime-attach.js"
 import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-identity-record.js"
 import { serveLaneFor } from "../../../src/infra/platform/cli-subprocess.js"
-import { accountServeRecordPath, accountServeSocketPath, projectWebTokenPath } from "../../../src/infra/platform/files/paths.js"
-import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlite-event-store.js"
-import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state.js"
+import { accountServeRecordPath, accountServeSocketPath, projectWebTokenPath, resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
 import { attachAccountProject, createIsolatedAccountRuntimeAttach, isolatedHubOrigin, joinIsolatedAccountService } from "./_account-service.js"
 import { removeWhenReleased } from "../../helpers/remove-when-released.js"
 import { socketTemporaryRoot } from "../../helpers/directories.js"
@@ -142,27 +140,11 @@ describe("account service socket runtime", () => {
     const projectRoot = path.join(TMP, "project-maintenance")
     fs.mkdirSync(path.join(projectRoot, ".git"), { recursive: true })
     const directories = { accountHome, userDataRoot, projectRoot, executionCwd: projectRoot }
-    // A store an earlier build left: rows of a retired family beside a live
-    // fact, and an index the schema retired.
-    const prepared = prepareWorkspaceState(directories)
-    const store = createSqliteEventStore(prepared.dbFile)
-    const retired = { aggregateId: "maintenance-probe", sessionId: "maintenance-probe", type: "file.read", version: 1, timestamp: 1, actor: "flywheel", payload: {} }
-    store.append(retired)
-    store.append(retired)
-    store.append({ ...retired, type: "test.fact" })
-    store.close()
-    prepared.generation.release()
-    const seeded = new Database(prepared.dbFile)
-    seeded.exec("create index event_parent_tool_fact_idx on event(aggregate_id, type, position)")
-    seeded.close()
-
-    const read = () => {
-      const db = new Database(prepared.dbFile, { readonly: true })
+    const dbFile = resolveEventStoreDbFile(projectRoot)
+    const storedTypes = () => {
+      const db = new Database(dbFile, { readonly: true })
       try {
-        return {
-          types: db.query<{ type: string }, []>("select type from event order by position").all().map((row) => row.type),
-          retiredIndex: db.query<{ name: string }, []>("select name from sqlite_master where type = 'index' and name = 'event_parent_tool_fact_idx'").get() !== null,
-        }
+        return db.query<{ type: string }, []>("select type from event order by position").all().map((row) => row.type)
       } finally {
         db.close()
       }
@@ -175,16 +157,13 @@ describe("account service socket runtime", () => {
       // The Learning corpus pass is the job's last step, and its completion
       // is a fact its lease writes through the same writer as every other step.
       const deadline = Date.now() + 30_000
-      let state = read()
-      while (!state.types.includes("skill.cleanup.completed") && Date.now() < deadline) {
+      let types = storedTypes()
+      while (!types.includes("skill.cleanup.completed") && Date.now() < deadline) {
         await Bun.sleep(50)
-        state = read()
+        types = storedTypes()
       }
-      expect(state.types).toContain("skill.cleanup.completed")
-      expect(state.types).toContain("skill.loads.snapshotted")
-      expect(state.types).not.toContain("file.read")
-      expect(state.types).toContain("test.fact")
-      expect(state.retiredIndex).toBe(false)
+      expect(types).toContain("skill.cleanup.completed")
+      expect(types).toContain("skill.loads.snapshotted")
     } finally {
       await client.dispose()
     }

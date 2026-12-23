@@ -315,9 +315,8 @@ function summarizeToolCalled(payload: Payload): string {
 }
 
 function summarizeToolCompleted(payload: Payload): string {
-  const status = typeof payload.outcome === "string" ? payload.outcome : payload.interrupted === true ? "interrupted" : payload.isError === true ? "error" : "ok"
   return [
-    `tool result ${status}`,
+    `tool result ${stringField(payload, "outcome")}`,
     `id=${stringField(payload, "toolUseId")}`,
     `bytes=${numberField(payload, "contentBytes")}`,
     `recovery=${stringField(payload, "fullContentPath")}`,
@@ -528,10 +527,10 @@ function formatUnavailable(
     result.detail,
     "",
     "systemPrompt:",
-    result.systemPrompt ?? "(not durably recorded)",
+    result.systemPrompt,
     "",
-    `tools (${result.tools?.length ?? 0}):`,
-    result.tools ? JSON.stringify(result.tools, null, 2) : "(not durably recorded)",
+    `tools (${result.tools.length}):`,
+    JSON.stringify(result.tools, null, 2),
   ].join("\n")
 }
 

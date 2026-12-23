@@ -7,7 +7,6 @@ import type { StartupDirectories } from "../../../src/infra/platform/files/direc
 import { globalConfigFile } from "../../../src/infra/platform/files/paths.js"
 import { isProcessAlive } from "../../../src/infra/platform/process-liveness.js"
 import { seedConfigDefaults } from "../../../src/orchestration/config/writer.js"
-import { migrateCapabilityModules } from "../../../src/orchestration/config/policy/module-selection-writer.js"
 import { readDefinitionOverrideBaselines } from "../../../src/workflows/definitions/override-baselines.js"
 
 import { withProjectRuntime as withRuntime } from "./_project-runtime.js"
@@ -24,20 +23,16 @@ describe.skipIf(process.platform !== "win32")("Windows production startup", () =
 
     mkdirSync(userDataRoot, { recursive: true })
     mkdirSync(projectRoot, { recursive: true })
-    writeFileSync(globalConfigFile(userDataRoot), 'features = ["skills"]\n')
+    writeFileSync(globalConfigFile(userDataRoot), 'disabled_modules = ["benchmark", "workflows"]\n')
     writeFileSync(systemPromptPath, "# Windows startup smoke override\n")
 
     try {
-      const migration = await migrateCapabilityModules({ userDataRoot })
-      expect(migration.write).toEqual({ ok: true })
       const seeded = seedConfigDefaults({ userDataRoot })
       expect(seeded).toEqual({ ok: true })
 
       const configPath = globalConfigFile(userDataRoot)
       const configText = readFileSync(configPath, "utf8")
-      expect(configText).not.toContain("features =")
-      expect(configText).toContain("disabled_modules =");
-      expect(configText).not.toContain('disabled_modules = ["skills"');
+      expect(configText).toContain('disabled_modules = ["development", "workflows"]')
       expect(configText).not.toContain("[providers.github_copilot]")
       expect(configText).not.toContain("monthly_credit_cap")
       expect(configPath).toBe(join(accountHome, ".flywheel", "flywheel.toml"))
@@ -60,9 +55,6 @@ describe.skipIf(process.platform !== "win32")("Windows production startup", () =
           const modules = await client.query({ type: "moduleSnapshot" })
           expect(modules.capabilities.capabilities).toContain("skills")
 
-          // This account states the legacy `features = ["skills"]`, and the
-          // migration reads it as the whole selection: every other capability
-          // module, `workflows` included, is written disabled.
           expect(modules.capabilities.capabilities).not.toContain("workflows")
           const catalog = await client.query({ type: "commandCatalog" })
           expect(catalog).not.toHaveProperty("workflows")

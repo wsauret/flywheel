@@ -20,11 +20,6 @@ const LEASE_IN_FLIGHT_KIND = "skill.cleanup.lease"
 const LEASE_IN_FLIGHT_KEY = "core"
 const COOLDOWN_IN_FLIGHT_KIND = "skill.cleanup.cooldown"
 
-/** Historical claim-family facts written before the lease moved off the log.
- *  Read only as latest-per-type probes so a lease an older binary still holds
- *  as facts keeps fencing this one during the transition. */
-const HISTORICAL_LEASE_FACT_TYPES = ["skill.cleanup.claimed", "skill.cleanup.renewed", "skill.cleanup.deferred", "skill.cleanup.completed"] as const
-
 const log = Log.create({ service: "skill-corpus-cleanup" })
 
 export type CoreManifest = readonly Readonly<SkillPackageManifestEntry>[]
@@ -178,11 +173,6 @@ function cooldownKey(coreIdentity: BundledCorpusIdentity): string {
   return `${coreIdentity.version}:${coreIdentity.sha256}:${coreIdentity.bytes}`
 }
 
-interface HistoricalFence {
-  readonly lease?: { readonly expiresAt: number }
-  readonly deferral?: CleanupDeferral
-}
-
 /** Owns the versioned project core-cleanup claim and completion authority.
  *
  *  Mutual exclusion is the in-flight compare-and-swap: every lease transition
@@ -208,36 +198,7 @@ export function createSkillCorpusCleanupState(deps: SkillCorpusCleanupStateDeps)
     const event = (await reader.readLatestByAggregateAndTypes(SKILL_CORPUS_CLEANUP_AGGREGATE_ID, ["skill.cleanup.completed"])).at(-1)
     if (!event) return undefined
     const fact = parseSkillFact({ type: event.type, version: event.version, actor: event.actor, payload: event.payload })
-    if (fact.type !== "skill.cleanup.completed" || !("coreManifest" in fact.payload)) return undefined
-    return { coreIdentity: fact.payload.coreIdentity, coreManifest: fact.payload.coreManifest }
-  }
-
-  /** The transition bridge: a lease or cooldown an older binary recorded as
-   *  facts still fences this binary until it settles or expires. Latest-
-   *  per-type probes are enough because only the newest transition can be
-   *  live, and this binary never writes the retired families back. */
-  const readHistoricalFence = async (at: number): Promise<HistoricalFence> => {
-    const probes = await reader.readLatestByAggregateAndTypes(SKILL_CORPUS_CLEANUP_AGGREGATE_ID, HISTORICAL_LEASE_FACT_TYPES)
-    const newest = (type: string): StoredFact | undefined => probes.findLast((event) => event.type === type)
-    const claimed = newest("skill.cleanup.claimed")
-    const renewed = newest("skill.cleanup.renewed")
-    const settledAt = Math.max(newest("skill.cleanup.deferred")?.position ?? -1, newest("skill.cleanup.completed")?.position ?? -1)
-    const candidate = [claimed, renewed].filter((event): event is StoredFact => event !== undefined).sort((left, right) => left.position - right.position).at(-1)
-    const liveLease = (): HistoricalFence["lease"] => {
-      if (!candidate || candidate.position <= settledAt) return undefined
-      const expiresAt = typeof candidate.payload.expiresAt === "number" ? candidate.payload.expiresAt : 0
-      return expiresAt > at ? { expiresAt } : undefined
-    }
-    const liveDeferral = (): CleanupDeferral | undefined => {
-      const deferred = newest("skill.cleanup.deferred")
-      if (!deferred || probes.some((event) => event.position > deferred.position)) return undefined
-      const coreIdentity = decodeIdentity(deferred.payload.coreIdentity)
-      const cooldownUntil = typeof deferred.payload.cooldownUntil === "number" ? deferred.payload.cooldownUntil : 0
-      return coreIdentity && cooldownUntil > at ? { coreIdentity, cooldownUntil } : undefined
-    }
-    const lease = liveLease()
-    const deferral = liveDeferral()
-    return { ...(lease ? { lease } : {}), ...(deferral ? { deferral } : {}) }
+    return fact.type === "skill.cleanup.completed" ? { coreIdentity: fact.payload.coreIdentity, coreManifest: fact.payload.coreManifest } : undefined
   }
 
   const ownsActiveLease = async (coreIdentity: BundledCorpusIdentity, token: string, at: number): Promise<{ readonly raw: string; readonly lease: CleanupLease } | undefined> => {
@@ -269,9 +230,7 @@ export function createSkillCorpusCleanupState(deps: SkillCorpusCleanupStateDeps)
         if (!force && sameCorpus(completed?.coreIdentity, coreIdentity) && sameManifest(completed?.coreManifest, coreManifest)) return { kind: "already-complete" }
         const cell = await readLeaseCell()
         if (cell?.lease && cell.lease.expiresAt > time) return { kind: "leased", expiresAt: cell.lease.expiresAt }
-        const fence = await readHistoricalFence(time)
-        if (fence.lease) return { kind: "leased", expiresAt: fence.lease.expiresAt }
-        const deferral = (await readDeferrals()).find((entry) => sameCorpus(entry.coreIdentity, coreIdentity)) ?? (fence.deferral && sameCorpus(fence.deferral.coreIdentity, coreIdentity) ? fence.deferral : undefined)
+        const deferral = (await readDeferrals()).find((entry) => sameCorpus(entry.coreIdentity, coreIdentity))
         if (!force && deferral && deferral.cooldownUntil > time) return { kind: "deferred", cooldownUntil: deferral.cooldownUntil }
         const token = nextToken()
         const expiresAt = time + SKILL_CORPUS_CLEANUP_LEASE_MS

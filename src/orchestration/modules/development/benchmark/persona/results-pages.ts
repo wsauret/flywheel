@@ -220,7 +220,7 @@ function cellToken(entry: Entry, task: RankingTask | undefined, corpus: RankingC
   if (!score || score.scorer === "trap" || score.scorer === "quality") return `?${stale}`;
   const opportunities = task?.opportunities ?? "?";
   if (score.scorer === "review") {
-    const severe = score.score.unsupportedSevereFindingCount ?? 0;
+    const severe = score.score.unsupportedSevereFindingCount;
     return `${score.score.caught.length}/${opportunities}${severe > 0 ? `+${severe}` : ""}${stale}`;
   }
   return `${score.score.caught.length}/${opportunities}${score.score.trapsAsserted.length > 0 ? "t" : ""}${stale}`;
@@ -273,7 +273,7 @@ function judgeMeasures(entries: readonly Entry[], tasks: ReadonlyMap<string, Ran
       caught += score.score.caught.length;
       opportunities += known;
     }
-    falseCount += score.scorer === "review" ? score.score.unsupportedSevereFindingCount ?? 0 : Number(score.score.trapsAsserted.length > 0);
+    falseCount += score.scorer === "review" ? score.score.unsupportedSevereFindingCount : Number(score.score.trapsAsserted.length > 0);
   }
   if (scored === 0) return { quality: "n/a", false: "n/a" };
   return {

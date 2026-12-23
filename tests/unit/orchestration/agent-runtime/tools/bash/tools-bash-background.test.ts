@@ -370,13 +370,13 @@ describe("bash tool: background commands under capability policy", () => {
   /** The real policy over a throwaway config file: admission, refusal wording,
    *  and a mid-flight disable all behave as they do in production. */
   async function withPolicy(
-    moduleIds: string,
+    disabled: readonly string[],
     run: (policy: ModulePolicy, dir: string) => Promise<void>,
   ): Promise<void> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-tools-bg-policy-"));
     try {
       const configPath = path.join(dir, "flywheel.toml");
-      await Bun.write(configPath, `modules = ${moduleIds}\n`);
+      await Bun.write(configPath, `disabled_modules = ${JSON.stringify(disabled)}\n`);
       await run((await startModulePolicy({ configPath })).policy, dir);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -384,7 +384,7 @@ describe("bash tool: background commands under capability policy", () => {
   }
 
   it("refuses a trailing-ampersand command before any environment, scratch, script, spawn, or registration effect", async () => {
-    await withPolicy('["skills"]', async (policy, dir) => {
+    await withPolicy(["background-commands"], async (policy, dir) => {
       const operations: string[] = [];
       const notifications: string[] = [];
       const spawn = ownedSpawnProbe();
@@ -426,7 +426,7 @@ describe("bash tool: background commands under capability policy", () => {
   });
 
   it("keeps a command admitted before the disable running, stoppable, and settling its registry ownership", async () => {
-    await withPolicy('["background-commands"]', async (policy, dir) => {
+    await withPolicy([], async (policy, dir) => {
       const exit = deferred<OwnedExit>();
       const notifications: string[] = [];
       const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => notifications.push(text) });
@@ -467,7 +467,7 @@ describe("bash tool: background commands under capability policy", () => {
   });
 
   it("runs a detached command on an admitted grant after Background Commands was disabled under it", async () => {
-    await withPolicy("[]", async (policy, dir) => {
+    await withPolicy(["background-commands"], async (policy, dir) => {
       const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
       const def = createBashDefinition({ ...bashExecution(registry), tmpDir: dir, operations: makeMockOps() });
       const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ pid: 5150 }));

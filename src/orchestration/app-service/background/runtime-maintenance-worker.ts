@@ -10,7 +10,7 @@ import { connectOwnedProcessBridge } from "../../../infra/owned-process-bridge.j
 import { resolveEventStoreDbFile } from "../../../infra/platform/files/paths.js"
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
 import type { AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
-import { INCREMENTAL_VACUUM_STEP_PAGES, pruneRetiredFactFamiliesThrough, pruneSupersededFactsThrough, readEventStoreSizeStats, readStoreUsage, type StoreUsage, type SupersededPlanBounds } from "../../session/persistence/storage/event-store-maintenance.js"
+import { INCREMENTAL_VACUUM_STEP_PAGES, pruneSupersededFactsThrough, readEventStoreSizeStats, readStoreUsage, type StoreUsage, type SupersededPlanBounds } from "../../session/persistence/storage/event-store-maintenance.js"
 import { eraseDeletedSessions } from "../../session/persistence/storage/deleted-session-erase.js"
 import { reclaimStoreExclusively } from "../../workspace-state/store-reclaim.js"
 import type { StorageReclaimOutcome } from "../../../protocol/store-reclaim.js"
@@ -20,7 +20,6 @@ import type { WorkerSelf } from "../../../infra/process/workers/bun-worker-rpc.j
 import { createProjectExecutionState } from "../project-state/project-execution-state.js"
 import type { ProjectStateClient } from "../project-state/project-state-client.js"
 import { connectProjectStateChannel } from "../project-state/project-state-channel.js"
-import { planFinalizedToolResultCheckpointPage } from "../../workspace-state/migrations/finalized-tool-result-checkpoints.js"
 import { runHistoryCorrectionScan } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 
 /* The jobs one maintenance Worker runs:
@@ -237,40 +236,7 @@ async function runStartupSteps(directories: StartupDirectories, launcher: Launch
     }
   }
   await runSerializedMaintenanceSteps(signal, [
-    contained("finalized tool result checkpoint maintenance failed", async () => {
-      const started = performance.now()
-      let afterRowid = 0
-      let retired = 0
-      let examined = 0
-      let longestTransactionMs = 0
-      for (;;) {
-        signal.throwIfAborted()
-        const plan = planFinalizedToolResultCheckpointPage(dbPath, afterRowid)
-        const page = await state.upkeep.retireFinalizedCheckpointPage({ afterRowid, ...plan })
-        retired += page.retired
-        examined += page.examined
-        longestTransactionMs = Math.max(longestTransactionMs, page.transactionMs)
-        afterRowid = page.afterRowid
-        if (page.complete) break
-        await Bun.sleep(15)
-      }
-      if (examined > 0) log.info("finalized tool result checkpoint maintenance done", {
-        retired, examined, longestTransactionMs, durationMs: performance.now() - started,
-      })
-    }),
-    contained("startup module maintenance failed before store maintenance", () => runModuleMaintenance("before-store", input)),
-    contained("retired event-store index drop failed", async () => {
-      const dropped = await state.upkeep.dropRetiredIndexes()
-      if (dropped > 0) log.info("retired event-store indexes dropped", { count: dropped })
-    }),
-    contained("startup event-store maintenance failed", async () => {
-      const result = await pruneRetiredFactFamiliesThrough(dbPath, (eventType) => state.upkeep.pruneRetiredFamilyChunk(eventType), signal)
-      log.info("startup event-store maintenance done", {
-        rowsDeleted: result.rowsDeleted,
-        deletedByType: Object.fromEntries(result.deletedByType.map((family) => [family.type, family.count])),
-      })
-    }),
-    contained("startup module maintenance failed after store maintenance", () => runModuleMaintenance("after-store", input)),
+    contained("startup module maintenance failed", () => runModuleMaintenance(input)),
     // The scan's payload reads run on this Worker's own connection; the
     // state Worker, the store's one writer, corrects each candidate
     // (ARCH-SUBSTRATE-048).

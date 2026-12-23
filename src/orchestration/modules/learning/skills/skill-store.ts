@@ -11,10 +11,10 @@
  *  umbrella that absorbed the content.
  *
  *  Reach is the second gate. A project write is autonomous. A global write
- *  changes what the user carries into every other project, so this boundary
- *  refuses it outright: it reaches the filesystem only through
- *  `global-skill-mutation`, which requires a typed, content-bound, single-use
- *  confirmation. A background origin can never obtain one. */
+ *  changes what the user carries into every other project, so it reaches the
+ *  filesystem only through `global-skill-mutation`, as a recoverable operation
+ *  bound to one interactive tool call. A direct restore has no such call and
+ *  refuses a global package, and a background origin is refused everywhere. */
 
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { basename, dirname } from "node:path";
@@ -113,16 +113,17 @@ function staleRefusal(plan: SkillMutationPlan): string | undefined {
   }
 }
 
-/** Why this boundary refuses a global write. Autonomous origins cannot ask,
- *  so they are named rather than pointed at the confirmation path. */
+/** Why a direct restore refuses a global package. A background origin is named
+ *  rather than pointed at the interactive route, which it may not take. */
 function refuseGlobalReach(origin: SkillWriteOrigin, plan: SkillMutationPlan): string | undefined {
   if (plan.reach !== "global") return undefined;
   if (origin.kind === "review" || origin.kind === "pruner") return refuseBackgroundGlobalWrite(origin.kind, plan.name);
-  return `Skill "${plan.name}" is a global package. A global change follows the user into every project, so it needs their explicit confirmation: prepare the mutation, ask with the returned proposal id, then repeat this call with confirmation_id.`;
+  return `Skill "${plan.name}" is archived in the global store, and this command restores only project skills. To restore it, ask the agent in a Flywheel chat to restore the global skill "${plan.name}": it calls skill_manage with action "restore" and reach "global".`;
 }
 
-/** No background actor can ask the user, so a global write from one is named
- *  rather than pointed at the confirmation path. */
+/** Why a background actor may not write globally. Only an interactive tool call
+ *  publishes a global change, so the refusal offers the project store or a
+ *  recommendation instead. */
 export function refuseBackgroundGlobalWrite(origin: "review" | "pruner", name: string): string {
   return `Skill "${name}" is a global package and this is a background ${origin}: no autonomous actor may create or change global skills. Write a project skill, or recommend the change in the reply.`;
 }

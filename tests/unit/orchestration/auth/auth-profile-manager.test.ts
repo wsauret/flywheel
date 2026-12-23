@@ -138,26 +138,6 @@ describe("AuthProfileManager", () => {
     expect(await manager.resolve()).toMatchObject({ id: "default", source: "default" });
   });
 
-  test("migrates one root Copilot cap to every stored profile plus synthetic Default", async () => {
-    const root = temporaryDirectory("auth-profile-manager-cap-migration-");
-    const configPath = join(root, "flywheel.toml");
-    const manager = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), configPath, env: {} });
-    await manager.create("Work");
-    writeFileSync(configPath, "# keep\n[providers.github_copilot]\nmonthly_credit_cap = false # authored\n\n[profiles.work]\ngit_ai_attribution = true\n\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = 1234\n");
-
-    expect(await manager.migrateProviderSettings()).toEqual({ ok: true });
-    const first = readFileSync(configPath, "utf8");
-    const parsed = Bun.TOML.parse(first);
-    expect(parsed).not.toHaveProperty("providers.github_copilot.monthly_credit_cap");
-    expect(parsed).toMatchObject({ profiles: {
-      default: { providers: { github_copilot: { monthly_credit_cap: 0 } } },
-      work: { providers: { github_copilot: { monthly_credit_cap: 1234 } } },
-    } });
-    expect(first).toContain("git_ai_attribution = true");
-    expect(await manager.migrateProviderSettings()).toEqual({ ok: true });
-    expect(readFileSync(configPath, "utf8")).toBe(first);
-  });
-
   interface ProjectProfiles { readonly [projectRoot: string]: string }
   test("resolves project bindings from the injected runtime config snapshot", async () => {
     const root = temporaryDirectory("auth-profile-manager-runtime-config-");

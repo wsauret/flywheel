@@ -116,7 +116,7 @@ export async function reclaimStoreExclusively(projectRoot: string): Promise<Stor
     const refusal = vacuumSpaceRefusal(vacuumSpaceNeeds(dbPath, usage))
     if (refusal) return { kind: "refused", reason: "disk-space", message: refusal }
     const erased = await eraseDeletedSessions(projectRoot, (sessionIds) => eraseDeletedSessionsStep(dbPath, sessionIds, EXCLUSIVE_ERASE_STEP_MS))
-    const retired = await pruneRetiredFactFamilies(dbPath)
+    const retired = pruneRetiredFactFamilies(dbPath)
     const superseded = pruneSupersededFacts(dbPath)
     vacuumEventStore(dbPath, { force: true })
     buildRequestIndex(dbPath)

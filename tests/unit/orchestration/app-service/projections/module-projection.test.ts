@@ -7,7 +7,7 @@ import { createRuntimeConfigOwner } from "../../../../../src/orchestration/confi
 import { decodeModuleState, type ModuleState } from "../../../../../src/orchestration/config/module-descriptor.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 
-const invalidState = decodeModuleState('modules = ["unknown-module"]')
+const invalidState = decodeModuleState('disabled_modules = ["unknown-module"]')
 const validState = decodeModuleState("")
 const temporaryDirectory = temporaryDirectories()
 
@@ -47,7 +47,7 @@ test("disposal waits for an active config refresh before releasing the projectio
 
 test("a config publication clears a repaired selection error even when the effective module IDs are unchanged", async () => {
   const configPath = join(temporaryDirectory("fw-module-repair-"), "flywheel.toml")
-  writeFileSync(configPath, '[self_improvement]\nenabled = "invalid"\n')
+  writeFileSync(configPath, 'disabled_modules = ["unknown-module"]\n')
   const runtimeConfig = await createRuntimeConfigOwner({ configPath, watch: false })
   const started = await startModulePolicy({ configPath }, runtimeConfig)
   const settled = Promise.withResolvers<void>()
@@ -61,7 +61,7 @@ test("a config publication clears a repaired selection error even when the effec
   })
   try {
     const modules = projection.view().moduleIds
-    expect(projection.view().error).toContain("self_improvement.enabled")
+    expect(projection.view().error).toContain("unknown-module")
     writeFileSync(configPath, "")
     await runtimeConfig.refresh()
     await settled.promise

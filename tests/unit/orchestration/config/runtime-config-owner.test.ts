@@ -6,9 +6,9 @@ import { temporaryDirectories } from "../../../helpers/directories.js";
 import { installCustomProviders } from "../../../helpers/custom-providers.js";
 import { publishCustomProvidersFromConfig } from "../../../../src/orchestration/config/custom-providers.js";
 import { CONFIG_VALUE_ABSENT, createRuntimeConfigOwner, type RuntimeConfigOwnerOptions } from "../../../../src/orchestration/config/runtime-config-owner.js";
-import { ConfigPublicationError, withConfigOwnership } from "../../../../src/orchestration/config/config-file.js";
-import { AuthProfileStore } from "../../../../src/infra/providers/auth/store/auth-profile-store.js";
-import { resolveRoles } from "../../../../src/orchestration/config/models/role-resolution.js";
+import { ConfigPublicationError, publishedConfigIdentity, withConfigOwnership } from "../../../../src/orchestration/config/config-file.js";
+import { startModulePolicy } from "../../../../src/orchestration/config/policy/module-policy.js";
+import { DEFAULT_MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js";
 
 // Custom providers publish into a process-wide registry that every module
 // composition in this process reads; a test that publishes clears it, so
@@ -24,115 +24,61 @@ function fixture() {
 }
 
 describe("RuntimeConfigOwner", () => {
-  it.each([
-    ['[roles.chat]\nmodel = "retired-model"\n', "config-root-roles-retired"],
-    ['[model_efforts]\n"gpt-6-luna" = "high"\n', "config-model-efforts-retired"],
-    ['[roles.chat]\nmodel = "retired-model"\n[model_efforts]\n"gpt-6-luna" = "high"\n', "config-model-efforts-retired"],
-  ])("retires obsolete tables before first publication and after an external edit: %s", async (retired, code) => {
+  it("rewrites retired values once, before the first publication and after an external edit", async () => {
     const test = fixture();
-    const warning = spyOn(Log.create({ service: "config" }), "warn");
-    const siblings = 'show_thinking = true\n[profiles.personal.roles.chat]\nmodel = "gpt-6-luna"\neffort = "low"\n[profiles.other]\nallow_training_routes = true\n';
-    writeFileSync(test.configPath, `${siblings}${retired}`);
+    const retired = '# mine\ntheme = "codex" # chosen\ndisabled_modules = ["benchmark", "mcp"]\n\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = false # off\n';
+    const current = '# mine\ntheme = "twilight" # chosen\ndisabled_modules = ["development", "mcp"]\n\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = 0 # off\n';
+    writeFileSync(test.configPath, retired);
     const owner = await createRuntimeConfigOwner({ configPath: test.configPath, env: {}, watch: false });
     try {
-      expect(Bun.TOML.parse(readFileSync(test.configPath, "utf8"))).not.toHaveProperty("roles");
-      expect(owner.snapshot().config.profiles.personal?.roles.chat?.model).toBe("gpt-6-luna");
-      expect(owner.snapshot().config.profiles.other?.allow_training_routes).toBe(true);
-      expect(owner.snapshot().config.show_thinking).toBe(true);
-      expect(owner.snapshot().config.profiles.personal?.roles.chat?.effort).toBe("low");
-      expect(owner.snapshot().config).not.toHaveProperty("model_efforts");
-      expect(warning.mock.calls.filter(([, fields]) => fields?.code === code)).toHaveLength(1);
+      expect(readFileSync(test.configPath, "utf8")).toBe(current);
       const first = owner.snapshot();
-      await owner.refresh();
-      expect(owner.snapshot()).toBe(first);
-      writeFileSync(test.configPath, `${siblings}${retired}`);
-      await owner.refresh();
-      expect(Bun.TOML.parse(readFileSync(test.configPath, "utf8"))).not.toHaveProperty("roles");
-      expect(owner.snapshot()).toBe(first);
-      expect(warning.mock.calls.filter(([, fields]) => fields?.code === code)).toHaveLength(2);
-      await owner.refresh();
-      expect(warning.mock.calls.filter(([, fields]) => fields?.code === code)).toHaveLength(2);
-    } finally { warning.mockRestore(); await owner.dispose(); }
-  });
+      expect(first.status.kind).toBe("valid");
+      expect(first.warnings).toEqual([]);
+      expect(first.config.theme).toBe("twilight");
+      expect(DEFAULT_MODULE_IDS.filter((id) => !first.config.modules.includes(id))).toEqual(["development", "mcp"]);
+      expect(first.config.profiles.work?.providers.github_copilot?.monthly_credit_cap).toBe(0);
 
-  it("moves v0.0.12 root roles to every auth profile without merging partial role overrides", async () => {
-    const test = fixture();
-    const userDataRoot = join(test.root, ".flywheel");
-    const profiles = new AuthProfileStore(userDataRoot);
-    for (const id of ["default", "personal", "effort-only", "unconfigured"]) (await profiles.create(id)).close();
-    writeFileSync(test.configPath, `
-[roles.chat]
-model = "root-model"
-effort = "high"
-provider = "openai_api"
-[roles.step-agent]
-model = "workflow-model"
-effort = "low"
-[roles.reviewer]
-model = "root-reviewer"
-effort = "low"
-[roles.reviewer-quality]
-model = "root-quality"
-effort = "high"
-[roles.compactor]
-model = "removed-model"
-[roles.unknown-role]
-model = "unknown-model"
-[profiles.personal.roles.chat]
-model = "profile-model"
-effort = "low"
-[profiles.effort-only.roles.chat]
-effort = "medium"
-[profiles.personal.roles.step-worker]
-effort = "high"
-[profiles.personal.roles.reviewer]
-model = "profile-reviewer"
-effort = "medium"
-[profiles.effort-only.roles.reviewer]
-model = "profile-reviewer"
-[profiles.effort-only.roles.reviewer-quality]
-model = "profile-quality"
-effort = "low"
-`);
-    const owner = await createRuntimeConfigOwner({ configPath: test.configPath, userDataRoot, env: {}, watch: false });
-    try {
-      const config = owner.snapshot().config;
-      for (const id of ["default", "unconfigured"]) {
-        expect(config.profiles[id]?.roles.chat).toEqual({ model: "root-model", effort: "high" });
-      }
-      expect(config.profiles.personal?.roles.chat).toEqual({ model: "profile-model", effort: "low" });
-      expect(config.profiles["effort-only"]?.roles.chat).toEqual({ effort: "medium" });
-      expect(config.profiles.personal?.roles).not.toHaveProperty("reviewer-quality");
-      const available = new Map([["openai", new Set(["root-reviewer", "root-quality", "profile-reviewer", "profile-quality"])] as const]);
-      for (const id of ["default", "personal", "effort-only", "unconfigured"]) {
-        expect(config.profiles[id]?.roles["workflow-agent"]).toEqual(id === "personal"
-          ? { effort: "high" } : { model: "workflow-model", effort: "low" });
-        expect(config.profiles[id]?.roles).not.toHaveProperty("compactor");
-        expect(config.profiles[id]?.roles).not.toHaveProperty("unknown-role");
-        const resolved = await resolveRoles(config, available, { userDataRoot, roleEnvironment: {} }, id, [], new Set(["reviewer-quality", "reviewer-elegance"]));
-        expect(resolved.get("reviewer-quality")).toMatchObject(id === "personal"
-          ? { model: "profile-reviewer", effort: "medium" }
-          : id === "effort-only" ? { model: "profile-quality", effort: "low" }
-          : { model: "root-quality", effort: "high" });
-        expect(resolved.get("reviewer-elegance")?.model).toBe(id === "personal" || id === "effort-only" ? "profile-reviewer" : "root-reviewer");
-        if (id === "default" || id === "unconfigured") {
-          expect(config.profiles[id]?.roles.reviewer).toEqual({ model: "root-reviewer", effort: "low" });
-          expect(config.profiles[id]?.roles["reviewer-quality"]).toEqual({ model: "root-quality", effort: "high" });
-        }
-      }
-      const saved = readFileSync(test.configPath, "utf8");
-      expect(Bun.TOML.parse(saved)).not.toHaveProperty("roles");
-      expect(saved).not.toContain("provider");
-      expect(saved).not.toContain("removed-model");
-      expect(saved).not.toContain("unknown-model");
+      const converted = publishedConfigIdentity({ configPath: test.configPath });
       await owner.refresh();
-      expect(readFileSync(test.configPath, "utf8")).toBe(saved);
+      await (await createRuntimeConfigOwner({ configPath: test.configPath, env: {}, watch: false })).dispose();
+      expect(publishedConfigIdentity({ configPath: test.configPath })).toBe(converted);
+
+      writeFileSync(test.configPath, retired);
+      await owner.refresh();
+      expect(readFileSync(test.configPath, "utf8")).toBe(current);
+      expect(owner.snapshot()).toBe(first);
     } finally { await owner.dispose(); }
   });
 
-  it("awaits a held retirement lock without exposing an initial snapshot", async () => {
+  it.each(["write", "lock"] as const)("reads the current values of a file that cannot be rewritten, with one warning (%s fails)", async (failing) => {
     const test = fixture();
-    writeFileSync(test.configPath, '[model_efforts]\n"gpt-6-luna" = "high"\n');
+    const source = `show_thinking = true\ntheme = "codex" # ${failing}\ndisabled_modules = ["benchmark"]\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = false\n`;
+    writeFileSync(test.configPath, source);
+    using warning = spyOn(Log.create({ service: "config" }), "warn");
+    const owner = await createRuntimeConfigOwner({
+      configPath: test.configPath, env: {}, watch: false,
+      withOwnership: (location, use) => {
+        if (failing === "lock") throw new Error("injected lock failure");
+        return withConfigOwnership(location, (ownership) => use({ ...ownership, write: () => { throw new ConfigPublicationError("not-applied"); } }));
+      },
+    });
+    try {
+      expect(owner.snapshot()).toMatchObject({ status: { kind: "valid" }, config: { show_thinking: true, theme: "twilight", profiles: { work: { providers: { github_copilot: { monthly_credit_cap: 0 } } } } } });
+      expect(DEFAULT_MODULE_IDS.filter((id) => !owner.snapshot().config.modules.includes(id))).toEqual(["development"]);
+      const { policy, dispose } = await startModulePolicy({ configPath: test.configPath }, owner);
+      expect(policy.state()).toMatchObject({ moduleIds: owner.snapshot().config.modules });
+      expect(policy.state().error).toBeUndefined();
+      await dispose();
+      await owner.refresh();
+      expect(warning.mock.calls.map(([, fields]) => fields?.code)).toEqual(["config-values-unconverted"]);
+      expect(readFileSync(test.configPath, "utf8")).toBe(source);
+    } finally { await owner.dispose(); }
+  });
+
+  it("awaits a held conversion lock without exposing an initial snapshot", async () => {
+    const test = fixture();
+    writeFileSync(test.configPath, 'theme = "codex"\n');
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let exposed = false;
@@ -146,21 +92,21 @@ effort = "low"
     }).then((owner) => { exposed = true; return owner; });
     await entered.promise;
     expect(exposed).toBe(false);
-    expect(readFileSync(test.configPath, "utf8")).toContain("[model_efforts]");
+    expect(readFileSync(test.configPath, "utf8")).toBe('theme = "codex"\n');
     const unrelated = await createRuntimeConfigOwner({ configPath: join(test.root, "other.toml"), watch: false });
     await unrelated.dispose();
     release.resolve();
     const owner = await pending;
     try {
       expect(exposed).toBe(true);
-      expect(Bun.TOML.parse(readFileSync(test.configPath, "utf8"))).not.toHaveProperty("model_efforts");
+      expect(readFileSync(test.configPath, "utf8")).toBe('theme = "twilight"\n');
       expect(owner.snapshot().status.kind).toBe("valid");
     } finally { await owner.dispose(); }
   });
 
-  it("does not publish retirement candidates when the ownership write fails", async () => {
+  it("does not publish a moved account setting when the ownership write fails", async () => {
     const test = fixture();
-    const original = 'show_thinking = true\n[roles.chat]\nmodel = "lost"\n[model_efforts]\n"gpt-6-luna" = "high"\n';
+    const original = "show_thinking = true\n[subscription_usage]\nalert_thresholds = [80]\n";
     writeFileSync(test.configPath, original);
     let fail = true;
     const owner = await createRuntimeConfigOwner({
@@ -187,15 +133,39 @@ effort = "low"
     } finally { await owner.dispose(); }
   });
 
-  it("converts external root roles inside mutation and use-time ownership windows", async () => {
+  it("publishes retired values and a moved account setting together or not at all", async () => {
+    const test = fixture();
+    const invalid = 'theme = "codex"\n[subscription_usage]\nalert_thresholds = [0]\n';
+    writeFileSync(test.configPath, invalid);
+    const writes: string[] = [];
+    const owner = await createRuntimeConfigOwner({
+      configPath: test.configPath, env: {}, watch: false,
+      withOwnership: (location, use) => withConfigOwnership(location, (ownership) => use({
+        ...ownership, write: (text) => {
+          writes.push(text);
+          return ownership.write(text);
+        },
+      })),
+    });
+    try {
+      expect(owner.snapshot().status.kind).toBe("malformed");
+      expect(readFileSync(test.configPath, "utf8")).toBe(invalid);
+      writeFileSync(test.configPath, invalid.replace("[0]", "[80]"));
+      await owner.refresh();
+      expect(owner.snapshot()).toMatchObject({ status: { kind: "valid" }, config: { theme: "twilight", subscription_usage: { profiles: { default: { alert_thresholds: [80] } } } } });
+      expect(writes).toEqual([readFileSync(test.configPath, "utf8")]);
+    } finally { await owner.dispose(); }
+  });
+
+  it("converts an external edit inside mutation and use-time ownership windows", async () => {
     const test = fixture();
     const owner = await createRuntimeConfigOwner({ configPath: test.configPath, env: {}, watch: false });
     try {
-      writeFileSync(test.configPath, '[roles.chat]\nmodel = "lost"\n[model_efforts]\n"gpt-6-luna" = "high"\n');
+      writeFileSync(test.configPath, 'theme = "codex"\n');
       expect((await owner.mutate("showThinking", false, true)).ok).toBe(true);
-      const converted = { show_thinking: true, profiles: { default: { roles: { chat: { model: "lost" } } } } };
+      const converted = { show_thinking: true, theme: "twilight" };
       expect(Bun.TOML.parse(readFileSync(test.configPath, "utf8"))).toEqual(converted);
-      writeFileSync(test.configPath, 'show_thinking = true\n[roles.chat]\nmodel = "lost"\n[model_efforts]\n"gpt-6-luna" = "high"\n');
+      writeFileSync(test.configPath, 'show_thinking = true\ntheme = "codex"\n');
       const read = await owner.revalidateUseTime((value) => value, (value) => value);
       expect(read.kind === "text" ? Bun.TOML.parse(read.text) : undefined).toEqual(converted);
       expect(Bun.TOML.parse(readFileSync(test.configPath, "utf8"))).toEqual(converted);
@@ -415,7 +385,7 @@ effort = "low"
 
   it("applies semantic CAS to one profile provider setting overlay", async () => {
     const test = fixture();
-    writeFileSync(test.configPath, '[profiles.work.roles.review]\nmodel = "gpt-5.4-mini"\n\n[profiles.personal.providers.github_copilot]\nmonthly_credit_cap = false\n');
+    writeFileSync(test.configPath, '[profiles.work.roles.review]\nmodel = "gpt-5.4-mini"\n\n[profiles.personal.providers.github_copilot]\nmonthly_credit_cap = 0\n');
     const owner = await createRuntimeConfigOwner({ configPath: test.configPath, watch: false });
     const revisions: number[] = [];
     owner.subscribeAll((snapshot) => { revisions.push(snapshot.revision); });
@@ -424,8 +394,6 @@ effort = "low"
       const capped = await cap("work", 3_900, 1_200);
       expect(capped.ok).toBe(true);
       expect(owner.snapshot().config.profiles.work?.providers.github_copilot?.monthly_credit_cap).toBe(1_200);
-      // The retired spelling `false` reads as off.
-      expect(owner.snapshot().config.profiles.personal?.providers.github_copilot?.monthly_credit_cap).toBe(0);
       expect(readFileSync(test.configPath, "utf8")).toContain('[profiles.work.providers.github_copilot]\nmonthly_credit_cap = 1200');
 
       const beforeStale = readFileSync(test.configPath, "utf8");
@@ -437,7 +405,6 @@ effort = "low"
       const disabled = await cap("work", 1_200, 0);
       expect(disabled.ok).toBe(true);
       expect(owner.snapshot().config.profiles.work?.providers.github_copilot?.monthly_credit_cap).toBe(0);
-      // An authored `false` compares as the off value it decodes to.
       const personal = await cap("personal", 0, 500);
       expect(personal.ok).toBe(true);
       expect(owner.snapshot().config.profiles.personal?.providers.github_copilot?.monthly_credit_cap).toBe(500);

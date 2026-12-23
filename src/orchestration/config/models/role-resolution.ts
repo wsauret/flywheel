@@ -17,8 +17,8 @@ import { clampReasoningEffort, newestLaterModelVersion, supportsAdaptiveEffort }
 import { parseBriefRoleId, briefPersonaRoleId } from "../../../protocol/auth/brief-role-id.js";
 import { beginTierResolutionOperation, modelPriceTier, resolveModelForTierAcrossFamilies, type TierResolutionOptions } from "./model-tiers.js";
 import { modelTierForReference } from "../../../protocol/auth/model-tier-reference.js";
-import { ROLE_MODEL_DEFAULTS, reachableRoleModelDefaults, roleModelDefault } from "./role-model-defaults.js";
 import { canonicalRoleId } from "../retired-config-names.js";
+import { ROLE_MODEL_DEFAULTS, reachableRoleModelDefaults, roleModelDefault } from "./role-model-defaults.js";
 import { DEFAULT_ROLES, parentRoleId, TITLE_GENERATION_ROLE_ID, type RoleId, type ResolvedRole, type ResolvedRoles } from "../roles.js";
 import type { FlywheelConfig } from "../schema/schema.js";
 import { profileRoleSettings } from "../env.js";
@@ -30,18 +30,6 @@ type ProfileRoles = FlywheelConfig["profiles"][string]["roles"];
 export interface RoleResolutionOptions extends TierResolutionOptions {
   readonly roleEnvironment?: Parameters<typeof profileRoleSettings>[1];
   readonly supportsAdaptive?: (model: string) => boolean;
-}
-
-function canonicalizeRoleKeys(record: ProfileRoles): ProfileRoles {
-  const out = new Map<string, ProfileRoles[string]>();
-  for (const [roleId, value] of Object.entries(record)) {
-    const canonical = canonicalRoleId(roleId);
-    if (parseBriefRoleId(canonical) !== undefined) continue;
-    // A canonical key wins over its retired spelling when both are present.
-    if (canonical !== roleId && canonical in record) continue;
-    out.set(canonical, value);
-  }
-  return Object.fromEntries(out);
 }
 
 /** The role whose configured setting `roleId` falls back to when the configuration has none for it: the family role
@@ -318,7 +306,8 @@ export async function resolveRolesForProfile(
   onlyRoleIds?: ReadonlySet<RoleId>,
 ): Promise<ResolvedRoles> {
   const operationOptions = beginTierResolutionOperation(options);
-  const configuredRoles = canonicalizeRoleKeys(configuredRolesRaw);
+  // `FLYWHEEL_ROLES` can name a brief seat, which only a session sets.
+  const configuredRoles = Object.fromEntries(Object.entries(configuredRolesRaw).filter(([id]) => parseBriefRoleId(id) === undefined));
   const roleIds = new Set<RoleId>([
     ...registeredRoleIds(additionalRoleIds),
     ...Object.keys(configuredRoles),

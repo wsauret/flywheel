@@ -26,7 +26,7 @@ const log = Log.create({ service: "projection-fold-cache" })
 
 /** The layout of the file. A file of another layout is emptied when it opens,
  *  so no entry is ever decoded by code that did not write its layout. */
-const FOLD_CACHE_FORMAT = 2
+const FOLD_CACHE_FORMAT = 3
 /** A state that compresses to more bytes is refused, because the write of
  *  one entry grows with its bytes: a 20 MB replace takes about 100 ms. The
  *  encoding counts the bytes slice by slice, so a refusal stops at the

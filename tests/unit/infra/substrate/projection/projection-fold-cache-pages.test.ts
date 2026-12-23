@@ -350,24 +350,23 @@ test("pins outlive another open only while their process runs, and the pins of a
   if (!own) throw new Error("this test needs a host that gives this process its identity")
   // The pins of a process that exited while this test process now holds its pid.
   await processOver(store, cachePath).open()
-  rawExec(cachePath, "update page_holder set start = '1'")
-  // Pins of earlier builds name their pid alone, as their positional insert writes them.
+  rawExec(cachePath, "update page_root set start = '1' where owner <> ''")
+  // A process that cannot read its own identity names its pid alone.
   const head = "(select hash from page_root where owner = '' limit 1)"
-  rawExec(cachePath, `insert into page_root values ('earlier-live', 'pin', ${process.pid}, ${head}, 0, 0);
-    insert into page_root values ('earlier-gone', 'pin', 99999999, ${head}, 0, 0)`)
+  rawExec(cachePath, `insert into page_root values ('unnamed-live', 'pin', ${process.pid}, ${head}, 0, 0, null, null, null);
+    insert into page_root values ('unnamed-gone', 'pin', 99999999, ${head}, 0, 0, null, null, null)`)
 
   const live = processOver(store, cachePath)
   await live.open()
   const reopened = processOver(store, cachePath)
   await reopened.open()
-  const owners = rawAll<{ owner: string; start: string | null }>(cachePath, `select distinct owner, start from page_root
-    left join page_holder using (owner) where owner <> '' order by owner`)
-  expect(owners.filter(({ owner }) => owner.startsWith("earlier-"))).toEqual([{ owner: "earlier-live", start: null }])
-  expect(owners.filter(({ owner }) => !owner.startsWith("earlier-")).map(({ start }) => start)).toEqual([own.start, own.start])
+  const owners = rawAll<{ owner: string; start: string | null }>(cachePath, "select distinct owner, start from page_root where owner <> '' order by owner")
+  expect(owners.filter(({ owner }) => owner.startsWith("unnamed-"))).toEqual([{ owner: "unnamed-live", start: null }])
+  expect(owners.filter(({ owner }) => !owner.startsWith("unnamed-")).map(({ start }) => start)).toEqual([own.start, own.start])
 
   live.cache.close()
   reopened.cache.close()
-  rawExec(cachePath, "delete from page_root where owner = 'earlier-live'; delete from page_root where owner = ''")
+  rawExec(cachePath, "delete from page_root where owner = 'unnamed-live'; delete from page_root where owner = ''")
   // Collection frees a tree from its root down, one level for each pass.
   const collected = new Database(cachePath)
   try {

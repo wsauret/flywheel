@@ -1,4 +1,4 @@
-import { installedModules, workflowRunOwner, prepareDefinitionReconciliation, shippedDefinitionBundles, type FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js";
+import { installedModules, workflowRunOwner, reconcileModuleDefinitions, shippedDefinitionBundles, type FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js";
 import { composeRoleProtocolProjection } from "../../auth/models/role-protocol-projection.js"
 import { createModuleTransports, type ModuleTransports } from "./module-transports.js"
 import { resolve } from "node:path"
@@ -230,21 +230,17 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const { config: initialConfig, warnings: initialConfigWarnings } = runtimeConfig.snapshot()
   publishCustomProvidersFromConfig(initialConfig)
   if (initialConfigWarnings.length > 0) log.warn("runtime-config-normalized", { code: "runtime-config-normalized", count: initialConfigWarnings.length })
-  // Every mutating and work-admitting root migrates the obsolete Learning
-  // opt-out and builds its own capability projection before it can admit
-  // optional work, so a direct or test construction never depends on the CLI.
-  const started = await startModulePolicy({ userDataRoot }, runtimeConfig)
-  if (started.migrationError) log.warn("learning-capability-migration-failed", { code: "learning-capability-migration-failed" })
-  if (started.notice) log.warn("learning-capability-migrated", { code: "learning-capability-migrated" })
-  const capabilities = started.policy
+  // Every mutating and work-admitting root builds its own capability
+  // projection before it can admit optional work, so a direct or test
+  // construction never depends on the CLI.
+  const { policy: capabilities } = await startModulePolicy({ userDataRoot }, runtimeConfig)
   const composeModules = createRuntimeModuleComposer(options.disabledTools)
   const moduleSelection = (): FirstPartyModuleComposition => composeModules(capabilities.state())
   if (moduleSelection().warnings.length > 0) log.warn("runtime-capability-module-warning", { code: "runtime-capability-module-warning", count: moduleSelection().warnings.length })
   log.debug("runtime capability modules composed", { moduleCount: moduleSelection().enabledModuleIds.length })
-  // Installed owners admit their optional store recovery before definitions
-  // open. The same operation gains the consent reader when the store is ready.
-  const reconcileDefinitions = await prepareDefinitionReconciliation({ directories, capabilities })
-  await reconcileDefinitions()
+  // Installed owners admit and run their optional store recovery before
+  // definitions open.
+  await reconcileModuleDefinitions({ directories, capabilities })
   // The workspace store is prepared before the registry is built: preparation
   // owns this project's state generation and migrates the legacy overlay
   // definitions inside that gate, so the registry below reads what it settled
@@ -383,19 +379,13 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // The runtime owns the definition registries, so it owns the one definition
   // watcher: a reload republishes the roster clients render, and resolution of
   // any invocation stays in this realm.
-  // Now that the claim ledger is readable, an operation this project can prove
-  // the user confirmed is finished, and the watcher republishes the roster.
-  await reconcileDefinitions(eventReader)
   const commandCatalog = scope.own("command-catalog", createCommandCatalogProjection({
     definitions: runtimeDefinitions,
     availability,
     moduleSelection,
     publish: bus.publish,
     watch: definitionWatch,
-    beforeDefinitionsReload: async () => {
-      const reconcile = await prepareDefinitionReconciliation({ directories, capabilities })
-      await reconcile(eventReader)
-    },
+    beforeDefinitionsReload: () => reconcileModuleDefinitions({ directories, capabilities }),
     onDefinitionsReloaded: async () => {
       await definitionBaselines.observe(definitions.resolutions())
       await definitionOverrides.refresh()

@@ -13,9 +13,7 @@
  *  a chat captures it when a person message starts a turn, and every agent of
  *  one workflow carries the snapshot its workflow captured. A write is durable
  *  on disk at once and reaches the prompt at the next capture, so the requests
- *  of one turn share one prompt prefix. A store an earlier release wrote as a
- *  `.md` file beside the JSON name is read until its next successful mutation
- *  publishes the JSON document and removes it.
+ *  of one turn share one prompt prefix.
  *
  *  Disk is the single source of truth: every mutation re-reads it under the
  *  store's lock, so concurrent writers compose instead of clobbering. One
@@ -32,7 +30,7 @@ import { memoryFiles } from "../../../infra/platform/files/paths.js";
 import { contentEvidence } from "../../../infra/substrate/runtime-facts/content-evidence.js";
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import type { LearningScope } from "../../../infra/definitions/learning/learning-scope.js";
-import { buildMutationDiff, type MutationDiff, type MutationDiffTarget } from "../../../infra/substrate/file-mutations/mutation-diff.js";
+import { buildMutationDiff, type MutationDiff } from "../../../infra/substrate/file-mutations/mutation-diff.js";
 import { acquireLockIn, releaseLockIn } from "../../../infra/process/locks/ownership-file-lock.js";
 import { redactSecrets } from "../../../infra/redact-secrets.js";
 import { firstThreatMessage, scanForThreats } from "./threat-patterns.js";
@@ -71,7 +69,7 @@ interface MemoryValues<T> {
 export const MEMORY_CHAR_LIMITS: MemoryValues<number> = { project: 2_500, global: 1_500 };
 export const MAX_MEMORY_BATCH_OPERATIONS = 64;
 
-const MAX_MEMORY_FILE_BYTES = 128 * 1024;
+export const MAX_MEMORY_FILE_BYTES = 128 * 1024;
 
 /** Stable block headers for the system-prompt snapshot. */
 const MEMORY_BLOCK_HEADERS: MemoryValues<string> = {
@@ -113,11 +111,6 @@ export function memoryStorePath(config: MemoryStoreConfig, reach: LearningScope)
   return join(location.baseDir, location.relativePath);
 }
 
-/** The `.md` name an earlier release gave the same store. */
-function legacyFileName(storeName: string): string {
-  return `${basename(storeName, ".json")}.md`;
-}
-
 /** One store mutation. `oldText` selects an entry by a unique substring. A
  *  curation applies the entry a proposal named, so it sets `entrySha256`: the
  *  operation then selects only the entry whose exact text has that sha256, and
@@ -149,37 +142,14 @@ function limitFor(config: MemoryStoreConfig, reach: LearningScope): number {
 }
 
 /** Decode one JSON store document into its normalized entries. */
-function parseJsonDocument(raw: string): readonly MemoryEntry[] {
+export function parseMemoryDocument(raw: string): readonly MemoryEntry[] {
   const parsed: unknown = JSON.parse(raw);
   return decodeMemoryDocument(parsed).entries.map((entry) => ({ content: entry.content.trim(), protected: entry.protected }));
 }
 
-const LEGACY_HEADER_PATTERN = /^§( protected)?$/gm;
-const LEGACY_HEADER_PREFIX = /^§(?: protected)?(?:\n|$)/;
-const LEGACY_ENTRY_DELIMITER = "\n§\n";
-
-/** Decode a store an earlier release wrote as a `.md` file. Three shapes exist
- *  on disk: the JSON document under the old name, the `§` header grammar
- *  where a standalone `§` or `§ protected` line starts each entry, and the
- *  oldest delimiter grammar where `§` lines only separate entries. The header
- *  grammar reads every header as metadata for the entry below it. */
-function parseLegacyDocument(raw: string): readonly MemoryEntry[] {
-  const normalized = raw.replaceAll("\r\n", "\n");
-  if (normalized.trimStart().startsWith("{")) return parseJsonDocument(normalized);
-  if (!LEGACY_HEADER_PREFIX.test(normalized)) {
-    return normalized.split(LEGACY_ENTRY_DELIMITER).map((content) => ({ content: content.trim(), protected: false }));
-  }
-  const headers = [...normalized.matchAll(LEGACY_HEADER_PATTERN)];
-  return headers.map((header, index) => {
-    const bodyStart = header.index + header[0].length + 1;
-    const bodyEnd = headers[index + 1]?.index ?? normalized.length;
-    return { content: normalized.slice(bodyStart, bodyEnd).trim(), protected: header[1] !== undefined };
-  });
-}
-
 /** Drop empty entries and repeated text. Protection wins when the same text
  *  appears both protected and editable. */
-function normalizeEntries(entries: readonly MemoryEntry[]): readonly MemoryEntry[] {
+export function normalizeEntries(entries: readonly MemoryEntry[]): readonly MemoryEntry[] {
   const unique = new Map<string, MemoryEntry>();
   for (const entry of entries) {
     if (!entry.content) continue;
@@ -189,7 +159,7 @@ function normalizeEntries(entries: readonly MemoryEntry[]): readonly MemoryEntry
   return [...unique.values()];
 }
 
-function serializeEntries(entries: readonly MemoryEntry[]): string {
+export function serializeEntries(entries: readonly MemoryEntry[]): string {
   return `${JSON.stringify({ version: MEMORY_STORE_VERSION, entries }, null, 2)}\n`;
 }
 
@@ -197,11 +167,10 @@ function inventory(entries: readonly MemoryEntry[]): string[] {
   return entries.map((entry) => `${entry.protected ? "[protected] " : ""}${entry.content}`);
 }
 
-/** What one read of a store found. `source` says which file the bytes came
- *  from: the JSON store, the legacy `.md` beside it, or neither. `raw` is the
- *  exact text read, which identifies the pre-state of a write. */
+/** What one read of a store found. `raw` is the exact text read, which
+ *  identifies the pre-state of a write. */
 type StoreRead =
-  | { ok: true; source: "store" | "legacy" | "absent"; raw: string; entries: readonly MemoryEntry[] }
+  | { ok: true; source: "store" | "absent"; raw: string; entries: readonly MemoryEntry[] }
   | { ok: false; reason: string };
 
 /** Decode one store through whatever reads a file of its directory by name.
@@ -210,20 +179,14 @@ type StoreRead =
  *  the file so the user can repair it. A path that escapes the trusted root is
  *  raised, never degraded to "unreadable". */
 function readStore(readFile: (name: string) => Buffer | undefined, storeName: string): StoreRead {
-  let name = storeName;
   try {
-    let bytes = readFile(storeName);
-    if (!bytes) {
-      name = legacyFileName(storeName);
-      bytes = readFile(name);
-    }
+    const bytes = readFile(storeName);
     if (!bytes) return { ok: true, source: "absent", raw: "", entries: [] };
     const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    const entries = name === storeName ? parseJsonDocument(raw) : parseLegacyDocument(raw);
-    return { ok: true, source: name === storeName ? "store" : "legacy", raw, entries: normalizeEntries(entries) };
+    return { ok: true, source: "store", raw, entries: normalizeEntries(parseMemoryDocument(raw)) };
   } catch (error) {
     if (error instanceof ContainedPathError) throw error;
-    return { ok: false, reason: `${name} could not be decoded: ${errorMessage(error)}` };
+    return { ok: false, reason: `${storeName} could not be decoded: ${errorMessage(error)}` };
   }
 }
 
@@ -278,32 +241,21 @@ interface MemoryPublished {
  *  that says what changed. Persistence policy belongs to the caller because the
  *  same result can be disclosed locally and recorded in a project history. A
  *  global store path is never shown to a model, so its diff names the file
- *  only. A legacy migration is two files in one diff: the old file removed and
- *  the JSON document added. */
+ *  only. */
 function writtenResult(published: MemoryPublished, reach: LearningScope, limit: number, message: string): MemoryMutationResult {
   const { location, before } = published;
   const storePath = join(location.baseDir, location.relativePath);
-  const diffPath = (path: string): string => reach === "global" ? basename(path) : path;
-  const targets: MutationDiffTarget[] = [];
-  if (before.source === "legacy") {
-    targets.push({
-      path: diffPath(join(dirname(storePath), legacyFileName(basename(storePath)))),
-      before: { kind: "text", text: before.raw },
-      after: { kind: "absent" },
-    });
-  }
-  targets.push({
-    path: diffPath(storePath),
-    before: before.source === "store" ? { kind: "text", text: before.raw } : { kind: "absent" },
-    after: { kind: "text", text: published.content },
-  });
   return {
     kind: "written",
     message,
     usage: usageText(published.entries, limit),
     entryCount: published.entries.length,
     contentHash: contentEvidence(published.content).sha256,
-    diff: buildMutationDiff(targets),
+    diff: buildMutationDiff([{
+      path: reach === "global" ? basename(storePath) : storePath,
+      before: before.source === "store" ? { kind: "text", text: before.raw } : { kind: "absent" },
+      after: { kind: "text", text: published.content },
+    }]),
   };
 }
 
@@ -313,11 +265,7 @@ function writtenResult(published: MemoryPublished, reach: LearningScope, limit: 
 export interface MemoryPublication {
   /** sha256 of the whole store content this write publishes. */
   readonly contentHash: string;
-  /** sha256 of the JSON document it replaces, or null when that file did not
-   *  exist. A store read from its legacy file has no JSON pre-state. */
-  readonly previousSha256: string | null;
-  /** sha256 of the store content it replaces, legacy file included, or null
-   *  when the store had no file: the state a history compares with. */
+  /** sha256 of the store content it replaces, or null when the store had no file. */
   readonly previousContentHash: string | null;
   /** Entries this write adds and removes. A replacement is one of each. */
   readonly added: readonly MemoryEntry[];
@@ -338,9 +286,7 @@ export type BeforeMemoryPublish = (publication: MemoryPublication) => void;
 /** Publish the new store content and report exactly what landed.
  *  `beforePublish` runs with the identity of the bytes about to land and of the
  *  bytes they replace, so a caller can make its audit evidence durable before
- *  the artifact exists. A store read from the legacy file has no JSON
- *  pre-state, and the legacy file is removed once the document is published,
- *  so the migration is complete in the same window that read it. */
+ *  the artifact exists. */
 function persist(
   directory: ContainedDirectory,
   location: ContainedFileLocation,
@@ -349,16 +295,13 @@ function persist(
   beforePublish?: BeforeMemoryPublish,
 ): MemoryPublished {
   const content = serializeEntries(entries);
-  const storeName = basename(location.relativePath);
   beforePublish?.({
     contentHash: contentEvidence(content).sha256,
-    previousSha256: read.source === "store" ? contentEvidence(read.raw).sha256 : null,
     previousContentHash: read.source === "absent" ? null : contentEvidence(read.raw).sha256,
     added: entriesAbsentFrom(entries, read.entries),
     removed: entriesAbsentFrom(read.entries, entries),
   });
-  directory.writeFile(storeName, content);
-  if (read.source === "legacy") directory.removeFile(legacyFileName(storeName));
+  directory.writeFile(basename(location.relativePath), content);
   return { location, before: read, entries, content };
 }
 
@@ -419,9 +362,6 @@ export async function applyMemoryOperation(
       case "add": {
         const content = normalizeContent(operation.content);
         if (entries.some((entry) => entry.content === content)) {
-          if (read.source === "legacy") {
-            return writtenResult(persist(directory, location, entries, read, beforePublish), reach, limit, "Entry already exists; memory format migrated.");
-          }
           return { kind: "noop", message: "Entry already exists (no duplicate added).", usage: usageText(entries, limit), entryCount: entries.length };
         }
         const next = [...entries, { content, protected: false }];
@@ -564,9 +504,6 @@ export async function applyMemoryBatch(
     }
 
     if (working.length === entries.length && working.every((entry, index) => entry.content === entries[index]?.content && entry.protected === entries[index]?.protected)) {
-      if (read.source === "legacy") {
-        return writtenResult(persist(directory, location, entries, read, beforePublish), reach, limit, "Batch made no logical changes; memory format migrated.");
-      }
       return { kind: "noop", message: "Batch made no changes.", usage: usageText(entries, limit), entryCount: entries.length };
     }
 

@@ -1,8 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Schema } from "effect";
-import { decodeExecutionEvidence, ExecutionEvidenceSchema, type ExecutionEvidence } from "../../../../../src/protocol/session/execution-evidence.js";
+import { decodeExecutionEvidence, type ExecutionEvidence } from "../../../../../src/protocol/session/execution-evidence.js";
 import { subcommandDispatch } from "../../../../../src/cli/subcommands.js";
 import type { LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types.js";
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js";
@@ -98,17 +97,9 @@ describe("durable execution evidence", () => {
       }], usageEntries: [] }],
       accounting: { usage: "unavailable", price: "estimate", providerInvoicedCost: "unavailable" },
     };
-    const decode = Schema.decodeUnknownSync(ExecutionEvidenceSchema, { onExcessProperty: "error" });
-    expect(decode(value)).toEqual(value);
-    expect(() => decode({ ...value, version: 3 })).toThrow();
-    expect(() => decodeExecutionEvidence({ ...value, version: 3 })).toThrow();
-    // Remove after 2027-04-30 with the version 1 conversion. Benchmark result directories keep version 1 evidence,
-    // whose entries predate coverage and held the provider's final report.
-    const { coverage: _coverage, ...uncovered } = usage(measuredId);
-    const rootEvidence = value.sessions[0]!;
-    expect(decodeExecutionEvidence({ ...value, version: 1, sessions: [{ ...rootEvidence, usageEntries: [uncovered] }] }))
-      .toEqual({ ...value, sessions: [{ ...rootEvidence, usageEntries: [usage(measuredId)] }] });
-    expect(() => decode({ ...value, sessions: [{
+    expect(decodeExecutionEvidence(value)).toEqual(value);
+    for (const version of [1, 3]) expect(() => decodeExecutionEvidence({ ...value, version })).toThrow();
+    expect(() => decodeExecutionEvidence({ ...value, sessions: [{
       ...value.sessions[0], requests: [{
         ...value.sessions[0]!.requests[0], identity: { providerSessionKey: "root", prompt: "private" },
       }],

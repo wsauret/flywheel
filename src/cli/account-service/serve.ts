@@ -165,7 +165,7 @@ function refuseStart(reason: string, { refusal, clearsItself }: { readonly refus
  *  whatever that owner published: an exit its manager restarts would only
  *  find the owner again. */
 function parkBehindOwner(identity: RuntimeIdentity | undefined, lane: ServeLane): number {
-  if (identity?.protocolVersion !== undefined) {
+  if (identity) {
     process.stdout.write(encodeServeStatusRecord({
       flywheel: "serve.already-listening",
       pid: identity.pid,
@@ -622,7 +622,7 @@ async function ensureServing(directories: StartupDirectories, allowPersistentPro
     const identity = await attach.ensure((status) => {
       if (status.kind === "phase") process.stdout.write(encodeServeStatusRecord({ flywheel: "serve.startup.phase", label: status.label, ...(status.progress ? { progress: status.progress } : {}) }))
     })
-    if (identity?.protocolVersion === undefined) throw new Error("the account service listens but did not publish a compatible identity record")
+    if (!identity) throw new Error("the account service listens but did not publish a compatible identity record")
     process.stdout.write(encodeServeStatusRecord({ flywheel: "serve.listening", pid: identity.pid, version: identity.version, protocolVersion: identity.protocolVersion, lane: attach.lane }))
     return 0
   } catch (error) {

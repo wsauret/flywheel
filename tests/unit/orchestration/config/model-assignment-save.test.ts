@@ -32,9 +32,9 @@ async function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {
 }
 
 describe("saveModelAssignment", () => {
-  test("scrubs a legacy provider line from the section it rewrites", async () => {
+  test("adds an effort to an authored section", async () => {
     await withTempDir(async (dir) => {
-      await writeFile(join(dir, "flywheel.toml"), `[profiles.work.roles.chat]\nmodel = "gpt-5.5"\nprovider = "openai_api"\n`);
+      await writeFile(join(dir, "flywheel.toml"), `[profiles.work.roles.chat]\nmodel = "gpt-5.5"\n`);
 
       await expect(saveModelAssignment(
         roleSlot("chat"),
@@ -47,7 +47,6 @@ describe("saveModelAssignment", () => {
       expect(text).toContain("[profiles.work.roles.chat]");
       expect(text).toContain('model = "gpt-5.5"');
       expect(text).toContain('effort = "low"');
-      expect(text).not.toContain("provider");
     });
   });
 

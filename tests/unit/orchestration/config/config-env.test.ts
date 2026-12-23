@@ -95,9 +95,9 @@ describe("FLYWHEEL_ROLES", () => {
   const file = (dir: string) => {
     const path = join(dir, "flywheel.toml");
     writeFileSync(path, [
-      "[profiles.personal.roles.step-agent]", "model = \"gpt-6-1-sol\"", "effort = \"high\"",
+      "[profiles.personal.roles.workflow-agent]", "model = \"gpt-6-1-sol\"", "effort = \"high\"",
       "[profiles.personal.roles.reviewer]", "model = \"gpt-6-1-sol\"",
-      "[profiles.work.roles.step-agent]", "model = \"claude-fable-5-1\"",
+      "[profiles.work.roles.workflow-agent]", "model = \"claude-fable-5-1\"",
     ].join("\n"));
     return path;
   };

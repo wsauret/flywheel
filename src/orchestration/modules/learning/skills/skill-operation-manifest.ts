@@ -1,9 +1,8 @@
-/** Durable global skill operations and historical proposals.
+/** Durable global skill operations.
  *
- * An operation binds one session interaction to an exact package plan. Current
- * interactions are tool calls; version 1 interactions are consumed decisions.
- * Terminal evidence belongs to that operation, never to another interaction
- * that happens to publish the same bytes.
+ * An operation binds one tool call of one session to an exact package plan.
+ * Terminal evidence belongs to that operation, never to another call that
+ * happens to publish the same bytes.
  *
  *  A record authorizes filesystem work in a store the user carries into every
  *  project, and it is read by a process that did not write it. It is therefore
@@ -48,26 +47,18 @@ const OPERATION_IDENTITY_DOMAIN = "flywheel-skill-operation/1";
  *  bound is checked against the open file before any buffer is allocated. */
 const MAX_RECORD_BYTES = 4 * 1024 * 1024;
 
-/** One store holds one live record per package under confirmation. An area with
+/** One store holds one live record per package under change. An area with
  *  more records than this is not a working store, and reconciliation refuses to
  *  walk it rather than doing unbounded work on every registry build. */
 const MAX_AREA_RECORDS = 512;
 
-/** Aggregate proposal bytes retained before confirmation. Individual package
- * plans are bounded separately; this cap prevents many distinct plans from
- * turning the user-wide confirmation area into persistent storage pressure. */
-const MAX_PROPOSAL_AREA_BYTES = 64 * 1024 * 1024;
-
-/** Progress of one confirmed operation.
+/** Progress of one operation.
  *
- *  `claiming` is written before the consuming append, so a crash during the
- *  claim leaves the operation recoverable instead of stranding a consumed
- *  answer. `staged`, `hidden`, and `published` are the filesystem stages.
- *  `completed` and `refused` are terminal: they are retained, so a replay of
- *  the same confirmation reads the outcome instead of applying the mutation a
- *  second time. */
+ *  `claimed` opens it. `staged`, `hidden`, and `published` are the filesystem
+ *  stages. `completed` and `refused` are terminal: they are retained, so a
+ *  replay of the same call reads the outcome instead of applying the mutation
+ *  a second time. */
 const OPERATION_STATES = [
-  "claiming",
   "claimed",
   "staged",
   "hidden",
@@ -79,7 +70,6 @@ const OPERATION_STATES = [
 export type OperationState = (typeof OPERATION_STATES)[number];
 
 const LEGAL_OPERATION_TRANSITIONS = {
-  claiming: ["claimed"],
   claimed: ["staged", "published", "refused"],
   staged: ["hidden"],
   hidden: ["published", "refused"],
@@ -93,10 +83,14 @@ interface OperationPoint {
   readonly transition: number;
 }
 
+/** Where a new operation starts. The count starts at 2 because a retired state
+ *  before `claimed` held 1, and stored manifests keep the count they recorded. */
+export const OPENING_POINT = { state: "claimed", transition: 2 } as const satisfies OperationPoint;
+
 function reachableOperationTransitions(): ReadonlyMap<OperationState, ReadonlySet<number>> {
   const reachable = new Map<OperationState, Set<number>>();
   for (const state of OPERATION_STATES) reachable.set(state, new Set());
-  const pending: OperationPoint[] = [{ state: "claiming", transition: 1 }];
+  const pending: OperationPoint[] = [OPENING_POINT];
   for (const point of pending) {
     const transitions = reachable.get(point.state);
     if (!transitions) throw new Error(`Unknown skill operation state: ${point.state}`);
@@ -114,14 +108,13 @@ const OperationOriginSchema = Schema.Struct({
   interactionId: Schema.String,
 });
 
-/** The confirmation one operation applies: the session that holds the claim and
- *  the exact question whose consumed answer is that claim. */
-export type OperationOrigin = typeof OperationOriginSchema.Type;
+/** The call one operation applies: the session that made it and its tool call
+ *  id, which the stored record names `interactionId`. */
+type OperationOrigin = typeof OperationOriginSchema.Type;
 
-/** Identity of one confirmed operation. An answered question is consumed at
- *  most once, so this names one operation and never two: a later confirmation
- *  of identical bytes is a different question, so it is a different operation
- *  with its own manifest and its own terminal evidence. */
+/** Identity of one operation. A later call that applies identical bytes has its
+ *  own id, so it is a different operation with its own manifest and its own
+ *  terminal evidence. */
 export function operationIdentity(origin: OperationOrigin, proposalId: string): string {
   const digest = createHash("sha256").update(OPERATION_IDENTITY_DOMAIN);
   for (const field of [origin.sessionId, origin.interactionId, proposalId]) digest.update(`${field.length}\n${field}\n`);
@@ -177,56 +170,33 @@ const SkillMutationPlanSchema = Schema.Struct({
   message: Schema.String,
   summary: Schema.String,
   basePackageSha256: Schema.optionalKey(Schema.String),
-  // Compatibility: until after 2027-10-26, admit the retired catalog-truncation
-  // advisory that pending proposals and manifests written before 2026-10-26 can
-  // carry. Nothing reads it, so it decodes and is ignored.
-  warning: Schema.optionalKey(Schema.String),
 });
 
-/** The store roots a record was planned against. Recovery compares every
- *  directory the plan names against these, so a record can never point
- *  filesystem work at a path outside the two owned stores. The originating
- *  workspace is named by `projectStoreDir`: it identifies the one event store
- *  that holds the claim, so no other project can reconcile consent for it. */
-const PLANNED_AGAINST_FIELDS = {
-  globalStoreDir: Schema.String,
-  projectStoreDir: Schema.String,
-};
-
-const ProposalRecordSchema = Schema.Struct({
-  version: Schema.Literal(1),
-  proposalId: Schema.String,
-  createdAt: Schema.Int,
-  ...PLANNED_AGAINST_FIELDS,
-  plan: SkillMutationPlanSchema,
-});
-
-const OperationManifestFields = {
+const OperationManifestSchema = Schema.Struct({
+  version: Schema.Literal(2),
   state: Schema.Literals(OPERATION_STATES),
   operationId: Schema.String,
-  /** How many state transitions this manifest has committed, counting the claim
-   *  that opened it. Progress is one total order, so a journalled audit fact for
-   *  transition N is proven by a manifest at N or beyond, and disproven only
+  /** The place of this manifest in its operation's transitions, from
+   *  `OPENING_POINT` up. Progress is one total order, so a journalled audit fact
+   *  for transition N is proven by a manifest at N or beyond, and disproven only
    *  once the operation is terminal below it. The state list alone cannot say
    *  it: a refused operation may or may not have staged first. */
   transition: Schema.Int,
   createdAt: Schema.Int,
   updatedAt: Schema.Int,
-  ...PLANNED_AGAINST_FIELDS,
+  /** The store roots the manifest was planned against. Recovery compares every
+   *  directory the plan names against these, so a record can never point
+   *  filesystem work at a path outside the two owned stores. `projectStoreDir`
+   *  also names the workspace whose event store owes the audit facts. */
+  globalStoreDir: Schema.String,
+  projectStoreDir: Schema.String,
   origin: OperationOriginSchema,
   /** Why a terminal operation ended as it did, and where any preserved bytes
    *  were left. Evidence for a reader, never an input to recovery. */
   outcomeDetail: Schema.optionalKey(Schema.String),
   plan: SkillMutationPlanSchema,
-};
-const OperationManifestSchema = Schema.Union([
-  // Compatibility: retain the consent-bound format until after 2027-09-24.
-  // Decode in place; converting to version 2 would authorize unconfirmed work.
-  Schema.Struct({ version: Schema.Literal(1), ...OperationManifestFields }),
-  Schema.Struct({ version: Schema.Literal(2), ...OperationManifestFields }),
-]);
+});
 
-export type ProposalRecord = typeof ProposalRecordSchema.Type;
 export type OperationManifest = typeof OperationManifestSchema.Type;
 
 /** Builds the next durable operation revision. Callers own the filesystem work
@@ -256,24 +226,16 @@ function operationsDir(globalRoot: string): string {
   return join(globalRoot, ".operations");
 }
 
-/** Where proposals nobody has confirmed are kept. They are named by content, so
- *  they live outside the area recovery walks: nothing about a proposal is
- *  resumable. */
-function proposalsDir(globalRoot: string): string {
-  return join(operationsDir(globalRoot), "proposals");
-}
-
-/** Where terminal manifests are kept. A terminal manifest is retained for as
- *  long as the consumed claim it answers, which is forever, so it lives outside
- *  the area recovery enumerates: a replay looks its own operation up by
- *  identity instead. */
+/** Where terminal manifests are kept. A terminal manifest is retained forever,
+ *  so it lives outside the area recovery enumerates: a replay looks its own
+ *  operation up by identity instead. */
 function terminalDir(globalRoot: string): string {
   return join(operationsDir(globalRoot), "terminal");
 }
 
 /** Which area holds one manifest. `active` is what reconciliation walks;
  *  `terminal` is retained replay evidence. */
-export type ManifestArea = "active" | "terminal";
+type ManifestArea = "active" | "terminal";
 
 function areaDir(globalRoot: string, area: ManifestArea): string {
   return area === "active" ? operationsDir(globalRoot) : terminalDir(globalRoot);
@@ -281,10 +243,6 @@ function areaDir(globalRoot: string, area: ManifestArea): string {
 
 export function manifestPath(globalRoot: string, operationId: string, area: ManifestArea = "active"): string {
   return join(areaDir(globalRoot, area), `${operationId}.json`);
-}
-
-export function proposalPath(globalRoot: string, proposalId: string): string {
-  return join(proposalsDir(globalRoot), `${proposalId}.json`);
 }
 
 export function stagingDir(globalRoot: string, operationId: string): string {
@@ -309,10 +267,6 @@ export type ManifestRead =
   | { readonly kind: "absent" }
   | { readonly kind: "unusable"; readonly reason: string };
 
-type ProposalRead =
-  | { readonly kind: "ok"; readonly proposal: ProposalRecord }
-  | { readonly kind: "unusable"; readonly reason: string };
-
 /** Read, strictly decode, and fully verify the manifest of one operation,
  *  preferring the active area over retained terminal evidence. */
 export function readOperationManifest(globalRoot: string, operationId: string): ManifestRead {
@@ -334,40 +288,20 @@ function readManifestFromArea(globalRoot: string, operationId: string, area: Man
   return refusal ? { kind: "unusable", reason: refusal } : { kind: "ok", manifest, area };
 }
 
-function decodeProposalRecord(globalRoot: string, proposalId: string, text: string): ProposalRead {
-  let proposal: ProposalRecord;
-  try {
-    proposal = Schema.decodeUnknownSync(ProposalRecordSchema, { onExcessProperty: "error" })(JSON.parse(text));
-  } catch (err) {
-    return { kind: "unusable", reason: `proposal does not decode: ${err instanceof Error ? err.message : String(err)}` };
-  }
-  if (proposal.proposalId !== proposalId) {
-    return { kind: "unusable", reason: `proposal file ${proposalId}.json does not name proposal ${proposal.proposalId}` };
-  }
-  if (proposal.plan.proposalId !== proposalId) {
-    return { kind: "unusable", reason: "the proposal and the plan it carries name different mutations" };
-  }
-  const refusal = verifyPlannedRecord(proposal, globalRoot);
-  return refusal ? { kind: "unusable", reason: refusal } : { kind: "ok", proposal };
-}
-
 type RecordText =
-  | { readonly kind: "ok"; readonly text: string; readonly bytes: number }
+  | { readonly kind: "ok"; readonly text: string }
   | { readonly kind: "absent" }
   | { readonly kind: "unusable"; readonly reason: string };
 
 /** Read a bounded regular record through the store's contained-file authority. */
-function readRecordText(globalRoot: string, path: string, byteLimit: number = MAX_RECORD_BYTES): RecordText {
-  const limit = Math.min(MAX_RECORD_BYTES, byteLimit);
+function readRecordText(globalRoot: string, path: string): RecordText {
   try {
-    const buffer = readFileUnder(globalRoot, relative(globalRoot, path).split(sep).join("/"), { maxBytes: limit });
-    return buffer === undefined
-      ? { kind: "absent" }
-      : { kind: "ok", text: buffer.toString("utf8"), bytes: buffer.byteLength };
+    const buffer = readFileUnder(globalRoot, relative(globalRoot, path).split(sep).join("/"), { maxBytes: MAX_RECORD_BYTES });
+    return buffer === undefined ? { kind: "absent" } : { kind: "ok", text: buffer.toString("utf8") };
   } catch (err) {
     if (isAbsent(err)) return { kind: "absent" };
     if (isErrnoCode(err, "ELOOP") || isErrnoCode(err, "EMLINK")) return { kind: "unusable", reason: "record path is a symbolic link" };
-    if (err instanceof ContainedFileTooLargeError) return { kind: "unusable", reason: `record exceeds the ${limit} byte bound` };
+    if (err instanceof ContainedFileTooLargeError) return { kind: "unusable", reason: `record exceeds the ${MAX_RECORD_BYTES} byte bound` };
     if (isErrnoCode(err, "EISDIR") || (err instanceof ContainedPathError && err.cause === undefined && !("code" in err))) {
       return { kind: "unusable", reason: "record path is not a contained regular file" };
     }
@@ -385,33 +319,20 @@ function verifyOperationManifest(
     return `manifest file ${context.operationId}.json does not name operation ${manifest.operationId}`;
   }
   if (operationIdentity(manifest.origin, manifest.plan.proposalId) !== manifest.operationId) {
-    return "the operation identity does not name the confirmation and proposal the manifest records";
+    return "the operation identity does not name the call and proposal the manifest records";
   }
   const reachable = REACHABLE_OPERATION_TRANSITIONS.get(manifest.state);
   if (!Number.isSafeInteger(manifest.transition) || !reachable?.has(manifest.transition)) {
     const expected = reachable ? [...reachable].sort((left, right) => left - right).join(", ") : "none";
     return `the manifest state ${manifest.state} cannot record transition ${manifest.transition}; expected ${expected}`;
   }
-  return verifyPlannedRecord(manifest, context.globalRoot);
-}
-
-/** A record's plan carries the whole mutation, so a reader recomputes every
- *  claim it makes before anything acts on it. */
-type PlannedRecord = {
-  readonly plan: SkillMutationPlan;
-  readonly globalStoreDir: string;
-  readonly projectStoreDir: string;
-};
-
-/** Why the plan one record carries may not drive filesystem work. */
-function verifyPlannedRecord(record: PlannedRecord, globalRoot: string): string | undefined {
-  const plan = record.plan;
+  const plan = manifest.plan;
   if (proposalIdentityOfPlan(plan) !== plan.proposalId) return "the plan does not hash to the proposal identity it claims";
-  if (plan.reach !== "global") return `a ${plan.reach} mutation is not a confirmed global operation`;
-  if (canonicalMutationPath(record.globalStoreDir) !== canonicalMutationPath(globalRoot)) {
+  if (plan.reach !== "global") return `a ${plan.reach} mutation is not a global operation`;
+  if (canonicalMutationPath(manifest.globalStoreDir) !== canonicalMutationPath(context.globalRoot)) {
     return "the record was planned against a different global store";
   }
-  return verifyPackage(plan) ?? verifyLocations(record);
+  return verifyPackage(plan) ?? verifyLocations(manifest);
 }
 
 /** The package the plan carries must still be the package it identifies, and
@@ -445,10 +366,8 @@ function verifyPackage(plan: SkillMutationPlan): string | undefined {
 
 /** Every directory the plan names must be one of the four package paths the
  *  two owned stores can hold for this id. */
-function verifyLocations(record: PlannedRecord): string | undefined {
-  const plan = record.plan;
-  const global = record.globalStoreDir;
-  const project = record.projectStoreDir;
+function verifyLocations(manifest: OperationManifest): string | undefined {
+  const { plan, globalStoreDir: global, projectStoreDir: project } = manifest;
   const owned = new Map<string, "global" | "project">([
     [canonicalMutationPath(join(global, plan.name)), "global"],
     [canonicalMutationPath(join(global, ".archive", plan.name)), "global"],
@@ -477,34 +396,17 @@ export function writeOperationManifest(globalRoot: string, manifest: OperationMa
 }
 
 /** Is this the last state one operation reaches? Terminal manifests are
- *  retained evidence: a replay of the same confirmation reads the outcome
- *  instead of applying the mutation again. */
+ *  retained evidence: a replay of the same call reads the outcome instead of
+ *  applying the mutation again. */
 export function isTerminalState(state: OperationState): boolean {
   return state === "completed" || state === "refused";
 }
 
-/** Preserve a refused record through contained source and destination directories. */
+/** Preserve a refused manifest through contained source and destination directories. */
 export function quarantineManifest(globalRoot: string, operationId: string, reason: string): void {
-  quarantineRecord(globalRoot, "manifest", manifestPath(globalRoot, operationId, "active"), operationId, reason);
-}
-
-function quarantineProposal(globalRoot: string, proposalId: string, reason: string): void {
-  quarantineRecord(globalRoot, "proposal", proposalPath(globalRoot, proposalId), proposalId, reason);
-}
-
-/** Reconciliation treats quarantine as cleanup, not an availability boundary.
- * A hostile or damaged quarantine destination must not stop registry startup. */
-function tryQuarantineProposal(globalRoot: string, proposalId: string, reason: string): void {
-  try {
-    quarantineProposal(globalRoot, proposalId, reason);
-  } catch (err) {
-    log.warn("global skill proposal could not be quarantined", { proposalId, reason, err: String(err) });
-  }
-}
-
-function quarantineRecord(globalRoot: string, kind: "manifest" | "proposal", path: string, id: string, reason: string): void {
-  if (!RECORD_ID_PATTERN.test(id)) throw new Error(`refusing to quarantine ${id}: not a record identity`);
-  const target = quarantineDir(globalRoot, `${kind}-${Date.now()}-${id}.json`);
+  if (!RECORD_ID_PATTERN.test(operationId)) throw new Error(`refusing to quarantine ${operationId}: not a record identity`);
+  const path = manifestPath(globalRoot, operationId, "active");
+  const target = quarantineDir(globalRoot, `manifest-${Date.now()}-${operationId}.json`);
   try {
     using held = new DisposableStack();
     const source = openExistingContainedDirectory(globalRoot, relative(globalRoot, dirname(path)).split(sep));
@@ -517,45 +419,11 @@ function quarantineRecord(globalRoot: string, kind: "manifest" | "proposal", pat
   } catch (err) {
     if (!isAbsent(err)) throw err;
   }
-  log.warn("global skill operation record quarantined", { kind, id, reason, target });
+  log.warn("global skill operation record quarantined", { operationId, reason, target });
 }
 
-/** The operation identity of every manifest in the active area. */
-export function activeOperationIds(globalRoot: string): readonly string[] {
-  return recordIds(operationsDir(globalRoot), "operation");
-}
-
-/** Read the proposal set used by startup and admission. Each record is measured,
- * read, decoded, and verified from one open descriptor while sharing one byte
- * budget across the walk. No later path reopen can enlarge this work. */
-export function readProposalRecordsQuarantiningUnusable(globalRoot: string): readonly ProposalRecord[] {
-  const ids = recordIds(proposalsDir(globalRoot), "proposal", (proposalId) => {
-    tryQuarantineProposal(globalRoot, proposalId, `proposal area exceeded its ${MAX_AREA_RECORDS} record bound`);
-  });
-  const proposals: ProposalRecord[] = [];
-  let remaining = MAX_PROPOSAL_AREA_BYTES;
-  for (const proposalId of ids) {
-    if (remaining === 0) {
-      tryQuarantineProposal(globalRoot, proposalId, `proposal area exceeded its ${MAX_PROPOSAL_AREA_BYTES} byte startup bound`);
-      continue;
-    }
-    const text = readRecordText(globalRoot, proposalPath(globalRoot, proposalId), remaining);
-    if (text.kind === "absent") continue;
-    if (text.kind === "unusable") {
-      tryQuarantineProposal(globalRoot, proposalId, text.reason);
-      continue;
-    }
-    remaining -= text.bytes;
-    const read = decodeProposalRecord(globalRoot, proposalId, text.text);
-    if (read.kind === "ok") proposals.push(read.proposal);
-    else tryQuarantineProposal(globalRoot, proposalId, read.reason);
-  }
-  return proposals;
-}
-
-
-/** The record identities of one area, ascending so reconciliation is
- *  deterministic.
+/** The operation identity of every manifest in the active area, ascending so
+ *  reconciliation is deterministic.
  *
  *  Only bounded, correctly named regular files are enumerated: the area is
  *  shared with every project the user opens, it holds the protocol's own
@@ -563,7 +431,8 @@ export function readProposalRecordsQuarantiningUnusable(globalRoot: string): rea
  *  until it is proved to be one this module wrote. The bound is therefore over
  *  the records themselves, so an unrelated entry can neither trip it nor hide a
  *  record behind it. */
-function recordIds(dir: string, kind: string, onExcess?: (id: string) => void): readonly string[] {
+export function activeOperationIds(globalRoot: string): readonly string[] {
+  const dir = operationsDir(globalRoot);
   let entries: readonly Dirent[];
   try {
     entries = readdirSync(dir, { withFileTypes: true });
@@ -576,13 +445,10 @@ function recordIds(dir: string, kind: string, onExcess?: (id: string) => void): 
     if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
     const id = entry.name.slice(0, -".json".length);
     if (!RECORD_ID_PATTERN.test(id)) continue;
-    if (!onExcess && ids.length === MAX_AREA_RECORDS) throw new Error(`${dir} holds more than ${MAX_AREA_RECORDS} ${kind} records`);
+    if (ids.length === MAX_AREA_RECORDS) throw new Error(`${dir} holds more than ${MAX_AREA_RECORDS} operation records`);
     ids.push(id);
   }
-  ids.sort();
-  if (!onExcess || ids.length <= MAX_AREA_RECORDS) return ids;
-  for (const id of ids.slice(MAX_AREA_RECORDS)) onExcess(id);
-  return ids.slice(0, MAX_AREA_RECORDS);
+  return ids.sort();
 }
 
 function isAbsent(err: unknown): boolean {

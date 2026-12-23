@@ -116,7 +116,7 @@ interface StoredCheckpoint {
 
 /** The durable evidence recovery still owes. A recorded session result alone
  * does not close a tool exchange in its canonical conversation. */
-export function finalizedToolResultRecoveryNeeds(checkpoint: Pick<RecoverableCheckpoint, "toolUseId" | "executionOutputTail">, evidence: {
+function finalizedToolResultRecoveryNeeds(checkpoint: Pick<RecoverableCheckpoint, "toolUseId" | "executionOutputTail">, evidence: {
   readonly results: ReadonlySet<string>;
   readonly executionOutput: ReadonlySet<string>;
   readonly derivatives: Pick<ReadonlySet<string>, "has">;

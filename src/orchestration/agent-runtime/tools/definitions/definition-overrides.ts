@@ -88,7 +88,6 @@ export function createDefinitionOverridesTool(options: DefinitionOverridesToolDe
         sessionId: consent.sessionId,
         interactionId: confirmationId,
         claimId: prepared.preparationId,
-        consumption: "exactly-once",
         verify: (decision) => decision.kind === "definition_override" && decision.preparationId === prepared.preparationId ? undefined : "The confirmation approves a different definition override result.",
       })
       if (claim.kind === "refused") return { content: `Definition override approval refused: ${claim.reason.kind}.`, outcome: "error" }

@@ -112,7 +112,7 @@ You can edit the config while Flywheel is running: the auth list picks up new, c
 Your provider's models now behave like any other model:
 
 - They appear in the model picker, grouped under your provider.
-- You can assign them to roles in `flywheel.toml`, for example `[roles.chat] model = "llama-3.3-70b-versatile"`.
+- You can assign them to roles in `flywheel.toml`, for example `[profiles.default.roles.chat] model = "llama-3.3-70b-versatile"`.
 - Requests route through the standard provider chain. A model that only your provider serves always routes to it. A model that a built-in provider also serves (for example, declaring `gpt-4o` behind a proxy) prefers the built-in provider first.
 
 ## Cost and context accounting

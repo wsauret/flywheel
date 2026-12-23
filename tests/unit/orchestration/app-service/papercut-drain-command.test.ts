@@ -89,7 +89,6 @@ describe("papercut drain command", () => {
       ])
       expect(context).toContain("Delegate bounded investigations")
       expect(context).toContain("Do not implement before approval")
-      expect(context).toContain("Never use the promoted disposition")
     } finally {
       await supervisor.disposeAll()
       await disposeSupervisorTestContext(ctx)

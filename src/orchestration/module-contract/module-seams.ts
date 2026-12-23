@@ -229,7 +229,7 @@ export interface ModuleChildSession extends ModuleWorkControl<ChildSessionTarget
   readonly kind: "subagent"
 }
 export interface ModuleDefinitionReconciliation {
-  prepare(input: DefinitionReconciliationInput): Promise<((reader?: AsyncEventStateReadSurface) => Promise<void>) | undefined>
+  run(input: DefinitionReconciliationInput): Promise<void>
 }
 export interface ModuleMaintenanceInput {
   readonly directories: StartupDirectories
@@ -240,10 +240,6 @@ export interface ModuleMaintenanceInput {
    *  port, so a live project's committed facts have one source (ARCH-SUBSTRATE-018). */
   readonly writer: AsyncEventWriter
   readonly signal: AbortSignal
-}
-export interface ModuleMaintenance {
-  readonly phase: "before-store" | "after-store"
-  run(input: ModuleMaintenanceInput): Promise<void>
 }
 
 /** A module constructs its own projections when one chat generation begins. */

@@ -42,7 +42,7 @@ export async function buildPapercutDrain(reader: AsyncEventReadSurface, sessionI
     "Investigate every remaining record enough to identify its root cause and delivery size. Group the remaining records by root cause, including every source record id in its unit.",
     "Present one ordered campaign map. In the same response, present the complete design for the highest-priority unit and ask for approval through the normal design method. Do not implement before approval.",
     "After each approved unit, implement through the route its design selects, review and verify the result, then dispose every satisfied source record as fixed. Continue through one approved unit at a time until this captured backlog is resolved or the user explicitly defers the remaining work.",
-    "Do not create plan Markdown files for the backlog. Leave deferred records live. Never use the promoted disposition because it has no durable successor owner.",
+    "Do not create plan Markdown files for the backlog. Leave deferred records live.",
     ...records,
   ].join("\n")
 

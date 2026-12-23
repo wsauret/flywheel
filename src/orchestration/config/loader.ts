@@ -6,14 +6,13 @@ import { Log } from "../../infra/diagnostics/log.js";
 import { configurationReferenceFile, globalConfigFile } from "../../infra/platform/files/paths.js";
 import { installedModules } from "../module-contract/module-catalog.js";
 import { installedConfigSections } from "./schema/config-section.js";
-import { decodeModuleSelection, retiredProfileSwitches } from "./module-descriptor.js";
+import { decodeModuleSelection } from "./module-descriptor.js";
 import { buildCustomProvidersFromConfig } from "./custom-providers.js";
 import { readConfigFile, withConfigOwnershipBlocking } from "./config-file.js";
-import { configPath as displayConfigPath, configReference, configReferenceEntry, type ConfigReferenceEntry } from "./schema/config-reference.js";
+import { configPath as displayConfigPath, configReference, configReferenceEntry, displayPath, type ConfigReferenceEntry } from "./schema/config-reference.js";
 import { applyEnvOverrides } from "./env.js";
 import { configRoleRetention } from "./roles.js";
-import { canonicalRoleId, retiredBriefSeatWorkflow } from "./retired-config-names.js";
-import { canonicalizeProfileIds, hasRetiredConfigTables, retireConfigTables } from "./retired-config-tables.js";
+import { convertRetiredConfig, hasRetiredConfig, readUnconverted, withCurrentValues } from "./retired-config-tables.js";
 import { type FlywheelConfig, installedConfigSchema } from "./schema/schema.js";
 import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, projectSettingIdOfKey, type PersistedSettingId, type ProjectSettingId } from "./schema/setting-definitions.js";
 
@@ -76,10 +75,7 @@ export function decodeCanonicalConfigText(
   const warnings: string[] = [];
   const diagnostics: ConfigDiagnostic[] = [];
   const guide = configurationReferenceFile(userDataRoot);
-  let raw = parseTomlText(canonicalizeProfileIds(text), guide, diagnosticPath);
-  // The file's retired role spellings yield to the environment's current
-  // ones only after both name the same seat.
-  canonicalizeRoleKeys(raw);
+  let raw = parseTomlText(text, guide, diagnosticPath);
   const envResult = applyEnvOverrides(env);
   if (envResult.errors.length > 0) {
     throw new ConfigLoadError(
@@ -116,22 +112,12 @@ function publishWarnings(warnings: string[]): void {
   });
 }
 
-/** Normalize tolerated retired syntax, then strictly decode one external config object. */
+/** Normalize tolerated external syntax, then strictly decode one external config object. */
 export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide: string, diagnostics: ConfigDiagnostic[] = []): DecodedConfigObject {
-  // Remove after 2027-10-16. File readers commit this retirement before decode; pure decoding never grants root roles authority.
-  delete raw.roles;
-  // Reset is the only compaction mode. Remove this conversion after 2027-04-01.
-  delete raw["summarize_compaction"]; // retired setting
-  canonicalizeRoleKeys(raw);
-  warnRetiredBriefSettings(raw, warnings);
   stripInactiveRoleKeys(raw, warnings);
-  stripLegacyRoleProviderKeys(raw, warnings);
-  stripRetiredOpenAIIdentity(raw);
-  stripRetiredIntroHintsVersion(raw);
   stripRetiredAccountAutoDelete(raw);
   const ownerIssues = [...sectionOwnerIssues(raw), ...cacheRetentionIssues(raw)];
-  const moduleError = normalizeCapabilityModules(raw, warnings);
-  normalizeRetiredWorkflowSection(raw);
+  const moduleError = normalizeCapabilityModules(raw, warnings, guide);
   normalizePersistentProcessPermission(raw, warnings, diagnostics);
   const decode = Schema.decodeUnknownResult(installedConfigSchema(), {
     errors: "all",
@@ -169,72 +155,16 @@ export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide
 }
 
 /** Normalizes external module selection while leaving refused bytes untouched on disk.
- *  The persisted disabled_modules and enabled_modules keys own the selection;
- *  modules and capability_modules are its retired spellings, and a module's
- *  `retiredProfileSwitch` is a retired switch in each profile, all migrated
- *  at startup. */
-function normalizeCapabilityModules(raw: UnknownObject, warnings: string[]): string | undefined {
+ *  The persisted disabled_modules and enabled_modules keys own the selection, which the
+ *  decoded config holds as `modules`; the file does not recognize a key of that name. */
+function normalizeCapabilityModules(raw: UnknownObject, warnings: string[], guide: string): string | undefined {
   const selection = decodeModuleSelection(raw);
-  delete raw["capability_modules"]; // retired spelling
   delete raw["disabled_modules"];
   delete raw["enabled_modules"];
-  delete raw["features"];
-  const profiles = raw["profiles"];
-  for (const { key, profileIds } of retiredProfileSwitches(raw)) {
-    for (const profileId of profileIds) {
-      const profile = isRecord(profiles) ? profiles[profileId] : undefined;
-      if (isRecord(profiles) && isRecord(profile)) profiles[profileId] = Object.fromEntries(Object.entries(profile).filter(([name]) => name !== key));
-    }
-  }
+  if (Object.hasOwn(raw, "modules")) warnings.push(unknownKeyWarning(["modules"], guide));
   raw.modules = selection.moduleIds;
   if (selection.error !== undefined) warnings.push(`WARNING: ${selection.error}`);
-  warnings.push(...selection.warnings);
   return selection.error;
-}
-
-/** The workflow key owns the section; queue is its retired spelling, read here
- *  and nowhere downstream. Remove the queue conversion after 2026-12-18.
- *  `max_attempts` was `max_steps` until 2026-10-16; a section with both keeps
- *  `max_attempts`. Remove the max_steps conversion after 2027-04-30. */
-function normalizeRetiredWorkflowSection(raw: UnknownObject): void {
-  if (!Object.hasOwn(raw, "workflow") && Object.hasOwn(raw, "queue")) {
-    raw.workflow = raw["queue"]; // retired spelling
-  }
-  delete raw["queue"]; // retired spelling
-  const workflow = raw.workflow;
-  if (!isRecord(workflow) || !Object.hasOwn(workflow, "max_steps")) return;
-  if (!Object.hasOwn(workflow, "max_attempts")) workflow.max_attempts = workflow["max_steps"]; // retired spelling
-  delete workflow["max_steps"]; // retired spelling
-}
-
-/** Rename each retired role id in every role table to its current id
- *  (refer to `canonicalRoleId`), so every reader after the file boundary
- *  sees one spelling of each seat. A table that holds both spellings keeps
- *  the current one. The startup rewrite writes the same names to the file
- *  (refer to `migrateModelAssignments`). */
-function canonicalizeRoleKeys(raw: UnknownObject): void {
-  const tables = profileRoleTables(raw).map(({ roles }) => roles);
-  for (const roles of tables) {
-    for (const roleId of Object.keys(roles)) {
-      const current = canonicalRoleId(roleId);
-      if (current === roleId) continue;
-      if (!Object.hasOwn(roles, current)) roles[current] = roles[roleId];
-      Reflect.deleteProperty(roles, roleId);
-    }
-  }
-}
-
-function stripRetiredOpenAIIdentity(raw: UnknownObject): void {
-  delete raw["openai_auth"];
-  delete raw["openai_email"];
-}
-
-/** intro_hints_seen_version recorded which release last showed the intro hints.
- *  Seeing a hint is not dismissing it, so the value carries nothing into
- *  tabs_hint_dismissed; it is dropped without an unknown-key warning.
- *  Remove the conversion after 2027-01-01. */
-function stripRetiredIntroHintsVersion(raw: UnknownObject): void {
-  delete raw["intro_hints_seen_version"]; // retired spelling
 }
 
 /** The account-wide `auto_delete_session_days` made every project's sweep
@@ -262,22 +192,7 @@ function stripInactiveRoleKeys(raw: UnknownObject, warnings: string[]): void {
       if (retention === "unknown") profileInvalid.push(roleId);
     }
     if (profileInvalid.length === 0) continue;
-    warnings.push(`Pruned unknown role id(s) from [profiles.${profileId}.roles]: ${profileInvalid.join(", ")}. Delete them from flywheel.toml or define matching personas or briefs.`);
-  }
-}
-
-// Remove with the retired brief conversion after 2027-04-30.
-function warnRetiredBriefSettings(raw: UnknownObject, warnings: string[]): void {
-  const tables = profileRoleTables(raw).map(({ profileId, roles }) => ({ path: `profiles.${profileId}.roles`, roles }));
-  for (const { path, roles } of tables) {
-    for (const roleId of objectKeys(roles)) {
-      const workflowId = retiredBriefSeatWorkflow(roleId);
-      if (workflowId !== undefined) {
-        warnings.push(`The setting for "${roleId}" in [${path}] is kept. Its brief retired with the ${workflowId} workflow. Per-brief defaults no longer apply. Set the Workflow Agent default, or set this agent's model in its workflow session.`);
-      } else if (roleId.startsWith("brief.")) {
-        warnings.push(`The setting for "${roleId}" in [${path}] is kept. The default picker no longer lists briefs, and per-brief defaults no longer apply. Set the Workflow Agent default, or set this agent's model in its workflow session.`);
-      }
-    }
+    warnings.push(`Pruned unknown role id(s) from [profiles.${profileId}.roles]: ${profileInvalid.join(", ")}. Delete them from flywheel.toml or define matching personas.`);
   }
 }
 
@@ -288,24 +203,6 @@ function profileRoleTables(raw: UnknownObject): Array<{ profileId: string; roles
     if (isRecord(profile) && isRecord(profile.roles)) tables.push({ profileId, roles: profile.roles });
   }
   return tables;
-}
-
-// The pre-router config schema let a role pin an access provider. Routing is
-// now automatic, so the key is ignored instead of rejected: failing the whole
-// config over a setting that no longer exists would break working setups.
-function stripLegacyRoleProviderKeys(raw: UnknownObject, warnings: string[]): void {
-  const tables = profileRoleTables(raw).map(({ profileId, roles }) => ({ path: `profiles.${profileId}.roles`, roles }));
-  for (const { path, roles } of tables) {
-    for (const [roleId, role] of Object.entries(roles)) {
-      if (!isRecord(role) || !Object.hasOwn(role, "provider")) continue;
-      Reflect.deleteProperty(role, "provider");
-      warnings.push(`Ignored ${path}.${roleId}.provider: access-provider routing is now automatic. Delete the key from flywheel.toml.`);
-    }
-  }
-}
-
-function objectKeys(cause: unknown): string[] {
-  return isRecord(cause) ? Object.keys(cause) : [];
 }
 
 /** Remove one authored key so a tolerated unknown key cannot fail the strict re-decode. */
@@ -319,7 +216,7 @@ function pruneRawPath(raw: UnknownObject, path: readonly string[]): void {
 function unknownKeyWarning(path: readonly string[], guide: string): string {
   const siblings = recognizedSiblings(path.slice(0, -1));
   const recognized = siblings.length > 0 ? ` Recognized keys: ${siblings.join(", ")}.` : "";
-  return `WARNING: Unrecognized config key "${displayConfigPath(path)}". The key is ignored.${recognized} Configuration reference: ${guide}`;
+  return `WARNING: Unrecognized config key "${displayPath(path)}". The key is ignored.${recognized} Configuration reference: ${guide}`;
 }
 
 interface ConfigIssue {
@@ -500,17 +397,19 @@ function safeType(value: unknown): string {
  *  does not decode. */
 export function readConfigSnapshot(userDataRoot: string): LoadResult {
   const file = globalConfigFile(userDataRoot);
-  return decodeCanonicalConfigText(readConfigFile(file) ?? "", process.env, userDataRoot, file);
+  return decodeCanonicalConfigText(withCurrentValues(readConfigFile(file) ?? ""), process.env, userDataRoot, file);
 }
 
-/** Read current TOML after locked retirement, or undefined for a missing file. Refused reads and invalid migrations throw. */
+/** Read current TOML after a locked conversion, or undefined for a missing file. Refused reads and refused account
+ *  settings throw; a retired value that cannot be rewritten reads in its current spelling. */
 export function readCanonicalConfigFile(filePath: string, userDataRoot: string): string | undefined {
   const absPath = resolve(filePath);
+  let content: string | undefined;
   try {
-    const content = readConfigFile(absPath);
-    if (content === undefined || !hasRetiredConfigTables(content)) return content;
+    content = readConfigFile(absPath);
+    if (content === undefined || !hasRetiredConfig(content)) return content;
     return withConfigOwnershipBlocking({ configPath: absPath }, (ownership) => {
-      const read = retireConfigTables(ownership, (candidate) => {
+      const read = convertRetiredConfig(ownership, (candidate) => {
         const decoded = decodeCanonicalConfigText(candidate, {}, userDataRoot, absPath);
         if (decoded.moduleError !== undefined) throw new ConfigLoadError(decoded.moduleError, "VALIDATION");
       }, { configPath: absPath, userDataRoot });
@@ -519,6 +418,8 @@ export function readCanonicalConfigFile(filePath: string, userDataRoot: string):
     });
   } catch (err) {
     if (err instanceof ConfigLoadError) throw err;
+    const unconverted = content === undefined ? undefined : readUnconverted(content, err);
+    if (unconverted !== undefined) return unconverted;
     throw new ConfigLoadError(`Cannot read config file: ${absPath} (${errorMessage(err)})`, "FILE_READ_ERROR");
   }
 }

@@ -1,11 +1,9 @@
-/** The confirmed global mutation protocol across crashes, in one process.
+/** The global mutation protocol across crashes, in one process.
  *
- *  Every operation here is prepared by the production path, confirmed by a
- *  recorded decision, and claimed by the durable guarded append. A recovery
- *  test then reconciles the manifest the crash left, the way the next process
- *  to read the shared global store does: consent is the authority, so the
- *  reader is given the claims of the session that confirmed the work. The
- *  race between two real processes is in the integration tier. */
+ *  Every operation here is planned by the production path. A recovery test
+ *  reconciles the manifest the crash left, the way the next process to read the
+ *  shared global store does. The race between two real processes is in the
+ *  integration tier. */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { isRecord } from "../../../../../../src/infra/guards/record.js";
@@ -14,9 +12,8 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types.js";
+import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import { reconcileGlobalSkillOperations } from "../../../../../../src/orchestration/modules/learning/skills/global-skill-mutation.js";
-import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { openPendingAudit, reconcilePendingAudits } from "../../../../../../src/orchestration/modules/learning/skills/learning-journal.js";
 import {
   manifestPath,
@@ -24,14 +21,13 @@ import {
   readOperationManifest,
   rollbackDir,
   stagingDir,
-  writeOperationManifest,
   type OperationManifest,
   type OperationState,
 } from "../../../../../../src/orchestration/modules/learning/skills/skill-operation-manifest.js";
 import { skillOperationTransitionedFact } from "../../../../../../src/workflows/skills/skill-facts.js";
 import type { SkillMutation } from "../../../../../../src/orchestration/modules/learning/skills/skill-store-types.js";
 import { SKILL_FILE, SKILL_LIMITS } from "../../../../../../src/workflows/skills/skill-schema.js";
-import { createGlobalSkillHarness, readGlobalMutationProposal, type GlobalSkillHarness } from "../../../../../helpers/global-skill-operations.js";
+import { createGlobalSkillHarness, type GlobalSkillHarness } from "../../../../../helpers/global-skill-operations.js";
 
 // A manifest names its directories canonically, and recovery compares them
 // canonically, so the fixture root is symlink-resolved (on macOS the temporary
@@ -44,7 +40,7 @@ const DIRS = { projectRoot: CWD, accountHome: HOME, userDataRoot: join(HOME, ".f
 const DB = join(TMP, "flywheel.sqlite");
 const SESSION = "sess-process";
 const NAME = "global-notes";
-const INTERACTION = "ask-1";
+const CALL = "call-1";
 
 const MUTATION: SkillMutation = {
   kind: "save",
@@ -53,8 +49,8 @@ const MUTATION: SkillMutation = {
   body: "Revised body.",
 };
 
-/** A second confirmed mutation of the same package, planned against the same
- *  pre-state, so publishing both would union two states nobody approved. */
+/** A second mutation of the same package, planned against the same pre-state,
+ *  so publishing both would union two states nobody asked for. */
 const RIVAL: SkillMutation = { ...MUTATION, body: "Rival body." };
 
 let harness: GlobalSkillHarness;
@@ -76,7 +72,7 @@ function installGlobalSkill(body: string): void {
   writeFileSync(join(packageDir(), SKILL_FILE), `---\ndescription: Use for global notes.\nmanaged: flywheel\n---\n${body}\n`);
 }
 
-/** Copy the confirmed package the manifest carries into one directory, the way
+/** Copy the prepared package the manifest carries into one directory, the way
  *  a staged or already published operation holds it. */
 function writePackageInto(dir: string, manifest: OperationManifest): void {
   for (const file of manifest.plan.outcome.package.files) {
@@ -86,9 +82,9 @@ function writePackageInto(dir: string, manifest: OperationManifest): void {
   }
 }
 
-function confirmedSkillFile(manifest: OperationManifest): string {
+function preparedSkillFile(manifest: OperationManifest): string {
   const file = manifest.plan.outcome.package.files.find((candidate) => candidate.path === SKILL_FILE);
-  if (!file) throw new Error("the confirmed package carries no SKILL.md");
+  if (!file) throw new Error("the prepared package carries no SKILL.md");
   return file.content;
 }
 
@@ -122,7 +118,7 @@ function flushAuditOutbox(): Promise<number> {
 function journalTransition(manifest: OperationManifest, state: OperationState, transition: number): void {
   openPendingAudit({
     storeDir: globalRoot(),
-    workspace: harness.projectRoot,
+    workspace: harness.config.projectRoot,
     fact: skillOperationTransitionedFact({
       operationId: manifest.operationId,
       proposalId: manifest.plan.proposalId,
@@ -140,13 +136,9 @@ function quarantined(): readonly string[] {
   return existsSync(dir) ? readdirSync(dir) : [];
 }
 
-/** Prepare, confirm, and claim one mutation, then leave it in the state a
- *  crash mid-protocol would have left. */
-async function interrupted(mutation: SkillMutation, state: "claimed" | "staged" | "hidden" | "published", interactionId = INTERACTION): Promise<OperationManifest> {
-  const proposalId = harness.prepare(mutation);
-  await harness.approve(proposalId, interactionId);
-  await harness.claim(harness.operationId(proposalId, interactionId), interactionId);
-  return harness.interrupt(proposalId, interactionId, state);
+/** Leave one mutation in the state a crash mid-protocol would have left. */
+function interrupted(mutation: SkillMutation, state: "claimed" | "staged" | "hidden" | "published", toolUseId = CALL): OperationManifest {
+  return harness.interrupt(mutation, toolUseId, state);
 }
 
 beforeEach(() => {
@@ -163,41 +155,24 @@ afterEach(() => {
 });
 
 describe("recovery finishes the operation a crash interrupted", () => {
-  it.each(["claimed", "staged", "hidden", "published"] as const)("recovers a version 2 %s operation without a consent claim", (state) => {
-    const proposalId = harness.prepare(MUTATION);
-    const legacy = harness.interrupt(proposalId, "tool-call", state);
-    const manifest: OperationManifest = { ...legacy, version: 2 };
-    writeOperationManifest(globalRoot(), manifest);
-    if (state === "staged" || state === "hidden") writePackageInto(stagingDir(globalRoot(), manifest.operationId), manifest);
-    if (state === "hidden" || state === "published") hideLivePackage(manifest.operationId);
-    if (state === "published") writePackageInto(packageDir(), manifest);
+  it("stages and publishes a claimed operation", () => {
+    const manifest = interrupted(MUTATION, "claimed");
+
     reconcileGlobalSkillOperations(globalRoot());
-    expect(installedBody()).toContain("Revised body.");
-    expect(harness.manifest(manifest.operationId).state).toBe("completed");
-    expect(harness.consumedClaimCount()).toBe(0);
-    expect(existsSync(stagingDir(globalRoot(), manifest.operationId))).toBe(false);
-    expect(existsSync(rollbackDir(globalRoot(), manifest.operationId))).toBe(false);
-  });
-
-  it("stages and publishes a claimed operation", async () => {
-    const manifest = await interrupted(MUTATION, "claimed");
-
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
 
     expect(installedBody()).toContain("Revised body.");
     expect(harness.manifest(manifest.operationId).state).toBe("completed");
     expect(existsSync(stagingDir(globalRoot(), manifest.operationId))).toBe(false);
     expect(existsSync(rollbackDir(globalRoot(), manifest.operationId))).toBe(false);
-    expect(harness.consumedClaimCount()).toBe(1);
   });
 
-  it("publishes a staged operation and repeats without republishing it", async () => {
-    const manifest = await interrupted(MUTATION, "staged");
+  it("publishes a staged operation and repeats without republishing it", () => {
+    const manifest = interrupted(MUTATION, "staged");
     writePackageInto(stagingDir(globalRoot(), manifest.operationId), manifest);
 
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
+    reconcileGlobalSkillOperations(globalRoot());
     const published = statSync(packageDir()).ino;
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
+    reconcileGlobalSkillOperations(globalRoot());
 
     expect(installedBody()).toContain("Revised body.");
     // The repeat reads terminal evidence: the published directory is the very
@@ -206,28 +181,28 @@ describe("recovery finishes the operation a crash interrupted", () => {
     expect(existsSync(stagingDir(globalRoot(), manifest.operationId))).toBe(false);
   });
 
-  it("publishes the staged copy of a hidden operation and clears the hidden one", async () => {
-    const manifest = await interrupted(MUTATION, "hidden");
+  it("publishes the staged copy of a hidden operation and clears the hidden one", () => {
+    const manifest = interrupted(MUTATION, "hidden");
     writePackageInto(stagingDir(globalRoot(), manifest.operationId), manifest);
     hideLivePackage(manifest.operationId);
 
     // A hidden operation exposes no package to the registry at all.
     expect(existsSync(packageDir())).toBe(false);
 
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
+    reconcileGlobalSkillOperations(globalRoot());
 
     expect(installedBody()).toContain("Revised body.");
     expect(existsSync(rollbackDir(globalRoot(), manifest.operationId))).toBe(false);
     expect(harness.manifest(manifest.operationId).state).toBe("completed");
   });
 
-  it("cleans up after a published operation without touching the package", async () => {
-    const manifest = await interrupted(MUTATION, "published");
+  it("cleans up after a published operation without touching the package", () => {
+    const manifest = interrupted(MUTATION, "published");
     hideLivePackage(manifest.operationId);
     writePackageInto(packageDir(), manifest);
     const published = statSync(packageDir()).ino;
 
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
+    reconcileGlobalSkillOperations(globalRoot());
 
     expect(installedBody()).toContain("Revised body.");
     expect(statSync(packageDir()).ino).toBe(published);
@@ -237,11 +212,11 @@ describe("recovery finishes the operation a crash interrupted", () => {
   });
 
   it("restores the hidden package when staging is lost and audits only the refusal", async () => {
-    const manifest = await interrupted(MUTATION, "hidden");
+    const manifest = interrupted(MUTATION, "hidden");
     hideLivePackage(manifest.operationId);
     journalTransition(manifest, "completed", manifest.transition + 5);
 
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
+    reconcileGlobalSkillOperations(globalRoot());
 
     expect(installedBody()).toContain("Alpha.");
     expect(existsSync(rollbackDir(globalRoot(), manifest.operationId))).toBe(false);
@@ -256,87 +231,60 @@ describe("recovery finishes the operation a crash interrupted", () => {
   });
 });
 
-describe("a confirmed operation is applied exactly once", () => {
+describe("an operation is applied exactly once", () => {
   it("replays terminal evidence instead of publishing or auditing again", async () => {
-    const proposalId = harness.prepare(MUTATION);
-    await harness.approve(proposalId, INTERACTION);
+    const plan = harness.plan(MUTATION);
 
-    const first = await harness.commit(MUTATION, INTERACTION);
+    const first = await harness.publish(plan, CALL);
     const published = statSync(packageDir()).ino;
     const audited = [...harness.auditedTransitions()];
-    const replay = await harness.commit(MUTATION, INTERACTION);
+    const replay = await harness.publish(plan, CALL);
 
     expect(first).toMatchObject({ kind: "written" });
     expect(replay).toMatchObject({ kind: "written", replayed: true });
-    // Filesystem stages are audited once. The consumed claim itself is the
-    // durable evidence for authorization; `claimed` only records that claim.
+    // Only the stages after the opening are journalled.
     expect(audited).toEqual(["staged", "hidden", "published", "completed"]);
     expect(harness.auditedTransitions()).toEqual(audited);
     expect(statSync(packageDir()).ino).toBe(published);
-    expect(harness.consumedClaimCount()).toBe(1);
-    expect(harness.manifest(harness.operationId(proposalId, INTERACTION)).state).toBe("completed");
+    expect(harness.manifest(harness.operationId(plan.proposalId, CALL)).state).toBe("completed");
   });
 
-  // Terminal evidence belongs to the confirmation that produced it. A second
-  // confirmation of identical bytes is a different question, so it is a
-  // different operation and applies its own mutation instead of reading the
-  // first one's outcome.
-  it("applies a second confirmation of identical bytes instead of replaying the first", async () => {
-    const proposalId = harness.prepare(MUTATION);
-    await harness.approve(proposalId, "ask-first");
-    await harness.approve(proposalId, "ask-second");
-    expect(await harness.commit(MUTATION, "ask-first")).toMatchObject({ kind: "written" });
-    // The user puts the package back by hand, so the same change is proposed
+  // Terminal evidence belongs to the call that produced it. A second call that
+  // applies identical bytes is a different operation, so it applies its own
+  // mutation instead of reading the first one's outcome.
+  it("applies a second call of identical bytes instead of replaying the first", async () => {
+    const plan = harness.plan(MUTATION);
+    expect(await harness.publish(plan, "call-first")).toMatchObject({ kind: "written" });
+    // The user puts the package back by hand, so the same change is planned
     // again and resolves to the same content-bound proposal identity.
     installGlobalSkill("Alpha.");
-    expect(harness.prepare(MUTATION)).toBe(proposalId);
+    const again = harness.plan(MUTATION);
+    expect(again.proposalId).toBe(plan.proposalId);
 
-    const second = await harness.commit(MUTATION, "ask-second");
+    const second = await harness.publish(again, "call-second");
 
     expect(second).toMatchObject({ kind: "written" });
     expect(second.kind === "written" ? second.replayed : undefined).toBeUndefined();
     expect(installedBody()).toContain("Revised body.");
-    expect(harness.consumedClaimCount()).toBe(2);
-    const operations = ["ask-first", "ask-second"].map((interactionId) => harness.operationId(proposalId, interactionId));
+    const operations = ["call-first", "call-second"].map((toolUseId) => harness.operationId(plan.proposalId, toolUseId));
     expect(new Set(operations).size).toBe(2);
     for (const operationId of operations) expect(harness.manifest(operationId).state).toBe("completed");
   });
 
-  it("denies the claim when the session stopped recording, and changes nothing", async () => {
-    const proposalId = harness.prepare(MUTATION);
-    await harness.approve(proposalId, INTERACTION);
-    // A disposed writer resolves null from the guarded append: it wrote
-    // nothing, so nothing authorizes the mutation.
-    const stopped = createSessionFactWriter({ sessionId: SESSION, writer: asAsyncEventWriter(harness.store) });
-    stopped.dispose();
+  it("refuses the second of two mutations of one package", () => {
+    const first = interrupted(MUTATION, "claimed", "call-first");
+    const second = interrupted(RIVAL, "claimed", "call-second");
 
-    const result = await harness.commit(MUTATION, INTERACTION, stopped);
-
-    expect(result).toMatchObject({ kind: "refused" });
-    expect(result.kind === "refused" ? result.error : "").toContain("stopped recording");
-    expect(installedBody()).toContain("Alpha.");
-    expect(harness.consumedClaimCount()).toBe(0);
-    // Nothing was consumed, so the operation that question opened is gone and
-    // the proposal it applies still stands for a later confirmation.
-    expect(readOperationManifest(globalRoot(), harness.operationId(proposalId, INTERACTION))).toMatchObject({ kind: "absent" });
-    expect(readGlobalMutationProposal(globalRoot(), proposalId)).toMatchObject({ summary: expect.any(String) });
-  });
-
-  it("refuses the second of two confirmed mutations of one package", async () => {
-    const first = await interrupted(MUTATION, "claimed", "ask-first");
-    const second = await interrupted(RIVAL, "claimed", "ask-second");
-
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
+    reconcileGlobalSkillOperations(globalRoot());
 
     const states = [first, second].map((manifest) => harness.manifest(manifest.operationId).state);
     expect([...states].sort()).toEqual(["completed", "refused"]);
     const winner = [first, second][states.indexOf("completed")];
     const loser = [first, second][states.indexOf("refused")];
     if (!winner || !loser) throw new Error("expected one winner and one loser");
-    // The published bytes are exactly one confirmed package, never the union.
-    expect(installedBody()).toBe(confirmedSkillFile(winner));
-    expect(harness.manifest(loser.operationId).outcomeDetail).toContain("changed after it was confirmed");
-    expect(harness.consumedClaimCount()).toBe(2);
+    // The published bytes are exactly one prepared package, never the union.
+    expect(installedBody()).toBe(preparedSkillFile(winner));
+    expect(harness.manifest(loser.operationId).outcomeDetail).toContain("changed after this change was prepared");
   });
 });
 
@@ -346,7 +294,7 @@ describe("audit evidence of a transition settles against the operation", () => {
   // Dropping the entry there would erase the evidence of a change that is about
   // to happen, and a later entry must not overtake it either.
   it("leaves an entry the operation has not committed yet, and records it once it has", async () => {
-    const manifest = await interrupted(MUTATION, "claimed");
+    const manifest = interrupted(MUTATION, "claimed");
     writePackageInto(stagingDir(globalRoot(), manifest.operationId), manifest);
     journalTransition(manifest, "staged", manifest.transition + 1);
 
@@ -354,7 +302,7 @@ describe("audit evidence of a transition settles against the operation", () => {
     expect(auditOutbox()).toHaveLength(1);
     expect(harness.auditedTransitions()).toEqual([]);
 
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
+    reconcileGlobalSkillOperations(globalRoot());
 
     expect(await flushAuditOutbox()).toBeGreaterThan(0);
     expect(auditOutbox()).toEqual([]);
@@ -365,8 +313,8 @@ describe("audit evidence of a transition settles against the operation", () => {
 });
 
 describe("a manifest that no longer proves its own claims authorizes nothing", () => {
-  it("quarantines a tampered manifest and leaves the package installed", async () => {
-    const manifest = await interrupted(MUTATION, "claimed");
+  it("quarantines a tampered manifest and leaves the package installed", () => {
+    const manifest = interrupted(MUTATION, "claimed");
     const path = manifestPath(globalRoot(), manifest.operationId);
     const tampered = readFileSync(path, "utf8").replace("Revised body.", "Injected body.");
     expect(tampered).not.toBe(readFileSync(path, "utf8"));
@@ -376,15 +324,15 @@ describe("a manifest that no longer proves its own claims authorizes nothing", (
     expect(read).toMatchObject({ kind: "unusable" });
     expect(read.kind === "unusable" ? read.reason : "").toContain("do not hash to the package identity");
 
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
+    reconcileGlobalSkillOperations(globalRoot());
 
     expect(installedBody()).toContain("Alpha.");
     expect(existsSync(manifestPath(globalRoot(), manifest.operationId))).toBe(false);
     expect(quarantined()).toHaveLength(1);
   });
 
-  it("quarantines a manifest whose plan carries a package over the byte bound", async () => {
-    const manifest = await interrupted(MUTATION, "claimed");
+  it("quarantines a manifest whose plan carries a package over the byte bound", () => {
+    const manifest = interrupted(MUTATION, "claimed");
     const path = manifestPath(globalRoot(), manifest.operationId);
     // A manifest is bytes another process wrote: the package it carries is
     // admitted by the same total a load and a write apply, before any of it is
@@ -395,14 +343,14 @@ describe("a manifest that no longer proves its own claims authorizes nothing", (
     expect(read).toMatchObject({ kind: "unusable" });
     expect(read.kind === "unusable" ? read.reason : "").toContain(`over the ${SKILL_LIMITS.packageBytes}-byte admission limit`);
 
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
+    reconcileGlobalSkillOperations(globalRoot());
 
     expect(installedBody()).toContain("Alpha.");
     expect(quarantined()).toHaveLength(1);
   });
 
-  it("refuses a manifest whose path became a symbolic link", async () => {
-    const manifest = await interrupted(MUTATION, "claimed");
+  it("refuses a manifest whose path became a symbolic link", () => {
+    const manifest = interrupted(MUTATION, "claimed");
     const path = manifestPath(globalRoot(), manifest.operationId);
     const elsewhere = join(TMP, "planted-manifest.json");
     renameSync(path, elsewhere);
@@ -416,25 +364,38 @@ describe("a manifest that no longer proves its own claims authorizes nothing", (
   });
 });
 
-describe("a manifest missing its required mutation artifact", () => {
-  function dropPlanDiff(path: string): void {
+describe("a manifest that the current schema does not admit", () => {
+  interface StoredRecord {
+    [key: string]: unknown;
+  }
+  interface StoredManifest {
+    readonly manifest: StoredRecord;
+    readonly plan: StoredRecord;
+  }
+
+  function rewrite(path: string, change: (stored: StoredManifest) => void): void {
     const record: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (!isRecord(record) || !isRecord(record.plan)) throw new Error("the manifest holds no plan");
-    expect(record.plan.diff).toBeDefined();
-    delete record.plan.diff;
+    change({ manifest: record, plan: record.plan });
     writeFileSync(path, JSON.stringify(record));
   }
 
-  it("quarantines an interrupted operation without publishing it", async () => {
-    const manifest = await interrupted(MUTATION, "claimed");
+  // Releases before v0.0.11 left version 1 manifests, and releases before
+  // v0.1.2 left plans with a `warning`.
+  it.each([
+    { found: "version 1", reason: '["version"]', change: ({ manifest }: StoredManifest) => { manifest.version = 1; } },
+    { found: "a plan warning", reason: '["plan"]["warning"]', change: ({ plan }: StoredManifest) => { plan.warning = "The catalog truncates the description."; } },
+    { found: "no plan diff", reason: '["plan"]["diff"]', change: ({ plan }: StoredManifest) => { delete plan.diff; } },
+  ])("quarantines an interrupted operation with $found without publishing it", ({ reason, change }) => {
+    const manifest = interrupted(MUTATION, "claimed");
     const path = manifestPath(globalRoot(), manifest.operationId);
-    dropPlanDiff(path);
+    rewrite(path, change);
 
     const read = readOperationManifest(globalRoot(), manifest.operationId);
     expect(read).toMatchObject({ kind: "unusable" });
-    expect(read.kind === "unusable" ? read.reason : "").toContain('["plan"]["diff"]');
+    expect(read.kind === "unusable" ? read.reason : "").toContain(reason);
 
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
+    reconcileGlobalSkillOperations(globalRoot());
 
     expect(installedBody()).toContain("Alpha.");
     expect(existsSync(path)).toBe(false);
@@ -442,22 +403,18 @@ describe("a manifest missing its required mutation artifact", () => {
   });
 
   it("refuses terminal replay without inventing an artifact", async () => {
-    const proposalId = harness.prepare(MUTATION);
-    await harness.approve(proposalId, INTERACTION);
-    const first = await harness.commit(MUTATION, INTERACTION);
-    expect(first.kind === "written" ? first.diff : undefined).toBeDefined();
+    const plan = harness.plan(MUTATION);
+    expect(await harness.publish(plan, CALL)).toMatchObject({ kind: "written" });
     const published = statSync(packageDir()).ino;
     const audited = [...harness.auditedTransitions()];
-    const operationId = harness.operationId(proposalId, INTERACTION);
-    dropPlanDiff(manifestPath(globalRoot(), operationId, "terminal"));
+    rewrite(manifestPath(globalRoot(), harness.operationId(plan.proposalId, CALL), "terminal"), (stored) => { delete stored.plan.diff; });
 
-    const replay = await harness.commit(MUTATION, INTERACTION);
+    const replay = await harness.publish(plan, CALL);
 
     expect(replay).toMatchObject({ kind: "refused" });
     expect(replay.kind === "refused" ? replay.error : "").toContain('["plan"]["diff"]');
     expect(installedBody()).toContain("Revised body.");
     expect(statSync(packageDir()).ino).toBe(published);
     expect(harness.auditedTransitions()).toEqual(audited);
-    expect(harness.consumedClaimCount()).toBe(1);
   });
 });

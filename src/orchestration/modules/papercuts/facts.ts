@@ -11,7 +11,6 @@ const PapercutCategorySchema = Schema.Union([
 const PapercutDispositionSchema = Schema.Union([
   Schema.Literal("fixed"),
   Schema.Literal("dismissed"),
-  Schema.Literal("promoted"),
 ])
 
 const PapercutRecordedFactSchema = defineFact({

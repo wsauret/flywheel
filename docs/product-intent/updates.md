@@ -102,9 +102,9 @@ The web client's Status row names every update status. The terminal's Status row
 
 When the person turned Process initiation off, installing a newer release keeps it off on every platform.
 
-## PI-UPDATES-022: Updates keep module choices from earlier formats
+## PI-UPDATES-022: Updates from a recent release keep module choices
 
-Installing a newer release keeps every module choice that an earlier configuration format recorded, with no action from the person, and rewrites the file in the current format once. When a file records module choices in two formats at once, Flywheel does not rewrite it, names the conflict, and keeps the last valid selection until the person repairs the file.
+An update from a release that was replaced at most one month ago keeps every module choice, with no action from the person. When a newer release renamed a module, Flywheel rewrites the old name in the configuration file once.
 
 ## PI-UPDATES-023: An older release refuses state that a newer one wrote
 

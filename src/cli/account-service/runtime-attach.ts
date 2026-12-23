@@ -298,7 +298,7 @@ async function ensureAccountRuntime(
       sourceCommand: runtimeCommand(options),
     })
     if (typeof target === "string") throw new Error(`${refusal}: ${target}`)
-    startupTrace(`account service speaks protocol ${identity.protocolVersion ?? "unknown"}; following build ${target.version}`)
+    startupTrace(`account service speaks protocol ${identity.protocolVersion}; following build ${target.version}`)
     shutdown.throwIfAborted()
     return await follow(target)
   }

@@ -234,27 +234,6 @@ describe("loadConfig: file loading", () => {
     expect(warnings.some((w) => w.includes("updates.auto_instal"))).toBe(true);
   });
 
-  it("reads the retired [queue] section as [workflow]", () => {
-    const dir = temporaryDirectory("flywheel-config-retired-queue-");
-    const configPath = path.join(dir, "flywheel.toml");
-    fs.writeFileSync(configPath, ["[queue]", "max_steps = 200"].join("\n"));
-
-    const { config, warnings } = loadConfig(configPath, {});
-
-    expect(warnings.every((w) => !w.includes("Unrecognized"))).toBe(true);
-    expect(config.workflow.max_attempts).toBe(200);
-  });
-
-  it("lets [workflow] win over the retired [queue] spelling", () => {
-    const dir = temporaryDirectory("flywheel-config-queue-conflict-");
-    const configPath = path.join(dir, "flywheel.toml");
-    fs.writeFileSync(configPath, ["[workflow]", "max_steps = 120", "", "[queue]", "max_steps = 200"].join("\n"));
-
-    const { config } = loadConfig(configPath, {});
-
-    expect(config.workflow.max_attempts).toBe(120);
-  });
-
 });
 
 describe("loadConfig: persistent process permission", () => {
@@ -346,8 +325,8 @@ describe("loadConfig: capability modules", () => {
   });
 
   it("uses defaults when the selection is not a list of ids", () => {
-    expect(configWith(['modules = "skills"']).config.modules).toEqual(DEFAULT_MODULE_IDS);
-    expect(configWith(["modules = [1]"]).config.modules).toEqual(DEFAULT_MODULE_IDS);
+    expect(configWith(['disabled_modules = "skills"']).config.modules).toEqual(DEFAULT_MODULE_IDS);
+    expect(configWith(["disabled_modules = [1]"]).config.modules).toEqual(DEFAULT_MODULE_IDS);
   });
 
   it("keeps Workflows selected and off while Skills is off", () => {

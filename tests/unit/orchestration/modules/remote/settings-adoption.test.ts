@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from "node:fs"
 
 import { globalConfigFile } from "../../../../../src/infra/platform/files/paths.js"
 import { adoptConfigSettings, mergeSettings, portableSettings } from "../../../../../src/orchestration/modules/remote/cli/account/settings-adoption.js"
-import { DEFAULT_MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 
 const temporary = temporaryDirectories()
@@ -30,7 +29,7 @@ base_url = "http://localhost:11434/v1"
 base_url = "http://models.lan:8000/v1"
 [profiles.Work]
 allow_training_routes = true
-[profiles.Work.roles.step-agent]
+[profiles.Work.roles.workflow-agent]
 model = "m1"
 effort = "high"
 [profiles.other.roles.chat]
@@ -70,19 +69,8 @@ keep_awake = false
     expect(Bun.TOML.parse(portableSettings(sent))).not.toHaveProperty("profiles")
   })
 
-  const withoutLearning = JSON.stringify(DEFAULT_MODULE_IDS.filter((id) => id !== "learning"))
   test.each([
-    ["a modules list", `modules = ${withoutLearning}\n`, { disabled_modules: ["learning"] }],
-    ["a capability_modules list", `capability_modules = ${withoutLearning}\n`, { disabled_modules: ["learning"] }],
-    ["a module's own opt-out", "[self_improvement]\nenabled = false\n", { disabled_modules: ["learning"] }],
-    ["root roles", `[roles.chat]
-model = "m-root"
-effort = "high"
-[roles.step-agent]
-model = "m-root"
-[profiles.Work.roles.workflow-agent]
-model = "m-own"
-`, { profiles: { office: { roles: { chat: { model: "m-root", effort: "high" }, "workflow-agent": { model: "m-own" } } } } }],
+    ["a module id", 'disabled_modules = ["benchmark", "learning"]\n', { disabled_modules: ["development", "learning"] }],
     ["an account setting that each profile now has", "[subscription_usage]\nalert_thresholds = [50, 90]\n", { subscription_usage: { profiles: { office: { alert_thresholds: [50, 90] } } } }],
   ])("%s of an earlier release arrives in its current form", (_name, source, arrives) => {
     expect(Bun.TOML.parse(mergeSettings("", portableSettings(source, "work"), work).text)).toEqual(arrives)
@@ -90,8 +78,7 @@ model = "m-own"
 
   test.each([
     ["is not TOML", "theme = secret-token\n", "not valid TOML"],
-    ["selects an unknown module", 'modules = ["secret-token"]\n', "module selection"],
-    ["states two selections", 'modules = []\ndisabled_modules = ["secret-token"]\n', "module selection"],
+    ["selects an unknown module", 'disabled_modules = ["secret-token"]\n', "module selection"],
     ["holds an unusable retired account setting", '[subscription_usage]\nalert_thresholds = ["secret-token"]\n', "earlier release"],
   ])("a source that %s is refused with its reason and without its text", (_name, source, reason) => {
     let refusal: unknown

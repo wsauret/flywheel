@@ -16,7 +16,6 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { Worker } from "node:worker_threads"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { hasRequestIndex } from "../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
@@ -274,7 +273,6 @@ describe("prepareWorkspaceState", () => {
     const first = open()
     expect(first.length).toBeGreaterThan(1)
     expectMemoryWriteUpgradedOnce(dbFile)
-    expect(first[0]!.label).toBe(`Upgrading stored facts, pass 1 of ${first.length}: agent input contracts`)
     const progress = startupPhase({ step: "stored-facts" }).progress
     for (const [index, phase] of first.entries()) {
       expect(phase.label).toStartWith(`Upgrading stored facts, pass ${index + 1} of ${first.length}: `)
@@ -314,40 +312,6 @@ describe("prepareWorkspaceState", () => {
       settle.close()
     }
     expect(open()).toEqual(first)
-  })
-
-  it("builds the session-type index of a store from an older release once, in its own startup step, and never the request-id index", () => {
-    const directories = makeWorkspace()
-    const dbFile = seededWorkspace(directories, (file) => {
-      const store = createSqliteEventStore(file)
-      try {
-        store.append({ aggregateId: "session:older", type: "older.fact", version: 1, timestamp: 1, actor: "flywheel", sessionId: "older", payload: {} })
-      } finally {
-        store.close()
-      }
-      const db = new Database(file)
-      try {
-        db.exec("drop index event_session_type_position_idx")
-        db.exec("drop index event_request_idx")
-      } finally {
-        db.close()
-      }
-    })
-    const starts = [0, 1].map(() => {
-      const reached: StartupReached[] = []
-      prepareWorkspaceState(directories, (step) => { reached.push(step) }).generation.release()
-      return reached.filter(({ step }) => step === "event-index")
-    })
-
-    expect(starts).toEqual([[{ step: "event-index" }], []])
-    const db = new Database(dbFile, { readonly: true })
-    try {
-      expect(db.query("select 1 from sqlite_schema where name = 'event_session_type_position_idx'").get()).not.toBeNull()
-      // Only Reclaim storage and `flywheel events maintain` build it, on a closed store.
-      expect(hasRequestIndex(db)).toBe(false)
-    } finally {
-      db.close()
-    }
   })
 
   it("upgrades each earlier fact once when two starts race", async () => {

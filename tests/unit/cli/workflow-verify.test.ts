@@ -221,7 +221,7 @@ describe("workflow verification and optional capabilities", () => {
     fs.cpSync(path.join(import.meta.dir, "../../fixtures/workflow-project"), path.join(projectRoot, ".flywheel"), { recursive: true })
     const userDataRoot = path.join(accountHome, ".flywheel")
     fs.mkdirSync(userDataRoot, { recursive: true })
-    fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), 'features = ["skills"]\n')
+    fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), 'disabled_modules = ["learning", "workflows"]\n')
     // Reconciliation quarantines this undecodable operation record, so its
     // survival is the observable of a command that reconciled nothing.
     const staleRecord = manifestPath(ownedSkillStoreDirs({ projectRoot, userDataRoot }).user, "a".repeat(64))

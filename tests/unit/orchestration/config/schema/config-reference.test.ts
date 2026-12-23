@@ -50,12 +50,11 @@ describe("configuration reference", () => {
 });
 
 describe("configuration reference coverage", () => {
-  test("covers every public schema root and omits retired roots", () => {
+  test("covers every public schema root", () => {
     const roots = new Set(configReference().entries.map(({ schemaPath }) => schemaPath.split(".")[0]));
     const decodedRoots = new Set(Object.keys(installedConfigSchema().fields));
     expect([...roots].toSorted()).toEqual([...decodedRoots].toSorted());
     expect(configReference().entries.some(({ type }) => type === "never")).toBe(false);
-    for (const retired of ["capability_modules", "enabled_modules", "features", "queue"]) expect(roots.has(retired)).toBe(false);
   });
 
   test("derives literal and numeric constraints and distinguishes decoded defaults from unset values", () => {

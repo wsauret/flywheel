@@ -321,7 +321,7 @@ Chat reviews and observers are owned generations of the selected composition, an
 
 ## ARCH-RUNTIME-056: One config projection owns ordinary configuration reads
 
-One runtime config projection is the resident authority for ordinary configuration reads, and it decodes canonical config bytes through one pure decode boundary that changes no file, store, resource, or subscriber. Conversion of retired config shapes, including module-selection vocabulary, happens before that decode under the config ownership lock, preserves the old intent, and publishes in one atomic, byte-idempotent rewrite. Ambiguous, malformed, or unclassifiable bytes are refused without changing one byte, and a failed conversion publishes nothing. Runtime code keeps no second decoder, normalized config cache, or startup-threaded config copy.
+One runtime config projection is the resident authority for ordinary configuration reads, and it decodes canonical config bytes through one pure decode boundary that changes no file, store, resource, or subscriber. Conversion of a retired config shape happens before that decode under the config ownership lock, preserves the old intent, and publishes in one atomic, byte-idempotent rewrite. Ambiguous or malformed bytes are refused without changing one byte. A retired value that cannot be rewritten reads as its current value, with one warning; any other failed conversion publishes nothing. Runtime code keeps no second decoder, config cache, or startup-threaded config copy.
 
 Because: Each feature that decodes its own copy invents its own freshness, malformed-input, and publication semantics.
 Not: A config decoder or cache per feature.

@@ -66,7 +66,6 @@ function consumed(claimId: string): StoredFact {
 }
 
 function claim(events: readonly StoredFact[], overrides: {
-  readonly consumption?: "replayable" | "exactly-once"
   readonly verify?: (decision: AgentInputDecision) => string | undefined
   readonly recordGuarded?: DecisionClaimRequest["writer"]["recordGuarded"]
   readonly store?: DecisionClaimRequest["store"]
@@ -83,7 +82,6 @@ function claim(events: readonly StoredFact[], overrides: {
     sessionId: SESSION,
     interactionId: INTERACTION,
     claimId: CLAIM,
-    consumption: overrides.consumption ?? "exactly-once",
     verify: overrides.verify ?? (() => undefined),
   })
   return { promise, appended }
@@ -100,7 +98,7 @@ describe("claiming one answered decision", () => {
     ]
     const before = JSON.stringify(events)
     const recovered = await createAgentInputCursorReader(asAsyncEventReadSurface(inMemoryEventReader(events)), SESSION).replay()
-    const refusal = claim(events, { consumption: "replayable" })
+    const refusal = claim(events)
     expect(await refusal.promise).toEqual({
       kind: "refused",
       reason: corrupted === "request" ? { kind: "missing" } : { kind: "not-answered", state: "unreadable" },
@@ -124,9 +122,6 @@ describe("claiming one answered decision", () => {
     }])
     events.push(consumed(CLAIM))
     expect(await claim(events).promise).toEqual({ kind: "refused", reason: { kind: "consumed" } })
-    const replay = claim(events, { consumption: "replayable" })
-    expect(await replay.promise).toEqual({ kind: "granted" })
-    expect(replay.appended).toEqual([])
   })
 
   test("a plain answered question approves nothing", async () => {
@@ -173,10 +168,9 @@ describe("claiming one answered decision", () => {
     expect(await claim(duplicated).promise).toEqual({ kind: "refused", reason: { kind: "rejected", answer: "Start the Implement workflow" } })
   })
 
-  test("another operation's claim is refused under both policies", async () => {
+  test("an answer that another operation consumed is refused", async () => {
     const events = [requested(launchDecision), answered("Start the Implement workflow", ["approve"], launchDecision.question), consumed("other-claim")]
     expect(await claim(events).promise).toEqual({ kind: "refused", reason: { kind: "consumed" } })
-    expect(await claim(events, { consumption: "replayable" }).promise).toEqual({ kind: "refused", reason: { kind: "consumed" } })
   })
 
   test("a disposed writer authorizes nothing", async () => {

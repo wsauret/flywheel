@@ -193,9 +193,9 @@ describe("workflow control fact fold", () => {
     // A workflow-owned request records facts of a family the workflow layer
     // does not decode. The learning reviews that builds before 2026-11-10 ran
     // on workflow agents left such facts in stored workflow aggregates. Such a
-    // review's memory tool and the inspiration reconciler record workflow-family audit facts in their
-    // own transactions, and replay records a definition drift rejection before
-    // it refuses, so they sit between batches too.
+    // review's memory tool records workflow-family audit facts in its own
+    // transactions, and replay records a definition drift rejection before it
+    // refuses, so they sit between batches too.
     const requests = [
       "memory.written", "improvement.proposed", "definition.drift_rejected",
       "prompt.assembled", "model.requested", "model.usage.recorded",
@@ -213,6 +213,11 @@ describe("workflow control fact fold", () => {
     expect(replayWorkflowControl(history)).toEqual(proposed.state.context.pending.proposedCommitted)
     expect(workflowRecoveryBasis(history)).toEqual(proposed.state.context.pending.proposedCommitted)
     expect(recoverWorkflowControl(history)).toMatchObject({ executable: true })
+
+    // Maintenance prunes the rows of retired families from under a proposal that counted them.
+    const pruned = history.filter(({ type }) => !["improvement.proposed", "context.application.recorded", "context.transformer.applied"].includes(type))
+    expect(replayWorkflowControl(pruned)).toEqual(proposed.state.context.pending.proposedCommitted)
+    expect(recoverWorkflowControl(pruned)).toMatchObject({ executable: true })
   })
 
   it.each(["workflow.definition_identity.adoptedd", "attempt.future", "queue.future", "context.input.future"])(

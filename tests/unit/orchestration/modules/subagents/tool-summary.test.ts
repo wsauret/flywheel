@@ -9,7 +9,6 @@ import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { createSessionToolSummaryReader } from "../../../../../src/orchestration/session/runtime-facts/module-tool-history.js"
-import { installedWorkspaceMigrations } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 import { subagentsModule } from "../../../../../src/orchestration/modules/subagents.js"
 import { TreeBlockProjection } from "../../../../../src/orchestration/session/conversation/transcript/conversation-block-projection.js"
 import type { MessageEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
@@ -120,8 +119,6 @@ test("disabled Subagents retains its historical reader, skips idle reads and kee
     duration: 25, totalTokens: 30, agentType: "explorer", model: "test-model medium", description: "Read history",
   })
   expect((await reader.replay()).summaries.get("child")).toBe(completed.summaries.get("child"))
-  expect(installedWorkspaceMigrations("stored-facts", false, catalog).map(({ order, label }) => ({ order, label })))
-    .toEqual([{ order: 90, label: "subagent prompts" }])
 })
 
 test.each([

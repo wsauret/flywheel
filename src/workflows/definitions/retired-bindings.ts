@@ -22,24 +22,20 @@ import { retiredHandoffContract, RETIRED_SPEC_HANDOFF, SHIPPED_PLAN_CONTRACT } f
 import type { SkillRegistryRevision } from "../skills/skill-schema.js";
 import type { OutputObject } from "../output-contract/grammar.js";
 
-/** The briefs that retired with their workflows on 2026-10-16, each mapped
- *  to the id of the workflow that it retired with. A person's model setting
- *  for one of them stays for a workflow file whose brief has the same id. */
-export const RETIRED_BRIEFS: ReadonlyMap<string, string> = new Map([
-  ["debug.fix", "debug"],
-  ["debug.investigate", "debug"],
-  ["debug.verify", "debug"],
-  ["fly.implement", "implement"],
-  ["fly.raindrop-audit", "raindrop-audit"],
-  ["fly.spec-create", "implement"],
-  ["fly.spec-review", "implement"],
-  ["qa.review-fixes", "qa"],
-  ["qa.surface-map", "qa"],
-  ["qa.test-fix-surface", "qa"],
-]);
-
 /** The ids of former step packages, not the skills that a brief composes. */
-export const FORMER_STEP_SKILLS: ReadonlySet<string> = new Set([...RETIRED_BRIEFS.keys(), "bench.seed-plan"]);
+export const FORMER_STEP_SKILLS: ReadonlySet<string> = new Set([
+  "bench.seed-plan",
+  "debug.fix",
+  "debug.investigate",
+  "debug.verify",
+  "fly.implement",
+  "fly.raindrop-audit",
+  "fly.spec-create",
+  "fly.spec-review",
+  "qa.review-fixes",
+  "qa.surface-map",
+  "qa.test-fix-surface",
+]);
 
 const REASSESSMENT_HANDOFF = "reassessment-handoff";
 

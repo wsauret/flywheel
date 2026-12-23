@@ -1,5 +1,5 @@
 import { resolveCurrentRoles } from "./model-selection.js"
-import { canonicalRoleId, normalizeRoleAssignments, REMOVED_ROLE_IDS } from "../retired-config-names.js"
+import { normalizeRoleAssignments, REMOVED_ROLE_IDS } from "../retired-config-names.js"
 import { parentRoleId, type ResolvedRole, type ResolvedRoles, type RoleId } from "../roles.js"
 import { parseBriefRoleId, briefPersonaRoleId, briefAtRoleId, briefRoleId } from "../../../protocol/auth/brief-role-id.js"
 import type { FlywheelConfig } from "../schema/schema.js"
@@ -144,7 +144,7 @@ export function previewSessionRoles(snapshot: RoleAssignmentSnapshot, profileRol
 }
 
 export async function resolveSessionSettings(snapshot: RoleAssignmentSnapshot, profileRoles: FlywheelConfig["profiles"][string]["roles"], resolve: (roleId: string, setting: RoleSetting) => Promise<ResolvedRole | undefined>, additionalRoleIds: Iterable<string>, onlyRoleIds?: ReadonlySet<string>, inherited?: RoleAssignmentSnapshot, personas?: AgentPersonaRoles): Promise<ResolvedRoles> {
-  const profile = Object.fromEntries(Object.entries(profileRoles).filter(([id]) => parseBriefRoleId(canonicalRoleId(id)) === undefined).map(([id, role]) => [canonicalRoleId(id), {
+  const profile = Object.fromEntries(Object.entries(profileRoles).filter(([id]) => parseBriefRoleId(id) === undefined).map(([id, role]) => [id, {
     model: role.model, effort: role.effort, providerOptions: role.provider_options,
   }]))
   const settings = effectiveRoleAssignments(inherited ? withInheritedRoles(inherited, snapshot) : snapshot, profile, personas)

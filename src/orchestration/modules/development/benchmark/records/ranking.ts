@@ -156,7 +156,7 @@ function corpusMeasures(mode: BenchmarkMode, tasks: readonly TaskCells[], combin
         caught += score.score.caught.length;
         seeded += task.opportunities;
       }
-      severe += score.score.unsupportedSevereFindingCount ?? 0;
+      severe += score.score.unsupportedSevereFindingCount;
     }
     return { quality: 100 * caught / seeded, testQuality: undefined, judgedQuality: undefined, false: severe / cells.length };
   }

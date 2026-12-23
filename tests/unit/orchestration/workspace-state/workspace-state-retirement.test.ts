@@ -3,10 +3,8 @@
  *  Retirement is the one thing in Flywheel that deletes a user's own bytes, so
  *  the licence to delete is narrow and every part of it is proven here: the
  *  epoch table that declares which generations may go, the manifest that owns a
- *  half-finished operation, the staging directory that may hold nothing else,
- *  and the adoption an older release's quarantine goes through before its first
- *  entry is unlinked. Every refusal below must also leave the project exactly as
- *  it found it.
+ *  half-finished operation, and the staging directory that may hold nothing
+ *  else. Every refusal below must also leave the project exactly as it found it.
  *
  *  The sequence itself, killed at each of its durable checkpoints in a real
  *  process, is proven in tests/integration/workspace-state-concurrency. */
@@ -148,18 +146,6 @@ const UNCONTRACTED_MANIFESTS: readonly { readonly what: string; readonly manifes
   { what: "no event store member", manifest: validManifest({ members: ["sessions"] }) },
   { what: "no members at all", manifest: validManifest({ members: [] }) },
   { what: "a member of no generation", manifest: validManifest({ members: ["flywheel.sqlite", "auth.json"] }) },
-  {
-    what: "an adopted legacy target that has not reached deletion",
-    manifest: validManifest({ location: { kind: "legacy", name: "old" }, members: ["flywheel.sqlite", "quarantine.json"] }),
-  },
-  {
-    what: "an adopted legacy target that escapes the legacy directory",
-    manifest: validManifest({
-      location: { kind: "legacy", name: ".." },
-      phase: "discarding",
-      members: ["flywheel.sqlite", "quarantine.json"],
-    }),
-  },
 ]
 
 const CONTRACT_REFUSAL = "workspace retirement manifest violates its writer contract"

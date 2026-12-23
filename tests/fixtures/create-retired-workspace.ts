@@ -34,8 +34,7 @@ const THIS_FILE = fileURLToPath(import.meta.url)
 
 /** Everything a settled project may hold beside the generation gate: one private
  *  event store of the current epoch, and nothing else. No sidecar, no session
- *  tree, no agent-output tree, no operation manifest, no staging target, and no
- *  quarantine an older release completed. */
+ *  tree, no agent-output tree, no operation manifest, and no staging target. */
 const RETIRED_STATE_ENTRIES = ["flywheel.sqlite"] as const
 
 /** Throw unless `projectRoot` converged on one current generation holding none

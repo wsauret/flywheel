@@ -17,7 +17,7 @@ import { NEW_SKILL_TRIGGER_MAX_CHARS, type SkillRegistryRevision } from "../../.
 import { skillRecommendationRecordedFact } from "../../../../workflows/skills/skill-facts.js";
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import { discardPendingAudit, reconcilePendingAudits, settlePendingAudit, type PendingAudit } from "../skills/learning-journal.js";
-import { readConsentClaims, reconcileGlobalSkillOperations } from "../skills/global-skill-mutation.js";
+import { reconcileGlobalSkillOperations } from "../skills/global-skill-mutation.js";
 import type { SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
 import { admitSkillMutationPlan, planSkillMutation, storeRootDirs } from "../skills/skill-mutation-plan.js";
 import { publishSkillMutation } from "../skills/skill-mutation-publisher.js";
@@ -82,7 +82,7 @@ export interface SkillManageToolDeps {
   /** Reports each recorded recommendation; the review delivers it to the
    *  parent conversation, where an interactive turn can decide it. */
   onRecommended?: (recommendation: SkillRecommendation) => void;
-  /** Read side of the workspace event store for historical recovery and journal replay. */
+  /** Read side of the workspace event store for journal replay. */
   store?: AsyncEventStateReadSurface;
   /** Session identity used by definition override approval. */
   sessionId?: string;
@@ -140,9 +140,8 @@ async function dispatch(
   const writer = context.sessionEventWriter;
   // An operation interrupted by another project hides or publishes a package
   // under this same id, so the plan is resolved against a settled store.
-  // Historical consent-bound operations still need their origin's claim reader;
-  // only the origin workspace records the audit evidence it owes.
-  reconcileGlobalSkillOperations(roots.user, deps.store ? await readConsentClaims(deps.store, context.projectRoot, [roots.user]) : undefined);
+  // Only the origin workspace records the audit evidence it owes.
+  reconcileGlobalSkillOperations(roots.user);
   const auditReader = context.projectionReader ?? deps.store;
   if (writer && auditReader) {
     for (const dir of [roots.project, roots.user]) {

@@ -271,27 +271,16 @@ describe("benchmark stored-record validation", () => {
     expect(rows.find((row) => row.startsWith("| model-a@medium [judge model] | 2 |"))).toStartWith("| model-a@medium [judge model] | 2 | 1/1 (100.0%) | 0 | 3 (1) | 1/1 (100.0%), mean 2.00 |");
   });
 
-  it("refuses to resume or rescore a reviewer campaign scored before severity was counted, and still reads it", async () => {
+  it("refuses to resume or rescore a reviewer campaign scored under another scoring version", async () => {
     const root = await reviewerProject();
     const catalog = createBenchmarkCatalog(root);
     const plan = await planPersonaBenchmark({ operation: "run", persona: "reviewer-code-quality", variants: [VARIANTS[0]!], repeats: 1 }, catalog);
     const judge = { complete: async () => ({ text: '{"caught":[],"uncertain":[],"unsupported_finding_count":0,"unsupported_severe_finding_count":0}', accounting: unavailableJudgeAccounting("test") }) };
     await runPersonaBenchmark(plan, { ...deps(fakeRuntime(() => ({ terminal: { kind: "completed" } })), root, []), createJudge: async () => judge });
-    // The persona-v2 shape: its config names that version and its review scores carry no severity count.
     const manifestPath = join(plan.resultsDir, "campaign.json");
     const manifest = await Bun.file(manifestPath).json();
     manifest.config.scoringVersion = "persona-v2";
     await Bun.write(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-    const ledgerPath = join(plan.resultsDir, "events.jsonl");
-    const records = (await Bun.file(ledgerPath).text()).trim().split("\n").map(line => JSON.parse(line));
-    await Bun.write(ledgerPath, records.map((record) => {
-      if (record.kind !== "review-score") return JSON.stringify(record);
-      const { unsupportedSevereFindingCount: _severe, ...score } = record.score;
-      return JSON.stringify({ ...record, score });
-    }).join("\n") + "\n");
-
-    expect(await (await createRunStore({ resultsRoot: catalog.resultsRoot, directory: plan.resultsDir })).loadScores())
-      .toMatchObject([{ kind: "review-score", score: { unsupportedFindingCount: 0 } }]);
     for (const operation of ["resume", "rescore"] as const) {
       const stored = await planPersonaBenchmark({ operation, resultsDir: plan.resultsDir, variants: [] }, catalog);
       await expect(runPersonaBenchmark(stored, { ...deps(fakeRuntime(() => ({ terminal: { kind: "completed" } })), root, []), createJudge: async () => judge }))
@@ -320,22 +309,21 @@ describe("benchmark stored-record validation", () => {
       .rejects.toThrow("Results judge judge-model:high conflicts with --judge other:high; to score this campaign's cells with another judge, run --rejudge explorer --judge other:high");
   });
 
-  it("refuses to resume or rescore a campaign created before the judge was recorded, and still reads it", async () => {
+  it("refuses to resume or rescore a campaign that recorded no judge", async () => {
     const root = await syntheticProject();
     const { resultsDir } = await storedRun(root);
-    // Every campaign before 2026-11-10 has this shape: no judge, and a judge identity of the rubric alone.
     const manifestPath = join(resultsDir, "campaign.json");
     const manifest = await Bun.file(manifestPath).json();
     delete manifest.config.judge;
+    manifest.config.judgeIdentity = "rubric-alone";
     await Bun.write(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     const catalog = createBenchmarkCatalog(root);
-    expect((await (await createRunStore({ resultsRoot: catalog.resultsRoot, directory: resultsDir })).loadConfig()).judge).toBeUndefined();
     const judgeCalls: string[] = [];
     const createJudge = async () => { judgeCalls.push("judge"); return verdictJudge; };
     for (const operation of ["resume", "rescore"] as const) {
       const plan = await planPersonaBenchmark({ operation, resultsDir, variants: [] }, catalog);
       await expect(runPersonaBenchmark(plan, { ...deps(fakeRuntime(() => ({ terminal: { kind: "completed" } })), root, []), createJudge }))
-        .rejects.toThrow("These results predate the recorded benchmark judge");
+        .rejects.toThrow("Benchmark campaign identity changed");
     }
     expect(judgeCalls).toEqual([]);
   });

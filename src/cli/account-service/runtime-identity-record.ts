@@ -10,7 +10,7 @@ import type { RuntimeIdentity as DisplayedRuntimeIdentity } from "../../protocol
 export interface RuntimeIdentity {
   readonly pid: number
   readonly version: string
-  readonly protocolVersion?: number
+  readonly protocolVersion: number
   readonly buildId?: string
   /** The code identity a person reads, as `runningDisplayBuildId` states it.
    *  Absent when the service runs live from source or predates the field. */
@@ -46,10 +46,11 @@ export function readRuntimeIdentity(identityPath: string): RuntimeIdentity | und
     if (typeof parsed !== "object" || parsed === null) return undefined
     if (!("pid" in parsed) || typeof parsed.pid !== "number") return undefined
     if (!("version" in parsed) || typeof parsed.version !== "string") return undefined
+    if (!("protocolVersion" in parsed) || typeof parsed.protocolVersion !== "number") return undefined
     return {
       pid: parsed.pid,
       version: parsed.version,
-      ...("protocolVersion" in parsed && typeof parsed.protocolVersion === "number" ? { protocolVersion: parsed.protocolVersion } : {}),
+      protocolVersion: parsed.protocolVersion,
       ...("buildId" in parsed && typeof parsed.buildId === "string" ? { buildId: parsed.buildId } : {}),
       ...("displayBuildId" in parsed && typeof parsed.displayBuildId === "string" ? { displayBuildId: parsed.displayBuildId } : {}),
       ...("sourceSnapshot" in parsed && isSourceSnapshotLocation(parsed.sourceSnapshot) ? { sourceSnapshot: { checkout: parsed.sourceSnapshot.checkout, digest: parsed.sourceSnapshot.digest } } : {}),

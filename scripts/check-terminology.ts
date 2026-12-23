@@ -119,8 +119,6 @@ const STORED_STEP_KEY_READERS: readonly string[] = [
   "src/workflows/output-contract/facts.ts",
   // The context v1 to v5 decoders.
   "src/workflows/context-bundle/context-facts.ts",
-  // The improvement v1 decoder.
-  "src/workflows/learning/improvements/improvement-facts.ts",
   // The attempt facts of view v1.
   "src/workflows/view/view-facts.ts",
   // The view tree v3 and the rows v9.
@@ -265,7 +263,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   { pattern: /quiesc/i, replacement: "settle stem (settled, settlement)", slice: 6, active: true },
 
   // Slice 7: module and capability.
-  { pattern: /\bcapability_modules\b/, replacement: "modules (config key)", slice: 7, active: true, allowLines: [/retired spelling/i, /Object.hasOwn/] },
+  { pattern: /\bcapability_modules\b/, replacement: "disabled_modules / enabled_modules (config keys)", slice: 7, active: true },
   { pattern: /\bCapabilityModule\w*/, replacement: "ModuleDescriptor / ModuleId", slice: 7, active: true },
   { pattern: /\bGuardianCapability\b/, replacement: "GuardianToken", slice: 7, active: true },
   { pattern: /\bMcpCapability\b/, replacement: "McpPorts", slice: 7, active: true },
@@ -274,7 +272,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   { pattern: /\bMutationCapability\b/, replacement: "MutationPort", slice: 7, active: true },
   { pattern: /harness-capabilit/, replacement: "module-policy naming", slice: 7, active: true },
   { pattern: /\bharness capabilit(y|ies)\b/i, replacement: "modules", slice: 7, active: true, scope: "docs" },
-  { pattern: /\bbackground_commands\b/, replacement: "background-commands (kebab module id)", slice: 7, active: true, allowLines: [/RETIRED_MODULE_ID_SPELLINGS/, /features/, /legacy/i]  },
+  { pattern: /\bbackground_commands\b/, replacement: "background-commands (kebab module id)", slice: 7, active: true },
 
   // Slice 8: states and activity.
   { pattern: /\bModelPhase\b/, replacement: "Activity", slice: 8, active: true },
@@ -307,7 +305,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   { pattern: /\bnormalizeCompactWorkerHandoff\b/, replacement: "Terse* naming (compact means compaction)", slice: 11, active: true },
   { pattern: /\breflect(Session|Conversation|Chat)\b/, replacement: "learn verb", slice: 11, active: true },
   { pattern: /\bchat\.reflect\b/, replacement: "chat.learn", slice: 11, active: true },
-  { pattern: /self[-_]improvement/i, replacement: "learning review", slice: 11, active: true, allowLines: [/"self_improvement"/] },
+  { pattern: /self[-_]improvement/i, replacement: "learning review", slice: 11, active: true },
   { pattern: /\bskill-review\b/, replacement: "learning-review", slice: 11, active: true, allowPaths: ["src/orchestration/config/retired-config-names.ts"] },
   { pattern: /\bLearningReach\b/, replacement: "LearningScope", slice: 11, active: true },
   { pattern: /audit-journal/, replacement: "learning-journal", slice: 11, active: true },
@@ -395,8 +393,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
     [/\bsteps?\b/i, "phase, agent, attempt, or brief (pick the word by the value)"],
     // The view tree v3 stores `stages` and `stageIds`.
     [/\bstages?\b/i, "a phase of a stream", ["src/workflows/view/schemas.ts"]],
-    // An improvement lane is a proposal route, not the agents of one item.
-    [/\blanes?\b/i, "item, or the agents of one item", ["src/workflows/learning/improvements/"]],
+    [/\blanes?\b/i, "item, or the agents of one item"],
     [/\bmap (entry|over)\b/i, "a phase over a list"],
     [/\bleaf\b/i, "agent"],
     [/\bconcurrent span\b/i, "a phase of named agents, or a stream"],

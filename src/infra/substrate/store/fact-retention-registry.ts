@@ -14,8 +14,7 @@ import type { ModuleId } from "../../../protocol/runtime/module-ids.js"
  *  the module declares in its descriptor, so `bun run lint:module-locality`
  *  can fail a family literal that leaks past its owner. Kernel families that
  *  share a spelling with a module prefix (`workflow.step.started` is the
- *  runner's attempt ledger, `context.application.recorded` is the provider
- *  request audit) stay kernel because the kernel writes them.
+ *  runner's attempt ledger) stay kernel because the kernel writes them.
  *
  *  The policies, from ARCH-SUBSTRATE-024 and ARCH-SUBSTRATE-025:
  *
@@ -171,6 +170,12 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "file.read": RETIRED,
     "chat.entry.provisional": RETIRED,
     "chat.provisionals.discarded": RETIRED,
+    "context.application.recorded": RETIRED,
+    "context.transformer.applied": RETIRED,
+    "improvement.proposed": RETIRED,
+    "improvement.vetted": RETIRED,
+    "improvement.committed": RETIRED,
+    "improvement.inspiration.recorded": RETIRED,
 
     // Durable provider-request audit projections live for the session lifespan.
     "prompt.assembled": HISTORY,
@@ -181,8 +186,6 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "model.response_received": HISTORY,
     "model.usage.recorded": HISTORY,
     "model.stream.summary.recorded": HISTORY,
-    "context.application.recorded": HISTORY,
-    "context.transformer.applied": HISTORY,
 
     // Raw stream milestones and deltas remain bounded diagnostics only. The
     // retired subagent dispatch breadcrumbs stay here with the runner ledger
@@ -279,16 +282,7 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "skill.recommendation.recorded": OUTLIVES_SESSION,
     "skill.review.completed": OUTLIVES_SESSION,
     "skill.cleanup.completed": OUTLIVES_SESSION,
-    // Improvement proposals of a review; no project-wide reader folds them.
-    "improvement.proposed": HISTORY,
-    "improvement.vetted": HISTORY,
-    "improvement.committed": HISTORY,
-    "improvement.inspiration.recorded": HISTORY,
     "skill.loads.snapshotted": REPLACE_LATEST,
-    // The core-cleanup lease and its cooldowns moved to the in_flight table.
-    "skill.cleanup.claimed": RETIRED,
-    "skill.cleanup.renewed": RETIRED,
-    "skill.cleanup.deferred": RETIRED,
   } },
 
   { owner: "papercuts", families: {

@@ -6,18 +6,17 @@ import { createProjectStateClient } from "../../../../src/orchestration/app-serv
 import { decodeProjectStateRequest, encodeProjectStateResponseFrame, operationUnits, type ProjectStateResponseFrame } from "../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import { createProjectStateSessionsService } from "../../../../src/orchestration/app-service/project-state/project-state-sessions.js"
 import { createProjectStateService } from "../../../../src/orchestration/app-service/project-state/worker/project-state-worker.js"
-import { retireRecordedFinalizedToolResultCheckpointPage } from "../../../../src/orchestration/workspace-state/migrations/finalized-tool-result-checkpoints.js"
-import { deleteRetiredFamilyChunk, deleteSupersededStep, dropRetiredEventStoreIndexes, incrementalVacuumStep } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
+import { deleteSupersededStep, incrementalVacuumStep } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { eraseDeletedSessionsStep } from "../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
 import { createSessionManager, type SessionMetadataChange } from "../../../../src/orchestration/session/manager.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
 
 export interface ServedProjectStateOptions {
   /** Lets the writer run maintenance steps on the store. It awaits
-   *  `enterCheckpointPage` before each finalized-checkpoint page, so a case
-   *  can hold that step. Without this option every maintenance step fails
-   *  its request. */
-  readonly maintenance?: { readonly enterCheckpointPage: () => Promise<void> }
+   *  `enterHistoryCorrection` before it answers each history correction, so a
+   *  case can hold that step. Without this option every maintenance step
+   *  fails its request. */
+  readonly maintenance?: { readonly enterHistoryCorrection: () => Promise<void> }
 }
 
 const unexpected = (step: string) => () => { throw new Error(`unexpected ${step}`) }
@@ -41,21 +40,13 @@ export function servedProjectState(directories: ProjectDirectories, options: Ser
     recover: async () => { throw new Error("unexpected recovery") },
     owedRecoveries: () => [],
     settleRecovery: async () => {},
-    historyCorrection: { corrected: async () => "clean" },
+    historyCorrection: { corrected: async () => { await maintenance?.enterHistoryCorrection(); return "clean" } },
     appendWriteItem: store.writerLane.appendWriteItem,
     pruneSupersededEvents: store.pruneSupersededEvents,
     pruneSupersededKeyedEvents: (aggregate, type, key) => store.pruneSupersededKeyedEvents(aggregate, type, key),
-    pruneRetiredFamilyChunk: maintenance ? (eventType) => deleteRetiredFamilyChunk(dbFile, eventType) : unexpected("retired-family prune"),
-    dropRetiredIndexes: maintenance ? () => dropRetiredEventStoreIndexes(dbFile).length : unexpected("retired-index drop"),
     eraseDeletedSessionsStep: maintenance ? (sessionIds) => eraseDeletedSessionsStep(dbFile, sessionIds) : unexpected("erase of deleted sessions"),
     pruneSupersededStep: maintenance ? (eventType, positions) => deleteSupersededStep(dbFile, { eventType, positions }) : unexpected("superseded prune"),
     incrementalVacuumStep: maintenance ? (pages) => incrementalVacuumStep(dbFile, pages) : unexpected("incremental vacuum"),
-    retireFinalizedCheckpointPage: maintenance
-      ? async (plan) => {
-        await maintenance.enterCheckpointPage()
-        return { kind: "checkpoint-maintenance", ...retireRecordedFinalizedToolResultCheckpointPage(dbFile, plan.afterRowid, plan) }
-      }
-      : unexpected("checkpoint maintenance"),
     sessions: createProjectStateSessionsService(createSessionManager({ projectRoot: directories.projectRoot, executionCwd: directories.projectRoot, store, writer: store })),
     notifySessionChange: (change) => changed?.(change),
     onStored: store.onStored,

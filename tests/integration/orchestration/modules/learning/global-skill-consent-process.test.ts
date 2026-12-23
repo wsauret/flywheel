@@ -1,9 +1,8 @@
-/** The confirmed global mutation protocol across processes.
+/** The global mutation protocol across processes.
  *
- *  The operation is prepared by the production path and confirmed by a
- *  recorded decision; two real processes then race to claim and publish it
- *  over one event store and one global skill store. Crash recovery in one
- *  process is in the unit tier. */
+ *  Two real processes race to publish the operation of one tool call over one
+ *  event store and one global skill store. Crash recovery in one process is in
+ *  the unit tier. */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Schema } from "effect";
@@ -30,9 +29,9 @@ const DIRS = { projectRoot: CWD, accountHome: HOME, userDataRoot: join(HOME, ".f
 const DB = join(TMP, "flywheel.sqlite");
 const SESSION = "sess-process";
 const NAME = "global-notes";
-const INTERACTION = "ask-1";
+const CALL = "call-1";
 /** The outcome line a commit worker prints. */
-const decodeOutcome = Schema.decodeUnknownSync(Schema.Struct({ kind: Schema.String }));
+const decodeOutcome = Schema.decodeUnknownSync(Schema.Struct({ kind: Schema.String, replayed: Schema.optionalKey(Schema.Boolean) }));
 
 const MUTATION: SkillMutation = {
   kind: "save",
@@ -59,34 +58,14 @@ function installGlobalSkill(body: string): void {
 const WORKER = `
 ${LOAD_SHIPPED_CATALOG}
 import { writeFileSync } from "node:fs";
-import { createSqliteEventStore } from ${JSON.stringify(pathToFileURL(join(REPO, "src/infra/substrate/store/sqlite-event-store.js")).href)};
-import { createSessionFactWriter } from ${JSON.stringify(pathToFileURL(join(REPO, "src/orchestration/session/persistence/session-fact-writer.js")).href)};
-import { commitGlobalSkillMutation } from ${JSON.stringify(pathToFileURL(join(REPO, "tests/helpers/global-skill-operations.js")).href)};
-import { publishSkillRevision } from ${JSON.stringify(pathToFileURL(join(REPO, "src/workflows/skills/skill-schema.js")).href)};
-import { loadSkillDefinitions, ownedSkillStoreDirs } from ${JSON.stringify(pathToFileURL(join(REPO, "src/workflows/skills/skills.js")).href)};
+import { createGlobalSkillHarness } from ${JSON.stringify(pathToFileURL(join(REPO, "tests/helpers/global-skill-operations.js")).href)};
 
-const registry = () => {
-  const dirs = ownedSkillStoreDirs(${JSON.stringify(DIRS)});
-  const load = loadSkillDefinitions({ roots: [{ authority: "external", dir: dirs.project, reach: "project", owned: true }, { authority: "external", dir: dirs.user, reach: "global", owned: true }] });
-  return publishSkillRevision(1, load.skills);
-};
-const store = createSqliteEventStore(${JSON.stringify(DB)});
-const writer = createSessionFactWriter({ sessionId: ${JSON.stringify(SESSION)}, writer: store });
-const result = await commitGlobalSkillMutation({
-  config: { projectRoot: ${JSON.stringify(CWD)}, userDataRoot: ${JSON.stringify(DIRS.userDataRoot)}, registry },
-  origin: { kind: "agent", sessionId: ${JSON.stringify(SESSION)} },
-  mutation: ${JSON.stringify(MUTATION)},
-  sessionId: ${JSON.stringify(SESSION)},
-  interactionId: ${JSON.stringify(INTERACTION)},
-  store,
-  writer,
-  beforeClaim: async () => {
-    writeFileSync(process.argv[2], "");
-    await Bun.stdin.text();
-  },
-});
-writer.dispose();
-store.close();
+const harness = createGlobalSkillHarness({ directories: ${JSON.stringify(DIRS)}, dbPath: ${JSON.stringify(DB)}, sessionId: ${JSON.stringify(SESSION)} });
+const plan = harness.plan(${JSON.stringify(MUTATION)});
+writeFileSync(process.argv[2], "");
+await Bun.stdin.text();
+const result = await harness.publish(plan, ${JSON.stringify(CALL)});
+harness.close();
 console.log(JSON.stringify(result));
 `;
 
@@ -104,16 +83,14 @@ afterEach(() => {
 });
 
 describe("two processes over one event store and one global skill store", () => {
-  it("publishes the confirmed mutation once", async () => {
-    const mutationId = harness.prepare(MUTATION);
-    await harness.approve(mutationId, INTERACTION);
+  it("publishes the mutation of one call once", async () => {
     const script = join(TMP, "commit-worker.ts");
     writeFileSync(script, WORKER);
 
-    // Both workers plan against the confirmed pre-state before either claims.
+    // Both workers plan against one pre-state before either publishes.
     // A worker that plans while the other has the package hidden mid-publication
     // plans a different proposal, and process starts skew enough on Windows to
-    // land there; the race under test is the claim and the publication.
+    // land there; the race under test is the publication.
     const workers = [0, 1].map((index) => {
       const planned = join(TMP, `planned-${index}`);
       return { planned, child: Bun.spawn(["bun", script, planned], { cwd: REPO, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true }) };
@@ -127,7 +104,7 @@ describe("two processes over one event store and one global skill store", () => 
     for (const run of runs) expect(run.code, run.err).toBe(0);
     const outcomes = runs.map((run) => decodeOutcome(JSON.parse(run.out.trim())));
     expect(outcomes.map((outcome) => outcome.kind), runs.map((run) => run.out).join("\n")).toEqual(["written", "written"]);
-    expect(harness.consumedClaimCount()).toBe(1);
+    expect(outcomes.filter((outcome) => outcome.replayed)).toHaveLength(1);
     expect(installedBody()).toContain("Revised body.");
   }, 30_000);
 });

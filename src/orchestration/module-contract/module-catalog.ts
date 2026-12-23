@@ -31,7 +31,7 @@ import type { ModuleProcessServices, ModuleServiceInstance, PortableModuleServic
 import type { AccountModuleService, AccountModuleServiceInputs, AccountModuleServiceOptions, AccountProjectModuleServices, ControlModuleServices } from "../app-service/account/projects/account-module-services.js"
 import type { ModuleConfigSection } from "../config/schema/config-section.js"
 import type { AuthProviderStatus } from "../../protocol/auth/auth-status-protocol-types.js"
-import type { DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenance, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleRetainedOperationContribution, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, SupersededFactInvalidationResult, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
+import type { DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleRetainedOperationContribution, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, SupersededFactInvalidationResult, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
 import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ToolExecutionGate } from "../agent-runtime/tools/dispatch/tool-dispatch.js"
@@ -105,38 +105,6 @@ export function installedCustomProviderModules(): readonly FirstPartyModule[] {
   installedCredentialProviderModules()
   if (!customProviders) throw new Error("The credential provider registry has not initialized this realm")
   return customProviders()
-}
-
-/** The module ids that the decoding of a stated module selection converts
- *  (`config/module-descriptor.ts`). The module registry states them, because
- *  only a registry names a module id (`bun run lint:module-containment`). */
-export interface ModuleSelectionVocabulary {
-  /** The module whose selection is the Workflows mode. */
-  readonly workflowsModuleId: ModuleId
-  /** Retired module-id spellings and their canonical ids. */
-  readonly retiredSpellings: ReadonlyMap<string, ModuleId>
-  /** The token of each module that the retired `features` selection named. */
-  readonly legacyFeatureTokens: ReadonlyMap<ModuleId, string>
-  /** Retired aggregate ids of the retired `modules` snapshot and the modules each stood for. */
-  readonly retiredExpansions: ReadonlyMap<string, readonly ModuleId[]>
-  /** Modules shipped after the retired `modules` snapshot, which it cannot turn off. */
-  readonly enabledSinceModulesSnapshot: readonly ModuleId[]
-  /** The opt-in modules that the retired `enabled_modules` list could name. */
-  readonly retiredOptInModuleIds: ReadonlySet<string>
-}
-
-let selectionVocabulary: ModuleSelectionVocabulary | undefined
-
-export function publishModuleSelectionVocabulary(vocabulary: ModuleSelectionVocabulary): void {
-  if (selectionVocabulary) throw new Error("The module selection vocabulary is already published")
-  selectionVocabulary = vocabulary
-}
-
-export function moduleSelectionVocabulary(): ModuleSelectionVocabulary {
-  // The read lets an installed loader load the module registry, which publishes.
-  if (!selectionVocabulary) installedModules()
-  if (!selectionVocabulary) throw new Error("The module registry has not initialized this realm")
-  return selectionVocabulary
 }
 
 /** The catalog every release ships: the tuples both registries published,
@@ -494,7 +462,8 @@ export type FirstPartyModule = ModuleDescriptor<FirstPartyContributionMap, First
   readonly runtime?: ModuleRuntimeDeclaration<unknown>
   readonly workspaceMigrations?: readonly WorkspaceMigration[]
   readonly definitionReconciliation?: ModuleDefinitionReconciliation
-  readonly maintenance?: readonly ModuleMaintenance[]
+  /** The module's upkeep in the project's startup maintenance job. A module with several passes owns their order and failure isolation. */
+  readonly maintenance?: (input: ModuleMaintenanceInput) => Promise<void>
   readonly sessionHistory?: ModuleSessionHistory
   /** Installed child-session semantics stay available for durable history even when dispatch is disabled. */
   readonly childSessionHistory?: ModuleChildSessionHistory
@@ -508,11 +477,6 @@ export type FirstPartyModule = ModuleDescriptor<FirstPartyContributionMap, First
   /** The module serves a person who reads the conversation, so an unattended chat leaves it out (PI-AGENT-121). */
   readonly attended?: true
   readonly selectionPolicy?: (input: { readonly moduleIds: readonly ModuleId[]; readonly requireWorkflowConfirmation: boolean }) => string | undefined
-  readonly retiredConfig?: readonly { readonly section: string; readonly key: string; readonly label: string }[]
-  /** A Boolean key of `[profiles.<id>]` that an earlier release read as this module's own switch. A profile that
-   *  states true turns the module on: every read honors it, and startup moves it into the module selection and removes
-   *  the key from every profile. */
-  readonly retiredProfileSwitch?: { readonly key: string }
 } & (
   | {
     readonly host?: "execution"
@@ -720,17 +684,6 @@ export function selectionPolicyError(moduleIds: readonly ModuleId[], input: { re
   return undefined
 }
 
-export function installedRetiredModuleConfig(modules: readonly FirstPartyModule[] = installedModules()): readonly { readonly moduleId: ModuleId; readonly section: string; readonly key: string; readonly label: string }[] {
-  return modules.flatMap((module) => {
-    const moduleId = module.id
-    return isModuleId(moduleId) ? (module.retiredConfig ?? []).map((entry) => ({ ...entry, moduleId })) : []
-  })
-}
-
-export function installedRetiredProfileSwitches(modules: readonly FirstPartyModule[] = installedModules()): readonly { readonly moduleId: ModuleId; readonly key: string }[] {
-  return modules.flatMap((module) => module.retiredProfileSwitch === undefined || !isModuleId(module.id) ? [] : [{ moduleId: module.id, key: module.retiredProfileSwitch.key }])
-}
-
 export function headlessModuleIds(modules: readonly FirstPartyModule[] = installedModules()): readonly ModuleId[] {
   return modules.flatMap((module) => module.headless ? [{ id: module.id, order: module.headless.order }] : []).toSorted((left, right) => left.order - right.order).map((module) => module.id).filter(isModuleId)
 }
@@ -741,25 +694,19 @@ export function unattendedModuleIds(modules: readonly FirstPartyModule[] = insta
   return MODULE_IDS.filter((id) => !attended.has(id))
 }
 
-/** Preserve one admission across preparation and the later consent-aware pass. */
-export async function prepareDefinitionReconciliation(input: DefinitionReconciliationInput, modules: readonly FirstPartyModule[] = installedModules()): Promise<(reader?: AsyncEventStateReadSurface) => Promise<void>> {
-  const prepared = await Promise.allSettled(modules.map(async (module) => module.definitionReconciliation?.prepare(input)))
-  const errors = prepared.flatMap((result) => result.status === "rejected" ? [result.reason] : [])
+/** Settle every module's own recovery of installed definitions before a reader opens them. */
+export async function reconcileModuleDefinitions(input: DefinitionReconciliationInput, modules: readonly FirstPartyModule[] = installedModules()): Promise<void> {
+  const results = await Promise.allSettled(modules.map(async (module) => module.definitionReconciliation?.run(input)))
+  const errors = results.flatMap((result) => result.status === "rejected" ? [result.reason] : [])
   // The members' messages travel in the message, because a start failure
   // crosses the executor boundary as text and its cause is read from it.
-  if (errors.length) throw new AggregateError(errors, `Module definition reconciliation preparation failed: ${errors.map(errorMessage).join("; ")}`)
-  const callbacks = prepared.flatMap((result) => result.status === "fulfilled" && result.value ? [result.value] : [])
-  return async (reader) => {
-    const failures: unknown[] = []
-    for (const reconcile of callbacks) { try { await reconcile(reader) } catch (error) { failures.push(error) } }
-    if (failures.length) throw new AggregateError(failures, "Module definition reconciliation failed")
-  }
+  if (errors.length) throw new AggregateError(errors, `Module definition reconciliation failed: ${errors.map(errorMessage).join("; ")}`)
 }
 
-export async function runModuleMaintenance(phase: ModuleMaintenance["phase"], input: ModuleMaintenanceInput, modules: readonly FirstPartyModule[] = installedModules()): Promise<void> {
-  const results = await Promise.allSettled(modules.flatMap((module) => (module.maintenance ?? []).filter((entry) => entry.phase === phase)).map(async (entry) => {
+export async function runModuleMaintenance(input: ModuleMaintenanceInput, modules: readonly FirstPartyModule[] = installedModules()): Promise<void> {
+  const results = await Promise.allSettled(modules.flatMap((module) => module.maintenance ?? []).map(async (maintain) => {
     input.signal.throwIfAborted()
-    await entry.run(input)
+    await maintain(input)
   }))
   const errors = results.flatMap((result) => result.status === "rejected" ? [result.reason] : [])
   if (errors.length) throw new AggregateError(errors, "Module maintenance failed")

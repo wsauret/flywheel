@@ -9,7 +9,7 @@
  *  without waiting for the next release check (PI-UPDATES-017, ARCH-RUNTIME-058). */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { watchConfigFile } from "../../../src/orchestration/config/config-file.js";
@@ -158,14 +158,13 @@ describe("watchConfigFile", () => {
     watch = watchConfigFile({ userDataRoot }, () => { projection.refresh() }, { debounceMs: DEBOUNCE_MS });
 
     try {
-      writeFileSync(join(userDataRoot, "flywheel.toml"), 'features = ["skills", "subagents"]\n');
+      writeFileSync(join(userDataRoot, "flywheel.toml"), 'disabled_modules = ["background-commands", "learning", "workflows"]\n');
 
       await waitFor("the published capability view", () => views.length > 0);
       const published = views.at(-1);
       for (const id of ["ask-user", "bash", "discovery", "file-tools", "recall", "skills", "subagents"] as const) expect(published?.capabilities).toContain(id);
       for (const id of ["background-commands", "learning", "workflows"]) expect(published?.capabilities).not.toContain(id);
       expect(published?.workflowsMode).toBe("off");
-      expect(readFileSync(join(userDataRoot, "flywheel.toml"), "utf8")).not.toContain("features =");
     } finally {
       await projection.dispose();
       await runtimeConfig.dispose();

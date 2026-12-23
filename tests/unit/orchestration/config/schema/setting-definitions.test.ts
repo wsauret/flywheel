@@ -39,7 +39,6 @@ describe("persisted setting definitions", () => {
     const defaults = Schema.decodeUnknownSync(installedConfigSchema())({});
     expect("providers" in defaults).toBe(false);
     expect(Schema.decodeUnknownSync(installedConfigSchema())({ profiles: { work: {} } }).profiles.work?.providers).toEqual({});
-    expect(Schema.decodeUnknownSync(installedConfigSchema())({ profiles: { work: { providers: { github_copilot: { monthly_credit_cap: false } } } } }).profiles.work?.providers.github_copilot?.monthly_credit_cap).toBe(0);
     expect(Schema.decodeUnknownSync(installedConfigSchema())({ profiles: { work: { providers: { github_copilot: { monthly_credit_cap: 1200 } } } } }).profiles.work?.providers.github_copilot?.monthly_credit_cap).toBe(1200);
   });
 });

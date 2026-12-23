@@ -126,7 +126,7 @@ async function renderCapabilityModuleBaseline(): Promise<string> {
     commands: { available: commandSurface(true), unavailable: commandSurface(false) },
     capabilities: {
       backgroundProducers: composeFirstPartyModules().backgroundWorkProducerIds,
-      dependencyRejection: moduleSelectionFromConfig({ modules: ["workflows"] }),
+      selectionRejection: moduleSelectionFromConfig({ disabled_modules: ["unknown"] }),
       normalizationRejections: [normalizeModuleSelection("invalid"), normalizeModuleSelection(["unknown"]), normalizeModuleSelection(["workflows"])],
       registeredModules: MODULE_IDS,
     },

@@ -375,12 +375,12 @@ describe("skills commands under capability policy", () => {
    *  one a command can read, holding one undecodable global operation record.
    *  Reconciliation quarantines that record, so its survival is the observable of
    *  a command that reconciled nothing. */
-  function accountWith(root: string, features: string, extraConfig = "") {
+  function accountWith(root: string, disabled: string, extraConfig = "") {
     const home = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-skills-account-")))
     created.push(home)
     const userDataRoot = join(home, ".flywheel")
     mkdirSync(userDataRoot, { recursive: true })
-    writeFileSync(join(userDataRoot, "flywheel.toml"), `features = ${features}\n${extraConfig}`)
+    writeFileSync(join(userDataRoot, "flywheel.toml"), `disabled_modules = ${disabled}\n${extraConfig}`)
     const staleRecord = manifestPath(ownedSkillStoreDirs({ projectRoot: root, userDataRoot }).user, "a".repeat(64))
     mkdirSync(dirname(staleRecord), { recursive: true })
     writeFileSync(staleRecord, "{}\n")
@@ -407,7 +407,7 @@ describe("skills commands under capability policy", () => {
   test("skills:list inspects the library while Learning is off, and reconciles nothing", async () => {
     const root = projectRoot()
     installSkill(root, "listed")
-    const account = accountWith(root, '["skills"]')
+    const account = accountWith(root, '["learning"]')
     const originalLog = console.log
     const lines: string[] = []
     console.log = (...args: unknown[]) => lines.push(args.map(String).join(" "))
@@ -424,7 +424,7 @@ describe("skills commands under capability policy", () => {
   test("skills:prune --dry-run reports without admission while Learning is off", async () => {
     const root = projectRoot()
     installSkill(root, "unused")
-    const account = accountWith(root, '["skills"]')
+    const account = accountWith(root, '["learning"]')
 
     const { exitCode } = await refusalOf(() => runSkillsPrune(["--dry-run"], account.directories))
 
@@ -437,7 +437,7 @@ describe("skills commands under capability policy", () => {
     const root = projectRoot()
     installSkill(root, "ancient")
     age(root, "ancient", 200)
-    const account = accountWith(root, '["skills", "learning"]', "[skills]\narchive_after_days = 0\n")
+    const account = accountWith(root, "[]", "[skills]\narchive_after_days = 0\n")
 
     const { exitCode } = await refusalOf(() => runSkillsPrune([], account.directories))
 
@@ -449,7 +449,7 @@ describe("skills commands under capability policy", () => {
   test("skills:restore refuses before it writes a package while Learning is off", async () => {
     const root = projectRoot()
     archiveSkill(root, "shelved")
-    const account = accountWith(root, '["skills"]')
+    const account = accountWith(root, '["learning"]')
 
     const { exitCode, stderr } = await refusalOf(() => runSkillsRestore(["shelved"], account.directories))
 
@@ -462,7 +462,7 @@ describe("skills commands under capability policy", () => {
   test("skills:prune refuses before it archives anything while Skills is off", async () => {
     const root = projectRoot()
     installSkill(root, "unused")
-    const account = accountWith(root, "[]")
+    const account = accountWith(root, '["skills"]')
 
     const { exitCode, stderr } = await refusalOf(() => runSkillsPrune([], account.directories))
 
@@ -474,7 +474,7 @@ describe("skills commands under capability policy", () => {
   test("skills:restore restores and reconciles while Skills and Learning are enabled", async () => {
     const root = projectRoot()
     archiveSkill(root, "shelved")
-    const account = accountWith(root, '["skills", "learning"]')
+    const account = accountWith(root, "[]")
 
     await runSkillsRestore(["shelved"], account.directories)
 

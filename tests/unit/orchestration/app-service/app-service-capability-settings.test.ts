@@ -141,15 +141,6 @@ describe("FlywheelAppService capability settings", () => {
     expect(full.published.at(-1)?.moduleIds).toEqual(DEFAULT_MODULE_IDS)
   })
 
-  test("mixed capability authorities refuse presets without publication", async () => {
-    const mixed = 'modules = []\nfeatures = []\n'
-    const harness = await capabilityHarness(mixed)
-    const result = await harness.service.dispatch({ type: "settings.set_modules", preset: "full", expected: harness.capabilities.view() })
-    expect(result).toEqual({ ok: false, error: expect.stringContaining('cannot state both "modules" and legacy "features"') })
-    expect(harness.text()).toBe(mixed)
-    expect(harness.published).toEqual([])
-  })
-
   test("settings.set_workflow_mode writes the capability and its confirmation preference in one commit", async () => {
     const harness = await capabilityHarness(`${moduleSelection(DEFAULT_MODULE_IDS.filter((id) => id !== "skills"))}require_workflow_confirmation = true\n`)
 

@@ -67,7 +67,7 @@ export async function writeAccountConfig(userDataRoot: string, provider: Fixture
     `models = [${provider.models.map((model) => JSON.stringify(model)).join(", ")}]`,
     ...(provider.contextLimit === undefined ? [] : [`context_limit = ${provider.contextLimit}`]),
     "",
-    ...[...roles].flatMap((role) => [`[roles.${JSON.stringify(role)}]`, `model = ${JSON.stringify(roleModel(role))}`, 'effort = "low"', ""]),
+    ...[...roles].flatMap((role) => [`[profiles.default.roles.${JSON.stringify(role)}]`, `model = ${JSON.stringify(roleModel(role))}`, 'effort = "low"', ""]),
     ...sections,
   ].join("\n"))
   const store = new AuthProfileStore(userDataRoot)

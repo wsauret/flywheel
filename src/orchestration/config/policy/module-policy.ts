@@ -16,10 +16,11 @@
 
 import { Log } from "../../../infra/diagnostics/log.js";
 import { selectionPolicyError, type ModuleId } from "../../module-contract/module-catalog.js";
-import { readConfigAt, type ConfigFileLocation, type ConfigReadResult } from "../config-file.js";
+import { readConfigAt, type ConfigFileLocation } from "../config-file.js";
 import { defaultModuleState, moduleDescriptor, observeModuleState, type ModuleState } from "../module-descriptor.js";
+import { withCurrentValues } from "../retired-config-tables.js";
 import type { ConfigWriteResult } from "../writer.js";
-import { convertCapabilityModules, migrateCapabilityModules, updateCapabilityModules } from "./module-selection-writer.js";
+import { updateCapabilityModules } from "./module-selection-writer.js";
 import { createRuntimeConfigOwner, type RuntimeConfigOwner } from "../runtime-config-owner.js";
 import { canonicalModuleIds, missingModuleIds, moduleDisabledReason } from "../../../protocol/runtime/module-ids.js";
 
@@ -58,7 +59,7 @@ export interface ModulePolicy {
   /** Replace the complete selection. The projection changes only after the
    *  config write commits. */
   select(capabilities: readonly ModuleId[]): Promise<ConfigWriteResult>;
-  /** Migrate retired IDs, then re-read and publish the committed descriptor. */
+  /** Re-read and publish the committed descriptor. */
   refresh(): Promise<void>;
   onChange(listener: (state: ModuleState) => void): () => void;
 }
@@ -78,64 +79,40 @@ export interface RunModuleSelection {
 
 export interface ModulePolicyStartup {
   readonly policy: ModulePolicy;
-  /** One visible sentence the obsolete-setting migration produced, if any. */
-  readonly notice?: string;
   /** Release resources allocated while starting this policy. */
   dispose(): Promise<void>;
-  /** Why the migration could not be written. The file remains unchanged, and
-   *  the live policy keeps its fallback selection until repair. */
-  readonly migrationError?: string;
 }
 
 const DEFAULTS_IN_FORCE = "Flywheel uses the default modules until you fix it.";
 
 /** The module selection that the config file states now, for a command that
  *  only reads it. It takes no lock and never writes, because another release
- *  can serve the account from the same file: a retired authority is converted
- *  in memory. A selection that cannot be used gives the default modules, and
- *  `error` names what to fix; a document that cannot be read or parsed gives
- *  them without an error, as a started policy does. */
+ *  can serve the account from the same file. A selection that cannot be used
+ *  gives the default modules, and `error` names what to fix; a document that
+ *  cannot be read or parsed gives them without an error, as a started policy
+ *  does. */
 export function readModuleState(location: ConfigFileLocation): ModuleState {
-  const state = convertedModuleState(readConfigAt(location)) ?? defaultModuleState();
+  const state = statedModuleState(location) ?? defaultModuleState();
   return state.error === undefined ? state : { ...state, error: `${state.error}. ${DEFAULTS_IN_FORCE}` };
 }
 
-/** Decoding accepts each retired spelling but a retired opt-out, which it
- *  reports as an error, so only an error needs the conversion. An error that
- *  the conversion does not resolve names what the file itself states. */
-function convertedModuleState(read: ConfigReadResult): ModuleState | undefined {
-  const stated = observeModuleState(read);
-  if (read.kind !== "text" || stated?.error === undefined) return stated;
-  try {
-    const converted = observeModuleState({ kind: "text", text: convertCapabilityModules(read.text).text });
-    return converted?.error === undefined ? converted : stated;
-  } catch {
-    return stated;
-  }
+/** This read takes no ownership, so it can meet a file that no owner converted. */
+function statedModuleState(location: ConfigFileLocation): ModuleState | undefined {
+  const read = readConfigAt(location);
+  return observeModuleState(read.kind === "text" ? { kind: "text", text: withCurrentValues(read.text) } : read);
 }
 
 /** Prepare one root's capability policy.
  *
- *  Every mutating or work-admitting root calls this before it admits anything:
- *  retired capability authorities become canonical selection
- *  first, so no root depends on the CLI having run, and the projection returned
- *  reads the migrated file. Read-only inspection constructs no policy: it reads
- *  the selection through `readModuleState`.
+ *  Every mutating or work-admitting root calls this before it admits anything,
+ *  so no root depends on the CLI having run. Read-only inspection constructs
+ *  no policy: it reads the selection through `readModuleState`.
  *
  *  Invalid selection bytes remain untouched. The live policy reports them,
  *  starts on defaults, and follows the file once the selection is repaired. */
 export async function startModulePolicy(location: ConfigFileLocation, owner?: RuntimeConfigOwner, run?: RunModuleSelection): Promise<ModulePolicyStartup> {
-  const migration = await migrateCapabilityModules(location);
-  const migrationError = !migration.write.ok && observeModuleState(readConfigAt(location)) !== undefined
-    ? migration.write.error.message
-    : undefined;
   const policy = await createModulePolicy(location, owner, run);
-  return {
-    policy,
-    dispose: () => policy.dispose(),
-    ...(migrationError === undefined ? {} : { migrationError }),
-    ...(migration.notice === undefined ? {} : { notice: migration.notice }),
-  };
+  return { policy, dispose: () => policy.dispose() };
 }
 
 /** `run` adjusts the selection this policy publishes, so its state, its
@@ -178,7 +155,7 @@ async function createModulePolicy(location: ConfigFileLocation, injectedOwner?: 
     state = next;
     for (const listener of listeners) listener(state);
   };
-  const reread = (): void => { publish(observeModuleState(readConfigAt(location))); };
+  const reread = (): void => { publish(statedModuleState(location)); };
   reread();
   const observeSelection = owner.useTimeObserver(observeModuleState);
 
@@ -201,10 +178,7 @@ async function createModulePolicy(location: ConfigFileLocation, injectedOwner?: 
       if (result.ok) reread();
       return result;
     },
-    refresh: async () => {
-      await migrateCapabilityModules(location);
-      reread();
-    },
+    refresh: async () => { reread(); },
     onChange: (listener) => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
