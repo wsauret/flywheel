@@ -1,0 +1,390 @@
+docs/architecture-intent/distribution.md
+  h_4b47e9e4a8b456 51,144
+knip.jsonc
+  h_4b47e9e4a8b456 29
+knip.production.jsonc
+  h_4b47e9e4a8b456 30
+scripts/architecture-allowlist.ts
+  h_4b47e9e4a8b456 28
+scripts/check-terminology.ts
+  h_4b47e9e4a8b456 260,269,291,311,328,383,409,411
+scripts/claude-engine-asset.ts
+  h_4b47e9e4a8b456 49
+scripts/claude-engine-release.ts
+  h_4b47e9e4a8b456 29,105
+scripts/commit-contract.ts
+  h_4b47e9e4a8b456 89
+scripts/perf-gate.ts
+  h_4b47e9e4a8b456 25-27,61,167,234,275,367-369
+scripts/test-durations.ts
+  h_4b47e9e4a8b456 114-115
+scripts/uat/harness.ts
+  h_4b47e9e4a8b456 311
+src/cli/account-service/account-module-request.ts
+  h_4b47e9e4a8b456 5-6,39
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 438-440
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 30,197-199,304,571
+src/cli/commands/kill.ts
+  h_4b47e9e4a8b456 438-439
+src/infra/diagnostics/debug-log.ts
+  h_4b47e9e4a8b456 104-105,122-123,153-161
+src/infra/process/locks/ownership-file-lock.ts
+  h_4b47e9e4a8b456 36,94-95,168-170,172,497,500-509,581
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 122-123,149-150
+src/infra/substrate/output/projector/assistant-draft-projector.ts
+  h_4b47e9e4a8b456 57-59,63
+src/infra/substrate/output/projector/runtime-event-projector.ts
+  h_4b47e9e4a8b456 152
+src/infra/update/distribution/launch-state.ts
+  h_4b47e9e4a8b456 118,137,140
+src/infra/update/service-start-record.ts
+  h_4b47e9e4a8b456 66-70,265,267
+src/orchestration/agent-runtime/runner/stream-events/runner-stream-events.ts
+  h_4b47e9e4a8b456 122,138
+src/orchestration/app-service/account/account-project-registry.ts
+  h_4b47e9e4a8b456 284-285,293
+src/orchestration/app-service/account/installation/account-service-installation.ts
+  h_4b47e9e4a8b456 14,106,326
+src/orchestration/app-service/account/installation/account-service-registration.ts
+  h_4b47e9e4a8b456 51
+src/orchestration/app-service/account/installation/account-service-systemd.ts
+  h_4b47e9e4a8b456 1
+src/orchestration/app-service/account/installation/service-registration-refresh.ts
+  h_4b47e9e4a8b456 161-163,166
+src/orchestration/app-service/projections/output/transcript-queries.ts
+  h_4b47e9e4a8b456 134
+src/orchestration/modules/learning.ts
+  h_4b47e9e4a8b456 226
+src/orchestration/modules/learning/curation/memory-curation-apply.ts
+  h_4b47e9e4a8b456 39-40,43,76-77
+src/orchestration/modules/learning/tools/memory.ts
+  h_4b47e9e4a8b456 206,215,225,227
+src/orchestration/modules/remote/account-relay-service.ts
+  h_4b47e9e4a8b456 17
+src/orchestration/modules/remote/cli/index.ts
+  h_4b47e9e4a8b456 3,33
+src/orchestration/modules/remote/module.ts
+  h_4b47e9e4a8b456 9
+src/orchestration/modules/remote/pairing/remote-identity.ts
+  h_4b47e9e4a8b456 5,36,40
+src/orchestration/modules/remote/remote-access.ts
+  h_4b47e9e4a8b456 7
+src/orchestration/modules/remote/remote-pairing-store.ts
+  h_4b47e9e4a8b456 25,50-52,55,59,66,95,99-102,123,150
+src/orchestration/modules/remote/service.ts
+  h_4b47e9e4a8b456 50
+src/orchestration/session/conversation/transcript/tool-child-presentation.ts
+  h_4b47e9e4a8b456 49,101
+src/orchestration/update/install-engine.ts
+  h_4b47e9e4a8b456 44,49-51,77,677,731-735,739-741,747-752,758,761,783-785,787
+src/orchestration/update/windows-install.ts
+  h_4b47e9e4a8b456 193
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 16,45
+src/protocol/client/runtime/copy/runtime-fault-copy.ts
+  h_4b47e9e4a8b456 126-128
+src/protocol/client/session/needs-you.ts
+  h_4b47e9e4a8b456 26
+src/protocol/modules/remote/notification-address.ts
+  h_4b47e9e4a8b456 3,7,13-14
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 8,176
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 269-270
+src/protocol/transcript/transcript-protocol-schemas.ts
+  h_4b47e9e4a8b456 71
+src/tui/commands/command-dispatch.ts
+  h_4b47e9e4a8b456 8,97
+src/tui/hooks/create-launch-state.ts
+  h_4b47e9e4a8b456 161-163,165,167-169
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 342
+src/tui/transcript/output-blocks/tools/diff-preview.tsx
+  h_4b47e9e4a8b456 182,184
+src/tui/transcript/output-blocks/tools/question-history-format.ts
+  h_4b47e9e4a8b456 19
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 176
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 216
+src/workflows/docs/commands.md
+  h_4b47e9e4a8b456 25
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1348
+tests/helpers/placed-build.ts
+  h_4b47e9e4a8b456 46,52
+tests/integration/local/binary-installer-layout.test.ts
+  h_4b47e9e4a8b456 12,351-352,359,364,373,393,395-397,399,401-407,410,414-416,421
+tests/release/budgets.json
+  h_4b47e9e4a8b456 60
+tests/release/lib/boot-trace.ts
+  h_4b47e9e4a8b456 51-53,57-63,66-69,71-73
+tests/release/lib/isolated-serve.ts
+  h_4b47e9e4a8b456 7
+tests/release/lib/materialize-revision-driver.ts
+  h_4b47e9e4a8b456 1-4,14,18-20,28-62,73
+tests/release/lib/revision-driver.ts
+  h_4b47e9e4a8b456 2,14,18-19,21,29,36-41,49
+tests/release/lib/scenario-sets.ts
+  h_4b47e9e4a8b456 5,16,31,41,54,66,68,81-82
+tests/release/run.ts
+  h_4b47e9e4a8b456 11,14,31-32,63,86-88,106,110,137,158,223,229,232,237,252,283-284,287-289,297
+tests/release/scenarios/chat-runner-reconciliation.ts
+  h_4b47e9e4a8b456 25,28-33,35,37
+tests/release/scenarios/parallel-sessions.ts
+  h_4b47e9e4a8b456 11-12,18,37,66-68,71,84-87,94,99,102,104-105,107,109-110,144,153,166,172-192,195,230,237-241,247-248,250-252,254,257,267
+tests/release/scenarios/remote-attach.ts
+  h_4b47e9e4a8b456 40,53,118,123,129,132
+tests/release/scenarios/startup.ts
+  h_4b47e9e4a8b456 15-16,48,54-55,61,63
+tests/unit/cli/account-service/account-module-request.test.ts
+  h_4b47e9e4a8b456 41-43
+tests/unit/cli/account-service/runtime-attach-start-failure.test.ts
+  h_4b47e9e4a8b456 83,85,90
+tests/unit/cli/account-service/serve.test.ts
+  h_4b47e9e4a8b456 525-528,547
+tests/unit/cli/commands/kill.test.ts
+  h_4b47e9e4a8b456 410,420
+tests/unit/infra/diagnostics/debug-log.test.ts
+  h_4b47e9e4a8b456 319,321,369,454,458,478
+tests/unit/infra/providers/auth/auth-lock.test.ts
+  h_4b47e9e4a8b456 3,66,69,76,79,254,259
+tests/unit/infra/substrate/events/output-blocks-required-fields.test.ts
+  h_4b47e9e4a8b456 15
+tests/unit/infra/substrate/output/parser-assistant-draft.test.ts
+  h_4b47e9e4a8b456 306
+tests/unit/infra/substrate/output/projector/builder-agent.test.ts
+  h_4b47e9e4a8b456 150
+tests/unit/infra/substrate/output/projector/builder-drain-changes.test.ts
+  h_4b47e9e4a8b456 65-66,101,162,211
+tests/unit/infra/substrate/output/projector/builder-misc.test.ts
+  h_4b47e9e4a8b456 70
+tests/unit/infra/substrate/output/projector/builder-pinned.test.ts
+  h_4b47e9e4a8b456 3,7
+tests/unit/infra/substrate/output/projector/structured-event-tool-results.test.ts
+  h_4b47e9e4a8b456 10,74,82,98,113,121,132,339,346,366,390,408,434,462,489,536
+tests/unit/infra/substrate/output/tools/shell-summary.test.ts
+  h_4b47e9e4a8b456 62
+tests/unit/infra/substrate/output/tools/tool-contracts-registry.test.ts
+  h_4b47e9e4a8b456 179
+tests/unit/infra/update/distribution/launch-state.test.ts
+  h_4b47e9e4a8b456 41,78-84
+tests/unit/orchestration/app-service/account-service-dev-lane.test.ts
+  h_4b47e9e4a8b456 7,12,14-15
+tests/unit/orchestration/app-service/account-service-registration-control.test.ts
+  h_4b47e9e4a8b456 285,287
+tests/unit/orchestration/app-service/account/connections/socket-runtime-client.test.ts
+  h_4b47e9e4a8b456 143,146,151
+tests/unit/orchestration/app-service/account/installation/account-service-installation.test.ts
+  h_4b47e9e4a8b456 7,343,348,393,415,458
+tests/unit/orchestration/app-service/account/installation/service-registration-refresh.test.ts
+  h_4b47e9e4a8b456 162,222
+tests/unit/orchestration/app-service/headless/acp-chat.test.ts
+  h_4b47e9e4a8b456 64,293
+tests/unit/orchestration/app-service/output-live-turn-coordinates.test.ts
+  h_4b47e9e4a8b456 31,55,66
+tests/unit/orchestration/app-service/output-projection-cards.test.ts
+  h_4b47e9e4a8b456 62,114
+tests/unit/orchestration/app-service/output-projection-child-cards.test.ts
+  h_4b47e9e4a8b456 47,97,248,320,375,520,566
+tests/unit/orchestration/app-service/output-projection-shipped.test.ts
+  h_4b47e9e4a8b456 55,144,165,181,325,355
+tests/unit/orchestration/app-service/output-projection-watch.test.ts
+  h_4b47e9e4a8b456 77
+tests/unit/orchestration/app-service/projections/catalog/status-projection.test.ts
+  h_4b47e9e4a8b456 406
+tests/unit/orchestration/app-service/projections/output/_card-chat-fixture.ts
+  h_4b47e9e4a8b456 49
+tests/unit/orchestration/app-service/projections/output/frontend-output-blocks.test.ts
+  h_4b47e9e4a8b456 12,145,147-148
+tests/unit/orchestration/app-service/projections/output/kept-output-projection.test.ts
+  h_4b47e9e4a8b456 23
+tests/unit/orchestration/app-service/projections/output/output-projection.test.ts
+  h_4b47e9e4a8b456 477,545
+tests/unit/orchestration/app-service/projections/output/transcript-find.test.ts
+  h_4b47e9e4a8b456 14,17,37,95,153
+tests/unit/orchestration/app-service/protocol-contract.test.ts
+  h_4b47e9e4a8b456 183,259
+tests/unit/orchestration/app-service/protocol-file-diff.test.ts
+  h_4b47e9e4a8b456 22,53
+tests/unit/orchestration/app-service/runtime/command-keeper.test.ts
+  h_4b47e9e4a8b456 398
+tests/unit/orchestration/app-service/transcript-child-index.test.ts
+  h_4b47e9e4a8b456 41
+tests/unit/orchestration/app-service/transcript-group-children.test.ts
+  h_4b47e9e4a8b456 28
+tests/unit/orchestration/app-service/transcript-mutation-protocol.test.ts
+  h_4b47e9e4a8b456 19,34
+tests/unit/orchestration/app-service/transcript-protocol.test.ts
+  h_4b47e9e4a8b456 111-112,138,162
+tests/unit/orchestration/modules/development/claude-sdk/scenarios.test.ts
+  h_4b47e9e4a8b456 131
+tests/unit/orchestration/modules/learning/curation/memory-curation-apply.test.ts
+  h_4b47e9e4a8b456 106
+tests/unit/orchestration/modules/learning/tools/memory-tool.test.ts
+  h_4b47e9e4a8b456 529,533,539,545
+tests/unit/orchestration/modules/remote/account-relay-service.test.ts
+  h_4b47e9e4a8b456 2,33-35,91,211,266,375-378
+tests/unit/orchestration/modules/remote/remote-pairing-store.test.ts
+  h_4b47e9e4a8b456 2,7,9,51,113,116-121,123-133
+tests/unit/orchestration/modules/workflows/protocol/live-protocol.test.ts
+  h_4b47e9e4a8b456 405,417
+tests/unit/orchestration/session-store/_output-session-fixtures.ts
+  h_4b47e9e4a8b456 51-53
+tests/unit/orchestration/session/transcript-projection-child-index.test.ts
+  h_4b47e9e4a8b456 69-70,290,347,363,375
+tests/unit/orchestration/update/service-start.test.ts
+  h_4b47e9e4a8b456 208,251,253,339,342
+tests/unit/orchestration/update/windows-install.test.ts
+  h_4b47e9e4a8b456 445,452
+tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.ts
+  h_4b47e9e4a8b456 20
+tests/unit/protocol/client/chat/transcript/file-change-body.test.ts
+  h_4b47e9e4a8b456 42
+tests/unit/protocol/client/chat/transcript/tool-run-category.test.ts
+  h_4b47e9e4a8b456 18,21,28,36
+tests/unit/protocol/client/chat/transcript/transcript-delta.test.ts
+  h_4b47e9e4a8b456 6,96,109
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 15-16,125,446-447
+tests/unit/protocol/client/chat/transcript/transcript-store-residency.test.ts
+  h_4b47e9e4a8b456 258
+tests/unit/protocol/client/chat/transcript/transcript-store.test.ts
+  h_4b47e9e4a8b456 134,443,447
+tests/unit/protocol/client/runtime/copy/runtime-fault-copy.test.ts
+  h_4b47e9e4a8b456 17-18
+tests/unit/protocol/runtime/serve-handshake.test.ts
+  h_4b47e9e4a8b456 29,39
+tests/unit/protocol/transcript/block-identity.test.ts
+  h_4b47e9e4a8b456 15
+tests/unit/release/boot-trace.test.ts
+  h_4b47e9e4a8b456 5,18,21-22,31,36,39-41,46-48
+tests/unit/release/metrics.test.ts
+  h_4b47e9e4a8b456 2
+tests/unit/release/scenario-context.test.ts
+  h_4b47e9e4a8b456 2
+tests/unit/release/scenario-sets.test.ts
+  h_4b47e9e4a8b456 3,15,50,62,65
+tests/unit/scripts/claude-engine-release.test.ts
+  h_4b47e9e4a8b456 81
+tests/unit/scripts/perf-gate.test.ts
+  h_4b47e9e4a8b456 1,3,5,11,55,58,65,68,70-71,111,123,130-132,135,139,142,145-148,152,155
+tests/unit/tui/commands/command-dispatch.test.ts
+  h_4b47e9e4a8b456 101,108
+tests/unit/tui/commands/command-registration.test.ts
+  h_4b47e9e4a8b456 222
+tests/unit/tui/hooks/_output-transcript-cache-fixtures.ts
+  h_4b47e9e4a8b456 43
+tests/unit/tui/hooks/create-output-transcript-cache-residency.test.ts
+  h_4b47e9e4a8b456 161
+tests/unit/tui/hooks/sessions/create-session-process-controls.test.ts
+  h_4b47e9e4a8b456 99
+tests/unit/tui/transcript/output-blocks/agents/agent-group-launch.test.tsx
+  h_4b47e9e4a8b456 36
+tests/unit/tui/transcript/output-blocks/agents/agent-group-stop.test.ts
+  h_4b47e9e4a8b456 32
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  h_4b47e9e4a8b456 49
+tests/unit/tui/transcript/output-blocks/tool-entry-preview-state.test.ts
+  h_4b47e9e4a8b456 22,46,65,101
+tests/unit/tui/transcript/output-blocks/tools/_bash-row-render.ts
+  h_4b47e9e4a8b456 35
+tests/unit/tui/transcript/output-blocks/tools/_write-entry-fixture.ts
+  h_4b47e9e4a8b456 9
+tests/unit/tui/transcript/output-blocks/tools/bash-output-row.test.ts
+  h_4b47e9e4a8b456 18,64,74,100,120,276,320,342,372,421,545
+tests/unit/tui/transcript/output-blocks/tools/mutation-evidence-retry.test.ts
+  h_4b47e9e4a8b456 5
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-evidence-publications.test.ts
+  h_4b47e9e4a8b456 18,34,71
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-execution-output.test.ts
+  h_4b47e9e4a8b456 18,231,413,447,480,500,548,574,585,597
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-multi-file-disclosure.test.ts
+  h_4b47e9e4a8b456 28,131
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-mutation-rendering.test.ts
+  h_4b47e9e4a8b456 68,92
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-proposed-diff.test.ts
+  h_4b47e9e4a8b456 18
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-render-probe.test.ts
+  h_4b47e9e4a8b456 27
+tests/unit/tui/transcript/output-blocks/tools/tool-images.test.ts
+  h_4b47e9e4a8b456 30,58,78,89,98,100
+tests/unit/tui/transcript/output-blocks/tools/tool-preview-displayed-rows.test.ts
+  h_4b47e9e4a8b456 11,109,143,170
+tests/unit/tui/transcript/output-blocks/tools/tool-row-stop.test.ts
+  h_4b47e9e4a8b456 98
+tests/unit/tui/transcript/output-blocks/visible-output-blocks.test.ts
+  h_4b47e9e4a8b456 9,16,20
+tests/unit/tui/transcript/output-window/_output-window-transcript.ts
+  h_4b47e9e4a8b456 182
+tests/unit/tui/transcript/output-window/output-window-budgeted-mount.test.tsx
+  h_4b47e9e4a8b456 328,398
+tests/unit/tui/transcript/output-window/output-window-projection.test.ts
+  h_4b47e9e4a8b456 180
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  h_4b47e9e4a8b456 98,199
+tests/unit/tui/transcript/transcript-store/output-height-estimates.test.ts
+  h_4b47e9e4a8b456 43,67
+vscode/src/webview/panel-mount.ts
+  h_4b47e9e4a8b456 129
+webview/editor/client-replacement.ts
+  h_4b47e9e4a8b456 3-4,7
+webview/editor/main.tsx
+  h_4b47e9e4a8b456 69
+webview/phone/main.tsx
+  h_4b47e9e4a8b456 202-204,209-210
+webview/phone/placement-client.test.ts
+  h_4b47e9e4a8b456 24,26,36
+webview/phone/placement-client.ts
+  h_4b47e9e4a8b456 22,24,35
+webview/phone/session-address.test.ts
+  h_4b47e9e4a8b456 17-18
+webview/phone/session-address.ts
+  h_4b47e9e4a8b456 3-4,24
+webview/src/app/composer/composer-commands.test.ts
+  h_4b47e9e4a8b456 409,412
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 13,242
+webview/src/app/transcript/blocks/blocks.test.ts
+  h_4b47e9e4a8b456 49
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 422
+webview/src/app/transcript/blocks/text/file-diff.test.ts
+  h_4b47e9e4a8b456 160,303
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 119,308
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  h_4b47e9e4a8b456 207
+webview/src/app/transcript/blocks/tools/write-evidence-render.test.ts
+  h_4b47e9e4a8b456 140
+webview/src/app/transcript/render-ownership.test.ts
+  h_4b47e9e4a8b456 14,148,186
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 274,410
+webview/src/client/input/input-reload.test.ts
+  h_4b47e9e4a8b456 5,397-399,407
+webview/src/client/session/residents/tool-runs.test.ts
+  h_4b47e9e4a8b456 14,18,22,26,30,33-34,71,149,184
+webview/src/host-commands.test.ts
+  h_4b47e9e4a8b456 9-10,24,40-50
+webview/src/index.ts
+  h_4b47e9e4a8b456 4,15,106,108,177
+webview/src/session-host-loader-fixture.ts
+  h_4b47e9e4a8b456 44,75-76
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "547520b83d58984caacfdb102cefa08c9953852e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
