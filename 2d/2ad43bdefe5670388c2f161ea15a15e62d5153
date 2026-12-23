@@ -1,0 +1,118 @@
+AGENTS.md
+  h_4b47e9e4a8b456 34
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 461,463
+package.json
+  h_4b47e9e4a8b456 80
+scripts/check-compatibility.ts
+  h_4b47e9e4a8b456 1-2,9-10,23-32,50,66-78,86-98,102-103
+scripts/lint-parallel.ts
+  h_4b47e9e4a8b456 15
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 211
+src/infra/providers/auth/provider-models/provider-model-preference-file.ts
+  h_4b47e9e4a8b456 9
+src/infra/providers/auth/provider-models/provider-model-preference-store.ts
+  h_4b47e9e4a8b456 61,236-237,290-295
+src/infra/update/distribution/launch-state.ts
+  h_4b47e9e4a8b456 94
+src/orchestration/agent-runtime/background-execution/worktree-handover.ts
+  h_4b47e9e4a8b456 63-64
+src/orchestration/agent-runtime/llm/conversions/openai-responses.ts
+  h_4b47e9e4a8b456 127-129
+src/orchestration/agent-runtime/llm/history/provider-history.ts
+  h_4b47e9e4a8b456 112,114,117-119,190
+src/orchestration/app-service/auth/models/legacy-model-spelling-catalog.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 174-175
+src/orchestration/config/models/model-tiers.ts
+  h_4b47e9e4a8b456 71
+src/orchestration/config/retired-config-names.ts
+  h_4b47e9e4a8b456 4-6
+src/orchestration/config/retired-config-tables.ts
+  h_4b47e9e4a8b456 184
+src/orchestration/config/writer.ts
+  h_4b47e9e4a8b456 118-121,123
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/engine-text.ts
+  h_4b47e9e4a8b456 34-36
+src/orchestration/modules/provider-google-antigravity/engine/session-files.ts
+  h_4b47e9e4a8b456 114-116
+src/orchestration/modules/provider-google-vertex/module.ts
+  h_4b47e9e4a8b456 93-94
+src/orchestration/modules/remote/terminal/terminal-device-store.ts
+  h_4b47e9e4a8b456 149-150
+src/orchestration/modules/subagents/history/subagent-run-recovery.ts
+  h_4b47e9e4a8b456 34-35
+src/orchestration/modules/subscription-usage/config.ts
+  h_4b47e9e4a8b456 28
+src/orchestration/session/control/messaging/composer-returns.ts
+  h_4b47e9e4a8b456 14-15
+src/orchestration/session/conversation/conversation-entry-schemas.ts
+  h_4b47e9e4a8b456 256
+src/orchestration/session/conversation/queued-user-inputs.ts
+  h_4b47e9e4a8b456 284-288
+src/orchestration/session/conversation/tree/conversation-tree-context.ts
+  h_4b47e9e4a8b456 36
+src/orchestration/session/history/agent-input-reconciliation.ts
+  h_4b47e9e4a8b456 197
+src/orchestration/session/history/continuation-row-conversion.ts
+  h_4b47e9e4a8b456 48
+src/orchestration/session/history/finalized-tool-result-checkpoint-schema.ts
+  h_4b47e9e4a8b456 9-10
+src/orchestration/workflow-host/lifecycle/definition-source.ts
+  h_4b47e9e4a8b456 17-18,26
+src/protocol/modules/remote/project-creation.ts
+  h_4b47e9e4a8b456 110-111
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 60-61,210-211
+src/workflows/control-facts/committed-control.ts
+  h_4b47e9e4a8b456 39-41,55-57
+src/workflows/control-facts/definition-identity.ts
+  h_4b47e9e4a8b456 164-165
+src/workflows/control-facts/events.ts
+  h_4b47e9e4a8b456 9-11,86-87,104-105,152-153,187-189
+src/workflows/control-facts/graph-types.ts
+  h_4b47e9e4a8b456 84-85,365-367,442-444
+tests/e2e/lib/workflow-helpers.sh
+  h_4b47e9e4a8b456 187-189
+tests/e2e/tui-model-modal.sh
+  h_4b47e9e4a8b456 94-95,295-296
+tests/unit/infra/update/distribution/launch-state.test.ts
+  h_4b47e9e4a8b456 44,55
+tests/unit/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-converter.test.ts
+  h_4b47e9e4a8b456 161,185
+tests/unit/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.test.ts
+  h_4b47e9e4a8b456 20
+tests/unit/orchestration/app-service/runtime-supervisor-late-question.test.ts
+  h_4b47e9e4a8b456 3,21
+tests/unit/orchestration/config/config-env.test.ts
+  h_4b47e9e4a8b456 48-49,62-64
+tests/unit/orchestration/config/config-error-handling.test.ts
+  h_4b47e9e4a8b456 85,91
+tests/unit/orchestration/session/conversation-tree-context.test.ts
+  h_4b47e9e4a8b456 38
+tests/unit/orchestration/workflow-host/lifecycle/workflow-admission.test.ts
+  h_4b47e9e4a8b456 248,250,253-254,258
+tests/unit/orchestration/workflow-host/workflow-controller.test.ts
+  h_4b47e9e4a8b456 32-33,44,46-48
+tests/unit/scripts/check-compatibility.test.ts
+  h_4b47e9e4a8b456 2,31-59
+webview/phone/selection-state.ts
+  h_4b47e9e4a8b456 15-16
+webview/src/client/input/input-reload-checkpoint.ts
+  h_4b47e9e4a8b456 57-58
+webview/src/client/input/input-reload-storage.ts
+  h_4b47e9e4a8b456 55-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2d2ad43bdefe5670388c2f161ea15a15e62d5153",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
