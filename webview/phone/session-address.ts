@@ -1,7 +1,7 @@
 import { readNotificationAddress, type NotificationAddress } from "../../src/protocol/modules/remote/notification-address.js"
 
-/** A tapped notification opens the app on `#session=<id>`, the session the
- *  runtime paged the person about. The fragment is read once and cleared,
+/** A tapped notification opens the app on the machine, project, and session
+ *  that the runtime paged the person about. The fragment is read once and cleared,
  *  keeping the entry's state, so a reload opens the page's own place and not
  *  the notification again. Any other fragment, such as a pairing link's, names
  *  no session and stays for its own reader. */
@@ -21,11 +21,7 @@ export function restoreSessionAddress(page: {
   readonly location: Pick<Location, "pathname">
   readonly history: Pick<History, "state" | "replaceState">
 }, address: NotificationAddress): void {
-  const fragment = new URLSearchParams({ session: address.sessionId })
-  if (address.selection) {
-    fragment.set("runtime", address.selection.runtimeId)
-    fragment.set("placement", address.selection.placementId)
-  }
+  const fragment = new URLSearchParams({ runtime: address.selection.runtimeId, placement: address.selection.placementId, session: address.sessionId })
   if (address.attention) fragment.set("attention", "question")
   page.history.replaceState(page.history.state, "", `${page.location.pathname}#${fragment}`)
 }

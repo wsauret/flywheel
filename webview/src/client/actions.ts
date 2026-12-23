@@ -8,7 +8,6 @@ import type { CommandRoute } from "./commands/command-choices.js"
 import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { FrontendMutation, ProtocolChatAttachment, SessionTitlePatch } from "../../../src/protocol/runtime/app-service-types.js"
 import type { LocalRecall, QueuedRecall } from "../../../src/protocol/client/chat/chat-submissions.js"
-import { retiredWorkflowCommandRefusal } from "../../../src/protocol/commands/slash-command.js"
 import { routeSlashToken, UNKNOWN_COMMAND_NOTICE, type SlashRoute } from "../../../src/protocol/client/commands/slash-route.js"
 import { offCommandRefusal } from "../../../src/protocol/client/commands/off-command.js"
 import type { HostCapabilities } from "../host.js"
@@ -272,7 +271,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     const settled = routing.kind === "waiting" ? await routing.settled : routing
     if (settled.kind === "loading") { deps.report("warning", settled.notice); return false }
     if (settled.kind === "unowned") {
-      deps.report("warning", offCommandRefusal(session.commands.offCommands, name) ?? retiredWorkflowCommandRefusal(name) ?? UNKNOWN_COMMAND_NOTICE)
+      deps.report("warning", offCommandRefusal(session.commands.offCommands, name) ?? UNKNOWN_COMMAND_NOTICE)
       return false
     }
     const builtIn = settled.route
@@ -408,7 +407,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       // catalog's arrival come from the one source.
       const command = session.commands.builtIn(name)
       if (command) return { kind: "command", command }
-      const refusal = offCommandRefusal(session.commands.offCommands, name) ?? retiredWorkflowCommandRefusal(name)
+      const refusal = offCommandRefusal(session.commands.offCommands, name)
       return refusal === undefined ? undefined : { kind: "refused", refusal }
     }),
     answer: (toolUseId, answers) => perform(actionKey("answer", toolUseId), () => session.answer(toolUseId, answers)),

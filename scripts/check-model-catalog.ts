@@ -1,7 +1,7 @@
 import bundledModelsJson from "../src/infra/providers/llm/models/models-bundled.txt";
 import { canonicalCatalogModelId, canonicalModelId } from "../src/infra/providers/model-id.js";
 import { admitModelsDocument, type AdmittedModelsDocument } from "../src/infra/providers/llm/models/models-document.js";
-import { modelMapIndex, providerNamespaceIndex, resolveLegacyRelationship, resolveModelMapRelationship } from "../src/infra/providers/llm/models/model-relationships.js";
+import { modelMapIndex, resolveModelMapRelationship } from "../src/infra/providers/llm/models/model-relationships.js";
 
 export type ModelCatalogIssue =
   | { readonly kind: "invalid-exact-relationship"; readonly providerId: string; readonly wireModelId: string; readonly canonicalModelId: string }
@@ -21,17 +21,13 @@ export function checkModelCatalog(admitted: AdmittedModelsDocument): readonly Mo
   const openRouter = document.openrouter;
   if (!openRouter) return issues;
   const openRouterId = openRouter.id ?? "openrouter";
-  const currentRelationships = modelMapIndex(admitted.modelMap);
-  const legacyNamespaces = providerNamespaceIndex(document);
-  const legacyRelationships = new Map();
+  const relationships = modelMapIndex(admitted.modelMap);
 
   const labels = new Map<string, Set<string>>();
   for (const model of Object.values(openRouter.models)) {
     const slash = model.id.indexOf("/");
     const sourceIdentity = canonicalCatalogModelId(model.id);
-    const relationship = admitted.relationshipAuthority === "model-map"
-      ? resolveModelMapRelationship(currentRelationships, openRouterId, model.id)
-      : resolveLegacyRelationship(document, legacyNamespaces, legacyRelationships, openRouterId, model.id, sourceIdentity.modelId);
+    const relationship = resolveModelMapRelationship(relationships, openRouterId, model.id);
     const identity = relationship === null ? sourceIdentity : { ...sourceIdentity, modelId: relationship.modelId };
     if (CONTRIBUTOR_MARKER.test(model.id) && sourceIdentity.dataUse !== "contributor") {
       issues.push({ kind: "unclassified-terminal-contributor", providerId: "openrouter", wireModelId: model.id });

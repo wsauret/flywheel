@@ -19,6 +19,7 @@ export const kernelModalControllers = {
   auth: () => import("../hooks/overlays/modals/auth/use-auth-modal.js"),
   background: () => import("../hooks/overlays/modals/use-background-modal.js"),
   commands: () => import("../hooks/overlays/modals/use-command-palette.js"),
+  header: () => import("../hooks/overlays/modals/header-editor.js"),
   help: () => import("../hooks/overlays/modals/use-help-modal.js"),
   model: () => import("../hooks/overlays/modals/model/use-model-modal.js"),
   profile: () => import("../hooks/overlays/modals/profile/use-profile-modal.js"),

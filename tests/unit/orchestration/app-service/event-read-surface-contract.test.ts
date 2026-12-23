@@ -242,15 +242,14 @@ describe.each(surfaces)("event read surface contract: %s", (_surface, open) => {
     expect((await reader.readInFlight("s", "tool", "agent_1%:")).map(row => row.key)).toEqual(["agent_1%:one"])
   })
 
-  test("profile cell keys follow pending, measured, and retired cells through the owner", async () => {
+  test("profile cell keys follow written and retired cells through the owner", async () => {
     const { reader, store } = await open()
     const kind = "usage.settlement"
     expect(await reader.inFlightProfileKeys(kind, "profile")).toEqual([])
-    store.putInFlight("s", kind, "attempt", { state: "pending", profileId: "profile" })
+    store.putInFlight("s", kind, "attempt", { entry: { profileId: "profile" } })
     expect(await reader.inFlightProfileKeys(kind, "profile")).toEqual(["attempt"])
-    store.putInFlight("s", kind, "attempt", { state: "measured", entry: { profileId: "profile" } })
-    store.putInFlight("t", kind, "second", { profileId: "profile" })
-    store.putInFlight("other", kind, "attempt-other", { profileId: "other-profile" })
+    store.putInFlight("t", kind, "second", { entry: { profileId: "profile" } })
+    store.putInFlight("other", kind, "attempt-other", { entry: { profileId: "other-profile" } })
     expect((await reader.inFlightProfileKeys(kind, "profile")).toSorted()).toEqual(["attempt", "second"])
     expect(await reader.inFlightProfileKeys("other-kind", "profile")).toEqual([])
     store.append({ ...fact("settled"), inFlight: [{ op: "drop", kind, key: "attempt" }] })

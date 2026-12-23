@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { AuthProfileIdSchema } from "../../../platform/auth-profile-id-schema.js";
 
 const NonNegativeInteger = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const NonNegativeFinite = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0));
@@ -8,7 +9,7 @@ const Uuid = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5
 const UsageAttemptFields = {
   attemptId: Uuid,
   occurredAt: Schema.String,
-  profileId: Schema.NonEmptyString,
+  profileId: AuthProfileIdSchema,
   attribution: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("candidate"), providerId: Schema.NonEmptyString, instanceId: Schema.optional(Schema.NonEmptyString) }),
     Schema.Struct({ kind: Schema.Literal("unattributed") }),
@@ -51,16 +52,13 @@ export type UsageEntry = typeof UsageEntrySchema.Type;
 export type MeasuredUsageEntry = typeof MeasuredUsageEntrySchema.Type;
 
 // Remove after 2027-04-30. Entries written before coverage existed: every one held the provider's final report,
-// with numeric cache reads. Ledger protocol 6 rows, `model.usage.measured` v5 facts, and settlement checkpoints
-// carry this shape.
-const UncoveredUsageEntryFields = {
+// with numeric cache reads. `model.usage.measured` v5 facts carry this shape.
+export const UncoveredUsageEntrySchema = Schema.Struct({
   ...UsageAttemptFields,
   tokens: Schema.Struct({ input: NonNegativeInteger, output: NonNegativeInteger, cacheRead: NonNegativeInteger, cacheWrite: NonNegativeInteger, reasoning: NonNegativeInteger }),
   price: UsagePriceSchema,
-} as const;
-export const UncoveredUsageEntrySchema = Schema.Struct({ ...UncoveredUsageEntryFields, currency: Schema.Literal("USD") });
-/** The ledger v3 shape, which also lacked the currency. */
-const UsageEntryV3Schema = Schema.Struct(UncoveredUsageEntryFields);
+  currency: Schema.Literal("USD"),
+});
 
 /** Strictly validates a Flywheel-owned ledger entry and canonicalizes its UTC instant. */
 export function decodeUsageEntry(value: unknown): UsageEntry {
@@ -71,16 +69,4 @@ export function decodeUsageEntry(value: unknown): UsageEntry {
   if (entry.classification === "subscription_equivalent" && (entry.attribution.kind !== "candidate" || entry.attribution.instanceId === undefined)) throw new Error("Subscription-equivalent usage requires an exact provider instance");
   if (entry.classification === "real_spend" && entry.spendMode === "included") throw new Error("Included usage must be subscription equivalent");
   return entry;
-}
-
-/** Converts one strictly valid entry written before coverage existed to a complete entry. Remove after 2027-04-30. */
-export function migrateUncoveredUsageEntry(value: unknown): UsageEntry {
-  const entry = Schema.decodeUnknownSync(UncoveredUsageEntrySchema, { onExcessProperty: "error" })(value);
-  return decodeUsageEntry({ ...entry, coverage: "complete" });
-}
-
-/** Migrates one strictly valid intermediate v3 ledger entry to the current canonical shape. */
-export function migrateUsageEntryV3(value: unknown): UsageEntry {
-  const entry = Schema.decodeUnknownSync(UsageEntryV3Schema, { onExcessProperty: "error" })(value);
-  return migrateUncoveredUsageEntry({ ...entry, currency: "USD" });
 }

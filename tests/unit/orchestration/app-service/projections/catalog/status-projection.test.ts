@@ -403,7 +403,7 @@ describe("status projection", () => {
     const statusOf = (sessionId: string, activity: StatusView["activity"]) => out.patches.find((patch) => patch.cursor.scope === "session"
       && patch.cursor.sessionId === sessionId && patch.payload.kind === "status.updated" && patch.payload.status.activity === activity)
     try {
-      const card: AnyBlock = { kind: "tool", id: "card", name: "subagent", presentation: { name: "Subagent", detail: "explore" }, status: "streaming", timestamp: 1 }
+      const card: AnyBlock = { kind: "tool", id: "card", name: "subagent", action: "task_subagent", presentation: { name: "Subagent", detail: "explore" }, status: "streaming", timestamp: 1 }
       sessionStore.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
       sessionStore.updateChatEntry("parent", { runnerState: "streaming", streamPhase: "generating", outputBlocks: [card], visibleMessageCountSuffix: 1, outputChanges: { changes: [{ kind: "upsert", index: 0, block: card }], fullResync: false, changedTools: NO_CHANGED_TOOLS } })
       // The child's changes keep the parent's card projecting.

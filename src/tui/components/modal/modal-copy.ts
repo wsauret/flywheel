@@ -4,6 +4,7 @@ export const MODAL_FRAME_WIDTHS = {
   auth: 66,
   background: 96,
   commands: 96,
+  header: 66,
   help: 72,
   model: 66,
   profile: 44,
@@ -42,6 +43,11 @@ export const MODAL_BACK_HINT = "← back"
 export const MODAL_CONTROL_COPY = {
   background: ["space output · enter open · x end · g agents · a all · ↑↓ navigate · esc close", "g agents · a all · esc close"],
   commands: ["enter select · ↑↓ navigate · type to filter · esc close", "Type to filter · esc close"],
+  header: {
+    reading: "space add/remove · ←→ move · ↑↓ select · esc close",
+    tabs: "←→ fewer or more tabs · ↑↓ select · esc close",
+    reset: "space reset · ↑↓ select · esc close",
+  },
   help: ["↑↓ scroll · pageup/pagedown page · enter/esc close"],
   profile: ["enter select · ↑↓ navigate", `${MODAL_BACK_HINT} · esc close`],
   settings: {

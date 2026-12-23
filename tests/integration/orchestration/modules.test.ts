@@ -24,7 +24,7 @@ import { LOAD_SHIPPED_CATALOG } from "../../helpers/child-module-catalog.js";
 import { moduleProtocolRows, type ModuleId, effectiveModuleIds } from "../../../src/orchestration/module-contract/module-catalog.js";
 import { composeFirstPartyModules, composeRealmModuleSnapshot } from "../../../src/orchestration/module-contract/module-composition.js";
 import { SHIPPED_MODULES } from "../../../scripts/shipped-modules.js";
-import { migrateLegacyCapabilityModules, decodeModuleState } from "../../../src/orchestration/config/module-descriptor.js";
+import { decodeModuleState } from "../../../src/orchestration/config/module-descriptor.js";
 import { composeModuleRuntimes } from "../../../src/infra/definitions/modules/module-runtime.js";
 import { capabilityAccessFor } from "../../../src/orchestration/agent-runtime/tools/types.js";
 import { testKernelToolDeps } from "../../helpers/request-tool-surface.js";
@@ -254,13 +254,9 @@ function expectedCapabilityView(
   };
 }
 
-// The capabilities that run under a migrated legacy selection: the migration keeps
-// every module the features vocabulary never named, and
-// a module whose dependency the selection leaves off runs off too.
-function migratedLegacyCapabilities(moduleIds: readonly string[]): readonly ModuleId[] {
-  const selection = migrateLegacyCapabilityModules(moduleIds);
-  if (!selection.ok) throw new Error(selection.error);
-  return effectiveModuleIds(selection.moduleIds);
+/** The capabilities that run while exactly `disabled` is turned off; a module whose dependency is off runs off too. */
+function capabilitiesWithout(disabled: readonly string[]): readonly ModuleId[] {
+  return effectiveModuleIds(DEFAULT_MODULE_IDS.filter((id) => !disabled.includes(id)));
 }
 
 describe("one runtime's optional capability surfaces", () => {
@@ -319,7 +315,7 @@ describe("one runtime's optional capability surfaces", () => {
   });
 
   it("changes the next request and the command roster on a custom selection, with no restart", async () => {
-    const harness = await startHarness('features = ["skills", "learning", "background_commands"]\n');
+    const harness = await startHarness('disabled_modules = ["subagents", "workflows"]\n');
     expect(builtIn(harness, "bg")).toBe(true);
 
     expect(harness.moduleProjection.view().workflowsMode).toBe("off");
@@ -329,7 +325,7 @@ describe("one runtime's optional capability surfaces", () => {
     expect(await harness.moduleProjection.setModule("learning", harness.moduleProjection.view().capabilities.includes("learning"), false)).toEqual({ ok: true });
 
     expect(harness.moduleProjection.view().capabilities).toEqual(
-      canonicalModuleIds(migratedLegacyCapabilities(["skills", "learning", "background_commands"])).filter((id) => id !== "learning"),
+      canonicalModuleIds(capabilitiesWithout(["learning", "subagents", "workflows"])),
     );
     // The same runtime, the same projections: the next planned request loses the
     // Learning surfaces while the skill roster it never named is untouched.
@@ -389,16 +385,6 @@ describe("one runtime's optional capability surfaces", () => {
     expect(builtIn(harness, "experiment")).toBe(true);
   });
 
-  it("enables experiments for a retired module snapshot that predates it", async () => {
-    // A retired `modules` snapshot cannot state a decision about modules that
-    // shipped after it, so migration reads them as enabled.
-    const harness = await startHarness('modules = ["skills"]\n');
-
-    expect(harness.moduleProjection.view().capabilities).toEqual(canonicalModuleIds(["computer-use", "definition-overrides", "experiments", "mcp", "papercuts", "persistent-mode", "project-notifications", ...DEFAULT_MODULE_IDS.filter((id) => id.startsWith("provider-")), "reclaim-storage", "side-question", "skills"]));
-    expect(composeRealmModuleSnapshot(harness.policy.state()).enabledModuleIds).toContain("experiments");
-    expect(builtIn(harness, "experiment")).toBe(true);
-  });
-
   it("applies the Full preset's workflow confirmation preference", async () => {
     const harness = await startHarness();
 
@@ -434,7 +420,7 @@ describe("one runtime's optional capability surfaces", () => {
     // Workflows depends on Skills, so a selection still holding Workflows would
     // refuse this change before it committed. This case is the one where the
     // change lands and a client is left rendering the roster it published.
-    const harness = await startHarness('features = ["skills", "learning"]\n');
+    const harness = await startHarness('disabled_modules = ["background-commands", "subagents", "workflows"]\n');
     const staleRoster = availableSkillIds(harness);
     expect(staleRoster).toContain("probe.plain");
 
@@ -449,7 +435,7 @@ describe("one runtime's optional capability surfaces", () => {
   it("keeps requests and admission on the retained selection until complete replacement repairs invalid bytes", async () => {
     const harness = await startHarness();
     const prior = harness.moduleProjection.view().capabilities;
-    const source = 'modules = ["unknown-uat"]\nshow_thinking = true\n';
+    const source = 'disabled_modules = ["unknown-uat"]\nshow_thinking = true\n';
     writeFileSync(harness.configPath, source);
     await harness.policy.refresh();
     await harness.moduleProjection.refresh();
@@ -457,7 +443,7 @@ describe("one runtime's optional capability surfaces", () => {
     expect(failed.capabilities).toEqual(prior);
     expect(failed.error).toContain("unknown-uat");
     expect(failed.warnings).toEqual([
-      'flywheel.toml modules contains unknown id "unknown-uat". Flywheel keeps the last valid module selection until you fix it.',
+      'flywheel.toml disabled_modules contains unknown id "unknown-uat". Flywheel keeps the last valid module selection until you fix it.',
     ]);
     expect(availableSkillIds(harness)).toContain("probe.plain");
 
@@ -489,7 +475,7 @@ describe("one runtime's optional capability surfaces", () => {
   });
 
   it("writes nothing and publishes nothing when a selection change is refused before it commits", async () => {
-    const harness = await startHarness('features = ["subagents"]\n');
+    const harness = await startHarness('disabled_modules = ["learning", "skills", "workflows"]\n');
     const before = harness.configText();
     const publishedBefore = harness.publishedViews().length;
 
@@ -502,7 +488,7 @@ describe("one runtime's optional capability surfaces", () => {
     if (refused.ok) throw new Error("expected a refusal");
     expect(refused.error.message).toBe("The configuration changed before this update. Try again.");
     expect(harness.configText()).toBe(before);
-    expect(harness.moduleProjection.view().capabilities).toEqual(migratedLegacyCapabilities(["subagents"]));
+    expect(harness.moduleProjection.view().capabilities).toEqual(capabilitiesWithout(["learning", "skills", "workflows"]));
     expect(harness.publishedViews().length).toBe(publishedBefore);
   });
 

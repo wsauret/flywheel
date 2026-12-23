@@ -32,8 +32,8 @@ describe("createRuntimeStartupStatus", () => {
         const status = createRuntimeStartupStatus({ appService: fake.service })
         expect(status()).toBeNull()
         fake.startup({ kind: "phase", label: "Preparing workspace state" })
-        fake.startup({ kind: "phase", label: "Upgrading stored facts: skill reach", progress: { step: 10, total: 12 } })
-        expect(status()).toEqual({ kind: "phase", label: "Upgrading stored facts: skill reach", progress: { step: 10, total: 12 } })
+        fake.startup({ kind: "phase", label: "Upgrading stored facts: memory facts", progress: { step: 10, total: 12 } })
+        expect(status()).toEqual({ kind: "phase", label: "Upgrading stored facts: memory facts", progress: { step: 10, total: 12 } })
 
         fake.startup({ kind: "failed", error: "no such table: in_flight" })
         fake.startup({ kind: "failed", error: "44 | const insertContent = db.query(...)\nSQLiteError: no such table" })

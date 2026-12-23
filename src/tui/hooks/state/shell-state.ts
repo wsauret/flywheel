@@ -339,8 +339,7 @@ function createWaitingSessionsCache(deps: { appService: Pick<AttachedRuntimeClie
 }
 
 /** The project's stopped unread chats and chats with unread messages, held
- *  live. Undefined until the first read answers, and for as long as an older
- *  runtime refuses the read. */
+ *  live. Undefined until the first read answers. */
 function createUnreadChatsCache(deps: { appService: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane"> }) {
   const [view, setView] = createSignal<UnreadChatsView | undefined>()
   const held = createHeldView<UnreadChatsView>({

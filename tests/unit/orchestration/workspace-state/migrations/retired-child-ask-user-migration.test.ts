@@ -5,19 +5,10 @@ import type { EventPayload } from "../../../../../src/infra/substrate/store/even
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { migrateRetiredChildAskUser } from "../../../../../src/orchestration/modules/workflows/migrations/retired-child-ask-user.js"
 import { migrateRetiredSelfReview } from "../../../../../src/orchestration/modules/workflows/migrations/retired-self-review.js"
-import { migrateWorkflowDefinitionIdentityRetiredBlocked } from "../../../../../src/orchestration/modules/workflows/migrations/workflow-definition-identity-retired-blocked.js"
-import { migrateWorkflowDefinitionIdentityRetiredChildAskUser } from "../../../../../src/orchestration/modules/workflows/migrations/workflow-definition-identity-retired-child-ask-user.js"
-import { migrateWorkflowDefinitionIdentityRetiredSelfReview } from "../../../../../src/orchestration/modules/workflows/migrations/workflow-definition-identity-retired-self-review.js"
-import { hashDefinition } from "../../../../../src/workflows/provenance/definition-hash.js"
 import { parseDefinitionProvenanceFact } from "../../../../../src/workflows/provenance/definition-provenance-facts.js"
 import { parseWorkflowQueueFact } from "../../../../../src/workflows/view/view-facts.js"
-import { definitionIdentityMismatches } from "../../../../../src/workflows/control-facts/definition-identity.js"
-import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
 import { workflowAggregateId } from "../../../../../src/workflows/run/run-facts.js"
-import { buildWorkflowControlInitializedFact } from "../../../../../src/workflows/control-facts/family.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
-import { testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures.js"
-import { compilePreCutover, preCutoverBindingRecord } from "./_pre-cutover-control.js"
 
 const temporary = temporaryDirectories()
 const SESSION = "paused-session"
@@ -44,18 +35,6 @@ const RECORDED_STEP = { ...STEP, toolScoping: RECORDED_SCOPE }
  *  `contentId`. */
 const { skillId: recordedSeat, ...STEP_FIELDS } = STEP
 const CURRENT_STEP = { ...STEP_FIELDS, contentId: recordedSeat }
-
-/** The spec handoff rules of revision 5, as the build before the retirement
- *  recorded them in a workflow's identity. */
-const SPEC_REVISION_5_RULES = [
-  "Resolve newly discovered uncertainty inside the current spec step through repository inspection, focused research, or experiments before handing work to an implementer.",
-  "Use ask_user only as a rare fallback for a narrow user-owned choice that repository evidence cannot answer and that does not invalidate the approved design.",
-  "Use outcome.state: blocked only when evidence fundamentally contradicts the approved design and the design must be rewritten in chat. Never use a blocker for ordinary implementation uncertainty.",
-  "A completed spec omits outcome and contains no open questions, discovery phases, experiments, spikes, proof-of-concept tasks, or choices deferred to the implementer.",
-]
-
-/** The spec handoff field hash of revisions 5 and 6, which share their fields. */
-const SPEC_REVISION_5_FIELDS_SHA256 = "48df21b9fb7401a3210dcef8faa320e97bb56d2f6c61fb9b6ab08943f675946b"
 
 interface SeededRow {
   readonly type: string
@@ -103,77 +82,6 @@ describe("migrateRetiredChildAskUser", () => {
   })
 })
 
-describe("migrateWorkflowDefinitionIdentityRetiredChildAskUser", () => {
-  it("lets a paused workflow with the old scope and spec handoff revision resume with no drift, and keeps real drift", () => {
-    const { dbFile, compiled } = seedPausedWorkflow({ driftedOn: "follow" })
-
-    expect(migrateWorkflowDefinitionIdentityRetiredChildAskUser(dbFile)).toEqual({ adopted: [workflowAggregateId(SESSION)] })
-    // The spec handoff revision 6 it adopts is itself retired; the next pass
-    // in the chain carries it to the current revision.
-    expect(migrateWorkflowDefinitionIdentityRetiredBlocked(dbFile)).toEqual({ adopted: [workflowAggregateId(SESSION)] })
-
-    const changes = definitionIdentityMismatches(replay(dbFile).definitionIdentity, compiled.definitionIdentity)
-    expect(changes.map((change) => change.component === "binding" ? change.bindingId : change.component)).toEqual(["follow"])
-    expect(migrateWorkflowDefinitionIdentityRetiredChildAskUser(dbFile)).toEqual({ adopted: [] })
-  })
-
-  it("adopts hashes that also named the earlier retired self-review key", () => {
-    const { dbFile, compiled } = seedPausedWorkflow({ withSelfReview: true })
-
-    expect(migrateWorkflowDefinitionIdentityRetiredSelfReview(dbFile)).toEqual({ adopted: [] })
-    expect(migrateWorkflowDefinitionIdentityRetiredChildAskUser(dbFile)).toEqual({ adopted: [workflowAggregateId(SESSION)] })
-    migrateWorkflowDefinitionIdentityRetiredBlocked(dbFile)
-
-    expect(definitionIdentityMismatches(replay(dbFile).definitionIdentity, compiled.definitionIdentity)).toEqual([])
-  })
-
-  it("adopts nothing for a workflow recorded after the retirement", () => {
-    const { dbFile } = seedPausedWorkflow({ current: true })
-
-    expect(migrateWorkflowDefinitionIdentityRetiredChildAskUser(dbFile)).toEqual({ adopted: [] })
-    expect(readRows(dbFile).some(({ type }) => type === "workflow.definition_identity.migrated")).toBe(false)
-  })
-})
-
-/** A paused workflow as the build before the retirement launched it, after
- *  the fact pass removed the key from its binding snapshots: the snapshots are
- *  current, but the recorded identity still hashes `work` with the key and
- *  records the spec handoff at revision 5, and `driftedOn` carries an
- *  unrelated change. */
-function seedPausedWorkflow(options: { readonly driftedOn?: string; readonly withSelfReview?: boolean; readonly current?: boolean }) {
-  const skills = testSkillRevision([testSkill("work"), testSkill("follow")])
-  const authored = {
-    work: { skill: "work", writes: [], toolScoping: SCOPE, handoff: "spec-handoff" },
-    follow: { skill: "follow", writes: [] },
-  }
-  const compiled = compilePreCutover(authored, skills, new Map())
-  const records = new Map(Object.entries(authored).map(([id, binding]) => [id, preCutoverBindingRecord(id, binding)]))
-  const recordedHash = (bindingId: string, sha256: string): string => {
-    const record = records.get(bindingId)
-    if (options.current) return sha256
-    if (bindingId === "work") return hashDefinition({ ...record, ...(options.withSelfReview ? { selfReview: false } : {}), toolScoping: RECORDED_SCOPE }).sha256
-    if (bindingId === options.driftedOn) return hashDefinition({ ...record, name: "Renamed since launch" }).sha256
-    return sha256
-  }
-  const snapshots: SeededRow[] = [...records].map(([id, definition]) => ({ type: "definition.loaded", version: 6, payload: { kind: "binding", id, definition } }))
-  const control = {
-    ...compiled,
-    status: "paused" as const,
-    // The root's builder counts itself, so this is the sequence before it.
-    aggregateSeq: snapshots.length,
-    definitionIdentity: {
-      ...compiled.definitionIdentity,
-      bindings: compiled.definitionIdentity.bindings.map((binding) => ({ ...binding, sha256: recordedHash(binding.bindingId, binding.sha256) })),
-      handoffRegistry: compiled.definitionIdentity.handoffRegistry.map((entry) => options.current || entry.name !== "spec-handoff"
-        ? entry
-        : { ...entry, contractRevision: 5, fieldsSha256: SPEC_REVISION_5_FIELDS_SHA256, rulesSha256: hashDefinition(SPEC_REVISION_5_RULES).sha256 }),
-    },
-  }
-  const root = buildWorkflowControlInitializedFact(control)
-  const dbFile = seed([...snapshots, { type: root.type, version: root.version, payload: root.payload }])
-  return { dbFile, compiled }
-}
-
 function compiledPayload(steps: readonly unknown[]) {
   return {
     workflowDefinitionId: "flow",
@@ -209,15 +117,6 @@ function seed(rows: readonly SeededRow[]): string {
     store.close()
   }
   return dbFile
-}
-
-function replay(dbFile: string) {
-  const store = createSqliteEventStore(dbFile)
-  try {
-    return replayWorkflowControl(store.readTolerant({ aggregateId: workflowAggregateId(SESSION) }))
-  } finally {
-    store.close()
-  }
 }
 
 interface Row {

@@ -46,7 +46,7 @@ test("advice and failed file changes expose no body unless actual evidence lande
   const entry: FrontendToolEntry = {
     kind: "tool",
     id: "write-1",
-    name: "write",
+    name: "write", action: "file_write",
     presentation: { name: "Write", detail: "src/example.ts" },
     timestamp: 0,
     status: "streaming",

@@ -46,7 +46,7 @@ it.each([
     ? { ...base, status, failure: { title: "Failed", message: "Rate limited", guidance: "" } }
     : status === "paused" ? { ...base, status, pausedBy: "person" }
     : status === "interrupted" ? { ...base, status, children: [{
-      kind: "tool", id: "read", name: "read", presentation: base.activity!, status: "pending", timestamp: 1,
+      kind: "tool", id: "read", name: "read", action: "file_read", presentation: base.activity!, status: "pending", timestamp: 1,
     }] } : { ...base, status }
   const render = await renderBlock(() => block, 70)
   const rows = render.captureCharFrame().split("\n")

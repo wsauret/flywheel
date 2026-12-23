@@ -62,7 +62,7 @@ export const RELEASE_BOUNDS = {
 } as const;
 
 /** The first served release. A v0.0.x client is out of support: it
- *  reinstalls by hand, so the gate does not serve it. */
+ *  needs a fresh installation, so the gate does not serve it. */
 const FIRST_SERVED = { major: 0, minor: 1, patch: 0, canonical: "0.1.0" } as const satisfies SemanticVersion;
 
 /** The served clients, oldest first: every release the public repository has

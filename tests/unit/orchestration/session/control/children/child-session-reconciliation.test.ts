@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type AsyncEventStateReadSurface, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types"
+import { asAsyncEventReadSurface, type AsyncEventWriter, type AsyncEventStateReadSurface, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types"
 import { contentEvidence } from "../../../../../../src/infra/substrate/runtime-facts/content-evidence"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths"
@@ -18,9 +18,7 @@ import { SessionTranscriptProjection } from "../../../../../../src/orchestration
 import { loadQueueFromEvents } from "../../../../../../src/workflows/vm/recovery/workflow-view"
 import { reconcileChildSessionCompletions } from "../../../../../../src/orchestration/session/control/children/child-session-reconciliation"
 import { recordChildWorkflowStop } from "../../../../../../src/orchestration/session/control/children/child-workflow-result"
-import { PERSON_STOP_INSTRUCTION } from "../../../../../../src/infra/substrate/runtime-facts/tool-outcome"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/queued-background-notifications"
-import { convertWorkflowAgentSessions } from "../../../../../../src/orchestration/modules/workflows/migrations/workflow-agent-sessions"
 import { routeChildResultNotices } from "../../../../../../src/orchestration/session/control/children/child-reconciliation-fault"
 
 let tmpDir: string
@@ -392,12 +390,11 @@ describe("child workflow completion reconciliation", () => {
   // result is history, so an unchanged run is not corrected or announced
   // again in the words that list every step.
   test("keeps a result and entry in the terminal-only words of an unchanged run, with no correction and no second completion", async () => {
-    const { store, writer, parentSessionId, conversationId, toolUseId } = await setup("completed", "", { historicalWorkflow: true })
+    const { store, writer, parentSessionId, conversationId, toolUseId } = await setup("completed")
     const terminalOnly = "Workflow completed: \"Reviewed change\" (session child). 1/1 steps finished. Review the terminal result and continue the original request."
     await recordTerminalResult(store, parentSessionId, toolUseId, terminalOnly)
     await recordCompletionEntry(store, writer, parentSessionId, conversationId, "child", terminalOnly, { replyRequired: true })
     const entriesBefore = store.read({ aggregateId: `conversation:${conversationId}`, types: ["chat.entries.appended"] }).length
-    expect(convertWorkflowAgentSessions(resolveEventStoreDbFile(tmpDir)).converted).toBe(1)
 
     expect(await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })).toEqual({
       reconciledCount: 0,
@@ -409,22 +406,31 @@ describe("child workflow completion reconciliation", () => {
     expect(parentTools(store).find((tool) => tool.toolUseId === toolUseId)?.contentPreview).toBe(terminalOnly)
   })
 
-  test.each([
-    { outcome: "stopped" as const, content: `Workflow stopped: "Reviewed change" (session child). The user stopped it before it finished; it will not resume. ${PERSON_STOP_INSTRUCTION}` },
-    { outcome: "error" as const, content: 'Workflow failed to start: "Reviewed change" (session child). Its runtime stopped before the first step. The workflow is paused, and the user can resume it from its session.' },
-  ])("delivers held previous $outcome notices and leaves committed ones unchanged", async ({ outcome, content }) => {
+  // An earlier release's words for a Cancel or a start failure, which this
+  // build does not write. The first notice of a call has the run's own id, and
+  // a later one also names its settlement.
+  const EARLIER_WORDS = [
+    { outcome: "stopped" as const, content: 'Workflow stopped: "Reviewed change" (workflow child). The user stopped it before it finished; it will not resume.' },
+    { outcome: "error" as const, content: 'Workflow failed to start: "Reviewed change" (session child).' },
+  ]
+
+  async function recordResult(f: Awaited<ReturnType<typeof setup>>, outcome: "stopped" | "error" | "interrupted", content: string): Promise<void> {
+    const evidence = contentEvidence(content)
+    const facts = createSessionFactWriter({ sessionId: f.parentSessionId, writer: f.writer })
+    await facts.record({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: {
+      toolUseId: f.toolUseId, outcome, contentBytes: evidence.bytes, contentSha256: evidence.sha256, contentPreview: evidence.preview,
+    } })
+    facts.dispose()
+  }
+
+  test.each(EARLIER_WORDS)("delivers a held $outcome notice in earlier words, and never a second one", async ({ outcome, content }) => {
     for (const held of [true, false]) {
-      const suffix = held ? "-held" : "-committed"
-      const f = await setup("paused", suffix)
-      const previous = content.replace("(session child)", `(session child${suffix})`)
-      const evidence = contentEvidence(previous)
-      const facts = createSessionFactWriter({ sessionId: f.parentSessionId, writer: f.writer })
-      await facts.record({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: {
-        toolUseId: f.toolUseId, outcome, contentBytes: evidence.bytes, contentSha256: evidence.sha256, contentPreview: evidence.preview,
-      } })
-      facts.dispose()
-      if (held) f.store.putInFlight(f.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, `workflow-completion:child${suffix}`, { conversationId: f.conversationId, text: previous })
-      else await recordCompletionEntry(f.store, f.writer, f.parentSessionId, f.conversationId, `child${suffix}`, previous, { replyRequired: true })
+      const f = await setup("paused", held ? "-held" : "-committed")
+      const childSessionId = held ? "child-held" : "child-committed"
+      await recordResult(f, outcome, content)
+      const notice = outcome === "stopped" ? `${content}\nLast handoff: Plan reviewed.` : content
+      if (held) f.store.putInFlight(f.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, `workflow-completion:${childSessionId}`, { conversationId: f.conversationId, text: notice })
+      else await recordCompletionEntry(f.store, f.writer, f.parentSessionId, f.conversationId, childSessionId, notice, { replyRequired: true })
       const before = f.store.read().at(-1)!.position
       expect((await reconcileChatLaunchedWorkflowCompletions({ parentSessionId: f.parentSessionId, reader: f.store, writer: f.writer })).reconciledCount).toBe(0)
       expect(f.store.read({ afterPosition: before })).toHaveLength(held ? 1 : 0)
@@ -433,6 +439,39 @@ describe("child workflow completion reconciliation", () => {
       await reconcileChatLaunchedWorkflowCompletions({ parentSessionId: f.parentSessionId, reader: f.store, writer: f.writer })
       expect(f.store.read({ afterPosition: committed })).toEqual([])
     }
+  })
+
+  test("keeps the notice of a Cancel that followed a start failure, both in earlier words", async () => {
+    const f = await setup("paused")
+    const [cancel, failure] = EARLIER_WORDS
+    await recordResult(f, "error", failure!.content)
+    await recordCompletionEntry(f.store, f.writer, f.parentSessionId, f.conversationId, "child", failure!.content, { replyRequired: true })
+    const { preview, bytes, sha256 } = contentEvidence(cancel!.content)
+    const facts = createSessionFactWriter({ sessionId: f.parentSessionId, writer: f.writer })
+    await facts.record({ type: "workflow.tool_result.corrected", version: 1, actor: "flywheel", payload: {
+      toolUseId: f.toolUseId, childSessionId: "child", workflowDefinitionId: "workflow", description: f.description,
+      priorResultEventId: parentTools(f.store).find((tool) => tool.toolUseId === f.toolUseId)!.resultEventId!, outcome: "stopped", bytes, sha256, preview,
+    } })
+    facts.dispose()
+    const settlement = parentTools(f.store).find((tool) => tool.toolUseId === f.toolUseId)!.resultEventId!
+    const notice = `${cancel!.content}\nLast handoff: Plan reviewed.`
+    await recordCompletionEntry(f.store, f.writer, f.parentSessionId, f.conversationId, "child", notice, { entryId: `workflow-completion:child:${settlement}:${contentEvidence(notice).sha256}:reply-required`, replyRequired: true })
+    const before = f.store.currentPosition()
+
+    expect(await reconcileChatLaunchedWorkflowCompletions({ parentSessionId: f.parentSessionId, reader: f.store, writer: f.writer })).toMatchObject({ reconciledCount: 0, durableTerminalChildSessionIds: ["child"] })
+    expect(f.store.read({ afterPosition: before })).toEqual([])
+  })
+
+  test("delivers the notice that a result in earlier words still owes, once", async () => {
+    const f = await setup("paused")
+    await recordResult(f, "stopped", EARLIER_WORDS[0]!.content)
+    const sweep = () => reconcileChatLaunchedWorkflowCompletions({ parentSessionId: f.parentSessionId, reader: f.store, writer: f.writer })
+
+    expect((await sweep()).reconciledCount).toBe(1)
+    const notices = () => appendedEntries(f.store, f.conversationId).filter((entry) => entry.kind === "message" && entry.message.kind === "user" && entry.message.origin === "system")
+    expect(notices()).toEqual([expect.objectContaining({ message: expect.objectContaining({ content: expect.stringContaining("Workflow canceled: ") }) })])
+    expect((await sweep()).reconciledCount).toBe(0)
+    expect(notices()).toHaveLength(1)
   })
 
   test("does not correct or announce an unchanged previous-shape run when its rejected continuation gains a skipped result", async () => {
@@ -447,22 +486,9 @@ describe("child workflow completion reconciliation", () => {
   })
 
   test("resolves failed workflow control normally and replaces an interrupted parent guess", async () => {
-    const { store, writer, parentSessionId, toolUseId } = await setup("failed")
-    const interrupted = contentEvidence("interrupted")
-    const factWriter = createSessionFactWriter({ sessionId: parentSessionId, writer: asAsyncEventWriter(store) })
-    await factWriter.record({
-      type: "tool.result.recorded",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        toolUseId,
-        outcome: "interrupted",
-        contentBytes: interrupted.bytes,
-        contentSha256: interrupted.sha256,
-        contentPreview: interrupted.preview,
-      },
-    })
-    factWriter.dispose()
+    const fixture = await setup("failed")
+    await recordResult(fixture, "interrupted", "interrupted")
+    const { store, writer, parentSessionId, toolUseId } = fixture
 
     expect(await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })).toEqual({
       reconciledCount: 1,

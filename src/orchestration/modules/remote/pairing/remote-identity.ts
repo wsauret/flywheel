@@ -2,7 +2,7 @@ import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import { createHmac, hkdfSync } from "node:crypto"
 import { Redacted } from "effect"
 
-import { importLegacyRemotePushSubscriptions, mutateRemotePairingStore, readRemotePairingStore, type RemotePairingStore, type StoredKeyPair } from "../remote-pairing-store.js"
+import { mutateRemotePairingStore, readRemotePairingStore, type RemotePairingStore, type StoredKeyPair } from "../remote-pairing-store.js"
 import { asKeyPair, fromBase64Url, keyDigest, ownedBytes, toBase64Url } from "../../../../protocol/modules/remote/relay-protocol.js"
 
 /** This account's runtime identity, held ready to sign. The private key stays
@@ -33,17 +33,13 @@ async function generateKeyPair(algorithm: "Ed25519" | { name: "ECDSA"; namedCurv
 export async function ensureRemoteIdentity(userDataRoot: string, lane: ServeLane): Promise<RemoteIdentity> {
   if (readRemotePairingStore(userDataRoot, "installed").vapid === undefined) {
     await mutateRemotePairingStore(userDataRoot, "installed", async (current) => {
-      // Remove this conversion after 2027-04-24: version-2 dev stores owned a separate VAPID key.
-      current.vapid ??= readRemotePairingStore(userDataRoot, "dev").vapid ?? await generateKeyPair({ name: "ECDSA", namedCurve: "P-256" }, ["sign", "verify"])
+      current.vapid ??= await generateKeyPair({ name: "ECDSA", namedCurve: "P-256" }, ["sign", "verify"])
     })
   }
-  await importLegacyRemotePushSubscriptions(userDataRoot, lane)
   let store = readRemotePairingStore(userDataRoot, lane)
-  if (store.identity === undefined || (lane === "dev" && store.vapid !== undefined)) {
+  if (store.identity === undefined) {
     await mutateRemotePairingStore(userDataRoot, lane, async (current) => {
       current.identity ??= await generateKeyPair("Ed25519", ["sign", "verify"])
-      // Remove this conversion after 2027-04-24: the installed store now owns this key.
-      if (lane === "dev") current.vapid = undefined
     })
     store = readRemotePairingStore(userDataRoot, lane)
   }

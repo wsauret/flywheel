@@ -7,7 +7,6 @@ import { accountServiceRegistrationControl, createAccountServiceInstallation } f
 import type { AccountServiceInstallation, AccountServicePlatform } from "../../../../src/orchestration/app-service/account/installation/account-service-platform.js"
 import { SERVICE_NAMES } from "../../../../src/orchestration/app-service/account/installation/account-service-registration.js"
 
-export const retired = { launchdLabel: "sh.flywl.flywheel.remote-host", systemdUnit: "flywheel-remote-host.service", windowsTask: "Flywheel Remote Host" }
 export const ok = (stdout = ""): Response => ({ exitCode: 0, stdout, stderr: "" })
 export const missing: Response = { exitCode: 1, stdout: "", stderr: "not found" }
 export const unanswered: Response = { exitCode: null, stdout: "", stderr: "" }
@@ -165,7 +164,6 @@ export function fixture(platformName: NodeJS.Platform, responses: ReadonlyMap<st
     command: platformName === "win32" ? ["C:\\Flywheel\\flywheel-service.exe"] : ["/scratch/test/bin/flywheel"],
     launcher: platformName === "darwin" ? launcher : undefined,
     names: SERVICE_NAMES.installed,
-    retired: [retired],
     runCommand: async (command) => {
       commands.push([...command])
       const key = command.join("\0")

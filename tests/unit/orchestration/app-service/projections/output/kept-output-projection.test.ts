@@ -20,7 +20,7 @@ import { quietOutputCollaborators } from "../../../../../helpers/output-projecti
 const TAIL = { content: "listening\n" }
 const APPEND: StreamingToolTextOp = { toolUseId: "toolu_kept", kind: "set", entry: TAIL }
 const REMOVE: StreamingToolTextOp = { toolUseId: "toolu_kept", kind: "remove" }
-const FINAL: ToolEntry = { kind: "tool", id: "toolu_kept", name: "bash", presentation: { name: "Bash", detail: "serve" }, status: "completed", timestamp: 1, content: "finished\n" }
+const FINAL: ToolEntry = { kind: "tool", id: "toolu_kept", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "serve" }, status: "completed", timestamp: 1, content: "finished\n" }
 
 function sequence(visibleMessageCount = 2): OutputSequence {
   return { ...indexOutputBlocks([FINAL]), visibleMessageCount, consistencyToken: "durable", streamingToolText: {}, streamingOutputChars: 0, groupChildren: async () => { throw new Error("no groups") } }

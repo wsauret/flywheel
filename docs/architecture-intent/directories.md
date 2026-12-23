@@ -28,16 +28,16 @@ The presence of the project state directory at a project root is the sole durabl
 Because: A project-configuration field is circular, since the project must be selected before its configuration loads, and any separate record must be kept in sync when state moves or is deleted.
 Not: Persisting a separate project choice in a global binding, a marker, or project configuration.
 
-## ARCH-DIRECTORIES-005: The state directory holds only accounted state
+## ARCH-DIRECTORIES-005: The state directory's exclusion lives outside it
 
-The project state directory never holds an entry that its state-generation retirement does not account for. Its exclusion from the project's version control therefore lives outside it, in the checkout's local exclude configuration, and that exclusion is best effort: a failure is logged and never fails a start.
+The exclusion of the project state directory from the project's version control lives outside that directory, in the checkout's local exclude configuration. The exclusion is best effort: a failure is logged and never fails a start.
 
-Because: Generation cleanup refuses to discard a directory that holds unaccounted content, so a courtesy ignore file would wedge it.
+Because: The state belongs to one checkout, and so does the rule that hides it.
 Not: Placing a version-control ignore file inside the state directory.
 
 ## ARCH-DIRECTORIES-006: The execution owner records its directory
 
-A chat or subagent records its canonical execution directory in its own session metadata when it starts, and a chat records each later move in its conversation where the move takes effect. A chat's current directory derives from that record. A workflow run records its directory in its run settings. Workflow members read the run's directory through immutable membership and keep no copy. Runtime records carry the resolved directory only as a projection for their consumers, and session resource identities such as notes and scratch never change the execution directory.
+A chat or subagent records its canonical execution directory in its own session metadata when it starts, and a chat records each later move in its conversation where the move takes effect. A chat's current directory derives from that record. A workflow run records its directory in its run settings. Workflow members read the run's directory through immutable membership and keep no copy. Runtime records carry the resolved directory only as a projection for their consumers, and session resource identities such as scratch never change the execution directory.
 
 ## ARCH-DIRECTORIES-007: One use-time resolution gives paths their meaning
 

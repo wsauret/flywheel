@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { LauncherScope } from "../../../../src/infra/process-supervisor.js"
 import { NO_CAPABILITY_ACCESS } from "../../../../src/orchestration/agent-runtime/tools/types.js"
-import { installedWorkspaceMigrations, prepareDefinitionReconciliation, recoverSessionHistory, runModuleMaintenance, type FirstPartyModule } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { installedWorkspaceMigrations, reconcileModuleDefinitions, recoverSessionHistory, runModuleMaintenance, type FirstPartyModule } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import type { ToolHistorySummary } from "../../../../src/orchestration/module-contract/module-seams.js"
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 import { refusingEventWriter } from "../../../helpers/event-writer-doubles.js"
@@ -51,26 +51,25 @@ test("history recovery joins every installed owner's admitted work before report
   if (error instanceof AggregateError) expect(error.errors).toEqual(failures)
 })
 
-test("maintenance joins matching owners through failure and carries the owner's cancellation signal", async () => {
+test("maintenance joins every owner through failure and carries the owner's cancellation signal", async () => {
   const started = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const controller = new AbortController()
   const failures = [new Error("first maintenance"), new Error("second maintenance")]
   let settled = false
-  let skippedPhaseRan = false
   let observedAbort = false
   let error: unknown
   const catalog = [
-    owner("first", { maintenance: [{ phase: "after-store", async run() { throw failures[0] } }] }),
-    owner("second", { maintenance: [{ phase: "after-store", async run(input) {
+    owner("first", { async maintenance() { throw failures[0] } }),
+    owner("second", { async maintenance(input) {
       expect(input.signal).toBe(controller.signal)
       started.resolve()
       await release.promise
       observedAbort = input.signal.aborted
       throw failures[1]
-    } }, { phase: "before-store", async run() { skippedPhaseRan = true } }] }),
+    } }),
   ]
-  const completed = runModuleMaintenance("after-store", { directories, launcher, reader, writer, signal: controller.signal }, catalog)
+  const completed = runModuleMaintenance({ directories, launcher, reader, writer, signal: controller.signal }, catalog)
     .catch((cause: unknown) => { error = cause }).finally(() => { settled = true })
   await started.promise
   controller.abort()
@@ -79,36 +78,27 @@ test("maintenance joins matching owners through failure and carries the owner's 
   release.resolve()
   await completed
   expect(observedAbort).toBe(true)
-  expect(skippedPhaseRan).toBe(false)
   expect(error).toBeInstanceOf(AggregateError)
   if (error instanceof AggregateError) expect(error.errors).toEqual(failures)
 })
 
-test("definition preparation waits for every owner and each later pass runs every prepared callback", async () => {
+test("definition reconciliation waits for every owner and reports every failure", async () => {
   const started = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
-  const failure = new Error("prepare failed")
+  const failures = [new Error("first failed"), new Error("second failed")]
   let settled = false
   let error: unknown
-  const completed = prepareDefinitionReconciliation({ directories, capabilities: NO_CAPABILITY_ACCESS }, [
-    owner("failed", { definitionReconciliation: { async prepare() { throw failure } } }),
-    owner("pending", { definitionReconciliation: { async prepare() { started.resolve(); await release.promise; return undefined } } }),
+  const completed = reconcileModuleDefinitions({ directories, capabilities: NO_CAPABILITY_ACCESS }, [
+    owner("first", { definitionReconciliation: { async run() { throw failures[0] } } }),
+    owner("pending", { definitionReconciliation: { async run() { started.resolve(); await release.promise } } }),
+    owner("second", { definitionReconciliation: { async run() { throw failures[1] } } }),
   ]).catch((cause: unknown) => { error = cause }).finally(() => { settled = true })
   await started.promise
   await Promise.resolve()
   expect(settled).toBe(false)
   release.resolve()
   await completed
-  expect(error).toBeInstanceOf(AggregateError)
-  if (error instanceof AggregateError) expect(error.errors).toEqual([failure])
-  const calls: string[] = []
-  const reconcile = await prepareDefinitionReconciliation({ directories, capabilities: NO_CAPABILITY_ACCESS }, [
-    owner("first", { definitionReconciliation: { async prepare() { return () => { calls.push("first"); throw new Error("first callback") } } } }),
-    owner("second", { definitionReconciliation: { async prepare() { return () => { calls.push("second"); throw new Error("second callback") } } } }),
-  ])
-  await expect(reconcile()).rejects.toThrow(AggregateError)
-  await expect(reconcile(reader)).rejects.toThrow(AggregateError)
-  expect(calls).toEqual(["first", "second", "first", "second"])
+  expect(error).toMatchObject({ errors: failures, message: "Module definition reconciliation failed: first failed; second failed" })
 })
 
 test("migration order collisions are refused before any migration runs", () => {

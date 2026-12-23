@@ -6,6 +6,8 @@ import { Socket } from "effect/socket"
 import { headlessClient } from "./session-host-loader-fixture.js"
 import { selectionConnection } from "./client/session/session-selection-fixture.js"
 
+const socket = Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
+
 test("a host that asks the client to make sure it is connected leaves the lane decision to the connection and never forces a reconnect", async () => {
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document")
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage")
@@ -19,7 +21,7 @@ test("a host that asks the client to make sure it is connected leaves the lane d
   })
   headlessClient.setConnection(connection)
   const handle = headlessClient.mountForTest({
-    socket: Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
+    socket,
     capabilities: {},
   })
   try {
@@ -33,5 +35,16 @@ test("a host that asks the client to make sure it is connected leaves the lane d
     else Reflect.deleteProperty(globalThis, "document")
     if (previousStorage) Object.defineProperty(globalThis, "sessionStorage", previousStorage)
     else Reflect.deleteProperty(globalThis, "sessionStorage")
+  }
+})
+
+test("a host of contract 1, such as an open window of editor extension 0.0.2, is told to update", async () => {
+  const root = { textContent: "" }
+  const handle = headlessClient.mountForTest({ socket, capabilities: {}, hostContract: 1 }, root)
+  try {
+    await Promise.resolve()
+    assert.equal(root.textContent, "This Flywheel host is older than the client the runtime serves. Update it to continue.")
+  } finally {
+    handle.dispose()
   }
 })

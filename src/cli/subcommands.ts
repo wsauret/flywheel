@@ -314,23 +314,18 @@ available chats, reports the errors on stderr and exits with status 1.`, {
   },
 }
 
-/** The project's module selection, read the way the runtime reads it at
- *  start: the account config through the module policy, composed over
- *  `modules` into the catalog snapshot the verb receives. A config the policy
- *  cannot act on selects nothing, and its reason is the line before the
- *  refusal. */
+/** The account's module selection, composed over `modules` into the catalog
+ *  snapshot the verb receives. Dispatch only reads the config, so a verb that
+ *  changes nothing, such as help, leaves the file to the release that serves
+ *  it; a verb that admits work starts its own module policy. For a selection
+ *  that cannot be used, the default modules apply, and the reason is the line
+ *  before what the command prints. */
 async function projectModuleSelection(directories: StartupDirectories, modules: readonly FirstPartyModule[] | undefined): Promise<FirstPartyModuleComposition> {
-  const { startModulePolicy } = await importComposing(() => import("../orchestration/config/policy/module-policy.js"))
+  const { readModuleState } = await importComposing(() => import("../orchestration/config/policy/module-policy.js"))
   const { composeRealmModuleSnapshot } = await importComposing(() => import("../orchestration/module-contract/module-composition.js"))
-  const started = await startModulePolicy({ userDataRoot: directories.userDataRoot })
-  try {
-    if (started.notice) console.error(started.notice)
-    const state = started.policy.state()
-    if (state.error) console.error(state.error)
-    return composeRealmModuleSnapshot(state, modules)
-  } finally {
-    await started.dispose()
-  }
+  const state = readModuleState({ userDataRoot: directories.userDataRoot })
+  if (state.error) console.error(state.error)
+  return composeRealmModuleSnapshot(state, modules)
 }
 
 /** `flywheel <noun>` for a module noun of the catalog `catalog`: help and

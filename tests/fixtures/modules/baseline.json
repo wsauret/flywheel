@@ -941,6 +941,45 @@
         }
       },
       {
+        "name": "generate_image",
+        "tool": "generate_image",
+        "policy": {
+          "action": "file_write",
+          "personaBaseline": false
+        },
+        "category": "opt-in",
+        "capabilities": [
+          "image-generation"
+        ],
+        "cloneInheritance": "inherit",
+        "learningReviewExecutable": false,
+        "semanticBundle": null,
+        "creation": {
+          "kind": "unusable",
+          "reason": "no image generation runtime available",
+          "tool": {
+            "name": "generate_image",
+            "action": "file_write",
+            "description": "Make one picture with an image model and save it as a PNG file. You see a smaller copy of the result. Each call spends the person's account, also when you do not keep the picture, and a detailed picture can take two minutes.\n\nUse it when the person asks for a picture or gives a task that includes pictures. When a picture would only help, ask first. Do not use it for icons, diagrams, charts, or anything that SVG or CSS draws better.\n\nThe target must not exist: a picture never replaces a file. To change a picture, pass it as a reference and save the result under a new path. The background is always opaque.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": true,
+            "isConcurrencySafe": false,
+            "hasReservedPaths": true,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": true
+          }
+        }
+      },
+      {
         "name": "papercut_log",
         "tool": "papercut_log",
         "policy": {
@@ -1243,6 +1282,15 @@
         "keybinding": null
       },
       {
+        "id": "header",
+        "title": "Header",
+        "description": "Choose what the header shows, and in what order",
+        "aliases": [
+          "statusline"
+        ],
+        "keybinding": null
+      },
+      {
         "id": "fork",
         "title": "Fork conversation",
         "description": "Fork the active conversation into a new chat",
@@ -1306,9 +1354,7 @@
         "id": "learn",
         "title": "Learn",
         "description": "Run the learning review on this session now",
-        "aliases": [
-          "reflect"
-        ],
+        "aliases": [],
         "keybinding": null
       },
       {
@@ -1472,6 +1518,15 @@
         "keybinding": null
       },
       {
+        "id": "header",
+        "title": "Header",
+        "description": "Choose what the header shows, and in what order",
+        "aliases": [
+          "statusline"
+        ],
+        "keybinding": null
+      },
+      {
         "id": "fork",
         "title": "Fork conversation",
         "description": "Fork the active conversation into a new chat",
@@ -1525,33 +1580,9 @@
       "subagents",
       "workflows"
     ],
-    "dependencyRejection": {
-      "ok": true,
-      "moduleIds": [
-        "computer-use",
-        "definition-overrides",
-        "experiments",
-        "mcp",
-        "papercuts",
-        "persistent-mode",
-        "project-notifications",
-        "provider-anthropic-api",
-        "provider-chatgpt",
-        "provider-claude-agent-sdk",
-        "provider-deepseek",
-        "provider-github-copilot",
-        "provider-google-api",
-        "provider-google-vertex",
-        "provider-omp-pass",
-        "provider-openai-api",
-        "provider-opencode-go",
-        "provider-openrouter",
-        "provider-supergrok",
-        "reclaim-storage",
-        "side-question",
-        "workflows"
-      ],
-      "warnings": []
+    "selectionRejection": {
+      "ok": false,
+      "error": "Unknown disabled_modules id(s): unknown"
     },
     "normalizationRejections": [
       {
@@ -1566,8 +1597,7 @@
         "ok": true,
         "moduleIds": [
           "workflows"
-        ],
-        "warnings": []
+        ]
       }
     ],
     "registeredModules": [
@@ -1582,6 +1612,8 @@
       "discovery",
       "experiments",
       "file-tools",
+      "github-status",
+      "image-generation",
       "learning",
       "mcp",
       "papercuts",
@@ -1605,6 +1637,7 @@
       "remote",
       "side-question",
       "skills",
+      "spotlight",
       "subagents",
       "subscription-usage",
       "web",

@@ -228,10 +228,11 @@ describe("sending a profile to a paired machine", () => {
   })
 
   test.each([
-    { answers: [""], ended: "auth.login.answer" },
-    { answers: ["maybe", "Y"], ended: "auth.login.answer" },
-    { answers: ["n"], ended: "auth.login.cancel" },
-  ])("asks before a paid account replaces the free-plan account, and Enter confirms ($answers)", async ({ answers, ended }) => {
+    { answers: [""], keepsFreePlan: false, ended: "auth.login.answer", outcome: "signed in" },
+    { answers: ["maybe", "Y"], keepsFreePlan: false, ended: "auth.login.answer", outcome: "signed in" },
+    { answers: ["n"], keepsFreePlan: false, ended: "auth.login.cancel", outcome: "skipped: the free-plan account stays" },
+    { answers: [], keepsFreePlan: true, ended: "auth.login.cancel", outcome: "skipped: the free-plan account stays; to replace it, run `flywheel remote profile send Work` in a terminal" },
+  ])("asks before a paid account replaces the free-plan account, and Enter confirms, but for setup keeps the account and asks nothing ($answers)", async ({ answers, keepsFreePlan, ended, outcome }) => {
     const remote = fakeRuntime({ profiles: [], providers: [provider("copilot", "GitHub Copilot", 0)], deviceCodeConfirmation: "This replaces the free-plan account." })
     const { io, printed } = terminal()
     const providers: ProfileProvider[] = [{ providerId: "copilot", displayName: "GitHub Copilot", credential: { kind: "sign-in" } }]
@@ -239,6 +240,7 @@ describe("sending a profile to a paired machine", () => {
     const questions: string[] = []
     await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, {
       ...io,
+      keepsFreePlan,
       prompt: (question, options) => {
         questions.push(question)
         const signal = options?.signal
@@ -248,7 +250,7 @@ describe("sending a profile to a paired machine", () => {
       },
     })
     expect(remote.sent.map((mutation) => mutation.type)).toEqual(["auth.profile.create", "auth.login", ended])
-    expect(printed).toContain(ended === "auth.login.answer" ? "GitHub Copilot: signed in" : "GitHub Copilot: skipped: the free-plan account stays")
+    expect(printed).toContain(`GitHub Copilot: ${outcome}`)
     expect(questions).toEqual(["Approve the sign-in in the browser (Enter: skip) ", ...answers.map(() => "This replaces the free-plan account. Replace it? (Enter: yes, n: no) ")])
   })
 

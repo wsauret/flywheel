@@ -68,7 +68,7 @@ An open file edit shows proposed changes as a diff while input arrives, includin
 
 ## PI-INTERACTION-142: File changes start closed
 
-On every client, edits and writes start as closed rows outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows also start closed and show their details only when opened.
+On every client, an edit or write that is running or changed a file is a closed row outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows, except the row of a generated picture, also start closed and show their details only when opened.
 
 ## PI-INTERACTION-211: Tool headers control visibility and bodies control preview length
 
@@ -101,6 +101,10 @@ Tool failures show concise plain-text explanations, not serialized error envelop
 ## PI-INTERACTION-222: A web row says what the agent looked for
 
 On every client, a web row says in words what the agent searched for, opened, or looked for, and counts further operations. A page appears by its title or address, never by an internal reference. The row reads the same live and after the chat reopens.
+
+## PI-INTERACTION-223: Images in tool results preview in their row
+
+A tool result that holds images previews them in its opened row on every client, also after the chat is reopened and after a source file changes. Activating a preview opens the saved image in the viewer. The row of a generated picture starts open. A client that cannot show images names the file.
 
 ## PI-INTERACTION-149: A code-tool script reads as its tool calls
 
@@ -136,7 +140,11 @@ Every client shows the same messages, calls, results, subagents, and selected th
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-On every client, consecutive reads, listings, searches, agent shell commands, benchmarks, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. Edit, Write and Handoff appear as standalone tool rows. Handoff shows the first nonempty line of its summary when present. Conversation messages, visible thoughts, questions, agent cards and standalone rows separate groups. Each row inside an open group names its tool. The terminal heading shows no duration.
+On every client, consecutive reads, listings, searches, agent shell commands, benchmarks, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. An Edit, Write or Handoff that runs or succeeds appears as a standalone tool row. Handoff shows the first nonempty line of its summary when present. Conversation messages, visible thoughts, questions, agent cards and standalone rows separate groups. Each row inside an open group names its tool. The terminal heading shows no duration.
+
+## PI-INTERACTION-224: A failed call joins its tool group
+
+On every client, a call that fails without changing a file or starting a child joins the tool group around it, and the heading counts it as failed. This covers edits, writes, handoffs, questions, and subagent or workflow launches. Its row names the tool, its subject and the reason. In the terminal, the closed row of a refused launch takes one line, and opening it shows the whole reason.
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
@@ -176,7 +184,7 @@ Users can inspect the current session's live cache reuse, token and request usag
 
 ## PI-INTERACTION-127: Generation speed is measured and comparable
 
-Users can compare measured generation speed by model and reasoning effort, including descendant work, in Stats on every client. The session header shows the current agent's own average generation speed. Generation speed counts streamed assistant text and tool arguments in comparison tokens over streaming time only, excluding reasoning, waiting, and tool execution. Output that arrives all at once has no streaming time and counts as a missing measurement. Readings name their token-count basis and missing measurements.
+Users can compare measured generation speed by model and reasoning effort, including descendant work, in Stats on every client. Generation speed in a session header is the current agent's own average. Generation speed counts streamed assistant text and tool arguments in comparison tokens over streaming time only, excluding reasoning, waiting, and tool execution. Output that arrives all at once has no streaming time and counts as a missing measurement. Readings name their token-count basis and missing measurements.
 
 ## PI-INTERACTION-128: Statistics account for incomplete and resumed work
 
@@ -184,7 +192,23 @@ Requests served without a usage report count as unmeasured, and requests whose r
 
 ## PI-INTERACTION-129: Header statistics read calmly and precisely
 
-Terminal header statistics, including context usage, stay neutral colored regardless of usage or session state. On the web client, the session header shows context usage as a ring with its percentage. Choosing the ring explains the reading and offers compaction without compacting at once. Displayed session costs round to the nearest cent with two decimal places, and recorded costs keep full precision.
+Terminal header statistics, including context usage, stay neutral colored regardless of usage or session state, and only the marks of the pull request and CI readings take color. On the web client, the context reading in the session header is a ring with its percentage. Choosing the ring explains the reading and offers compaction without compacting at once. Displayed session costs round to the nearest cent with two decimal places, and recorded costs keep full precision.
+
+## PI-INTERACTION-232: The person chooses what the header shows
+
+The person chooses which readings the header shows and in what order. One choice applies to all projects and to the terminal, desktop web, phone, and editor, and takes effect at once. The header shows each change while the person makes it. With a mouse, dragging a reading in the header moves it. Until the person changes the choice, the header shows context, money spent, subscription value, time, and token speed. An empty choice shows no readings.
+
+## PI-INTERACTION-233: Header readings give way from the end
+
+In a narrow header, readings show in the person's order and stop at the first that does not fit. The terminal first keeps the tabs that the person chose to always show, and the web header keeps the chat's title readable. The web header holds the remaining readings behind one control. A reading with nothing to say takes no room. The header editor says why a chosen reading does not show.
+
+## PI-INTERACTION-234: The header can show the branch's pull request and checks
+
+The pull request reading shows the number and review decision. The CI reading shows whether checks passed, failed, or still run, and needs no pull request. Both describe the last pushed commit of the chat's branch, and choosing one opens its GitHub page. A green check marks approval and passing checks, and a red cross marks requested changes and failed checks. A merged pull request says so until newer commits are pushed, and a closed one does not show. The last reading stays through a failed refresh. Flywheel asks GitHub only while the person has chosen one of them.
+
+## PI-INTERACTION-235: The person chooses how many tabs the terminal header always shows
+
+The person sets how many whole tabs the terminal header always shows, from none up, by dragging the line between tabs and readings or in the header editor. Readings use the remaining room. Room that the readings do not need shows more whole tabs, never part of one. With no tab shown, a small switcher names the place of the chat in front and moves to the next or previous chat. The header's clock keeps its width while seconds pass, so tabs do not come and go.
 
 ## PI-INTERACTION-007: The transcript stays on screen through recovery
 
@@ -290,7 +314,19 @@ A workflow's launching call stays pending while the workflow runs or has interru
 
 ## PI-INTERACTION-088: Deleting a chat deletes the work it owns
 
-Deleting a parent chat stops and deletes its workflows, their agent sessions, and its other owned child sessions, including nested descendants and workflows whose agents have not started. Independent forks remain intact. Deleting a session removes it and its owned work from every client. Its recorded conversation, including provider reasoning, stays in the project's database, where the events search command can read it, until that database is removed.
+Deleting a parent chat stops and deletes its workflows, their agent sessions, and its other owned child sessions, including nested descendants and workflows whose agents have not started. Independent forks remain intact. Deleting a session removes it and its owned work from every client.
+
+## PI-INTERACTION-228: A deleted chat is erased from the disk
+
+Flywheel permanently erases the recorded conversation and work of a deleted chat, its subagents, and its workflows from the project's database, and nothing can read them again. This starts by itself the next time the project runs no work, and it covers chats deleted in earlier releases. A subagent or workflow deleted on its own is erased with its chat, so the chat's totals stay right. Reported papercuts and the history of memories and skills stay.
+
+## PI-INTERACTION-229: A Flywheel source checkout keeps deleted chats
+
+In a project that is a checkout of Flywheel's own source, a deleted chat leaves every client, but its recorded conversation stays in the project's database, where the events search command can read it. Every Flywheel build follows this rule.
+
+## PI-INTERACTION-231: A chat in an unsupported old format is deleted
+
+Flywheel deletes a chat, with its subagents and workflows, when its saved format is older than Flywheel still supports.
 
 ## PI-INTERACTION-023: A chat can fork without changing its source
 
@@ -688,7 +724,7 @@ In Working and Recent, every client lists chats by the time their latest turn st
 
 ## PI-INTERACTION-084: The web header names the open session and where it works
 
-The web header always shows the open session's title, shortened when space is short, beside any sign that another session needs the person. Where the header has room, it also names the project, the linked worktree when the working directory is one, and the branch that directory is on now. A web client cannot choose a session's working directory.
+The web header always shows the open session's title, shortened when space is short. When other chats need the person and the session list is not beside the chat, the header shows their count with a question mark in yellow, and choosing it opens the list. Where the header has room, it also names the project, the linked worktree when the working directory is one, and the branch that directory is on now. A web client cannot choose a session's working directory.
 
 ## PI-INTERACTION-058: The phone prompt and long messages stay compact
 
@@ -792,7 +828,7 @@ Dismissing a notification hides it on every client. While its condition stays un
 
 ## PI-INTERACTION-073: Each client announces new notifications and offers one list
 
-The terminal shows one summary of open notifications at startup and one toast for each new notification. The web client shows a toolbar badge that counts the notifications that still need attention and opens their list, where resolved notifications stay as history. The notifications command opens the list on each client. A notification offers an action button only when it has an action, and every notification can be dismissed from the list.
+The terminal shows one summary of open notifications at startup and one toast for each new notification. The web client shows the number of notifications that still need attention, named as alerts, beside the session list's search, and it opens their list, where resolved notifications stay as history. The notifications command opens the list on each client. A notification offers an action button only when it has an action, and every notification can be dismissed from the list.
 
 ## PI-INTERACTION-075: An empty chat leaves no row behind
 
@@ -848,7 +884,11 @@ Close chat is the close command, which acts on the chat in front in every client
 
 ## PI-INTERACTION-181: The service gives back store space while a project is idle
 
-While a project runs no work, the Flywheel service deletes stored values that newer values replaced and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it. A store that an older release created gives space back this way only after one rebuild. When such a store is smaller than 2 GiB, the service rebuilds it by itself once, while the project is idle and the disk has room, and shows no notification. A larger store is rebuilt when the person runs Reclaim storage.
+While a project runs no work, the Flywheel service erases deleted chats, deletes stored values that newer values replaced, and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it.
+
+## PI-INTERACTION-230: An older store is rebuilt once while nobody uses the project
+
+A store that an older release created needs one rebuild before it can shrink a little at a time. The service rebuilds it by itself, without a notification, once the project has run no work and nobody has used it for 10 minutes. It does so only when the store holds less than 8 GiB of live data and the disk has room. A person who returns during the rebuild waits until it ends. A larger store is rebuilt when the person runs Reclaim storage.
 
 ## PI-INTERACTION-182: Reclaim storage frees a project's space on request
 

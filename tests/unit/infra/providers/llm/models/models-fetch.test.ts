@@ -4,9 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createModelsClient } from "../../../../../../src/infra/providers/llm/models/models.js";
 import bundledModelsJson from "../../../../../../src/infra/providers/llm/models/models-bundled.txt";
-import { admitCurrentModelsDocument } from "../../../../../../src/infra/providers/llm/models/models-document.js";
+import { admitModelsDocument } from "../../../../../../src/infra/providers/llm/models/models-document.js";
 import { normalizeResolvedCatalogRows } from "../../../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
-import { combinedModelsDevDocument, combinedModelsDevJson, combinedModelsDevProviders, modelsDevDocument, modelsDevJson } from "../../../../../helpers/model-catalog-fixtures.js";
+import { combinedModelsDevDocument, combinedModelsDevJson, combinedModelsDevProviders, modelsDevDocument } from "../../../../../helpers/model-catalog-fixtures.js";
 
 const ANTHROPIC_JSON = combinedModelsDevJson({ cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75, reasoning: 15 } });
 const CATALOG_ROW_LIMIT = 100;
@@ -42,7 +42,7 @@ describe("createModelsClient fetch path", () => {
 
   function makeClient() {
     // The byte round trip, large document and malformed response exercise the real Worker.
-    return createModelsClient(snapshotFile, async (bytes) => admitCurrentModelsDocument(bytes));
+    return createModelsClient(snapshotFile, async (bytes) => admitModelsDocument(bytes));
   }
 
   function heldAdmission() {
@@ -57,13 +57,13 @@ describe("createModelsClient fetch path", () => {
         calls += 1;
         entered.resolve(signal);
         await released.promise;
-        return admitCurrentModelsDocument(bytes);
+        return admitModelsDocument(bytes);
       },
     };
   }
 
   it("serves the archive until a shared refresh publishes, even when one waiter aborts", async () => {
-    const archive = modelsDevJson({ cost: { input: 1, output: 2 } });
+    const archive = combinedModelsDevJson({ cost: { input: 1, output: 2 } });
     fs.writeFileSync(snapshotFile, archive);
     mockFetch(() => new Response(ANTHROPIC_JSON, { status: 200 }));
     const admission = heldAdmission();
@@ -162,16 +162,14 @@ describe("createModelsClient fetch path", () => {
     }
   });
 
-  it("converts a legacy archive in memory without rewriting it, then refreshes to the combined shape", async () => {
-    const legacy = modelsDevJson({ cost: { input: 1, output: 2 } });
+  it("serves the bundle in place of an archive that is not a combined catalog, until a refresh writes a new one", async () => {
+    const providersOnly = JSON.stringify(modelsDevDocument({ cost: { input: 1, output: 2 } }));
     const current = combinedModelsDevJson({ cost: { input: 3, output: 4 } });
-    fs.writeFileSync(snapshotFile, legacy);
+    fs.writeFileSync(snapshotFile, providersOnly);
     mockFetch(() => new Response(current, { status: 200 }));
     const client = makeClient();
 
-    expect((client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0]?.canonical)
-      .toEqual({ providerId: "anthropic", modelId: "claude-3.5-sonnet" });
-    expect(fs.readFileSync(snapshotFile, "utf8")).toBe(legacy);
+    expect(client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)[0]?.provenance).toBe("bundled");
 
     await client.refresh(new AbortController().signal);
 
@@ -216,7 +214,7 @@ describe("createModelsClient fetch path", () => {
   });
 
   it("settles an aborted refresh and retains the current document after failure", async () => {
-    fs.writeFileSync(snapshotFile, modelsDevJson({ cost: { input: 1, output: 2 } }));
+    fs.writeFileSync(snapshotFile, combinedModelsDevJson({ cost: { input: 1, output: 2 } }));
     let fetchSettled = false;
     mockFetch(async (_input, init) => {
       try {
@@ -432,7 +430,7 @@ describe("createModelsClient fetch path", () => {
     fs.writeFileSync(snapshotFile, ANTHROPIC_JSON);
     const failures = {
       empty: "",
-      legacy: modelsDevJson({ cost: { input: 9, output: 9 } }),
+      providersOnly: JSON.stringify(modelsDevDocument({ cost: { input: 9, output: 9 } })),
       extended: JSON.stringify({ ...JSON.parse(ANTHROPIC_JSON), revision: 2 }),
       emptyProvider: JSON.stringify({ anthropic: { name: "Anthropic", models: {} } }),
       invalidProvider: JSON.stringify({ anthropic: { name: "Anthropic", models: "invalid" } }),
@@ -474,7 +472,7 @@ describe("createModelsClient fetch path", () => {
     archived.anthropic = { id: "anthropic", name: "Anthropic", npm: "@ai-sdk/anthropic", models: {
       archived: { id: "archived" },
     } };
-    const archive = JSON.stringify(archived);
+    const archive = JSON.stringify(combinedModelsDevProviders(archived));
     fs.writeFileSync(snapshotFile, archive);
     for (const body of ["{malformed", JSON.stringify({ padding: "x".repeat(8 * 1024 * 1024) })]) {
       mockFetch(() => new Response(body, { status: 200 }));

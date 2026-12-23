@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import assert from "node:assert/strict"
 import { createInputReload } from "./input-reload.js"
 import { editorInputReloadStorage } from "./input-reload-storage.js"
-import { checkpointOutbox, type InputReloadCheckpoint } from "./input-reload-checkpoint.js"
+import type { InputReloadCheckpoint } from "./input-reload-checkpoint.js"
 import { headlessClient } from "../../session-host-loader-fixture.js"
 import { selectionConnection } from "../session/session-selection-fixture.js"
 import { navigationConnection } from "../session/navigation/session-navigation-fixture.js"
@@ -394,21 +394,17 @@ test("unknown or malformed stored input remains opaque and saved until successfu
   assert.equal(await storage.load(), undefined)
 })
 
-test("a checkpoint that a page before waiting messages saved restores none, and a current one keeps them", async () => {
-  // The editor keeps opaque bytes. The first are the shape that a page
-  // before waiting messages saved: no `outbox` field.
-  let bytes = JSON.stringify({ version: 1, scope: "project", composer: { active: { text: "draft", attachments: [] }, drafts: {}, questions: {} } })
+test("a checkpoint keeps the messages that wait", async () => {
+  // The editor keeps opaque bytes.
+  let bytes = ""
   const storage = editorInputReloadStorage({
     // oxlint-disable-next-line anti-slop/no-unknown-returns -- boundary: native editor state returns opaque persisted bytes
     getState: () => JSON.parse(bytes),
     setState: (value) => { bytes = JSON.stringify(value) },
   }, "project")
-  const previous = await storage.load()
-  assert.deepEqual(previous === undefined ? undefined : checkpointOutbox(previous), [])
   const outbox = [{ sessionId: "chat", id: "submission-1", input: { text: "words [Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }], submissionIds: ["submission-1"] }, timestamp: 3 }]
   await storage.save({ version: 1, scope: "project", outbox })
-  const current = await storage.load()
-  assert.deepEqual(current === undefined ? undefined : checkpointOutbox(current), outbox)
+  assert.deepEqual((await storage.load())?.outbox, outbox)
 })
 
 function deferred() {

@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Schema } from "effect";
+import { authProfileId } from "../../../../../infra/platform/auth-profile-id.js";
 import { canonicalModelId } from "../../../../../infra/providers/model-id.js";
 import type { OwnedProcess } from "../../../../../infra/supervision/launch/owned-subprocess.js";
 import type { LauncherScope, OwnershipClosure } from "../../../../../infra/process-supervisor.js";
@@ -301,7 +302,7 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
     const assignment = plan.assignments.find((row) => row.slot.kind === "role" && row.slot.roleId === "chat");
     const route = plan.plans.find((row) => row.model === model);
     const provider = input.stagedAuth?.provider;
-    if (plan.sessionId !== sessionId || plan.profile.effectiveId !== input.profile ||
+    if (plan.sessionId !== sessionId || plan.profile.effectiveId !== authProfileId(input.profile) ||
         assignment?.model !== model || assignment.effort !== input.effort ||
         route?.kind !== "available" || route.candidates.length === 0 ||
         (provider !== undefined && route.candidates.some(candidate => candidate.providerId !== provider))) {

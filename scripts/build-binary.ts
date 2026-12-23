@@ -454,8 +454,7 @@ printf 'To start:\\n\\n  cd <project>  # Open your project\\n  flywheel      # S
 /** The archive's own Windows installer, the counterpart of `install.sh`. It is
  *  an ingress adapter and nothing more: it locates the payload beside itself
  *  and re-enters the build in its install role, which owns the versions tree,
- *  the staging, the activation, the launcher, and the conversion of a flat
- *  installation (ARCH-DISTRIBUTION-014). The PATH entry is the one thing that is the user's
+ *  the staging, the activation, and the launcher (ARCH-DISTRIBUTION-014). The PATH entry is the one thing that is the user's
  *  account rather than the installation, and `FLYWHEEL_NO_MODIFY_PATH`
  *  declines it.
  *
@@ -476,19 +475,14 @@ $Binary = Join-Path (Join-Path $ScriptDir "build") "${binaryName}"
 $AccountHome = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
 $InstallDir = if ($env:FLYWHEEL_INSTALL_DIR) { $env:FLYWHEEL_INSTALL_DIR } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Flywheel\\bin" } else { Join-Path $AccountHome ".flywheel\\bin" }
 
-# The version the account runs now: the build the pointer names, or the
-# metadata a flat installation of an earlier release keeps beside its
-# executable. Remove the flat branch after 2026-12-28. Reading it only
-# informs the person, so a pointer or metadata that cannot be read says
+# The version the account runs now: the build the pointer names. Reading it
+# only informs the person, so a pointer or metadata that cannot be read says
 # "unknown" and never stops the installation.
 function Get-InstalledVersion {
   try {
     $pointer = Join-Path $AccountHome ".flywheel\\current"
-    $metadata = Join-Path $InstallDir "build.json"
-    if (Test-Path -LiteralPath $pointer -PathType Leaf) {
-      $metadata = Join-Path (Join-Path (Join-Path $AccountHome ".flywheel") ([System.IO.File]::ReadAllText($pointer).Trim())) "build.json"
-    }
-    if (-not (Test-Path -LiteralPath $metadata -PathType Leaf)) { return $null }
+    if (-not (Test-Path -LiteralPath $pointer -PathType Leaf)) { return $null }
+    $metadata = Join-Path (Join-Path (Join-Path $AccountHome ".flywheel") ([System.IO.File]::ReadAllText($pointer).Trim())) "build.json"
     $version = (Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json).version
   } catch {
     return "unknown"

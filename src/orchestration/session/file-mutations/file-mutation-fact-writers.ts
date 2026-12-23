@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { contentEvidence, previewText, type ContentEvidence } from "../../../infra/substrate/runtime-facts/content-evidence.js"
 import type { InFlightWrite, StoredFact, InFlightPayload } from "../../../infra/substrate/store/event-store-types.js"
-import type { MutationDiff } from "../../../infra/substrate/file-mutations/mutation-diff.js"
 import { buildMutationFileEvidence, type MutationFileEvidence } from "../../../infra/substrate/file-mutations/mutation-evidence.js"
 import type { StageSessionContentNodes } from "../../../infra/substrate/session-content.js"
 import { redactSecretsPrefix } from "../../../infra/redact-secrets.js"
@@ -12,7 +11,9 @@ import {
   stageFileMutationOperation,
   type FileMutationOperationHeader,
   type FileMutationOperationCell,
+  type FileMutationOperationItem,
   type FileMutationOperationEvidence,
+  type FileMutationPreparedFact,
   type FilePreconditionProof,
 } from "./file-mutation-operation.js"
 import type { FileChangeObservationInput } from "./file-mutation-types.js"
@@ -28,21 +29,19 @@ export interface FileMutationFactWriter {
 export const FILE_MUTATION_IN_FLIGHT_KIND = "file.mutation"
 
 type FileMutationContent = string | Uint8Array
-export type FileMutationPreparedFact = Extract<FileMutationFact, { type: "file.mutation.prepared" }>
-type CurrentPreparedFact = Extract<FileMutationPreparedFact, { version: 2 }>
-type FileMutationAccessEvidence = Pick<Extract<FileMutationFact, { type: "file.changed"; version: 4 }>["payload"], "beforeAccess" | "afterAccess">
-type FileMutationOutcome = Extract<FileMutationFact, { type: "file.mutation.settled" }>["payload"]["outcome"]
-export type CurrentFileMutationOutcome = Exclude<FileMutationOutcome, "attributed_after_later_mutation">
+
+/** What the settled fact of an unapplied mutation can state. An applied one records its change and evidence instead. */
+export type FileMutationOutcome = "not_applied" | "indeterminate"
 
 interface FileMutationOperationState {
   header: FileMutationOperationHeader | null
-  readonly items: readonly ReturnType<typeof createFileMutationOperationItem>[]
+  readonly items: readonly FileMutationOperationItem[]
 }
 
 export interface PreparedFileMutation {
   readonly mutationId: string
   readonly operationId: string
-  readonly fact: CurrentPreparedFact
+  readonly fact: FileMutationPreparedFact
   readonly state: FileMutationOperationState
   readonly evidence?: MutationFileEvidence
 }
@@ -51,7 +50,6 @@ export interface FileMutationContext {
   sessionEventWriter?: FileMutationFactWriter
   origin: FileMutationOrigin
 }
-
 
 type FileChange = Omit<FileChangeObservationInput, "mutationId" | "toolUseId" | "modelRequestId" | "parentToolUseId">
 
@@ -80,7 +78,6 @@ export async function prepareFileMutationOperation(
     evidence.push(stage ? await prepareEvidence(fact, plan, stage) : undefined)
   }
   const cell = {
-    version: 3,
     operationId,
     cursor: 0,
     items: facts.map((fact, index) => {
@@ -97,7 +94,7 @@ export async function prepareFileMutationOperation(
   return facts.map((fact, index) => ({ mutationId: fact.payload.mutationId, operationId, fact, state, ...(evidence[index] ? { evidence: evidence[index] } : {}) }))
 }
 
-async function prepareEvidence(fact: CurrentPreparedFact, plan: FileMutationPlan, stage: StageSessionContentNodes): Promise<MutationFileEvidence> {
+async function prepareEvidence(fact: FileMutationPreparedFact, plan: FileMutationPlan, stage: StageSessionContentNodes): Promise<MutationFileEvidence> {
   const payload = fact.payload
   const unavailable: MutationFileEvidence = {
     version: 1, mutationId: payload.mutationId, path: payload.path, displayPath: payload.displayPath,
@@ -148,16 +145,26 @@ export async function settleFileMutation(
   const nextCursor = operation.cursor + 1
   const next = nextCursor === operation.plan.entries ? null : { ...operation, cursor: nextCursor }
   const transition: readonly InFlightWrite[] = [operationCellSwap(prepared.operationId, JSON.stringify(operation), next)]
-  const facts = fileMutationCompletionFacts(prepared.fact, "applied", {
-    beforeAccess: current.precondition.kind === "absent" ? null : current.precondition.access,
-    afterAccess: after.kind === "absent" ? null : after.access,
-  }, { evidence })
+  const { payload } = prepared.fact
   let transactionRan = false
   await writer.transaction(() => {
     transactionRan = true
-    for (const [index, fact] of facts.entries()) {
-      void writer.record(parseFileMutationFact(fact), undefined, index === facts.length - 1 ? transition : undefined)
-    }
+    void writer.record(parseFileMutationFact({
+      type: "file.changed", version: 4, actor: "flywheel",
+      payload: {
+        ...payload,
+        beforeAccess: current.precondition.kind === "absent" ? null : current.precondition.access,
+        afterAccess: after.kind === "absent" ? null : after.access,
+      },
+    }))
+    void writer.record(parseFileMutationFact({
+      type: "file.artifact.recorded", version: 4, actor: "flywheel",
+      payload: {
+        mutationId: payload.mutationId, artifactId: `mutation:${payload.mutationId}`,
+        ownerKind: payload.origin.kind === "user_undo" ? "runtime" : "tool_call", ownerId: payload.operationId,
+        artifactKind: "mutation_diff", path: payload.path, evidence,
+      },
+    }), undefined, transition)
   })
   if (!transactionRan) throw new Error(`File mutation settlement was not stored (${prepared.fact.payload.displayPath})`)
   prepared.state.header = next
@@ -181,65 +188,16 @@ export async function retireFileMutationNotApplied(
   const nextCursor = operation.cursor + 1
   const next = scope === "operation" || nextCursor === operation.plan.entries ? null : { ...operation, cursor: nextCursor }
   const transition: readonly InFlightWrite[] = [operationCellSwap(prepared.operationId, JSON.stringify(operation), next)]
-  const facts = fileMutationCompletionFacts(prepared.fact, "not_applied", null)
   let transactionRan = false
   await writer.transaction(() => {
     transactionRan = true
-    for (const [index, fact] of facts.entries()) {
-      void writer.record(parseFileMutationFact(fact), undefined, index === facts.length - 1 ? transition : undefined)
-    }
+    void writer.record(fileMutationSettledFact(prepared.mutationId, "not_applied"), undefined, transition)
   })
   if (!transactionRan) throw new Error(`File mutation refusal was not stored (${prepared.fact.payload.displayPath})`)
   prepared.state.header = next
 }
 
-export function fileMutationCompletionFacts(
-  prepared: FileMutationPreparedFact,
-  outcome: CurrentFileMutationOutcome,
-  access: FileMutationAccessEvidence | null,
-  options: { includeChange?: boolean; includeArtifact?: boolean; mutationDiff?: MutationDiff; evidence?: MutationFileEvidence } = {},
-): readonly FileMutationFact[] {
-  const includeChange = options.includeChange ?? outcome === "applied"
-  const includeArtifact = options.includeArtifact ?? includeChange
-  const facts: FileMutationFact[] = []
-  if (includeChange) facts.push(changedFact(prepared, access))
-  if (includeArtifact) {
-    if (options.evidence) {
-      facts.push({
-        type: "file.artifact.recorded", version: 4, actor: "flywheel",
-        payload: {
-          mutationId: prepared.payload.mutationId, artifactId: `mutation:${prepared.payload.mutationId}`,
-          ownerKind: prepared.version === 2 && prepared.payload.origin.kind === "user_undo" ? "runtime" : "tool_call",
-          ownerId: prepared.version === 2 ? prepared.payload.operationId : prepared.payload.toolUseId,
-          artifactKind: "mutation_diff", path: prepared.payload.path, evidence: options.evidence,
-        },
-      })
-    } else if (prepared.version === 2 && prepared.payload.origin.kind === "user_undo") {
-      if (!options.mutationDiff) throw new Error(`Operator mutation has no diff evidence (${prepared.payload.mutationId})`)
-      facts.push({
-        type: "file.artifact.recorded",
-        version: 3,
-        actor: "flywheel",
-        payload: {
-          mutationId: prepared.payload.mutationId,
-          artifactId: `mutation:${prepared.payload.mutationId}`,
-          ownerKind: "runtime",
-          ownerId: prepared.payload.operationId,
-          artifactKind: "mutation_diff",
-          path: prepared.payload.path,
-          mutation: options.mutationDiff,
-        },
-      })
-    } else if (prepared.payload.after) facts.push(artifactFact(prepared))
-  }
-  // No settlement fact: its only effect was to remove the preparation from the
-  // pending set, which retiring the in-flight cell now does. The type stays
-  // readable so a store written before this still replays.
-  if (facts.length === 0) facts.push(settlementFact(prepared.payload.mutationId, outcome))
-  return facts
-}
-
-function settlementFact(mutationId: string, outcome: CurrentFileMutationOutcome): FileMutationFact {
+export function fileMutationSettledFact(mutationId: string, outcome: FileMutationOutcome): FileMutationFact {
   return {
     type: "file.mutation.settled",
     version: 1,
@@ -253,10 +211,10 @@ function preparedFact(
   operationId: string,
   change: FileChange,
   origin: FileMutationOrigin,
-): CurrentPreparedFact {
+): FileMutationPreparedFact {
   const before = change.beforeContent === null ? null : contentPolicy(change.beforeContent)
   const after = change.afterContent === null ? null : contentPolicy(change.afterContent)
-  const fact: CurrentPreparedFact = {
+  const fact: FileMutationPreparedFact = {
     type: "file.mutation.prepared",
     version: 2,
     actor: "flywheel",
@@ -273,53 +231,6 @@ function preparedFact(
   }
   parseFileMutationFact(fact)
   return fact
-}
-
-function changedFact(prepared: FileMutationPreparedFact, access: FileMutationAccessEvidence | null): FileMutationFact {
-  if (prepared.version === 2 && access) return {
-    type: "file.changed",
-    version: 4,
-    actor: "flywheel",
-    payload: { ...prepared.payload, ...access },
-  }
-  return prepared.version === 2 ? {
-    type: "file.changed",
-    version: 3,
-    actor: "flywheel",
-    payload: prepared.payload,
-  } : {
-    type: "file.changed",
-    version: 2,
-    actor: "flywheel",
-    payload: prepared.payload,
-  }
-}
-
-function artifactFact(prepared: FileMutationPreparedFact): FileMutationFact {
-  const after = prepared.payload.after
-  if (!after) throw new Error(`Cannot record an artifact without after evidence (${prepared.payload.mutationId})`)
-  const origin = prepared.version === 1 ? prepared.payload : prepared.payload.origin
-  if (!("toolUseId" in origin)) throw new Error("File snapshot artifact requires a tool origin")
-  return {
-    type: "file.artifact.recorded",
-    version: 2,
-    actor: "flywheel",
-    payload: {
-      mutationId: prepared.payload.mutationId,
-      artifactId: `file:${prepared.payload.mutationId}`,
-      ownerKind: "tool_call",
-      ownerId: origin.toolUseId,
-      artifactKind: "file_snapshot",
-      path: prepared.payload.path,
-      bytes: after.bytes,
-      sha256: after.sha256,
-      preview: after.preview,
-      metadata: {
-        changeKind: prepared.payload.changeKind,
-        displayPath: prepared.payload.displayPath,
-      },
-    },
-  }
 }
 
 function mutationText(content: FileMutationContent): string {

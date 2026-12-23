@@ -19,8 +19,6 @@ const STARTUP_STEPS = {
   "project-module-preparation": "Preparing project modules",
   "state-worker": "Starting project state worker",
   "workspace-state": "Preparing workspace state",
-  // Runs once on a store from an older release, for minutes on a large one.
-  "event-index": "Building event index",
   "stored-facts": "Upgrading stored facts",
   "event-store": "Opening event store",
   "sessions": "Opening sessions",

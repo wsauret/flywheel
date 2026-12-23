@@ -15,7 +15,7 @@ function pendingBashEntry(id = "bash-1"): ToolEntryType {
   return {
     kind: "tool",
     id,
-    name: "bash",
+    name: "bash", action: "shell_exec",
     presentation: { name: "Bash", detail: "bun run test" },
     status: "pending",
     timestamp: 1,
@@ -228,7 +228,7 @@ describe("tool entry execution output", () => {
     const block: ToolEntryType = {
       kind: "tool",
       id: "bash-streaming",
-      name: "bash",
+      name: "bash", action: "shell_exec",
       presentation: { name: "Bash", detail: "bun run test" },
       status: "streaming",
       timestamp: 1,
@@ -410,7 +410,7 @@ describe("tool entry execution output", () => {
     const block: ToolEntryType = {
       kind: "tool",
       id: "benchmark-1",
-      name: "benchmark",
+      name: "benchmark", action: "benchmark_run",
       presentation: { name: "Resume Benchmark", detail: "implementer-run" },
       status: "completed",
       timestamp: 1,
@@ -444,7 +444,7 @@ describe("tool entry execution output", () => {
     const block: ToolEntryType = {
       kind: "tool",
       id: "benchmark-long",
-      name: "benchmark",
+      name: "benchmark", action: "benchmark_run",
       presentation: { name: "Resume Benchmark", detail: "implementer-2026-08-08T04-50-28-280Z" },
       status: "completed",
       timestamp: 1,
@@ -477,7 +477,7 @@ describe("tool entry execution output", () => {
     const block: ToolEntryType = {
       kind: "tool",
       id: "benchmark-minimum",
-      name: "benchmark",
+      name: "benchmark", action: "benchmark_run",
       presentation: { name: "Resume Benchmark", detail: "long-result-id" },
       status: "completed",
       timestamp: 1,
@@ -497,7 +497,7 @@ describe("tool entry execution output", () => {
 
   it("hangs a standalone card's full wrapped detail under its first segment", async () => {
     const result = await renderToolEntry({
-      kind: "tool", id: "long-detail", name: "web", status: "completed", timestamp: 0,
+      kind: "tool", id: "long-detail", name: "web", action: "search", status: "completed", timestamp: 0,
       presentation: { name: "Tool", detail: "first segment ".repeat(6) + "visible-tail" },
     }, { width: 60 })
     try {
@@ -545,7 +545,7 @@ describe("tool entry execution output", () => {
     const { batch, createSignal } = await import("solid-js")
     const { createStore, reconcile } = await import("solid-js/store")
     const [block, setBlock] = createSignal<ToolEntryType>({
-      kind: "tool", id: "message", name: "message_session", status: "streaming", timestamp: 1,
+      kind: "tool", id: "message", name: "message_session", action: "ui_meta", status: "streaming", timestamp: 1,
       presentation: { name: "Message to", detail: "Chat · Release" },
     })
     const [streaming, setStreaming] = createStore({ [block().id]: { content: "Use the old parser" } })
@@ -571,7 +571,7 @@ describe("tool entry execution output", () => {
       setBlock({ ...block(), content: undefined, contentOmittedLines: 1 })
       await result.renderOnce()
       expect(hydrate).not.toHaveBeenCalled()
-      setBlock({ kind: "tool", id: "message", name: "message_session", status: "completed", timestamp: 1,
+      setBlock({ kind: "tool", id: "message", name: "message_session", action: "ui_meta", status: "completed", timestamp: 1,
         presentation: { name: "Message to", detail: "Chat · Release" }, invocationBodyOmittedBytes: 80 })
       await result.renderOnce()
       expect(hydrate).toHaveBeenCalledWith("tool:message")
@@ -582,7 +582,7 @@ describe("tool entry execution output", () => {
       await result.mockMouse.click(4, 0)
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("Hydrated message")
-      setBlock({ kind: "tool", id: "message", name: "message_session", status: "completed", timestamp: 1,
+      setBlock({ kind: "tool", id: "message", name: "message_session", action: "ui_meta", status: "completed", timestamp: 1,
         presentation: { name: "Message to", detail: "Chat · Release" }, content: "Not waiting on Release: it cannot answer now." })
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("Not waiting")
@@ -594,7 +594,7 @@ describe("tool entry execution output", () => {
 
   it.each(["error", "blocked"] as const)("keeps a message's %s outcome behind its arrow even when the call only waited", async (status) => {
     const block: ToolEntryType = {
-      kind: "tool", id: "message-outcome", name: "message_session", timestamp: 1, presentation: { name: "Message to", detail: "Chat · Release" },
+      kind: "tool", id: "message-outcome", name: "message_session", action: "ui_meta", timestamp: 1, presentation: { name: "Message to", detail: "Chat · Release" },
       ...(status === "error" ? { status, errorMessage: "Recipient finished" } : { status, statusMessage: "Message held" }),
     }
     const outcome = status === "error" ? "Recipient finished" : "Message held"

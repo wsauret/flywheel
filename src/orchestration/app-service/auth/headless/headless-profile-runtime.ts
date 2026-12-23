@@ -1,4 +1,5 @@
 import type { KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
+import { ensureEventLoopLagSampler } from "../../../../infra/diagnostics/event-loop-lag.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { NotificationEpisodeInput } from "../../../../infra/substrate/events/notification-episode.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
@@ -142,6 +143,8 @@ export async function withHeadlessProfileRuntime<T>(
   run: (deps: WorkflowDeps) => Promise<T>,
 ): Promise<T> {
   await using resources = new AsyncDisposableStack()
+  // The request timing facts of the run read the lag of this process.
+  resources.use(ensureEventLoopLagSampler())
   const usage = createHeadlessUsageAuthorityOwner(options.profile)
   const subscriptions = createHeadlessSubscriptionAdmission(options.moduleSelection, options.workflowPreparation.launcher)
   resources.defer(subscriptions.dispose)

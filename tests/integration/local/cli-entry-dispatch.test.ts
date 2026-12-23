@@ -16,9 +16,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../src/infra/substrate/store/event-store-types.js";
-import { resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js";
 import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlite-event-store.js";
 import { createConversationTree } from "../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js";
+import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state.js";
+import { testDirectories } from "../../helpers/directories.js";
 
 const ENTRY = join(import.meta.dir, "..", "..", "..", "src", "cli", "index.ts");
 
@@ -188,11 +189,13 @@ describe("the CLI entry's subcommand dispatch", () => {
   // A pipe holds 64 KiB. A reader that takes nothing for a second makes the
   // command wait on a full pipe, which a file or a fast reader never does.
   it.skipIf(process.platform === "win32")("hands a reader slower than the pipe every byte a command prints", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot));
+    const prepared = prepareWorkspaceState(testDirectories(projectRoot));
+    const store = createSqliteEventStore(prepared.dbFile);
     const tree = await createConversationTree({ conversationId: "conversation-1", sessionId: "session-1", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) });
     for (let index = 0; index < 200; index += 1) await tree.appendMessage({ kind: "user", content: `message ${index} ${"x".repeat(500)}` });
     await tree.dispose();
     store.close();
+    prepared.generation.release();
     const fast = await runEntry(["events", "search", "--json", "--limit", "0"]);
     expect(fast.exitCode).toBe(0);
     expect(fast.stdout.length).toBeGreaterThan(128 * 1024);

@@ -162,7 +162,7 @@ describe("bash watch", () => {
     expect(watchNoticeRow([end.key!], end.text)?.text).toBe(`The watched command exited with code 1 after ${/after (.+)\. It/.exec(end.text)?.[1]}. It delivered ${texts.length} events.\nunfinished`);
   });
 
-  it("names the deadline, five minutes by default, and a stop by a person as the way it ended", async () => {
+  it("names the deadline, five minutes by default, and a stop by a person or a pause as the way it ended", async () => {
     const defaulted = await launchWatch();
     const command = defaulted.registry.processCommand(defaulted.processId);
     expect((command?.deadlineAtMs ?? 0) - (command?.startedAtMs ?? 0)).toBe(300_000);
@@ -176,6 +176,14 @@ describe("bash watch", () => {
       watch: { processId: defaulted.processId, description: "tail -f app.log | grep --line-buffered ERROR", kind: "end" },
       text: expect.stringMatching(/^The watch was stopped by the person after .+\. It delivered 0 events\.$/),
     });
+
+    // So is the interrupt that paused the agent.
+    const paused = await launchWatch();
+    paused.registry.pause();
+    await waitUntil(() => paused.delivered.some(({ key }) => key?.endsWith(":end") === true));
+    const pausedEnd = paused.delivered.at(-1)!;
+    expect(pausedEnd.text).toStartWith("<watch_ended>");
+    expect(watchNoticeRow([pausedEnd.key!], pausedEnd.text)?.text).toMatch(/^The watch was stopped by the interrupt of this agent after .+\. It delivered 0 events\.$/);
 
     // Lines that a stop leaves in an open batch reach no event, and the
     // notice says where they start.

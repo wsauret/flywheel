@@ -19,7 +19,7 @@ describe("tool entry preview state", () => {
     const result = await renderToolEntry({
       kind: "tool",
       id: "skill-save",
-      name: "skill_manage",
+      name: "skill_manage", action: "ui_meta",
       presentation: resolveToolRowPresentation("skill_manage", { action: "save", name: "snowflake-cli-query" }, CWD).presentation,
       timestamp: Date.now(),
       ...outcome,
@@ -43,7 +43,7 @@ describe("tool entry preview state", () => {
     const result = await renderToolEntry({
       kind: "tool",
       id: "memory-failed",
-      name: "memory",
+      name: "memory", action: "ui_meta",
       presentation: resolveToolRowPresentation("memory", { action: "add", title: "Use Bun for project scripts" }, CWD).presentation,
       status: "error",
       errorMessage: "Memory limit reached",
@@ -62,7 +62,7 @@ describe("tool entry preview state", () => {
     const result = await renderToolEntry({
       kind: "tool",
       id: "skill-load-blocked",
-      name: "skill",
+      name: "skill", action: "file_read",
       presentation: resolveToolRowPresentation("skill", { action: "load", skill_id: "implementation" }, CWD).presentation,
       status: "blocked",
       statusMessage: "Waiting on approval",
@@ -98,7 +98,7 @@ describe("tool entry preview state", () => {
 
   it("keeps streaming input visible when its preview is expanded and restored", async () => {
     const result = await renderToolEntry({
-      kind: "tool", id: "input", name: "bash", status: "streaming", timestamp: 1,
+      kind: "tool", id: "input", name: "bash", action: "shell_exec", status: "streaming", timestamp: 1,
       presentation: { name: "Bash", detail: "bun run test" },
     }, { streamingToolText: { input: { content: `${"input line\n".repeat(20)}last line` } } })
     try {

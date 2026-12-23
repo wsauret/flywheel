@@ -47,8 +47,6 @@ import { runModelsDocumentJob } from "./models-document-job.js";
 import {
   hasValidModelLimits,
   modelMapIndex,
-  providerNamespaceIndex,
-  resolveLegacyRelationship,
   resolveModelMapRelationship,
   type RelationshipModel,
 } from "./model-relationships.js";
@@ -244,8 +242,6 @@ export function createModelsClient(
     settled: boolean;
   } | null = null;
   let documentIndexes = new WeakMap<AdmittedModelsDocument, {
-    readonly providerNamespaces: ReadonlyMap<string, string>;
-    readonly exactRelationships: Map<string, ReadonlyMap<string, RelationshipModel>>;
     readonly modelMap: ReadonlyMap<string, RelationshipModel>;
     readonly providerCatalogs: Map<string, {
       readonly rawRows: Iterator<RawModel>;
@@ -436,10 +432,6 @@ export function createModelsClient(
     let indexes = documentIndexes.get(admitted);
     if (!indexes) {
       indexes = {
-        providerNamespaces: admitted.relationshipAuthority === "legacy-provider-scan"
-          ? providerNamespaceIndex(admitted.document)
-          : new Map(),
-        exactRelationships: new Map(),
         modelMap: modelMapIndex(admitted.modelMap),
         providerCatalogs: new Map(),
       };
@@ -466,16 +458,7 @@ export function createModelsClient(
       const raw = next.value;
         const sourceIdentity = canonicalCatalogModelId(raw.id);
         let dataUse = sourceIdentity.dataUse;
-        const canonical = admitted.relationshipAuthority === "model-map"
-          ? resolveModelMapRelationship(indexes.modelMap, provider.id ?? providerKey, raw.id)
-          : resolveLegacyRelationship(
-              document,
-              indexes.providerNamespaces,
-              indexes.exactRelationships,
-              provider.id ?? providerKey,
-              raw.id,
-              sourceIdentity.modelId,
-            );
+        const canonical = resolveModelMapRelationship(indexes.modelMap, provider.id ?? providerKey, raw.id);
         if (canonical !== null) dataUse = sourceIdentity.dataUse;
         const npm = raw.provider?.npm ?? provider.npm;
         cached.rows.push(Object.freeze({

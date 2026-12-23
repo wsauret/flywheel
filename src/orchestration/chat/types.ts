@@ -102,7 +102,7 @@ export interface ChatSessionDeps {
   metricsWriter?: MetricsWriter
   /** Persists chat metadata (provider continuation token) outside the live
    *  entry so a later process can resume the same prompt-cache slot. */
-  onChatMetadata?: (patch: { providerConversationId?: string; seedContext?: string }) => void
+  onChatMetadata?: (patch: { providerConversationId?: string }) => void
   /** Receives generated session titles; the caller gates them against the
    *  durable label (a user-chosen name always wins). */
   onSessionName?: (labels: { label: string; shortLabel: string }) => void
@@ -116,7 +116,6 @@ export interface ChatSessionDeps {
    *  entirely (updateLabel's user-named gate is the durable backstop). */
   suppressTitleGeneration?: boolean
   initialProviderConversationId?: string
-  seedContext?: string
   /** Interval and notification config for the learning review.
    *  Absent means the review never spawns (tests). */
   reviewConfig?: CapturedModuleConfig

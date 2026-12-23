@@ -45,10 +45,6 @@ import { createChatTurnStops } from "../../session/control/chat-turn-stops.js"
 
 const log = Log.create({ service: "chat" })
 
-/** Remove after 2027-04-13, with the conversion that uses them. */
-const CHAT_SEED_CONTEXT_ENTRY_ID = "chat-seed-context"
-const RESTATED_SEED_CONTEXT = "Context that this session started with follows. It still applies."
-
 interface RunningChatTurn {
   readonly completion: ReturnType<typeof createChatInvocationCompletion>
   readonly lease: ChatTurnLease
@@ -213,12 +209,6 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     // does not re-seed the instruction. A maintenance start answers no
     // person, so module work owed to the next person's turn waits for one.
     if (startupPurpose === "interactive") await moduleHosts.beforeTurn()
-    // A chat that a build before 2026-10-14 seeded kept its seed context in
-    // the system prompt. Its first interactive turn now commits that context
-    // once as a turn of its own. Remove after 2027-04-13.
-    if (deps.seedContext && startupPurpose === "interactive") {
-      await deps.treeWriter.commitSystemTurn(`${RESTATED_SEED_CONTEXT}\n\n${deps.seedContext}`, CHAT_SEED_CONTEXT_ENTRY_ID)
-    }
     const preparatoryMaintenanceBuild = startupPurpose === "maintenance" && !turn.preparatoryContextBuilt
     const treeContext = await deps.treeWriter.buildContext(
       preparatoryMaintenanceBuild ? { allowAssistantTail: true } : undefined,

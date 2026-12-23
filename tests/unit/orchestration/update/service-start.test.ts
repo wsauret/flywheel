@@ -205,7 +205,7 @@ describe("a start that fails before it listens", () => {
   const SECOND = 1_000;
   const T0 = NOW_MS;
   const THROWN = { cause: "the account store cannot be opened", causeKind: "thrown" } as const;
-  const SETTLING = { cause: "the start lock's claim is empty", causeKind: "clears-itself", refusal: { kind: "claim-settling", path: "/scratch/serve.start.lock.reclaim" } } as const;
+  const HELD = { cause: "port 41000 is in use", causeKind: "clears-itself", refusal: { kind: "port-in-use", port: 41000 } } as const;
 
   /** One start of `executable` that begins at `beganAtMs` and fails at
    *  `failedAtMs`. A refusal takes its count back before it fails, as the
@@ -248,9 +248,9 @@ describe("a start that fails before it listens", () => {
 
   test("a refusal that clears by itself never parks, however long it lasts", async () => {
     for (let failedAt = T0; failedAt <= T0 + 20 * 60 * SECOND; failedAt += 15 * SECOND) {
-      expect(await failedStart(failedAt - 5 * SECOND, failedAt, SETTLING, { refused: true })).toBe("restart");
+      expect(await failedStart(failedAt - 5 * SECOND, failedAt, HELD, { refused: true })).toBe("restart");
     }
-    expect(startRecord().failing).toEqual({ since: T0, lastAt: T0 + 20 * 60 * SECOND, starts: 81, ...SETTLING });
+    expect(startRecord().failing).toEqual({ since: T0, lastAt: T0 + 20 * 60 * SECOND, starts: 81, ...HELD });
   });
 
   test("a start that begins more than a minute after the last failure of a streak that has not parked begins a new streak", async () => {
@@ -336,10 +336,10 @@ describe("a start that fails before it listens", () => {
     expect(await failedStart(T0 + 50 * SECOND, T0 + 130 * SECOND, THROWN)).toBe("park");
 
     const requested = T0 + 130 * SECOND + 10 * 60 * SECOND;
-    expect(await failedStart(requested, requested + SECOND, SETTLING, { refused: true })).toBe("restart");
+    expect(await failedStart(requested, requested + SECOND, HELD, { refused: true })).toBe("restart");
     // The failure is the latest, and the park stays the earlier one, so a
     // client that asked after the park keeps waiting.
-    expect(lastServiceStartFailure(userDataRoot)).toEqual({ lastAt: requested + SECOND, cause: SETTLING.cause, refusal: SETTLING.refusal, parked: { since: T0 + 130 * SECOND, lastAt: T0 + 130 * SECOND, starts: 2 } });
+    expect(lastServiceStartFailure(userDataRoot)).toEqual({ lastAt: requested + SECOND, cause: HELD.cause, refusal: HELD.refusal, parked: { since: T0 + 130 * SECOND, lastAt: T0 + 130 * SECOND, starts: 2 } });
 
     const later = requested + 5 * 60 * SECOND;
     expect(await failedStart(later, later + SECOND, THROWN)).toBe("park");
@@ -359,30 +359,6 @@ describe("a start that fails before it listens", () => {
     rmSync(join(versionsDir(userDataRoot), PREVIOUS.version, PREVIOUS.buildId), { recursive: true });
     expect(await failedStart(T0 + 190 * SECOND, T0 + 200 * SECOND, THROWN, failed)).toBe("park");
     expect(currentBuild()).toBe(`versions/${FAILED.version}/${FAILED.buildId}`);
-  });
-
-  test("a record of the previous shape reads the build that listened as proved, so it is counted and rolled back to", async () => {
-    // A build from before 2026-09-28 writes this shape. The case goes with
-    // its conversion after 2026-12-28.
-    writeFileSync(accountServeStartRecordPath(userDataRoot), `${JSON.stringify({ version: 1, listened: PREVIOUS, unlistened: { buildId: FAILED.buildId, starts: 2 } })}\n`);
-
-    expect(await start()).toBe("serve");
-    expect(startRecord()).toEqual({ version: 2, proved: PREVIOUS, unlistened: { buildId: FAILED.buildId, starts: 3 } });
-    expect(await start()).toBe("rolled-back");
-    expect(currentBuild()).toBe(`versions/${PREVIOUS.version}/${PREVIOUS.buildId}`);
-  });
-
-  test.each([
-    ["names the build that listened and a failing streak", { listened: PREVIOUS }, { proved: PREVIOUS }],
-    ["names no build that listened", {}, {}],
-  ] as const)("a record of the previous shape that %s keeps its streak and names only a build that listened as proved", async (_case, listened, proved) => {
-    // A build from before 2026-09-28 writes this shape. The case goes with
-    // its conversion after 2026-12-28.
-    const streak = { since: NOW_MS - 10 * SECOND, lastAt: NOW_MS - 5 * SECOND, starts: 1, ...THROWN };
-    writeFileSync(accountServeStartRecordPath(userDataRoot), `${JSON.stringify({ version: 1, ...listened, failing: streak })}\n`);
-
-    expect(await start()).toBe("serve");
-    expect(startRecord()).toEqual({ version: 2, ...proved, failing: streak, unlistened: { buildId: FAILED.buildId, starts: 1 } });
   });
 
   test("a fatal failure within a minute of the listen joins the lane's streak and restarts, and one after the start served its minute records nothing", async () => {

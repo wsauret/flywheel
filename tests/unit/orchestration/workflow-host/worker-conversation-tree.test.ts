@@ -167,7 +167,7 @@ describe("worker conversation tree", () => {
             const key = `${conversation.conversationId}:finished-tool`
             store.putInFlight(conversation.sessionId, "finalized-tool-result", key, {
               version: 2, conversationId: conversation.conversationId, toolUseId: "finished-tool", toolName: "read",
-              budgetExempt: true, registrationOrdinal: 0, content: [{ type: "text", text: "done" }], outcome: "ok",
+              budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "done" }], outcome: "ok",
             })
             const raw = store.readInFlight(conversation.sessionId, "finalized-tool-result")[0]!.raw
             await conversation.append({ kind: "assistant", content: [{ type: "tool_use", id: "finished-tool", name: "read", input: {} }] })
@@ -421,14 +421,12 @@ describe("worker conversation tree", () => {
     expect(afterReset).toEqual([body, body, null])
   })
 
-  // A build before 2026-10-14 kept the step task in the system prompt, so the
-  // tree that it seeded holds only the context. Remove after 2027-04-13.
-  it("restates the task once to a step whose tree an earlier build seeded without it", async () => {
-    const conversationId = "conv-worker-system-task"
+  // A held message can reach an agent before its brief commits. Crash recovery commits that message into the empty
+  // tree, which is then not fresh and still lacks the brief.
+  it("commits the brief once to an agent whose tree holds only a message that arrived before it", async () => {
+    const conversationId = "conv-worker-cut-before-brief"
     const tree = await memberTree(conversationId)
-    await tree.appendMessage({ kind: "user", content: "do the work", origin: "system" })
-    await tree.appendMessage({ kind: "assistant", content: [{ type: "text", text: "halfway there" }] })
-    await tree.appendMessage({ kind: "user", content: "continue" })
+    await tree.appendMessage({ kind: "user", content: "use the new parser", origin: "human" })
     await tree.dispose()
 
     const texts = async (): Promise<string[]> => {
@@ -436,9 +434,8 @@ describe("worker conversation tree", () => {
       await makeWorker(makeCapturingFactory(captured, "answer"))(makeStep(), attemptBrief("do the work", "step task"), undefined, conversationId)
       return captured[0]!.priorMessages.map((m) => typeof m.content === "string" ? m.content : m.content.map((b) => ("text" in b ? b.text : "")).join(""))
     }
-    const restated = "Your brief follows. It applies to all of the work above and to the rest of your work.\n\nstep task"
-    expect(await texts()).toEqual(["do the work", "halfway there", "continue", restated])
-    expect((await texts()).filter((text) => text === restated)).toHaveLength(1)
+    expect(await texts()).toEqual(["use the new parser", "step task"])
+    expect((await texts()).filter((text) => text === "step task")).toHaveLength(1)
   })
 
   it("resumes a step a person interrupted inside its own conversation: no task reseed, and the resume records its continuation", async () => {

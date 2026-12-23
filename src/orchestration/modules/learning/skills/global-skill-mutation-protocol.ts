@@ -1,12 +1,12 @@
-/** The filesystem protocol of one confirmed global skill operation.
+/** The filesystem protocol of one global skill operation.
  *
  *  Every mutation publishes a whole package, never one file into a live
- *  directory: the confirmed bytes are staged in the destination store, the
+ *  directory: the prepared bytes are staged in the destination store, the
  *  package the mutation replaces or moves is renamed into a hidden rollback
  *  location inside its own store, and the staged copy is published with one
  *  rename. Under the package locks the live package is revalidated against the
- *  plan's pre-state first, so two confirmed mutations of one package can never
- *  union into a package the user never approved.
+ *  plan's pre-state first, so two prepared mutations of one package can never
+ *  union into a package nobody planned.
  *
  *  Every state has one registry-visible package or none, and each step is
  *  resumable from the manifest, so a process that dies mid-publication leaves
@@ -26,9 +26,7 @@ import { packageDigestAt } from "./skill-package-planning.js";
 import { destinationMatchesPlan, outgoingDirOf, planStaleness } from "./skill-mutation-plan.js";
 import { openPendingAudit, type PendingAudit } from "./learning-journal.js";
 import {
-  manifestPath,
   advanceOperationManifest,
-  proposalPath,
   quarantineDir,
   rollbackDir,
   stagingDir,
@@ -68,7 +66,7 @@ export function runOperation(globalRoot: string, manifest: OperationManifest): O
 
   if (current.state === "claimed") {
     if (destinationMatchesPlan(current.plan)) {
-      advance("published", "the destination already held the confirmed package");
+      advance("published", "the destination already held the prepared package");
     } else {
       const refusal = stage(globalRoot, current);
       if (refusal) return abandon(globalRoot, current, refusal, pending);
@@ -110,7 +108,7 @@ function journalTransition(globalRoot: string, manifest: OperationManifest): Pen
   });
 }
 
-/** Give up on an operation that can no longer publish the confirmed package,
+/** Give up on an operation that can no longer publish the prepared package,
  *  putting the package it hid back where it was. */
 function abandon(
   globalRoot: string,
@@ -128,7 +126,7 @@ function abandon(
   return { outcome: { kind: "refused", error: detail }, pending };
 }
 
-/** Put the whole confirmed package on the destination's filesystem, after
+/** Put the whole prepared package on the destination's filesystem, after
  *  revalidating under the locks that the live package is still the one the plan
  *  was computed from. The publication that follows is then one rename. */
 function stage(globalRoot: string, manifest: OperationManifest): string | undefined {
@@ -137,7 +135,7 @@ function stage(globalRoot: string, manifest: OperationManifest): string | undefi
   if (refusal) return refusal;
   const staging = stagingDir(globalRoot, manifest.operationId);
   // A process that died mid-copy may have left part of the package here; the
-  // staged copy is the whole confirmed package or nothing.
+  // staged copy is the whole prepared package or nothing.
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
   for (const file of plan.outcome.package.files) writeFileUnder(staging, file.path, file.content);
@@ -145,13 +143,13 @@ function stage(globalRoot: string, manifest: OperationManifest): string | undefi
   return undefined;
 }
 
-/** Why the confirmed transition no longer applies to what is installed. */
+/** Why the planned transition no longer applies to what is installed. */
 function revalidate(plan: SkillMutationPlan): string | undefined {
   switch (planStaleness(plan)) {
     case undefined: return undefined;
     case "creation_conflict": return `A package named "${plan.name}" now exists where this change would create one. Resolve that conflict first.`;
-    case "base_absent": return `The package "${plan.name}" this change was confirmed for is no longer installed, so there is nothing to change.`;
-    case "base_moved": return `The package "${plan.name}" changed after it was confirmed. Prepare the change again and ask again.`;
+    case "base_absent": return `The package "${plan.name}" this change was prepared for is no longer installed, so there is nothing to change.`;
+    case "base_moved": return `The package "${plan.name}" changed after this change was prepared. Read it and issue the change again against what it holds now.`;
     case "move_conflict": return `A package already exists where "${plan.name}" would be published. Resolve that conflict first.`;
   }
 }
@@ -183,7 +181,7 @@ function publish(globalRoot: string, manifest: OperationManifest): string | unde
   }
   const staging = stagingDir(globalRoot, manifest.operationId);
   if (packageDigestAt(staging) !== plan.outcome.package.identity.sha256) {
-    return `The staged copy of "${plan.name}" is gone, so the change was rolled back. Ask again to apply it.`;
+    return `The staged copy of "${plan.name}" is gone, so the change was rolled back. Issue the change again to apply it.`;
   }
   mkdirSync(dirname(destination), { recursive: true });
   renameSync(staging, destination);
@@ -209,7 +207,7 @@ function restoreOutgoing(manifest: OperationManifest): string | undefined {
 }
 
 /** Drop the working state of a published operation. The hidden copy is removed
- *  only once the destination provably holds the confirmed package; otherwise it
+ *  only once the destination provably holds the prepared package; otherwise it
  *  is the only copy of it and is preserved instead. */
 function complete(globalRoot: string, manifest: OperationManifest): string | undefined {
   const plan = manifest.plan;
@@ -223,7 +221,7 @@ function complete(globalRoot: string, manifest: OperationManifest): string | und
     return undefined;
   }
   const kept = preserve(store, manifest.operationId, hidden);
-  return `the destination does not hold the confirmed package, so the copy it replaced is preserved at ${kept}`;
+  return `the destination does not hold the prepared package, so the copy it replaced is preserved at ${kept}`;
 }
 
 /** Move one directory into its store's quarantine area, where nothing reads it
@@ -235,18 +233,4 @@ function preserve(storeDir: string, operationId: string, dir: string): string {
   fsyncDirectory(dirname(kept));
   log.warn("global skill operation preserved a package it could not restore", { operationId, kept });
   return kept;
-}
-
-/** Forget one operation completely: its manifest and any working state. Only a
- *  never-confirmed operation is dropped this way; a terminal one is retained
- *  evidence in its own area. */
-export function forgetOperation(globalRoot: string, operationId: string): void {
-  rmSync(stagingDir(globalRoot, operationId), { recursive: true, force: true });
-  rmSync(manifestPath(globalRoot, operationId), { force: true });
-}
-
-/** Forget one proposal nobody confirmed. Nothing was staged for it, so the
- *  record is all there is. */
-export function forgetProposal(globalRoot: string, proposalId: string): void {
-  rmSync(proposalPath(globalRoot, proposalId), { force: true });
 }

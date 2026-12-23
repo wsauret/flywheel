@@ -158,6 +158,26 @@ describe("session auth profile authority", () => {
     await admission.dispose()
   })
 
+  test.each(["session.created", "session.auth.profile.selected"])("reads the mixed-case id that an earlier release recorded in %s without recording it again", async (recorded) => {
+    const root = makeTmpDir()
+    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    stores.push(store)
+    const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+    const fact = { aggregateId: "session:saved", timestamp: Date.parse(T1), actor: "flywheel", sessionId: "saved" } as const
+    store.append({ ...fact, type: "session.created", version: 6, payload: { ...minimalSession({ lastUpdated: T1, authProfileId: recorded === "session.created" ? "Work" : "default" }) } })
+    if (recorded !== "session.created") store.append({ ...fact, type: recorded, version: 1, payload: { authProfileId: "Work" } })
+    const before = store.read({ aggregateId: "session:saved" })
+
+    const resolution = auth({ availableProfiles: [{ id: "work", displayName: "Work" }] })
+    for (let admission = 0; admission < 2; admission += 1) {
+      expect(await ensureSessionAuthProfile({
+        manager: metadata, sessionId: "saved", authProfiles: { inspect: () => resolution },
+        materialize: async () => { throw new Error("a mixed-case id is no other profile") },
+      })).toEqual({ persistedId: "work", effectiveId: "work" })
+    }
+    expect(store.read({ aggregateId: "session:saved" })).toEqual(before)
+  })
+
   test("captures a legacy session profile once and projects it", async () => {
     const root = makeTmpDir()
     const store = createSqliteEventStore(resolveEventStoreDbFile(root))

@@ -10,7 +10,6 @@ import { createSqliteEventStore } from "../src/infra/substrate/store/sqlite-even
 import { factRowsChanged } from "../src/infra/substrate/store/sqlite-event-store-core.js"
 import { resolveEventStoreDbFile } from "../src/infra/platform/files/paths.js"
 import { installedWorkspaceMigrations } from "../src/orchestration/module-contract/module-catalog.js"
-import { migrateAgentInputAnswers } from "../src/orchestration/workspace-state/migrations/agent-input-answer.js"
 import { createSessionDetailProjection } from "../src/orchestration/app-service/projections/session-detail-projection.js"
 import { createTranscriptProjectionCache } from "../src/orchestration/app-service/projections/output/transcript-projection-cache.js"
 import { createOutputProjection } from "../src/orchestration/app-service/projections/output/output-projection.js"
@@ -79,7 +78,7 @@ export async function refreshOutputSeamCorpus(corpus: OutputSeamCorpus, manifest
   for (const [caseIndex, selection] of manifest.cases.entries()) {
     const source = corpus.cases[caseIndex]
     if (!source || source.id !== selection.id || source.source.kind !== selection.source.kind) throw new Error(`Corpus case ${caseIndex + 1} does not match manifest case ${selection.id}`)
-    const facts = source.source.kind === "extracted" && source.kind === "chat" ? convertedCorpusFacts(source, join(temporaryRoot, `conversion-${caseIndex + 1}`)) : source.facts
+    const facts = source.source.kind === "extracted" ? convertedCorpusFacts(source, join(temporaryRoot, `conversion-${caseIndex + 1}`)) : source.facts
     const corpusCase: CorpusCase = { ...source, facts, requests: corpusRequests(selection.id), artifacts: {} }
     const inlineFixture = selection.source.kind === "inline" ? outputSeamInlineFixtures[selection.source.fixtureId] : undefined
     const corruptPayloadBytes = inlineFixture && "corruptPayloadBytes" in inlineFixture && typeof inlineFixture.corruptPayloadBytes === "string" ? inlineFixture.corruptPayloadBytes : undefined
@@ -92,12 +91,11 @@ export async function refreshOutputSeamCorpus(corpus: OutputSeamCorpus, manifest
   return { version: corpus.version, generatedAt: "deterministic", cases }
 }
 
-/** The case's facts after the stored-facts conversions and the agent input
- *  conversion, which a store runs in this order when it opens. Inline cases
- *  keep their facts: each one is a deliberate historical or malformed shape.
- *  A case keeps only its own rows, each converted in place. A pass can add
- *  rows after them, such as the parent chat that workflow adoption creates
- *  and its own markers, and those are not the case's facts. */
+/** The case's facts after the stored-facts conversions, which a store runs
+ *  when it opens. Inline cases keep their facts: each one is a deliberate
+ *  historical or malformed shape. A case keeps only its own rows, each
+ *  converted in place. A pass adds its own markers after them, and those are
+ *  not the case's facts. */
 function convertedCorpusFacts(corpusCase: CorpusCase, root: string): EventStoreAppend[] {
   const projectRoot = join(root, "project")
   const accountHome = join(root, "home")
@@ -107,8 +105,7 @@ function convertedCorpusFacts(corpusCase: CorpusCase, root: string): EventStoreA
   const dbFile = resolveEventStoreDbFile(projectRoot)
   const writer = createSqliteEventStore(dbFile)
   try { writer.appendBatch(corpusCase.facts) } finally { writer.close() }
-  for (const migration of installedWorkspaceMigrations("stored-facts", false, undefined, { dbFile, directories })) migration.run({ dbFile, directories })
-  migrateAgentInputAnswers(dbFile)
+  for (const migration of installedWorkspaceMigrations("stored-facts")) migration.run({ dbFile, directories })
   const reader = createSqliteEventStore(dbFile)
   try {
     const converted = reader.read().filter((fact) => fact.position <= corpusCase.facts.length)
@@ -135,42 +132,6 @@ function corpusRequests(id: string): CorpusCase["requests"] {
   return {
     history: { anchor: { kind: "tail" }, maxEntries: 12 },
     range: { anchor: { kind: "tail" }, maxBlocks: workflowWorkers ? 16 : 12, maxBytes: 32_768 },
-  }
-}
-
-/** Writes canonical corpus facts in the historical shape accepted by the current production projection. The committed facts remain unchanged. */
-export function appendOutputSeamCorpusFacts(store: { appendBatch: (events: readonly EventStoreAppend[]) => StoredFact[] }, corpusCase: CorpusCase): void {
-  store.appendBatch(corpusCase.facts.map(projectableCorpusFact))
-}
-
-function projectableCorpusFact(fact: EventStoreAppend): EventStoreAppend {
-  if (fact.type !== "workflow.control.initialized" || fact.version !== 1) return fact
-  const control = object(sanitizable(fact.payload.control))
-  const identity = object(control.definitionIdentity)
-  if (!Array.isArray(identity.stepDefinitions)) throw new Error("Legacy corpus workflow identity has no step definitions")
-  const bindings = identity.stepDefinitions.map((value) => {
-    const step = object(value)
-    if (typeof step.definitionId !== "string" || typeof step.sha256 !== "string") throw new Error("Legacy corpus workflow identity has an invalid step definition")
-    return { bindingId: step.definitionId, sha256: step.sha256 }
-  })
-  if (!Array.isArray(control.attempts)) throw new Error("Legacy corpus workflow control has no attempts")
-  const attempts = control.attempts.map((value) => {
-    const attempt = object(value)
-    const { reads: _reads, ...currentAttempt } = attempt
-    return currentAttempt
-  })
-  const { stepDefinitions: _stepDefinitions, ...commonIdentity } = identity
-  return {
-    ...fact,
-    version: 2,
-    payload: {
-      ...fact.payload,
-      control: {
-        ...control,
-        attempts,
-        definitionIdentity: { ...commonIdentity, bindings, personas: [] },
-      },
-    },
   }
 }
 
@@ -325,8 +286,8 @@ function replaceAliases(value: string, aliases: ReadonlyMap<string, string>): st
 function aliasFor(aliases: ReadonlyMap<string, string>, source: string): string { return aliases.get(source) ?? source }
 
 async function projectArtifacts(corpusCase: CorpusCase, requested: readonly string[], directory: string, corruptPayloadBytes?: string): Promise<SanitizableDictionary> {
-  let store = openOutputSeamCorpus(corpusCase, directory)
-  store.close()
+  let store = createSqliteEventStore(join(directory, "facts.sqlite"))
+  try { store.appendBatch(corpusCase.facts) } finally { store.close() }
   // Tool rows retain the supplied execution directory, including any symlink spelling.
   const root = realpathSync(directory)
   const path = join(root, "facts.sqlite")
@@ -385,20 +346,6 @@ async function projectArtifacts(corpusCase: CorpusCase, requested: readonly stri
     }
     return normalizeProjectionRoot(artifacts, root)
   } finally { store.close() }
-}
-
-/** Opens frozen bytes through the installed conversions before reading current member output. */
-export function openOutputSeamCorpus(corpusCase: CorpusCase, root: string) {
-  const dbFile = join(root, "facts.sqlite")
-  const store = createSqliteEventStore(dbFile)
-  appendOutputSeamCorpusFacts(store, corpusCase)
-  if (corpusCase.kind !== "workflow") return store
-  store.close()
-  const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "home"), userDataRoot: join(root, "home", ".flywheel") }
-  mkdirSync(directories.userDataRoot, { recursive: true })
-  for (const migration of installedWorkspaceMigrations("stored-facts", false, undefined, { dbFile, directories })) migration.run({ dbFile, directories })
-  migrateAgentInputAnswers(dbFile)
-  return createSqliteEventStore(dbFile)
 }
 
 /** The view of the workflow agent whose conversation holds the most blocks. */

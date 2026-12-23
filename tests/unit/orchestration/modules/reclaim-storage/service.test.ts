@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
+import * as fs from "node:fs"
 import { refusingProfileStore } from "../../../../helpers/module-kernel.js"
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { AccountService } from "../../../../../src/orchestration/app-service/account/account-service.js"
-import { AUTOMATIC_CONVERSION_MAX_STORE_BYTES, createProjectStorage, createStorageReclaims, type StorageReclaimHost } from "../../../../../src/orchestration/app-service/account/projects/project-storage.js"
+import { AUTOMATIC_CONVERSION_MAX_LIVE_BYTES, createProjectStorage, createStorageReclaims, type StorageReclaimHost } from "../../../../../src/orchestration/app-service/account/projects/project-storage.js"
 import type { NotificationEpisodeInput } from "../../../../../src/infra/substrate/events/notification-episode.js"
 import type { StorageReclaimOutcome } from "../../../../../src/protocol/store-reclaim.js"
 import { createStorageService } from "../../../../../src/orchestration/modules/reclaim-storage/service.js"
@@ -62,8 +63,15 @@ function reclaims() {
   return { host: open(), open, reopenHosts, closes, ended, reopened, secondReopen: secondReopen.promise }
 }
 
-/** A store from an older release, small enough to convert by itself. */
-const olderStore = { storeBytes: AUTOMATIC_CONVERSION_MAX_STORE_BYTES - 1, reclaimableBytes: 0, supersededBytes: 0, liveBytes: 4096, incremental: false }
+/** A store from an older release that converts by itself: its file is large,
+ *  and little of it is live. */
+const olderStore = { storeBytes: 2 * AUTOMATIC_CONVERSION_MAX_LIVE_BYTES, reclaimableBytes: 0, supersededBytes: 0, liveBytes: 4096, incremental: false }
+
+/** What the system answers for a volume with `freeBytes` free. */
+function volume(freeBytes: number): fs.StatsFs {
+  return { type: 0, bsize: 1, frsize: 1, blocks: freeBytes, bfree: freeBytes, bavail: freeBytes, files: 0, ffree: 0 }
+}
+const roomyVolume = volume(1024 ** 4)
 
 async function capturedLog<T>(work: () => Promise<T>): Promise<{ readonly value: T; readonly records: readonly DebugLogRecordInput[] }> {
   const records: DebugLogRecordInput[] = []
@@ -117,15 +125,15 @@ describe("the storage module service", () => {
     expect(run.closes).toEqual(["/work/alpha", "/work/alpha"])
   })
 
-  test("an idle project converts a small store from an older release once per open through the command's run, with no notification", async () => {
+  test("an idle project converts a store from an older release once per open through the command's run, with no notification", async () => {
     const run = reclaims()
     const path = join(temporary("flywheel-storage-convert-"), "flywheel.sqlite")
     const storage = createProjectStorage(path, run.host)
     storage.report(olderStore)
 
     const { value: converted, records } = await capturedLog(async () => {
-      const started = storage.convertIfSmall()
-      expect(storage.convertIfSmall()).toBe(false)
+      const started = storage.convertOlderStore()
+      expect(storage.convertOlderStore()).toBe(false)
       run.ended.resolve({ kind: "reclaimed", beforeBytes: olderStore.storeBytes, afterBytes: 1024 ** 3, rowsDeleted: 0 })
       run.reopened.resolve()
       await Bun.sleep(1)
@@ -147,27 +155,29 @@ describe("the storage module service", () => {
     expect(view.created.view().lastReclaim).toMatchObject({ outcome: { kind: "reclaimed" } })
     // That open tries no conversion of its own, so a refused run never loops.
     reopened.report(olderStore)
-    expect(reopened.convertIfSmall()).toBe(false)
+    expect(reopened.convertOlderStore()).toBe(false)
     expect(run.closes).toHaveLength(1)
     // A later open of the project tries again.
     const later = createProjectStorage(path, run.open())
     later.report(olderStore)
-    expect(later.convertIfSmall()).toBe(true)
+    expect(later.convertOlderStore()).toBe(true)
     expect(run.closes).toHaveLength(2)
     await run.secondReopen
   })
 
   test.each([
-    ["a store at 2 GiB", { ...olderStore, storeBytes: AUTOMATIC_CONVERSION_MAX_STORE_BYTES }],
-    ["a store already in incremental mode", { ...olderStore, incremental: true }],
-    ["a disk short of the space a VACUUM needs", { ...olderStore, liveBytes: Number.MAX_SAFE_INTEGER / 4 }],
-  ])("no conversion starts for %s, and the open tries none again", (_case, declined) => {
+    ["a store with 8 GiB of live data", { ...olderStore, liveBytes: AUTOMATIC_CONVERSION_MAX_LIVE_BYTES }, roomyVolume],
+    ["a store already in incremental mode", { ...olderStore, incremental: true }, roomyVolume],
+    ["a disk short of the space a VACUUM needs", olderStore, volume(olderStore.liveBytes)],
+  ])("no conversion starts for %s, and the open tries none again", (_case, declined, disk) => {
+    using statfs = spyOn(fs, "statfsSync").mockReturnValue(disk)
     const run = reclaims()
     const storage = createProjectStorage(join(temporary("flywheel-storage-convert-"), "flywheel.sqlite"), run.host)
     storage.report(declined)
-    expect(storage.convertIfSmall()).toBe(false)
+    expect(storage.convertOlderStore()).toBe(false)
+    statfs.mockReturnValue(roomyVolume)
     storage.report(olderStore)
-    expect(storage.convertIfSmall()).toBe(false)
+    expect(storage.convertOlderStore()).toBe(false)
     expect(run.closes).toEqual([])
   })
 

@@ -14,8 +14,6 @@ export interface EventRow {
   actor: string
   session_id: string
   run_id: string | null
-  parent_event_id: string | null
-  caused_by_event_id: string | null
   payload: string
 }
 
@@ -31,8 +29,6 @@ export function rowToStoredFact(row: EventRow): StoredFact {
     actor: row.actor,
     sessionId: row.session_id,
     ...(row.run_id ? { runId: row.run_id } : {}),
-    ...(row.parent_event_id ? { parentEventId: row.parent_event_id } : {}),
-    ...(row.caused_by_event_id ? { causedByEventId: row.caused_by_event_id } : {}),
     payload: parsePayload(row),
   }
 }

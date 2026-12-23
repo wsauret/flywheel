@@ -7,7 +7,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
-import { WORKSPACE_STATE_EPOCH } from "../../../src/orchestration/workspace-state/workspace-state-retirement.js"
+import { WORKSPACE_STATE_EPOCH } from "../../../src/orchestration/workspace-state/workspace-state-generation.js"
 import { manifestPath } from "../../../src/orchestration/modules/learning/skills/skill-operation-manifest.js"
 import { ownedSkillStoreDirs } from "../../../src/workflows/skills/skills.js"
 import { SqliteVmDriver } from "../workflows/vm/_sqlite-vm-driver.js"
@@ -221,7 +221,7 @@ describe("workflow verification and optional capabilities", () => {
     fs.cpSync(path.join(import.meta.dir, "../../fixtures/workflow-project"), path.join(projectRoot, ".flywheel"), { recursive: true })
     const userDataRoot = path.join(accountHome, ".flywheel")
     fs.mkdirSync(userDataRoot, { recursive: true })
-    fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), 'features = ["skills"]\n')
+    fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), 'disabled_modules = ["learning", "workflows"]\n')
     // Reconciliation quarantines this undecodable operation record, so its
     // survival is the observable of a command that reconciled nothing.
     const staleRecord = manifestPath(ownedSkillStoreDirs({ projectRoot, userDataRoot }).user, "a".repeat(64))

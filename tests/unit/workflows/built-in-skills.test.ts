@@ -39,6 +39,7 @@ const EXPECTED_IDS = [
   "elegance-review-principles",
   "experiment-charter",
   "experiment-finalize",
+  "image-generation",
   "implementation",
   "implementation-planning",
   "interface-design",

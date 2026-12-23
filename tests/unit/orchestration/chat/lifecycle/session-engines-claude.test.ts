@@ -12,6 +12,7 @@ import type { AgentOptions } from "../../../../../src/orchestration/agent-runtim
 import { hostKey, type HostRegistry } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/host-registry.js"
 import type { AgentHost } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/host.js"
 import { createClaudeAgentSdkClient } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/client.js"
+import { noAccountRequests } from "../../../../helpers/account-requests.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { testCapabilityModules, testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js"
 import { asModelClient } from "../../agent-runtime/_model-client.js"
@@ -125,7 +126,7 @@ function session(initial: readonly ResolvedRole[]) {
     resolveRoles: async (): Promise<ResolvedRoles> => new Map([["chat", { roleId: "chat", model: "gpt-5.5", effort: "medium" }], ...roles.map((role): [string, ResolvedRole] => [role.roleId, role])]),
     prepareRequest: (options, preparation) => prepareRunRequest({
       ...preparation,
-      options: { captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {}, ...options, runtimeSurfaces: options.runtimeSurfaces ?? {}, moduleSelection: testCapabilityModules },
+      options: { captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {}, ...options, runtimeSurfaces: { accountRequests: noAccountRequests, ...options.runtimeSurfaces }, moduleSelection: testCapabilityModules },
       definitions: repoDefinitions(),
       captureModelRuntime: async () => ({ generation: createLLMClient, createLLMClient }),
       createRunner: () => { throw new Error("a pre-start builds no run") },

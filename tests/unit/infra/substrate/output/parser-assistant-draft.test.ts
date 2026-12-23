@@ -303,7 +303,7 @@ describe("RuntimeEventProjector — assistant draft reconciliation", () => {
   it("settling signed thinking completes its block without ending the live thinking phase", () => {
     parser.dispatch({
       type: "model.content.delta",
-      data: { type: "model.content.delta", delta: { type: "thinking_complete", thinking: "Weigh the options.", provisional_block_key: "provisional" }, block_key: "entry:0" },
+      data: { type: "model.content.delta", delta: { type: "thinking_complete", thinking: "Weigh the options." }, block_key: "entry:0" },
     }, 1000);
     expect(projector.streamPhase).toBe("thinking");
 

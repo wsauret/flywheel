@@ -3,6 +3,7 @@ import { createSignal, Show } from "solid-js"
 import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS } from "../controls/icons.js"
+import { ModuleCounts } from "./counts/module-counts.js"
 import { SessionList } from "./session-list.js"
 import { useSessionActions } from "./session-actions.js"
 import { Sheet, SheetOrigin } from "../sheets/sheet.js"
@@ -34,15 +35,18 @@ export function SessionsSheet() {
         </button>
       }
     >
-      <input
-        class="sheet-search"
-        type="search"
-        placeholder="Search chats"
-        aria-label="Search chats"
-        value={filter()}
-        onInput={(event) => setFilter(event.currentTarget.value)}
-        data-autofocus={searchFirst ? true : undefined}
-      />
+      <div class="sheet-search-row">
+        <input
+          class="sheet-search"
+          type="search"
+          placeholder="Search chats"
+          aria-label="Search chats"
+          value={filter()}
+          onInput={(event) => setFilter(event.currentTarget.value)}
+          data-autofocus={searchFirst ? true : undefined}
+        />
+        <ModuleCounts />
+      </div>
       <div role="listbox" aria-label="Chats" tabIndex={-1} data-autofocus={searchFirst ? undefined : true}>
         <SessionList
           sessions={client.state().sessions}

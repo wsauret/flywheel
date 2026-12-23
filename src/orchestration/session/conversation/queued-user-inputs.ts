@@ -19,12 +19,10 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
  *  in the commit that makes the message durable, and crash recovery restores
  *  whatever was never committed (ARCH-SUBSTRATE-024). */
 export const QUEUED_USER_INPUT_IN_FLIGHT_KIND = "chat.queued_user_input"
-export const RETAINED_INPUT_GAP_IN_FLIGHT_KIND = "chat.retained_input_gap"
 
 const log = Log.create({ service: "queued-user-inputs" })
 
 export interface QueuedUserInput extends ChatInput {
-  readonly retainedGap?: true
   /** Absent on held input written before explicit human provenance. */
   readonly origin?: "human"
   /** The in-flight cell key, minted at dispatch. Doubles as the recovered
@@ -128,8 +126,8 @@ export async function holdQueuedUserInput(
 
 /** Retires one cell outside an append: the user recalled the queued message
  *  back into the editor, so there is no commit for the retirement to ride. */
-export async function dropQueuedUserInput(writer: AsyncEventWriter, sessionId: string, key: string, retainedGap = false): Promise<void> {
-  await writer.dropInFlight(sessionId, retainedGap ? RETAINED_INPUT_GAP_IN_FLIGHT_KIND : QUEUED_USER_INPUT_IN_FLIGHT_KIND, key)
+export async function dropQueuedUserInput(writer: AsyncEventWriter, sessionId: string, key: string): Promise<void> {
+  await writer.dropInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND, key)
 }
 
 /** Decodes one queued human input without accepting another in-flight kind. */
@@ -167,9 +165,7 @@ export function decodeQueuedUserInputCell(row: InFlightRecord, sessionId: string
  *  `hydrateHeldAttachments`. */
 export function decodeHeldInput(row: InFlightRecord): QueuedUserInput | { readonly unreadable: "text" | "producer" } {
   if (typeof row.payload.text !== "string") return { unreadable: "text" }
-  // A cell held before attachments had a name for text files spelled the
-  // field `images`; it decodes as the same attachments.
-  const attachments = decodeAttachments(row.payload.attachments ?? row.payload.images)
+  const attachments = decodeAttachments(row.payload.attachments)
   const invocation = decodeInvocation(row.payload.invocation)
   const submissionIds = Array.isArray(row.payload.submissionIds)
     ? row.payload.submissionIds.filter((value): value is string => typeof value === "string" && value.length > 0)
@@ -190,27 +186,14 @@ export function decodeHeldInput(row: InFlightRecord): QueuedUserInput | { readon
 function decodeProducer(value: unknown): UserInputProducer | undefined {
   if (typeof value !== "object" || value === null || !("kind" in value)) return undefined
   if (value.kind === "human") return { kind: "human" }
-  if (value.kind === "session") {
-    const sessionId = "sessionId" in value ? value.sessionId : undefined
-    const conversationId = "conversationId" in value ? value.conversationId : undefined
-    const toolUseId = "toolUseId" in value ? value.toolUseId : undefined
-    const hop = "hop" in value ? value.hop : undefined
-    if (!nonEmpty(sessionId) || !nonEmpty(conversationId) || !nonEmpty(toolUseId) || typeof hop !== "number" || !Number.isInteger(hop) || hop < 0) return undefined
-    // A cell held before the message tool carries no envelope.
-    if (!("envelope" in value)) return { kind: "session", sessionId, conversationId, toolUseId, hop }
-    const envelope = decodeEnvelope(value.envelope)
-    return envelope ? { kind: "session", sessionId, conversationId, toolUseId, hop, envelope } : undefined
-  }
-  // A cell held before session messages names a parent's message with a
-  // `parent-agent` producer. It reads as the session producer of that parent
-  // with hop 0. Remove this conversion after 2027-04-03, when no store holds
-  // such a cell.
-  if (value.kind !== "parent-agent") return undefined
-  const parentSessionId = "parentSessionId" in value ? value.parentSessionId : undefined
-  const parentConversationId = "parentConversationId" in value ? value.parentConversationId : undefined
-  const authorizingToolCallId = "authorizingToolCallId" in value ? value.authorizingToolCallId : undefined
-  if (!nonEmpty(parentSessionId) || !nonEmpty(parentConversationId) || !nonEmpty(authorizingToolCallId)) return undefined
-  return { kind: "session", sessionId: parentSessionId, conversationId: parentConversationId, toolUseId: authorizingToolCallId, hop: 0 }
+  if (value.kind !== "session") return undefined
+  const sessionId = "sessionId" in value ? value.sessionId : undefined
+  const conversationId = "conversationId" in value ? value.conversationId : undefined
+  const toolUseId = "toolUseId" in value ? value.toolUseId : undefined
+  const hop = "hop" in value ? value.hop : undefined
+  const envelope = "envelope" in value ? decodeEnvelope(value.envelope) : undefined
+  if (!nonEmpty(sessionId) || !nonEmpty(conversationId) || !nonEmpty(toolUseId) || typeof hop !== "number" || !Number.isInteger(hop) || hop < 0 || !envelope) return undefined
+  return { kind: "session", sessionId, conversationId, toolUseId, hop, envelope }
 }
 
 function decodeEnvelope(value: unknown): SessionMessageEnvelope | undefined {
@@ -244,9 +227,9 @@ export async function readWorkflowQueuedUserInputs(store: AsyncEventStateReadSur
 export async function readUnreadMessages(store: AsyncEventStateReadSurface, sessionId: string): Promise<QueuedUserInputCell[]> {
   const cells: QueuedUserInputCell[] = []
   const sources = await sessionMessageSources(store).replay()
-  for (const row of await readHeldInputRows(store, sessionId, [QUEUED_USER_INPUT_IN_FLIGHT_KIND, RETAINED_INPUT_GAP_IN_FLIGHT_KIND])) {
-    const cell = decodeQueuedUserInputCell(row.kind === RETAINED_INPUT_GAP_IN_FLIGHT_KIND ? { ...row, kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND } : row, sessionId)
-    if (cell) cells.push(recoveredInput(row.kind === RETAINED_INPUT_GAP_IN_FLIGHT_KIND ? { ...cell, retainedGap: true } : cell, sources))
+  for (const row of await readHeldInputRows(store, sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)) {
+    const cell = decodeQueuedUserInputCell(row, sessionId)
+    if (cell) cells.push(recoveredInput(cell, sources))
   }
   return cells
 }

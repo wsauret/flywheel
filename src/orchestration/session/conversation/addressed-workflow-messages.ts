@@ -3,7 +3,7 @@ import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightRecord } fro
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { ChatInput } from "../../../infra/substrate/events/chat-input.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
-import { currentAddresses, HeldMessageAddressesSchema, type StoredAddressedAddendum, type WorkflowMessageAddress } from "../../../workflows/context-bundle/context-facts.js"
+import { MessageAddressesSchema, type StoredAddressedAddendum, type WorkflowMessageAddress } from "../../../workflows/context-bundle/context-facts.js"
 import { isStoredAttachment, stageStoredAttachments, type StoredAttachment } from "../../../infra/substrate/stored-images.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { startedAgents } from "../../../workflows/vm/host/host-commit-controller.js"
@@ -57,7 +57,7 @@ const unreadable = coalesceRepeats<{ readonly sessionId: string; readonly key: s
   repeated: (_key, repeats) => log.warn("unreadable addressed workflow message kept in place", { ...repeats.events[0], repeats: repeats.count, windowMs: repeats.windowMs }),
 })
 
-const decodeAddresses = Schema.decodeUnknownOption(HeldMessageAddressesSchema, { onExcessProperty: "error" })
+const decodeAddresses = Schema.decodeUnknownOption(MessageAddressesSchema, { onExcessProperty: "error" })
 
 /** Holds one addressed message durably under `key` before any agent reads it. */
 export async function holdAddressedWorkflowMessage(writer: AsyncEventWriter, sessionId: string, key: string, input: ChatInput, address: WorkflowDeliveryAddress): Promise<void> {
@@ -74,7 +74,7 @@ function decodeHeld(row: InFlightRecord): HeldAddressedMessage | undefined {
   const input = decodeHeldInput(row)
   const addressedTo = decodeAddresses(row.payload.addressedTo)
   if ("unreadable" in input || addressedTo._tag === "None" || input.text.length === 0) return undefined
-  return { input, addressedTo: currentAddresses(addressedTo.value), raw: row.raw }
+  return { input, addressedTo: addressedTo.value, raw: row.raw }
 }
 
 /** The addressed messages that a workflow holds, in the order they were

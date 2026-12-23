@@ -312,8 +312,8 @@ export function renderImplementReport(
     "- Trap classifications compare the agent diff and final handoff against each manifest catch criterion. Tasks without traps do not call the trap judge.",
     "- Quality is wins-losses-ties from randomized blinded pairwise diff judging. Functional correctness is measured by acceptance tests.",
     "- Candidate cost and tokens come from durable run accounting. Judge calls are excluded. Latency includes model and tool time.",
-    `- Unsuccessful cell attempts: ${counts.unsuccessfulAttempts}. Every attempt that produced no run record is recorded in attempts.jsonl and retried by --resume.`,
-    `- Failed judge calls: ${counts.failedJudgeCalls}. Failed calls remain in judge-attempts.jsonl, are excluded from trap and quality tallies, and retry under --rescore.`,
+    `- Unsuccessful cell attempts: ${counts.unsuccessfulAttempts}. Every attempt that produced no run record is recorded in events.jsonl and retried by --resume.`,
+    `- Failed judge calls: ${counts.failedJudgeCalls}. Failed calls remain in events.jsonl, are excluded from trap and quality tallies, and retry under --rescore.`,
     judgeOverheadNote(counts),
     "",
   ].join("\n");

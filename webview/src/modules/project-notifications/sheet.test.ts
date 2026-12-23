@@ -15,7 +15,7 @@ const build = await Bun.build({
 if (!build.success) throw new Error(build.logs.map(String).join("\n"))
 const javascript = build.outputs.find(output => output.kind === "entry-point")
 if (!javascript) throw new Error("SSR build produced no JavaScript entry point")
-const { renderBadge, renderNotifications, runNotificationAction }: typeof import("./sheet-fixture.js") = await importBuiltModule(javascript)
+const { renderCount, renderNotifications, runNotificationAction }: typeof import("./sheet-fixture.js") = await importBuiltModule(javascript)
 
 test("resolution keeps the notification article and current actions until dismissal", async () => {
   const { mountSemanticRows } = await loadSemanticRowsFixture<typeof import("./semantic-rows-fixture.js")>(new URL("semantic-rows-fixture.tsx", import.meta.url))
@@ -91,13 +91,12 @@ test("a usage notification opens the client's usage surface", () => {
   assert.deepEqual(runNotificationAction({ kind: "open-usage" }), [["usage"]])
 })
 
-test("the toolbar badge counts unresolved visible episodes and is absent with none", () => {
+test("the count beside the search names unresolved visible episodes as alerts and is absent with none", () => {
   const episode = (id: string) => ({ id, sourceId: `source-${id}`, title: id, message: id, severity: "warning" as const, action: { kind: "open-settings" as const }, createdAt: 10, expiresAt: Number.MAX_SAFE_INTEGER })
-  assert.match(renderBadge([episode("one"), episode("two")]), /title="2 notifications"/)
-  const single = renderBadge([episode("open"), { ...episode("fixed"), resolvedAt: 11 }])
-  assert.match(single, /title="1 notification"/)
-  assert.match(single, /toolbar-badge-warning/)
-  assert.doesNotMatch(renderBadge([]), /toolbar-badge/)
-  assert.doesNotMatch(renderBadge([{ ...episode("gone"), dismissedAt: 11 }]), /toolbar-badge/)
-  assert.doesNotMatch(renderBadge([{ ...episode("fixed"), resolvedAt: 11 }]), /toolbar-badge/)
+  const text = (...episodes: Parameters<typeof renderCount>[0][number][]) => renderCount(episodes).replace(/<[^>]*>/g, "").trim()
+  assert.equal(text(episode("one"), episode("two")), "2 Alerts")
+  assert.equal(text(episode("open"), { ...episode("fixed"), resolvedAt: 11 }), "1 Alert")
+  assert.equal(text(), "")
+  assert.equal(text({ ...episode("gone"), dismissedAt: 11 }), "")
+  assert.equal(text({ ...episode("fixed"), resolvedAt: 11 }), "")
 })

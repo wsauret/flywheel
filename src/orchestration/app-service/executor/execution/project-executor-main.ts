@@ -11,7 +11,6 @@ import { createProcessWatchdog, type ProcessWatchdog } from "../../../../infra/s
 import { createInternalProcessSubchannel } from "../../../../infra/process/channels/internal-process-subchannel.js"
 import { connectPersistentProcessBridge } from "../../../../infra/supervision/persistent/persistent-process-bridge.js"
 import { connectProjectStateChannel } from "../../project-state/project-state-channel.js"
-import { startReleaseMemorySampler } from "../../../../infra/diagnostics/startup-trace.js"
 import { ensureProcessMemorySampler } from "../../../../infra/process/kernel/process-memory.js"
 import { heldProjectionCounts } from "../../../../infra/substrate/projection/projection-registry.js"
 import { serveProjectExecutionChannel } from "../project-execution-channel.js"
@@ -91,8 +90,7 @@ export async function runProjectExecutorMain(): Promise<void> {
   // while a command or a turn of this executor can still run.
   const releaseProject = await registerProjectExecutor(init.directories.projectRoot, serveLaneFor(process.execPath), init.accountPid)
   const endpoints = new Map<ProjectExecutorEndpointKind, ReattachableProcessEndpoint<unknown, unknown>>()
-  const memorySampler = startReleaseMemorySampler({ role: "project-executor" })
-  ensureProcessMemorySampler(heldProjectionCounts)
+  const footprintSampler = ensureProcessMemorySampler(heldProjectionCounts)
   const connect = async (kind: ProjectExecutorEndpointKind): Promise<InternalProcessEndpoint<unknown, unknown>> => {
     const live = await connectInternalProcessChannel<unknown, unknown>({ path: init.endpoints[kind], decode: (value) => value, ...projectExecutorChannelLimits(kind) })
     await live.send(encodeProjectExecutorCredential({ projectId: init.projectId, generation: init.generation, endpoint: kind, credential: init.credentials[kind] }))
@@ -268,7 +266,7 @@ export async function runProjectExecutorMain(): Promise<void> {
       await launcher.close()
     }
   } finally {
-    memorySampler?.dispose()
+    footprintSampler[Symbol.dispose]()
     for (const endpoint of endpoints.values()) endpoint.close()
     await Promise.all([...endpoints.values()].map((endpoint) => endpoint.closed))
     await watchdog?.dispose()

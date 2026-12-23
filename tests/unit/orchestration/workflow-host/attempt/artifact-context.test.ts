@@ -126,7 +126,8 @@ describe("buildArtifactContext", () => {
       path: join(root, path), displayPath: path,
       changeKind: before === null ? "created" : after === null ? "deleted" : "modified",
       before: before === null ? null : digest(before), after: after === null ? null : digest(after),
-    }, 3, aggregateId);
+      beforeAccess: before === null ? null : { kind: "posix", mode: 0o644 }, afterAccess: after === null ? null : { kind: "posix", mode: 0o644 },
+    }, 4, aggregateId);
     const diff = options.diff ?? "result";
     if (diff === "result") at("tool.result.recorded", { toolUseId, outcome: "ok", details: { mutation } }, 1, aggregateId);
     if (diff === "execution_output") at("tool.execution_output.recorded", { toolUseId, output: "landed", mutation }, 1, aggregateId);
@@ -256,7 +257,7 @@ describe("buildArtifactContext", () => {
   test("says in one line that a launched session's edits or a linked session could not be read", async () => {
     conversation("c-step", ["launch-1"]);
     subagent("child-1", "s", "launch-1", "Explorer");
-    at("file.changed", { unreadable: true }, 3, "session:child-1");
+    at("file.changed", { unreadable: true }, 4, "session:child-1");
     edit("child-tool", "src/kept.ts", null, "KEPT\n", { sessionId: "child-1" });
     // A linked child whose own metadata does not read: its launching call is unknown.
     metadata(currentMember, buildSessionChildLinkedFact("unreadable-child", timestamp));

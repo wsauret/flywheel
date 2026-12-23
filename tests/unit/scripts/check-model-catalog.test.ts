@@ -53,7 +53,7 @@ describe("model catalog publication check", () => {
       providers: { openai: { models: { alias: { id: alias.id, name: alias.name, provider: alias.provider, limit: alias.limit }, currentAlias } } },
     });
     expect(generated).not.toHaveProperty(["providers", "openai", "models", "alias", "description"]);
-    expect(admitModelsDocument(snapshot).relationshipAuthority).toBe("model-map");
+    expect(() => admitModelsDocument(snapshot)).not.toThrow();
   });
 
   it("uses model-map identity despite conflicting provider-catalog rows", () => {

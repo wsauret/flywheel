@@ -3,10 +3,11 @@
 import { MessageImages } from "../message-images.js"
 import { TOOL_PREVIEW_LINE_LIMIT, type ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
-import { ScrollBoxRenderable, StyledText, blink, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type Renderable, type TextChunk, type TextRenderable } from "@opentui/core"
+import { StyledText, blink, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { displayWidth } from "@tui/terminal/text.js"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
 import { isStretchNoticeEntry, watchDeliveryWindow } from "../../../../protocol/transcript/notice-rows.js"
+import { isRefusedLaunchEntry } from "../../../../protocol/transcript/refused-launch.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { FindBlockScope } from "@tui/context/find/find-highlight.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
@@ -24,14 +25,15 @@ import { WatchFindContext, WatchVisibilityContext } from "@tui/context/transcrip
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
 import { useRenderer } from "@opentui/solid"
 import { batch, createEffect, createMemo, Show, useContext } from "solid-js"
-import { chunkDisplayWidth, wrapToolRowChunks } from "./tool-row-wrap.js"
+import { chunkDisplayWidth, truncateChunks, wrapToolRowChunks } from "./tool-row-wrap.js"
 import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
-import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation, rowWritePolicy } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationRunning, rowPresentation, rowWritePolicy, selectFileChangeBody } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { mergeableRead, readRowLabel, readSummaryLabel } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { splitLines } from "../markdown/format-token.js"
 import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
+import { createVisibleFetch } from "./visible-fetch.js"
 import { MutationEvidencePreview } from "./diff-preview.js"
 import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
 
@@ -110,7 +112,10 @@ export function ToolRow(props: ToolRowProps) {
   const presentation = createMemo(() => {
     const tool = props.tool
     if (tool.watchCommand) return tool.presentation
-    if (!mergeableRead(tool)) return rowPresentation(tool, active())
+    if (!mergeableRead(tool)) {
+      const row = rowPresentation(tool, active())
+      return { ...row, detail: fileChangeHeading(tool, selectFileChangeBody(tool, undefined)) ?? row.detail }
+    }
     return { name: props.readSection ? "" : tool.presentation.name, detail: outputExpanded() ? readRowLabel(tool) : readSummaryLabel(tool) }
   })
   const outputLines = createMemo(() => {
@@ -138,7 +143,7 @@ export function ToolRow(props: ToolRowProps) {
     return { before: lines, match: undefined }
   })
 
-  let hydrateOnPaint: { id: string; hydrate: (id: string) => void } | undefined
+  const visibleFetch = createVisibleFetch()
   // Hydration keys off the disclosed state, not the expanding click: a repave
   // can strip an already-expanded row's body down to a wire-omitted count
   // (e.g. the tool completes and the durable view replaces the live block),
@@ -147,10 +152,11 @@ export function ToolRow(props: ToolRowProps) {
   // next toggle. A person's command carries its latest lines, so only a
   // deliberate expansion reads the rest.
   createEffect(() => {
-    hydrateOnPaint = undefined
+    visibleFetch.hold(undefined)
     if (!outputExpanded() || !hasExpandableOutput()) return
     const omitted = authored() ? props.tool.invocationBodyOmittedBytes : props.tool.contentOmittedLines
-    if (!omitted || !props.onHydrateBody) return
+    const omitsImages = (props.tool.imageCount ?? 0) > 0 && props.tool.images === undefined
+    if ((!omitted && !omitsImages) || !props.onHydrateBody) return
     const hydrate = props.onHydrateBody
     if ((!props.readSection && !props.tool.personShell) || contentExpanded()) {
       hydrate(identity())
@@ -159,21 +165,8 @@ export function ToolRow(props: ToolRowProps) {
     if (props.tool.personShell) return
     // A body fetch returns the entire result. Wait for the preview to reach
     // the viewport, except when Find has already expanded its full content.
-    hydrateOnPaint = { id: identity(), hydrate }
-  })
-  function acquireVisible(this: Renderable) {
-    if (!hydrateOnPaint || this.screenY >= renderer.height || this.screenY + this.height <= 0) return
-    for (let parent = this.parent; parent; parent = parent.parent) {
-      if (!(parent instanceof ScrollBoxRenderable)) continue
-      const view = parent.viewport
-      if (this.screenY >= view.screenY + view.height || this.screenY + this.height <= view.screenY) return
-    }
-    const { id, hydrate } = hydrateOnPaint
-    hydrateOnPaint = undefined
-    hydrate(id)
-  }
-  createEffect(() => {
-    if (outputExpanded() && (props.tool.imageCount ?? 0) > 0 && props.tool.images === undefined) props.onHydrateBody?.(identity())
+    const id = identity()
+    visibleFetch.hold(() => hydrate(id))
   })
 
   const handleHeaderClick = () => {
@@ -272,7 +265,9 @@ export function ToolRow(props: ToolRowProps) {
     const control = activeProcessControl()
     if (control !== undefined) suffix.push(...processControlChunks(theme, control.label))
     if (avail === 0) return []
-    const wrapped = wrapToolRowChunks(prefixChunks(), body.detail, avail, continuationChunks(), props.tool.runCategoryOverride === "execute" ? 2 : undefined, suffix)
+    const wrapped = isRefusedLaunchEntry(props.tool)
+      ? [...truncateChunks([...prefixChunks(), ...body.detail].map(singleLineChunk), avail - chunkDisplayWidth(suffix), stFg(theme.textMuted)("…")), ...suffix]
+      : wrapToolRowChunks(prefixChunks(), body.detail, avail, continuationChunks(), props.tool.runCategoryOverride === "execute" ? 2 : undefined, suffix)
     // When the hover rail continues below this row's first line (wrapped
     // continuation lines, or an expanded output body), a terminating corner
     // becomes a tee so the bracket stays connected. At rest the last row has
@@ -401,7 +396,7 @@ export function ToolRow(props: ToolRowProps) {
   return (
     <box
       flexDirection="column"
-      ref={(box: BoxRenderable) => { box.renderAfter = acquireVisible }}
+      ref={visibleFetch.observe}
       backgroundColor={landingBackground() ?? (props.connector ? undefined : toggle.background())}
       {...toggle.handlers}
       onMouseUp={handleMouseUp}
@@ -434,6 +429,7 @@ export function ToolRow(props: ToolRowProps) {
         <box ref={(box: BoxRenderable) => { toggle.body(box); bodyToggle.body(box) }}
           {...bodyToggle.handlers} backgroundColor={props.readSection ? bodyToggle.background() : undefined}
           paddingLeft={props.padLeft ?? 1} flexDirection="column">
+          <MessageImages images={props.tool.images} />
           <Show when={rowBody().disclosesEvidence ? props.tool.mutationEvidence : undefined} fallback={<>
             <Show when={!outputLines().match || outputContent().chunks.length}>
               <text ref={bindSelectableStyledTextContent(outputContent)} wrapMode="word" />
@@ -458,11 +454,14 @@ export function ToolRow(props: ToolRowProps) {
               </box>
             )}
           </Show>
-          <MessageImages images={props.tool.images} />
         </box>
       </Show>
     </box>
   )
+}
+
+function singleLineChunk(chunk: TextChunk): TextChunk {
+  return { ...chunk, text: chunk.text.replace(/\s+/g, " ") }
 }
 
 function toolBodyChunks(
@@ -489,7 +488,11 @@ function toolBodyChunks(
       ? theme.error : tool.exitCode === 0 ? theme.success : theme.textMuted
     status.push(stFg(color)(` ·\u00a0${label.replace(" ", "\u00a0")}`))
     if (tool.executionCwd) status.push(stFg(theme.textMuted)(` ·\u00a0${tool.executionCwd}`))
-  } else if (!watch?.outcome) appendToolExitAndError(status, tool, theme)
+  } else if (!watch?.outcome) {
+    // The one line of a refused launch keeps its chevron whole, so its reason
+    // joins the detail, which the width cuts (PI-INTERACTION-224).
+    appendToolExitAndError(isRefusedLaunchEntry(tool) ? detail : status, tool, theme)
+  }
   const suffix = state.interrupted ? interruptedToolChunks(status, theme, state) : disclosureToolChunks(status, theme, state)
   if (suffix.length > 0 && detail.length > 0 && !suffix[0]?.text.startsWith(" ")) suffix.unshift(stFg(theme.text)(" "))
   return {
@@ -501,12 +504,13 @@ function toolBodyChunks(
 function toolDetailChunks(tool: ToolRenderEntry, theme: TuiTheme, linkUri: string | undefined, detailFallback: string | undefined): TextChunk[] {
   const detail = tool.presentation.detail || detailFallback
   if (!detail) return []
-  // Nested Code Mode rows carry `[key=value, ...]` input summaries, and a
-  // notice's row carries prose, not a command line: route both by the row,
-  // not by the registry's fallback action for a name it does not know.
+  // Nested Code Mode rows carry `[key=value, ...]` input summaries, and the
+  // rows of a notice and a refused launch carry prose, not a command line:
+  // route them by the row, not by the registry's fallback action for a name
+  // it does not know.
   const styled = tool.runCategoryOverride === "execute"
     ? highlightExecuteInputs(detail.replace(/\s+/g, " "), theme)
-    : highlightToolDetail(isStretchNoticeEntry(tool) ? "ui_meta" : getToolDisplay(tool.name).action, detail, theme, tool.linkUri)
+    : highlightToolDetail(isStretchNoticeEntry(tool) || isRefusedLaunchEntry(tool) ? "ui_meta" : getToolDisplay(tool.name).action, detail, theme, tool.linkUri)
   return linkUri ? linkifyChunks(styled, linkUri) : styled
 }
 

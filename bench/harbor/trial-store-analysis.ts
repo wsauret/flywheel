@@ -64,6 +64,8 @@ function readRequestAudit(db: Database, readSurface: EventStoreReadSurface): Req
     let entries: ProviderRequestAuditEntry[]
     try { entries = loadProviderRequestAuditFromEvents(sessionEvents) } catch { valid = false; continue }
     for (const entry of entries) {
+      // An image request has no prompt, tools, or interaction profile, so it is no evidence about the agent's requests.
+      if (entry.image !== undefined) continue
       if (requests.has(entry.requestId)) { valid = false; continue }
       if (entry.request !== undefined) interactionProfiles.add(entry.request.interactionProfileId ?? null)
       // The projection resolves each request's tool surface, including a

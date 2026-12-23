@@ -59,7 +59,7 @@ describe("a streamed shell summary", () => {
     expect(rows.every((row) => row.presentation.summary === undefined || row.presentation.summary === summary)).toBe(true)
     const row = rows.at(-1)!
     expect(row.presentation).toEqual({ name: "Bash", detail: "gh pr checks 5576 --watch", summary })
-    const call = { kind: "tool", name: "bash", id: "call", timestamp: 1, status: "pending", ...row } as const
+    const call = { kind: "tool", name: "bash", action: "shell_exec", id: "call", timestamp: 1, status: "pending", ...row } as const
     expect(newestCall([call])).toEqual({ name: "Bash", detail: summary })
     expect(newestCall([{ ...call, watchCommand: { processId: "check", lineCount: 0 } }])).toEqual({ name: "Watch", detail: summary })
     expect(newestCall([{ ...call, declaresMutation: true }])).toEqual({ name: "Edit", detail: summary })

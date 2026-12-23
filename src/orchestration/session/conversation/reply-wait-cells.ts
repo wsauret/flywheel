@@ -1,5 +1,4 @@
 import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightRecord, InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
-import { heldBackgroundNotificationPut } from "./queued-background-notifications.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
 
@@ -47,13 +46,6 @@ function identityOf(key: string): ReplyWaitIdentity | undefined {
     // boundary: a key this build did not write is unreadable, not an error.
     return undefined
   }
-}
-
-/** Migration evidence for the exact call that opened a retained wait. */
-export function replyWaitSource(row: InFlightRecord): ReplyWaitIdentity | undefined {
-  if (row.kind !== REPLY_WAIT_IN_FLIGHT_KIND || typeof row.payload.openedAtMs !== "number"
-    || row.payload.readKey !== undefined && typeof row.payload.readKey !== "string") return undefined
-  return identityOf(row.key)
 }
 
 /** Holds one open wait. */
@@ -113,27 +105,4 @@ export function replyWaitRetirements(messages: readonly ConversationMessage[]): 
   return messages.flatMap((message) => message.kind === "user" ? message.backgroundNotificationIds ?? [] : [])
     .filter((key) => key.startsWith(NOTICE_KEY_PREFIX))
     .map((key) => ({ op: "drop", kind: REPLY_WAIT_IN_FLIGHT_KIND, key: key.slice(NOTICE_KEY_PREFIX.length) }))
-}
-
-/** A historical aggregate wait cannot acquire an answering agent by conversion.
- * Preserve an existing end notice and retire exactly the old wait in the same transaction. */
-export function orchestrationReplyWaitClosures(input: {
-  readonly rows: readonly InFlightRecord[]
-  readonly addressee: string
-  readonly conversationId: string
-  readonly noticeKeys: ReadonlySet<string>
-}): readonly InFlightWrite[] {
-  const writes: InFlightWrite[] = []
-  for (const row of input.rows) {
-    const identity = replyWaitSource(row)
-    if (identity?.addresseeSessionId !== input.addressee) continue
-    const key = replyWaitNoticeKey(identity)
-    if (!input.noticeKeys.has(key)) writes.push(heldBackgroundNotificationPut(
-      { target: "conversation", conversationId: input.conversationId },
-      "This reply wait ended because the workflow is orchestration, not an answering agent. Its delivered message is preserved. Use process wait for workflow completion, or message the particular agent session for a reply.",
-      key,
-    ))
-    writes.push({ op: "swap", kind: row.kind, key: row.key, expectedRaw: row.raw, payload: null })
-  }
-  return writes
 }

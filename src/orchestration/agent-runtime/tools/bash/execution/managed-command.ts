@@ -173,6 +173,8 @@ export interface ManagedCommand {
    *  none is lost. Undefined for every other command. */
   watchForHandover(): WatchPlace | undefined;
   deadlineExpired(): boolean;
+  /** The processor holds of the container (ARCH-TOOLS-051). */
+  readonly heldTime: HeldTime;
   /** Who asked the registry to end the command, if anyone did. */
   stoppedBy(): BackgroundKillSource | undefined;
   stderrTail(): string;
@@ -213,7 +215,7 @@ function eventCount(count: number): string {
   return `${count} ${count === 1 ? "event" : "events"}`;
 }
 
-const STOPPED_BY = { user: "the person", agent: "the agent", runtime: "the runtime" } as const satisfies { readonly [source in BackgroundKillSource]: string };
+const STOPPED_BY = { user: "the person", agent: "the agent", runtime: "the runtime", pause: "the interrupt of this agent" } as const satisfies { readonly [source in BackgroundKillSource]: string };
 
 /** How a watch ended, as its last notice and its transcript row state it. */
 interface WatchSummary {
@@ -260,7 +262,7 @@ function commandExit(end: Extract<ManagedCommandEnd, { kind: "exited" }>): Comma
 }
 
 export function startManagedCommand(input: ManagedCommandInput): ManagedCommand {
-  const { source, processId, description, logPath, startedAtMs, deadlineAtMs, registry } = input;
+  const { source, processId, description, logPath, startedAtMs, deadlineAtMs, registry, heldTime = NEVER_HELD } = input;
   const owned = "owned" in source ? source.owned : undefined;
   // Set before every termination Flywheel requests for its own reasons (an
   // interrupt, a stop, teardown, a refused registration), so the landing that
@@ -275,7 +277,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
   const stderrDrained = drainStderr(owned, stderrTail.push);
   let deadlineExpired = false;
   const clearDeadline = owned && deadlineAtMs !== undefined
-    ? armUnheldDeadline(deadlineAtMs, input.heldTime ?? NEVER_HELD, () => {
+    ? armUnheldDeadline(deadlineAtMs, heldTime, () => {
       deadlineExpired = true;
       if (input.watch !== undefined) log.info("watch stopped at its deadline", { processId, deadlineMs: deadlineAtMs - startedAtMs });
       void owned.terminate();
@@ -513,10 +515,10 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       if (isPersonShellId(meta.toolUseId)) return { status, content: "", executionOutputTail, ...(exit ? { exit } : {}) };
       const expired = deadlineExpired || (end.kind === "exited" && end.recorded?.deadlineExpired === true);
       if (watch !== undefined && watchPlace !== undefined) {
-        // A person's Stop is stated inside the watch's own notice, which
-        // stays its outermost element, so its row survives the stop.
+        // A person's Stop and a pause are stated inside the watch's own
+        // notice, which stays its outermost element, so its row survives.
         return {
-          status: stoppedBy === "user" ? "stopped" : status,
+          status: stoppedBy === "user" ? "stopped" : stoppedBy === "pause" ? "cancelled" : status,
           content: await watchEnding({ end, durationMs, expired, landing }),
           ...(exit !== undefined ? { exit } : {}),
           ...(executionOutputTail ? { executionOutputTail } : {}),
@@ -562,7 +564,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     logPath,
     startedAtMs,
     // A getter, because the time held grows until the command is handed over.
-    get deadlineAtMs() { return deadlineAtMs === undefined ? undefined : deadlineAtMs + (input.heldTime?.heldMs() ?? 0); },
+    get deadlineAtMs() { return deadlineAtMs === undefined ? undefined : deadlineAtMs + heldTime.heldMs(); },
     settlement,
     get done() { done ??= completion(); return done; },
     copyHomeForHandover() {
@@ -575,6 +577,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       return { position: watch.settledPosition(), events: watchPlace.events + watch.delivered(), limiter: watch.limiter() };
     },
     deadlineExpired: () => deadlineExpired,
+    heldTime,
     stoppedBy: () => stoppedBy,
     stderrTail: () => stderrTail.text(),
     isTracked: () => tracked,

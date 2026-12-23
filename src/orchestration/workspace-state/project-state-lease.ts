@@ -4,13 +4,12 @@ import { acquireLockSyncIn, liveSharedHoldersIn, registerSharedHolderIn, release
 /** One project's state generation is the workspace members that belong to one
  *  epoch: the event store, its sidecars, and the session tree. Every process
  *  that reads or writes those members owns the generation for as long as it
- *  holds them open, and a generation nobody owns is the only one that may be
- *  replaced.
+ *  holds them open.
  *
  *  Ownership is shared for that normal lifetime and exclusive for the window
- *  that inspects the epoch and, when it is old, moves the members aside. The
- *  exclusive window also serializes inspection, so two starts cannot both
- *  decide to replace the same generation.
+ *  that inspects the epoch and upgrades the stored facts, or that rebuilds the
+ *  closed store. The exclusive window also serializes inspection, so two starts
+ *  cannot both create the generation of a new project.
  *
  *  The gate and its shared-holder entries live in the one held `.flywheel`
  *  directory the whole lease is bound to, so the lock a start acquires and the
@@ -25,8 +24,7 @@ export interface ProjectStateLease {
 
 export interface ProjectStateGeneration extends ProjectStateLease {
   /** Whether another process still owns this generation. While one does, no
-   *  member may move: its open database handles and session directories name
-   *  the files a replacement would rename out from under it. */
+   *  row it may have read is deleted or rewritten under it. */
   readonly otherOwnersLive: boolean
   /** Trade the exclusive window for shared ownership of the same generation,
    *  which the caller holds for as long as it keeps the store open. */

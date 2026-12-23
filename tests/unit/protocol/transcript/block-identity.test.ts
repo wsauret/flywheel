@@ -12,7 +12,7 @@ import { blockIdentity, rawToolUseId } from "../../../../src/protocol/transcript
 const samples: ReadonlyArray<{ block: AnyBlock | FrontendOutputBlock; expected: string }> = [
   { block: { kind: "text", id: "t1", content: "hi", timestamp: 1 }, expected: "text:t1" },
   { block: { kind: "thinking", id: "k1", content: "...", status: "completed", timestamp: 1 }, expected: "thinking:k1" },
-  { block: { kind: "tool", id: "tool-abc", name: "ask_user", presentation: { name: "Ask User", detail: "" }, timestamp: 1, status: "streaming" }, expected: "tool:tool-abc" },
+  { block: { kind: "tool", id: "tool-abc", name: "ask_user", action: "ask_user", presentation: { name: "Ask User", detail: "" }, timestamp: 1, status: "streaming" }, expected: "tool:tool-abc" },
   { block: { kind: "agentGroup", containerKind: "subagent", id: "agent-1", label: "L", description: "D", status: "completed", children: [], timestamp: 1, toolUseId: "tool-agent-1", totalToolCount: 0 }, expected: "tool:agent-1" },
   { block: { kind: "system", id: "s1", message: "m", timestamp: 1 }, expected: "system:s1" },
   { block: { kind: "divider", id: "sb1", label: "step", timestamp: 1 }, expected: "divider:sb1" },

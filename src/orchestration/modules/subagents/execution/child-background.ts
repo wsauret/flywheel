@@ -31,6 +31,8 @@ export function createChildBackgroundExecution(input: {
   /** The child's running background commands, each time they change. */
   readonly onCommandsChanged: (commands: readonly ActiveBackgroundCommandDescriptor[]) => void;
   readonly handover?: CommandHandoverScope;
+  /** Whether an interrupt pauses the child's work (`RegistryOptions.isPaused`). */
+  readonly isPaused?: () => boolean;
   /** Initial delivery retry delay; tests shorten it to observe owner shutdown. */
   readonly notificationRetryMs?: number;
 }) {
@@ -47,6 +49,7 @@ export function createChildBackgroundExecution(input: {
       return input.awaitDurableFacts();
     },
     onCommandRecorded: (record) => { emitBackgroundCommandRecorded(input.onChildEvent, record); },
+    isPaused: input.isPaused,
   }), input.handover && {
     ...input.handover,
     holder: "conversation",

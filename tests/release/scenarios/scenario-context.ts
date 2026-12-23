@@ -26,51 +26,8 @@ export interface ScenarioResult {
 }
 
 import type { MetricValues } from "../lib/metrics.js"
-import { median } from "../lib/metrics.js"
-import type { ReleaseMemoryEvidence } from "../../../src/infra/diagnostics/startup-trace.js"
 import type { Timeline } from "../lib/timeline.js"
 import { sleep, type TmuxApp } from "../../../scripts/uat/tmux-driver.js"
-
-export interface RetainedHeapSample {
-  readonly pid: number
-  readonly gcStartedAtMs: number
-  readonly timestampMs: number
-  readonly heapUsed: number
-  readonly rss: number
-}
-
-/** Reads the single retained-heap observation, never the uncollected timer samples. */
-export function selectRetainedHeap(sample: RetainedHeapSample, plateau: {
-  readonly pid: number
-  readonly startedAt: number
-  readonly endedAt: number
-}) {
-  if (sample.pid !== plateau.pid || !Object.values(sample).every(Number.isFinite)) throw new Error("retained heap has no finite matching executor sample")
-  if (sample.gcStartedAtMs < plateau.startedAt || sample.timestampMs > plateau.endedAt || sample.timestampMs < sample.gcStartedAtMs) {
-    throw new Error("retained heap GC and observation must be inside the active plateau")
-  }
-  return { heapMb: sample.heapUsed / 1024 ** 2, count: 1, midpointOffsetMs: sample.gcStartedAtMs - (plateau.startedAt + plateau.endedAt) / 2 }
-}
-
-/** Selects only the verified executor's plateau. Missing or replaced owners invalidate the observation, not the workload. */
-export function selectExecutorPlateau(records: readonly ReleaseMemoryEvidence[], plateau: {
-  readonly runId: string
-  readonly pid: number
-  readonly startedAt: number
-  readonly endedAt: number
-}) {
-  const owners = records.filter((record) => record.runId === plateau.runId && record.role === "project-executor")
-  const overlapping = owners.filter((owner) => owner.samples.some((sample) => sample.timestampMs >= plateau.startedAt && sample.timestampMs <= plateau.endedAt))
-  if (overlapping.length !== 1 || overlapping[0]?.pid !== plateau.pid) throw new Error("active plateau has no unique matching executor")
-  const samples = overlapping[0].samples.filter((sample) => sample.timestampMs >= plateau.startedAt && sample.timestampMs <= plateau.endedAt)
-  if (samples.some((sample) => !Number.isFinite(sample.timestampMs) || !Number.isFinite(sample.heapUsed) || !Number.isFinite(sample.rss))) {
-    throw new Error("active plateau has nonfinite memory observations")
-  }
-  return {
-    rssMb: median(samples.map((sample) => sample.rss)) / 1024 / 1024,
-    count: samples.length, firstTimestampMs: samples[0]!.timestampMs, lastTimestampMs: samples.at(-1)!.timestampMs,
-  }
-}
 
 /** The prompt-bar text that appears only when a chat session is foreground and
  *  idle; the flywheel-uat skill and the e2e harness both treat it as the ready

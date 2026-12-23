@@ -2,8 +2,7 @@ import { subagentTasks } from "./subagents/agent-tasks.js"
 import { renderSubagentRoster } from "./subagents/execution/prompts.js"
 import { scopedAgentRegistry } from "./subagents/execution/dispatch/dispatch-configuration.js"
 import { readChildExecutionMetrics } from "./subagents/history/efficiency.js"
-import { SubagentRunFactSchemas, parseSubagentRunFact } from "./subagents/facts.js"
-import { migrateSubagentPromptTaskInstructions } from "./subagents/migrations/subagent-prompt.js"
+import { SubagentRunFactSchemas } from "./subagents/facts.js"
 import { createSubagentToolSummaryReader } from "./subagents/history/tool-summary.js"
 import { holdSubagentParentRuns, readSubagentParentReconciliationRuns } from "./subagents/history/subagent-history.js"
 // oxlint-disable-next-line import/no-cycle -- retained history recovery is installed with the module descriptor.
@@ -24,7 +23,7 @@ import type { SubagentRunEntry } from "./subagents/history/subagent-run-types.js
 import { settleDeletedSubagent } from "./subagents/execution/control/direct-child-control.js"
 import { subagentChildSession } from "./subagents/execution/control/child-session.js"
 import { buildSubagentCompleted, buildSubagentPaused } from "./subagents/history/subagent-run-fact-writers.js"
-import { loadSubagentRunsFromEvents, readSubagentRuns, SUBAGENT_RUN_FACT_TYPES } from "./subagents/history/subagent-run-projection.js"
+import { loadSubagentRunsFromEvents, readSubagentRuns, readSubagentRunsOfEach, SUBAGENT_RUN_FACT_TYPES } from "./subagents/history/subagent-run-projection.js"
 import { openChildRunCandidates } from "./subagents/history/open-run-candidates.js"
 import { prepareSessionFactAppend } from "../session/persistence/session-fact-writer.js"
 import type { ToolDeclaration } from "../module-contract/module-seams.js"
@@ -250,13 +249,10 @@ export const subagentsModule = {
   producesBackgroundWork: true,
   runtime: { handle: subagentsRuntime, create: createSubagentsRuntime },
   service: { handle: subagentContinuationService, create: createSubagentContinuationService },
-  facts: { prefixes: ["child_run.", "subagent."], sessionSchemas: () => SubagentRunFactSchemas },
+  facts: { prefixes: ["child_run.", "subagent."], sessionSchemas: () => SubagentRunFactSchemas, folders: [{ type: "child_run.created", path: ["executionCwd"] }] },
   sessionAdmission: {
     affectedSessions: (fact) => SUBAGENT_RUN_FACT_TYPES.some((type) => type === fact.type) ? [fact.sessionId] : [],
   },
-  workspaceMigrations: [
-    { phase: "stored-facts", order: 90, label: "subagent prompts", run: ({ dbFile }) => { migrateSubagentPromptTaskInstructions(dbFile) } },
-  ],
   sessionHistory: {
     createToolSummaryReader: createSubagentToolSummaryReader,
     recover: async (input) => { await recoverStaleSubagentRuns(input) },
@@ -280,12 +276,11 @@ export const subagentsModule = {
   childSessionHistory: {
     openRunCandidates: openChildRunCandidates,
     readAgentType: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).at(-1)?.agentType,
-    prepareOwnershipRecovery: (sessionId, input) => prepareSessionFactAppend(sessionId, parseSubagentRunFact({
-      type: "child_run.ownership.recovered", version: 1, actor: "flywheel", payload: input,
-    })),
     factTypes: SUBAGENT_RUN_FACT_TYPES,
     loadRuns: (events) => loadSubagentRunsFromEvents(events).map(childSessionRun),
     readRuns: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).map(childSessionRun),
+    readRunsOfEach: async (reader, sessionIds) => new Map([...await readSubagentRunsOfEach(reader, sessionIds)].map(([sessionId, outcome]) =>
+      [sessionId, outcome.status === "rejected" ? outcome : { status: "fulfilled", value: outcome.value.map(childSessionRun) }])),
     preparePaused: (sessionId, childRunId, by) => prepareSessionFactAppend(sessionId, buildSubagentPaused({
       childRunId, pausedBy: by === "agent" ? "person" : by,
     })),

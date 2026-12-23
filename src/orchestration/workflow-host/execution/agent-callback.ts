@@ -8,7 +8,7 @@ import type { ConnectionState } from "../../../infra/substrate/events/output-blo
 import type { TurnParkedContext } from "../../../infra/substrate/events/agent-loop-events.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js"
-import type { TurnInterruption } from "../../session/conversation/turn-end-record.js"
+import { isRuntimeInterruption, turnEndOfEntry, type TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
 import { resolveSessionDir, sessionScratchRelativeDir } from "../../../infra/platform/files/paths.js"
 import type { AttemptRow } from "../../../workflows/view/types.js"
@@ -20,6 +20,8 @@ import type { AgentOutput } from "../../../workflows/vm/host/agent-outcome.js"
 import type { ComposeAttemptBrief } from "../../../workflows/vm/host/attempt-runner.js"
 import { contextFilesLocation, recordedContextFiles, writeContextFiles } from "../../../workflows/context-bundle/context-files.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js"
+import type { ObservedAgent } from "../../agent-runtime/loop/batch-observers.js"
 import type { CapabilityPlanner } from "../../agent-runtime/loop/turn/request-preparation.js"
 import { createAgentGeneration } from "../../agent-runtime/runner/turn-host/host.js"
 import { createBackgroundNotificationDelivery } from "./background-notification-delivery.js"
@@ -52,7 +54,7 @@ import type { CommandEvidenceSource } from "../attempt/command-evidence.js"
 import type { WorkflowAgentInput, WorkflowAgentInputs } from "./agent-inputs.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { startedAgents } from "../../../workflows/vm/host/host-commit-controller.js"
-import { restoreChildWork } from "../../session/control/children/restored-child-work.js"
+import { continuePausedChildren, restoreChildWork } from "../../session/control/children/restored-child-work.js"
 import { readCapacityWait } from "../../session/control/capacity-wait-cell.js"
 import { createWorkflowTurnInterruptions, type WorkflowTurnInterruptions } from "./turn-interruptions.js"
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
@@ -106,8 +108,8 @@ export interface WorkerCallbackDeps {
   agentInputs: WorkflowAgentInputs
   attachChildProjection?: AttachChildSessionProjection
   /** Builds the batch observers of one agent, whose notices reach only that
-   *  agent, over the context percent that the agent's own session measured. */
-  createObserverChain?: (getContextPercent: () => Promise<number>) => AgentObserverChain
+   *  agent, over the context use that the agent's own session measured. */
+  createObserverChain?: (agent: ObservedAgent) => AgentObserverChain
   sessionEventWriter: SessionFactWriter
   /** Admitted agents keyed by definition id. Each owns its output contract,
    *  the personas its worker may dispatch, and the persona it runs as. */
@@ -167,7 +169,6 @@ interface WorkerSlot {
   readonly recovery: ReturnType<typeof createUnattendedRecovery>
   runner: Agent | null
   modules: ModuleRuntimes | undefined
-  parkAcknowledgement?: PromiseWithResolvers<void>
   readonly continueHeldInput: () => Promise<void>
 }
 
@@ -180,7 +181,6 @@ interface WorkerCallbackControls {
    *  and records its turn end as interrupted by `by`. The attempts whose
    *  cuts it accepted, including workers still assembling their generation. */
   interruptWorkers(by: TurnInterruption, attemptIds?: readonly string[]): readonly string[]
-  awaitWorkerParks(attemptIds: readonly string[]): Promise<void>
   continueMemberMessages(): Promise<void>
   /** Waits for an admitted agent's assembly or settlement; the caller cancels if the workflow ends first. */
   workerModules(conversationId: string, signal: AbortSignal): Promise<ModuleRuntimes | undefined>
@@ -252,9 +252,10 @@ export function createWorkerCallback(
     try {
 
     // A fresh agent's tree is empty until its brief commits as its opening
-    // turn, under the agent's brief entry id.
+    // turn, under the agent's brief entry id. An exit can save the interrupt
+    // of an agent before its brief, so a turn end alone is still fresh.
     const tree = await resources.conversation.getState()
-    const fresh = Object.keys(tree.entriesById).length === 0
+    const fresh = Object.values(tree.entriesById).every((entry) => turnEndOfEntry(entry) !== undefined)
     // Count the committed conversation, not model context: compaction can hide
     // earlier calls from context while they still belong to this attempt.
     // The parked count of the live view reads the same rule.
@@ -278,7 +279,13 @@ export function createWorkerCallback(
       resources.emit<typeof type>(type, { sessionId, data: event.data, ...(timestamp === undefined ? {} : { timestamp }) })
     }
     const setConnectionState = (state: ConnectionState): void => { resources.projection?.lifecycle.onConnectionState?.(state) }
-    const chain = opts.createObserverChain?.(async () => (await resources.contextUtilization()).percent)
+    let contextResets = 0
+    // The agent's own check, which its run's tool plan answers before the first request.
+    let capabilities: CapabilityCheck = () => false
+    const chain = opts.createObserverChain?.({
+      getContextUse: async () => ({ ...await resources.contextUtilization(), resets: contextResets }),
+      capabilities: (term) => capabilities(term),
+    })
     // The batch notices read the usage that the agent's requests recorded as
     // facts of its session, which its writer stores after the request ends:
     // a notice that reads before they are durable reports stale usage.
@@ -292,6 +299,7 @@ export function createWorkerCallback(
     let toolUses = countToolUses()
     const reportToolUses = (): void => { onToolUses?.(toolUses); resources.projection?.updateOperations(toolUses) }
     const forward = (event: RuntimeEvent): void => {
+      if (event.type === "agent.compaction.completed" && event.data.status === "completed") contextResets += 1
       // An agent emits an event per streamed delta; only a new call restates
       // the count, which every view of the agent's session reads.
       const counted = countToolUses(event)
@@ -310,6 +318,7 @@ export function createWorkerCallback(
     // Every run of this attempt keeps the role pair that its first run resolved (ARCH-RUNTIME-082).
     const roleHold: RoleHold = {}
     const privateInputs = createWorkflowMemberInputs({ sessionId, conversationId, reader: opts.projectionReader, writer: opts.eventWriter, tree: treeWriter, deactivate: () => opts.updateLifecycleState(sessionId, "inactive"), queue: injectionQueue, notifications })
+    const isPaused = (): boolean => agentInput.cut !== undefined && !isRuntimeInterruption(agentInput.cut.by)
     const background = createBackgroundExecutionOwner(createBackgroundWorkRegistry({
       kind: "workflow",
       enqueueNotification: notifications.enqueue,
@@ -322,6 +331,7 @@ export function createWorkerCallback(
         return resources.awaitDurableFacts()
       },
       onCommandRecorded: (record) => { emitBackgroundCommandRecorded(forward, record) },
+      isPaused,
     }), opts.commandHandover ? {
       authority: opts.commandHandover, sessionId, conversationId, holder: "conversation",
       // Adoption runs before the agent's first request, which then reads it.
@@ -404,19 +414,35 @@ export function createWorkerCallback(
     }
 
     const busBridge = createRunnerBusBridge({ emit: emitAgent, sessionId })
+    const childWork = { projectionReader: opts.projectionReader, parentSessionId: sessionId, parentConversationId: conversationId, tasks: background.tasks }
+    const children = opts.sessionMessaging?.children
+    const pausable = children && { children, isPaused }
+    // Only the hand-back of an interrupt reads which subagents it paused, not
+    // every wake of a park.
+    let parkedByInterrupt = false
     const onTurnParked = async (ctx: TurnParkedContext): Promise<void> => {
+      parkedByInterrupt = ctx.userResumeRequired
       if (ctx.userResumeRequired) {
         await treeWriter.flushSavePoint()
         await resources.awaitDurableFacts()
-        slot.parkAcknowledgement?.resolve()
       }
       agentInput.parked(ctx.park)
       busBridge.lifecycle.onTurnParked(ctx)
     }
-    const onTurnResumed = (): void => {
-      slot.parkAcknowledgement = undefined
+    const onTurnResumed = async (): Promise<void> => {
+      const handedBack = parkedByInterrupt
+      parkedByInterrupt = false
       agentInput.resumed()
       busBridge.lifecycle.onTurnResumed()
+      // The loop discards pending interrupts when it consumes a hand-back.
+      // A cut still owned by the slot came after admission of that input.
+      if (agentInput.cut) {
+        slot.runner?.interruptGeneration?.()
+        return
+      }
+      // An agent that has not assembled its module runtimes cannot run a
+      // subagent yet. Its assembly continues them.
+      if (handedBack && pausable && slot.modules) await continuePausedChildren({ ...childWork, agent: pausable })
     }
     const selectModel = (roles: Awaited<ReturnType<RoleResolver>>) => resolveWorkflowAgentRole(attempt, roles, persona?.role)
     // The options of one run of the agent. Its capability plan reads them before the brief commits, with no history.
@@ -507,14 +533,16 @@ export function createWorkerCallback(
           // The agent's module runtimes are published before its first
           // request, and that request waits for any child the runtime
           // interrupted under this attempt, which the successor resumes
-          // through them. A later generation, from a module selection
-          // change, only replaces the published runtimes.
+          // through them. An agent that opens interrupted leaves the
+          // subagents that its interrupt paused to its hand-back. A later
+          // generation, from a module selection change, only replaces the
+          // published runtimes.
           onRuntimeAssembled: async ({ modules }) => {
             const firstGeneration = !runnerAssembled
             runnerAssembled = true
             slot.modules = modules
             for (const resolve of moduleWaiters.get(conversationId) ?? []) resolve(modules)
-            if (firstGeneration) await restoreChildWork({ reader: eventStore, projectionReader: opts.projectionReader, parentSessionId: sessionId, parentConversationId: conversationId, tasks: background.tasks })
+            if (firstGeneration) await restoreChildWork({ ...childWork, reader: eventStore, agent: pausable })
           },
         },
         sessionEventWriter: resources.eventWriter,
@@ -557,7 +585,7 @@ export function createWorkerCallback(
     // run's own tool plan answers. A fresh brief commits before the live view
     // attaches, because the view's seed is the only way a committed turn
     // reaches it, and the agent view opens with the brief.
-    const capabilities = await opts.planCapabilities(runOptions({ priorMessages: [] }))
+    capabilities = await opts.planCapabilities(runOptions({ priorMessages: [] }))
     const brief = await composeBrief(capabilities, contextFiles)
     userPrompt = brief.userPrompt
     task = personaTask(persona, brief.task, capabilities)
@@ -570,10 +598,11 @@ export function createWorkerCallback(
     if (files.unmatched > 0) log.warn("workflow agent context files differ from the recorded brief", { attemptId: attempt.id, sessionId, unmatched: files.unmatched, restored: files.restore.length })
     restoreContextFiles = () => { writeContextFiles(contextFiles, files.restore) }
     restoreContextFiles()
+    const endBeforeBrief = fresh ? await readChatTurnEndEvidence(opts.projectionReader, conversationId) : undefined
     if (fresh) await treeWriter.commitSystemTurn({ text: [userPrompt, task].filter(Boolean).join("\n\n"), ...(brief.attachments === undefined ? {} : { attachments: brief.attachments }) }, briefEntry)
     await resources.attach(opts.attachChildProjection)
     reportToolUses()
-    const initialEnd = await readChatTurnEndEvidence(opts.projectionReader, conversationId)
+    const initialEnd = endBeforeBrief ?? await readChatTurnEndEvidence(opts.projectionReader, conversationId)
     const initialQueue = await loadQueueSnapshotFromReader(opts.projectionReader, workflowId)
     // The workflow has one handoff, but each capacity wait belongs to
     // its own member. Reopening a sibling must not spend this member's wait.
@@ -641,7 +670,7 @@ export function createWorkerCallback(
               // No generation took the cut, so the worker parks before authorizing any retry (ARCH-RUNTIME-082).
               await slot.interruptions.parkCutWait(agentInput, onTurnParked, () => background.tasks.awaitedTaskCount(), recoverySignal)
               if (recoverySignal.aborted) return null
-              onTurnResumed()
+              await onTurnResumed()
               next ??= {}
             }
             if (next !== null) observers.reset()
@@ -704,7 +733,7 @@ export function createWorkerCallback(
   // takes the interrupt, or it remains pending while the first generation opens.
   function interruptSlot(slot: WorkerSlot, by: TurnInterruption): boolean {
     if (!slot.input.interrupt(by)) return false
-    slot.parkAcknowledgement ??= Promise.withResolvers<void>()
+    if (!isRuntimeInterruption(by)) slot.background.tasks.pause()
     if (slot.recovery.cutWait(by)) return true
     if (slot.runner?.interruptGeneration?.()) slot.input.takeOpeningInterrupt()
     return true
@@ -716,7 +745,6 @@ export function createWorkerCallback(
     transferForegroundForReplacement: async () => { await Promise.all([...slots.values()].map((slot) => slot.foreground.transferForReplacement())) },
     worker,
     interruptWorkers: (by, attemptIds) => [...slots].flatMap(([attemptId, slot]) => (attemptIds === undefined || attemptIds.includes(attemptId)) && interruptSlot(slot, by) ? [attemptId] : []),
-    awaitWorkerParks: async (attemptIds) => { await Promise.all(attemptIds.map(id => slots.get(id)?.parkAcknowledgement?.promise)) },
     continueMemberMessages: async () => { await Promise.all([...slots.values()].map(slot => slot.continueHeldInput())) },
     workerModules: async (conversationId, signal) => {
       const modules = [...slots.values()].find((slot) => slot.conversationId === conversationId)?.modules

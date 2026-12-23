@@ -36,6 +36,12 @@ export function readProviderModelPreferences(
   return decode(readPreferenceFile(access), offeringIndexes);
 }
 
+/** The saved choices for a command that only reads the profile. A legacy file
+ *  converts against `currentAccounts` in memory, with no lock and no write. */
+export function readSavedProviderModelPreferences(profile: Pick<AuthProfileAccess, "readFile">, currentAccounts: Accounts): ProviderModelPreferences {
+  return decode(readPreferenceFile(profile), new Map(), currentAccounts);
+}
+
 /** A change of authority invalidates a pending edit even if the imported bytes were identical. */
 export function providerModelPreferencesRevision(access: AuthProfileAccess): string {
   return preferenceRevision(readPreferenceFile(access));
@@ -195,45 +201,6 @@ export async function setProviderAutoEnableNewModels(
     }
     save(access, { manualProviders, accounts });
     return providerModelPreferencesRevision(access);
-  });
-}
-
-/** Moves account choices and provider defaults to a replacement provider under the profile lock.
- *  Existing destination account choices win. Returns the number of account choices moved. */
-export async function transferProviderModelPreferences(
-  access: AuthProfileAccess,
-  transfers: readonly { readonly from: AccessProviderAccountIdentity; readonly to: AccessProviderAccountIdentity }[],
-  configuredAccounts: MigrationSources = () => [],
-  replacement?: { readonly from: string; readonly to: string },
-): Promise<number> {
-  return access.withLock(() => {
-    const file = readPreferenceFile(access);
-    if (file === undefined || (!replacement && transfers.length === 0)) return 0;
-    const decoded = decode(file, new Map(), (version) => [
-      ...configuredAccounts(version),
-      ...transfers.map(({ from }) => from),
-      ...(replacement ? [{ kind: "provider" as const, providerId: replacement.from }] : []),
-    ]);
-    const accounts = new Map(decoded.accounts);
-    const manualProviders = new Set(decoded.manualProviders);
-    const replacements = replacement ? [replacement] : transfers.map(({ from, to }) => ({ from: from.providerId, to: to.providerId }));
-    let policyMoved = false;
-    for (const { from, to } of replacements) {
-      if (from === to || !manualProviders.delete(from)) continue;
-      manualProviders.add(requireProviderId(to));
-      policyMoved = true;
-    }
-    let moved = 0;
-    for (const { from, to } of transfers) {
-      const entry = accounts.get(accessProviderAccountKey(from));
-      if (entry === undefined) continue;
-      accounts.delete(accessProviderAccountKey(from));
-      const key = accessProviderAccountKey(requireAccount(to));
-      if (!accounts.has(key)) accounts.set(key, { ...entry, account: to });
-      moved += 1;
-    }
-    if (moved > 0 || policyMoved) save(access, { manualProviders, accounts });
-    return moved;
   });
 }
 

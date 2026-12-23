@@ -74,7 +74,7 @@ describe("output projection watches", () => {
       store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
       store.openSessionRuntime({ sessionId: "child", conversationId: "conv-child" })
       await projection.flush("parent")
-      const card: AnyBlock = { kind: "tool", id: "card", name: "subagent", presentation: { name: "Agent", detail: "card" }, status: "pending", timestamp: 1 }
+      const card: AnyBlock = { kind: "tool", id: "card", name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: "card" }, status: "pending", timestamp: 1 }
       store.updateChatEntry("parent", { outputBlocks: [card], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, card)]) })
       await projection.flush("parent")
       expect(deltas(s.patches, "parent")).toEqual([])

@@ -116,7 +116,7 @@ Flywheel's filesystem tools follow directory links to inspect and change user-se
 
 ## PI-AGENT-007: Agents preserve protected memory
 
-Flywheel agents preserve durable memory that users mark as protected. Each memory entry has a protected flag that the user sets or clears by editing the memory file. Protected entries count toward the memory limit. Memory files from earlier releases stay readable and convert to the current format on the next memory change.
+Flywheel agents preserve durable memory that users mark as protected. Each memory entry has a protected flag that the user sets or clears by editing the memory file. Protected entries count toward the memory limit. Memory files from earlier releases convert to the current format when the project opens.
 
 ## PI-AGENT-008: Completed repository work is published
 
@@ -173,6 +173,10 @@ Automatic compaction starts only when the fresh context that follows is smaller 
 ## PI-AGENT-133: Automatic compaction runs at 500,000 tokens or near the model's window
 
 By default, automatic compaction runs when the context reaches 500,000 tokens, or 85% of the model's context window when that is smaller. A size that the person sets replaces the 500,000-token default, and the 85% limit still applies.
+
+## PI-AGENT-176: A workflow agent is warned before its context resets
+
+When a workflow agent's context passes 60% of the size at which it resets, Flywheel tells the agent once. The notice gives the current size and the reset size, and says to write results to a file, because a reset drops what the agent has read. Each new context can get its own notice. A notice never reaches an agent after the reset that it announces.
 
 ## PI-AGENT-092: Children receive the approved design intent
 
@@ -286,6 +290,10 @@ A Resume of a run that is already running continues only the agents that are int
 
 A person, the parent agent, or the runtime can interrupt a running subagent from any surface. Interrupting stops it at once, keeps every result it already committed, and shows on its card who interrupted it, never as failed. Resume continues the child's saved conversation without a new assignment and without running recorded tool calls again. A resumed workflow or subagent counts as its parent's running background work, the same as a newly launched one.
 
+## PI-AGENT-177: Interrupting a child pauses its work, and Resume continues it
+
+Interrupting a subagent or a workflow agent also ends its background commands and pauses its subagents, at every depth. Resume also continues the subagents that the interrupt paused, and tells the agent which of its commands were stopped. The agent decides whether to run a stopped command again. A subagent that a person interrupted on its own stays interrupted. An interrupted chat pauses none of its work (PI-INTERACTION-043).
+
 ## PI-AGENT-072: Any non-final subagent can resume under its running parent
 
 Every interrupted, partial, or failed subagent admits explicit Resume from a person or its parent agent. A completed or canceled subagent is final and admits no Resume. A failed agent of a non-final workflow admits Resume whatever its error, also while its siblings run. Resume continues the saved conversation, and the agents that wait for it run after it completes. A child resumes only while its parent runs; resuming opens an idle chat parent without starting its turn. Otherwise Resume says what prevents it, such as a parent to resume first.
@@ -348,7 +356,15 @@ A child that its parent or the runtime interrupted is not active work, so no wai
 
 ## PI-AGENT-080: Managed-work waits receive timed assessments
 
-Every agent wait on managed work, including background commands, subagents, and workflows, has a finite duration of at most one hour that the agent sets from its estimate of the remaining work. Without an estimate, a wait lasts at most four minutes. Completion, a watch event, or expiry wakes the agent once without ending the work, and an assessment that finds nothing to act on waits again without writing to the transcript. A wait that a restart or planned replacement cuts continues on the new runtime with its original deadline, without waking the agent.
+An agent sets how long it waits on managed work from its estimate of the remaining work, at most one hour. Without an estimate, a wait lasts at most four minutes. A wait that starts before the agent's own command has run for eight minutes ends at the latest once the command has run for four more (PI-AGENT-052). Completion, a watch event, or expiry wakes the agent once without ending the work. An agent that finds nothing to act on waits again without writing to the transcript. A restart or planned replacement keeps a wait's deadline and wakes no agent.
+
+## PI-AGENT-174: An agent is asked whether its long command should still run
+
+When a wait expires while an agent's own command still runs, Flywheel asks the agent whether the command should still run. A command that reaches its foreground limit brings the same question. The question states what the command is for, how long it has run, when it last wrote output, and its latest output. Asking never stops, slows, or limits the command: only the agent or a person stops it. A watch, a subagent, a workflow, or a command that waits for processor time (PI-AGENT-052) brings no such question and shortens no wait.
+
+## PI-AGENT-175: A slow tool call does not hold its agent
+
+A tool call that shows no progress for four minutes ends, and the agent learns to narrow it or to try another approach. A shell command holds its agent no longer than that by default (PI-AGENT-174). Tools that set their own limits, such as searches and scripts, keep them.
 
 ## PI-AGENT-136: A watch delivers a command's output while it runs
 
@@ -434,9 +450,9 @@ A launch refuses a file that is invalid, asks for more than the chat has, or is 
 
 In Ask mode, the person approves the file as the question showed it, and an edit after the question needs a new approval. The run keeps the workflow it started with and resumes after the file is deleted or edited, or after a restart, continuing the same agents. Launching an edited file starts a new run.
 
-## PI-AGENT-113: Retired workflow forms still run or stay viewable
+## PI-AGENT-113: Retired workflow forms are refused or stay viewable
 
-A workflow file that names an agent's tools or marks an agent as one that only checks work still runs, and the person is told that those keys do nothing. A file in the grammar from before phases still runs as phases with a warning that the form is retired, and a run that the earlier form started resumes after an upgrade. Past runs of retired named workflows remain viewable, and Resume, Restart, and messages refuse them and name the retired workflow. A stored approval for a retired named workflow cannot approve a file.
+A workflow file that names an agent's tools or marks an agent as one that only checks work still runs, and the person is told that those keys do nothing. A file in a grammar from before phases is refused, and the refusal names the first key that the current grammar does not know. Past runs of retired named workflows remain viewable, and Resume, Restart, and messages refuse them and name the retired workflow. A stored approval for a retired named workflow cannot approve a file.
 
 ## PI-AGENT-114: Parallel agents share one stored prompt
 
@@ -500,7 +516,7 @@ A caller can read the model, effort, authentication profile, and route of a chat
 
 ## PI-AGENT-077: Headless automation runs as a chat or a direct task
 
-Headless automation runs as an Agent Client Protocol chat or as a direct task. The removed headless workflow command and the removed JSONL chat options refuse and name the replacements.
+Headless automation runs as an Agent Client Protocol chat or as a direct task. Only a direct task offers JSONL output. Flywheel refuses unknown or misplaced launch options before anything starts.
 
 ## PI-AGENT-120: An Agent Client Protocol prompt states how its turn ended
 
@@ -632,7 +648,7 @@ Installed skills keep their own descriptions. A skill that a person installs fro
 
 ## PI-AGENT-052: A command that waits for processor time says so
 
-A held command shows that it waits for processor time and keeps its output. The time that a held command waits does not count against its timeout. When a held command reaches the foreground limit, the agent learns that it waits for processor time and how many commands are ahead of it.
+A held command shows that it waits for processor time and keeps its output. The time that it waits counts neither against its timeout nor toward how long it has run. When it reaches the foreground limit, or a wait on it ends, the agent learns that it waits for processor time and how many commands are ahead of it.
 
 ## PI-AGENT-063: Commands that need more processor time than the machine has wait their turn
 
@@ -660,7 +676,7 @@ A root chat checks the original evidence before answering about earlier work, in
 
 ## PI-AGENT-152: A large context section reaches a workflow agent as a file
 
-When a section of a workflow agent's context is larger than 16 KB, the brief keeps its heading and Flywheel's directions. A file holds the exact text of its recorded items, with credentials masked, and the brief names the file with its size and outline. Such sections include the output of the phase before, read outputs, withheld join items, and recorded file edits. The agent receives the same context as before. An agent that cannot read the whole file gets the section in its brief. Every run, retry, reopen, or reset of the attempt finds the same file content.
+When a section of a workflow agent's context is larger than 16 KB, the brief keeps its heading and Flywheel's directions. A file holds the exact text of its recorded items, with credentials masked, and the brief names the file with its size and outline. The output of a join holds the full result of every item, whatever its size. Such sections include the output of the phase before, read outputs, and recorded file edits. An agent that cannot read the file gets the section in its brief. Every run, retry, reopen, or reset finds the same content.
 
 ## PI-AGENT-153: Memory curation proposes and an interactive review applies the person's choice
 
@@ -680,6 +696,10 @@ Unattended, Flywheel only rewrites an entry or merges entries inside one store. 
 ## PI-AGENT-168: Command output reads as the terminal showed it
 
 An agent reads a command's output as a terminal shows it. A line that the command redrew in place, such as a progress bar, reads as its last state. Every client shows the same text, and a running command shows the current state of its last line.
+
+## PI-AGENT-173: Long command output keeps the lines that an agent asked for
+
+While an omp pass is connected and Stencil Spotlight is on, long command output that Flywheel shortens keeps the lines that best match the agent's stated purpose. It also keeps a short start and end and every error or warning line, and says that lines were chosen by relevance. Very long output, and output whose ranking is refused or takes more than five seconds, keeps a longer start and end instead. A command never fails because of ranking. The full output stays saved.
 
 ## PI-AGENT-169: An image names what it shows
 

@@ -174,9 +174,10 @@ const RuntimeWorkflowAdoptionInvocationSchema = Schema.Struct({
 
 /** A non-model workflow call recorded in the parent's ordinary tool timeline.
  *  The union prevents a migration reference from claiming launch input, and a
- *  direct launch from claiming historical adoption. An adoption records the
- *  words its card shows, the workflow's definition and goal, as a launch
- *  records its input, so every reader of the call input treats both alike. */
+ *  direct launch from claiming historical adoption. An adoption is stored
+ *  history that the conversion in v0.1.0 to v0.1.7 wrote. It holds the words
+ *  its card shows, the workflow's definition and goal, as a launch holds its
+ *  input, so every reader of the call input treats both alike. */
 export const RuntimeWorkflowInvocationPayloadSchema = Schema.Union([
   RuntimeWorkflowLaunchInvocationSchema,
   RuntimeWorkflowAdoptionInvocationSchema,
@@ -396,15 +397,6 @@ export const TOOL_CONTENT_REFERENCE_FACT_DEFINITIONS = [
   ToolExecutionOutputRecordedV2,
   ToolResultRecordedV4,
   ToolExecutionOutputRecordedV4,
-] as const;
-
-/** Version-1 inline counterparts of the reference-capable definitions. The
- *  one-time dedup migration decodes stored version-1 rows with these payload
- *  schemas before applying the same extraction the producer path applies at
- *  record(), so the rewrite reuses one field-walking authority. */
-export const TOOL_CONTENT_INLINE_FACT_DEFINITIONS = [
-  ToolResultRecorded,
-  ToolExecutionOutputRecorded,
 ] as const;
 
 type ToolContentReferenceFactDefinition = typeof TOOL_CONTENT_REFERENCE_FACT_DEFINITIONS[number];

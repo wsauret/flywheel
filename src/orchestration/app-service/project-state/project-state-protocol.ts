@@ -86,7 +86,6 @@ export type ProjectStateResult =
   | { readonly kind: "content.range"; readonly sessionId: string; readonly reference: SessionContentReference; readonly requestedOffset: number; readonly requestedLength: number; readonly range: SessionContentRange }
   | { readonly kind: "stored"; readonly settlements: readonly ProjectStateSettlement[] }
   | { readonly kind: "maintenance"; readonly affected: number }
-  | { readonly kind: "checkpoint-maintenance"; readonly afterRowid: number; readonly examined: number; readonly retired: number; readonly complete: boolean; readonly transactionMs: number }
   | { readonly kind: "session-result"; readonly result: ProjectStateSessionResult }
   | { readonly kind: "history-correction"; readonly outcome: HistoryCorrectionOutcome }
   | { readonly kind: "refused"; readonly reason: "oversize" | "pressure" | "stale-generation" | "closed-generation" | "unsafe-recovery" | "invalid"; readonly message?: string }
@@ -501,11 +500,9 @@ const WireControlOperationSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("append.batch"), items: Schema.Array(WireWriteItem) }),
   Schema.Struct({ kind: Schema.Literal("maintenance.prune"), aggregateId: Schema.String, eventType: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("maintenance.prune-keyed"), aggregateId: Schema.String, eventType: Schema.String, payloadKey: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("maintenance.prune-retired"), eventType: Schema.NonEmptyString }),
-  Schema.Struct({ kind: Schema.Literal("maintenance.drop-retired-indexes") }),
+  Schema.Struct({ kind: Schema.Literal("maintenance.erase-deleted"), sessionIds: Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(1_000)) }),
   Schema.Struct({ kind: Schema.Literal("maintenance.prune-superseded"), eventType: Schema.NonEmptyString, positions: Schema.Array(Positive).check(Schema.isMaxLength(1_000)) }),
   Schema.Struct({ kind: Schema.Literal("maintenance.incremental-vacuum"), pages: Positive.check(Schema.isLessThanOrEqualTo(65_536)) }),
-  Schema.Struct({ kind: Schema.Literal("maintenance.finalized-checkpoints"), afterRowid: Natural, throughRowid: Natural, evidencePositions: Schema.Array(Positive) }),
   Schema.Struct({ kind: Schema.Literal("session.control"), command: WireSessionCommand }),
   Schema.Struct({ kind: Schema.Literal("history.correct"), conversationId: Schema.NonEmptyString, sessionId: Schema.NonEmptyString }),
 ])
@@ -553,7 +550,6 @@ const ResponseSchema = Schema.Struct({
       Schema.Struct({ kind: Schema.Literal("rejected"), error: StateErrorSchema }),
     ])) }),
     Schema.Struct({ kind: Schema.Literal("maintenance"), affected: Natural }),
-    Schema.Struct({ kind: Schema.Literal("checkpoint-maintenance"), afterRowid: Natural, examined: Natural, retired: Natural, complete: Schema.Boolean, transactionMs: Schema.Number }),
     Schema.Struct({ kind: Schema.Literal("session-result"), result: ProjectStateSessionResultSchema }),
     Schema.Struct({ kind: Schema.Literal("history-correction"), outcome: Schema.Literals(["clean", "corrected", "unclassified", "failed"]) }),
     Schema.Struct({ kind: Schema.Literal("refused"), reason: Schema.Literals(["oversize", "pressure", "stale-generation", "closed-generation", "unsafe-recovery", "invalid"]), message: Schema.optional(Schema.String) }),
@@ -571,7 +567,6 @@ function operationBelongsToLane(kind: string, lane: ProjectStateLane): boolean {
     || kind === "facts.page" || kind === "content.page" || kind === "content.stage" || kind === "content.node" || kind === "content.range"
     || kind === "append" || kind === "append.batch"
     || kind === "maintenance.prune" || kind === "maintenance.prune-keyed"
-    || kind === "maintenance.prune-retired" || kind === "maintenance.drop-retired-indexes" || kind === "maintenance.finalized-checkpoints"
-    || kind === "maintenance.prune-superseded" || kind === "maintenance.incremental-vacuum"
+    || kind === "maintenance.erase-deleted" || kind === "maintenance.prune-superseded" || kind === "maintenance.incremental-vacuum"
     || kind === "session.control" || kind === "history.correct"
 }

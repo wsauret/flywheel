@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
 import { renderToolEntry } from "./_tool-entry-render.js"
 
-const edit = { kind: "tool", id: "edit", name: "edit", status: "completed", fileChangeKind: "patch", presentation: { name: "Edit", detail: "example.ts" }, timestamp: 1 } as const
+const edit = { kind: "tool", id: "edit", name: "edit", action: "file_edit", status: "completed", fileChangeKind: "patch", presentation: { name: "Edit", detail: "example.ts" }, timestamp: 1 } as const
 
 test("shows each refused file from the retained manifest, not only the summary samples", async () => {
   const notApplied = Array.from({ length: 4 }, (_, index) => ({ path: `refused-${index}.ts`, reason: "Changed outside this operation" }))

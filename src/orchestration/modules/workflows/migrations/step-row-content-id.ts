@@ -36,8 +36,7 @@ export const STEP_ROW_CONTENT_ID_QUEUE_UPGRADES: readonly FactUpgrade[] = [
  *  they did before.
  *
  *  This pass runs after the retired-child-ask-user pass and before every pass
- *  that reads queue rows through the current strict parsers: the
- *  definition-identity chain rewrites the same rows.
+ *  that reads queue rows through the current strict parsers.
  *  Remove after 2027-04-30. */
 export function migrateStepRowContentId(dbFile: string): FactMigrationResult {
   return migrateFactVersions(dbFile, STEP_ROW_CONTENT_ID_MIGRATION_ID, [

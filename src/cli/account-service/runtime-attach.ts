@@ -28,9 +28,6 @@ const log = Log.create({ service: "runtime-attach" })
 
 const HANDSHAKE_POLL_MS = 50
 const HANDSHAKE_READ_BYTES = 64 * 1024
-const LEGACY_CUTOVER_VERSION = "0.0.9"
-const LEGACY_BUILD_CHECK_MS = 60_000
-const LEGACY_LIVE_WORK_CHECK_MS = 2_000
 /** How often a client that cannot join a busy superseded service looks for
  *  its retirement. That wait is as long as the service's work, so it is paced
  *  like the service's own build check rather than like a handshake. */
@@ -301,7 +298,7 @@ async function ensureAccountRuntime(
       sourceCommand: runtimeCommand(options),
     })
     if (typeof target === "string") throw new Error(`${refusal}: ${target}`)
-    startupTrace(`account service speaks protocol ${identity.protocolVersion ?? "unknown"}; following build ${target.version}`)
+    startupTrace(`account service speaks protocol ${identity.protocolVersion}; following build ${target.version}`)
     shutdown.throwIfAborted()
     return await follow(target)
   }
@@ -438,12 +435,9 @@ async function ensureAccountRuntime(
       // A restart the service did not take leaves that service serving, so
       // nothing below would restart anything.
       if (intent === "restart") throw error
-      if (identity.version !== LEGACY_CUTOVER_VERSION) {
-        const state = await observedServiceState(observation)
-        if (state === "superseded") throw error
-        return await proceed(state)
-      }
-      return await proceed(await outlastSuperseded(LEGACY_BUILD_CHECK_MS + LEGACY_LIVE_WORK_CHECK_MS))
+      const state = await observedServiceState(observation)
+      if (state === "superseded") throw error
+      return await proceed(state)
     }
     if (answer === "busy") {
       // A service asked to restart makes way once its blockers clear, so it
@@ -534,8 +528,6 @@ async function startRegisteredService(options: ProjectRuntimeOptions): Promise<b
   const installation = createAccountServiceInstallation(() => accountServicePlatform({
     userDataRoot: options.userDataRoot,
     accountHome: options.accountHome,
-    // Retired registrations matter only to `serve install`; a start touches none.
-    retired: [],
     runCommand: (command) => trustedCommandRun(serviceCommandLaunch(command, host), SERVICE_COMMAND_TIMEOUT_MS),
   }))
   return await installation.start()

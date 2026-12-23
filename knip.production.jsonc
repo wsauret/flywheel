@@ -27,7 +27,7 @@
       // Tests are entries by name, as the test script's browser condition
       // hides them from knip's script parser; they keep the exports only a
       // test reaches accounted for, as the parsed script did before.
-      "entry": ["src/index.ts", "local/main.tsx", "editor/main.tsx", "phone/main.tsx", "src/**/*.test.{ts,tsx}", "phone/**/*.test.ts", "local/**/*.test.ts", "editor/**/*.test.ts"],
+      "entry": ["src/index.ts", "local/main.tsx", "editor/main.tsx", "phone/main.tsx", "src/**/*.test.{ts,tsx}", "phone/**/*.test.ts", "local/**/*.test.ts"],
       "project": ["src/**/*.{ts,tsx}", "local/**/*.{ts,tsx}", "editor/**/*.{ts,tsx}", "phone/**/*.{ts,tsx}"],
       // The build resolves the Babel presets by name and hands Babel their paths.
       "ignoreDependencies": ["babel-preset-solid", "@babel/preset-typescript"],
@@ -40,6 +40,9 @@
       "entry": ["worker/src/index.ts", "app/bootstrap.ts", "app/sw/sw.ts"],
       "project": ["worker/src/**/*.ts", "app/client-choice.ts", "app/device-store.ts", "app/sw/*.ts", "app/icon.ts"],
       "ignoreDependencies": ["cloudflare"],
+    },
+    "website": {
+      "project": ["src/**/*.{ts,astro}"]
     }
   },
   // The grammar loader resolves these assets from runtime strings, and oxlint

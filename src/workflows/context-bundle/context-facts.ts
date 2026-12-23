@@ -174,8 +174,8 @@ const AddressSchema = Schema.Union([
 ])
 export type WorkflowMessageAddress = typeof AddressSchema.Type
 
-/** The addresses of one message, which a recorded fact carries. */
-const MessageAddressesSchema = Schema.NonEmptyArray(AddressSchema)
+/** The addresses of one message, which a recorded fact and a held cell carry. */
+export const MessageAddressesSchema = Schema.NonEmptyArray(AddressSchema)
 
 /** The parts of an agent of the workflow tree that an address names: its
  *  tree id, the control node that runs it when that differs, and its item. */
@@ -234,9 +234,8 @@ export type StoredAddressedAddendum = typeof StoredAddressedAddendumSchema.Type
 // an attempt id, or an agent record key in a retired `step` address, `stepName` the
 // agent's name, and a `branch` scope named the list as `groupNodeId` and
 // the item as `branchNodeId`. `context.accumulated` versions 4 and 5 and
-// `step_context.input.added` versions 1 to 3 hold them, and so does a held
-// addressed message that such a build wrote. Readers convert each to its
-// current shape. Remove after 2027-04-30.
+// `step_context.input.added` versions 1 to 3 hold them. Readers convert each
+// to its current shape. Remove after 2027-04-30.
 const BranchScopeV1Schema = Schema.TaggedStruct("branch", {
   groupNodeId: NonEmpty,
   branchNodeId: NonEmpty,
@@ -270,7 +269,7 @@ function itemScopeFromBranch(scope: typeof BranchScopeV1Schema.Type): ItemScope 
   return { _tag: "item", listNodeId: scope.groupNodeId, itemNodeId: scope.branchNodeId, key: scope.key }
 }
 
-function currentAddress(address: typeof AddressV1Schema.Type | WorkflowMessageAddress): WorkflowMessageAddress {
+function currentAddress(address: typeof AddressV1Schema.Type): WorkflowMessageAddress {
   switch (address._tag) {
     case "branch": return itemScopeFromBranch(address)
     case "step": return { _tag: "agent", nodeId: address.nodeId, definitionId: address.stepId } // stored kind and key of version 1
@@ -278,12 +277,7 @@ function currentAddress(address: typeof AddressV1Schema.Type | WorkflowMessageAd
   }
 }
 
-/** The addresses that a held addressed message stores. A cell that a build
- *  before the agent lexicon held names a retired `branch` or `step`; it decodes
- *  to the current address. Remove the retired arms after 2027-04-30. */
-export const HeldMessageAddressesSchema = Schema.NonEmptyArray(Schema.Union([AddressSchema, AddressV1Schema]))
-
-export function currentAddresses(addresses: typeof HeldMessageAddressesSchema.Type): readonly [WorkflowMessageAddress, ...WorkflowMessageAddress[]] {
+function currentAddresses(addresses: typeof AddressedAddendumV1Schema.Type["addressedTo"]): readonly [WorkflowMessageAddress, ...WorkflowMessageAddress[]] {
   const [first, ...rest] = addresses
   return [currentAddress(first), ...rest.map(currentAddress)]
 }

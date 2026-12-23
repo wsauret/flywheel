@@ -21,7 +21,7 @@ export function mountUpdates(script: FakeConnectionScript = {}) {
       openSheet: sheet => { opened.push(sheet) },
       actions: fakeClientActions({ canOpenExternal: true, openExternal: url => { opened.push(url) } }),
     })
-    insert(root, <ClientContext.Provider value={client}><Toolbar wide={false} modules={[]} /><IntroCard /></ClientContext.Provider>)
+    insert(root, <ClientContext.Provider value={client}><Toolbar wide={false} /><IntroCard /></ClientContext.Provider>)
     const button = (name: string) => nodes(root).find(node => node.tag === "button" && (node.properties["aria-label"] === name || textContent(node) === name))
     return {
       dispose, opened, warnings, button,

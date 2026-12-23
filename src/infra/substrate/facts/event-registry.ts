@@ -38,6 +38,15 @@ export type AnyFactSchema = FactSchema<
   Schema.Decoder<unknown, never>
 >
 
+/** A field of a fact family, in every version that has it, that names the
+ *  folder where recorded work runs. Each step of `path` is a key, or `*` for
+ *  each item of a list. A clone to another machine rewrites these fields and
+ *  nothing else, so a field that only describes a past event is not one. */
+export interface FactFolder {
+  readonly type: string
+  readonly path: readonly string[]
+}
+
 interface AnyFact {
   type: string
   version: number

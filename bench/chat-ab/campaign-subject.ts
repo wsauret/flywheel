@@ -298,7 +298,7 @@ export function preparedFlywheelInvocation(root: string, settings: SubjectSettin
           try {
             if (execution.evidence.kind !== "observed") throw new Error("Tool exclusion request inventory is unavailable");
             const requestEvidence = execution.evidence.value;
-            const audit = await captureCampaignEventSearch(invocation, undefined, ["prompt.assembled", "tool_surface.selected", "context.application.recorded", "context.transformer.applied"], join(invocation.artifactDir, "tool-surfaces.jsonl"));
+            const audit = await captureCampaignEventSearch(invocation, undefined, ["prompt.assembled", "tool_surface.selected"], join(invocation.artifactDir, "tool-surfaces.jsonl"));
             execution = { ...execution, artifacts: { ...execution.artifacts, toolSurfaces: audit.stdout, toolSurfacesStderr: audit.stderr } };
             const proof = campaignToolExclusionEvidence(await readFile(audit.stdout.path, "utf8"), requestEvidence, disabledTools);
             const path = join(invocation.artifactDir, "disabled-tools.json");

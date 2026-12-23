@@ -72,7 +72,6 @@ function serveDirectory(): string {
 function launchdFixture(options: {
   readonly env?: { readonly [name: string]: string | undefined }
   readonly registered?: string | undefined
-  readonly jobPid?: number | undefined
   readonly reloadInFlight?: () => Promise<boolean>
   readonly handOff?: () => Promise<string | undefined>
   readonly isLoginHome?: () => Promise<boolean | undefined>
@@ -84,7 +83,6 @@ function launchdFixture(options: {
   const control: AccountServiceRegistrationControl = {
     launchd: {
       registeredFingerprint: async () => options.registered,
-      jobPid: async () => options.jobPid,
       reloadInFlight: options.reloadInFlight ?? (async () => false),
       handOffReload: options.handOff ?? (async () => { handOffs.push("handed-off"); return undefined }),
     },
@@ -104,14 +102,6 @@ function launchdFixture(options: {
 }
 
 describe("launchd registration refresh at start", () => {
-  test("a job whose fingerprint is its own needs no launchd question about its process", async () => {
-    // The fingerprint is removed from the environment every child inherits,
-    // so only the job's own process carries it.
-    const setup = launchdFixture({ registered: ON_DISK, jobPid: 999 })
-
-    expect(await setup.refresh().atStart()).toBe("park")
-  })
-
   // The guard records `requested`, `reloaded`, and `failed` below are the
   // shapes that builds before the `proven` outcome wrote, and they still
   // decide a start as they did.
@@ -169,7 +159,7 @@ describe("launchd registration refresh at start", () => {
       ppid: LAUNCHER_PID,
       serveDirectory: setup.serveDirectory,
       names: { ...SERVICE_NAMES.installed, launchd: LABEL },
-      control: () => ({ launchd: { registeredFingerprint: async () => "cccccccccccccccc", jobPid: async () => PID, reloadInFlight: async () => false, handOffReload: async () => { setup.handOffs.push("handed-off"); return undefined } } }),
+      control: () => ({ launchd: { registeredFingerprint: async () => "cccccccccccccccc", reloadInFlight: async () => false, handOffReload: async () => { setup.handOffs.push("handed-off"); return undefined } } }),
     })
     expect(await later.atStart()).toBe("park")
     expect(setup.handOffs).toEqual(["handed-off", "handed-off"])
@@ -224,32 +214,12 @@ describe("launchd registration refresh at start", () => {
     expect(submits).toEqual(["submitted"])
   })
 
-  // The registration the release before 2026-09-23 wrote carries no
-  // fingerprint, so launchd's label names the job. Remove these cases with
-  // the conversion they exercise, after 2027-03-23.
-  test("a job the earlier release registered, which carries no fingerprint, re-registers once", async () => {
-    const setup = launchdFixture({ env: { XPC_SERVICE_NAME: LABEL }, registered: ON_DISK, jobPid: LAUNCHER_PID })
-
-    expect(await setup.refresh().atStart()).toBe("park")
-    expect(await setup.refresh().atStart()).toBe("serve")
-
-    expect(setup.handOffs).toEqual(["handed-off"])
-  })
-
-  test("a process that inherited the earlier release's job label from the job does not act for it", async () => {
-    const setup = launchdFixture({ env: { XPC_SERVICE_NAME: LABEL }, registered: ON_DISK, jobPid: 999 })
-
-    expect(await setup.refresh().atStart()).toBe("serve")
-
-    expect(setup.handOffs).toEqual([])
-  })
-
   test.each([
     ["a current fingerprint", { XPC_SERVICE_NAME: LABEL, FLYWHEEL_SERVICE_REGISTRATION: ON_DISK }, ON_DISK],
     ["no fingerprinted registration on disk", { XPC_SERVICE_NAME: LABEL, FLYWHEEL_SERVICE_REGISTRATION: OWN }, undefined],
     ["a process launchd did not start", {}, ON_DISK],
   ] as const)("serves with %s, and asks nothing about the login home", async (_name, env, registered) => {
-    const setup = launchdFixture({ env, registered, jobPid: LAUNCHER_PID })
+    const setup = launchdFixture({ env, registered })
 
     expect(await setup.refresh().atStart()).toBe("serve")
 

@@ -10,10 +10,9 @@ import { createAdmittedModelAssignmentService } from "../../../../../../src/orch
 import { loadConfig } from "../../../../../../src/orchestration/config/loader.js"
 import { createRuntimeConfigOwner } from "../../../../../../src/orchestration/config/runtime-config-owner.js"
 import { testDirectories } from "../../../../../helpers/directories.js"
-import { fakeModelInfos, fakeModelsClient, modelInfo } from "../../../../../helpers/model-tier-fixtures.js"
+import { modelInfo } from "../../../../../helpers/model-tier-fixtures.js"
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js"
 import { CONFIG_DEFAULTS } from "../../../../../../src/orchestration/config/schema/schema.js"
-import { captureRoleAssignments } from "../../../../../../src/orchestration/config/models/session-role-resolver.js"
 import { fakeListingClient } from "../../../../../helpers/fake-listing-client.js"
 
 import { defaultRoleSlots, roleSlot } from "../../../../../../src/orchestration/config/models/role-selection.js"
@@ -229,8 +228,8 @@ describe("admitted global default role projection", () => {
     let admissions = 0
     const held = Promise.withResolvers<Awaited<ReturnType<ReturnType<typeof testSessionAuthAdmission>["admitDefaults"]>>>()
     const { service, eligibilityPreparations } = await admittedService(`
-[roles.chat]
-model = "global-model"
+[profiles.other.roles.chat]
+model = "other-model"
 effort = "low"
 [profiles.work.roles.chat]
 model = "profile-model"
@@ -251,7 +250,7 @@ effort = "high"
   })
 
   test.each([
-    ["tier", '[roles.chat]\nmodel = "powerful"\neffort = "medium"\n'],
+    ["tier", '[profiles.default.roles.chat]\nmodel = "powerful"\neffort = "medium"\n'],
     ["automatic", ""],
   ] as const)("keeps %s defaults on the admitted path", async (_kind, source) => {
     let admissions = 0
@@ -296,10 +295,10 @@ describe("defaults-and-session write scope", () => {
     expect((await manager.read("chat-new"))?.roleAssignments?.overrides.chat).toMatchObject({ model: "gpt-5-mini", effort: "low" })
   })
 
-  test("saving defaults drops the provider pin and immediately updates assignments and picker effort", async () => {
+  test("saving defaults immediately updates assignments and picker effort", async () => {
     const manager = managerDouble()
     const { service, configPath } = await compoundService(manager)
-    writeFileSync(configPath, '[roles.chat]\nmodel = "gpt-5.5"\neffort = "medium"\nprovider = "openai_api"\n')
+    writeFileSync(configPath, '[profiles.default.roles.chat]\nmodel = "gpt-5.5"\neffort = "medium"\n')
 
     await service.saveEffort({
       scope: { kind: "defaults" },
@@ -424,24 +423,15 @@ describe("defaults-and-session write scope", () => {
     expect(readFileSync(configPath, "utf8")).toBe(before)
   })
 
-  test("saving another role and reading one row preserves saved brief defaults", async () => {
-    const { service, configPath, configOwner, userDataRoot } = await compoundService(managerDouble())
+  test("a save keeps brief defaults of an earlier release, and the next listing removes them", async () => {
+    const { service, configPath, configOwner } = await compoundService(managerDouble())
     writeFileSync(configPath, ["brief.fly.spec-create", "brief.fly.spec-review"].map((id) =>
       `[profiles.default.roles."${id}"]\nmodel = "gpt-5-mini"\neffort = "medium"\n`).join("\n"))
     await configOwner.refresh()
     await service.saveEffort({ scope: { kind: "defaults" }, slot: roleSlot("chat"), model: "gpt-5.5", effort: "medium", expected: ABSENT })
+    expect(readFileSync(configPath, "utf8")).toContain("brief.fly.spec-create")
     await service.loadAssignments({ scope: { kind: "defaults" }, slots: [roleSlot("chat")] })
-    const config = loadConfig(configPath, {}).config
-    expect(config.profiles.default?.roles["brief.fly.spec-create"]).toEqual({ model: "gpt-5-mini", effort: "medium" })
-    expect(config.profiles.default?.roles["brief.fly.spec-review"]).toEqual({ model: "gpt-5-mini", effort: "medium" })
-    const captured = await captureRoleAssignments({
-      userDataRoot,
-      profileRoles: configOwner.snapshot().config.profiles.default?.roles ?? {},
-      availableModels: AVAILABLE_MODELS,
-      modelInfos: fakeModelInfos,
-      modelsClient: fakeModelsClient,
-    })
-    expect(captured["brief.fly.spec-create"]).toBeUndefined()
+    expect(Bun.TOML.parse(readFileSync(configPath, "utf8"))).toEqual({ profiles: { default: { roles: { chat: { model: "gpt-5.5", effort: "medium" } } } } })
   })
 
   test("hides disabled or absent module roles without pruning their saved assignments", async () => {

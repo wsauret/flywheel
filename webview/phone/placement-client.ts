@@ -19,9 +19,9 @@ export interface PlacementClient {
 /** `address` is the session the page's address names. Only the first client
  *  opens it: a client for another project must not open a session of this
  *  one. */
-export function mountPerPlacement(relay: Pick<RelayHost, "onSelectionChange"> & { readonly capability: Pick<RemoteHostCapability, "select"> }, mount: (initialSessionId?: string, attention?: boolean) => ClientHandle, initialAddress?: NotificationAddress): PlacementClient {
+export function mountPerPlacement(relay: Pick<RelayHost, "onSelectionChange"> & { readonly capability: Pick<RemoteHostCapability, "select"> }, mount: (address?: NotificationAddress) => ClientHandle, initialAddress?: NotificationAddress): PlacementClient {
   let pending: NotificationAddress | undefined
-  let handle = mount(initialAddress?.sessionId, initialAddress?.attention)
+  let handle = mount(initialAddress)
   const open = (address: NotificationAddress) => handle.command({ type: address.attention ? "attendQuestion" : "selectSession", sessionId: address.sessionId })
   relay.onSelectionChange((placementChanged) => {
     const addressed = pending
@@ -32,12 +32,11 @@ export function mountPerPlacement(relay: Pick<RelayHost, "onSelectionChange"> & 
       return
     }
     handle.dispose()
-    handle = mount(addressed?.sessionId, addressed?.attention)
+    handle = mount(addressed)
   })
   return {
     get handle() { return handle },
     openAddress(address) {
-      if (!address.selection) { open(address); return }
       pending = address
       relay.capability.select(address.selection)
       // The first project choice resolves the waiting socket without a

@@ -68,9 +68,9 @@ describe("a person's Stop of a workflow child", () => {
 
   /** Whether the parent holds or shows the notification of `childId`'s end. */
   async function notified(ctx: SupervisorTestContext, parentId: string, childId: string): Promise<boolean> {
-    const key = `workflow-completion:${childId}`
-    return ctx.store.readInFlight(parentId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).some((row) => row.key === key)
-      || (await branch(ctx, parentId)).some((entry) => entry.id === key)
+    const key = `workflow-completion:${childId}:`
+    return ctx.store.readInFlight(parentId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).some((row) => row.key.startsWith(key))
+      || (await branch(ctx, parentId)).some((entry) => entry.id.startsWith(key))
   }
 
   /** A model launch whose child runs in a real workflow runner while the
@@ -185,7 +185,7 @@ describe("a person's Stop of a workflow child", () => {
 
     expect(await workflowRunReader(composition.reader).read(launch.workflowId)).toBeNull()
     expect(callResults(ctx, parentId, "workflow-call")).toEqual([expect.objectContaining({ outcome: "stopped" })])
-    expect(delivered).toEqual([{ sessionId: parentId, key: `workflow-completion:${launch.workflowId}` }])
+    expect(delivered).toEqual([{ sessionId: parentId, key: expect.stringContaining(`workflow-completion:${launch.workflowId}:`) }])
   })
 
   // A notification wakes a parked parent into a model request. The deletion

@@ -57,7 +57,7 @@ export interface SessionIdentity {
   /** The session at the top of the parent chain: the chat whose tree holds this session, or the session itself. */
   readonly rootSessionId: string
   readonly workflowMembership?: WorkflowMembership
-  readonly importedResources?: { readonly workflowId: string; readonly conversationId: string }
+  readonly importedResources?: { readonly workflowId: string }
 }
 
 /** The sending tool call. The runtime fills every field, so the model of the
@@ -481,7 +481,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
         conversationId: session.conversationId,
         kind: session.kind,
         ...(session.kind === "workflow-agent" ? { workflowMembership: session.workflowMembership } : {}),
-        ...(session.kind === "workflow-agent" && session.importedResources ? { importedResources: session.importedResources } : {}),
+        ...(session.kind === "workflow-agent" && session.importedResources ? { importedResources: { workflowId: session.importedResources.workflowId } } : {}),
         ...(parentId ? { parent: { sessionId: parentId, name: parent ? sessionDisplayName({ id: parentId, session: parent }) : parentId } } : {}),
       }
     },

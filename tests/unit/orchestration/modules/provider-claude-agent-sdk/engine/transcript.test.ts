@@ -15,6 +15,13 @@ const SESSION = "9d3b72e1-0000-8000-8000-000000000001";
 const NOW = new Date("2026-10-07T21:52:47.792Z");
 const DAY_MS = 24 * 60 * 60_000;
 
+/** Leaves the lock that a process held which no longer runs: the pid now runs another process. */
+function goneHolder(config: string, id: string): void {
+  const { boot } = processHolders.own() ?? expect.unreachable("the kernel did not give this test process its identity");
+  mkdirSync(join(config, "session-locks"), { recursive: true });
+  writeFileSync(join(config, "session-locks", `${id}.lock`), JSON.stringify({ pid: process.pid, owner: "gone", v: 1, start: "1", ...(boot === undefined ? {} : { boot }) }));
+}
+
 function clock(): TranscriptClock {
   let next = 0;
   return { now: NOW, newUuid: () => `row-${++next}` };
@@ -182,7 +189,6 @@ describe("the rotation transcript", () => {
     mkdirSync(cwd);
     const project = join(config, "projects", cliProjectSlug(realpathSync(cwd)));
     mkdirSync(project, { recursive: true });
-    const boot = NOW.getTime() - 10 * DAY_MS;
     const age = (path: string, ms: number) => {
       const seconds = (NOW.getTime() - ms) / 1000;
       utimesSync(path, seconds, seconds);
@@ -202,15 +208,7 @@ describe("the rotation transcript", () => {
       for (const path of [agentFile, agents, join(project, id)]) age(path, ageMs);
       return [join(project, id), transcript(id, ageMs)];
     };
-    const lockOf = (id: string) => join(config, "session-locks", `${id}.lock`);
-    // A lock that a process left which no longer runs: the pid now runs another process.
-    const goneHolder = (id: string) => {
-      const { boot: bootId } = processHolders.own() ?? expect.unreachable("the kernel did not give this test process its identity");
-      mkdirSync(join(config, "session-locks"), { recursive: true });
-      writeFileSync(lockOf(id), JSON.stringify({ pid: process.pid, owner: "gone", v: 1, start: "1", ...(bootId === undefined ? {} : { boot: bootId }) }));
-    };
-
-    // A live owner's session stays at any age, also when its newest write is before the boot.
+    // A live owner's session stays at any age, and so does a session without a lock.
     const lockedId = bridgeSessionId();
     const unlock = lockSession(config, lockedId);
     const locked = [...host(lockedId, 30 * DAY_MS), transcript(bridgeSessionId(), 0)];
@@ -218,23 +216,20 @@ describe("the rotation transcript", () => {
     const unlockTranscript = lockSession(config, lockedTranscriptId);
     // A session whose lock a gone process left is reclaimed, however fresh.
     const goneHostId = bridgeSessionId();
-    goneHolder(goneHostId);
+    goneHolder(config, goneHostId);
     const goneHost = host(goneHostId, 0);
     const goneTranscriptId = bridgeSessionId();
-    goneHolder(goneTranscriptId);
+    goneHolder(config, goneTranscriptId);
     const goneTranscript = transcript(goneTranscriptId, 0);
+    const lockless = transcript(bridgeSessionId(), 30 * DAY_MS);
     // Also when its artifacts are in another project directory of the login, and a lock whose owner ended before its
     // engine wrote anything goes as well.
     const elsewhereId = bridgeSessionId();
-    goneHolder(elsewhereId);
+    goneHolder(config, elsewhereId);
     const elsewhere = join(config, "projects", "-elsewhere", `${elsewhereId}.jsonl`);
     mkdirSync(join(config, "projects", "-elsewhere"));
     writeFileSync(elsewhere, "{}\n");
-    goneHolder(bridgeSessionId());
-    // Remove with the lockless rule after 2027-02-01: sessions of a build without locks are reclaimed only when they
-    // were last written before the boot, and kept when written since, whatever their age.
-    const beforeBoot = [...host(bridgeSessionId(), 11 * DAY_MS), transcript(bridgeSessionId(), 11 * DAY_MS), transcript("464c5957-1a2b-8c3d-9e4f-0a1b2c3d4e5f", 11 * DAY_MS)];
-    const sinceBoot = [...host(bridgeSessionId(), 9 * DAY_MS), transcript(bridgeSessionId(), 9 * DAY_MS)];
+    goneHolder(config, bridgeSessionId());
     // The person's own sessions and other files stay.
     const person = transcript("6f1d4f7c-2b1a-4c8e-9f3a-1b2c3d4e5f60", 30 * DAY_MS);
     const personFolder = join(project, "6f1d4f7c-2b1a-4c8e-9f3a-1b2c3d4e5f60");
@@ -246,9 +241,9 @@ describe("the rotation transcript", () => {
     const rows = transcriptRows({ sessionId: SESSION, model: "claude-sonnet-5-5", history: HISTORY, reminders: [] }, clock());
 
     try {
-      const written = writeTranscript(config, cwd, SESSION, rows, transcriptFiles, boot);
-      expect([...locked, ...sinceBoot, person, personFolder, other, written.path].filter((path) => !existsSync(path))).toEqual([]);
-      expect([...goneHost, goneTranscript, elsewhere, ...beforeBoot].filter(existsSync)).toEqual([]);
+      const written = writeTranscript(config, cwd, SESSION, rows);
+      expect([...locked, lockless, person, personFolder, other, written.path].filter((path) => !existsSync(path))).toEqual([]);
+      expect([...goneHost, goneTranscript, elsewhere].filter(existsSync)).toEqual([]);
       // Lock files are no sessions: the live owners' locks stay, and each lock that the sweep took is gone with its session.
       expect(readdirSync(join(config, "session-locks")).toSorted()).toEqual([`${lockedId}.lock`, `${lockedTranscriptId}.lock`].toSorted());
     } finally {
@@ -272,16 +267,23 @@ describe("the rotation transcript", () => {
     expect(failure.message).toBe("The Claude login of this account was disconnected while the request started");
   });
 
-  test("a sweep takes no lock on a lockless session written since the boot, so a sweep that crashes leaves no proof of a gone owner for it", () => {
+  test("a sweep keeps the lock of a session that it cannot delete, and still reclaims the others", () => {
     const config = temporaryDirectory("flywheel-sdk-sweep-");
-    const cwd = join(config, "work");
-    mkdirSync(cwd);
-    const project = join(config, "projects", cliProjectSlug(realpathSync(cwd)));
-    mkdirSync(join(project, bridgeSessionId(), "subagents"), { recursive: true });
-    // A file where the lock directory belongs, so any lock that the sweep tries fails on every platform; a directory
-    // without write permission would not stop a lock on Windows.
-    writeFileSync(join(config, "session-locks"), "");
-    expect(() => { sweepLeftBehindSessions(config, cwd, transcriptFiles, NOW.getTime() - DAY_MS); }).not.toThrow();
-    expect(readdirSync(project)).toHaveLength(1);
+    const project = join(config, "projects", "-work");
+    mkdirSync(project, { recursive: true });
+    const [busy, free] = [bridgeSessionId(), bridgeSessionId()];
+    for (const id of [busy, free]) {
+      goneHolder(config, id);
+      writeFileSync(join(project, `${id}.jsonl`), "{}\n");
+    }
+    const files = { ...transcriptFiles, remove: (path: string) => {
+      if (path.includes(busy)) throw Object.assign(new Error("resource busy"), { code: "EBUSY" });
+      transcriptFiles.remove(path);
+    } };
+
+    expect(() => { sweepLeftBehindSessions(config, files); }).not.toThrow();
+
+    expect(readdirSync(project)).toEqual([`${busy}.jsonl`]);
+    expect(readdirSync(join(config, "session-locks"))).toEqual([`${busy}.lock`]);
   });
 });

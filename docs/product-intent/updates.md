@@ -12,7 +12,7 @@ On a Mac, Flywheel asks for access to a protected folder such as Documents at mo
 
 ## PI-UPDATES-003: Updates keep saved state working
 
-Installing a newer release keeps every saved login, model selection, model preference, and saved provider catalog working without user action, and never asks the person to repair a file by hand. When Flywheel meets saved state in a shape it does not know, it keeps that state as it is and says so; it never treats that state as empty.
+Installing a newer release keeps every saved login working without user action, however old the replaced release is. An update from a release that was replaced at most one month ago also keeps every model selection, model preference, and saved provider catalog. After an older one, model lists are fetched again and usage history can start again. An update never asks the person to repair a file by hand. When Flywheel meets saved state in a shape it does not know, it keeps that state as it is and says so; it never treats that state as empty.
 
 ## PI-UPDATES-031: An update keeps model preferences usable in running builds
 
@@ -60,7 +60,7 @@ A running source run never moves to newer source by itself. An edit to the check
 
 ## PI-UPDATES-011: Every served installation can update to each release
 
-Flywheel publishes no release that an installation it still serves would refuse, and an installation from the first integrity-only release on updates itself to every later release. A v0.0.x installation, and a v0.1.0 installation whose link is too slow for its download limit or that GitHub redirects outside its release hosts, updates only by a reinstall.
+Flywheel publishes no release that an installation it still serves would refuse, and an installation from the first integrity-only release on updates itself to every later release. A v0.1.0 installation whose link is too slow for its download limit, or that GitHub redirects outside its release hosts, updates only by a reinstall. A v0.0.x installation has no update. An installer that finds one it cannot replace leaves it in place, and its message names the path to move or delete before the person installs again.
 
 ## PI-UPDATES-012: Every client announces a newly installed release
 
@@ -102,13 +102,17 @@ The web client's Status row names every update status. The terminal's Status row
 
 When the person turned Process initiation off, installing a newer release keeps it off on every platform.
 
-## PI-UPDATES-022: Updates keep module choices from earlier formats
+## PI-UPDATES-022: Updates from a recent release keep module choices
 
-Installing a newer release keeps every module choice that an earlier configuration format recorded, with no action from the person, and rewrites the file in the current format once. When a file records module choices in two formats at once, Flywheel does not rewrite it, names the conflict, and keeps the last valid selection until the person repairs the file.
+An update from a release that was replaced at most one month ago keeps every module choice, with no action from the person. When a newer release renamed a module, Flywheel rewrites the old name in the configuration file once.
 
 ## PI-UPDATES-023: An older release refuses state that a newer one wrote
 
 When a project holds state that a newer release wrote, an older release refuses to open that state, leaves it untouched, and every client says that updating Flywheel is the remedy.
+
+## PI-UPDATES-032: A release refuses state that it no longer reads
+
+When a project holds state of an earlier version that the release no longer reads, the project does not open and its state stays exactly as it was. Every client and command says that an earlier release saved the state. Each tells the person to move the project's Flywheel folder aside and open the project again.
 
 ## PI-UPDATES-024: A client names the release of a runtime it cannot match
 

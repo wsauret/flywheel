@@ -1,7 +1,6 @@
 import { Schema } from "effect"
 import { ReadingStateSchema } from "./reading-state.js"
 import { attachmentKind } from "../../../../src/protocol/client/chat/attachments.js"
-import type { UnsentChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 
 const Attachment = Schema.Struct({
   marker: Schema.String, mediaType: Schema.String, data: Schema.String,
@@ -66,15 +65,6 @@ const InputReloadCheckpointSchema = Schema.Struct({
   outbox: Schema.optional(Schema.Array(Unsent)),
 })
 export type InputReloadCheckpoint = typeof InputReloadCheckpointSchema.Type
-
-/** The messages a checkpoint hands over unanswered, none when the field is
- *  absent. This reads the shape that pages before 2026-10-22 save, which
- *  has no `outbox` field. After 2027-04-22 no page reads a checkpoint of
- *  such a page; absence then means only that nothing waited, and the
- *  older-shape test in `input-reload.test.ts` can go. */
-export function checkpointOutbox(checkpoint: InputReloadCheckpoint): readonly UnsentChatSubmission[] {
-  return checkpoint.outbox ?? []
-}
 
 /** Storage retains unknown bytes until a successor has adopted a validated checkpoint. */
 export interface InputReloadStorage {

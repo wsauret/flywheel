@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createContextAccumulator, expandJoinReferences, JOIN_EXPANSION_CAP_BYTES } from "../../../../src/workflows/context-bundle/context";
+import { createContextAccumulator, expandJoinReferences } from "../../../../src/workflows/context-bundle/context";
 import { makeEntry } from "./_context-accumulator-fixtures";
 import { renderWorkflowRequestSection } from "../../../../src/workflows/context-bundle/workflow-request";
 import { INLINE_SECTIONS } from "../../../../src/workflows/context-bundle/context-files.js";
@@ -250,27 +250,28 @@ describe("branch context scope", () => {
     expect(JSON.stringify(reverse.getContext(recipient))).toBe(JSON.stringify(forward.getContext(recipient)));
   });
 
-  test("expands each referenced branch handoff into the join artifact that still fits the cap", () => {
+  test("gives an agent every referenced branch handoff of a join, whatever its size, and only a capped reader leaves one out", () => {
+    const large = { summary: "x".repeat(64 * 1024) };
+    const small = { summary: "small" };
     const accumulator = createContextAccumulator();
-    accumulator.accumulate(branchEntry(1, "a", { summary: "x".repeat(JOIN_EXPANSION_CAP_BYTES) }), scope(1, "a"));
-    accumulator.accumulate(branchEntry(2, "b", { summary: "small" }), scope(2, "b"));
+    accumulator.accumulate(branchEntry(1, "a", large), scope(1, "a"));
+    accumulator.accumulate(branchEntry(2, "b", small), scope(2, "b"));
     accumulator.accumulate(joinEntry(["a", "b"]));
     const context = accumulator.getContext();
     const [reviews] = context.artifacts;
+    const [a, b] = [1, 2].map((ordinal) => `${group}:branch:${ordinal}:stage:1:attempt:1`);
     expect(reviews?.value.items).toMatchObject([
-      { key: "a", handoff: { step_id: `${group}:branch:1:stage:1:attempt:1` } },
-      { key: "b", handoff: { content: { summary: "small" } } },
+      { key: "a", handoff: { step_id: a, content: large } },
+      { key: "b", handoff: { step_id: b, content: small } },
     ]);
-    expect(JSON.stringify(reviews?.value.items)).not.toContain("x".repeat(100));
-    expect(context.exclusions).toContainEqual({ kind: "join_reference", id: `${group}:branch:1:stage:1:attempt:1`, reason: "join_expansion_cap", key: "a", bytes: JOIN_EXPANSION_CAP_BYTES + 14, join: `${group}:join`, shownBytes: JSON.stringify({ summary: "small" }).length });
-    // The completion message reads the same expansion: the same value, and
-    // the same reference left unexpanded.
-    const contents = new Map<string, { readonly [field: string]: unknown }>([
-      [`${group}:branch:1:stage:1:attempt:1`, { summary: "x".repeat(JOIN_EXPANSION_CAP_BYTES) }],
-      [`${group}:branch:2:stage:1:attempt:1`, { summary: "small" }],
-    ]);
-    const shared = expandJoinReferences(joinEntry(["a", "b"]).handoff, (entryId) => contents.get(entryId));
-    expect(shared).toEqual({ value: { ...joinEntry(["a", "b"]).handoff, items: reviews?.value.items }, unexpanded: [`${group}:branch:1:stage:1:attempt:1`], shownBytes: JSON.stringify({ summary: "small" }).length });
+    expect(context.exclusions).toEqual([a, b].map((id) => ({ kind: "entry", id: id!, reason: "folded_into_join" })));
+    // The completion message reads the same expansion under its own cap: a
+    // reference that does not fit stays, and a later, smaller one expands.
+    const contents = new Map<string | undefined, { readonly [field: string]: unknown }>([[a, large], [b, small]]);
+    const capped = expandJoinReferences(joinEntry(["a", "b"]).handoff, (entryId) => contents.get(entryId), 64 * 1024);
+    expect(capped.unexpanded).toEqual([a!]);
+    expect(capped.value.items).toMatchObject([{ key: "a", handoff: { step_id: a } }, { key: "b", handoff: { content: small } }]);
+    expect(JSON.stringify(capped.value)).not.toContain("xxx");
   });
 
   test("gives every recipient, in every branch, the structured launch input as request context", () => {
@@ -382,7 +383,7 @@ describe("loop round context", () => {
 
   test("keeps the kept items of every round before any dropped entry within the cap, and counts what did not fit", () => {
     const accumulator = createContextAccumulator();
-    const big = finding("a.ts:1", "x".repeat(JOIN_EXPANSION_CAP_BYTES - 100));
+    const big = finding("a.ts:1", "x".repeat(64 * 1024 - 100));
     accumulator.accumulate(roundJoin(loop, 1, [big], [{ key: "a.ts:1", reason: "duplicate of a" }]));
     accumulator.accumulate(roundJoin(loop, 2, [finding("b.ts:2", "y".repeat(200)), finding("c.ts:3")]));
     expect(lane(accumulator, 3, [`${loop}:round:1:join`, `${loop}:round:2:join`]).earlierRounds).toEqual([

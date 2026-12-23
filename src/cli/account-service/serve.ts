@@ -22,17 +22,19 @@ import { RUNTIME_PROTOCOL_VERSION } from "../../protocol/runtime-liveness.js"
 import { encodeServeStartFailure, encodeServeStatusRecord, ServeStartupFailure, startHeldByHost, type ServeStartRefusal } from "../../protocol/runtime/serve-handshake.js"
 import { readOrCreateAccountAttachToken } from "../../orchestration/app-service/account/account-attach-token.js"
 import { createAccountProjectRegistry } from "../../orchestration/app-service/account/account-project-registry.js"
+import { ensureEventLoopLagSampler } from "../../infra/diagnostics/event-loop-lag.js"
+import { ensureProcessMemorySampler } from "../../infra/process/kernel/process-memory.js"
+import { heldProjectionCounts } from "../../infra/substrate/projection/projection-registry.js"
 import { createAccountServiceRuntime, type AccountServiceRuntimeOptions } from "../../orchestration/app-service/account/account-service-runtime.js"
 import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "../../orchestration/app-service/runtime/runtime-shutdown.js"
 import type { ReplacementOwner } from "../../orchestration/app-service/account/replacement-owner.js"
 import { DEV_SERVE_PROJECT_IDLE_GRACE_MS, ServeLifetime } from "../../orchestration/app-service/account/serve-lifetime.js"
 import { accountLaunchdHost, accountServicePlatform, accountServiceRegistrationControl, createAccountServiceInstallation, currentLoginHome, isLoginHome, reloadLaunchdRegistration } from "../../orchestration/app-service/account/installation/account-service-installation.js"
-import type { AccountServiceInstallation, AccountServicePlatform, RetiredServiceInstallation } from "../../orchestration/app-service/account/installation/account-service-platform.js"
+import type { AccountServiceInstallation, AccountServicePlatform } from "../../orchestration/app-service/account/installation/account-service-platform.js"
 import { SCHEDULED_TASK_ARGUMENT, SERVICE_NAMES } from "../../orchestration/app-service/account/installation/account-service-registration.js"
 import { createServiceRegistrationRefresh, registrationReloadGuard, takeManagerStartEnvironment, type ServiceRegistrationRefresh } from "../../orchestration/app-service/account/installation/service-registration-refresh.js"
 import { createAccountHubHandler, type AccountHubOptions, type Hub } from "../../orchestration/app-service/account/web-serving/hub.js"
 import { releaseHarnessHub } from "./release-harness.js"
-import { retiredServiceInstallations } from "../../orchestration/module-contract/module-composition.js"
 import { installedBuild, runningBuildId, type InstalledBuild } from "../../orchestration/app-service/runtime-executable.js"
 import { processRunningBuild, runningDisplayBuildId } from "../../infra/update/distribution/running-build.js"
 import { confirmServiceStart, endServiceStart, failServiceStart, type ProbationSchedule, withdrawServiceStart } from "../../orchestration/update/service-start.js"
@@ -163,7 +165,7 @@ function refuseStart(reason: string, { refusal, clearsItself }: { readonly refus
  *  whatever that owner published: an exit its manager restarts would only
  *  find the owner again. */
 function parkBehindOwner(identity: RuntimeIdentity | undefined, lane: ServeLane): number {
-  if (identity?.protocolVersion !== undefined) {
+  if (identity) {
     process.stdout.write(encodeServeStatusRecord({
       flywheel: "serve.already-listening",
       pid: identity.pid,
@@ -195,10 +197,9 @@ function recordUncleanEnd(previous: PreviousService, accountHome: string, identi
 }
 
 /** This lane's service platform, as install, the registration refresh,
- *  and the registration a client-started service follows each drive it. Only install removes the registrations of earlier releases, so only
- *  install names them. */
-function laneServicePlatform(directories: StartupDirectories, launcher: LauncherContext, retired: readonly RetiredServiceInstallation[] = []): AccountServicePlatform | undefined {
-  return accountServicePlatform({ userDataRoot: directories.userDataRoot, accountHome: directories.accountHome, retired, runCommand: ownedCommandRunner(launcher.scope) })
+ *  and the registration a client-started service follows each drive it. */
+function laneServicePlatform(directories: StartupDirectories, launcher: LauncherContext): AccountServicePlatform | undefined {
+  return accountServicePlatform({ userDataRoot: directories.userDataRoot, accountHome: directories.accountHome, runCommand: ownedCommandRunner(launcher.scope) })
 }
 
 /** The registration refresh of this lane's service. The manager's
@@ -303,9 +304,11 @@ export async function runServe(
     if (!(error instanceof LockRefusal)) throw error
     // The lock's own words name only its file name; the path tells a person
     // which file keeps the start when only a person can clear it.
-    return refuseStart(`${error.message} (${lockPath})`, { clearsItself: error.clearsItself, ...(error.emptyClaim === undefined ? {} : { refusal: { kind: "claim-settling", path: path.join(path.dirname(lockPath), error.emptyClaim) } }) })
+    return refuseStart(`${error.message} (${lockPath})`, { clearsItself: error.clearsItself })
   }
   let lockHeld = true
+  // Held to the end of this function, so the drain is measured too.
+  using samplers = new DisposableStack()
   let ownsRendezvous = false
   let runtime: Awaited<ReturnType<typeof createAccountServiceRuntime>> | undefined
   let watchdog: ProcessWatchdog | undefined
@@ -362,6 +365,8 @@ export async function runServe(
     const residency = Promise.withResolvers<boolean>()
     const lifetime = serveLifetime ? serveLifetime() : new ServeLifetime({ resident: residency.promise })
     endComposition = timeline.begin("composition")
+    samplers.use(ensureEventLoopLagSampler({ observeStallsFromMs: 50, warnOnStallMs: 250 }))
+    samplers.use(ensureProcessMemorySampler(heldProjectionCounts))
     runtime = await createAccountServiceRuntime({
       userDataRoot: directories.userDataRoot,
       accountHome: directories.accountHome,
@@ -570,7 +575,7 @@ async function runServeOperation(
   const unknown = args[update ? 2 : 1]
   if (unknown !== undefined) return refuseServeArgument(unknown)
   if (operation === "ensure") return await ensureServing(directories, allowPersistentProcesses)
-  const installation = seamInstallation ? seamInstallation() : createAccountServiceInstallation(() => laneServicePlatform(directories, launcher, retiredServiceInstallations()))
+  const installation = seamInstallation ? seamInstallation() : createAccountServiceInstallation(() => laneServicePlatform(directories, launcher))
   try {
     if (operation === "reload-registration") {
       // The reload makes launchd hold the registration file on disk and needs
@@ -617,7 +622,7 @@ async function ensureServing(directories: StartupDirectories, allowPersistentPro
     const identity = await attach.ensure((status) => {
       if (status.kind === "phase") process.stdout.write(encodeServeStatusRecord({ flywheel: "serve.startup.phase", label: status.label, ...(status.progress ? { progress: status.progress } : {}) }))
     })
-    if (identity?.protocolVersion === undefined) throw new Error("the account service listens but did not publish a compatible identity record")
+    if (!identity) throw new Error("the account service listens but did not publish a compatible identity record")
     process.stdout.write(encodeServeStatusRecord({ flywheel: "serve.listening", pid: identity.pid, version: identity.version, protocolVersion: identity.protocolVersion, lane: attach.lane }))
     return 0
   } catch (error) {

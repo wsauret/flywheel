@@ -7,6 +7,7 @@ import type { AnyBlock, ToolEntry, AgentGroupBlock } from "../../../../../../src
 import { extractDisplayMeta, resolveTrackedToolResult as resolveTrackedToolResultAtCwd } from "../../../../../../src/infra/substrate/output/projector/structured-event-tool-results.js";
 import type { PlacedTool } from "../../../../../../src/infra/substrate/output/projector/output-tool-projection-types.js";
 import { StructuredOutputBuilder } from "../../../../../../src/infra/substrate/output/projector/structured-output-builder.js";
+import { getToolDisplay } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js";
 import { formatToolInputProblems } from "../../../../../../src/orchestration/agent-runtime/tools/input/validate-input.js";
 import { decodeRuntimeUiPatch, encodeRuntimeUiPatch } from "../../../../../helpers/runtime-ui-patch.js";
 import type { ToolOutcome } from "../../../../../../src/infra/substrate/runtime-facts/tool-outcome.js";
@@ -70,9 +71,23 @@ describe("resolveTrackedToolResult", () => {
 
   it("names the recipient even when message delivery fails", () => {
     const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "message-1", name: "message_session", presentation: { name: "Message to", detail: "3f2a-parent" }, timestamp: 1, status: "pending" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "message-1", name: "message_session", action: "ui_meta", presentation: { name: "Message to", detail: "3f2a-parent" }, timestamp: 1, status: "pending" });
     resolveTrackedToolResult(builder, { kind: "standalone", toolName: "message_session", streamsInput: false, input: { to: "3f2a-parent" } }, "message-1", "error", textContent("Delivery failed."), { targetName: "Plan the\nrelease" });
     expect(toolBlock(builder).presentation).toEqual({ name: "Message to", detail: "Plan the release" });
+  });
+
+  // PI-INTERACTION-223: clients read the bytes from the stored result, and a place that shows only text reads the names.
+  it("states the images of a result on its row by count and name, without their bytes or a line in the body", () => {
+    const builder = new StructuredOutputBuilder();
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "read-1", name: "read", action: "file_read", presentation: { name: "Read", detail: "shot.png" }, timestamp: 1, status: "pending" });
+    resolveTrackedToolResult(builder, { kind: "standalone", toolName: "read", streamsInput: false }, "read-1", "ok", [
+      { type: "image", mediaType: "image/png", data: "aGk=", source: "shots/left.png" },
+      { type: "image", mediaType: "image/jpeg", data: "Ynll" },
+      { type: "text", text: "(640x480)" },
+    ]);
+    const block = toolBlock(builder);
+    expect(block).toMatchObject({ status: "completed", content: "(640x480)", imageCount: 2, imageText: "[image: shots/left.png]\n[image: image/jpeg]" });
+    expect(JSON.stringify(block)).not.toMatch(/aGk=|Ynll/);
   });
 
   // PI-AGENT-131: the result, never the empty input, says that a call read its tool's contract.
@@ -80,7 +95,7 @@ describe("resolveTrackedToolResult", () => {
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: tool result details, which the resolver receives as unknown
     const settle = (toolName: string, outcome: ToolOutcome, details?: unknown) => {
       const builder = new StructuredOutputBuilder();
-      builder.pushStandaloneToolEntry({ kind: "tool", id: "call", name: toolName, presentation: { name: "Neutral", detail: "" }, timestamp: Date.now(), status: "pending" });
+      builder.pushStandaloneToolEntry({ kind: "tool", id: "call", name: toolName, action: getToolDisplay(toolName).action, presentation: { name: "Neutral", detail: "" }, timestamp: Date.now(), status: "pending" });
       resolveTrackedToolResult(builder, { kind: "standalone", toolName, streamsInput: false }, "call", outcome, textContent("result"), details);
       return toolBlock(builder);
     };
@@ -95,7 +110,7 @@ describe("resolveTrackedToolResult", () => {
 
   it("settles a message that its recipient holds as waiting, with the line its result states", () => {
     const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "message-1", name: "message_session", presentation: { name: "Message to", detail: "3f2a-parent" }, timestamp: Date.now(), status: "pending" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "message-1", name: "message_session", action: "ui_meta", presentation: { name: "Message to", detail: "3f2a-parent" }, timestamp: Date.now(), status: "pending" });
     resolveTrackedToolResult(builder, { kind: "standalone", toolName: "message_session", streamsInput: false, input: { to: "3f2a-parent" } }, "message-1", "ok", textContent("Held for 3f2a-parent."), { targetName: "Plan", statusMessage: "Held: nothing runs it now." });
     expect(toolBlock(builder)).toMatchObject({ status: "blocked", statusMessage: "Held: nothing runs it now.", presentation: { detail: "Plan" } });
   });
@@ -103,7 +118,7 @@ describe("resolveTrackedToolResult", () => {
   it("keeps background shell management text out of the row until command output is recorded", () => {
     for (const output of [undefined, "command output\n"]) {
       const builder = new StructuredOutputBuilder();
-      builder.pushStandaloneToolEntry({ kind: "tool", id: "bash-background", name: "bash", presentation: { name: "Bash", detail: "Run command" }, timestamp: Date.now(), status: "pending" });
+      builder.pushStandaloneToolEntry({ kind: "tool", id: "bash-background", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "Run command" }, timestamp: Date.now(), status: "pending" });
       const agentResult = textContent("Process moved to background. Use process wait.");
       resolveTrackedToolResult(builder, { kind: "standalone", toolName: "bash", streamsInput: false }, "bash-background", "ok", agentResult, { background: true }, output);
       expect(toolBlock(builder).status).toBe("completed");
@@ -114,7 +129,7 @@ describe("resolveTrackedToolResult", () => {
 
   it("shows a curated memory failure without exposing recovery data", () => {
     const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "memory-overflow", name: "memory", presentation: { name: "Memory", detail: "Save preference" }, timestamp: Date.now(), status: "pending" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "memory-overflow", name: "memory", action: "ui_meta", presentation: { name: "Memory", detail: "Save preference" }, timestamp: Date.now(), status: "pending" });
     resolveTrackedToolResult(
       builder,
       { kind: "standalone", toolName: "memory", streamsInput: false },
@@ -321,14 +336,14 @@ describe("resolveTrackedToolResult", () => {
     ["external_tool", undefined, "result"],
   ] as const)("shows the recorded display text for %s", (toolName, details, expected) => {
     const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "call", name: toolName, presentation: { name: toolName, detail: "" }, timestamp: Date.now(), status: "pending" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "call", name: toolName, action: getToolDisplay(toolName).action, presentation: { name: toolName, detail: "" }, timestamp: Date.now(), status: "pending" });
     resolveTrackedToolResult(builder, { kind: "standalone", toolName, streamsInput: false }, "call", "ok", textContent("result"), details);
     expect(toolBlock(builder).content).toBe(expected);
   });
 
   it("drops the delivery receipt from display content: it is turn metadata, not tool output", () => {
     const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", presentation: { name: "Bash", detail: "bun run lint" }, timestamp: Date.now(), status: "pending" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "bun run lint" }, timestamp: Date.now(), status: "pending" });
 
     resolveTrackedToolResult(
       builder,
@@ -348,7 +363,7 @@ describe("resolveTrackedToolResult", () => {
 
   it("sanitizes ANSI escapes out of preserved result content once before it reaches the display block", () => {
     const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", presentation: { name: "Bash", detail: "make dbt-prod-state-local" }, timestamp: Date.now(), status: "pending" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "make dbt-prod-state-local" }, timestamp: Date.now(), status: "pending" });
     // A result can be megabytes of text, so the finalized and the completed row share one sanitized body.
     const sanitize = spyOn(controlCharacters, "sanitizeExternalText");
 
@@ -372,7 +387,7 @@ describe("resolveTrackedToolResult", () => {
 
   it("prefers the execution output tail for successful bash display content", () => {
     const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", presentation: { name: "Bash", detail: "generate output" }, timestamp: Date.now(), status: "pending" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "generate output" }, timestamp: Date.now(), status: "pending" });
 
     resolveTrackedToolResult(
       builder,
@@ -390,7 +405,7 @@ describe("resolveTrackedToolResult", () => {
 
   it("settles a blocked (wait-state) result as a blocked row plus an injected system message with the full text", () => {
     const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_handoff", name: "handoff", presentation: { name: "Handoff", detail: "" }, timestamp: Date.now(), status: "pending" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_handoff", name: "handoff", action: "handoff_write", presentation: { name: "Handoff", detail: "" }, timestamp: Date.now(), status: "pending" });
 
     const message = "handoff blocked: owned background work is still running or its result has not been incorporated.\nStill running: verifier. End your turn and wait for it or stop it before handoff.";
     resolveTrackedToolResult(
@@ -416,7 +431,7 @@ describe("resolveTrackedToolResult", () => {
     for (const outcome of ["error", "blocked", "interrupted", "cancelled"] as const) {
       const builder = new StructuredOutputBuilder();
       const toolUseId = `toolu_${toolName}_${outcome}`;
-      builder.pushStandaloneToolEntry({ kind: "tool", id: toolUseId, name: toolName, presentation: { name: toolName, detail: "" }, timestamp: Date.now(), status: "pending" });
+      builder.pushStandaloneToolEntry({ kind: "tool", id: toolUseId, name: toolName, action: getToolDisplay(toolName).action, presentation: { name: toolName, detail: "" }, timestamp: Date.now(), status: "pending" });
       resolveTrackedToolResult(
         builder,
         { kind: "standalone", toolName, streamsInput: false },
@@ -444,7 +459,7 @@ describe("canonical mutation artifacts", () => {
     for (const outcome of ["ok", "error", "interrupted"] as const) {
       const builder = new StructuredOutputBuilder();
       builder.pushStandaloneToolEntry({
-        kind: "tool", id: "edit-evidence", name: "edit", presentation: { name: "Edit", detail: "src/a.ts" },
+        kind: "tool", id: "edit-evidence", name: "edit", action: "file_edit", presentation: { name: "Edit", detail: "src/a.ts" },
         timestamp: 1, status: "pending",
         proposedDiff: { files: [], unavailable: "malformed" },
       });
@@ -471,7 +486,7 @@ describe("canonical mutation artifacts", () => {
 
   it("keeps resolved skill scope beside mutation evidence on the completed row", () => {
     const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_m", name: "skill_manage", presentation: { name: "Save Skill", detail: "example" }, timestamp: Date.now(), status: "pending" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_m", name: "skill_manage", action: "ui_meta", presentation: { name: "Save Skill", detail: "example" }, timestamp: Date.now(), status: "pending" });
 
     resolveTrackedToolResult(
       builder,
@@ -518,7 +533,7 @@ describe("canonical mutation artifacts", () => {
     builder.pushStandaloneToolEntry({
       kind: "tool",
       id: "toolu_verified",
-      name: "edit",
+      name: "edit", action: "file_edit",
       presentation: { name: "Edit", detail: "src/a.ts" },
       timestamp: Date.now(),
       status: "pending",

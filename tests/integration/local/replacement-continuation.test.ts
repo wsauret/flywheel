@@ -12,6 +12,7 @@ import type { RuntimeClient } from "../../../src/protocol/runtime/app-service-ty
 import { attachAccountProject, joinIsolatedAccountService } from "./_account-service.js"
 import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state.js"
 import { loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
+import { CAPACITY_WAIT_IN_FLIGHT_KIND } from "../../../src/orchestration/session/control/capacity-wait-cell.js"
 import { TASKS, toolResult } from "./_replacement-provider.js"
 import { answerChoice, childOf, createReplacementHarness, LANE, launchWorkflow, openChat, parentCard, sessionRow, sessionStatus, startHeldChat, systemRows, until, workflowMember, workflowParent, workflowState } from "./_replacement-harness.js"
 
@@ -511,8 +512,13 @@ describe("planned interruption and automatic continuation", () => {
     }
   }, 240_000)
 
-  test("the running command of a workflow step a person paused has a host in the successor: it keeps its project open, its status shows Stop, Stop ends it, and the resumed step reads its end", async () => {
-    const project = makeProject("project-paused-step")
+  // Nothing runs a step that waits for model capacity until its time, so the
+  // successor's keeper is the host of the step's command.
+  test.each([
+    ["Stop", "stoppedWait", "stopped-wait-1", "A person stopped this work with Stop"],
+    ["an Interrupt of the workflow", "interruptedWait", "interrupted-wait-1", "This work stopped because your turn was interrupted. It did not fail."],
+  ] as const)("the running command of a workflow step that waits for model capacity has a host in the successor: it keeps its project open, its status shows Stop, %s ends it, and the resumed step reads its end", async (ending, key, commandId, reason) => {
+    const project = makeProject(`project-${commandId}`)
     const base = { accountHome, userDataRoot }
     const first = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
     let workflow: string
@@ -521,25 +527,24 @@ describe("planned interruption and automatic continuation", () => {
     let toolUseId: string
     try {
       await first.client.dispatch({ type: "background.warm" })
-      workflow = await launchWorkflow(first.client, "pausedStep")
+      workflow = await launchWorkflow(first.client, key)
       member = await workflowMember(first.client, workflow)
-      await until("paused step's command started", async () => provider.commandStarted("paused-step-1"), Boolean)
-      await provider.entered("pausedStep")
-      shellPid = provider.commandPid("paused-step-1")
+      await until("the step's command started", async () => provider.commandStarted(commandId), Boolean)
+      shellPid = provider.commandPid(commandId)
       const running = await until("the step's command shows Stop", () => sessionStatus(first.client, member), (status) => (status?.activeBackgroundCommands.length ?? 0) === 1)
       toolUseId = running?.activeBackgroundCommands[0]?.toolUseId ?? ""
-      expect(await first.client.dispatch({ type: "workflow.interrupt", workflowId: workflow })).toMatchObject({ interrupted: true })
-      await until("a person paused the step", async () => (await first.client.query({ type: "workflowDetail", workflowId: workflow })).view, (view) => view?.admittedActions.includes("workflow.resume") === true)
+      await until("the step waits for capacity", async () => harness.readStore(project, (reader) => reader.sessionsWithInFlight(CAPACITY_WAIT_IN_FLIGHT_KIND)), (sessions) => sessions.includes(member))
       await replace()
     } finally {
       await first.dispose()
     }
-    // The paused step is not resumed, and its running command was handed over.
+    // The waiting step does not continue yet, and its running command was handed over.
     expect(alive(shellPid)).toBe(true)
     expect(await owedWork(project)).not.toContain(workflow)
     expect(handoverSessions(project)).toEqual([member])
 
-    provider.continueOnSuccessor("pausedStep")
+    provider.continueOnSuccessor(key)
+    const requests = provider.trace(key).requests
     // The successor sleeps a project that nothing holds after one second, and
     // the kept command is what keeps this one open.
     process.env.FLYWHEEL_PROJECT_IDLE_TIMEOUT_SECONDS = "1"
@@ -547,7 +552,7 @@ describe("planned interruption and automatic continuation", () => {
     let viewer: Awaited<ReturnType<typeof attachAccountProject>> | undefined
     try {
       const deferred = await until("the kept command keeps its project open", async () => infoRecords(accountHome, "idle project close deferred by running work").find(({ fields }) => "projectRoot" in fields && fields.projectRoot === project), (record) => record !== undefined)
-      // The parent chat still waits on the workflow the person paused, so it can hold the project too.
+      // The parent chat still waits on the workflow, so it can hold the project too.
       expect(deferred?.fields).toMatchObject({ blockers: expect.arrayContaining(["shell"]) })
       expect(alive(shellPid)).toBe(true)
       viewer = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
@@ -558,24 +563,27 @@ describe("planned interruption and automatic continuation", () => {
       await until("the handed-over command shows Stop", () => sessionStatus(client, member), (status) => status?.activeBackgroundCommands.some((command) => command.toolUseId === toolUseId) === true)
       await until("the keeper adopted the command", async () => infoRecords(project, "adopted a handed-over command").filter(({ fields }) => "holder" in fields && fields.holder === "keeper").map(({ fields }) => "row" in fields ? fields.row : undefined), (rows) => rows.length === 1 && rows[0] === "kept")
       expect(handoverSessions(project)).toEqual([member])
-      expect(provider.trace("pausedStep").continued).toBe(0)
+      expect(provider.trace(key).requests).toBe(requests)
       expect(alive(shellPid)).toBe(true)
 
-      expect(await client.dispatch({ type: "background.terminate", sessionId: member, toolUseId })).toMatchObject({ ok: true })
-      await until("Stop ended the command", async () => alive(shellPid), (live) => !live)
+      if (ending === "Stop") expect(await client.dispatch({ type: "background.terminate", sessionId: member, toolUseId })).toMatchObject({ ok: true })
+      else expect(await client.dispatch({ type: "workflow.interrupt", workflowId: workflow })).toMatchObject({ interrupted: true })
+      await until(`${ending} ended the command`, async () => alive(shellPid), (live) => !live)
       await until("the command's row retired", async () => handoverSessions(project), (sessions) => sessions.length === 0)
       await until("the status withdraws it", () => sessionStatus(client, member), (status) => (status?.activeBackgroundCommands.length ?? 0) === 0)
 
-      // The person's Resume re-enters the step, whose request reads the
-      // command's end once.
+      // The person's Resume re-enters the step. The model's hold outlives the
+      // old service, so the step's next request waits for that hold's end,
+      // and then reads the command's end once.
+      if (ending === "Stop") expect(await client.dispatch({ type: "workflow.interrupt", workflowId: workflow })).toMatchObject({ interrupted: true })
       expect(await client.dispatch({ type: "workflow.resume", workflowId: workflow })).toMatchObject({ ok: true })
-      await until("the resumed step's request", async () => provider.trace("pausedStep").continued, (count) => count > 0)
-      const body = provider.trace("pausedStep").firstContinuedBody ?? ""
-      expect(body.split("A person stopped this work with Stop").length - 1).toBe(1)
-      expect(provider.trace("pausedStep").commandLaunches).toBe(1)
+      await until("the resumed step's request", async () => provider.trace(key).requests, (count) => count > requests, Date.now() + 60_000)
+      const body = provider.trace(key).lastBody ?? ""
+      expect(body.split(reason).length - 1).toBe(1)
+      expect(provider.trace(key).commandLaunches).toBe(1)
     } finally {
       // A command no host stopped ends on its own, so a failure leaks none.
-      provider.releaseCommand("paused-step-1")
+      provider.releaseCommand(commandId)
       await viewer?.dispose()
     }
   }, 240_000)

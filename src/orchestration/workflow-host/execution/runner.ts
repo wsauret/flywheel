@@ -5,7 +5,8 @@ import { EventReaderService, EventStoreWriterService } from "../../../infra/subs
 import { Log } from "../../../infra/diagnostics/log.js"
 import { DEFAULT_BUDGET, toBudgetLimits } from "../../../workflows/run/budget.js"
 import { interruptedTurnEnd, isRuntimeInterruption, type ControlInterruption, type TurnInterruption, type WorkflowInterruption } from "../../session/conversation/turn-end-record.js"
-import { readWorkflowAgentTurnEnds } from "../../session/control/chat-session-run-evidence.js"
+import { readPendingTurnEnd, readStartedWorkflowAgents, readWorkflowAgentTurnEnds } from "../../session/control/chat-session-run-evidence.js"
+import { endOwedTurn, pauseOwedChildren } from "../../session/control/owed-work.js"
 import { startedAgents } from "../../../workflows/vm/host/host-commit-controller.js"
 import { parentMayContinue, workflowStepCut, type ChildCut } from "../../session/control/child-continuation.js"
 import type { WorkflowView } from "../../../workflows/view/types.js"
@@ -55,7 +56,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   let resources: SessionResources | null = null
   const agentInputs = createWorkflowAgentInputs({
     store: opts.projectionReader, sessionId, wake: opts.wake, restore: opts.startMode !== "launch",
-    onChange: () => { publishInterruption(); notifyLiveWorkChanged(opts.projectionReader, `workflow:${sessionId}`) },
+    onChange: () => { publishInterruption(); settleExitWait(); notifyLiveWorkChanged(opts.projectionReader, `workflow:${sessionId}`) },
     runningAgents: () => {
       const started = startedAgents(committedQueue)
       const ids = new Set(started.map(({ agent }) => agent.id))
@@ -91,6 +92,15 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     if (publishedInterruption === next) return
     publishedInterruption = next
     opts.onInterruptionChanged?.(sessionId)
+  }
+
+  // Whether an exit of the service ends the run. A run that starts during the
+  // exit gets only the abort, not the cut before it.
+  let exiting = false
+  // Open while an exit waits for the interrupted agents to park.
+  let exitWait: PromiseWithResolvers<void> | undefined
+  function settleExitWait(): void {
+    if (exitWait && !agentInputs.awaitsPark()) exitWait.resolve()
   }
 
   async function cut(address = WHOLE_WORKFLOW): Promise<ChildCut | undefined> {
@@ -284,6 +294,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   }
 
   async function abort(cause: WorkflowInterruption): Promise<void> {
+    if (cause === "exit") exiting = true
     await Log.runWithSession(sessionId, async () => {
       abortPromise ??= createdRuntime?.host.abort(ABORT_REASONS[cause]) ?? Promise.resolve(false)
       await abortPromise
@@ -351,13 +362,18 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   /** The runtime's cut of the running agents as it stops: each parks and
    *  records its turn end, and the abort that follows pauses the run with
    *  each attempt's conversation kept, so the next start re-enters them and
-   *  never restarts an attempt. */
+   *  never restarts an attempt. Only the exit's own cuts need this wait.
+   *  `saveInterrupts` saves deliberate interrupts after the agents end,
+   *  even if they never parked (PI-INTERACTION-102). */
   async function interruptForExit(): Promise<void> {
+    exiting = true
     const ended = runSettled
+    if (ended === null) return
     const cutAttempts = Log.runWithSession(sessionId, () => interruptTurns("exit"))
-    if (cutAttempts === undefined) return
-    showInterrupt(cutAttempts)
-    await Promise.race([createdRuntime?.awaitWorkerParks(cutAttempts), ...ended ? [ended] : []])
+    if (cutAttempts !== undefined) showInterrupt(cutAttempts)
+    exitWait = Promise.withResolvers<void>()
+    settleExitWait()
+    await Promise.race([exitWait.promise, ended])
   }
 
   /** Continues the agent a person interrupted inside its own attempt and
@@ -595,11 +611,37 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     await eventWriter.append(workflowRunOwner().cut(sessionId, next))
   }
 
+  /** Saves each accepted interrupt that no loop saved before the exit ended
+   *  the agents: the agent had no loop yet, or its loop had already parked on
+   *  the exit's cut. Without it, the next start continues the agent
+   *  (PI-INTERACTION-102). Every agent has ended, so nothing else writes. */
+  async function saveInterrupts(): Promise<void> {
+    const reader = opts.projectionReader
+    const ports = { reader, writer: eventWriter, manager: opts.manager }
+    for (const { agent, attemptId, conversationId } of await readStartedWorkflowAgents(reader, sessionId)) {
+      const live = agentInputs.evidence(attemptId)
+      const by = (live === undefined ? agentInputs.effective(agent) : live.cut)?.by
+      if (by === undefined || isRuntimeInterruption(by)) continue
+      const member = await workflowMembershipReader(reader).conversation(sessionId, conversationId)
+      if (member === null) throw new Error(`Workflow attempt ${attemptId} has no committed session for ${conversationId}`)
+      const saved = await readPendingTurnEnd(reader, conversationId)
+      if (saved?.reason === "paused" && saved.pausedBy === by) {
+        // The supervisor cuts children first, so the agent's live interrupt
+        // can save its own turn end but no longer reach those children.
+        await pauseOwedChildren(ports, member.sessionId)
+        continue
+      }
+      await endOwedTurn(ports, { by, kind: "workflow-agent", sessionId: member.sessionId, conversationId })
+      log.info("the exit saved an interrupt that the agent had not saved", { sessionId, attemptId, by })
+    }
+  }
+
   function dispose(): Promise<void> {
     disposePromise ??= Log.runWithSession(sessionId, async () => {
       const hostDisposal = await createdRuntime?.host.dispose()
       completionAcknowledged.resolve()
       await runSettled
+      if (exiting) await saveInterrupts()
       createdRuntime = null
       if (hostDisposal?.kind === "failed") throw new Error(hostDisposal.failure.message)
     })

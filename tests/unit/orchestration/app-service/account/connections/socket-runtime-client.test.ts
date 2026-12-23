@@ -140,15 +140,15 @@ describe("socket runtime client start failure", () => {
   // the fault that every surface renders.
   test("a start that the service refused faults at once with the refusal it named", async () => {
     const dir = mkdtempSync(join(tmpdir(), "flywheel-socket-client-"))
-    const refusal = { kind: "claim-settling", path: join(dir, "serve.start.lock.reclaim.9a77") } as const
+    const refusal = { kind: "address-access", path: join(dir, "serve.sock"), code: "EACCES" } as const
     const client = createSocketRuntimeClient({
       socketPath: join(dir, "serve.sock"),
-      ensureRuntime: async () => { throw new ServeStartupFailure("Failed to acquire lock 'serve.start.lock' after 9 attempts", refusal) },
+      ensureRuntime: async () => { throw new ServeStartupFailure("the account service address answered EACCES to a connection", refusal) },
     })
     const faulted = Promise.withResolvers<RuntimeTransportHealth>()
     client.subscribe((event) => { if (event.type === "runtime.health" && event.health.kind === "faulted") faulted.resolve(event.health) })
     try {
-      expect(await faulted.promise).toMatchObject({ kind: "faulted", cause: "Failed to acquire lock 'serve.start.lock' after 9 attempts", refusal })
+      expect(await faulted.promise).toMatchObject({ kind: "faulted", cause: "the account service address answered EACCES to a connection", refusal })
     } finally {
       await client.close()
       rmSync(dir, { recursive: true, force: true })

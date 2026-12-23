@@ -123,6 +123,11 @@ export class WorkflowInjectionQueue implements InputSource {
     this.enqueueItem(compactInput());
   }
 
+  /** Whether a compaction waits here, so that input enqueued now is read only after the reset. */
+  get holdsCompact(): boolean {
+    return this.queue.some(({ kind }) => kind === "compact");
+  }
+
   /** A person's Resume of the interrupted agent: the parked worker's
    *  authorizing input, which continues the agent in its own conversation. */
   enqueueResume(): void {

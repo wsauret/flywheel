@@ -6,7 +6,7 @@ import type { BuiltInCommandDescriptor, KernelSurface } from "./command-catalog-
  *  entry and the screen it opens read the same. A module command's name
  *  sits beside its id in the module's protocol file. */
 export const KERNEL_COMMAND_NAMES = {
-  effort: "Model and effort",
+  effort: "Effort",
   model: "Models",
   available: "Available models",
   auth: "Authentication",
@@ -26,6 +26,7 @@ export const KERNEL_COMMAND_NAMES = {
   close: "Close chat",
   help: "Commands",
   theme: "Theme",
+  header: "Header",
   font: "Font",
   clear: "Clear",
   restart: "Restart",
@@ -45,4 +46,5 @@ export const STARTUP_COMMANDS = [
 /** Aliases shared by command publication and the Settings destinations they find. */
 export const SETTINGS_COMMAND_ALIASES = {
   auth: ["login"],
+  header: ["statusline"],
 } as const satisfies { [K in keyof typeof KERNEL_COMMAND_NAMES]?: readonly string[] }

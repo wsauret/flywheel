@@ -15,6 +15,7 @@ import { getToolDisplay, isHiddenFromTranscript } from "../../../../infra/substr
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js"
 import { createMicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
+import { resultImageCalls } from "../../../../infra/substrate/output/tools/row-images.js"
 import { parseStoredSessionRuntimeFact, type SessionRuntimeFact, type ToolContentReferenceFact } from "../../runtime-facts/session-runtime-event-types.js"
 import { loadToolExecutionTimelineFromEvents, TOOL_EXECUTION_FACT_TYPES } from "../../runtime-facts/tool-execution-projection.js"
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js"
@@ -664,6 +665,7 @@ function applyToolResultMetaEvents(
     const targetName = resultTargetName(fact.payload.details)
     const statusMessage = resultStatusMessage(fact.payload.details)
     const displayContent = resultDisplayText(fact.payload.details)
+    const imageCalls = resultImageCalls(fact.payload.details)
     const generic: ToolResultDisplayMeta = {
       ...(fact.payload.outcome === "ok"
         ? {
@@ -674,6 +676,7 @@ function applyToolResultMetaEvents(
           }
         : failedResultEvidence(fact.payload.details, identity)),
       ...(targetName !== undefined ? { targetName } : {}),
+      ...(imageCalls !== undefined ? { imageCalls } : {}),
     }
     if (Object.keys(generic).length === 0) continue
     toolResultMeta.set(fact.payload.toolUseId, { ...previous, ...generic })

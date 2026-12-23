@@ -25,8 +25,8 @@ test("two Workers commit one shared summary prefix exactly once", async () => {
     db.query(`
       insert into event (
         position, id, aggregate_id, seq, type, version, timestamp, actor,
-        session_id, run_id, parent_event_id, caused_by_event_id, payload
-      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, null, null, null, ?)
+        session_id, run_id, payload
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?)
     `).run(
       fact.position,
       fact.id,

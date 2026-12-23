@@ -67,9 +67,13 @@ test("the real state Worker fences every executor state producer while account w
     ] })
     await checkpointFinalizedToolResult(facts, { conversationId: "conversation", toolUseId: "finished", toolName: "read",
       budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "durable result" }], outcome: "ok" })
-    await facts.putInFlight("usage.settlement", "pending", {
-      state: "pending", attemptId: "pending", requestId: "request", profileId: "default", budgetStreamId: "session",
-      identity: { providerSessionKey: "session", conversationId: "conversation" }, turn: 1,
+    const attemptId = "00000000-0000-4000-8000-000000000001"
+    await facts.putInFlight("usage.settlement", attemptId, {
+      entry: {
+        attemptId, occurredAt: "2026-11-20T00:00:00.000Z", profileId: "default", coverage: "unmeasured", attribution: { kind: "candidate", providerId: "anthropic_api" },
+        spendMode: "direct_api", credentialLineage: "00000000-0000-4000-8000-000000000002", model: "fixture-model", classification: "real_spend",
+      },
+      requestId: "request", budgetStreamId: "session", identity: { providerSessionKey: "session", conversationId: "conversation" }, turn: 1,
     })
     const before = (await execution.eventReader.readSlice({})).facts
     tree.dispose()

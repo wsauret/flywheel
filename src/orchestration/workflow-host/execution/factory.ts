@@ -19,7 +19,7 @@ import type {
   WorkflowVmStartMode,
 } from "../../../workflows/vm/host/host-types.js"
 import type { BackgroundWorkTracking } from "../../session/control/background-work/background-work.js"
-import { createObserverChain } from "../../agent-runtime/loop/batch-observers.js"
+import { createObserverChain, type ObservedAgent } from "../../agent-runtime/loop/batch-observers.js"
 import type { RoleResolver } from "../../config/roles.js"
 import type { WorkflowAgentInputs } from "./agent-inputs.js"
 import type { AdmittedWorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
@@ -79,7 +79,6 @@ interface CreateWorkflowHostResult {
   readQueue: () => Promise<WorkflowView>
   /** The addressed workers whose attempt cuts were accepted, including generation assembly. */
   interruptWorkers: (by: TurnInterruption, attemptIds?: readonly string[]) => readonly string[]
-  awaitWorkerParks(attemptIds: readonly string[]): Promise<void>
   continueMemberMessages(): Promise<void>
   /** Waits for an admitted agent's host, bounded by the caller's live workflow. */
   workerModules: (conversationId: string, signal: AbortSignal) => Promise<ModuleRuntimes | undefined>
@@ -164,8 +163,8 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
   // The chat seam belongs to the chat runner; the workflow host composes only
   // the batch observers declared for its own seam. Each agent gets its own,
   // whose context notice reads the agent's own context.
-  const createAgentObserverChain = (getContextPercent: () => Promise<number>) => createObserverChain(moduleSelection.observers.flatMap((declaration) =>
-    declaration.seam === "workflow" ? [declaration.observer({ getBudgetInfo, getContextPercent })] : []))
+  const createAgentObserverChain = (agent: ObservedAgent) => createObserverChain(moduleSelection.observers.flatMap((declaration) =>
+    declaration.seam === "workflow" ? [declaration.observer({ ...agent, getBudgetInfo })] : []))
   // The workflow's admitted modules and the agent types turned off now: an agent that starts after a type was
   // turned off is judged as a dispatch of it is.
   const availability = () => definitionAvailabilityOf(revision, moduleSelection.enabledModuleIds, disabledAgentTypes(deps.captureRuntimeConfig().moduleSections))
@@ -282,7 +281,6 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     resolveRoles,
     readQueue,
     interruptWorkers: (by, attemptIds) => workerCallback?.interruptWorkers(by, attemptIds) ?? [],
-    awaitWorkerParks: async (attemptIds) => { await workerCallback?.awaitWorkerParks(attemptIds) },
     continueMemberMessages: async () => { await workerCallback?.continueMemberMessages() },
     workerModules: (conversationId, signal) => getWorkerCallback().workerModules(conversationId, signal),
     workerBackgroundTasks: (conversationId) => getWorkerCallback().workerBackgroundTasks(conversationId),

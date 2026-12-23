@@ -342,8 +342,18 @@
  *  Version 102: the catalog includes the terminal's former local commands.
  *  Older peers cannot open their surfaces or serve `fontStatus` and
  *  `font.install` on the machine running Flywheel.
+ *  Version 103: a tool row carries `imageCount`, the number of images of its
+ *  result, whose bytes `outputBlockBody` returns, and `imageText`, the lines
+ *  that name them. An older peer rejects the fields.
+ *  Version 104: the config view carries `header`, the chosen header readings
+ *  in order, and `headerTabs`, and `config.mutate` writes both. The `header`
+ *  command opens the `header` surface. A setting's problem can have the
+ *  reason `unknown-entry`. The workspace domain `github_status`, read with
+ *  `githubStatusSnapshot` and patched by `github_status.changed`, holds what
+ *  GitHub says about the branch of each held directory. An older peer rejects
+ *  the fields, the writes, and the domain, and cannot open the surface.
  */
-export const RUNTIME_PROTOCOL_VERSION = 102
+export const RUNTIME_PROTOCOL_VERSION = 104
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

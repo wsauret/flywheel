@@ -98,15 +98,14 @@ describe("slash dispatch", () => {
     const answers: DispatchAnswers = { "command.invoke": async (command) => { sent.push(command); return { kind: "none" } } }
     const { submit, completableNames } = createHarness({ sendMessage, showToast, answers })
 
-    for (const typed of ["/design", "/learned.deploy-check", "/plan add a dark mode toggle", "/workflow:debug", "/"]) {
+    for (const typed of ["/design", "/learned.deploy-check", "/plan add a dark mode toggle", "/"]) {
       const result = submit(typed)
       expect(typeof result === "object" ? await result.accepted : result).toBe(false)
     }
 
     expect(showToast.mock.calls[0]?.[0].variant).toBe("warning")
     expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual([
-      UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE,
-      'Unknown command "/workflow:debug". Ask the chat to write and launch a workflow.', UNKNOWN_COMMAND_NOTICE,
+      UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE,
     ])
     expect(sendMessage).not.toHaveBeenCalled()
     expect(sent).toEqual([])

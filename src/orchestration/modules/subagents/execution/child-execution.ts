@@ -18,7 +18,7 @@ import { continuedTurnBudgetNotice, SUBAGENT_HANDOFF_SCHEMA } from "./prompts.js
 import { publicationHandoff, publicationScope } from "./publication.js";
 import { recordSubagentCompletion } from "./run-recorder.js";
 import { buildSubagentPaused } from "../history/subagent-run-fact-writers.js";
-import { interruptedTurnEnd, isVisibleTurnEnd, CONTINUATION_MESSAGES } from "../../../session/conversation/turn-end-record.js";
+import { interruptedTurnEnd, isRuntimeInterruption, isVisibleTurnEnd, CONTINUATION_MESSAGES } from "../../../session/conversation/turn-end-record.js";
 import { publishLiveParentResult, reconcileParentCompletion } from "./parent-delivery.js";
 import { HandoffCorrectionExhausted } from "../../../agent-runtime/handoff-correction-exhausted.js";
 import { maxLLMCallsOf } from "../../../../infra/definitions/turn-budget.js";
@@ -66,9 +66,6 @@ function subagentTaskEntryId(conversationId: string): string {
 
 /** How long a child may make no progress before its generation restarts. */
 const STALL_TIMEOUT_MS = 600_000;
-
-/** Remove after 2027-04-13, with the restatement that uses it. */
-const RESTATED_SUBAGENT_TASK = "Your task follows. It applies to all of the work above and to the rest of this assignment.";
 
 type PreparedDispatch = Extract<Awaited<ReturnType<typeof prepareSubagentDispatch>>, { ok: true }>;
 type PreparedTools = Extract<Awaited<ReturnType<typeof prepareSubagentTools>>, { ok: true }>;
@@ -256,12 +253,18 @@ export function createChildExecution(options: {
     () => recallQueuedInput({ queue: runInputs.queue, retire: (keys) => published.conversation.dropQueuedUserInputs(keys), projection: published.projection }));
   const injectionQueue = runInputs.queue;
   const { commandHandover } = deps.inheritableRuntimeSurfaces;
+  const isPaused = (): boolean => runEnd.current.kind === "paused" && !isRuntimeInterruption(runEnd.current.by);
   const childBackground = createChildBackgroundExecution({
     conversation: childConversation, queue: injectionQueue, abort: () => runner?.abort(), onChildEvent: onEventWithStallBump,
     awaitDurableFacts: () => published.awaitDurableFacts(),
     onCommandsChanged: (commands) => published.projection?.updateBackgroundCommands(commands),
+    isPaused,
     ...(commandHandover ? { handover: { authority: commandHandover, sessionId: childSessionId, conversationId: childConversationId } } : {}),
   });
+  // An interrupt pauses the child's work in the step that cuts the child, so
+  // at every depth it comes before an exit that cuts each run on its own.
+  // The registry pauses work that starts later (`isPaused`).
+  dispatchAbort.signal.addEventListener("abort", () => { if (isPaused()) childBackground.owner.tasks.pause(); }, { once: true });
   const unregisterLiveControl = deps.subagentSessions.registerLiveControl({
     sessionId: childSessionId,
     child: {
@@ -329,9 +332,11 @@ export function createChildExecution(options: {
       onRuntimeAssembled: async (runtime) => {
         modules = runtime.modules;
         firstAssembly.resolve(modules);
+        const children = deps.inheritableRuntimeSurfaces.sessions?.children;
         if (continuation) await restoreChildWork({
           reader: published.eventStore, projectionReader: published.projectionReader,
           parentSessionId: childSessionId, parentConversationId: childConversationId, tasks: childBackground.owner.tasks,
+          agent: children && { children, isPaused },
         });
       },
       onTurnParked: async (ctx) => {
@@ -445,11 +450,8 @@ export function createChildExecution(options: {
         // The child's task follows the parent's assignment as its own turn
         // under one entry id, so a continuation commits nothing again. A
         // retry runs inside the turn that already holds the task, where the
-        // entry id is not yet committed, so only the first run commits it. A
-        // child that a build before 2026-10-14 started held its task in the
-        // system prompt, so its tree has no such entry, and its continuation
-        // restates the task once. Remove the restatement after 2027-04-13.
-        if (!attempt.isRetry) await childConversation.commitSystemTurn(continuation ? `${RESTATED_SUBAGENT_TASK}\n\n${subagentTask}` : subagentTask, subagentTaskEntryId(childConversationId));
+        // entry id is not yet committed, so only the first run commits it.
+        if (!attempt.isRetry) await childConversation.commitSystemTurn(subagentTask, subagentTaskEntryId(childConversationId));
         if (!attempt.isRetry && continuation && continuation.statedMaxTurns !== maxTurns) {
           await childConversation.commitSystemTurn(continuedTurnBudgetNotice(maxTurns), `subagent-budget:${childConversationId}:${continuation.attempt.expectedSeq}`);
         }

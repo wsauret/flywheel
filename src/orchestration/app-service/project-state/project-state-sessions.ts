@@ -233,7 +233,7 @@ export function projectStateSessionCommandSchema<W extends Schema.Top, S extends
   Schema.Struct({ kind: Schema.Literal("session.update-lifecycle"), id: Schema.String, lifecycleState: SessionLifecycleStateSchema }),
   Schema.Struct({ kind: Schema.Literal("session.publish-activation"), id: Schema.String, facts: Schema.Array(append), expectedSeq: Natural }),
   Schema.Struct({ kind: Schema.Literal("session.update-label"), id: Schema.String, labels: Schema.Struct({ label: Schema.optionalKey(Schema.String), shortLabel: Schema.optionalKey(Schema.String) }), source: Schema.Literals(["user", "generated"]) }),
-  Schema.Struct({ kind: Schema.Literal("session.update-chat-metadata"), id: Schema.String, patch: Schema.Struct({ providerConversationId: OptionalString, seedContext: OptionalString }) }),
+  Schema.Struct({ kind: Schema.Literal("session.update-chat-metadata"), id: Schema.String, patch: Schema.Struct({ providerConversationId: OptionalString }) }),
   Schema.Struct({ kind: Schema.Literal("session.capture-roles"), id: Schema.String, roles: RoleAssignmentsSchema }),
   Schema.Struct({ kind: Schema.Literal("session.capture-profile"), id: Schema.String, authProfileId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("session.select-profile"), id: Schema.String, authProfileId: Schema.String }),

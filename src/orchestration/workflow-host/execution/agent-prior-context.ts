@@ -2,13 +2,10 @@ import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/
 import type { ConversationTreeWriterController } from "../../chat/tree-writer.js"
 import { readChatTurnEndEvidence } from "../../session/control/chat-session-run-evidence.js"
 import { AssistantPrefillSessionContextError } from "../../session/conversation/tree/conversation-tree-context.js"
-import { CONTINUATION_MESSAGES, reopenedContinuation } from "../../session/conversation/turn-end-record.js"
+import { CONTINUATION_MESSAGES } from "../../session/conversation/turn-end-record.js"
 import { historicalWorkerTaskRootId } from "../attempt/historical-worker-task.js"
 
 type AgentContext = Awaited<ReturnType<ConversationTreeWriterController["buildContext"]>>
-
-/** Remove after 2027-04-13, with the restatement that uses it. */
-const RESTATED_BRIEF = "Your brief follows. It applies to all of the work above and to the rest of your work."
 
 /** One request's view of a workflow agent's conversation. */
 interface PriorContextInput {
@@ -35,7 +32,7 @@ interface PriorContextInput {
 /**
  * Builds the context of one request of a workflow agent. The first request of a build commits, once each, what an
  * earlier build's conversation lacks: the recovered task of a historical tree, the reason a reopened agent continues,
- * the restated brief of a tree from before brief entries, the continuation of a paused agent that a restart took down,
+ * the brief of an agent that was cut before it committed one, the continuation of a paused agent that a restart took down,
  * and the inputs that the agent holds. Later requests read the context as it is.
  */
 export async function buildPriorAgentContext(input: PriorContextInput): Promise<AgentContext> {
@@ -59,12 +56,12 @@ export async function buildPriorAgentContext(input: PriorContextInput): Promise<
   let context = await buildContextCommittingContinuation(tree, input.restoringWait)
   if (!input.firstRun) return context
   if (!input.fresh) {
-    // An agent that a build before 2026-10-14 started held its brief in
-    // the system prompt, so its tree has no brief entry: restate the brief
-    // once. A tree that has the entry commits nothing. Remove after
-    // 2027-04-13.
+    // An agent accepts a held message before its brief commits, and crash
+    // recovery commits that message into the empty tree. Such a tree is not
+    // fresh and still lacks the brief. A tree that has the entry commits
+    // nothing.
     if (input.task) {
-      await tree.commitSystemTurn(`${RESTATED_BRIEF}\n\n${input.task}`, input.briefEntry)
+      await tree.commitSystemTurn(input.task, input.briefEntry)
       context = await tree.buildContext()
     }
     // An agent a person interrupted and a restart then took down resumes
@@ -93,4 +90,10 @@ async function buildContextCommittingContinuation(tree: ConversationTreeWriterCo
     await tree.commitSystemTurn(CONTINUATION_MESSAGES.unexpected_exit)
     return await tree.buildContext()
   }
+}
+
+/** The continuation of a failed workflow agent that a person or its parent
+ *  resumed, with `failure`, the reason its attempt recorded. */
+function reopenedContinuation(failure: string): string {
+  return `Your previous attempt at this work failed, and a person or your parent resumed you. The recorded failure: ${failure}\n\nContinue from where you stopped. Do not repeat work that finished. Finish with your handoff.`
 }

@@ -14,8 +14,8 @@ function page(hash: string) {
 }
 
 test("a notification's address names its session once, and the fragment goes with the state kept", () => {
-  const tapped = page(`#session=${encodeURIComponent("ses_a/b")}`)
-  expect(takeSessionAddress(tapped)).toEqual({ sessionId: "ses_a/b", attention: false })
+  const tapped = page(`#runtime=studio&placement=project&session=${encodeURIComponent("ses_a/b")}`)
+  expect(takeSessionAddress(tapped)).toEqual({ sessionId: "ses_a/b", selection: { runtimeId: "studio", placementId: "project" }, attention: false })
   expect(tapped.replaced).toEqual([{ state: { flywheelScreen: "sessions" }, url: "/" }])
 })
 

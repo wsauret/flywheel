@@ -22,7 +22,7 @@ import { abandonedExchangeResults } from "../../../session/conversation/tree/con
 import { createToolExecutionProjection } from "../../../session/runtime-facts/tool-execution-projection.js"
 import { FILE_MUTATION_IN_FLIGHT_KIND } from "../../../session/file-mutations/file-mutation-fact-writers.js"
 import { loadSessionPendingFileMutations, reconcilePendingFileMutations } from "../../../session/file-mutations/file-mutation-recovery.js"
-import { recoverFinalizedToolResultCheckpoints, retireLegacyFinalizedToolResultCheckpoints } from "../../../agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
+import { recoverFinalizedToolResultCheckpoints } from "../../../agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
 import { FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND } from "../../../session/history/finalized-tool-result-checkpoint-schema.js"
 import { createSessionManager, type SessionManager } from "../../../session/manager.js"
 import { isSessionOwnedBy, isSessionOwnerGone } from "../../../session/pid-lock.js"
@@ -40,7 +40,6 @@ import { convertContinuationRows } from "../../../session/history/continuation-r
 import { readOwesContinuation } from "../../../session/control/chat-session-run-evidence.js"
 import {
   CHILD_SESSION_DELETION_IN_FLIGHT_KIND,
-  childSessionDeletionPlan,
   decodeRetainedChildSessionDeletion,
   executeChildSessionDeletionPlan,
 } from "../../../session/control/children/child-session-deletion.js"
@@ -87,7 +86,7 @@ interface ProjectRecoveryPorts {
  *  read through this one object: a second wrapper over the same store folds
  *  the same history again from its start, and holds a second copy of it. */
 function projectStateReadSurface(gate: Pick<SessionRecoveryGate, "settle">) {
-  return (reader: AsyncEventStateReadSurface, writer: Pick<AsyncEventWriter, "stageSessionContentNodes" | "swapInFlight">): AsyncEventStateReadSurface =>
+  return (reader: AsyncEventStateReadSurface, writer: Pick<AsyncEventWriter, "stageSessionContentNodes">): AsyncEventStateReadSurface =>
     settlingGuardReads(createMutationEvidenceRecovery(reader, writer).reader, gate)
 }
 
@@ -97,6 +96,10 @@ interface ProjectStateStartup {
   readonly directories: ProjectDirectories
   readonly executionCwd: string
   readonly dbFile?: string
+  /** The store is a copy that opens in another folder next. A recovery then
+   *  repairs conversations only: file changes and usage that were not settled
+   *  stay for that open, which has the files and accounts that they name. */
+  readonly keepsOperations?: true
 }
 
 /** The state Worker's whole session composition, in the two steps its store
@@ -224,12 +227,14 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
           return { ...lease, async release() { await lease.release(); await authority.settled() } }
         },
       }
-      await recoverSessionUsageSettlements(usage, createSessionUsageSettlement(usage))
-      const pendingFiles = await loadSessionPendingFileMutations(projectionReader, sessionId)
-      errors.push(...pendingFiles.unreadableCells.map((cell) => new Error(`File mutation ${cell.key}: ${cell.reason}`)))
-      const reconcileErrors = await reconcilePendingFileMutations({ sessionId, store: projectionReader, writer, initial: pendingFiles })
-      for (const error of reconcileErrors) if (isStorageFailure(error)) throw error
-      errors.push(...reconcileErrors)
+      if (!input.keepsOperations) {
+        await recoverSessionUsageSettlements(usage, createSessionUsageSettlement(usage))
+        const pendingFiles = await loadSessionPendingFileMutations(projectionReader, sessionId)
+        errors.push(...pendingFiles.unreadableCells.map((cell) => new Error(`File mutation ${cell.key}: ${cell.reason}`)))
+        const reconcileErrors = await reconcilePendingFileMutations({ sessionId, store: projectionReader, writer, initial: pendingFiles })
+        for (const error of reconcileErrors) if (isStorageFailure(error)) throw error
+        errors.push(...reconcileErrors)
+      }
       if (!workflow) {
         const recovery = continues && !onUse && !pendingDeletion && errors.length === 0 && row ? await continuedWork(row) : undefined
         // A damaged page of a saved fold repeats the conversation repairs
@@ -318,10 +323,6 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
       const conversationIds = onUse && fallbackConversationId ? new Set([fallbackConversationId]) : new Set((await readCapturedFacts(projectionReader, { sessionId, types: ["chat.tree.created"] })).map((event) =>
         parseProjectionFact(event, parseConversationTreeFact).payload.conversationId))
       for (const conversationId of conversationIds) await historyCorrected(projectionReader, conversationId, sessionId)
-      await retireLegacyFinalizedToolResultCheckpoints({
-        sessionId, store: projectionReader, writer, conversationIds,
-        openConversation: (conversationId) => tryOpenConversationTree({ sessionId, conversationId, store: projectionReader, writer }),
-      })
       // A workflow's launching call waits for its child, which can run on
       // after the parent's owner is gone, so its missing result is no crash.
       // Reconciliation names the calls whose child has not ended, as it does
@@ -469,7 +470,7 @@ async function recoverRetainedDeletions(input: {
             writer: input.writer,
             read: manager.read,
             finalizeDeletionTarget: manager.finalizeDeletionTarget,
-          }, childSessionDeletionPlan(decodeRetainedChildSessionDeletion(row.payload, rootSessionId)))
+          }, decodeRetainedChildSessionDeletion(row.payload, rootSessionId))
         }
         refused.delete(rootSessionId)
       } catch (cause) {

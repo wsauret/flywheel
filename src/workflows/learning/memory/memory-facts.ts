@@ -18,17 +18,11 @@ const MemoryWriteOriginSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("user") }),
 ])
 
-/** Identity of one recorded mutation. `recorded` is the only case a writer may
- *  produce: the writer-prepared identity of this one append. The audit journal
- *  carries it with the fact before the bytes are published, so a replay after
- *  a crash recognizes the append the event store already accepted instead of
- *  recording the same write twice. `adopted_v1` is the explicit statement that
- *  a fact predates journalled write identities, so a reader never has to tell
- *  an unrecorded identity from a missing field. */
-const MemoryWrittenIdentitySchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("recorded"), mutationId: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("adopted_v1") }),
-])
+/** The writer-prepared identity of one append. The audit journal carries it
+ *  with the fact before the bytes are published, so a replay after a crash
+ *  recognizes the append the event store already accepted instead of recording
+ *  the same write twice. */
+const MemoryWrittenIdentitySchema = Schema.Struct({ kind: Schema.Literal("recorded"), mutationId: Schema.String })
 
 /** One memory entry as a change records it: its text, with recognized
  *  credentials redacted, and its protection flag. */

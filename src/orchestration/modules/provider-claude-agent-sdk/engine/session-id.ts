@@ -6,12 +6,7 @@ import { randomBytes } from "node:crypto";
  *  reading them. The CLI sends the id in every request header, so the tag
  *  bytes spell no name. */
 const SESSION_TAG = Buffer.from("9d3b72e1", "hex");
-/** The tag that builds before 2026-10-09 put in their ids. A crash can leave
- *  a transcript with it behind, so the transcript writer still recognizes it.
- *  Remove it and its test after 2027-01-09, by which time every such
- *  transcript is gone. */
-const EARLIER_SESSION_TAG = "464c5957";
-const BRIDGE_SESSION_ID = new RegExp(`^(?:${SESSION_TAG.toString("hex")}|${EARLIER_SESSION_TAG})-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, "u");
+const BRIDGE_SESSION_ID = new RegExp(`^${SESSION_TAG.toString("hex")}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, "u");
 
 /** A new bridge session id: a random version-8 UUID with the tag. A bridge with a lifetime mints one and keeps it
  *  for every query, so its rotations resume the same CLI session; a bridge without one mints one for each query.

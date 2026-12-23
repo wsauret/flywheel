@@ -7,24 +7,7 @@ import { workflowRunOwner, workflowRunReader } from "../../../module-contract/mo
 import { workflowMembershipReader } from "../../metadata/workflow-membership.js"
 import { readWorkflowActivity } from "../../../../workflows/vm/recovery/control-status.js"
 
-// Retained v1 cells keep their original key until the sessions migration consumes this decoder.
 export const CHILD_SESSION_DELETION_IN_FLIGHT_KIND = "session.subagent_recursive_deletion"
-
-interface ChildSessionDeletionEdge {
-  readonly parentSessionId: string
-  readonly childSessionId: string
-}
-
-interface HistoricalChildSessionDeletion {
-  readonly version: 1
-  readonly rootSessionId: string
-  readonly edges: readonly ChildSessionDeletionEdge[]
-}
-export type RetainedChildSessionDeletion = HistoricalChildSessionDeletion | {
-  readonly version: 2
-  readonly rootSessionId: string
-  readonly targets: readonly ChildSessionDeletionTarget[]
-}
 
 export type ChildSessionDeletionTarget =
   | {
@@ -45,6 +28,7 @@ export type ChildSessionDeletionTarget =
     readonly sessionId: string
   }
 
+/** One admitted deletion: its targets, leaf first. */
 export interface ChildSessionDeletionPlan {
   readonly rootSessionId: string
   readonly targets: readonly ChildSessionDeletionTarget[]
@@ -82,90 +66,45 @@ export interface ChildSessionDeletionState {
   blocksLaunch(parentSessionId: string): Promise<boolean>
 }
 
-/** Converts one strict retained operation into its immutable leaf-first executor plan. */
-export function childSessionDeletionPlan(operation: RetainedChildSessionDeletion): ChildSessionDeletionPlan {
-  if (operation.version === 2) return { rootSessionId: operation.rootSessionId, targets: operation.targets }
-  return {
-    rootSessionId: operation.rootSessionId,
-    targets: [
-      ...operation.edges.map((edge): ChildSessionDeletionTarget => ({
-        kind: "child",
-        rootSessionId: operation.rootSessionId,
-        parentSessionId: edge.parentSessionId,
-        sessionId: edge.childSessionId,
-      })),
-      {
-        kind: "root",
-        rootSessionId: operation.rootSessionId,
-        sessionId: operation.rootSessionId,
-      },
-    ],
-  }
-}
-
-/** Strictly decodes the retained v1 cell. Migration and recovery use this same boundary. */
+/** Strictly decodes a retained deletion cell. Deletion and project recovery use this same boundary. */
 export function decodeRetainedChildSessionDeletion(
   value: { [key: string]: unknown },
   rootSessionId: string,
-): RetainedChildSessionDeletion {
-  if (value.version === 2 && value.rootSessionId === rootSessionId && Array.isArray(value.targets)) {
-    const ids = new Set<string>()
-    const targets = value.targets.map((entry): ChildSessionDeletionTarget => {
-      if (typeof entry !== "object" || entry === null || !("kind" in entry) || !("rootSessionId" in entry)
-        || entry.rootSessionId !== rootSessionId) throw new Error(`Session ${rootSessionId} has an unknown recursive deletion target`)
-      if (entry.kind === "workflow" && "workflowId" in entry && typeof entry.workflowId === "string"
-        && "parentSessionId" in entry && typeof entry.parentSessionId === "string") {
-        const key = `workflow:${entry.workflowId}`
-        if (ids.has(key)) throw new Error(`Duplicate deletion target ${key}`)
-        ids.add(key)
-        return { kind: "workflow", rootSessionId, workflowId: entry.workflowId, parentSessionId: entry.parentSessionId }
-      }
-      if ((entry.kind === "root" || entry.kind === "child") && "sessionId" in entry && typeof entry.sessionId === "string") {
-        const key = `session:${entry.sessionId}`
-        if (ids.has(key)) throw new Error(`Duplicate deletion target ${key}`)
-        ids.add(key)
-        if (entry.kind === "root") return { kind: "root", rootSessionId, sessionId: entry.sessionId }
-        if ("parentSessionId" in entry && typeof entry.parentSessionId === "string") return {
-          kind: "child", rootSessionId, sessionId: entry.sessionId, parentSessionId: entry.parentSessionId,
-        }
-      }
-      throw new Error(`Session ${rootSessionId} has an unknown recursive deletion target`)
-    })
-    return { version: 2, rootSessionId, targets }
-  }
-  if (value.version !== 1) {
+): ChildSessionDeletionPlan {
+  if (value.version !== 2) {
     throw new Error(`Session ${rootSessionId} has a recursive deletion operation of unknown version ${String(value.version)}`)
   }
-  if (value.rootSessionId !== rootSessionId || !Array.isArray(value.edges)) {
+  if (value.rootSessionId !== rootSessionId || !Array.isArray(value.targets)) {
     throw new Error(`Session ${rootSessionId} has an unknown recursive deletion operation`)
   }
-  const childSessionIds = new Set<string>()
-  const edges = value.edges.map((edge) => {
-    if (
-      typeof edge !== "object"
-      || edge === null
-      || !("parentSessionId" in edge)
-      || typeof edge.parentSessionId !== "string"
-      || edge.parentSessionId.length === 0
-      || !("childSessionId" in edge)
-      || typeof edge.childSessionId !== "string"
-      || edge.childSessionId.length === 0
-      || edge.childSessionId === rootSessionId
-      || edge.childSessionId === edge.parentSessionId
-      || childSessionIds.has(edge.childSessionId)
-    ) throw new Error(`Session ${rootSessionId} has an unknown recursive deletion edge`)
-    childSessionIds.add(edge.childSessionId)
-    return {
-      parentSessionId: edge.parentSessionId,
-      childSessionId: edge.childSessionId,
+  const ids = new Set<string>()
+  const targets = value.targets.map((entry): ChildSessionDeletionTarget => {
+    if (typeof entry !== "object" || entry === null || !("kind" in entry) || !("rootSessionId" in entry)
+      || entry.rootSessionId !== rootSessionId) throw new Error(`Session ${rootSessionId} has an unknown recursive deletion target`)
+    if (entry.kind === "workflow" && "workflowId" in entry && typeof entry.workflowId === "string"
+      && "parentSessionId" in entry && typeof entry.parentSessionId === "string") {
+      const key = `workflow:${entry.workflowId}`
+      if (ids.has(key)) throw new Error(`Duplicate deletion target ${key}`)
+      ids.add(key)
+      return { kind: "workflow", rootSessionId, workflowId: entry.workflowId, parentSessionId: entry.parentSessionId }
     }
+    if ((entry.kind === "root" || entry.kind === "child") && "sessionId" in entry && typeof entry.sessionId === "string") {
+      const key = `session:${entry.sessionId}`
+      if (ids.has(key)) throw new Error(`Duplicate deletion target ${key}`)
+      ids.add(key)
+      if (entry.kind === "root") return { kind: "root", rootSessionId, sessionId: entry.sessionId }
+      if ("parentSessionId" in entry && typeof entry.parentSessionId === "string") return {
+        kind: "child", rootSessionId, sessionId: entry.sessionId, parentSessionId: entry.parentSessionId,
+      }
+    }
+    throw new Error(`Session ${rootSessionId} has an unknown recursive deletion target`)
   })
-  return { version: 1, rootSessionId, edges }
+  return { rootSessionId, targets }
 }
 
 /** Owns durable admission, structural authorization, progress, and finalization. */
 export function createChildSessionDeletionState(ports: ChildSessionDeletionStatePorts): ChildSessionDeletionState {
-  async function retained(rootSessionId: string): Promise<RetainedChildSessionDeletion | null> {
+  async function retained(rootSessionId: string): Promise<ChildSessionDeletionPlan | null> {
     const rows = await ports.projectionReader.readInFlight(rootSessionId, CHILD_SESSION_DELETION_IN_FLIGHT_KIND)
     if (rows.length === 0) return null
     if (rows.length !== 1) throw new Error(`Session ${rootSessionId} has multiple recursive deletion operations`)
@@ -174,7 +113,7 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
     return decodeRetainedChildSessionDeletion(row.payload, rootSessionId)
   }
 
-  async function preparePlan(rootSessionId: string, requireReadable: boolean): Promise<Extract<RetainedChildSessionDeletion, { version: 2 }> | null> {
+  async function preparePlan(rootSessionId: string, requireReadable: boolean): Promise<ChildSessionDeletionPlan | null> {
     const targets: ChildSessionDeletionTarget[] = []
     const visited = new Set<string>()
     let unreadable = false
@@ -208,14 +147,14 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
       await visit(rootSessionId)
       targets.push({ kind: "root", rootSessionId, sessionId: rootSessionId })
     }
-    return requireReadable && unreadable ? null : { version: 2, rootSessionId, targets }
+    return requireReadable && unreadable ? null : { rootSessionId, targets }
   }
 
   async function admit(rootSessionId: string, inactiveBefore?: number): Promise<ChildSessionDeletionPlan> {
     const refused = { rootSessionId, targets: [] }
     if (inactiveBefore !== undefined && (await ports.read(rootSessionId))?.kind !== "chat") return refused
     const existing = await retained(rootSessionId)
-    if (existing) return inactiveBefore === undefined ? childSessionDeletionPlan(existing) : refused
+    if (existing) return inactiveBefore === undefined ? existing : refused
     if (!await workflowRunReader(ports.projectionReader).read(rootSessionId)
       && !await ports.read(rootSessionId) && (await tombstoned(rootSessionId) || !await ports.isKnown(rootSessionId))) {
       return { rootSessionId, targets: [] }
@@ -234,8 +173,8 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
         }
       }
     }
-    await ports.writer.putInFlight(rootSessionId, CHILD_SESSION_DELETION_IN_FLIGHT_KIND, rootSessionId, operation)
-    return childSessionDeletionPlan(operation)
+    await ports.writer.putInFlight(rootSessionId, CHILD_SESSION_DELETION_IN_FLIGHT_KIND, rootSessionId, { version: 2, ...operation })
+    return operation
   }
 
   async function tombstoned(sessionId: string): Promise<boolean> {
@@ -247,16 +186,16 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
     })).facts.length > 0
   }
 
-  async function edgeComplete(edge: ChildSessionDeletionEdge): Promise<boolean> {
-    if (await ports.read(edge.childSessionId)) return false
-    if (!await tombstoned(edge.childSessionId)) return false
-    const parent = await ports.read(edge.parentSessionId)
-    return parent === null || !(parent.childSessionIds ?? []).includes(edge.childSessionId)
+  async function childDeleted({ parentSessionId, sessionId }: Extract<ChildSessionDeletionTarget, { kind: "child" }>): Promise<boolean> {
+    if (await ports.read(sessionId)) return false
+    if (!await tombstoned(sessionId)) return false
+    const parent = await ports.read(parentSessionId)
+    return parent === null || !(parent.childSessionIds ?? []).includes(sessionId)
   }
 
   async function finalize(target: ChildSessionDeletionTarget): Promise<readonly ReturnedNotice[]> {
-    const operation = await retained(target.rootSessionId)
-    if (!operation) {
+    const plan = await retained(target.rootSessionId)
+    if (!plan) {
       if (
         target.kind === "root"
         && target.sessionId === target.rootSessionId
@@ -265,7 +204,6 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
       ) return []
       throw new Error(`Session ${target.rootSessionId} is missing its child deletion operation`)
     }
-    const plan = childSessionDeletionPlan(operation)
     const targetIndex = plan.targets.findIndex((candidate) =>
       candidate.kind === target.kind
       && (candidate.kind === "workflow" ? target.kind === "workflow" && candidate.workflowId === target.workflowId
@@ -274,52 +212,37 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
         || (target.kind === "child" && candidate.parentSessionId === target.parentSessionId)))
     const targetId = target.kind === "workflow" ? target.workflowId : target.sessionId
     if (targetIndex < 0) throw new Error(`Session ${targetId} is not an admitted deletion target of ${target.rootSessionId}`)
-    if (target.kind === "child" && operation.version === 1) {
-      const edgesByChild = new Map(operation.edges.map((edge) => [edge.childSessionId, edge]))
-      const belongsToRoot = (childSessionId: string, visited = new Set<string>()): boolean => {
-        if (visited.has(childSessionId)) return false
-        visited.add(childSessionId)
-        const edge = edgesByChild.get(childSessionId)
-        if (!edge) return false
-        return edge.parentSessionId === operation.rootSessionId
-          || belongsToRoot(edge.parentSessionId, visited)
-      }
-      if (!belongsToRoot(target.sessionId)) {
-        throw new Error(`Session ${target.sessionId} is not authorized by deletion root ${operation.rootSessionId}`)
-      }
-    }
 
     for (let index = 0; index < targetIndex; index += 1) {
       const preceding = plan.targets[index]
       const complete = preceding?.kind === "workflow"
         ? await workflowTombstoned(preceding.workflowId)
-        : preceding?.kind === "child" && await edgeComplete({ parentSessionId: preceding.parentSessionId, childSessionId: preceding.sessionId })
+        : preceding?.kind === "child" && await childDeleted(preceding)
       if (!complete) throw new Error(`Session ${targetId} is not the next deletion target`)
     }
 
     if (target.kind === "workflow") {
       const run = await workflowRunReader(ports.projectionReader).read(target.workflowId)
       if (!run && await workflowTombstoned(target.workflowId)) {
-        if (target.workflowId === operation.rootSessionId) await ports.writer.dropInFlight(target.workflowId, CHILD_SESSION_DELETION_IN_FLIGHT_KIND, target.workflowId)
+        if (target.workflowId === plan.rootSessionId) await ports.writer.dropInFlight(target.workflowId, CHILD_SESSION_DELETION_IN_FLIGHT_KIND, target.workflowId)
         return []
       }
       if (!run || run.launchedFrom.parentSessionId !== target.parentSessionId) throw new Error(`Workflow ${target.workflowId} no longer has its admitted launch binding`)
       const notices = await ports.deleteWorkflow(target.workflowId)
-      if (target.workflowId === operation.rootSessionId) {
+      if (target.workflowId === plan.rootSessionId) {
         await ports.writer.dropInFlight(target.workflowId, CHILD_SESSION_DELETION_IN_FLIGHT_KIND, target.workflowId)
       }
       return notices
     }
 
     if (target.kind === "root") {
-      if (target.sessionId !== operation.rootSessionId) {
-        throw new Error(`Session ${target.sessionId} is not the admitted deletion root ${operation.rootSessionId}`)
+      if (target.sessionId !== plan.rootSessionId) {
+        throw new Error(`Session ${target.sessionId} is not the admitted deletion root ${plan.rootSessionId}`)
       }
       return await ports.deleteOne(target.sessionId)
     }
 
-    const edge = { parentSessionId: target.parentSessionId, childSessionId: target.sessionId }
-    if (await edgeComplete(edge)) return []
+    if (await childDeleted(target)) return []
     const child = await ports.read(target.sessionId)
     const parent = await ports.read(target.parentSessionId)
     if (!child && await tombstoned(target.sessionId)) {
@@ -359,22 +282,22 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
   }
 
   /** A cell that does not read names only its root for certain, not the
-   *  edges it admitted. So it holds every launch below its root, at any
+   *  targets it admitted. So it holds every launch below its root, at any
    *  depth, the subtree a recursive deletion of that root would own, and
    *  none elsewhere. It never stops the project's other work; recovery
    *  reports it (ARCH-SUBSTRATE-013). */
   async function blocksLaunch(parentSessionId: string): Promise<boolean> {
     for (const owner of await ports.projectionReader.sessionsWithInFlight(CHILD_SESSION_DELETION_IN_FLIGHT_KIND)) {
-      let operation: RetainedChildSessionDeletion | null
+      let plan: ChildSessionDeletionPlan | null
       try {
-        operation = await retained(owner)
+        plan = await retained(owner)
       } catch {
         if (await linkedBelow(parentSessionId, owner)) return true
         continue
       }
-      if (operation && (
-        operation.rootSessionId === parentSessionId
-        || childSessionDeletionPlan(operation).targets.some((target) => target.kind === "workflow" ? target.workflowId === parentSessionId : target.sessionId === parentSessionId)
+      if (plan && (
+        plan.rootSessionId === parentSessionId
+        || plan.targets.some((target) => target.kind === "workflow" ? target.workflowId === parentSessionId : target.sessionId === parentSessionId)
       )) return true
     }
     return false

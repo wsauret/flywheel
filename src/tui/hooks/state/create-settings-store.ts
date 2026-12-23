@@ -8,6 +8,8 @@ import type { getFontStatus, fontInstallSummary, installBundledFont } from "../.
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import type { RuntimeConfigMutation, RuntimeConfigMutationResult, RuntimeConfigStatusView, RuntimeConfigValues, RuntimeConfigView } from "../../../protocol/settings/runtime-config-protocol-types.js"
 import type { RuntimeConfigCache } from "./runtime/create-runtime-config-cache.js"
+import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
+import { changeHeaderChoice, type HeaderChange } from "../../../protocol/client/session/header/header-choice.js"
 
 type SectionBooleanControl = Extract<ModuleConfigSettingControl, { readonly section: string; readonly control: "config-boolean" }>
 type BooleanControl = ModuleConfigBooleanSettingId | SectionBooleanControl
@@ -30,6 +32,8 @@ type LocalSettingsKey = keyof SettingsValues
 function isLocalSettingsKey(key: string): key is LocalSettingsKey {
   return key in MODAL_SETTINGS_DEFAULTS
 }
+
+type HeaderSetting = Extract<Extract<RuntimeConfigMutation, { readonly target?: { readonly kind: "workspace" } }>["setting"], { readonly id: "header" | "headerTabs" }>
 
 type ProjectSettingWrite =
   | { readonly id: "showBuild"; readonly value: boolean }
@@ -66,6 +70,12 @@ export interface SettingsStore {
   updateConfigNumberList(setting: ModuleConfigNumberListControl, value: readonly number[], profileId?: string, expected?: readonly number[]): Promise<SettingsMutationResult>
   configBoolean(setting: BooleanControl): boolean | undefined
   updateConfigBoolean(setting: BooleanControl, value: boolean): Promise<SettingsMutationResult>
+  /** The chosen header readings and the count of tabs that always show, or undefined before the view is published. */
+  readonly header: Accessor<{ readonly choice: readonly string[]; readonly tabs: number } | undefined>
+  /** Applies one edit to the readings in force when it runs. Edits run in order, so quick ones all land. */
+  changeHeader(change: HeaderChange): Promise<SettingsMutationResult>
+  /** Saves how many whole tabs always show. The count in force writes nothing. */
+  updateHeaderTabs(count: number): Promise<SettingsMutationResult>
   resetDefaults(profileId: string): Promise<SettingsMutationResult>
   presentation: {
     read(definitionId: string): boolean | string
@@ -219,6 +229,20 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
       ? resultOf(result)
       : { ok: false, error: new Error("Configuration updates are unavailable.") }
   }
+  const headerWrites = createOrderedLane()
+  /** One header write against the values in force once the earlier ones settled. `setting` answers undefined for no change. */
+  const writeHeader = (setting: (values: RuntimeConfigValues) => HeaderSetting | undefined): Promise<SettingsMutationResult> => headerWrites.run(async () => {
+    const state = publication()
+    if (state.kind !== "ready") return { ok: false, error: new Error(state.kind === "pending" ? "Configuration is still loading" : state.message) }
+    const next = setting(state.view.values)
+    return next === undefined ? { ok: true } : resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: next }))
+  })
+  const changeHeader = (change: HeaderChange) => writeHeader(({ header }) => {
+    const desired = changeHeaderChoice(header, change)
+    return desired === header ? undefined : { id: "header", expected: { kind: "value", value: header }, desired }
+  })
+  const updateHeaderTabs = (count: number) => writeHeader(({ headerTabs }) =>
+    count === headerTabs ? undefined : { id: "headerTabs", expected: { kind: "value", value: headerTabs }, desired: count })
   const projectSetting = <Id extends ProjectSettingId>(id: Id): RuntimeConfigValues[Id] | undefined => readyValues()?.[id]
   const updateProjectSetting = async (write: ProjectSettingWrite): Promise<SettingsMutationResult> => {
     const state = publication()
@@ -251,6 +275,12 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
     updateConfigNumberList,
     configBoolean,
     updateConfigBoolean,
+    header: () => {
+      const published = readyValues()
+      return published && { choice: published.header, tabs: published.headerTabs }
+    },
+    changeHeader,
+    updateHeaderTabs,
     presentation: {
       read(definitionId) {
         if (!isLocalSettingsKey(definitionId)) throw new Error(`Unknown simple presentation setting: ${definitionId}`)

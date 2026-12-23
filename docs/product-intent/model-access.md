@@ -44,7 +44,7 @@ Equivalent provider spellings and stable route variants of one model appear and 
 
 ## PI-MODEL-047: Saved model choices survive identity changes
 
-A model pinned in Flywheel's configuration file, or chosen in an account's model preferences, under a spelling that an earlier release used keeps working. Flywheel rewrites it to the current identity once the catalog names that model.
+A model pinned in Flywheel's configuration file, or chosen in an account's model preferences, keeps working when its version is spelled another way or carries a snapshot date. When a release gives a model a new identity, Flywheel rewrites the saved choice once the catalog names that model.
 
 ## PI-MODEL-048: Model lists show only routes that can do coding work
 
@@ -129,6 +129,10 @@ An Anthropic subscription account's headline shows its weekly all-models usage w
 ## PI-MODEL-104: A full allowance shows as exhausted
 
 In Usage, a current subscription reading shows 100% used in red when the displayed allowance is fully used. A partial reading never rounds up to 100%. Provider Settings shows the included quota as exhausted when any account-wide allowance is full, even if paid use remains available. A limit for one model or feature alone does not exhaust the account.
+
+## PI-MODEL-105: Pictures follow the account's spend permission
+
+A picture spends an account as a chat request does: included use first, then only the paid modes that the person allowed, then API keys. Accounts that serve the same image model stand in for each other, and Flywheel never changes the image model on its own. A request that may already have made a picture is not sent again on another account. When no account can serve, the call fails at once with the reason and any reset time, and the agent continues without the picture. Usage lists each request under its image model.
 
 ## PI-MODEL-053: Usage reports each account's tracked activity
 
@@ -232,10 +236,6 @@ Deleting a profile first moves its saved sessions and workflows to a destination
 
 People can set prompt-cache retention for each API provider that supports a retention control. Without a setting, a provider that offers a choice of lifetime keeps a chat's cache for one hour and every other agent's for five minutes, and any other provider keeps its default. A policy applies from the next request to that provider, including a fallback request, and never changes subscription policies or an explicitly uncached request. A provider refusal identifies a selected model that cannot serve the requested policy. A provider-managed policy does not promise a fixed cache lifetime.
 
-## PI-MODEL-025: Accounts of the earlier native Anthropic Subscription provider move to the Anthropic Subscription provider
-
-When a person installs a release, each Claude account that the earlier native Anthropic Subscription provider stored moves to the Anthropic Subscription provider in the same profile. Its saved model choices and paid-use decisions move with it, and they apply again after the person logs in to that account once from Authentication. Flywheel then deletes the stored Claude sign-in tokens without using them or writing them to a log. Until that login, the Anthropic Subscription row shows its Log in button, not an error, and one notice for each profile names the accounts that need a login.
-
 ## PI-MODEL-026: Terminal API-key entry shows a character count
 
 When a person enters an API key at a terminal prompt, the terminal never shows the key, only a count of the characters received that stays current while they type, paste, or edit. When they press Enter, Flywheel confirms the key with the hint that the stored-key status shows, which is the last 4 characters behind a mask or "!command" for a command reference. A cancel leaves no key text on screen, and piped input gets no count or confirmation. The key never reaches a log, an error message, or the prompt's input history.
@@ -326,7 +326,7 @@ Each request from a workflow agent resolves its model and effort from its sessio
 
 ## PI-MODEL-041: Briefs have no model defaults
 
-The default model picker does not list briefs. A defaults save to a brief is refused with guidance to set the Workflow Agent default or the agent's own session setting. Profile settings saved earlier for a brief stay saved but never apply, and Flywheel warns about them. The Workflow Agent picker saves to the profile and has no Inherit row.
+The default model picker does not list briefs. A defaults save to a brief is refused with guidance to set the Workflow Agent default or the agent's own session setting. A profile setting for a brief never applies. Flywheel warns about it, and removes it the next time that it lists the model defaults. The Workflow Agent picker saves to the profile and has no Inherit row.
 
 ## PI-MODEL-042: A model change in a workflow reaches only the sessions that inherit it
 
@@ -350,7 +350,7 @@ Flywheel handles content refusals privately, including after restart. When a pro
 
 ## PI-MODEL-032: The environment and the project select the auth profile
 
-Flywheel uses the auth profile that the auth profile environment setting names, by exact ID or else by a unique case-insensitive display name. Otherwise it uses the current project's bound profile, then the last profile chosen for new chats, then Default. A profile named by the environment applies to that process only and never changes a saved choice. While the environment names the profile, that process cannot switch to another profile or delete the named one. A project's profile binding is private to the person's account and is never stored in the project.
+Flywheel uses the auth profile that the auth profile environment setting names, by exact ID, else by unique display name, else by ID, the last two in any letter case. Otherwise it uses the current project's bound profile, then the last profile chosen for new chats, then Default. A profile named by the environment applies to that process only and never changes a saved choice. While the environment names the profile, that process cannot switch to another profile or delete the named one. A project's profile binding is private to the person's account and is never stored in the project.
 
 ## PI-MODEL-100: Available models opens the account's model list
 

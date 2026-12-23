@@ -128,7 +128,7 @@ describe("the title wait", () => {
   });
 });
 
-const BASH_BLOCK = { kind: "tool", id: "toolu_1", name: "bash", presentation: { name: "Bash", detail: "sleep 60" }, timestamp: 2 } as const;
+const BASH_BLOCK = { kind: "tool", id: "toolu_1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "sleep 60" }, timestamp: 2 } as const;
 
 /**
  * A runtime in which the stop prompt starts a foreground bash call, which ends with `toolStatus` once the

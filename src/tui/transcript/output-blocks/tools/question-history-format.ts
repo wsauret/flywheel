@@ -16,6 +16,7 @@ export function adaptQuestionHistoryRows(block: QuestionBlock): ToolRenderEntry[
       // never expandable, so the key is also never written.
       id: `${block.toolUseId}#q${index}`,
       name: "ask_user",
+      action: "ask_user" as const,
       presentation: {
         name: question.header ?? question.question,
         detail: record.kind === "answered" ? record.text : "",

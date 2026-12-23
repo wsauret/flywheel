@@ -496,7 +496,12 @@ class Win32ContainedDirectory implements ContainedDirectory {
     return stats.mtimeMs;
   }
 
-  admitPrivateFile(name: string): boolean {
+  makePrivate(): void {
+    this.requireSamePathAs(this.#path);
+    openChildPath(path.dirname(this.#path), path.basename(this.#path), false, true, true, this.#operations.applyPrivateDirectoryAcl);
+  }
+
+  hasRegularFile(name: string): boolean {
     const entryPath = this.#entry(name);
     let stats: fs.Stats;
     try {
@@ -506,6 +511,12 @@ class Win32ContainedDirectory implements ContainedDirectory {
       throw error;
     }
     requireRegularFile(stats, "private file");
+    return true;
+  }
+
+  admitPrivateFile(name: string): boolean {
+    if (!this.hasRegularFile(name)) return false;
+    const entryPath = this.#entry(name);
     try {
       fs.chmodSync(entryPath, FILE_MODE);
     } catch (error) {

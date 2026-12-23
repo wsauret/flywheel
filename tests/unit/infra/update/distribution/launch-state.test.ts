@@ -36,20 +36,9 @@ const state: LaunchState = {
 }
 
 describe("launch state", () => {
-  test("converts a previous subagent leaf route without losing drafts or saved tabs", () => {
-    const path = join(scratch(), "legacy.json")
-    writeFileSync(path, JSON.stringify({ ...state, version: 1, modal: { kind: "subagent", sessionId: "child-1" } }))
-    expect(takeLaunchState(path, state.projectRoot)).toEqual({ kind: "restore", state })
-    expect(existsSync(path)).toBe(false)
-  })
-
   test("round-trips a workflow agent's route", () => {
     const agent: LaunchState = { ...state, modal: { kind: "module", moduleId: "workflows", route: { workflowId: "workflow-1", agentNodeId: "lanes:1:probe", follow: false } } }
-    const dir = scratch()
-    expect(takeLaunchState(writeLaunchState(dir, agent), state.projectRoot)).toEqual({ kind: "restore", state: agent })
-    const previous = join(dir, "previous.json")
-    writeFileSync(previous, JSON.stringify({ ...state, version: 2, modal: { kind: "workflowAgent", sessionId: "workflow-1", agentNodeId: "lanes:1:probe", follow: false } }))
-    expect(takeLaunchState(previous, state.projectRoot)).toEqual({ kind: "restore", state: agent })
+    expect(takeLaunchState(writeLaunchState(scratch(), agent), state.projectRoot)).toEqual({ kind: "restore", state: agent })
   })
 
   test("restores waiting messages from a private single-use file and treats an older v3 file as an empty outbox", () => {
@@ -84,6 +73,13 @@ describe("launch state", () => {
     writeFileSync(path, JSON.stringify({ ...state, unexpected: 1 }))
 
     expect(takeLaunchState(path, state.projectRoot).kind).toBe("plain")
+  })
+
+  test("starts plain for another version, and names it", () => {
+    const path = join(scratch(), "earlier.json")
+    writeFileSync(path, JSON.stringify({ ...state, version: 1 }))
+    expect(takeLaunchState(path, state.projectRoot)).toEqual({ kind: "plain", reason: "the launch state has version 1, and this build reads version 3" })
+    expect(existsSync(path)).toBe(false)
   })
 
   test("starts plain for a file it cannot read or parse", () => {

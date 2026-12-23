@@ -168,7 +168,7 @@ describe("the account service address", () => {
 
   const SOCKET = "/scratch/serve.sock"
   const identified: ProcessHolder = { kind: "identified", pid: 41, identity: { v: 1, start: "7" } }
-  const recordOf = (holder: ProcessHolder): RuntimeIdentity => ({ pid: holder.pid, version: "1.3.0", buildId: "a".repeat(64), holder })
+  const recordOf = (holder: ProcessHolder): RuntimeIdentity => ({ pid: holder.pid, version: "1.3.0", protocolVersion: RUNTIME_PROTOCOL_VERSION, buildId: "a".repeat(64), holder })
   const refused: RendezvousProbe = { kind: "absent", code: "ECONNREFUSED" }
   const missing: RendezvousProbe = { kind: "absent", code: "ENOENT" }
   const alive: HolderState = { kind: "alive" }

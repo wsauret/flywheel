@@ -83,6 +83,8 @@ export interface WorkflowAgentInputs {
   interrupt(address: WorkflowDeliveryAddress, by: TurnInterruption): boolean
   evidence(attemptId: string): { readonly cut: AttemptInterrupt | undefined } | undefined
   effective(agent: StartedAgent["agent"]): AttemptInterrupt | undefined
+  /** Whether an open agent still has to save the exit's own turn end. */
+  awaitsPark(): boolean
   reached(address: WorkflowDeliveryAddress): readonly string[]
   stateAt(address: WorkflowDeliveryAddress): WorkflowAgentInputs["state"]
   hasPending(address: WorkflowDeliveryAddress): boolean
@@ -242,6 +244,8 @@ export function createWorkflowAgentInputs(input: {
   }
   function handBack(slot: Slot, address: WorkflowDeliveryAddress): void {
     slot.cut = advanceCut(slot.cut, { kind: "authorize", address })
+    // This park cannot satisfy a later exit cut while the Resume waits in the queue.
+    if (slot.park === "interrupted") slot.park = undefined
     slot.wakeHandBack?.()
   }
   function stateAt(address: WorkflowDeliveryAddress): WorkflowAgentInputs["state"] {
@@ -341,6 +345,7 @@ export function createWorkflowAgentInputs(input: {
       return slot.cut.kind === "unread" ? undefined : { cut: effective(slot) }
     },
     effective: (agent) => pendingAt(agent),
+    awaitsPark: () => [...slots.values()].some((slot) => slot.park !== "interrupted" && effective(slot)?.by === "exit"),
     hasPending: (address) => pendingFor(address) !== undefined,
     pendingCut: pendingFor,
     pendingControl() {

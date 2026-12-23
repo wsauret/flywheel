@@ -1,5 +1,6 @@
 import { Schema } from "effect"
-import { defineFact, factTypes } from "../../infra/substrate/facts/event-registry.js"
+import { AuthProfileIdSchema } from "../../infra/platform/auth-profile-id-schema.js"
+import { defineFact, factTypes, type FactFolder } from "../../infra/substrate/facts/event-registry.js"
 import { RoleAssignmentSnapshotSchema } from "../../infra/providers/role-settings.js"
 
 /** The one aggregate that holds a workflow run's control and run facts. */
@@ -35,7 +36,7 @@ export const WorkflowRunSettingsSchema = Schema.Struct({
   createdAt: Schema.String,
   lastUpdated: Schema.String,
   executionCwd: Schema.optionalKey(Schema.String),
-  authProfileId: Schema.optionalKey(Schema.NonEmptyString),
+  authProfileId: Schema.optionalKey(AuthProfileIdSchema),
   roleAssignments: RoleAssignmentSnapshotSchema,
   /** Immutable source scope for indivisible historical accounting and damaged units. */
   historicalResidualAggregateId: Schema.optionalKey(Schema.NonEmptyString),
@@ -71,10 +72,14 @@ const WorkflowRunCutUpdatedSchema = defineFact({
 export const WorkflowRunFactSchemas = [
   WorkflowRunRegisteredSchema, WorkflowRunSettingsUpdatedSchema, WorkflowRunAdoptedSchema, WorkflowRunDeletedSchema, WorkflowRunCutUpdatedSchema,
 ] as const
+export const WORKFLOW_RUN_FACT_FOLDERS: readonly FactFolder[] = [
+  { type: "workflow.run.registered", path: ["settings", "executionCwd"] },
+  { type: "workflow.run.settings.updated", path: ["settings", "executionCwd"] },
+]
 /** Run facts share the workflow aggregate with control history but belong to
  * no control epoch, so they never prove or replace a control root. A run that
- * the agent-session conversion registered from a workflow written before
- * control facts existed holds only these facts. */
+ * v0.1.0 to v0.1.7 registered for a workflow from before control facts
+ * existed holds only these facts. */
 export const WORKFLOW_RUN_FACT_TYPES = factTypes(WorkflowRunFactSchemas)
 const WorkflowRunFactSchema = Schema.Union(WorkflowRunFactSchemas)
 export type WorkflowRunFact = typeof WorkflowRunFactSchema.Type

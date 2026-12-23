@@ -111,8 +111,8 @@ export async function paginateOutputGroupChildren(
   return { groups: page, contentBytes }
 }
 
-/** Read retained tool, notice, or user-image bodies without the row's wire omissions. */
-export async function hydrateDerivedOutputBlockBody(history: IndexedBlockReader, request: OutputBlockBodyRequest): Promise<HydratedOutputBlockBody> {
+/** Read retained tool, notice, or image bodies without the row's wire omissions. */
+export async function hydrateDerivedOutputBlockBody(history: Pick<IndexedBlockReader, "indexOf" | "readBlock" | "readImages">, request: OutputBlockBodyRequest): Promise<HydratedOutputBlockBody> {
   const index = history.indexOf(request.blockId)
   if (index < 0 && request.blockId.startsWith("userMessage:")) return { blockId: request.blockId, missing: true }
   if (index < 0) throw new Error(`output block ${request.blockId} is missing from derived history`)
@@ -127,12 +127,14 @@ export async function hydrateDerivedOutputBlockBody(history: IndexedBlockReader,
     }
   }
   if (block.kind !== "tool") throw new Error(`output block ${request.blockId} is missing from derived history`)
+  const images = block.imageCount === undefined ? undefined : await history.readImages?.(request.blockId)
   return {
     blockId: request.blockId,
     ...(block.invocationBody !== undefined ? { invocationBody: block.invocationBody } : {}),
-    ...(block.mutationEvidence === undefined && block.diff !== undefined ? { diff: block.diff } : {}),
+    ...(block.diff !== undefined ? { diff: block.diff } : {}),
     ...(block.content !== undefined ? { content: block.content } : {}),
     ...(block.filetype !== undefined ? { filetype: block.filetype } : {}),
+    ...(images !== undefined ? { images } : {}),
     ...(block.mutationEvidence !== undefined ? { mutationEvidence: block.mutationEvidence } : {}),
     ...(block.mutationEvidence === undefined && block.proposedDiff !== undefined ? { proposedDiff: block.proposedDiff } : {}),
   }
@@ -186,10 +188,6 @@ function visibleDerivedBlock(block: ReturnType<typeof projectFrontendOutputBlock
   if (block.kind !== "tool") return block
   const toolAction = getToolDisplay(block.name).action
   let tool = block
-  if (tool.mutationEvidence !== undefined && tool.diff !== undefined) {
-    const { diff: _legacyDiff, ...canonical } = tool
-    tool = canonical
-  }
   if (tool.diff !== undefined) {
     const preview = truncateUnifiedDiff(tool.diff, TOOL_PREVIEW_LINE_LIMIT)
     if (preview.omitted > 0) {

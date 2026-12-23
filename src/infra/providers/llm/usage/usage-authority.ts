@@ -1,17 +1,18 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { Log } from "../../../diagnostics/log.js";
+import { authProfileId } from "../../../platform/auth-profile-id.js";
+import { writeFileAtomic } from "../../../platform/files/atomic-write.js";
 import { applySqliteDurabilityPragmas } from "../../../platform/files/sqlite-durability.js";
 import { subscriptionUsageAuthorityDbFile } from "../../../platform/files/paths.js";
 import { createSubscriptionUsageStore, type SubscriptionUsageAccount, type SubscriptionUsageStore } from "./subscription-usage-store.js";
 import { decodeUsageEntry, type UsageEntry } from "./usage-entry.js";
 import { selectSubscriptionUsageResetCredit, SubscriptionUsageMetricSchema } from "./subscription-usage.js";
-import { CREATE_USAGE_LEDGER, CREATE_USAGE_LEDGER_HOURLY, CREATE_USAGE_LEDGER_HOURLY_BACKLOG, CREATE_USAGE_LEDGER_HOURLY_TRIGGER, CREATE_USAGE_QUOTA_INDEX, CREATE_USAGE_RANGE_INDEX, CREATE_USAGE_RESET_IN_FLIGHT, FOLD_USAGE_LEDGER_HOURLY_BACKLOG, ledgerRowFlags, type RawUsageLedgerEntry, RETIRED_USAGE_LEDGER_HOURLY, USAGE_AUTHORITY_PROTOCOL_VERSION, USAGE_LEDGER_HOURLY, USAGE_LEDGER_HOURLY_BACKLOG, usageRangeBounds } from "./usage-authority-codec.js";
-import { canonicalUsageEntry, currentLedgerEntryJson, ensureCanonicalLedger, INSERT_USAGE_LEDGER_ROW, usageLedgerRow } from "./usage-authority-migration.js";
-import { migrateSubscriptionUsageAuthority } from "./subscription-usage-store-migration.js";
+import { canonicalUsageEntry, initializeUsageLedger, INSERT_USAGE_LEDGER_ROW, ledgerRowFlags, type RawUsageLedgerEntry, USAGE_AUTHORITY_PROTOCOL_VERSION, USAGE_LEDGER_HOURLY, usageLedgerRow, usageRangeBounds } from "./usage-authority-codec.js";
+import { initializeSubscriptionUsageAuthority, statedUsageAuthority } from "./subscription-usage-store-schema.js";
 export type { SubscriptionUsageAccount, SubscriptionUsageAccountRef } from "./subscription-usage-store.js";
 
 const log = Log.create({ service: "usage-authority" });
@@ -64,7 +65,6 @@ export interface UsageAuthority extends Omit<SubscriptionUsageStore, "dbFile" | 
 
 
 
-/** Opens the profile-local usage authority and migrates its established database in one immediate transaction. */
 type LedgerCoverageRow = { attempts: number; unmeasured_attempts: number; partial_attempts: number; cache_read_unreported_attempts: number }
 type LedgerGroupRow = LedgerCoverageRow & { attribution_kind: "candidate" | "unattributed"; provider_id: string | null; instance_id: string | null; spend_mode: UsageEntry["spendMode"]; credential_lineage: string; model: string; classification: UsageEntry["classification"]; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; estimated_usd: number; price_unavailable: number ; hour_start_ms: number }
 
@@ -84,22 +84,18 @@ const HOUR_MS = 3_600_000;
 type LedgerGroupBindings = { readonly $profile: string; readonly $start: number; readonly $end: number; readonly $wholeStart: number; readonly $wholeEnd: number }
 const LEDGER_FLAGS = ledgerRowFlags("usage_ledger");
 const RAW_LEDGER_PART = `select attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification, (occurred_at_ms / ${HOUR_MS}) * ${HOUR_MS} hour_start_ms, 1 attempts, ${LEDGER_FLAGS.unmeasured} unmeasured_attempts, ${LEDGER_FLAGS.partial} partial_attempts, ${LEDGER_FLAGS.cacheReadUnreported} cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, coalesce(estimated_usd, 0) estimated_usd, ${LEDGER_FLAGS.priceUnavailable} price_unavailable from usage_ledger where profile_id = $profile`;
-/** Ledger rows the summary folds per step: about 5 ms of work, measured on a 355k-row ledger. */
-const HOURLY_FOLD_ROWS = 2048;
 
 /** Whole hours inside the range come from the hourly summary and the partial
  *  hour at each edge from the ledger, so the cost follows the hours in the
  *  range, not the ledger rows. Each summary compensation enters the one
  *  compensated `sum()` as its own USD part, which gives the same USD as
- *  `sum()` over the ledger rows; adding the compensations afterwards does not.
- *  While the summary still has a backlog, every hour comes from the ledger. */
+ *  `sum()` over the ledger rows; adding the compensations afterwards does not. */
 function ledgerGroups(db: Database, profileId: string, bounds: { readonly startMs: number; readonly endMs: number }, hourColumn: "" | "hour_start_ms"): LedgerGroupRow[] {
   const hourSelect = hourColumn === "" ? "" : ", hour_start_ms";
   const wholeStartMs = Math.ceil(bounds.startMs / HOUR_MS) * HOUR_MS;
   const wholeEndMs = Math.floor(bounds.endMs / HOUR_MS) * HOUR_MS;
-  const summaryComplete = db.query(`select 1 from ${USAGE_LEDGER_HOURLY_BACKLOG}`).get() === null;
   // An empty whole span at the range end makes the leading ledger part cover the whole range.
-  const whole = !summaryComplete || wholeStartMs > wholeEndMs ? { startMs: bounds.endMs, endMs: bounds.endMs } : { startMs: wholeStartMs, endMs: wholeEndMs };
+  const whole = wholeStartMs > wholeEndMs ? { startMs: bounds.endMs, endMs: bounds.endMs } : { startMs: wholeStartMs, endMs: wholeEndMs };
   return db.query<LedgerGroupRow, LedgerGroupBindings>(`with whole as (
     select attribution_kind, nullif(provider_id, '') provider_id, nullif(instance_id, '') instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, attempts, unmeasured_attempts, partial_attempts, cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd, estimated_usd_compensation, price_unavailable
       from ${USAGE_LEDGER_HOURLY} where profile_id = $profile and hour_start_ms >= $wholeStart and hour_start_ms < $wholeEnd
@@ -114,11 +110,33 @@ function ledgerGroups(db: Database, profileId: string, bounds: { readonly startM
   order by attribution_kind, provider_id, instance_id, credential_lineage, model, classification, spend_mode${hourSelect}`).all({ $profile: profileId, $start: bounds.startMs, $end: bounds.endMs, $wholeStart: whole.startMs, $wholeEnd: whole.endMs });
 }
 
+/** Moves the content of a database whose protocol is older than this build reads to a file beside it, and leaves
+ *  `opened` empty for a new authority. Returns undefined for every other database. It runs inside the caller's immediate
+ *  transaction and copies the content instead of renaming the file: another process can hold the database and its
+ *  write-ahead log open, and a failure of the copy or of the transaction leaves the database as it was. The digest in the
+ *  file name keeps an earlier copy with other content, and lets a retry after such a failure write the same file again. */
+function setAsideOlderProtocol(opened: Database, dbFile: string, profileId: string): { readonly protocol: number; readonly file: string } | undefined {
+  const stated = statedUsageAuthority(opened);
+  if (stated?.profileId !== profileId || stated.protocolVersion >= USAGE_AUTHORITY_PROTOCOL_VERSION) return undefined;
+  const { dir, name, ext } = path.parse(dbFile);
+  const content = opened.serialize();
+  const digest = createHash("sha256").update(content).digest("hex").slice(0, 16);
+  const file = path.join(dir, `${name}.protocol-${stated.protocolVersion}.${digest}${ext}`);
+  writeFileAtomic(file, content, { mode: 0o600, durableDirectorySync: true });
+  // A dropped table takes its indexes and triggers with it.
+  for (const table of opened.query<{ name: string }, []>("select name from sqlite_master where type = 'table' and name not like 'sqlite_%'").all()) opened.exec(`drop table "${table.name}"`);
+  return { protocol: stated.protocolVersion, file };
+}
+
+/** Opens the usage authority of one profile, and creates its database in one immediate transaction. A
+ *  database of an older protocol than this build reads is set aside beside its place, with one warning that names it,
+ *  and a new one starts. Throws, and changes nothing, on a database of a newer protocol or of another profile, and when
+ *  the database is locked, damaged, or cannot be written. */
 export function createUsageAuthority(options: UsageAuthorityOptions): UsageAuthority {
   if (options.profileDir === undefined && options.dbFile === undefined) throw new Error("Usage authority requires profileDir or dbFile");
   const profileDir = options.profileDir === undefined ? path.dirname(options.dbFile ?? "") : path.resolve(options.profileDir);
   const dbFile = options.dbFile ?? subscriptionUsageAuthorityDbFile(profileDir);
-  const profileId = options.profileId ?? profileDir;
+  const profileId = authProfileId(options.profileId ?? profileDir);
   const now = options.now ?? Date.now;
 
   const { db, metadata } = (() => {
@@ -127,48 +145,16 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
       const opened = new Database(dbFile, { create: true });
       try {
       applySqliteDurabilityPragmas(opened, 250);
-      const capturedTrackingStart = new Date(now()).toISOString();
-      opened.transaction(() => {
-        const authority = opened.query<{ name: string }, []>("select name from sqlite_master where type = 'table' and name = 'subscription_usage_authority'").get();
-        let previousVersion: number | undefined;
-        if (authority === null) {
-          opened.exec("create table subscription_usage_authority (id integer primary key check(id = 0), protocol_version integer not null, profile_id text not null, revision integer not null check(revision >= 0), tracking_start text not null, incarnation text not null check(length(incarnation) > 0))");
-          opened.query("insert into subscription_usage_authority values (0, $version, $profile, 0, $trackingStart, $incarnation)").run({ $version: USAGE_AUTHORITY_PROTOCOL_VERSION, $profile: profileId, $trackingStart: capturedTrackingStart, $incarnation: randomUUID() });
-        } else {
-          const columns = opened.query<{ name: string }, []>("pragma table_info(subscription_usage_authority)").all();
-          const existing = opened.query<{ protocol_version: number; profile_id: string }, []>("select protocol_version, profile_id from subscription_usage_authority where id = 0").get();
-          if (existing === null || existing.profile_id !== profileId || ![2, 3, 4, 5, 6, USAGE_AUTHORITY_PROTOCOL_VERSION].includes(existing.protocol_version)) throw new Error("Usage authority metadata does not match the active profile");
-          previousVersion = existing.protocol_version;
-          if (!columns.some(({ name }) => name === "tracking_start") || !columns.some(({ name }) => name === "incarnation")) {
-            const prior = opened.query<{ id: number; profile_id: string; revision: number; tracking_start?: string; incarnation?: string }, []>("select * from subscription_usage_authority where id = 0").get();
-            if (prior === null) throw new Error("Usage authority metadata is malformed");
-            opened.exec("alter table subscription_usage_authority rename to subscription_usage_authority_legacy; create table subscription_usage_authority (id integer primary key check(id = 0), protocol_version integer not null, profile_id text not null, revision integer not null check(revision >= 0), tracking_start text not null, incarnation text not null check(length(incarnation) > 0))");
-            opened.query("insert into subscription_usage_authority values (0, $version, $profile, $revision, $trackingStart, $incarnation)").run({ $version: previousVersion, $profile: prior.profile_id, $revision: prior.revision, $trackingStart: prior.tracking_start ?? capturedTrackingStart, $incarnation: prior.incarnation ?? randomUUID() });
-            opened.exec("drop table subscription_usage_authority_legacy");
-          }
-        }
-        migrateSubscriptionUsageAuthority(opened, profileId);
-        for (const retired of RETIRED_USAGE_LEDGER_HOURLY) opened.exec(`drop trigger if exists ${retired}_insert; drop table if exists ${retired}`);
-        opened.exec(CREATE_USAGE_LEDGER);
-        ensureCanonicalLedger(opened, previousVersion);
-        if (opened.query("select 1 from sqlite_master where type = 'table' and name = ?").get(USAGE_LEDGER_HOURLY) === null) {
-          opened.exec(CREATE_USAGE_LEDGER_HOURLY);
-          opened.exec(CREATE_USAGE_LEDGER_HOURLY_BACKLOG);
-          // `max(rowid)` reads the last b-tree entry, so recording the backlog costs the same at any ledger size.
-          opened.exec(`insert into ${USAGE_LEDGER_HOURLY_BACKLOG} select 0, 0, max(rowid) from usage_ledger having max(rowid) is not null`);
-        }
-        opened.exec(CREATE_USAGE_LEDGER_HOURLY_TRIGGER);
-        opened.exec("drop table if exists usage_in_flight");
-        opened.exec(CREATE_USAGE_RANGE_INDEX);
-        opened.exec(CREATE_USAGE_QUOTA_INDEX);
-        opened.exec(CREATE_USAGE_RESET_IN_FLIGHT);
-        opened.query("update subscription_usage_authority set protocol_version = $version where id = 0").run({ $version: USAGE_AUTHORITY_PROTOCOL_VERSION });
-        const required = ["subscription_usage_authority", "usage_ledger"];
-        const names = new Set(opened.query<{ name: string }, []>("select name from sqlite_master where type = 'table'").all().map(({ name }) => name));
-        if (required.some((name) => !names.has(name))) throw new Error("Usage authority schema migration did not settle");
+      const openedAtMs = now();
+      const setAside = opened.transaction(() => {
+        const aside = setAsideOlderProtocol(opened, dbFile, profileId);
+        initializeSubscriptionUsageAuthority(opened, profileId, openedAtMs);
+        initializeUsageLedger(opened);
+        return aside;
       }).immediate();
+      if (setAside !== undefined) log.warn("a usage database of an earlier release cannot be read, so it was set aside and a new one was started", { profileId, ...setAside });
       opened.exec("pragma busy_timeout = 100");
-      const current = opened.query<{ revision: number; tracking_start: string; incarnation: string }, []>("select revision, tracking_start, incarnation from subscription_usage_authority where id = 0").get();
+      const current = opened.query<{ profile_id: string; tracking_start: string; incarnation: string }, []>("select profile_id, tracking_start, incarnation from subscription_usage_authority where id = 0").get();
       if (current === null || typeof current.tracking_start !== "string" || typeof current.incarnation !== "string") throw new Error("Usage authority metadata is malformed");
       return { db: opened, metadata: current };
       } catch (error) {
@@ -179,40 +165,12 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
       throw new Error(`${error instanceof Error ? error.message : String(error)}; Usage authority failed while acquiring the database`, { cause: error });
     }
   })();
+  // A ledger that an earlier release began spells the profile as its directory does, in every row. The rows keep that
+  // spelling, so an open rewrites none of them (3 s on a 355k-row ledger) and an older build can still read the file.
+  const ledgerProfileId = metadata.profile_id;
   const observations = createSubscriptionUsageStore({ ...options, database: db });
   let disposed = false;
   const handle = (): Database => { if (disposed) throw new Error("Usage authority is disposed"); return db; };
-
-  const foldStartedMs = performance.now();
-  /** Folds one bounded step of the summary backlog in its own transaction, so appends and reads interleave with the
-   *  build, and returns whether rows remain. */
-  const foldHourlyBacklogStep = (): boolean => db.transaction(() => {
-    const backlog = db.query<{ folded_through_rowid: number; through_rowid: number }, []>(`select folded_through_rowid, through_rowid from ${USAGE_LEDGER_HOURLY_BACKLOG}`).get();
-    if (backlog === null) return false;
-    const through = Math.min(backlog.folded_through_rowid + HOURLY_FOLD_ROWS, backlog.through_rowid);
-    db.query(FOLD_USAGE_LEDGER_HOURLY_BACKLOG).run({ $after: backlog.folded_through_rowid, $through: through });
-    if (through < backlog.through_rowid) {
-      db.query(`update ${USAGE_LEDGER_HOURLY_BACKLOG} set folded_through_rowid = ?`).run(through);
-      return true;
-    }
-    db.exec(`delete from ${USAGE_LEDGER_HOURLY_BACKLOG}`);
-    log.info("Usage hourly summary built", { throughRowid: backlog.through_rowid, durationMs: Math.round(performance.now() - foldStartedMs) });
-    return false;
-  }).immediate();
-  let foldTimer: ReturnType<typeof setTimeout> | undefined;
-  const scheduleHourlyFold = (): void => {
-    foldTimer = setTimeout(() => {
-      foldTimer = undefined;
-      try {
-        if (foldHourlyBacklogStep()) scheduleHourlyFold();
-      } catch (error) {
-        // Reads stay exact from the ledger; the next open resumes the build from the recorded backlog.
-        log.warn("Usage hourly summary build stopped", { error: error instanceof Error ? error.message : String(error) });
-      }
-    }, 0);
-    foldTimer.unref();
-  };
-  if (db.query(`select 1 from ${USAGE_LEDGER_HOURLY_BACKLOG}`).get() !== null) scheduleHourlyFold();
 
   function appendTo(opened: Database, value: UsageEntry): AppendResult {
     const entry = decodeUsageEntry(value);
@@ -220,10 +178,12 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
     const json = canonicalUsageEntry(entry);
     const existing = opened.query<RawUsageLedgerEntry, [string]>("select entry_json from usage_ledger where attempt_id = ?").get(entry.attemptId);
     if (existing !== null) {
-      if (existing.entry_json === json || currentLedgerEntryJson(existing.entry_json) === json) return { kind: "duplicate" };
+      // An earlier release spelled the profile in its entries as its directory does, and a settlement that it left
+      // unfinished replays under the lowercase id. Compatibility: last written by v0.1.7.
+      if (existing.entry_json === json || canonicalUsageEntry(decodeUsageEntry(JSON.parse(existing.entry_json))) === json) return { kind: "duplicate" };
       throw new UsageEntryConflictError(entry.attemptId);
     }
-    opened.query(INSERT_USAGE_LEDGER_ROW).run(usageLedgerRow(entry));
+    opened.query(INSERT_USAGE_LEDGER_ROW).run(usageLedgerRow(entry, ledgerProfileId));
     opened.query("update subscription_usage_authority set revision = revision + 1 where id = 0").run();
     return { kind: "appended" };
   }
@@ -236,11 +196,11 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
     append: (entry) => handle().transaction(() => appendTo(handle(), entry)).immediate(),
     rangeEntries(input) {
       const bounds = usageRangeBounds(input.startMs, input.endMs);
-      return { start: bounds.start, end: bounds.end, groups: ledgerGroups(handle(), profileId, bounds, "").map(ledgerGroup) };
+      return { start: bounds.start, end: bounds.end, groups: ledgerGroups(handle(), ledgerProfileId, bounds, "").map(ledgerGroup) };
     },
     hourlySpend(input) {
       const bounds = usageRangeBounds(input.startMs, input.endMs);
-      return { start: bounds.start, end: bounds.end, groups: ledgerGroups(handle(), profileId, bounds, "hour_start_ms").map((row) => ({ hourStartMs: row.hour_start_ms, ...ledgerGroup(row) })) };
+      return { start: bounds.start, end: bounds.end, groups: ledgerGroups(handle(), ledgerProfileId, bounds, "hour_start_ms").map((row) => ({ hourStartMs: row.hour_start_ms, ...ledgerGroup(row) })) };
     },
     accountsQuotaAccounting(input) {
       if (!Number.isSafeInteger(input.asOf) || input.asOf < 0) throw new Error("Quota accounting asOf must be a non-negative safe integer");
@@ -266,7 +226,7 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
               continue;
             }
             const { startMs, endMs } = metric.timing;
-            const total = opened.query<LedgerCoverageRow & { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; included_usd: number; price_unavailable: number }, [string, string, string, number, number]>(`select count(*) attempts, coalesce(sum(${LEDGER_FLAGS.unmeasured}),0) unmeasured_attempts, coalesce(sum(${LEDGER_FLAGS.partial}),0) partial_attempts, coalesce(sum(${LEDGER_FLAGS.cacheReadUnreported}),0) cache_read_unreported_attempts, coalesce(sum(input_tokens),0) input_tokens, coalesce(sum(output_tokens),0) output_tokens, coalesce(sum(cache_read_tokens),0) cache_read_tokens, coalesce(sum(cache_write_tokens),0) cache_write_tokens, coalesce(sum(reasoning_tokens),0) reasoning_tokens, coalesce(sum(estimated_usd),0) included_usd, coalesce(max(${LEDGER_FLAGS.priceUnavailable}),0) price_unavailable from usage_ledger where profile_id = ? and attribution_kind = 'candidate' and provider_id = ? and instance_id = ? and spend_mode = 'included' and classification = 'subscription_equivalent' and occurred_at_ms >= ? and occurred_at_ms < ?`).get(profileId, account.providerId, account.instanceId, startMs, endMs);
+            const total = opened.query<LedgerCoverageRow & { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; included_usd: number; price_unavailable: number }, [string, string, string, number, number]>(`select count(*) attempts, coalesce(sum(${LEDGER_FLAGS.unmeasured}),0) unmeasured_attempts, coalesce(sum(${LEDGER_FLAGS.partial}),0) partial_attempts, coalesce(sum(${LEDGER_FLAGS.cacheReadUnreported}),0) cache_read_unreported_attempts, coalesce(sum(input_tokens),0) input_tokens, coalesce(sum(output_tokens),0) output_tokens, coalesce(sum(cache_read_tokens),0) cache_read_tokens, coalesce(sum(cache_write_tokens),0) cache_write_tokens, coalesce(sum(reasoning_tokens),0) reasoning_tokens, coalesce(sum(estimated_usd),0) included_usd, coalesce(max(${LEDGER_FLAGS.priceUnavailable}),0) price_unavailable from usage_ledger where profile_id = ? and attribution_kind = 'candidate' and provider_id = ? and instance_id = ? and spend_mode = 'included' and classification = 'subscription_equivalent' and occurred_at_ms >= ? and occurred_at_ms < ?`).get(ledgerProfileId, account.providerId, account.instanceId, startMs, endMs);
             if (total === null) return { sourceId: account.sourceId, quotaAccounting: { state: "ledger-unavailable" as const } };
             windows.push({ state: "available", metricKey: metric.metricKey, startMs, endMs, trackingStartMs, partial: trackingStartMs > startMs, ...ledgerCoverage(total), inputTokens: total.input_tokens, outputTokens: total.output_tokens, cacheReadTokens: total.cache_read_tokens, cacheWriteTokens: total.cache_write_tokens, reasoningTokens: total.reasoning_tokens, includedValueUsd: total.included_usd, priceUnavailable: total.price_unavailable === 1 });
           }
@@ -297,7 +257,6 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
     dispose() {
       if (disposed) return;
       disposed = true;
-      clearTimeout(foldTimer);
       observations.dispose();
       db.close();
     },

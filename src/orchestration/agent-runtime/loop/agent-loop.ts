@@ -185,7 +185,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       tally.parks += 1;
       return lifecycle?.onTurnParked?.({ ...context, idleCache: compactionState.parkedCache() });
     },
-    onTurnResumed: () => { lifecycle?.onTurnResumed?.(); },
+    onTurnResumed: () => lifecycle?.onTurnResumed?.(),
     currentTurn: options.currentTurn,
   });
 
@@ -257,7 +257,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     (seconds, replyWaitIds) => { pendingWorkNudge.reset(); state = loopTransition.waitOpened(state, openWaitFor(seconds, replyWaitIds)); },
     enqueueRuntimeNotice,
     (toolUseId) => options.background?.tasks.holdsWait(toolUseId) === true,
-  ), enqueueRuntimeNotice, () => lifecycle?.onToolBatchSettled?.());
+    // The queue waits for the reset during a save round, so a notice raised in the round would open the fresh context.
+  ), enqueueRuntimeNotice, () => compactionState.hasPlanned() ? undefined : lifecycle?.onToolBatchSettled?.());
   // Every turn is owned: the run's lifecycle opens it as a scoped child of the
   // run fiber, so ESC interrupts that child and a run abort closes it from
   // above. A loop driven without a lifecycle gets a standalone turn of the same

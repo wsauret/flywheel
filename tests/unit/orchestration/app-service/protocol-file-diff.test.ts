@@ -19,7 +19,7 @@ function editDiff(hunkLines: number): Extract<AnyBlock, { kind: "tool" }> {
   return {
     kind: "tool",
     id: "edit-1",
-    name: "edit",
+    name: "edit", action: "file_edit",
     presentation: { name: "Edit", detail: "src/sanitized-example.ts" },
     status: "completed",
     diff: lines.join("\n"),
@@ -50,7 +50,7 @@ describe("bounded file diff protocol", () => {
   it("serves a complete interrupted file proposal as its cold-history body", async () => {
     const proposedDiff = { files: [{ id: "file", path: "src/new.ts", action: "add" as const, hunks: [] }] }
     const source: AnyBlock = {
-      kind: "tool", id: "write-1", name: "write", presentation: { name: "Write", detail: "src/new.ts" },
+      kind: "tool", id: "write-1", name: "write", action: "file_write", presentation: { name: "Write", detail: "src/new.ts" },
       status: "interrupted", timestamp: 1, fileChangeKind: "create", proposedDiff,
     }
 

@@ -1,5 +1,5 @@
 /** Skill usage telemetry derives from durable load, tool-input, and managed-write
- *  facts. A rebuildable prefix snapshot and an in-process high-water mark keep
+ *  facts. A prefix snapshot and an in-process high-water mark keep
  *  repeated reads proportional to new activity. Consumers are the maintenance
  *  CLI, lifecycle pruner, and learning review context. */
 
@@ -33,9 +33,8 @@ export interface SkillWriteRecord {
   /** Origin identity: "user", "session:<id>", or "review:<runId>". */
   origin: string;
   contentHash: string;
-  /** Whole-package identity after the write. Absent for writes recorded before
-   *  prepared package identities existed. */
-  packageSha256?: string;
+  /** Whole-package identity after the write. */
+  packageSha256: string;
 }
 
 const SKILL_MAINTENANCE_AGGREGATE = "session:skill-pruner";
@@ -112,7 +111,9 @@ function projectSkillLoadStats(store: AsyncEventStateReadSurface): Promise<Skill
   });
 }
 
-/** Load counts per skill from the latest rebuildable snapshot plus its unseen fact suffix. */
+/** Load counts per skill from the latest snapshot plus its unseen fact suffix. The loads that a chat made after that
+ *  snapshot leave the counts when the deleted chat is erased (ARCH-SUBSTRATE-050); `skill.loaded` rows cannot replace
+ *  them, because a learning review writes those for its own loads too. */
 export async function collectSkillLoadStats(store: AsyncEventStateReadSurface): Promise<Map<string, SkillLoadStats>> {
   return (await projectSkillLoadStats(store)).stats;
 }
@@ -178,17 +179,37 @@ function skillActivityProjection(store: AsyncEventStateReadSurface) {
   }));
 }
 
-/** One skill's loads with session and request identities, newest first. */
+/** How far apart the tool input and the `skill.loaded` row of one load can land, in either order. */
+const LOAD_PAIR_WINDOW_MS = 60_000;
+
+/** One skill's loads with session and request identities, newest first. A load of an erased chat and a learning review's
+ *  own load have no tool input, so their `skill.loaded` row stands for them, without a request identity. */
 export async function collectSkillLoadRecords(store: AsyncEventStateReadSurface, skillId: string): Promise<SkillLoadRecord[]> {
   const records: SkillLoadRecord[] = [];
-  for await (const event of capturedFacts(store,{ types: ["tool.input.completed"] })) {
+  const loaded: StoredFact[] = [];
+  const unpairedInputs = new Map<string, number[]>();
+  for await (const event of capturedFacts(store, { types: ["tool.input.completed", "skill.loaded"] })) {
+    if (event.type === "skill.loaded") {
+      if (parseProjectionFact(event, parseSessionFact<SkillLoadedFact>).payload.name === skillId) loaded.push(event);
+      continue;
+    }
     if (skillLoadId(event) !== skillId) continue;
+    const inputs = unpairedInputs.get(event.sessionId);
+    if (inputs) inputs.push(event.timestamp);
+    else unpairedInputs.set(event.sessionId, [event.timestamp]);
     const modelRequestId = field(event.payload, "modelRequestId");
     records.push({
       sessionId: event.sessionId,
       timestamp: event.timestamp,
       ...(typeof modelRequestId === "string" ? { modelRequestId } : {}),
     });
+  }
+  for (const { sessionId, timestamp } of loaded) {
+    const inputs = unpairedInputs.get(sessionId) ?? [];
+    const gaps = inputs.map((at) => Math.abs(at - timestamp));
+    const nearest = gaps.indexOf(Math.min(...gaps));
+    if ((gaps[nearest] ?? Infinity) <= LOAD_PAIR_WINDOW_MS) inputs.splice(nearest, 1);
+    else records.push({ sessionId, timestamp });
   }
   return records.sort((a, b) => b.timestamp - a.timestamp);
 }
@@ -209,7 +230,7 @@ function factEnvelope(event: StoredFact) {
 /** One skill's managed writes with origin identities, newest first. These are
  *  Flywheel-owned facts, so they are decoded through the registry: a payload
  *  the current schema does not accept is a store defect, not a value to guess
- *  at. Version upgrades run in `prepareWorkspaceState` before any reader. */
+ *  at. */
 export async function collectSkillWriteRecords(store: AsyncEventStateReadSurface, name: string): Promise<SkillWriteRecord[]> {
   const records: SkillWriteRecord[] = [];
   for await (const event of capturedFacts(store,{ types: ["skill.written"] })) {
@@ -222,7 +243,7 @@ export async function collectSkillWriteRecords(store: AsyncEventStateReadSurface
       reach: payload.reach,
       origin: originIdentity(payload.origin),
       contentHash: payload.contentHash,
-      ...(payload.identity.kind === "recorded" ? { packageSha256: payload.identity.packageIdentity.sha256 } : {}),
+      packageSha256: payload.identity.packageIdentity.sha256,
     });
   }
   return records.sort((a, b) => b.timestamp - a.timestamp);

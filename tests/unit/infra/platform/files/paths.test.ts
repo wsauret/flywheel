@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { accountAuthDir, accountHubOrigin, accountHubPort, accountServeDir, accountServeRecordPath, accountServeSocketPath, accountServeStartLockPath, accountServeTokenPath, authDir, availabilityAuthorityDbFile, configurationReferenceFile, globalConfigFile, projectWebPort, projectWebTokenPath, requireAuthProfileDisplayName, resolveOwnerPidPath, toFileUri } from "../../../../../src/infra/platform/files/paths";
+import { accountAuthDir, accountHubOrigin, accountHubPort, accountServeDir, authProfileDirectories, accountServeRecordPath, accountServeSocketPath, accountServeStartLockPath, accountServeTokenPath, authDir, availabilityAuthorityDbFile, configurationReferenceFile, globalConfigFile, projectWebPort, projectWebTokenPath, requireAuthProfileDisplayName, resolveOwnerPidPath, toFileUri } from "../../../../../src/infra/platform/files/paths";
 
 describe("availabilityAuthorityDbFile", () => {
   // Every account-global path derives from the startup-selected data root, so
@@ -24,6 +24,11 @@ describe("auth profile paths", () => {
   it("keeps account credentials separate from validated profile credentials", () => {
     expect(accountAuthDir(userDataRoot)).toBe(path.join(userDataRoot, "auth"));
     expect(authDir(userDataRoot, "work")).toBe(path.join(userDataRoot, "auth", "profiles", "work"));
+  });
+
+  it("gives an id to the lowercase directory when a disk holds two spellings", () => {
+    expect([...authProfileDirectories(["Work", "work", "Personal"])]).toEqual([["work", "work"], ["personal", "Personal"]]);
+    expect([...authProfileDirectories(["work", "Work"])]).toEqual([["work", "work"]]);
   });
 
   it.each(["", " ", ".", "..", "a/b", "a\\b", "a\0b", "a\u007fb", "a\u0085b"])("rejects invalid profile name %j", (name) => {

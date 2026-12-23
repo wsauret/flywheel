@@ -67,7 +67,7 @@ function quoteSegment(segment: string): string {
   return /^[A-Za-z0-9_-]+$/.test(segment) ? segment : JSON.stringify(segment);
 }
 
-function displayPath(segments: readonly string[]): string {
+export function displayPath(segments: readonly string[]): string {
   return segments.map(quoteSegment).join(".");
 }
 

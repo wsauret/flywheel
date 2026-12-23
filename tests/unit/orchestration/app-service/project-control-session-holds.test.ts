@@ -69,7 +69,7 @@ function graceClock(projectIdleGraceMs?: number) {
 }
 
 describe("account project control client session holds", () => {
-  test("held settled child detail owns its git directory without an executor or store entry", async () => {
+  test("held settled child detail owns its git directory without an executor or store entry, and the client places follow it", async () => {
     const projectRoot = canonicalTestDirectory(directory("fw-held-project-"))
     const executionCwd = canonicalTestDirectory(directory("fw-held-child-"))
     mkdirSync(join(projectRoot, ".git"))
@@ -92,8 +92,21 @@ describe("account project control client session holds", () => {
     const client = createProjectControlClient({ ...f.options, directories: { projectRoot } })
     const terminal = new Rpc.ServerClient(1)
     const browser = new Rpc.ServerClient(2)
+    const { places } = client
+    const seen: string[] = []
+    const stopPlaces = places.subscribe(() => { seen.push(`${places.attached() ? "attached" : "detached"} ${places.directoryOf("child") === executionCwd ? "held" : "free"} ${[...places.present()].join(",") || "nobody"}`) })
     try {
+      const detach = client.subscribe(() => {})
+      expect(seen.splice(0)).toEqual(["attached free nobody"])
       await client.query({ type: "sessionDetailSnapshot", sessionIds: ["child"] }, { connection: terminal })
+      expect(seen.splice(0).at(-1)).toBe("attached held nobody")
+      expect(places.directories()[executionCwd]).toEqual({ branch: "child" })
+      await client.dispatch({ type: "chat.presence", sessionId: "child" }, terminal)
+      expect(seen.splice(0)).toEqual(["attached held child"])
+      await client.dispatch({ type: "chat.presence" }, terminal)
+      detach()
+      expect(seen.splice(0)).toEqual(["attached held nobody", "detached held nobody"])
+      stopPlaces()
       await client.query({ type: "sessionDetailSnapshot", sessionIds: ["child"] }, { connection: browser })
       expect((await client.query({ type: "gitSnapshot" })).git.directories[executionCwd]).toEqual({ branch: "child" })
       await client.dispatch({ type: "session_detail.release", sessionId: "child" }, terminal)

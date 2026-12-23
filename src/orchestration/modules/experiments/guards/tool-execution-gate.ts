@@ -6,7 +6,9 @@ import { experimentGuard, experimentsRuntime } from "../runtime.js"
 import { createExperimentProjection } from "../state/projection.js"
 import { EXPERIMENT_CHARTER_PATH } from "../charter.js"
 import { charterPathConflict, isCharterPathMatch, physicalCharter } from "./protected-paths.js"
-import { hasKind } from "../../../agent-runtime/tools/files/tool-paths.js"
+import { hasKind, resolveToolPath } from "../../../agent-runtime/tools/files/tool-paths.js"
+import { isImageId } from "../../../agent-runtime/llm/image-ids.js"
+import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
 
 type Decision = { readonly kind: "allow" } | { readonly kind: "veto"; readonly reason: string }
 
@@ -33,11 +35,20 @@ export const experimentToolExecutionGate: ToolExecutionGate = async (input): Pro
   if (!guard?.active) return { kind: "allow" }
   if (!guard.initialized && !beforeInitAllowed(input)) return veto("experiment is not initialized", guard.workDir)
 
-  if (input.tool === "edit" || input.tool === "write") {
+  if (input.tool === "edit" || input.tool === "write" || input.tool === "generate_image") {
     // Reserved paths are physical, so the charter is compared in the same form.
     const charter = physicalCharter(guard.protectedPaths, guard.workDir)
     const protectedPath = input.preparedReservedPaths.find((path) => isCharterPathMatch(path, charter.patterns, charter.workDir))
     if (protectedPath) return veto(protectedPath, charter.workDir)
+  }
+  if (input.tool === "generate_image" && Array.isArray(input.input.references)) {
+    // A reference leaves for a provider, so a sealed file is judged where its path physically leads.
+    const sealed = physicalCharter(guard.sealedPaths, guard.workDir)
+    for (const reference of input.input.references) {
+      if (typeof reference !== "string" || isImageId(reference.trim())) continue
+      const path = canonicalMutationPath(resolveToolPath(input.executionCwd, reference.trim()))
+      if (isCharterPathMatch(path, sealed.patterns, sealed.workDir)) return veto(path, sealed.workDir)
+    }
   }
   if (input.tool === "read" && typeof input.input.path === "string" && isCharterPathMatch(input.input.path, guard.sealedPaths, guard.workDir)) {
     return veto(input.input.path, guard.workDir)

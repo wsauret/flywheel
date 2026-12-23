@@ -4,6 +4,7 @@ import { extractDataCatalogRows } from "../../../infra/providers/llm/catalog/mod
 import { DEFAULT_DYNAMIC_CATALOG_LIMITS } from "../../../infra/providers/model-catalog-rows.js";
 import { ompPassRequestHeaders, providerRequestHeaders } from "../../../infra/providers/llm/provider-request-identity.js";
 import { fetchCatalog } from "../../../infra/providers/llm/access/model-listing.js";
+import { OMP_PASS_ORIGIN, OMP_PASS_V1_BASE } from "../../../infra/providers/llm/access/stencil-cloud.js";
 import { ApiError } from "../../agent-runtime/llm/routing/runtime-errors.js";
 import { credentialForCandidate, providerAdapter, type AccessProviderFactory } from "../../agent-runtime/llm/routing/client-factory.js";
 import { createModelReminders } from "../../agent-runtime/llm/history/runtime-reminders.js";
@@ -12,7 +13,7 @@ import type { StreamOptions } from "../../agent-runtime/llm/types.js";
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js";
 import { canonicalizeOmpPassCatalogRow, canonicalizeOmpPassWireId } from "./model-support.js";
 import { createOmpPassUsageReader } from "./usage-reader.js";
-import { OMP_PASS_BILLING_URL, OMP_PASS_METADATA_PROVIDER, OMP_PASS_ORIGIN, OMP_PASS_V1_BASE } from "./wire.js";
+import { OMP_PASS_BILLING_URL, OMP_PASS_METADATA_PROVIDER } from "./wire.js";
 
 const catalog = { limits: DEFAULT_DYNAMIC_CATALOG_LIMITS, extractRows: extractDataCatalogRows } as const;
 

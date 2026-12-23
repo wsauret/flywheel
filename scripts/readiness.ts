@@ -331,6 +331,7 @@ export function runReadiness(options: ReadinessOptions, dependencies: ReadinessD
   const antigravityLinux = antigravityBump === undefined ? undefined : antigravityLinuxTier(antigravityBump);
   const antigravityLive = antigravityBump === undefined ? NO_LIVE_TIER : liveLogins(ANTIGRAVITY_LIVE, antigravityBump);
   run("dependencies", [bun, "install", "--frozen-lockfile", "--dry-run"]);
+  run("expired compatibility code", [bun, "run", "check:compatibility"]);
   freshness("Claude engine freshness", "check:claude-engine", "claude engine");
   freshness("Antigravity engine freshness", "check:antigravity-engine", "antigravity engine");
   freshness("Role model freshness", "check:role-models", "role models");

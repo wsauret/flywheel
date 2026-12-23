@@ -63,7 +63,7 @@ Because: Hand extraction validates and discards, then derives again what the sch
 
 ## ARCH-SUBSTRATE-012: History crosses one strict-first recovery boundary
 
-Historical facts cross one reviewed recovery boundary: strict parsing first, then only family-owned salvage rules, then typed degraded gaps that preserve chronology for bytes that stay unreadable, without inventing parentage or executable evidence. Recovery never changes stored parentage. Recorded corrections apply in the same fold, so the one recovered and corrected history feeds both transcript display and provider context.
+Historical facts cross one reviewed recovery boundary: strict parsing first, then only family-owned salvage rules, then typed degraded gaps that preserve chronology for bytes that stay unreadable, without inventing parentage or executable evidence. A retired version is not salvaged. Recovery never changes stored parentage. Recorded corrections apply in the same fold, so the one recovered and corrected history feeds both transcript display and provider context.
 
 Because: Separate recovery paths for display and execution would let the transcript and the model disagree about the readable past.
 
@@ -71,9 +71,23 @@ Not: Separate tolerant readers for display and for provider context.
 
 ## ARCH-SUBSTRATE-013: Unreadable history is immutable and blocks nothing
 
-Bytes that cannot be decoded are never rewritten, retired, deleted, or replaced by a reader or a migration, and recovery projects typed gaps around them. Startup and passive reads do not mutate the store, and a session-local decode or migration failure never blocks workspace startup, another session, or later appends; the session catalog records it as a per-session error. Only a failure to open the project-wide store or the project directory is a startup failure, because no session boundary exists below it.
+A failed read alone is never a reason to rewrite, retire, delete, or replace bytes, for a reader or a migration, and recovery projects typed gaps around them. Passive reads do not mutate the store. A session-local decode or migration failure never blocks workspace startup, another session, or later appends, and the session catalog records it as a per-session error. Only a failure to open the project-wide store or the project directory is a startup failure, because no session boundary exists below it.
 
 Not: Rewriting or deleting unreadable facts to repair a session.
+
+## ARCH-SUBSTRATE-051: A stored format changes once, in the store
+
+A release that changes the format of stored history ships one conversion, which rewrites the older rows when a project opens and before any reader runs. Readers know only the newest format. A reader of an older format stays only where a rewrite would destroy what the history proves, such as the replay of workflow control. The conversion is removed one month after the first release that no longer writes the older format.
+
+Because: A project that opened once with the conversion needs no compatibility code in any later release.
+
+Not: Readers of each older format that stay beside the current reader.
+
+## ARCH-SUBSTRATE-052: A chat in a retired format is deleted whole
+
+One declared list names the retired record versions. When a project opens, a chat that holds one of them is deleted with its subagents and workflows. The selection reads only record identities, versions, and parentage, so it needs no reader of the retired format, and it appends ordinary deletion marks. A failed read never selects a chat.
+
+Because: A full disk, damage, and a newer build look the same as an old format to a reader that fails.
 
 ## ARCH-SUBSTRATE-048: Conversation damage is corrected once by one owner
 
@@ -147,11 +161,11 @@ Not: Storing in-flight progress as fact revisions with a later terminal fact tha
 
 ## ARCH-SUBSTRATE-025: Every fact family declares its retention shape
 
-Every durable fact family declares in one registry whether it is history or replace-only. Read surfaces consult a history family's settled rows. They consult only a replace-only family's newest row, and its superseded rows are pruned as loss-free dead weight. A terminal fact that enriches the record is history. One that only makes earlier rows unreachable marks an in-flight hold, which does not belong in the log. An undeclared family is a defect, so no family accumulates by omission.
+Every durable fact family declares in one registry whether it is history or replace-only, and whether its facts outlive the deletion of their session. Read surfaces consult a history family's settled rows. They consult only a replace-only family's newest row, and its superseded rows are pruned as loss-free dead weight. A terminal fact that enriches the record is history. One that only makes earlier rows unreachable marks an in-flight hold, which does not belong in the log. An undeclared family is a defect, so no family accumulates by omission.
 
-## ARCH-SUBSTRATE-026: Retired-data deletion is bounded and never compacts beside a live project
+## ARCH-SUBSTRATE-026: Pruning whole retired families and compacting the whole store need an exclusive owner
 
-Deletion of retired fact families runs in bounded state operations that each delete one chunk of one family, with pauses between them, so the state Worker serves other work in between. No path beside a live project compacts the whole store; reclaiming space belongs to an exclusive store owner or an explicit maintenance command.
+Only an exclusive store owner prunes whole retired fact families or compacts the whole store: the Reclaim storage run or an explicit maintenance command. No path beside a live project does either. The erase of a deleted session still removes that session's retired rows beside a live project.
 
 ## ARCH-SUBSTRATE-027: Historical rewrites validate first and isolate failure
 
@@ -165,15 +179,17 @@ Inside a readable state generation, a stored fact shape changes in place only by
 
 A module's historical migrations declare their phase and order. The kernel records which passes have examined history up to which position, so an open with no new fact and no new pass runs no pass.
 
-## ARCH-SUBSTRATE-030: State generation retirement is declared, never inferred
+## ARCH-SUBSTRATE-030: An unknown state generation is refused, never emptied
 
-A release states the disposition of every state generation it knows. Only a declared incompatible generation is retired whole, with its disposable artifacts, and the project then starts an empty current generation. Undeclared, corrupt, or unreadable generations fail closed with their layout untouched, and a generation newer than the release produces a named start refusal. Replacement happens only while no other process owns the generation and checks again that it is licensed at each destructive step. Its staged and held-aside bytes are crash-recovery files beside the store that no reader consults, and they are deleted once the replacement publishes.
-Because: Inferring disposability from a failed parse would delete user history on a reader bug.
-Not: Treating held-aside bytes as an archive, or retiring a generation on the word of a manifest alone.
+A release opens only the storage generation that it knows. An older, newer, undeclared, corrupt, or unreadable generation is refused by name before any reader or writer opens the store, and its layout stays untouched. The refusal names the generation and the action that the person can take.
+
+Because: Emptying a store on the word of a manifest or a failed parse would delete user history on a reader bug.
+
+Not: Replacing an older generation with an empty one.
 
 ## ARCH-SUBSTRATE-031: Session retirement requires a complete proof
 
-Startup retires a session only when strict metadata replay fails, no tombstone exists, no recoverable session identity exists, and no metadata is newer than the running binary; any false condition preserves the exact bytes. Artifact deletion precedes the store transaction, and the next startup retries an interrupted retirement idempotently.
+Startup retires a damaged session only when strict metadata replay fails, no tombstone exists, no recoverable session identity exists, and no metadata is newer than the running binary; any false condition preserves the exact bytes. Artifact deletion precedes the store transaction, and the next startup retries an interrupted retirement idempotently.
 
 Not: Claiming atomic publication across the file system and the store.
 
@@ -241,3 +257,8 @@ Not: An appended statement fact per rewrite, which representation-only passes an
 
 A writer that records many conversation entries splits them into bounded facts in one atomic write. A read that asks for one fact always receives it, also when the fact is larger than the request budget. A stored-fact broadcast is sent in bounded ordered chunks.
 Because: One fact larger than a read or message budget stops every fold of its aggregate and every scan that crosses it.
+
+## ARCH-SUBSTRATE-050: Erasing a deleted session keeps its identity
+
+Facts of a deleted chat are erased in bounded state operations, newest first, only after its whole deletion has settled. Deletion markers, sequence records, and families declared to outlive a session stay. So a deleted id is never reused, and a reader between two steps sees a deleted session, never a damaged one.
+Not: Deleting the whole aggregate, which holds the write lock for the whole cascade and frees the id.

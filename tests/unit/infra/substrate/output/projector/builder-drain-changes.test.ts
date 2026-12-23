@@ -62,8 +62,8 @@ describe("StructuredOutputBuilder — drainChanges (write-site delta minting)", 
   });
 
   it("removing a stable tool preview resyncs and keeps later stable tool lookup correct", () => {
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "remove", name: "Read", presentation: { name: "Read", detail: "" }, timestamp: 1, status: "streaming" });
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "keep", name: "Read", presentation: { name: "Read", detail: "" }, timestamp: 2, status: "pending" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "remove", name: "Read", action: "file_read", presentation: { name: "Read", detail: "" }, timestamp: 1, status: "streaming" });
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "keep", name: "Read", action: "file_read", presentation: { name: "Read", detail: "" }, timestamp: 2, status: "pending" });
     builder.drainChanges();
 
     builder.removeToolPreview("remove");
@@ -98,7 +98,7 @@ describe("StructuredOutputBuilder — drainChanges (write-site delta minting)", 
     // A tool block lands above the pinned pending tail. The insert itself
     // carries the displacement; an index-addressed client splices, so the
     // queued message shifts without being retransmitted.
-    builder.pushTool("Bash", { name: "Bash", detail: "sleep 100" }, 2);
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "bash-1", name: "Bash", action: "shell_exec", presentation: { name: "Bash", detail: "sleep 100" }, timestamp: 2, status: "pending" });
     const batch = builder.drainChanges();
     expect(batch.fullResync).toBe(false);
     expect(batch.changes).toEqual([
@@ -159,7 +159,7 @@ describe("StructuredOutputBuilder — drainChanges (write-site delta minting)", 
 
     builder.pushText("answer", 1, "answer");
     builder.pushText(" continued", 2, "answer");
-    builder.pushTool("Read", { name: "Read", detail: "file.ts" }, 3);
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "read-1", name: "Read", action: "file_read", presentation: { name: "Read", detail: "file.ts" }, timestamp: 3, status: "pending" });
     builder.pushUserMessage("queued", 4, true);
     expect(builder.visibleMessageCountSuffix).toBe(2);
 
@@ -208,7 +208,7 @@ describe("StructuredOutputBuilder — drainChanges (write-site delta minting)", 
     builder.seedBlocks([{
       kind: "tool",
       id: "tool-1",
-      name: "Read",
+      name: "Read", action: "file_read",
       presentation: { name: "Read", detail: "file.ts" },
       timestamp: 0,
       status: "pending",

@@ -4,14 +4,8 @@ import { Schema } from "effect"
 import { declaredFactRetentionTypes, factRetention } from "../../../../infra/substrate/store/fact-retention-registry.js"
 import { isRecord } from "../../../../infra/guards/record.js"
 import { ToolContentReferenceSchema } from "../../../../infra/substrate/runtime-facts/tool-content.js"
-import { createToolContentTable, factRowsChanged } from "../../../../infra/substrate/store/sqlite-event-store-core.js"
+import { factRowsChanged } from "../../../../infra/substrate/store/sqlite-event-store-core.js"
 
-/** Rows one prune statement deletes. Bounded so the cross-process write lock
- *  is held for milliseconds: a live runtime's append waits out one chunk, never
- *  a whole family. */
-const PRUNE_CHUNK_ROWS = 5_000
-/** The window between chunks a competing writer takes the lock in. */
-const PRUNE_CHUNK_PAUSE_MS = 15
 const VACUUM_MIN_BYTES = 64 * 1024 * 1024
 const VACUUM_MIN_RATIO = 0.2
 const VACUUM_ALWAYS_BYTES = 512 * 1024 * 1024
@@ -38,16 +32,17 @@ export const RETIRED_FACT_TYPES = [
   // wrote, so nothing folds either family.
   "chat.entry.provisional",
   "chat.provisionals.discarded",
-  // The core-cleanup lease and its cooldowns moved to the in-flight companion
-  // table; only skill.cleanup.completed remains a fact. The transition bridge
-  // reads these as latest-per-type probes, so pruning is safe once no older
-  // binary can still hold a live lease as facts.
-  "skill.cleanup.claimed",
-  "skill.cleanup.renewed",
-  "skill.cleanup.deferred",
   // Dead registration: nothing emits it and every renderer maps it to null.
   "agent.waiting_on_subagents.recorded",
   "session.stats.snapshotted",
+  // One manifest of context transformers per provider request.
+  "context.application.recorded",
+  "context.transformer.applied",
+  // The removed improvement lane.
+  "improvement.proposed",
+  "improvement.vetted",
+  "improvement.committed",
+  "improvement.inspiration.recorded",
 ] as const
 
 interface EventTypeMaintenanceSummary {
@@ -88,11 +83,10 @@ export interface VacuumResult {
   after?: Pick<EventStoreMaintenanceStats, "dbFileSize" | "walFileSize" | "pageCount" | "pageSize" | "freelistCount" | "reclaimableBytes">
 }
 
-/** The store's file and page accounting alone. This is what the startup
- *  sweep needs for its vacuum advice, and it reads no event row: the per-type
- *  summaries in readEventStoreMaintenanceStats walk the whole table, which on a
- *  multi-gigabyte workspace is minutes of synchronous I/O in the maintenance
- *  Worker, and the shutdown barrier waits for that Worker's job. */
+/** The store's file and page accounting alone. It reads no event row: the
+ *  per-type summaries in readEventStoreMaintenanceStats walk the whole table,
+ *  which on a multi-gigabyte workspace is minutes of synchronous I/O in the
+ *  maintenance Worker, and the shutdown barrier waits for that Worker's job. */
 export function readEventStoreSizeStats(dbPath: string): Pick<EventStoreMaintenanceStats, "storeFound" | "dbPath" | "dbFileSize" | "walFileSize" | "pageCount" | "pageSize" | "freelistCount" | "reclaimableBytes"> {
   const db = openMaintenanceDb(dbPath, { readonly: true })
   if (!db) return { storeFound: false, dbPath, dbFileSize: 0, walFileSize: 0, pageCount: 0, pageSize: 0, freelistCount: 0, reclaimableBytes: 0 }
@@ -128,104 +122,28 @@ export function readEventStoreMaintenanceStats(dbPath: string, options: { topLim
  *  deletes nothing. Nothing produces these facts and nothing replays them, so
  *  every historical row is noise and no retention safeguard exists.
  *
- *  Lock posture: a live runtime shares this file, and its appends are on the
- *  path that publishes UI patches, so this sweep may never make one wait long.
- *  Rows delete in bounded chunks over `event_type_idx`, each chunk its own
- *  implicit transaction, with a pause between chunks - SQLite grants no
- *  fairness, so a tight loop would re-take the write lock the runtime is
- *  waiting for. The whole-file rebuild is deliberately NOT part of this
- *  operation: `VACUUM` holds an exclusive lock for its full duration and
- *  cannot yield, so it belongs only to a caller that owns the store alone.
- *  See `vacuumEventStore`. */
-export async function pruneRetiredFactFamilies(dbPath: string, options: { busyTimeoutMs?: number; signal?: AbortSignal } = {}): Promise<RetiredFamilyPruneResult> {
-  options.signal?.throwIfAborted()
-  const db = openMaintenanceDb(dbPath, { readonly: false, busyTimeoutMs: options.busyTimeoutMs })
+ *  Lock posture: each family deletes in one transaction, so only a caller that
+ *  owns the store alone may run it: the Reclaim storage run and the
+ *  `flywheel events maintain` command, which hold the project state generation
+ *  exclusively. */
+export function pruneRetiredFactFamilies(dbPath: string): RetiredFamilyPruneResult {
+  const db = openMaintenanceDb(dbPath, { readonly: false })
   if (!db) return emptyPrune(dbPath)
   try {
     // A workspace whose store was never initialized has no event table; the
     // prune is a no-op there, matching every other maintenance entry point.
     if (!tableExists(db, "event")) return emptyPrune(dbPath)
-    return await sweepRetiredFamilies(dbPath, retiredFamilySummaries(db), (type) => deleteRetiredChunk(db, type), options.signal)
-  } finally {
-    db.close()
-  }
-}
-
-/** The same sweep beside a live project, whose state Worker is the store's
- *  sole writer (ARCH-SUBSTRATE-018). The families present are read on a read-only
- *  connection, and each bounded chunk is deleted by `deleteChunk`, which asks
- *  that writer for one `deleteRetiredFamilyChunk` step. */
-export async function pruneRetiredFactFamiliesThrough(
-  dbPath: string,
-  deleteChunk: (eventType: string) => Promise<number>,
-  signal: AbortSignal,
-): Promise<RetiredFamilyPruneResult> {
-  signal.throwIfAborted()
-  const db = openMaintenanceDb(dbPath, { readonly: true })
-  if (!db) return emptyPrune(dbPath)
-  let present: EventTypeMaintenanceSummary[]
-  try {
-    if (!tableExists(db, "event")) return emptyPrune(dbPath)
-    present = retiredFamilySummaries(db)
-  } finally {
-    db.close()
-  }
-  return sweepRetiredFamilies(dbPath, present, deleteChunk, signal)
-}
-
-/** One bounded step of the retired-family sweep, run by the store's writer:
- *  deletes at most one chunk of one retired family and answers how many rows
- *  it deleted. A type that is not retired is refused, so this step can never
- *  delete a live fact. */
-export function deleteRetiredFamilyChunk(dbPath: string, eventType: string): number {
-  if (!RETIRED_FACT_TYPE_SET.has(eventType)) throw new Error(`${eventType} is not a retired fact family`)
-  const db = openMaintenanceDb(dbPath, { readonly: false })
-  if (!db) return 0
-  try {
-    return tableExists(db, "event") ? deleteRetiredChunk(db, eventType) : 0
-  } finally {
-    db.close()
-  }
-}
-
-const RETIRED_FACT_TYPE_SET: ReadonlySet<string> = new Set(RETIRED_FACT_TYPES)
-
-function deleteRetiredChunk(db: Database, eventType: string): number {
-  db.query<unknown, { $type: string }>(
-    `delete from event where rowid in (select rowid from event where type = $type limit ${PRUNE_CHUNK_ROWS})`,
-  ).run({ $type: eventType })
-  return factRowsChanged(db)
-}
-
-/** Deletes each present family chunk by chunk, pausing between chunks so the
- *  writer serves other work in between. `present` is measured before deletion
- *  because SQLite reports only changed-row counts. */
-async function sweepRetiredFamilies(
-  dbPath: string,
-  present: readonly EventTypeMaintenanceSummary[],
-  deleteChunk: (eventType: string) => number | Promise<number>,
-  signal: AbortSignal | undefined,
-): Promise<RetiredFamilyPruneResult> {
-  const deletedByType: EventTypeMaintenanceSummary[] = []
-  for (const family of present) {
-    let deleted = 0
-    for (;;) {
-      // A withdrawn job stops at the chunk boundary it is already yielding
-      // at; the rows it did not reach wait for the next sweep.
-      signal?.throwIfAborted()
-      const chunk = await deleteChunk(family.type)
-      deleted += chunk
-      if (chunk < PRUNE_CHUNK_ROWS) break
-      await Bun.sleep(PRUNE_CHUNK_PAUSE_MS)
+    const deletedByType = retiredFamilySummaries(db)
+    for (const { type } of deletedByType) db.query<unknown, { $type: string }>("delete from event where type = $type").run({ $type: type })
+    return {
+      storeFound: true,
+      dbPath,
+      deletedByType,
+      rowsDeleted: sum(deletedByType, (row) => row.count),
+      payloadBytesDeleted: sum(deletedByType, (row) => row.payloadBytes),
     }
-    deletedByType.push({ ...family, count: deleted })
-  }
-  return {
-    storeFound: true,
-    dbPath,
-    deletedByType,
-    rowsDeleted: sum(deletedByType, (row) => row.count),
-    payloadBytesDeleted: sum(deletedByType, (row) => row.payloadBytes),
+  } finally {
+    db.close()
   }
 }
 
@@ -328,7 +246,6 @@ export async function pruneSupersededFactsThrough(
     options.onPending?.(pending)
     for (const plan of plans) {
       for (let offset = 0; offset < plan.rows.length; offset += SUPERSEDED_STEP_ROWS) {
-        if (offset > 0) await Bun.sleep(PRUNE_CHUNK_PAUSE_MS)
         signal.throwIfAborted()
         const rows = plan.rows.slice(offset, offset + SUPERSEDED_STEP_ROWS)
         const deleted = await deleteStep({ eventType: plan.type, positions: rows.map((row) => row.position) })
@@ -399,7 +316,7 @@ export const INCREMENTAL_VACUUM_STEP_PAGES = 256
  *  `pages` free pages to the end of the file and truncates them, and answers
  *  how many pages it freed. A store that is not in incremental auto-vacuum
  *  mode frees nothing: only a full VACUUM changes the mode, and only the
- *  Reclaim storage run does one (ARCH-RUNTIME-083). The file shrinks on disk only
+ *  Reclaim storage run does one (ARCH-RUNTIME-091). The file shrinks on disk only
  *  when the WAL checkpoints, so the step that empties the free list
  *  checkpoints. */
 export function incrementalVacuumStep(dbPath: string, pages: number): number {
@@ -427,8 +344,8 @@ const AUTO_VACUUM_INCREMENTAL = 2
 /** How large a store is and what the Reclaim storage command can give back.
  *  `reclaimableBytes` is the free pages, the payload of the retired families,
  *  and `supersededBytes`, the payload of the superseded rows the last plan
- *  counted and no prune has deleted yet. `liveBytes` is what a full VACUUM
- *  copies. */
+ *  counted and no prune has deleted yet. Deleted chats that are not erased yet
+ *  count as live. `liveBytes` is what a full VACUUM copies. */
 export interface StoreUsage {
   readonly storeBytes: number
   readonly reclaimableBytes: number
@@ -547,7 +464,6 @@ const isToolContentReference = Schema.is(ToolContentReferenceSchema)
  *  serialized JSON, so a payload that holds a reference contains the literal
  *  `"sha256"` key, and the scan parses only those. */
 function deleteUnreferencedToolContent(db: Database): ContentCollection {
-  createToolContentTable(db)
   const sessions = db.query<{ sessionId: string }, []>("select distinct session_id as sessionId from tool_content").all()
   const referencing = db.query<{ payload: string }, { $sessionId: string }>(
     `select payload from event where session_id = $sessionId and instr(payload, '"sha256"') > 0`,
@@ -594,38 +510,12 @@ function emptySupersededPrune(dbPath: string): SupersededFactPruneResult {
   return { storeFound: false, dbPath, deletedByType: [], rowsDeleted: 0, payloadBytesDeleted: 0, contentRowsDeleted: 0, contentBytesDeleted: 0 }
 }
 
-function tableExists(db: Database, name: string): boolean {
+export function tableExists(db: Database, name: string): boolean {
   return db.query<{ name: string }, [string]>("select name from sqlite_master where type = 'table' and name = ?1").get(name) !== null
 }
 
 function emptyPrune(dbPath: string): RetiredFamilyPruneResult {
   return { storeFound: false, dbPath, deletedByType: [], rowsDeleted: 0, payloadBytesDeleted: 0 }
-}
-
-/** Indexes earlier builds created at store open and the schema no longer
- *  declares. A payload expression index build at open blocked runtime
- *  readiness for seconds on a large workspace, so startup maintenance asks the
- *  store's writer to retire them after readiness: the drop holds the write
- *  lock for under a second once, then no-ops forever. */
-const RETIRED_EVENT_INDEXES = ["event_stream_request_position_idx", "event_parent_tool_fact_idx"] as const
-
-export function dropRetiredEventStoreIndexes(dbPath: string): string[] {
-  const db = openMaintenanceDb(dbPath, { readonly: false })
-  if (!db) return []
-  try {
-    const dropped: string[] = []
-    for (const name of RETIRED_EVENT_INDEXES) {
-      const exists = db.query<{ name: string }, [string]>("select name from sqlite_master where type = 'index' and name = ?1").get(name)
-      if (!exists) continue
-      // `if exists` keeps a concurrent retirement from turning a lost
-      // check-then-act race into a spurious failure.
-      db.exec(`drop index if exists ${name}`)
-      dropped.push(name)
-    }
-    return dropped
-  } finally {
-    db.close()
-  }
 }
 
 /** Rebuilds the whole file to reclaim freed pages, and moves the store to

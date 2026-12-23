@@ -1,26 +1,19 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs"
 
-import { comparisonPlan, publishedDriverPath, resolvePublishedDriver, suiteLaunch, watchAccountTask, type StateQuery } from "../../../scripts/perf-gate.js"
+import { publishedDriverPath, resolvePublishedDriver, suiteLaunch, watchAccountTask, type StateQuery } from "../../../scripts/perf-gate.js"
 import { RELEASE_HARNESS_ENVIRONMENT } from "../../helpers/real-process-fixture.js"
 import { temporaryDirectories } from "../../helpers/directories.js"
 import { activatePlacedBuild, copyActiveBuild } from "../../helpers/placed-build.js"
 import { activeBuildDir } from "../../../src/infra/update/active-build.js"
 import { createHash } from "node:crypto"
-import { readRevisionDriver, runRevisionDriver } from "../../release/lib/revision-driver.js"
+import { readRevisionDriver } from "../../release/lib/revision-driver.js"
 import { parseReleaseArgs } from "../../release/run.js"
-import { createTimeline } from "../../release/lib/timeline.js"
 
 const temporary = temporaryDirectories()
 
 describe("perf gate suite launch", () => {
-  test("runs only the published comparison unless a pinned driver is supplied", () => {
-    const plan = comparisonPlan()
-    expect(plan.comparisons).toEqual(["published"])
-    expect(plan.driver).toBeUndefined()
-  })
-
   test("uses an explicit driver before the published cache and rematerializes a stale cache", () => {
     const cache = temporary("perf-published-driver-")
     const manifestPath = publishedDriverPath(cache)
@@ -50,19 +43,6 @@ describe("perf gate suite launch", () => {
       expect(setups).toBe(1)
       expect(resolvePublishedDriver("v0.0.12", cache, setup)).toBe(manifestPath)
       expect(setups).toBe(1)
-      const legacySource = temporary("perf-published-source-")
-      const legacyDependency = join(legacySource, "dependency.ts")
-      const legacyEntrypoint = join(cache, "driver", "published-driver.ts")
-      writeFileSync(legacyDependency, "export const value = 1")
-      writeFileSync(legacyEntrypoint, `import { value } from ${JSON.stringify(legacyDependency)}`)
-      writeFileSync(manifestPath, JSON.stringify({
-        sourceRevision: "published-revision", sourceRoot: legacySource, releaseTag: "v0.0.12",
-        entrypoint: legacyEntrypoint, driverSha256: hash(legacyEntrypoint), archivePath, archiveSha256: hash(archivePath),
-        files: [{ path: legacyDependency, sha256: hash(legacyDependency) }],
-      }))
-      expect(readRevisionDriver(manifestPath, "v0.0.12").entrypoint).toBe(legacyEntrypoint)
-      expect(resolvePublishedDriver("v0.0.12", cache, setup)).toBe(manifestPath)
-      expect(setups).toBe(2)
       for (const invalidate of [
         () => unlinkSync(dependency),
         () => writeFileSync(dependency, "changed"),
@@ -72,33 +52,24 @@ describe("perf gate suite launch", () => {
         expect(resolvePublishedDriver("v0.0.12", cache, setup)).toBe(manifestPath)
         expect(readRevisionDriver(manifestPath, "v0.0.12").entrypoint).toBe(entrypoint)
       }
-      expect(setups).toBe(5)
+      expect(setups).toBe(4)
       process.env.FLYWHEEL_RELEASE_PUBLISHED_DRIVER = "/explicit/driver.json"
       expect(resolvePublishedDriver("v0.0.12", cache, setup)).toBe("/explicit/driver.json")
-      expect(setups).toBe(5)
+      expect(setups).toBe(4)
     } finally {
       if (previousOverride === undefined) delete process.env.FLYWHEEL_RELEASE_PUBLISHED_DRIVER
       else process.env.FLYWHEEL_RELEASE_PUBLISHED_DRIVER = previousOverride
     }
   })
 
-  test("rejects ambiguous baseline routing and infers a single scenario's comparison before setup", () => {
+  test("a single scenario is refused before setup unless the set has it", () => {
     const args = ["--binary", "/candidate", "--binary-home", "/candidate-home", "--out", "/evidence"]
-    for (const set of ["startup", "release"]) {
-      expect(() => parseReleaseArgs([...args, "--set", set])).toThrow("one comparison family")
-      expect(() => parseReleaseArgs([...args, "--set", set, "--comparison", "all"])).toThrow("one comparison family")
-      for (const comparison of ["published", "workflow"] as const) {
-        expect(parseReleaseArgs([...args, "--set", set, "--comparison", comparison]).comparison).toBe(comparison)
-      }
-    }
     for (const only of ["startup-empty", "runner-reconciliation", "account-service"]) {
-      expect(parseReleaseArgs([...args, "--only", only]).comparison).toBe("published")
+      expect(parseReleaseArgs([...args, "--only", only]).only).toBe(only)
     }
-    for (const only of ["workflow-agent-upgrade", "parallel-workflow-agents", "parallel-children"]) {
-      expect(parseReleaseArgs([...args, "--only", only]).comparison).toBe("workflow")
+    for (const only of ["runner-reconciliation", "account-service"]) {
+      expect(() => parseReleaseArgs([...args, "--set", "startup", "--only", only])).toThrow("not in the startup set")
     }
-    expect(() => parseReleaseArgs([...args, "--only", "workflow-agent-upgrade", "--comparison", "published"])).toThrow("not in")
-    expect(() => parseReleaseArgs([...args, "--only", "runner-reconciliation", "--comparison", "workflow"])).toThrow("not in")
   })
 
   test("the suite runner carries the release harness marker and names its run, so the gate's sweeps match it", () => {
@@ -137,7 +108,7 @@ describe("perf gate suite launch", () => {
     writeFileSync(join(root, "auth.json"), "must not copy")
     activatePlacedBuild(root, build)
     for (const home of [first, second]) {
-      copyActiveBuild(source, home, false)
+      copyActiveBuild(source, home)
       const copied = join(home, ".flywheel", "versions", build.version, build.buildId)
       expect(activeBuildDir(join(home, ".flywheel"))).toBe(realpathSync(copied))
       expect(readFileSync(join(copied, "payload"), "utf8")).toBe("actual payload bytes")
@@ -149,104 +120,39 @@ describe("perf gate suite launch", () => {
     expect(readFileSync(join(payload, "payload"), "utf8")).toBe("actual payload bytes")
   })
 
-  test("pins each workflow suite to a verified archive and revision-matched driver", () => {
+  test("a published driver must match its release tag, archive, and dependencies", () => {
     const root = temporary("perf-driver-")
     const archivePath = join(root, "archive")
     const entrypoint = join(root, "driver")
     const dependency = join(root, "dependency")
     for (const file of [archivePath, entrypoint, dependency]) writeFileSync(file, file)
     const hash = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex")
-    const manifest = {
-      sourceRevision: "01612ddbd517c1dc76eea1797ad1f07f06a5ef99", sourceRoot: root,
+    const path = join(root, "manifest.json")
+    writeFileSync(path, JSON.stringify({
+      sourceRevision: "published-revision", sourceRoot: root, releaseTag: "v0.0.12",
       archivePath, entrypoint, archiveSha256: hash(archivePath), driverSha256: hash(entrypoint),
       files: [{ path: dependency, sha256: hash(dependency) }],
-    }
-    const path = join(root, "manifest.json")
-    expect(() => comparisonPlan(path)).toThrow()
-    writeFileSync(path, "{}")
-    expect(() => comparisonPlan(path)).toThrow()
-    writeFileSync(path, JSON.stringify(manifest))
-    const plan = comparisonPlan(path)
-    expect(plan.comparisons).toEqual(["published", "workflow"])
-    expect(plan.driver?.archivePath).toBe(archivePath)
-    writeFileSync(path, JSON.stringify({ ...manifest, sourceRevision: "9a4b264de790cc309908c957dba1e8057ef00fbb", releaseTag: "v0.0.12" }))
+    }))
     expect(readRevisionDriver(path, "v0.0.12").releaseTag).toBe("v0.0.12")
     expect(() => readRevisionDriver(path, "v0.0.13")).toThrow("release tag")
-    expect(() => readRevisionDriver(path)).toThrow("pinned")
-    writeFileSync(path, JSON.stringify({ ...manifest, sourceRevision: "wrong" }))
-    expect(() => readRevisionDriver(path)).toThrow("pinned")
-    writeFileSync(path, JSON.stringify(manifest))
     writeFileSync(archivePath, "different")
-    expect(() => comparisonPlan(path)).toThrow("archive hash")
-    unlinkSync(archivePath)
-    expect(() => comparisonPlan(path)).toThrow()
+    expect(() => readRevisionDriver(path, "v0.0.12")).toThrow("archive hash")
     writeFileSync(archivePath, archivePath)
     writeFileSync(dependency, "different")
-    expect(() => readRevisionDriver(path)).toThrow("dependency changed")
-    const launch = suiteLaunch({ candidate: { binary: "/candidate", home: "/candidate-home" }, baseline: { binary: "/pinned", home: "/pinned-home" }, set: "release", evidence: root, work: root, comparison: "workflow" })
-    expect(launch.command.slice(-2)).toEqual(["--comparison", "workflow"])
-    expect(launch.command).toContain("/pinned")
+    expect(() => readRevisionDriver(path, "v0.0.12")).toThrow("dependency changed")
   })
 
-  test.skipIf(process.platform === "win32")("keeps pinned drivers' private sockets short with a long work root and removes them after the run", async () => {
-    const root = temporary("perf-driver-environment-")
-    const work = join(root, "long-work-root-".repeat(10))
-    mkdirSync(work)
-    const archivePath = join(root, "archive")
-    const entrypoint = join(root, "driver")
-    writeFileSync(archivePath, "archive")
-    writeFileSync(entrypoint, "driver")
-    const manifestPath = join(root, "manifest.json")
-    writeFileSync(manifestPath, JSON.stringify({
-      sourceRevision: "01612ddbd517c1dc76eea1797ad1f07f06a5ef99", sourceRoot: root, archivePath, entrypoint,
-      archiveSha256: createHash("sha256").update("archive").digest("hex"),
-      driverSha256: createHash("sha256").update("driver").digest("hex"), files: [],
-    }))
-    const previousManifest = process.env.FLYWHEEL_RELEASE_BASELINE_DRIVER
-    process.env.FLYWHEEL_RELEASE_BASELINE_DRIVER = manifestPath
-    const socketDirectories: string[] = []
-    const stopped = new Error("stop before launching the pinned driver")
-    const spawn = spyOn(Bun, "spawn")
-    spawn.mockImplementation(() => {
-      const directory = spawn.mock.calls.at(-1)?.[1]?.env?.TMUX_TMPDIR
-      expect(directory).toBeString()
-      socketDirectories.push(directory!)
-      expect(existsSync(directory!)).toBe(true)
-      const socket = join(directory!, `tmux-${process.getuid!()}`, "default")
-      expect(Buffer.byteLength(socket)).toBeLessThan(104)
-      throw stopped
-    })
-    try {
-      const context = {
-        measurementRole: "baseline" as const, binaryPath: "/installed/flywheel", workDir: work,
-        evidenceDir: root, tmuxServer: join(work, "tmux"), sessionName: "pinned-driver",
-        environment: {}, timeline: createTimeline(),
-      }
-      for (let run = 0; run < 2; run++) {
-        await expect(runRevisionDriver(context, "parallel-sessions")).rejects.toBe(stopped)
-      }
-      expect(socketDirectories[0]).not.toBe(socketDirectories[1])
-      for (const directory of socketDirectories) expect(existsSync(directory)).toBe(false)
-    } finally {
-      spawn.mockRestore()
-      if (previousManifest === undefined) delete process.env.FLYWHEEL_RELEASE_BASELINE_DRIVER
-      else process.env.FLYWHEEL_RELEASE_BASELINE_DRIVER = previousManifest
-    }
-  })
-
-  test("only an absent activation qualifies for the self-contained legacy baseline", () => {
-    const source = temporary("perf-legacy-")
-    const target = temporary("perf-legacy-target-")
-    copyActiveBuild(source, target, true)
-    expect(existsSync(join(target, ".flywheel"))).toBe(false)
-    expect(() => copyActiveBuild(source, target, false)).toThrow("No active immutable build")
+  test("an installation without a valid activation is refused", () => {
+    const source = temporary("perf-inactive-")
+    const target = temporary("perf-inactive-target-")
+    expect(() => copyActiveBuild(source, target)).toThrow("No active immutable build")
     const root = join(source, ".flywheel")
     mkdirSync(root)
     activatePlacedBuild(root, { version: "0.0.11", buildId: "b".repeat(64) })
-    expect(() => copyActiveBuild(source, target, true)).toThrow()
+    expect(() => copyActiveBuild(source, target)).toThrow()
     unlinkSync(join(root, "current"))
     writeFileSync(join(root, "current"), "not a build pointer")
-    expect(() => copyActiveBuild(source, target, true)).toThrow()
+    expect(() => copyActiveBuild(source, target)).toThrow()
   })
 })
 

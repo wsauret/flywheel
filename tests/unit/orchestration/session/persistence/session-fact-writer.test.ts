@@ -321,28 +321,6 @@ describe("SessionFactWriter", () => {
     }
   })
 
-  it("accepts an improvement.committed fact and rejects a malformed improvement payload", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    try {
-      const writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store) })
-      const committed: SessionFact = {
-        type: "improvement.committed",
-        version: 1,
-        actor: "flywheel",
-        payload: { proposalId: "p1", targetPath: "docs/solutions/x.md", sha256: "a".repeat(64), undoRef: "docs/solutions/x.md" },
-      }
-      await writer.record(committed)
-      await expect(writer.record(withPayload(committed, { proposalId: "p1" }))).rejects.toThrow()
-      writer.dispose()
-
-      const events = store.read({ aggregateId: "session:s1" })
-      expect(events).toHaveLength(1)
-      expect(events[0]?.type).toBe("improvement.committed")
-    } finally {
-      store.close()
-    }
-  })
-
   it("records papercuts on the owning session aggregate and rejects malformed payloads", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     try {

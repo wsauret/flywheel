@@ -147,7 +147,7 @@ describe("StructuredOutputBuilder — agent lifecycle", () => {
       // The wire card states the activity its transcript projection selected,
       // never one derived from the rows it carries.
       const activity = { name: "Read", detail: "b.ts" };
-      const hydrated = { ...card, activity, children: [{ kind: "tool" as const, id: "c", name: "grep", presentation: { name: "Grep", detail: "x" }, sentence: { name: "Searched", detail: "x" }, timestamp: 2, status: "completed" as const }] };
+      const hydrated = { ...card, activity, children: [{ kind: "tool" as const, id: "c", name: "grep", action: "shell_exec" as const, presentation: { name: "Grep", detail: "x" }, timestamp: 2, status: "completed" as const }] };
       const wire = projectFrontendOutputBlock(hydrated);
       expect(wire).toMatchObject({ kind: "agentGroup", activity, children: [] });
     });

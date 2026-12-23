@@ -1,6 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
-import { decodeAuthStoreWithDiagnostics } from "../../../../../../src/infra/providers/auth/store/auth-store.js"
-import { Log } from "../../../../../../src/infra/diagnostics/log.js"
+import { describe, expect, test } from "bun:test"
 import { createAuthConditionOwner } from "../../../../../../src/infra/providers/auth/store/auth-condition-owner.js"
 
 const directory = "/profiles/default"
@@ -34,22 +32,5 @@ describe("auth condition owner", () => {
     expect(observations).toBe(2)
     owner.remove(directory)
     expect(owner.snapshot(directory)).toEqual([])
-  })
-
-  test("reports legacy resets once per complete observation and reports them again after repair", () => {
-    const owner = createAuthConditionOwner()
-    const warnings = spyOn(Log.create({ service: "auth-store" }), "warn").mockImplementation(() => {})
-    const legacy = { ...decodeAuthStoreWithDiagnostics({ chatgpt: [{ id: "legacy", identity: "legacy", credential: { type: "oauth", access: "old", expires: 1 } }] }, { report: false }), revision: "legacy" }
-    try {
-      for (let i = 0; i < 3; i++) owner.observeLoad(directory, legacy)
-      expect(warnings).toHaveBeenCalledTimes(1)
-      expect(warnings).toHaveBeenCalledWith("legacy subscription credential reset: reauthentication required", { provider: "chatgpt" })
-      expect(legacy.store.chatgpt).toEqual([])
-      owner.observeLoad(directory, { ...legacy, revision: "repaired", legacyResetProviders: [] })
-      owner.observeLoad(directory, legacy)
-      expect(warnings).toHaveBeenCalledTimes(2)
-    } finally {
-      warnings.mockRestore()
-    }
   })
 })

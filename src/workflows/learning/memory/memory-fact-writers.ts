@@ -2,7 +2,7 @@ import { redactSecrets } from "../../../infra/redact-secrets.js"
 import type { MemoryCuratedEntry, MemoryCurationOperation, MemoryCurationProposedFact, MemoryEntryRecord, MemoryWrittenFact } from "./memory-facts.js"
 
 /** Actor of one memory write. The origin decides it, so the current writer and
- *  the version-1 upgrade derive it the same way. */
+ *  the version-3 upgrade derive it the same way. */
 export function memoryWriteActor(origin: MemoryWrittenFact["payload"]["origin"]): MemoryWrittenFact["actor"] {
   return origin.kind === "user" ? "user" : "agent"
 }
@@ -24,8 +24,7 @@ export interface MemoryWriteChanges {
 // whoever authored the write; the store file is the artifact, this is the
 // audit trail. A writer always knows the identity of the append it prepares
 // and the entries it changes, so this constructor takes both directly and the
-// payload's adopted-version-1 identity and unrecorded changes stay unreachable
-// from any write path.
+// payload's unrecorded changes stay unreachable from any write path.
 export function memoryWrittenFact(
   payload: Omit<MemoryWrittenFact["payload"], "identity" | "changes"> & { readonly mutationId: string; readonly changes: MemoryWriteChanges },
 ): MemoryWrittenFact {

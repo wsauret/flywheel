@@ -6,9 +6,7 @@
  *  name, and an array `steps` that held the graph. Project and account
  *  folders can still hold such a file, including a copy that masks a
  *  built-in workflow. The loader converts it in memory to the `steps` and
- *  `flow` form and keeps each original binding as provenance, so the
- *  identity migration can prove that a paused run from the previous build
- *  names the same policy.
+ *  `flow` form and keeps each original binding as provenance.
  *
  *  The binding shape here is frozen as the last pre-cutover build decoded
  *  it. A later change to the current step schema must not change it.
@@ -24,24 +22,20 @@ import { retiredHandoffContract, RETIRED_SPEC_HANDOFF, SHIPPED_PLAN_CONTRACT } f
 import type { SkillRegistryRevision } from "../skills/skill-schema.js";
 import type { OutputObject } from "../output-contract/grammar.js";
 
-/** The briefs that retired with their workflows on 2026-10-16, each mapped
- *  to the id of the workflow that it retired with. A person's model setting
- *  for one of them stays for a workflow file whose brief has the same id. */
-export const RETIRED_BRIEFS: ReadonlyMap<string, string> = new Map([
-  ["debug.fix", "debug"],
-  ["debug.investigate", "debug"],
-  ["debug.verify", "debug"],
-  ["fly.implement", "implement"],
-  ["fly.raindrop-audit", "raindrop-audit"],
-  ["fly.spec-create", "implement"],
-  ["fly.spec-review", "implement"],
-  ["qa.review-fixes", "qa"],
-  ["qa.surface-map", "qa"],
-  ["qa.test-fix-surface", "qa"],
-]);
-
 /** The ids of former step packages, not the skills that a brief composes. */
-export const FORMER_STEP_SKILLS: ReadonlySet<string> = new Set([...RETIRED_BRIEFS.keys(), "bench.seed-plan"]);
+export const FORMER_STEP_SKILLS: ReadonlySet<string> = new Set([
+  "bench.seed-plan",
+  "debug.fix",
+  "debug.investigate",
+  "debug.verify",
+  "fly.implement",
+  "fly.raindrop-audit",
+  "fly.spec-create",
+  "fly.spec-review",
+  "qa.review-fixes",
+  "qa.surface-map",
+  "qa.test-fix-surface",
+]);
 
 const REASSESSMENT_HANDOFF = "reassessment-handoff";
 
@@ -119,7 +113,7 @@ type RetiredOutput = typeof SHIPPED_PLAN_CONTRACT | OutputObject;
 /** One saved file in the current form, with the evidence of what changed. */
 export interface RetiredWorkflowConversion {
   readonly document: RawDocument;
-  /** The original bindings, keyed by step id, for the identity migration. */
+  /** The original bindings, keyed by step id. */
   readonly bindings: ReadonlyMap<string, RetiredBinding>;
   /** Steps whose content is a custom skill package keep that skill's id as
    *  their content id, so the model seat `brief.<skill id>` still applies. */

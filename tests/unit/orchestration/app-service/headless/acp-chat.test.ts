@@ -61,6 +61,8 @@ describe("headless chat over ACP", () => {
 
   it("titles a summarized call by its summary, which holds still while its command streams", () => {
     const row = (detail: string): FrontendOutputBlock => ({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail, summary: "Watch CI for this PR" }, status: "streaming", timestamp: 0 })
+    const shot: FrontendOutputBlock = { kind: "tool", id: "s1", name: "capture", action: "shell_exec", presentation: { name: "Capture", detail: "" }, status: "completed", content: "Saved.", imageCount: 1, imageText: "[image: art/boat.png]", timestamp: 0 }
+    expect(acpBlockUpdates(shot, undefined).updates).toMatchObject([{ content: [{ content: { text: "Saved.\n[image: art/boat.png]" } }] }])
     const opened = acpBlockUpdates(row(""), undefined)
     expect(opened.updates).toMatchObject([{ sessionUpdate: "tool_call", title: "Watch CI for this PR" }])
     expect(acpBlockUpdates(row("cd /x && python3 watch_many.py"), opened.streamed).updates).toEqual([])
@@ -288,7 +290,7 @@ describe("headless chat over ACP", () => {
   it("compacts on /compact, streaming the compaction's notice, and sends any other text, a slash included, as a message", async () => {
     const fixture = acpFixture(async ({ command, output, settle }) => {
       if (command.type === "chat.compact") {
-        output({ kind: "tool", id: "save", name: "checkpoint_replace", presentation: { name: "Checkpoint", detail: "" },
+        output({ kind: "tool", id: "save", name: "checkpoint_replace", action: "ui_meta", presentation: { name: "Checkpoint", detail: "" },
           invocationBody: { presentation: "disclosure", content: "private notes", filetype: "text" }, status: "completed", content: "saved", timestamp: 0 })
         output({ kind: "system", id: "report", message: "Context compacted: 1,000 → 200 tokens", timestamp: 0 })
       } else {

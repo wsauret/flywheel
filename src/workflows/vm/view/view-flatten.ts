@@ -52,22 +52,6 @@ export function flattenWorkflowView(control: CommittedWorkflowControl, agents: R
   };
 }
 
-/** Restate control-derived fields when no attempt change requires agent resolution. */
-export function restateWorkflowView(view: WorkflowView, control: CommittedWorkflowControl): WorkflowView {
-  const { followUpConversationId: _previous, ...rest } = view;
-  const names = new Map(view.tree.nodes.flatMap((node) => node.kind === "agent" ? [[node.definitionId, node.label] as const] : []));
-  return {
-    ...rest,
-    tree: workflowTree(control, (id) => {
-      const name = names.get(id);
-      if (name === undefined) throw new Error(`Workflow tree has no resolved name for agent "${id}"`);
-      return name;
-    }),
-    status: workflowState(control.status),
-    ...(control.followUp === null ? {} : { followUpConversationId: control.followUp.conversationId }),
-  };
-}
-
 /** Add committed attempt provenance to a freshly flattened view target. */
 export function workflowViewForProposal(
   current: WorkflowView | null,

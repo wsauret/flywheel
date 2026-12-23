@@ -266,8 +266,8 @@ interface FrontendToolEntryBase {
   readonly name: string
   readonly presentation: ToolPresentation
   /** What the tool does, as the runtime read it from the tool's display
-   *  contract. Older runtimes can omit the action. */
-  readonly action?: ToolAction
+   *  contract. */
+  readonly action: ToolAction
   readonly timestamp: number
   /** Display-only run category assigned once from the invocation's parent relationship. */
   readonly runCategoryOverride?: "execute"
@@ -300,6 +300,10 @@ interface FrontendToolEntryBase {
   /** UTF-8 size of a disclosed input. Inline inputs remain on the row. */
   readonly invocationBodyOmittedBytes?: number
   readonly contentOmittedLines?: number
+  /** The images of the result, whose bytes `outputBlockBody` returns. */
+  readonly imageCount?: number
+  /** One line that names each of those images, in result order, for a place that shows only text. */
+  readonly imageText?: string
 }
 
 interface FrontendQuestionAnswers {
@@ -367,8 +371,6 @@ export type FrontendOutputBlock =
     readonly mutationEvidence?: MutationEvidence
     /** The watch whose event or end this row shows. */
     readonly watch?: SystemWatch
-    /** Mutation lines the wire edge omitted from this notice. */
-    readonly diffOmission?: DiffOmission
     readonly timestamp: number
   }
   | { readonly kind: "thinking"; readonly id: string; readonly content: string; readonly status: "streaming" | "completed"; readonly timestamp: number; readonly completedAt?: number }

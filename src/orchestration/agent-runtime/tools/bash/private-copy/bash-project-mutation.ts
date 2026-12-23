@@ -105,7 +105,7 @@ export type MutationExecution = IsolatedExecution | Pick<IsolatedExecution, "env
  *  anywhere (evidence staging included), or of a launch whose start stamp is
  *  unproven. The copy's jobs run on the pool's Worker. Rejected and
  *  unverifiable copies stay available
- *  with their records, including Git-backed legacy copies that were interrupted. A command a planned replacement
+ *  with their records. A command a planned replacement
  *  handed to a later build lands there instead (`handedOverPrivateCopy`), so
  *  this build neither lands nor deletes its copy, and a copy whose home a
  *  handover row names never goes back to the pool. A command whose copy cannot be
@@ -258,40 +258,33 @@ async function landPrivateCopy(context: MutationLandingContext, copy: LandableCo
   const settle = (landing: ProjectMutationLanding, entries: readonly MutationEvidenceEntry[] = []) =>
     mergeSessionEvidence(context, jobs, copy.home, copy.realRoot, withNote(copy, settlement, landing), entries, copy.observedSession);
   try {
-    if (copy.execution.kind === "legacy-unlandable") {
-      retainCopy = true;
-      summary = emptyFilesSummary("legacy_unlandable");
-      return await settle(unlandableCopy(context, copy.home, { kind: "legacy" }));
-    }
     if (settlement.interrupted) {
       summary = emptyFilesSummary("interrupted");
       return await settle({ report: "The command was interrupted, so its changes to project files were discarded.", retainReport: true });
     }
-    const verified = copy.execution.kind === "file-only-v4" ? copy.execution : undefined;
-    const topologyRequest = verified && { treeRoot: verified.treeRoot, privateGitDir: copy.git.kind === "repository" ? copy.git.privateGitDir : null };
+    const { treeRoot, baseline } = copy.execution;
+    const topologyRequest = { treeRoot, privateGitDir: copy.git.kind === "repository" ? copy.git.privateGitDir : null };
     // One walk of the copy finds its changes and, for the checks below, its topology. Publication runs only after both checks.
     const scan = await detectCopyChanges(copy, jobs, topologyRequest).then(scanned => ({ scanned }), (failure: unknown) => ({ failure }));
-    if (verified && topologyRequest) {
-      let rejection: "changed" | "unverified" | undefined;
-      try {
-        // A scan that failed observed no topology, so the topology is read on its own, as the scan would have.
-        const topology = "scanned" in scan
-          ? scan.scanned.topology
-          : await inspectPrivateCopyTopology({ copyRoot: copy.copyRoot, shared: copy.shared, ...topologyRequest }, jobs);
-        if (!topology) rejection = "unverified";
-        else if (!isDeepStrictEqual(topology, verified.baseline.topology)) rejection = "changed";
-        else {
-          const repository = copy.git.kind === "repository" ? await readCopyRepositoryState(copy.git.privateGitDir, runGit, jobs) : null;
-          if (!isDeepStrictEqual(repository, verified.baseline.repository)) rejection = "changed";
-        }
-      } catch {
-        rejection = "unverified";
+    let rejection: "changed" | "unverified" | undefined;
+    try {
+      // A scan that failed observed no topology, so the topology is read on its own, as the scan would have.
+      const topology = "scanned" in scan
+        ? scan.scanned.topology
+        : await inspectPrivateCopyTopology({ copyRoot: copy.copyRoot, shared: copy.shared, ...topologyRequest }, jobs);
+      if (!topology) rejection = "unverified";
+      else if (!isDeepStrictEqual(topology, baseline.topology)) rejection = "changed";
+      else {
+        const repository = copy.git.kind === "repository" ? await readCopyRepositoryState(copy.git.privateGitDir, runGit, jobs) : null;
+        if (!isDeepStrictEqual(repository, baseline.repository)) rejection = "changed";
       }
-      if (rejection) {
-        retainCopy = true;
-        summary = emptyFilesSummary(`repository_${rejection}`);
-        return await settle(unlandableCopy(context, copy.home, { kind: rejection }));
-      }
+    } catch {
+      rejection = "unverified";
+    }
+    if (rejection) {
+      retainCopy = true;
+      summary = emptyFilesSummary(`repository_${rejection}`);
+      return await settle(unlandableCopy(context, copy.home, { kind: rejection }));
     }
     const files = await publishCopyChanges({ ...context, signal: settlement.signal }, copy, runGit, scan);
     summary = files.summary;
@@ -356,9 +349,8 @@ async function mergeSessionEvidence(context: Pick<MutationLandingContext, "sessi
   return { ...landing, report: boundedMutationReport(report), ...(observed === undefined || observed.kind === "damaged" ? { retainReport: true as const } : {}), ...(mutationEvidence ? { mutationEvidence } : {}) };
 }
 
-function unlandableCopy(context: MutationLandingContext, home: string, reason: { readonly kind: "missing" | "unreadable"; readonly reason: string } | { readonly kind: "legacy" } | { readonly kind: "changed" } | { readonly kind: "unverified" }): ProjectMutationLanding {
+function unlandableCopy(context: MutationLandingContext, home: string, reason: { readonly kind: "missing" | "unreadable"; readonly reason: string } | { readonly kind: "changed" } | { readonly kind: "unverified" }): ProjectMutationLanding {
   log.warn("a private copy cannot be landed; its completion names the copy", { sessionId: context.sessionId, toolUseId: context.toolUseId, reason: reason.kind });
-  if (reason.kind === "legacy") return { retainReport: true, report: `The runtime moved to a newer build while this command ran in a private copy of the project, and the newer build cannot land that copy, because a build that still landed Git changes took it and its changes cannot be proven to be only the command's own file edits. None of the command's changes were applied to the project. The changed files and the copy's record remain at ${home}. Inspect that copy and apply the changes you need. Run Git commands as separate calls without mutates.` };
   if (reason.kind === "changed" || reason.kind === "unverified") return { retainReport: true, report: `${reason.kind === "changed" ? "A Git command changed the repository inside this mutating command" : "Flywheel could not verify the private copy's repository state"}. None of the command's changes were applied to the project. The changed files remain in the copy at ${home}. Run Git commands as separate calls without mutates. Inspect the copy and apply the file changes you need.` };
   return { retainReport: true, report: `The runtime moved to a newer build while this command ran in a private copy of the project, and the newer build cannot land that copy, because the copy's record ${reason.reason.slice(0, 160)}. None of the command's changes were applied to the project. The changed files remain in the copy at ${home}.` };
 }

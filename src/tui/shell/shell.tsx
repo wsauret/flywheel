@@ -21,6 +21,8 @@ import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
 import type { RequestedSession } from "../hooks/create-launch-state.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
+import { openExternalUrl } from "../../infra/substrate/output/notify/open-external-url.js"
+import { HEADER_ROWS } from "../components/chrome/header-layout.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkTarget } from "../../protocol/session/background-index-protocol-types.js"
 import type { RuntimeIdentity } from "../../protocol/client/runtime/runtime-identity.js"
@@ -38,6 +40,7 @@ import { createFindBar } from "../transcript/output-window/create-find-bar.js"
 import { FindBar } from "../transcript/output-window/find-bar.js"
 import { createSessionProcessControls } from "../hooks/sessions/create-session-process-controls.js"
 import { confirmChildCancel } from "../modals/child-cancel-confirmation.js"
+import { createHeaderDisplay } from "../hooks/state/create-header-display.js"
 import { startWhenReady } from "../hooks/state/start-when-ready.js"
 import type { SettingsOperations } from "../hooks/state/create-settings-store.js"
 import { createLateBinding } from "../hooks/wiring/late-binding.js"
@@ -48,7 +51,7 @@ import { useReleaseNotice } from "../hooks/welcome/use-release-notice.js"
 import { useTabsHint } from "../hooks/welcome/use-tabs-hint.js"
 import { createShellCommands, ShellComposer } from "./shell-composer.js"
 import { createShellComposer } from "./shell-composer-core.js"
-import { ShellHeader } from "./shell-header.js"
+import { HEADER_MARGIN, ShellHeader } from "./shell-header.js"
 import { createShellNavigation } from "./shell-navigation.js"
 import { createShellPlaces } from "./shell-places.js"
 import { createShellOverlays } from "./shell-overlays.js"
@@ -151,10 +154,15 @@ function ShellLayout(props: FlywheelShellProps) {
   const dispatchCommand = createLateBinding<[text: string], Promise<boolean>>("command dispatch")
   const composer = createShellComposer({ appService, stateRoot, launchState })
   const places = createShellPlaces({ appService, composer, firstFrame, ready })
+  const header = createHeaderDisplay({ signals, settings: services.settings, columns: () => Math.max(0, dimensions().width - 2 * HEADER_MARGIN), openTabs: () => places.tabs().length, showToast: services.showToast })
+  const openLink = (url: string): void => {
+    const failed = () => services.showToast({ message: "Could not open the page in your browser", variant: "warning" })
+    void openExternalUrl(launcher, url).then((opened) => { if (!opened) failed() }, failed)
+  }
   // eslint-disable-next-line solid/reactivity -- the ordered terminal writer belongs to this shell's lifetime
   createTerminalReports({ output: props.terminalWriter, renderer, client: appService, row: signals.sessionRow, paging: signals.desktopPaging, needsYou: signals.needsYou, tabs: places.tabs })
   const overlays = createShellOverlays({
-    appService, attach, runtimeConfig, directories, appVersion, launcher, clipboard, settingsOperations, composer, places, navigateToProcess, openFind: findBar.open,
+    appService, attach, runtimeConfig, directories, appVersion, launcher, clipboard, settingsOperations, composer, places, header, navigateToProcess, openFind: findBar.open,
     openSession: openSession.call, openTarget: openTarget.call, dispatchCommand: dispatchCommand.call,
   })
   const sessionIntro = {
@@ -171,7 +179,7 @@ function ShellLayout(props: FlywheelShellProps) {
   }
   const commands = createShellCommands({ appService, composer, places, overlays, providerSetup: setup, dispatchOutputCommand, findBar })
   dispatchCommand.bind(commands.dispatch.dispatch)
-  const navigation = createShellNavigation({ appService, stateRoot, launchState, composer, places, overlays, processControls, transcriptLayout, sessionIntro, clipboard,
+  const navigation = createShellNavigation({ appService, stateRoot, launchState, composer, places, header, overlays, processControls, transcriptLayout, sessionIntro, clipboard,
     dispatchCommand: commands.dispatch.dispatch, dispatchableNames: commands.dispatch.dispatchableNames })
   openSession.bind(navigation.activateSessionById)
   openTarget.bind(navigation.openTarget)
@@ -208,7 +216,7 @@ function ShellLayout(props: FlywheelShellProps) {
     <ClientExtensionsProvider value={navigation.moduleClients}>{navigation.modules.provide(() => <>
     <box width={dimensions().width} height={dimensions().height} flexDirection="column" backgroundColor={themeContext.baseBackground}
       onMouseDown={onShellMouseDown} onMouseDrag={transcriptSelectionDrag.onMouseDrag} onMouseUp={onShellMouseUp}>
-      <ShellHeader places={places} chat={composer.chat} />
+      <ShellHeader header={header} places={places} chat={composer.chat} activate={overlays.activateModuleRow} openLink={openLink} />
 
       {/* The transcript takes the rows the prompt area leaves. A tall pending
           question shrinks the prompt area instead of pushing its choices out of
@@ -256,7 +264,7 @@ function ShellLayout(props: FlywheelShellProps) {
 
       </box>
       <ShellComposer composer={composer} commands={commands} places={places} overlays={overlays} runtimeFault={runtimeFault} captureFocus={() => showPrompt() && !findBar.focused()} clipboard={clipboard} navigateToProcess={navigateToProcess} />
-      <ToastDisplay headerHeight={showPrompt() ? 3 : 0} />
+      <ToastDisplay headerHeight={showPrompt() ? HEADER_ROWS : 0} />
     </box>
     <OverlayHost clipboard={clipboard} />
     </>)}</ClientExtensionsProvider>

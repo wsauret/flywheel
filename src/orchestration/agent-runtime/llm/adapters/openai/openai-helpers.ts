@@ -417,7 +417,7 @@ export function classifyOpenAIStreamError(err: unknown, quotaObservation?: Quota
       throw new ProviderRequestValidationError("OpenAI", err.message, { cause: err });
     }
     if (err.status === 429 && code === "rate_limit_exceeded") {
-      throw new LlmStreamError(err.message, "rate_limit", parseRetryAfterMs(err.message), { cause: err });
+      throw new LlmStreamError(err.message, "rate_limit", parseRetryAfterMs(err.message) ?? getRetryAfterMs(err), { cause: err });
     }
     if (err.status === 429 && code !== undefined && QUOTA_CODES.has(code)) {
       throw new QuotaExhaustedError(err.message, { cause: err, quotaObservation });

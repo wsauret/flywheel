@@ -9,7 +9,7 @@ import { replaceCredentialInstance } from "../../../../infra/providers/auth/stor
 import type { AuthProfileAccess } from "../../../../infra/providers/auth/store/auth-profile-store.js"
 import { captureProviderConnection, captureSubscriptionCredentials, oauthCredentialDto, resolveAuthContextFromStore, runtimeCredential, type ProviderConnection, type ProviderModelAccessSnapshot } from "../../../../infra/providers/auth/auth-context.js"
 import type { KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
-import { requireAuthProfileName } from "../../../../infra/platform/files/paths.js"
+import { requireAuthProfileId } from "../../../../infra/platform/files/paths.js"
 import { withKeylessLineages, type AccessProviderDefinition, type ExternalTokenLogin } from "../../../../infra/providers/llm/access/access-provider.js"
 import { readSavedProviderModels } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -70,8 +70,7 @@ type AccessCredentialStore = typeof AccessCredentialStoreSchema.Type
 const SnapshotSchema = Schema.Struct({
   profile: Schema.String,
   credentials: AccessCredentialStoreSchema,
-  // Remove the absent-field compatibility path after 2027-04-15.
-  modelAccess: Schema.optional(ModelAccessSchema),
+  modelAccess: ModelAccessSchema,
   /** The tokens of each token login (`ExternalTokenLogin`), by provider id. Each token is its own account. */
   externalLogins: Schema.optional(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.Struct({ access: Schema.NonEmptyString })))),
 })
@@ -80,7 +79,7 @@ const SnapshotSchema = Schema.Struct({
 export interface HeadlessAuthSnapshot {
   readonly profile: string
   readonly credentials: AccessCredentialStore
-  readonly modelAccess?: readonly ProviderModelAccessSnapshot[]
+  readonly modelAccess: readonly ProviderModelAccessSnapshot[]
   /** The tokens of each token login, by provider id: one or more, each its own account. */
   readonly externalLogins?: ReadonlyMap<string, readonly Redacted.Redacted<string>[]>
 }
@@ -310,7 +309,7 @@ export function decodeHeadlessAuthSnapshot(content: string, providers: readonly 
     if (Object.keys(snapshot.credentials).some((provider) => !installed.has(provider))) throw new Error("unknown credential provider")
     validateAccessCredentialStore(snapshot.credentials, providers)
     const accounts = new Set<string>()
-    for (const entry of snapshot.modelAccess ?? []) {
+    for (const entry of snapshot.modelAccess) {
       const definition = providers.find(({ id }) => id === entry.account.providerId)
       if (definition?.dynamicCatalog?.probeAccess === undefined) throw new Error("unknown audited provider")
       const credential = snapshot.credentials[credentialIdOf(definition)]
@@ -326,11 +325,10 @@ export function decodeHeadlessAuthSnapshot(content: string, providers: readonly 
       if (tokenLoginOf(providers, providerId) === undefined) throw new Error("no enabled provider takes this token login")
       return [providerId, logins.map(({ access }) => Redacted.make(access))]
     }))
-    const profile = requireAuthProfileName(snapshot.profile)
+    const profile = requireAuthProfileId(snapshot.profile)
     requireOneAccountPerSubscription(snapshot.credentials)
     return {
-      profile, credentials: snapshot.credentials,
-      ...(snapshot.modelAccess === undefined ? {} : { modelAccess: snapshot.modelAccess }),
+      profile, credentials: snapshot.credentials, modelAccess: snapshot.modelAccess,
       ...(externalLogins === undefined ? {} : { externalLogins }),
     }
   } catch (error) {
@@ -401,7 +399,7 @@ function lifetimeRefusal(token: OAuthToken, minimumMs: number, reason: string): 
  *  that has an empty line, or that names one token twice, because one token is one account. */
 export async function writeHeadlessAuthSnapshot(options: { readonly userDataRoot: string; readonly projectRoot: string; readonly selector: string; readonly output: string; readonly resolveKey: KeyResolver; readonly providers: readonly AccessProviderDefinition[]; readonly minValidSeconds?: number; readonly asProfile?: string; readonly providerIds?: readonly string[]; readonly environment?: { readonly [name: string]: string | undefined } }): Promise<string> {
   requireSnapshotStage(options.output)
-  if (options.asProfile !== undefined) requireAuthProfileName(options.asProfile)
+  if (options.asProfile !== undefined) requireAuthProfileId(options.asProfile)
   const installed = installedCredentialProviderIds()
   const unknown = options.providerIds?.find((providerId) => !installed.includes(providerId))
   if (unknown !== undefined) throw new SnapshotRefusal(`Headless auth snapshot refused: no installed provider declares the credential provider id ${unknown}.`)

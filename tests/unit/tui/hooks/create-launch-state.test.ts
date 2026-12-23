@@ -124,20 +124,6 @@ describe("the terminal's place", () => {
     })
   })
 
-  for (const foreground of ["chat", "workflow"]) {
-    it(`normalizes saved workflow tabs without reopening background viewers when foreground is ${foreground}`, async () => {
-      await createRoot(async (dispose) => {
-        const handed: LaunchState = { ...HANDED, foreground, tabs: ["chat", "workflow", "other"], modal: { kind: "none" } }
-        const { deps, events } = fixture(handed)
-        await createLaunchState({
-          ...deps,
-          resolveSessionRoute: async (id) => ({ root: catalogRow(id === "workflow" ? "chat" : id, id), children: id === "workflow" ? [{ id: "workflow", kind: "workflow-agent" as const }] : [] }),
-        }).restore()
-        expect(events).toEqual(["open chat", "open other", `activate ${foreground}`])
-        dispose()
-      })
-    })
-  }
   it("seeds local state immediately and restores tabs and the child once the first catalog arrives", async () => {
     await createRoot(async (dispose) => {
       const { deps, events, setCatalogReady, slots, disclosed } = fixture(HANDED)

@@ -9,7 +9,7 @@ import { DEFAULT_ROLES } from "../../../../src/orchestration/config/roles.js";
 import { roleModelDefault } from "../../../../src/orchestration/config/models/role-model-defaults.js";
 import { resolveRoles as resolveProfileRoles } from "../../../../src/orchestration/config/models/role-resolution.js";
 import { installedConfigSchema } from "../../../../src/orchestration/config/schema/schema.js";
-import { migrateModelAssignments, updateModelAssignments } from "../../../../src/orchestration/config/writer.js";
+import { updateModelAssignments } from "../../../../src/orchestration/config/writer.js";
 import { effectiveRoleAssignments } from "../../../../src/orchestration/config/models/session-role-resolver.js";
 import { recoverRoleAssignmentSnapshot } from "../../../../src/orchestration/session/metadata/schemas.js";
 import { fakeModelInfos, fakeModelsClient, tierAvailableModels } from "../../../helpers/model-tier-fixtures.js";
@@ -75,18 +75,6 @@ describe("roles config parsing and resolution", () => {
 
     expect(roles.get("reviewer-design")).toMatchObject({ model: "gpt-5-mini", effort: "low" });
     expect(roles.get("reviewer-security")).toMatchObject({ model: "gpt-5-mini", effort: "low" });
-  });
-
-  it("resolves every retired role-id spelling to its canonical role", async () => {
-    const config = profileConfig({
-        "step-worker": { model: "gpt-5-mini", effort: "low" },
-        "skill-review": { model: "gpt-5-mini", effort: "low" },
-    });
-
-    const roles = await resolveRoles(config, tierAvailableModels, tierOptions);
-
-    expect(roles.get("workflow-agent")).toMatchObject({ model: "gpt-5-mini", effort: "low" });
-    expect(roles.get("learning-review")).toMatchObject({ model: "gpt-5-mini", effort: "low" });
   });
 
   it("selects model, effort and provider options only from the active profile", async () => {
@@ -179,22 +167,13 @@ describe("roles config parsing and resolution", () => {
       await writeFile(configPath, `[profiles.personal.roles.implementer]\nmodel = "gpt-5.4"\nprovider = "anthropic_api"\n`);
       const result = loadConfig(configPath, {});
       expect(result.warnings).toEqual([
-        "Ignored profiles.personal.roles.implementer.provider: access-provider routing is now automatic. Delete the key from flywheel.toml.",
+        expect.stringContaining('Unrecognized config key "profiles.personal.roles.implementer.provider"'),
       ]);
       const roles = await resolveRoles(result.config, tierAvailableModels, tierOptions);
       expect(roles.get("implementer")).toMatchObject({ model: "gpt-5.4" });
       expect(Object.keys(roles.get("implementer") ?? {})).not.toContain("provider");
     });
   });
-
-  it("loads a config without the legacy provider key with no warning", async () => {
-    await withTempDir(async (dir) => {
-      const configPath = join(dir, "flywheel.toml");
-      await writeFile(configPath, `[roles.implementer]\nmodel = "gpt-5.4"\n`);
-      expect(loadConfig(configPath, {}).warnings).toEqual([]);
-    });
-  });
-
 
   it("ignores profile brief settings for workflow agents and their subagents", async () => {
     const config = profileConfig({
@@ -302,7 +281,7 @@ describe("roles config parsing and resolution", () => {
 });
 
 describe("model assignment writer", () => {
-  it("ignores a retired summary model before and after migration and keeps edits to active roles", async () => {
+  it("ignores a retired summary model and keeps edits to active roles", async () => {
     await withTempDir(async (dir) => {
       const configPath = join(dir, "flywheel.toml");
       const retired = '[profiles.personal.roles.subagent-summary]\nmodel = "gpt-6-luna" # old choice\neffort = "low"\n';
@@ -311,8 +290,6 @@ describe("model assignment writer", () => {
       const loaded = loadConfig(configPath, {});
       expect(loaded.warnings).toEqual([]);
       expect(loaded.config.profiles.personal?.roles).toEqual({ chat: { model: "gpt-5-mini" } });
-      expect(migrateModelAssignments({ configPath })).toEqual({ ok: true });
-      expect(await readFile(configPath, "utf8")).toBe(source);
       await updateModelAssignments({ mutations: [{ slot: roleSlot("chat"), patch: { model: "gpt-5.4" } }] }, { configPath, authProfileId: () => "personal" });
       expect(await readFile(configPath, "utf8")).toContain(retired);
       await updateModelAssignments({ validity: { roleIds: new Set(["chat"]) } }, { configPath, authProfileId: () => "personal" });
@@ -323,25 +300,25 @@ describe("model assignment writer", () => {
     });
   });
 
-  it("writes and clears profile and brief assignments in batches without removing a sibling", async () => {
+  it("writes and clears assignments in batches without removing a sibling", async () => {
     await withTempDir(async (dir) => {
       const configPath = join(dir, "flywheel.toml");
       const options = { configPath, authProfileId: () => "personal" };
       updateModelAssignments({
         mutations: [
           { slot: roleSlot("chat"), patch: { model: "gpt-5-mini", effort: "low" } },
-          { slot: roleSlot("brief.code-review"), patch: { model: "gpt-5.4", effort: "high" } },
+          { slot: roleSlot("reviewer"), patch: { model: "gpt-5.4", effort: "high" } },
           { slot: roleSlot("learning-review"), patch: { model: "gpt-5-mini", effort: "low" } },
         ],
       }, options);
       const text = await readFile(configPath, "utf8");
       expect(text).toContain("[profiles.personal.roles.chat]");
-      expect(text).toContain('[profiles.personal.roles."brief.code-review"]');
+      expect(text).toContain("[profiles.personal.roles.reviewer]");
       expect(text).toContain("[profiles.personal.roles.learning-review]");
 
       updateModelAssignments({
         mutations: [
-          { slot: roleSlot("brief.code-review"), patch: { model: null, effort: null } },
+          { slot: roleSlot("reviewer"), patch: { model: null, effort: null } },
           { slot: roleSlot("learning-review"), patch: { model: null, effort: null } },
         ],
       }, options);

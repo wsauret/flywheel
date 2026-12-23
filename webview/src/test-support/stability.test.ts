@@ -3,6 +3,7 @@ import { test } from "node:test"
 import { loadSemanticRows } from "./semantic-rows-loader-fixture.js"
 import { loadStabilityFixture } from "../modules/workflows/stability-fixture-loader.js"
 import { fakePanelSettings } from "../app/client-context-fixture.js"
+import { textContent } from "./render-ownership-host-fixture.js"
 import { authView } from "./session-connection-fixture.js"
 import { EMPTY_REMOTE_VIEW } from "../../../src/protocol/modules/remote.js"
 
@@ -208,8 +209,8 @@ test("QuestionPanel draft ownership follows toolUseId", async () => {
   }
 })
 
-test("toolbar badges keep DOM identity across equal client publishes and update in place", async () => {
-  const mounted = fixture.mountToolbarIdentity("development")
+test("module counts keep DOM identity across equal client publishes and update in place", async () => {
+  const mounted = fixture.mountCountIdentity("development")
   try {
     const before = mounted.row()
     assert.ok(before)
@@ -217,7 +218,9 @@ test("toolbar badges keep DOM identity across equal client publishes and update 
     assert.equal(mounted.row(), before)
     await mounted.refresh(4)
     assert.equal(mounted.row(), before)
-    assert.equal(before.properties["aria-label"], "4 benches")
+    assert.equal(textContent(before), "4 Benches")
+    before.click()
+    assert.deepEqual(mounted.opened, ["bench-board"])
   } finally {
     mounted.dispose()
   }

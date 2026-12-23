@@ -2,16 +2,18 @@ import { describe, expect, it } from "bun:test"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import type { ToolAction } from "../../../../../../src/infra/definitions/workflow/workflow-types.js"
 import { foldReadRuns, readRowLabel, toolGroupSummaryParts, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
-import { closesToolStretch, foldTranscript, toolActivity, toolGroupView, waitsForProcessor, type TranscriptModel } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
+import { closesToolStretch, foldTranscript, stretchKey, toolActivity, toolGroupView, waitsForProcessor, type TranscriptModel } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { rowHeadline, rowPresentation } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js"
+import { INITIALIZING_DESCRIPTION } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import type { MutationEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
 import { stretchNoticeEntry } from "../../../../../../src/protocol/transcript/notice-rows.js"
 
 type Status = FrontendToolEntry["status"]
 
-function tool(id: string, name: string, action: ToolAction | undefined, timestamp: number, status: Status = "completed", detail = name): FrontendToolEntry {
-  const base = { kind: "tool" as const, id, name, presentation: { name, detail }, timestamp, ...(action === undefined ? {} : { action }) }
+function tool(id: string, name: string, action: ToolAction, timestamp: number, status: Status = "completed", detail = name): FrontendToolEntry {
+  const base = { kind: "tool" as const, id, name, presentation: { name, detail }, timestamp, action }
   if (status === "error") return { ...base, status, errorMessage: "failed" }
   if (status === "blocked") return { ...base, status, statusMessage: "blocked" }
   return { ...base, status }
@@ -27,6 +29,11 @@ function agent(id: string, agentType: string, status: "active" | "completed" | "
   const base = { kind: "agentGroup" as const, containerKind: "subagent" as const, id, toolUseId: `tool-${id}`, label: agentType, description: id, agentType, children: [], totalToolCount: 0, timestamp: 1 }
   return status === "error" ? { ...base, status, failure: { title: "Subagent failed", message: "Request failed", guidance: "Retry." } } : { ...base, status }
 }
+
+const evidence = (counts: Partial<Pick<MutationEvidence, "applied" | "omissions" | "notApplied">>): MutationEvidence => ({
+  version: 2, manifest: { version: 1, root: "0".repeat(64), bytes: 1, entries: 1 },
+  applied: 0, retainedFiles: 0, omissions: 0, notApplied: 0, added: 0, modified: 0, removed: 0, addedLines: 0, removedLines: 0, conflictMarkers: 0, samples: [], ...counts,
+})
 
 /** The rows as a reader would list them: a stretch by its members' ids. */
 function listing(model: TranscriptModel): string[] {
@@ -115,7 +122,7 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(closesToolStretch(notice)).toBe(false)
     }
     expect(listing(foldTranscript([text("t0", 1), review, read("r1", 3)], false))).toEqual(["text:t0", `system:${review.id}`, "stretch[r1]"])
-    const script = tool("s", "code", undefined, 1)
+    const script = tool("s", "code", "shell_exec", 1)
     expect(listing(foldTranscript([script, review, text("done", 3)], false))).toEqual([`system:${review.id}`, "text:done"])
     const cut = foldTranscript([{ ...script, status: "interrupted" }, review, text("done", 3)], false)
     expect(cut.rows).toMatchObject([{ kind: "toolStretch", members: [], status: "interrupted" }, review, { kind: "text" }])
@@ -135,7 +142,11 @@ describe("foldTranscript: stretches of tool work", () => {
       { ...tool("write", "write", "file_write", 2), runCategoryOverride: "execute" as const },
       { ...bash("change", 2, "pending"), declaresMutation: true as const },
       { ...bash("person-shell:1", 2), background: true, personShell: { shell: "Bash" as const } },
-      tool("handoff", "handoff", "handoff_write", 2, "error", "Checks passed"),
+      tool("handoff", "handoff", "handoff_write", 2, "completed", "Checks passed"),
+      { ...tool("partial", "edit", "file_edit", 2, "error"), fileChangeKind: "patch" as const, mutationEvidence: evidence({ applied: 1, notApplied: 1 }) },
+      { ...tool("omitted", "edit", "file_edit", 2, "error"), fileChangeKind: "patch" as const, mutationEvidence: evidence({ omissions: 1 }) },
+      { ...bash("person-failed", 2, "error"), personShell: { shell: "Bash" as const } },
+      { ...agent("started", "Explorer", "error"), linkUri: "flywheel://session/child", timestamp: 2 },
     ]) {
       const model = foldTranscript([read("r1", 1), split, search("s1", 3)], true)
       expect(model.rows).toMatchObject([{ kind: "toolStretch", endTimestamp: 2 }, split, { kind: "toolStretch", id: "tool:s1" }])
@@ -143,6 +154,69 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(closesToolStretch(split, true)).toBe(true)
     }
     expect(closesToolStretch(thinking("hidden", 1), false)).toBe(false)
+  })
+
+  // PI-INTERACTION-224
+  it("joins the calls around a failed call that changed no file and started no child", () => {
+    const failures: FrontendOutputBlock[] = [
+      { ...tool("edit", "edit", "file_edit", 2, "error"), fileChangeKind: "replace" },
+      { ...tool("refused", "edit", "file_edit", 2, "error"), fileChangeKind: "patch", mutationEvidence: evidence({ notApplied: 2 }) },
+      { ...tool("write", "write", "file_write", 2, "error"), fileChangeKind: "create" },
+      { ...tool("nested", "write", "file_write", 2, "error"), runCategoryOverride: "execute" },
+      tool("handoff", "handoff", "handoff_write", 2, "error"),
+      tool("question", "ask_user", "ask_user", 2, "error"),
+      agent("launch", "Explorer", "error"),
+    ]
+    for (const failure of failures) {
+      const model = foldTranscript([bash("before", 1), failure, read("after", 3)], false)
+      const id = "id" in failure ? failure.id : ""
+      expect(listing(model)).toEqual([`stretch[before,${id},after]`])
+      const [stretch] = model.rows
+      if (stretch?.kind !== "toolStretch") throw new Error("expected a stretch")
+      expect(stretch.memberBlockIndices).toEqual([0, 1, 2])
+      expect(toolGroupSummaryParts(stretch.members)).toMatchObject({ heading: "Ran a command, used 2 tools", failed: 1 })
+      expect(closesToolStretch(failure)).toBe(false)
+      const alone = foldTranscript([failure], false).rows[0]
+      expect(alone?.kind === "toolStretch" && toolGroupSummaryParts(alone.members)).toMatchObject({ heading: "Used 1 tool", failed: 1 })
+    }
+  })
+
+  it("shows a refused launch as one failed call that names its subject and whole reason", () => {
+    const failure = { title: "Workflow not started", message: "The workflow file is not valid.", guidance: "Retry later.", detail: "Line 3 has no brief." }
+    const base = { kind: "agentGroup" as const, containerKind: "subagent" as const, id: "launch", toolUseId: "launch", label: "Explorer", description: "Find the loader", children: [], totalToolCount: 0, timestamp: 7, status: "error" as const, failure }
+    const member = (block: FrontendOutputBlock) => {
+      const row = foldTranscript([block], false).rows[0]
+      return row?.kind === "toolStretch" ? row.members[0] : undefined
+    }
+    const entry = member(base)
+    expect(entry).toMatchObject({
+      kind: "tool", id: "launch", timestamp: 7, status: "error", presentation: { name: "Subagent", detail: "[Explorer] Find the loader" },
+      errorMessage: failure.message, content: "The workflow file is not valid.\nLine 3 has no brief.",
+    })
+    // The terminal compares members by reference to keep a group mounted.
+    expect(member(base)).toBe(entry!)
+    const { detail: _detail, ...short } = failure
+    expect(member({ ...base, failure: short })).toMatchObject({ content: failure.message })
+    for (const [launch, presentation] of [
+      [{ ...base, containerKind: "workflow" as const, label: "Port seven tasks", description: "" }, { name: "Workflow", detail: "Port seven tasks" }],
+      [{ ...base, containerKind: "workflow" as const, label: "Workflow", description: "" }, { name: "Workflow", detail: "" }],
+      [{ ...base, description: INITIALIZING_DESCRIPTION }, { name: "Subagent", detail: "[Explorer]" }],
+      [{ ...base, label: "Subagent", description: INITIALIZING_DESCRIPTION }, { name: "Subagent", detail: "" }],
+    ] as const) expect(member(launch)).toMatchObject({ presentation })
+  })
+
+  it("keeps a rendered key when a call that ran between two groups fails and joins them", () => {
+    const failed = { ...tool("edit", "edit", "file_edit", 2, "error"), fileChangeKind: "replace" as const }
+    const launch = agent("edit", "Explorer", "error")
+    for (const [running, settled] of [[tool("edit", "edit", "file_edit", 2, "pending"), failed], [agent("edit", "Explorer", "active"), launch]] as const) {
+      for (const before of [[bash("before", 1)], []]) {
+        const keys = (block: FrontendOutputBlock, kept?: ReadonlySet<string>) =>
+          foldTranscript([...before, block, read("after", 3)], false).rows.flatMap(row => row.kind === "toolStretch" ? [stretchKey(row, "tools", kept)] : [])
+        const rendered = keys(running)
+        expect(rendered).toEqual([...before.map(() => "tools:tool:before"), "tools:tool:after"])
+        expect(keys(settled, new Set(rendered))).toEqual([rendered[0]!])
+      }
+    }
   })
 
   it("keeps a question at the prompt until it is answered or skipped, without hiding its explanation or a rejected call", () => {
@@ -266,7 +340,7 @@ describe("foldTranscript: stretches of tool work", () => {
   })
 
   it("folds a prefix and a suffix cut after a closing block exactly as the whole", () => {
-    const blocks = [agent("phase-1", "implementer"), read("r1", 1), text("t1", 2), bash("b1", 3), thinking("th", 4), agent("phase-2", "implementer", "active"), text("t2", 5), read("r2", 6)]
+    const blocks = [agent("phase-1", "implementer"), read("r1", 1), agent("refused", "implementer", "error"), text("t1", 2), bash("b1", 3), tool("e1", "edit", "file_edit", 3, "error"), thinking("th", 4), agent("phase-2", "implementer", "active"), text("t2", 5), read("r2", 6)]
     const whole = foldTranscript(blocks, true)
     for (const [index, block] of blocks.entries()) {
       if (!closesToolStretch(block, true)) continue
@@ -367,11 +441,10 @@ describe("foldReadRuns", () => {
     const skill = tool("k1", "skill", "file_read", 100, "completed", "ship/guide")
     const unnamed = tool("k2", "skill", "file_read", 110, "completed", "")
     const file = read("r1", 120)
-    const legacy = tool("r2", "read", undefined, 130)
     const lookup = tool("r3", "read", "search", 140)
     const last = read("r4", 150)
-    const rows = foldReadRuns([unnamed, skill, { ...skill, id: "k3", presentation: { name: "skill", detail: "uat" } }, file, legacy, lookup, last])
-    expect(rows).toEqual([unnamed, expect.objectContaining({ kind: "readRun", presentation: { name: "skill", detail: "ship/guide, uat" } }), file, legacy, lookup, last])
+    const rows = foldReadRuns([unnamed, skill, { ...skill, id: "k3", presentation: { name: "skill", detail: "uat" } }, file, lookup, last])
+    expect(rows).toEqual([unnamed, expect.objectContaining({ kind: "readRun", presentation: { name: "skill", detail: "ship/guide, uat" } }), file, lookup, last])
   })
   it("is active while a member still runs and carries the first error", () => {
     const active = foldReadRuns([read("r1", 100, "/p/a.ts"), read("r2", 110, "/p/b.ts", "pending")])

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { selectStartupDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
@@ -12,6 +12,7 @@ import { runMaintain } from "../../../../src/cli/events/event-maintain.js"
 import { openExistingContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory.js"
 import { registerSharedHolderIn, releaseSharedHolderIn } from "../../../../src/infra/process/locks/ownership-file-lock.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
 
 const created: string[] = []
 
@@ -20,6 +21,19 @@ function repository(): string {
   created.push(dir)
   mkdirSync(join(dir, ".git"), { recursive: true })
   return dir
+}
+
+/** A closed store at the project's own path, stamped with `epoch`. */
+function closedStore(root: string, epoch = WORKSPACE_STATE_EPOCH): string {
+  const dbPath = resolveEventStoreDbFile(root)
+  createSqliteEventStore(dbPath).close()
+  const db = new Database(dbPath)
+  try {
+    db.exec(`pragma user_version = ${epoch}`)
+  } finally {
+    db.close()
+  }
+  return dbPath
 }
 
 async function runCapturing(argv: string[], projectRoot: string): Promise<{ errors: string[]; exitCode: number }> {
@@ -76,8 +90,7 @@ describe("flywheel maintain and a live runtime", () => {
 
   function storeWithRuntimeHold(): HeldProject {
     const root = repository()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
-    store.close()
+    closedStore(root)
     // The shared hold a running project's runtime keeps on its generation.
     const flywheel = openExistingContainedDirectory(root, [".flywheel"])
     if (!flywheel) throw new Error("expected the .flywheel directory")
@@ -100,10 +113,34 @@ describe("flywheel maintain and a live runtime", () => {
     expect(await runCapturing(["--vacuum", "--force"], root)).toEqual({ errors: [], exitCode: 0 })
   })
 
-  test("builds the request-id index of a closed store once, and records the build", async () => {
+  test.each(["--stats", "--dry-run", "--full"])("%s refuses an earlier store before reading stats and hands the project back", async (option) => {
     const root = repository()
     const dbPath = resolveEventStoreDbFile(root)
-    createSqliteEventStore(dbPath).close()
+    mkdirSync(join(root, ".flywheel"))
+    const source = join(root, "source.sqlite")
+    const db = new Database(source)
+    const members = ["", "-wal", "-shm"]
+    try {
+      db.exec("pragma user_version = 1; pragma journal_mode = wal; create table pending (id integer)")
+      for (const suffix of members) copyFileSync(source + suffix, dbPath + suffix)
+    } finally {
+      db.close()
+    }
+    const snapshot = () => members.map((suffix) => readFileSync(dbPath + suffix))
+    const before = snapshot()
+    // The second run would wait for the gate if the first had kept it.
+    for (const _run of [1, 2]) {
+      const { errors, exitCode } = await runCapturing([option], root)
+      expect(exitCode).toBe(1)
+      expect(errors[0]).toContain("epoch 1")
+      expect(errors[0]).toContain("Move the .flywheel folder of the project aside")
+      expect(snapshot()).toEqual(before)
+    }
+  })
+
+  test("builds the request-id index of a closed store once, and records the build", async () => {
+    const root = repository()
+    const dbPath = closedStore(root)
     const db = new Database(dbPath)
     try {
       db.exec("drop index event_request_idx")

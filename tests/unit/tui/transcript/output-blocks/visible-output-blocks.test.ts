@@ -6,20 +6,18 @@ import { terminalTranscript, visibleBlockIdentity, type ToolRun, type VisibleBlo
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 
 /** The action the runtime puts on the wire for each fixture tool. */
-function actionOf(name: string): ToolAction | undefined {
+function actionOf(name: string): ToolAction {
   switch (name) {
     case "read": case "skill": return "file_read"
     case "search": return "search"
     case "list": return "list"
     case "bash": return "shell_exec"
-    case "message_session": case "papercut_log": return "ui_meta"
     case "Edit": return "file_write"
-    default: return undefined
+    default: return "ui_meta"
   }
 }
 const tool = (name: string, timestamp: number, over: Partial<Pick<FrontendToolEntry, "id" | "presentation" | "runCategoryOverride" | "invocationBody">> = {}): FrontendToolEntry => {
-  const action = actionOf(name)
-  return { kind: "tool", id: `${name}-${timestamp}`, name, presentation: { name, detail: name }, status: "completed", timestamp, ...(action === undefined ? {} : { action }), ...over }
+  return { kind: "tool", id: `${name}-${timestamp}`, name, action: actionOf(name), presentation: { name, detail: name }, status: "completed", timestamp, ...over }
 }
 const streaming = (name: string, timestamp: number, id: string, detail: string): FrontendToolEntry => ({ ...tool(name, timestamp, { id, presentation: { name, detail } }), status: "streaming" })
 const text = (content: string, timestamp: number): FrontendOutputBlock => ({ kind: "text", id: `text:${timestamp}`, content, timestamp })

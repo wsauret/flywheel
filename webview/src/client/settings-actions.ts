@@ -9,6 +9,7 @@ import { describeFailure } from "./format/failure-message.js"
 import { RESET_POLICIES_PENDING, RESET_PROFILE_CHANGED, prepareSettingsReset } from "../../../src/protocol/settings/settings-reset.js"
 import { stepWorkflowsMode, workflowModeUnavailableReason } from "../../../src/protocol/client/capabilities.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
+import { changeHeaderChoice, type HeaderChange } from "../../../src/protocol/client/session/header/header-choice.js"
 import { actionKey } from "./action-key.js"
 
 /** The settings the client changes in place, without a picker.
@@ -37,6 +38,8 @@ export type InlineSettingAction =
   | { readonly kind: "set-write-syntax-theme"; readonly theme: WriteSyntaxThemeId }
   | { readonly kind: "set-compatible-rendering"; readonly mode: PanelSettings["compatibleRendering"] }
   | { readonly kind: "set-diff-colors"; readonly mode: "theme" | "standard" }
+  | { readonly kind: "change-header"; readonly change: HeaderChange }
+  | { readonly kind: "set-header-tabs"; readonly count: number }
   | { readonly kind: "set-web-search"; readonly provider: "chatgpt" | "exa" }
   | { readonly kind: "set-provider-setting"; readonly profileId: string; readonly setting: PanelProviderSetting; readonly value: number }
   | { readonly kind: "set-module-number-list"; readonly setting: Extract<PanelModuleSetting, { readonly control: "config-number-list" }>; readonly value: readonly number[] }
@@ -58,7 +61,7 @@ export type SettingId =
   | "show-build" | "write-syntax-theme" | "diff-colors" | "git-attribution" | "training-routes" | "project-profile" | "reset" | "preset"
   | "idle-compaction" | "compatible-rendering"
   | "shell-write-guard"
-  | "auto-delete-session-days"
+  | "auto-delete-session-days" | "header" | "header-tabs"
   | `provider-setting:${string}:${string}` | `module-setting:${string}` | `module:${string}`
 
 export function providerSettingId(setting: Pick<PanelProviderSetting, "providerId" | "key">): SettingId {
@@ -102,6 +105,8 @@ export function settingTarget(action: InlineSettingAction): SettingId {
     case "set-write-syntax-theme": return "write-syntax-theme"
     case "set-compatible-rendering": return "compatible-rendering"
     case "set-diff-colors": return "diff-colors"
+    case "change-header": return "header"
+    case "set-header-tabs": return "header-tabs"
     case "set-provider-setting": return providerSettingId(action.setting)
     case "set-module-number-list":
     case "set-module-setting": return moduleSettingId(action.setting)
@@ -170,6 +175,8 @@ function settingValue(action: InlineSettingAction): string | undefined {
     case "set-write-syntax-theme": return action.theme
     case "set-compatible-rendering":
     case "set-diff-colors": return action.mode
+    case "change-header": return JSON.stringify(action.change)
+    case "set-header-tabs": return String(action.count)
     case "set-web-search": return action.provider
     case "set-provider-setting": return String(action.value)
     case "set-module-number-list": return action.value.join(",")
@@ -260,16 +267,8 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
       const copy = persistentProcessesCopy(state)
       return policyOutcome(result, copy.override === undefined ? undefined : copy.saved)
     }
-    case "toggle-auto-install": {
-      const state = autoInstall
-      if (state === undefined) return { kind: "notice", severity: "warning", message: "The update policy has not been read yet; try again in a moment." }
-      // The toggle writes `persisted`; `effective` is what the runtime derives
-      // from it, and writing back the derived value would fight the override.
-      const enabled = !state.persisted
-      const result = await connection.dispatch({ type: "settings.set_update_auto_install", expected: state.persisted, value: enabled })
-      const copy = autoInstallCopy(state)
-      return policyOutcome(result, copy.override === undefined ? undefined : copy.saved)
-    }
+    case "toggle-auto-install":
+      return toggleAutoInstall(connection, autoInstall)
     case "set-module-setting": {
       const setting = moduleSettingInForce(current, action.setting)
       if (action.on === setting.value) return { kind: "applied" }
@@ -317,6 +316,9 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
     case "set-diff-colors":
       if (action.mode === current.diffColors) return { kind: "applied" }
       return writeSetting(connection, { id: "diffColors", expected: { kind: "value", value: current.diffColors }, desired: action.mode })
+    case "change-header":
+    case "set-header-tabs":
+      return writeHeader(connection, current, action)
     case "set-module-number-list": {
       const setting = moduleSettingInForce(current, action.setting)
       return writeSetting(connection, { id: "module", section: setting.section, key: setting.key, expected: { kind: "value", value: [...setting.value] }, desired: [...action.value] })
@@ -343,6 +345,27 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
     case "set-effort":
       return saveSeatEffort(connection, current, action.effort)
   }
+}
+
+async function toggleAutoInstall(connection: RuntimeConnection, state: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
+  if (state === undefined) return { kind: "notice", severity: "warning", message: "The update policy has not been read yet; try again in a moment." }
+  // The toggle writes `persisted`; `effective` is what the runtime derives
+  // from it, and writing back the derived value would fight the override.
+  const enabled = !state.persisted
+  const result = await connection.dispatch({ type: "settings.set_update_auto_install", expected: state.persisted, value: enabled })
+  const copy = autoInstallCopy(state)
+  return policyOutcome(result, copy.override === undefined ? undefined : copy.saved)
+}
+
+/** Writes one edit of the header against the readings and tabs in force. */
+async function writeHeader(connection: RuntimeConnection, { header, headerTabs }: PanelSettings, action: Extract<InlineSettingAction, { readonly kind: "change-header" | "set-header-tabs" }>): Promise<SettingOutcome> {
+  if (action.kind === "set-header-tabs") {
+    if (action.count === headerTabs) return { kind: "applied" }
+    return writeSetting(connection, { id: "headerTabs", expected: { kind: "value", value: headerTabs }, desired: action.count })
+  }
+  const desired = changeHeaderChoice(header, action.change)
+  if (desired === header) return { kind: "applied" }
+  return writeSetting(connection, { id: "header", expected: { kind: "value", value: header }, desired })
 }
 
 /** Saves the effort stop that the inline slider names for the model of the

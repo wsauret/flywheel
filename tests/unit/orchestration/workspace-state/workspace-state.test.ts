@@ -1,35 +1,22 @@
-/** What one start decides about the state generation it finds.
- *
- *  Retirement deletes what it stages, so the decision is the safety property:
- *  a generation whose epoch this release declares is retired and replaced, and
- *  anything else keeps its exact layout while the start refuses. The sequence
- *  that performs a retirement, and its resume after a killed start, are proven
- *  across real processes in tests/integration/workspace-state-concurrency. */
+/** What one start decides about the state generation it finds: it opens the
+ *  generation this release reads, creates one where there is none, and refuses
+ *  anything else with its exact layout kept. */
 
 import { afterEach, describe, expect, it } from "bun:test"
 import { CONTAINMENT_REFUSAL } from "../../../helpers/containment-refusal.js"
 import { POSIX_FILE_MODES } from "../../../helpers/posix-modes.js"
-import { WORKSPACE_DATABASE_MEMBERS } from "../../../helpers/workspace-retirement.js"
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Worker } from "node:worker_threads"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { hasRequestIndex } from "../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
-import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-retirement.js"
-import { startRefusalOf } from "../../../../src/protocol/runtime/serve-handshake.js"
-import { retainedDefinitions, retainedProject } from "../../../fixtures/retired-workflows/retained-project.js"
-import { retiredFixtureWorkflow } from "../../../helpers/retired-fixture-briefs.js"
-import { retiredStepIdentity } from "../../../../src/workflows/control-facts/retired-step-grammar/retired-step-identity.js"
-import { retiredBuiltInDefinition } from "../../../../src/workflows/control-facts/retired-step-grammar/retired-built-in-definitions.js"
-import { prePhaseControl } from "./migrations/_pre-phase-control.js"
+import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { ServeStartupFailure, startRefusalOf } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { LockRefusal } from "../../../../src/infra/process/locks/ownership-file-lock.js"
-import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js"
-import { workflowAggregateId } from "../../../../src/workflows/run/run-facts.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { startupPhase, type StartupReached } from "../../../../src/protocol/runtime/startup-steps.js"
@@ -51,53 +38,55 @@ afterEach(() => {
 })
 
 describe("prepareWorkspaceState", () => {
-  it("retires a legacy generation with its derived databases, sidecars and artifacts", async () => {
+  it.each([
+    { written: "an earlier epoch", prepare: (dbFile: string) => { stampEpoch(dbFile, 1) }, epoch: 1 },
+    { written: "no epoch stamp", prepare: () => {}, epoch: 0 },
+    {
+      written: "the current epoch, by v0.0.12",
+      prepare: (dbFile: string) => {
+        stampEpoch(dbFile, WORKSPACE_STATE_EPOCH)
+        const db = new Database(dbFile)
+        try {
+          db.exec("ALTER TABLE tool_content DROP COLUMN session_content_node")
+        } finally {
+          db.close()
+        }
+      },
+      epoch: WORKSPACE_STATE_EPOCH,
+    },
+  ])("refuses a store of an earlier release with $written, names the remedy, and leaves every byte as it was", async ({ prepare, epoch }) => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
     const dbFile = resolveEventStoreDbFile(baseDir)
     fs.mkdirSync(path.dirname(dbFile), { recursive: true })
     await seedChatSession(baseDir, dbFile)
-    stampEpoch(dbFile, 1)
-    for (const name of WORKSPACE_DATABASE_MEMBERS.slice(3)) {
-      fs.writeFileSync(path.join(flywheelDir(baseDir), name), `old ${name}`)
-    }
+    prepare(dbFile)
+    fs.writeFileSync(path.join(flywheelDir(baseDir), "session-summary.sqlite"), "old session-summary.sqlite")
     writeUnder(path.join(flywheelDir(baseDir), "agent-outputs", "chat"), "read_1.txt", "crumb")
-
-    const result = prepareWorkspaceState(directories)
-
-    try {
-      expect(readEpoch(result.dbFile)).toBe(WORKSPACE_STATE_EPOCH)
-      expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite"])
-      const reopened = createSqliteEventStore(result.dbFile)
+    if (epoch !== 0) {
+      const source = path.join(baseDir, "source.sqlite")
+      fs.copyFileSync(dbFile, source)
+      const db = new Database(source)
       try {
-        expect((await createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: reopened }).listMetadata()).sessions).toEqual([])
+        db.exec("pragma journal_mode = wal; create table pending (id integer)")
+        for (const suffix of ["", "-wal", "-shm"]) {
+          fs.copyFileSync(source + suffix, dbFile + suffix)
+          if (POSIX_FILE_MODES) fs.chmodSync(dbFile + suffix, 0o640)
+        }
       } finally {
-        reopened.close()
+        db.close()
       }
-    } finally {
-      result.generation.release()
     }
-  })
+    if (POSIX_FILE_MODES) fs.chmodSync(flywheelDir(baseDir), 0o750)
+    const before = stateSnapshot(baseDir)
 
-  it("refuses an unstamped event store, which proves no epoch, and discards none of its bytes", async () => {
-    const directories = makeWorkspace()
-    const baseDir = directories.projectRoot
-    const dbFile = resolveEventStoreDbFile(baseDir)
-    fs.mkdirSync(path.dirname(dbFile), { recursive: true })
-    const store = createSqliteEventStore(dbFile)
-    try {
-      await createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store }).createChat({ name: "Chat" })
-    } finally {
-      store.close()
+    // A second start meets the same state, so neither may change it.
+    for (const start of ["first", "second"]) {
+      const refused = refusalOf(directories)
+      expect(refused, start).toMatchObject({ message: expect.stringContaining("Move the .flywheel folder of the project aside, then open the project again") })
+      expect(startRefusalOf(refused), start).toEqual({ kind: "state-from-older-release", stateEpoch: epoch })
+      expect(stateSnapshot(baseDir), start).toEqual(before)
     }
-    const before = fs.readFileSync(dbFile)
-
-    expect(() => prepareWorkspaceState(directories))
-      .toThrow(`workspace state epoch 0 has no declared transition to epoch ${WORKSPACE_STATE_EPOCH}`)
-
-    expect(fs.readFileSync(dbFile)).toEqual(before)
-    expect(readEpoch(dbFile)).toBe(0)
-    expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite", "sessions"])
   })
 
   it("preserves both chats and the current epoch when one chat has invalid replay data", async () => {
@@ -185,12 +174,7 @@ describe("prepareWorkspaceState", () => {
 
     // Only a later release stamps a higher epoch, so the refusal names that
     // cause for the person instead of the lane reset, which cannot open it.
-    let refused: unknown
-    try {
-      prepareWorkspaceState(directories)
-    } catch (error) {
-      refused = error
-    }
+    const refused = refusalOf(directories)
     expect(refused).toMatchObject({ message: `workspace state cannot be prepared: a newer release wrote workspace state epoch ${WORKSPACE_STATE_EPOCH + 5}; this release reads epoch ${WORKSPACE_STATE_EPOCH}` })
     expect(startRefusalOf(refused)).toEqual({ kind: "state-from-newer-release", stateEpoch: WORKSPACE_STATE_EPOCH + 5, readableEpoch: WORKSPACE_STATE_EPOCH })
 
@@ -199,30 +183,6 @@ describe("prepareWorkspaceState", () => {
     expect(fs.readFileSync(legacyStep, "utf8")).toBe(LEGACY_STEP)
     expect(fs.existsSync(path.join(flywheelDir(baseDir), "skills"))).toBe(false)
     expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite", "steps"])
-  })
-
-  it("refuses a retirement manifest that is a symlink", () => {
-    const directories = makeWorkspace()
-    const baseDir = directories.projectRoot
-    const retiring = path.join(flywheelDir(baseDir), "retiring")
-    fs.mkdirSync(retiring, { recursive: true })
-    const outside = path.join(baseDir, "outside.json")
-    fs.writeFileSync(outside, JSON.stringify({ version: 2, id: "planted", epoch: 1, reason: "planted", phase: "staging", members: [] }))
-    fs.symlinkSync(outside, path.join(retiring, "retirement.json"))
-
-    expect(() => prepareWorkspaceState(directories)).toThrow(CONTAINMENT_REFUSAL)
-    expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
-  })
-
-  it("does not treat an empty retirement manifest as absent", () => {
-    const directories = makeWorkspace()
-    const baseDir = directories.projectRoot
-    const retiring = path.join(flywheelDir(baseDir), "retiring")
-    fs.mkdirSync(retiring, { recursive: true })
-    fs.writeFileSync(path.join(retiring, "retirement.json"), "")
-
-    expect(() => prepareWorkspaceState(directories)).toThrow(SyntaxError)
-    expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
   })
 
   it("creates private workspace storage in incremental auto-vacuum mode", () => {
@@ -267,13 +227,9 @@ describe("prepareWorkspaceState", () => {
     expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
   })
 
-  it("repairs readable control only and reruns upgrades only for new facts or changed passes", async () => {
+  it("reruns upgrades only for new facts or changed passes", async () => {
     const directories = makeWorkspace()
-    const dbFile = seededWorkspace(directories, (file) => {
-      seedIdentitylessWorkflowControl(file, "malformed-session")
-      seedLegacyWorkflowControl(file, "legacy-session")
-    })
-    const malformedBefore = workflowControlPayload(dbFile, "malformed-session")
+    const dbFile = seededWorkspace(directories, seedEarlierMemoryWrite)
 
     const open = () => {
       const upgrades: StartupReached[] = []
@@ -284,9 +240,7 @@ describe("prepareWorkspaceState", () => {
 
     const first = open()
     expect(first.length).toBeGreaterThan(1)
-    expectLegacyContextRepair(dbFile)
-    expect(workflowControlPayload(dbFile, "malformed-session")).toBe(malformedBefore)
-    expect(first[0]!.label).toBe(`Upgrading stored facts, pass 1 of ${first.length}: agent input contracts`)
+    expectMemoryWriteUpgradedOnce(dbFile)
     const progress = startupPhase({ step: "stored-facts" }).progress
     for (const [index, phase] of first.entries()) {
       expect(phase.label).toStartWith(`Upgrading stored facts, pass ${index + 1} of ${first.length}: `)
@@ -328,47 +282,13 @@ describe("prepareWorkspaceState", () => {
     expect(open()).toEqual(first)
   })
 
-  it("builds the session-type index of a store from an older release once, in its own startup step, and never the request-id index", () => {
+  it("upgrades each earlier fact once when two starts race", async () => {
     const directories = makeWorkspace()
-    const dbFile = seededWorkspace(directories, (file) => {
-      const store = createSqliteEventStore(file)
-      try {
-        store.append({ aggregateId: "session:older", type: "older.fact", version: 1, timestamp: 1, actor: "flywheel", sessionId: "older", payload: {} })
-      } finally {
-        store.close()
-      }
-      const db = new Database(file)
-      try {
-        db.exec("drop index event_session_type_position_idx")
-        db.exec("drop index event_request_idx")
-      } finally {
-        db.close()
-      }
-    })
-    const starts = [0, 1].map(() => {
-      const reached: StartupReached[] = []
-      prepareWorkspaceState(directories, (step) => { reached.push(step) }).generation.release()
-      return reached.filter(({ step }) => step === "event-index")
-    })
-
-    expect(starts).toEqual([[{ step: "event-index" }], []])
-    const db = new Database(dbFile, { readonly: true })
-    try {
-      expect(db.query("select 1 from sqlite_schema where name = 'event_session_type_position_idx'").get()).not.toBeNull()
-      // Only Reclaim storage and `flywheel events maintain` build it, on a closed store.
-      expect(hasRequestIndex(db)).toBe(false)
-    } finally {
-      db.close()
-    }
-  })
-
-  it("repairs legacy control without appending adoption facts when two starts race", async () => {
-    const directories = makeWorkspace()
-    const dbFile = seededWorkspace(directories, (file) => { seedLegacyWorkflowControl(file, "legacy-session") })
+    const dbFile = seededWorkspace(directories, seedEarlierMemoryWrite)
 
     await raceWithSecondStart(directories)
 
-    expectLegacyContextRepair(dbFile)
+    expectMemoryWriteUpgradedOnce(dbFile)
   })
 })
 
@@ -385,13 +305,12 @@ function seededWorkspace(directories: ProjectDirectories, seed: (dbFile: string)
   return prepared.dbFile
 }
 
-/** Seed one chat session into the database at `dbFile`.
+/** Seed one chat session into the database at `dbFile`, unstamped.
  *
  *  The facts are written into a workspace of their own and the settled file is
  *  copied into place, because a closed store's prepared statements keep its
- *  connection alive until they are collected: a database this process still
- *  holds open cannot be moved and read again. The copy is a file this process
- *  has never opened, which is what a start that retires a generation finds. */
+ *  connection alive until they are collected. The copy is a file this process
+ *  has never opened, which is what a start finds. */
 async function seedChatSession(baseDir: string, dbFile: string): Promise<void> {
   const seedRoot = path.join(baseDir, "seed")
   const seedFile = path.join(seedRoot, "flywheel.sqlite")
@@ -408,30 +327,24 @@ async function seedChatSession(baseDir: string, dbFile: string): Promise<void> {
   fs.rmSync(seedRoot, { recursive: true, force: true })
 }
 
-/** Workflow control as it was committed before definition identity covered
- *  composed skills and reachable personas. */
-function seedLegacyWorkflowControl(dbFile: string, sessionId: string): void {
-  const projectRoot = retainedProject()
-  const revision = retainedDefinitions(projectRoot).captureRevision()
-  const workflow = retiredFixtureWorkflow(revision, "debug", projectRoot)
-  const view = retiredBuiltInDefinition("debug")
-  if (!view) throw new Error("Test fixture needs the step-grammar view of the debug workflow")
-  // The control that the last build before phases compiled, under the
-  // identity that it recorded, at the sequence that its root counted.
-  const identity = retiredStepIdentity(view, workflow, resolveWorkflowAgents(workflow), { skills: revision.skills, personas: revision.personas })
-  const recorded = prePhaseControl("debug", identity)
-  const control = { ...recorded, aggregateSeq: recorded.aggregateSeq + 1 }
-  const { skills: _skills, personas: _personas, ...definitionIdentity } = identity
+/** A memory write as version 3 recorded it, without its changes. */
+function seedEarlierMemoryWrite(dbFile: string): void {
   const store = createSqliteEventStore(dbFile)
   try {
     store.append({
-      aggregateId: workflowAggregateId(sessionId),
-      type: "workflow.control.initialized",
-      version: 2,
+      aggregateId: "session:earlier",
+      type: "memory.written",
+      version: 3,
       timestamp: 1,
-      actor: "flywheel",
-      sessionId,
-      payload: { control: { ...control, issues: [], seals: [], definitionIdentity } },
+      actor: "agent",
+      sessionId: "earlier",
+      payload: {
+        target: "project",
+        action: "add",
+        origin: { kind: "agent", sessionId: "earlier" },
+        identity: { kind: "recorded", mutationId: "mutation-1" },
+        contentHash: "hash",
+      },
     })
   } finally {
     store.close()
@@ -447,7 +360,7 @@ type StartOutcome = "admitted" | "refused"
  *  two seconds (`acquireLockSyncIn`). A peer whose migrations hold the gate
  *  longer, as on a loaded machine, refuses the waiting start with a
  *  `LockRefusal` that clears itself, and that refusal changes nothing in the
- *  store. Either way the admitted start must repair the control in place. */
+ *  store. Either way the admitted start must upgrade the fact in place. */
 async function raceWithSecondStart(directories: ProjectDirectories): Promise<void> {
   const worker = new Worker(new URL("fixtures/prepare-workspace-state-worker.ts", import.meta.url), {
     workerData: { directories },
@@ -478,44 +391,13 @@ async function raceWithSecondStart(directories: ProjectDirectories): Promise<voi
   }
 }
 
-/** A staged control fact whose missing identity makes only that session unreadable. */
-function seedIdentitylessWorkflowControl(dbFile: string, sessionId: string): void {
-  const store = createSqliteEventStore(dbFile)
-  try {
-    store.append({
-      aggregateId: workflowAggregateId(sessionId),
-      type: "workflow.control.initialized",
-      version: 2,
-      timestamp: 1,
-      actor: "flywheel",
-      sessionId,
-      payload: { control: {} },
-    })
-  } finally {
-    store.close()
-  }
-}
-
-function workflowControlPayload(dbFile: string, sessionId: string): string {
+function expectMemoryWriteUpgradedOnce(dbFile: string): void {
   const db = new Database(dbFile, { readonly: true })
   try {
-    const row = db.query<{ payload: string }, [string]>(
-      "select payload from event where aggregate_id = ? and type = 'workflow.control.initialized'",
-    ).get(workflowAggregateId(sessionId))
-    if (!row) throw new Error(`Missing workflow control for ${sessionId}`)
-    return row.payload
-  } finally {
-    db.close()
-  }
-}
-
-function expectLegacyContextRepair(dbFile: string): void {
-  expect(JSON.parse(workflowControlPayload(dbFile, "legacy-session"))).toMatchObject({
-    control: { definitionIdentity: { skills: [], personas: [] } },
-  })
-  const db = new Database(dbFile, { readonly: true })
-  try {
-    expect(db.query("select 1 from event where type = 'workflow.definition_identity.migrated'").get()).toBeNull()
+    const payloads = (type: string) => db.query<{ version: number; payload: string }, [string]>("select version, payload from event where type = ?").all(type)
+      .map(({ version, payload }) => ({ version, payload: JSON.parse(payload) }))
+    expect(payloads("memory.written")).toMatchObject([{ version: 4, payload: { changes: { kind: "unrecorded" } } }])
+    expect(payloads("workspace.facts.migrated").filter(({ payload }) => payload.migrationId === "memory-written-v4")).toMatchObject([{ payload: { repaired: 1 } }])
   } finally {
     db.close()
   }
@@ -543,10 +425,30 @@ function writeUnder(directory: string, name: string, content: string): void {
   fs.writeFileSync(path.join(directory, name), content)
 }
 
+/** The failure of a start that refuses the workspace, or undefined when it opens. */
+function refusalOf(directories: ProjectDirectories): ServeStartupFailure | undefined {
+  try {
+    prepareWorkspaceState(directories).generation.release()
+    return undefined
+  } catch (error) {
+    if (error instanceof ServeStartupFailure) return error
+    throw error
+  }
+}
+
+function stateSnapshot(baseDir: string) {
+  const root = flywheelDir(baseDir)
+  const files = fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((name) => !name.startsWith("project-generation.lock"))
+  return Object.fromEntries([".", ...files].map((name) => {
+    const file = path.join(root, name)
+    const stat = fs.statSync(file)
+    return [name, { mode: stat.mode, bytes: stat.isFile() ? fs.readFileSync(file) : undefined }]
+  }))
+}
+
 /** Stamp one database, creating it when it is not there yet, and leave it at
- *  rest: an uncheckpointed write-ahead log is a live writer's state, and a case
- *  that retires a generation from inside this process must hand the retirement
- *  the workspace a stopped release left, not a half-written one. */
+ *  rest, as a stopped release does: an uncheckpointed write-ahead log is a
+ *  live writer's state. */
 function stampEpoch(dbFile: string, epoch: number): void {
   const db = new Database(dbFile, { create: true })
   try {

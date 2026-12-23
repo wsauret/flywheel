@@ -7,7 +7,6 @@ import type { UnknownRecord } from "../../../src/infra/guards/record.js"
 import { join } from "node:path"
 import { WORKFLOW_FILE_MAX_BYTES } from "../../../src/infra/parsing/yaml/workflow-yaml.js"
 import { readPathWorkflow } from "../../../src/orchestration/workflow-host/lifecycle/path-workflow.js"
-import { JOIN_EXPANSION_CAP_BYTES } from "../../../src/workflows/context-bundle/context.js"
 import { acceptAgentOutput } from "../../../src/workflows/output-contract/accept.js"
 import { envelopeKeys } from "../../../src/workflows/output-contract/grammar.js"
 import { workflowCompletionContent } from "../../../src/workflows/vm/recovery/workflow-completion.js"
@@ -187,7 +186,6 @@ describe("the workflow-authoring reference", () => {
     expect(range("`repeat` `max`", (rounds) => ({ repeat: { while: "work.next", max: rounds }, phases: [{ phase: "work", brief: "Work." }] }))).toEqual([false, true, true, false])
     expect(range("`retry` `max`", (attempts) => ({ phase: "work", brief: "Work.", retry: { max: attempts } }))).toEqual([false, true, true, false])
     expect(limits.get("Workflow file size")).toBe(`${WORKFLOW_FILE_MAX_BYTES} bytes`)
-    expect(limits.get("Item handoff content after a join")).toBe(`${JOIN_EXPANSION_CAP_BYTES} bytes`)
     // A result larger than any limit is left out, and the message names the limit that it enforced.
     const overfull = workflowCompletionContent({
       status: "completed", label: "Limits", sessionId: "session", handoff: null, tree: { nodes: [] }, failedAgents: [], resumable: false,

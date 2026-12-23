@@ -94,6 +94,7 @@ function readSurfaceOf(store: EventStoreReadSurface): EventStoreReadSurface {
     sessionsWithInFlight: store.sessionsWithInFlight.bind(store),
     inFlightProfileKeys: store.inFlightProfileKeys.bind(store),
     foldEvidence: store.foldEvidence.bind(store),
+    examinedThrough: store.examinedThrough.bind(store),
     toolContent: store.toolContent,
     ...(store.readSessionContentNode ? { readSessionContentNode: store.readSessionContentNode.bind(store) } : {}),
   }

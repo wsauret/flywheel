@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { watchDefinitionRoots, type DefinitionRootWatch } from "../../../../../src/orchestration/app-service/definitions/definition-root-watcher.js";
 import { reconcileDefinitionRoots } from "../../../../../src/orchestration/modules/learning/definition-reconciliation.js";
+import { manifestPath } from "../../../../../src/orchestration/modules/learning/skills/skill-operation-manifest.js";
 import type { ModulePolicy } from "../../../../../src/orchestration/config/policy/module-policy.js";
 import { createProjectDefinitionRegistry, type ProjectDefinitionRegistry } from "../../../../../src/workflows/definitions/definition-registry.js";
 import type { SkillRegistryRevision } from "../../../../../src/workflows/skills/skill-schema.js";
@@ -204,12 +205,11 @@ describe("watchDefinitionRoots", () => {
 
   it("keeps reloading installed packages while managed-skill reconciliation is refused", async () => {
     const requests: string[] = [];
-    // A malformed proposal record: reconciliation would quarantine it, so its
+    // A malformed operation manifest: reconciliation would quarantine it, so its
     // survival proves the refused half never ran.
-    const proposals = join(ownedRoot, ".operations", "proposals");
-    mkdirSync(proposals, { recursive: true });
-    const proposal = join(proposals, `${"d".repeat(64)}.json`);
-    writeFileSync(proposal, "not a proposal record");
+    const manifest = manifestPath(ownedRoot, "d".repeat(64));
+    mkdirSync(dirname(manifest), { recursive: true });
+    writeFileSync(manifest, "not a manifest");
 
     startWatcher(() => {}, owned(ownedRoot), {
       admit: async (request) => {
@@ -222,17 +222,16 @@ describe("watchDefinitionRoots", () => {
     await waitFor("the added skill", () => installed().skills.has("refused-probe"));
 
     expect(requests).toContain("global skill reconciliation");
-    expect(existsSync(proposal)).toBe(true);
+    expect(existsSync(manifest)).toBe(true);
   });
 
   it("reconciles the global store on reload when managed-skill mutation is admitted", async () => {
     const requests: string[] = [];
-    // The same malformed proposal record as the refused case: quarantining it is
+    // The same malformed manifest as the refused case: quarantining it is
     // the reconciliation half running, so its absence proves the admitted path.
-    const proposals = join(ownedRoot, ".operations", "proposals");
-    mkdirSync(proposals, { recursive: true });
-    const proposal = join(proposals, `${"e".repeat(64)}.json`);
-    writeFileSync(proposal, "not a proposal record");
+    const manifest = manifestPath(ownedRoot, "e".repeat(64));
+    mkdirSync(dirname(manifest), { recursive: true });
+    writeFileSync(manifest, "not a manifest");
 
     startWatcher(() => {}, owned(ownedRoot), {
       admit: async (request) => {
@@ -243,7 +242,7 @@ describe("watchDefinitionRoots", () => {
 
     writeSkill(ownedRoot, "admitted-probe", "Admitted probe");
     await waitFor("the added skill", () => installed().skills.has("admitted-probe"));
-    await waitFor("the quarantined proposal", () => !existsSync(proposal));
+    await waitFor("the quarantined manifest", () => !existsSync(manifest));
 
     expect(requests).toContain("global skill reconciliation");
   });

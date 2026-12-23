@@ -4,13 +4,15 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ServeLane } from "../cli-subprocess.js";
+import { authProfileId } from "../auth-profile-id.js";
 import { FLYWHEEL_DIR_NAME } from "./directory-authorities.js";
+import { heldDirectoryDerivation } from "./watched-directory-values.js";
 import { ensureDirectoryUnder, type ContainedFileLocation } from "./write-file-under.js";
 
 // Account-global state (shared across projects). Every helper here is a pure
 // derivation from the `userDataRoot` the CLI selected once at startup
 // (ARCH-DIRECTORIES-002): no path is looked up again, so a redirected account home moves
-// all of them together.
+// all of them together. Only `authDir` also reads the disk, for the spelling of a profile's directory.
 export const globalConfigFile = (userDataRoot: string): string => path.join(userDataRoot, "flywheel.toml");
 export const configurationReferenceFile = (userDataRoot: string): string => path.join(userDataRoot, "configuration.md");
 export const accountAuthDir = (userDataRoot: string): string => path.join(userDataRoot, "auth");
@@ -84,10 +86,10 @@ export function isAuthProfileName(name: string): boolean {
   return name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && isAuthProfileDisplayName(name);
 }
 
-/** Validate one profile directory component before it reaches a filesystem API. */
-export function requireAuthProfileName(name: string): string {
+/** The auth profile id that `name` spells. Throws for a name that cannot be one directory component. */
+export function requireAuthProfileId(name: string): string {
   if (!isAuthProfileName(name)) throw new Error(`invalid auth profile name: ${JSON.stringify(name)}`);
-  return name;
+  return authProfileId(name);
 }
 
 /** Validate display text before it is persisted or rendered. */
@@ -96,8 +98,38 @@ export function requireAuthProfileDisplayName(name: string): string {
   return name;
 }
 
-export const authDir = (userDataRoot: string, profileName: string): string =>
-  path.join(accountAuthDir(userDataRoot), "profiles", requireAuthProfileName(profileName));
+/** The directory name of each auth profile in the listing `names`, by profile id. An earlier release named a directory
+ *  as the person typed the profile's name, so the profile `work` can live in `Work`. That directory is never renamed,
+ *  and every path to it keeps its spelling: the Claude engine names its macOS keychain item after the exact path of its
+ *  config directory, so another spelling signs the account out, also on a disk that ignores case. When a disk holds
+ *  both spellings, the lowercase directory is the profile. */
+export function authProfileDirectories(names: readonly string[]): ReadonlyMap<string, string> {
+  const directories = new Map<string, string>();
+  for (const name of names) {
+    const id = requireAuthProfileId(name);
+    if (name === id || !directories.has(id)) directories.set(id, name);
+  }
+  return directories;
+}
+
+const PROFILES_DIRECTORY = "profiles";
+/** Held while the runtime watches the auth directory, because each request and each listed session asks for a path. */
+const PROFILE_DIRECTORIES = heldDirectoryDerivation<ReadonlyMap<string, string>>([PROFILES_DIRECTORY]);
+
+/** The directory of the auth profile `profileId`, as `authProfileDirectories` spells it. It need not exist. */
+export function authDir(userDataRoot: string, profileId: string): string {
+  const id = requireAuthProfileId(profileId);
+  const auth = accountAuthDir(userDataRoot);
+  const profiles = path.join(auth, PROFILES_DIRECTORY);
+  const directories = PROFILE_DIRECTORIES.read(auth, () => authProfileDirectories(directoryNames(profiles)));
+  return path.join(profiles, directories.get(id) ?? id);
+}
+
+function directoryNames(directory: string): readonly string[] {
+  if (!fs.existsSync(directory)) return [];
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? [entry.name] : []);
+}
+
 /** One account secret file, located for a contained operation. The account data
  *  directory is the trusted base and Flywheel owns it, so it is opened without
  *  following a symlink at its own name; `auth` and the file below it are walked
@@ -222,8 +254,7 @@ const AGENT_OUTPUTS_NAME = "agent-outputs";
 /** The tool-output breadcrumb tree, `.flywheel/agent-outputs/<id>`, whose only writer is `session-artifacts`. */
 export const AGENT_OUTPUTS_DIR = `${FLYWHEEL_DIR_NAME}/${AGENT_OUTPUTS_NAME}`;
 /** Every entry of `.flywheel` that holds session-scoped artifacts, named as the
- *  entry it is. A caller that stages or deletes a whole state generation names
- *  these roots from here instead of restating them. */
+ *  entry it is. They belong to the project's state generation. */
 export const SESSION_ARTIFACT_ROOTS = [path.basename(SESSIONS_DIR), AGENT_OUTPUTS_NAME, "workflows"] as const;
 const EVENT_STORE_FILE = `${FLYWHEEL_DIR_NAME}/flywheel.sqlite`;
 const PROMPT_HISTORY_FILE = `${FLYWHEEL_DIR_NAME}/prompt_history.json`;
@@ -306,13 +337,6 @@ export const PRIVATE_COPY_RECORD = "copy.json";
 /** The scratch child that holds one Git shim folder per runtime that ran a bash `mutates` command. */
 export const SCRATCH_MUTATION_GIT_DIR = "mutation-git";
 
-/** The name `SCRATCH_MUTATIONS_DIR` had before its rename. Private copies created before the rename remain under it.
- *  Remove this name after 2027-04-15. */
-export const LEGACY_SCRATCH_MUTATIONS_DIR = "edits";
-
-/** The scratch child that holds the session-lifetime notes, which outlive compaction. */
-export const SCRATCH_NOTES_DIR = "notes";
-
 /** The scratch child that holds the workflow files that a chat agent writes and launches by path. */
 export const SCRATCH_WORKFLOWS_DIR = "workflows";
 
@@ -326,7 +350,7 @@ export const SCRATCH_SEARCH_SHIMS_DIR = "search-shims";
 export const BACKGROUND_COMMAND_FILE_PREFIX = "flywheel-agent-bg-";
 
 const RUNTIME_SCRATCH_DIRS: ReadonlySet<string> = new Set([
-  SCRATCH_MUTATIONS_DIR, LEGACY_SCRATCH_MUTATIONS_DIR, SCRATCH_MUTATION_GIT_DIR, SCRATCH_NOTES_DIR, SCRATCH_WORKFLOWS_DIR, SCRATCH_BIN_DIR, SCRATCH_SEARCH_SHIMS_DIR,
+  SCRATCH_MUTATIONS_DIR, SCRATCH_MUTATION_GIT_DIR, SCRATCH_WORKFLOWS_DIR, SCRATCH_BIN_DIR, SCRATCH_SEARCH_SHIMS_DIR,
 ]);
 
 /** Whether the top-level scratch entry `name` is one that the runtime writes and manages, not one that an agent

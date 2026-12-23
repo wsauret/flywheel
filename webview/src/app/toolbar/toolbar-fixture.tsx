@@ -1,0 +1,198 @@
+import assert from "node:assert/strict"
+import { createComponent, createRoot, createSignal } from "solid-js"
+
+import { countStateRequests } from "../../../../tests/helpers/state-requests.js"
+import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
+import { DEFAULT_HEADER, type HeaderChange } from "../../../../src/protocol/client/session/header/header-choice.js"
+import type { UpdateStatus } from "../../../../src/protocol/runtime/update-protocol-types.js"
+import type { ClientViewState } from "../../client/session/view-state.js"
+import { createElement, insert, nodes, resizeElements, textContent, type FixtureEvent } from "../../test-support/render-ownership-host-fixture.js"
+import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
+import { settle } from "../../test-support/session-connection-fixture.js"
+import { ClientContext, type ClientContextValue } from "../client-context.js"
+import { fakeClient, fakeClientActions, fakePanelSettings, fakeRuntimeSession, fakeSessionSummary, fakeViewState } from "../client-context-fixture.js"
+import type { PlacementLabels, ScreenStack } from "../screens/screen-stack.js"
+import { Toolbar } from "./toolbar.js"
+
+type FixtureNode = ReturnType<typeof createElement>
+
+const LOADING_BUDGET: BudgetSummary = { totalsLoading: true, compactionThreshold: 100_000 }
+
+/** The frame of one open chat whose totals load, with `fields` in place of its own. */
+function frame(fields: Partial<ClientViewState> = {}): ClientViewState {
+  return fakeViewState({
+    stage: "ready", sessionId: "session-a", sessions: [fakeSessionSummary({ id: "session-a", kind: "chat", title: "Session A" })],
+    budget: LOADING_BUDGET, executionCwd: "/tmp/project", projectRoot: "/tmp/project", git: { directories: {} }, ...fields,
+  })
+}
+
+/** The phone's screen stack showing the open chat under `placement`. */
+function chatStack(placement: PlacementLabels | undefined): ScreenStack {
+  return {
+    screen: () => "chat", canForward: () => false, dragX: () => undefined, placement: () => placement,
+    openChat() {}, showSessions() {}, back() {}, forward() {}, bindSwipe: () => () => {},
+  }
+}
+
+function withClass(root: FixtureNode, className: string) {
+  return nodes(root).find((node) => typeof node.properties.class === "string" && node.properties.class.split(" ").includes(className))
+}
+
+/** Whether the header left the control out for want of room. */
+const isOut = (node: FixtureNode | undefined) => Object.entries(node?.properties.classList ?? {}).some(([name, on]) => name === "reading-out" && on === true)
+
+/** Mounts the toolbar with `header` as the chosen readings and the module that owns Stats turned on. */
+export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow" = "wide", header: readonly string[] = DEFAULT_HEADER) {
+  return createRoot((dispose) => {
+    const withHeader = (ids: readonly string[]) => fakePanelSettings({ header: ids, moduleIds: ["github-status", "subscription-usage"] })
+    const [current, setCurrent] = createSignal(frame({ settings: withHeader(header) }))
+    const root = createElement("root")
+    let compactions = 0
+    let answerCompaction = () => {}
+    const opened: string[] = []
+    const invoked: string[] = []
+    const changes: HeaderChange[] = []
+    const links: string[] = []
+    let answerSetting: (saved: boolean) => void = () => {}
+    const scripted = countStateRequests(fakeRuntimeConnection())
+    const owner = fakeClientActions({
+      invokeCommand: (id) => { invoked.push(id) },
+      openExternal: (url) => { links.push(url) },
+      applySetting: (action) => {
+        if (action.kind === "change-header") changes.push(action.change)
+        return new Promise((resolve) => { answerSetting = (saved) => resolve(saved ? { kind: "applied" } : { kind: "notice", severity: "warning", message: "Refused" }) })
+      },
+    }, fakeRuntimeSession({ get sessionId() { return current().sessionId }, compact: () => { compactions += 1; return new Promise<void>((resolve) => { answerCompaction = resolve }) } }))
+    const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document")
+    Object.defineProperty(globalThis, "document", { configurable: true, value: root.ownerDocument })
+    const context: ClientContextValue = {
+      ...fakeClient({ state: current, connection: scripted.reader, actions: owner }),
+      openSheet: (sheet) => { opened.push(sheet) }, openSurface: (surface) => { opened.push(surface) },
+      ...(layout === "phone" ? { stack: chatStack({ project: "Phone project", machine: "Phone machine" }) } : {}),
+    }
+    insert(root, createComponent(ClientContext.Provider, {
+      value: context,
+      get children() {
+        return createComponent(Toolbar, { wide: layout === "wide", rail: { collapsed: layout === "folded", toggle() {} } })
+      },
+    }))
+    const setBudget = (budget: BudgetSummary) => { setCurrent((value) => ({ ...value, budget })) }
+    const readings = () => withClass(root, "toolbar-reading-list")?.children ?? []
+    const shown = () => readings().filter((node) => !isOut(node))
+    const more = () => withClass(root, "toolbar-more")
+    const fire = (node: FixtureNode | undefined, handler: string, event: FixtureEvent = {}) => {
+      const listener = node?.properties[handler]
+      if (typeof listener !== "function") throw new Error(`No ${handler} on the control`)
+      listener({ currentTarget: node, target: node, ...event })
+    }
+    /** The pointer events of one gesture on `node`, over a list whose entries are 100 wide. */
+    const pointer = (node: FixtureNode, pointerType: string) => {
+      const list = withClass(root, "toolbar-reading-list")
+      const base = { pointerId: 1, pointerType, button: 0, clientY: 0 }
+      for (const [index, entry] of readings().entries()) entry.getBoundingClientRect = () => ({ top: 0, bottom: 20, height: 20, width: 100, left: index * 100, right: index * 100 + 100 })
+      return {
+        down: (clientX: number) => { fire(node, "onPointerDown", { ...base, clientX }); fire(list, "onPointerDown", { ...base, clientX }) },
+        move: (clientX: number) => fire(list, "onPointerMove", { ...base, clientX, buttons: 1 }),
+        up: (clientX: number) => { fire(list, "onPointerUp", { ...base, clientX }); fire(node, "onClick", { detail: 1 }) },
+      }
+    }
+    return {
+      dispose() {
+        dispose()
+        if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument)
+        else Reflect.deleteProperty(globalThis, "document")
+      },
+      opened, invoked, links, changes, pointer, readings, more, isOut,
+      requests: scripted,
+      setBudget,
+      setFrame({ modules, ...fields }: Omit<Partial<ClientViewState>, "modules"> & { readonly modules?: Partial<ClientViewState["modules"]> }) {
+        setCurrent((value) => ({ ...value, ...fields, modules: { ...value.modules, ...modules } }))
+      },
+      /** Lists 50 more chats before the open one. Returns how often a row's id was read since then. */
+      countRowReads() {
+        let reads = 0
+        const counted = (id: string) => Object.defineProperty(fakeSessionSummary({ id, kind: "chat", title: id }), "id", { get: () => { reads += 1; return id } })
+        const sessions = [...Array.from({ length: 50 }, (_, index) => counted(`other-${index}`)), counted("session-a")]
+        setCurrent((value) => ({ ...value, sessions }))
+        assert.ok(reads > 0, "the header finds its chat in the list")
+        reads = 0
+        return () => reads
+      },
+      setHeader(ids: readonly string[]) { setCurrent((value) => ({ ...value, settings: withHeader(ids) })) },
+      async answerSetting(saved: boolean) { answerSetting(saved); await settle() },
+      /** Gives the name and the readings `width` to share. A character is 8 wide. */
+      setRoom(width: number) {
+        const fit = withClass(root, "toolbar-fit")
+        if (fit) fit.properties.rectWidth = width
+        resizeElements()
+      },
+      hidden: () => context.header.hidden[0](),
+      reading: (label: string) => readings().find((node) => String(node.properties["aria-label"]).startsWith(label)),
+      texts: () => shown().map((node) => node.children.map(textContent).filter(Boolean).join(" ")),
+      order: (node: FixtureNode) => new Map(Object.entries(node.properties.style ?? {})).get("order"),
+      click: (node: FixtureNode | undefined) => fire(node, "onClick", { detail: 1 }),
+      press: (node: FixtureNode | undefined, key: string) => fire(node, "onKeyDown", { key, preventDefault() {}, stopPropagation() {} }),
+      popoverOwner: () => withClass(root, "toolbar-readings"),
+      moreRows: () => nodes(root).filter((node) => String(node.properties.class).split(" ").includes("toolbar-more-row")),
+      /** Lists `count` chats that need the person, which the header counts. */
+      setNeedsYou(count: number) { setCurrent((value) => ({ ...value, needsYou: { rows: [], unread: new Set(), count } })) },
+      needs: () => withClass(root, "toolbar-needs"),
+      setLocation(executionCwd: string | undefined, git: ClientViewState["git"]) { setCurrent((value) => ({ ...value, executionCwd, git })) },
+      location: () => withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location"),
+      locationText: () => {
+        const location = withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location")
+        return location === undefined ? undefined : textContent(location)
+      },
+      setSession(sessionId: string, budget: BudgetSummary = LOADING_BUDGET) { setCurrent((value) => ({ ...value, budget, sessionId })) },
+      setUpdate(status: UpdateStatus) { setCurrent((value) => ({ ...value, update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status } })) },
+      updateChip: () => withClass(root, "connection-update"),
+      /** The update chip's words, or undefined while the toolbar shows no chip. */
+      updateChipText: () => {
+        const chip = withClass(root, "connection-update")
+        return chip === undefined ? undefined : textContent(chip)
+      },
+      controls: () => nodes(root).filter((node) => node.tag === "button"),
+      text: () => textContent(root),
+      contextButton: () => withClass(root, "context-ring"),
+      contextText: () => textContent(withClass(root, "context-ring") ?? root),
+      contextPopover: () => nodes(root).find((node) => node.properties["aria-label"] === "Context" && node.properties.role === "dialog"),
+      compactContext() {
+        fire(nodes(root).find((node) => node.tag === "button" && textContent(node) === "Compact now"), "onClick")
+      },
+      compactions: () => compactions,
+      async answerCompaction() {
+        answerCompaction()
+        await settle()
+      },
+      stableControl: () => withClass(root, "toolbar-rail"),
+    }
+  })
+}
+
+/** Mounts the toolbar over the real actions layer, wide or as the phone's
+ *  chat screen, whose session holds every Close, Delete, and Rename until
+ *  `release`. The panel starts them, so no session row is on screen. */
+export function mountToolbarActing(layout: "wide" | "phone") {
+  return createRoot((dispose) => {
+    const idle = frame()
+    const held: (() => void)[] = []
+    const hold = () => new Promise<void>((resolve) => { held.push(resolve) })
+    const owner = fakeClientActions({}, fakeRuntimeSession({ sessionId: "session-a", close: hold, remove: hold, rename: hold }))
+    const value: ClientContextValue = { ...fakeClient({ state: () => idle, actions: owner }), ...(layout === "phone" ? { stack: chatStack(undefined) } : {}) }
+    const root = createElement("root")
+    insert(root, createComponent(ClientContext.Provider, {
+      value,
+      get children() { return createComponent(Toolbar, { wide: layout === "wide" }) },
+    }))
+    return {
+      actions: owner,
+      dispose,
+      release: async () => {
+        for (const resolve of held.splice(0)) resolve()
+        for (let index = 0; index < 12; index += 1) await Promise.resolve()
+      },
+      /** Whether the open chat's title reads working. */
+      titleBusy: () => withClass(root, "toolbar-title")?.properties["aria-busy"] === true,
+    }
+  })
+}

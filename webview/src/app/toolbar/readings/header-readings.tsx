@@ -1,0 +1,171 @@
+import { Key } from "@solid-primitives/keyed"
+import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js"
+
+import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
+import { countThatFit, type HeaderRow } from "../../../../../src/protocol/client/session/header/header-composition.js"
+import { actionKey } from "../../../client/action-key.js"
+import { useClient } from "../../client-context.js"
+import { keyedRows } from "../../controls/keyed-rows.js"
+import { ContextExplanation, ContextRing, contextRingClass } from "./context-reading.js"
+import { createReorder } from "./reorder.js"
+
+/** The part of the chat header that shares its room: the chat's name in
+ *  `children`, then the readings that the person chose.
+ *
+ *  The readings leave the name the width that its `flex-basis` in the
+ *  stylesheet states. They take the rest in order, and the first that does not fit goes behind
+ *  one control with every reading after it (PI-INTERACTION-233). A reading left
+ *  out stays mounted and hidden, so it keeps its node and can be measured. */
+export function HeaderReadings(props: { readonly children: JSX.Element }) {
+  const client = useClient()
+  const { rows, statistics, move } = client.header
+  const drawn = createMemo(() => rows().chosen.filter(({ parts }) => parts.length > 0))
+  const context = () => { const budget = statistics()?.context; return budget && contextGaugeCopy(budget) }
+
+  let fit: HTMLElement | undefined
+  let name: HTMLElement | undefined
+  let more: HTMLButtonElement | undefined
+  const elements = new Map<string, HTMLButtonElement>()
+  const [count, setCount] = createSignal(0)
+  const hidden = createMemo(() => drawn().slice(count()))
+  const measure = () => {
+    if (fit === undefined || name === undefined || more === undefined) return
+    const width = (element: HTMLElement | undefined) => element?.getBoundingClientRect().width ?? 0
+    // oxlint-disable-next-line unicorn/prefer-number-coercion -- boundary: a computed CSS length carries a unit suffix that only parseFloat skips
+    const nameWidth = Number.parseFloat(fit.ownerDocument.defaultView!.getComputedStyle(name).flexBasis) || 0
+    const widths = untrack(drawn).map(({ id }) => width(elements.get(id)))
+    const room = width(fit) - nameWidth
+    const all = countThatFit(widths, room)
+    setCount(all === widths.length ? all : countThatFit(widths, room - width(more)))
+  }
+  // `fit` takes its size from its siblings and never from what it shows, so
+  // the count that a measurement sets cannot ask for another measurement.
+  let observer: ResizeObserver | undefined
+  const observe = (element: HTMLElement) => {
+    observer ??= new (element.ownerDocument.defaultView!).ResizeObserver(measure)
+    observer.observe(element)
+  }
+  onMount(() => { if (fit) observe(fit) })
+  onCleanup(() => observer?.disconnect())
+  createEffect(on(() => drawn().map(({ id }) => id).join(" "), measure))
+  createEffect(on(hidden, (left) => client.header.hidden[1](left.map(({ id }) => id))))
+
+  const [open, setOpen] = createSignal<"context" | "more">()
+  const available = createMemo(() => ({ context: context() !== undefined, more: hidden().length > 0 }))
+  createEffect(on(available, (can) => { const shown = untrack(open); if (shown && !can[shown]) setOpen(undefined) }))
+  let popoverOwner: HTMLElement | undefined
+  createEffect(() => {
+    if (open() === undefined) return
+    const outside = (event: PointerEvent) => { if (!(event.target instanceof Node && popoverOwner?.contains(event.target))) setOpen(undefined) }
+    document.addEventListener("pointerdown", outside)
+    onCleanup(() => document.removeEventListener("pointerdown", outside))
+  })
+  const toggle = (popover: "context" | "more") => setOpen((shown) => (shown === popover ? undefined : popover))
+
+  const run = ({ action }: HeaderRow) => {
+    switch (action?.kind) {
+      case "context": toggle("context"); return
+      case "command": client.actions.invokeCommand(action.id); return
+      case "surface": client.openSurface(action.id); return
+      case "link": client.actions.openExternal(action.url)
+    }
+  }
+  const busy = ({ action }: HeaderRow) => {
+    const { sessionId } = client.state()
+    if (action?.kind === "context") return client.actions.working(actionKey("compact", sessionId))
+    return action?.kind === "command" && client.actions.commandWorking(sessionId, action.id)
+  }
+  const reorder = createReorder({
+    axis: "x",
+    ids: () => rows().chosen.map(({ id }) => id),
+    element: (id) => (hidden().some((row) => row.id === id) ? undefined : elements.get(id)),
+    move,
+  })
+
+  const Reading = (reading: { readonly row: Accessor<HeaderRow>; readonly index: Accessor<number> }) => {
+    const { row } = reading
+    const { id } = untrack(row)
+    const isContext = id === "context"
+    const described = () => {
+      const copy = isContext ? context() : undefined
+      if (isContext) return copy === undefined ? "Context totals loading" : `Context usage ${Math.round(copy.used * 100)}%. ${copy.reading}`
+      return `${row().label}: ${row().words}`
+    }
+    const tooltip = () => {
+      if (reorder.held(id) || (isContext && open() === "context")) return undefined
+      return isContext && context() !== undefined ? `${context()?.reading}\nClick for context details.` : described()
+    }
+    onCleanup(() => {
+      const element = elements.get(id)
+      elements.delete(id)
+      if (element) observer?.unobserve(element)
+    })
+    return (
+      <button
+        type="button"
+        ref={(element) => { elements.set(id, element); observe(element) }}
+        class={`toolbar-reading ${isContext ? contextRingClass(context()) : ""}`}
+        classList={{ "reading-out": reading.index() >= count(), "reading-held": reorder.held(id) }}
+        style={{ order: reorder.order(id) }}
+        title={tooltip()}
+        aria-label={described()}
+        aria-disabled={row().action === undefined || undefined}
+        tabindex={row().action === undefined ? -1 : 0}
+        aria-expanded={isContext && open() === "context" ? "true" : undefined}
+        aria-busy={busy(row()) || undefined}
+        // A sideways swipe of a finger moves between screens, so only a mouse drags here.
+        onPointerDown={(event) => { if (event.pointerType === "mouse") reorder.press(id, event) }}
+        onClick={(event) => { if (!reorder.endsDrag(event)) run(row()) }}
+      >
+        <Show when={isContext} fallback={
+          <Index each={row().parts}>{(part) => <span class={`reading-${part().tone ?? "plain"}`}>{part().text}</span>}</Index>
+        }><ContextRing copy={context()} /></Show>
+      </button>
+    )
+  }
+
+  return (
+    <div class="toolbar-fit" ref={(element) => { fit = element }}>
+      <div class="toolbar-name" ref={(element) => { name = element }}>{props.children}</div>
+      <div class="toolbar-readings" ref={(element) => { popoverOwner = element }} onKeyDown={(event) => {
+        if (event.key !== "Escape" || open() === undefined) return
+        event.preventDefault()
+        event.stopPropagation()
+        const trigger = open() === "context" && !hidden().some(({ id }) => id === "context") ? elements.get("context") : more
+        setOpen(undefined)
+        trigger?.focus()
+      }}>
+        <div class="toolbar-reading-list" {...reorder.list} ref={(parent) => keyedRows(parent, drawn, ({ id }) => id, (row, index) => <Reading row={row} index={index} />)} />
+        <button
+          type="button"
+          ref={(element) => { more = element }}
+          class="toolbar-reading toolbar-more"
+          classList={{ "reading-out": hidden().length === 0 }}
+          title={open() === "more" ? undefined : "More header readings"}
+          aria-label="More header readings"
+          aria-haspopup="dialog"
+          aria-expanded={open() === "more"}
+          onClick={() => toggle("more")}
+        >⋯</button>
+        <Show when={open() === "context" && context()}>
+          {(copy) => <ContextExplanation copy={copy()} compact={() => { setOpen(undefined); client.actions.compact() }} />}
+        </Show>
+        <Show when={open() === "more"}>
+          <div class="context-popover toolbar-more-list" role="dialog" aria-label="More header readings">
+            <Key each={hidden()} by="id">{(row) => (
+              <button type="button" class="toolbar-more-row" aria-disabled={row().action === undefined || undefined} aria-busy={busy(row()) || undefined}
+                onClick={() => {
+                  if (row().action === undefined) return
+                  setOpen(undefined)
+                  run(row())
+                }}>
+                <span>{row().label}</span><span class="toolbar-more-value">{row().words}</span>
+              </button>
+            )}</Key>
+            <button type="button" class="toolbar-more-row toolbar-more-edit" onClick={() => { setOpen(undefined); client.openSurface("header") }}>Edit header</button>
+          </div>
+        </Show>
+      </div>
+    </div>
+  )
+}

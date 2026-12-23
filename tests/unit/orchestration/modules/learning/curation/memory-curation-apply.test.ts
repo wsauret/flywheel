@@ -103,7 +103,7 @@ describe("applyMemoryCuration", () => {
       { op: "delete", entry: "p3", reason: "Stale." },
     ])
 
-    expect(await applyMemoryCuration(deps(), { proposalId: id, chosen: [1, 2], moved: [] })).toEqual({ kind: "applied", written: ["project"], leftInMemory: [{ operation: 1, destination: "instruction file AGENTS.md", entry: "Release notes come from commits." }] })
+    expect(await applyMemoryCuration(deps(), { proposalId: id, chosen: [1, 2], moved: [] })).toEqual({ kind: "applied", written: ["project"], leftInMemory: [1] })
     expect(entries("project")).toEqual(["Run bun test for unit tests.", "Unit tests run with bun.", "Release notes come from commits."])
   })
 

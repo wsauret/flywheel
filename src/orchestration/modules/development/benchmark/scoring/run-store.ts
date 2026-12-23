@@ -1,10 +1,7 @@
-import { join } from "node:path";
 import { Schema } from "effect";
 import { BENCHMARK_MODES } from "../catalog.js";
 import type { ImplementCandidate } from "./implement-scoring.js";
 import { CheckGradeSchema, LegacyAcceptanceFields } from "../implement-task/check-grade.js";
-import { createJsonLinesLedger, readJsonFile } from "../campaign/json-lines.js";
-import { realDirectoryUnder } from "../campaign/paths.js";
 import { BenchmarkAccountingSchema, BenchmarkCampaignIdentitySchema } from "../accounting/evidence.js";
 
 // Stored records are decoded with onExcessProperty: "error" so a record from
@@ -33,8 +30,7 @@ const RunConfigSchema = Schema.Struct({
   personaGuidanceIdentity: Schema.String,
   judgeIdentity: Schema.String,
   // The judge model and effort the campaign scores with. Absent when the campaign
-  // has no judge seat (a solo research run) or was created before 2026-11-10,
-  // when the judge was not recorded; such a judgeIdentity hashes the rubric alone.
+  // has no judge seat (a solo research run).
   judge: Schema.optionalKey(Schema.Struct({ model: Schema.String, effort: Schema.String })),
   scoringVersion: Schema.String,
   // The source the campaign started on. Campaigns created before 2026-10-26 recorded none; that is permanent
@@ -96,8 +92,8 @@ const AttemptTerminalSchema = Schema.Union([
 ]);
 
 /** One terminal cell that produced no run record, whether it failed, timed out,
- *  or was stopped. runs.jsonl stays the completion authority and never carries a
- *  failure; attempts.jsonl is the sole accounting authority for what did not
+ *  or was stopped. A run record is the completion authority and never carries a
+ *  failure; attempt records are the sole accounting authority for what did not
  *  settle, so a resumed run reports every cell whose work was spent without a
  *  result. An attempt creates no completion key, so --resume retries its cell, except an implementer attempt that hit
  *  its time limit: that is a scored cell (isScoredAttempt), which a resume keeps and never runs again. */
@@ -133,10 +129,10 @@ const JudgeScoreIdentitySchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("research-score"), variant: Schema.String, task: Schema.String, repeat: RepeatSchema }),
 ]);
 
-/** One logical judge call. judge-attempts.jsonl is the sole accounting
- *  authority for what benchmark judging itself cost: every call settles here,
- *  whether or not it produced a score. scores.jsonl stays the authority for
- *  scoring completion, so a successful call writes to both. */
+/** One logical judge call. These records are the sole accounting authority for
+ *  what benchmark judging itself cost: every call settles as one, whether or
+ *  not it produced a score. A score record is the authority for scoring
+ *  completion, so a successful call writes both. */
 const JudgeAttemptRecordSchema = Schema.Struct({
   kind: Schema.Literal("judge-attempt"),
   attemptId: Schema.String,
@@ -163,9 +159,7 @@ export const ReviewScoreSchema = Schema.Struct({
   caught: Schema.Array(Schema.String),
   uncertain: Schema.Array(Schema.String),
   unsupportedFindingCount: Schema.Int,
-  // Remove after 2027-11-10: persona-v2 review scores did not ask the judge for
-  // severity, so they carry no count; a report shows it as not measured.
-  unsupportedSevereFindingCount: Schema.optionalKey(Schema.Int),
+  unsupportedSevereFindingCount: Schema.Int,
 });
 const TrapVerdictSchema = Schema.Struct({
   id: Schema.String,
@@ -257,9 +251,7 @@ export type JudgeTerminal = typeof JudgeTerminalSchema.Type;
 export type ScoreRecord = typeof ScoreRecordSchema.Type;
 export type ResearchScore = typeof ResearchScoreSchema.Type;
 
-const decodeConfig = Schema.decodeUnknownSync(RunConfigSchema, { onExcessProperty: "error" });
-
-/** Shared record contracts for the historical split ledgers and the persona campaign ledger. */
+/** The record contracts of the persona campaign ledger. */
 export const PersonaRecordSchemas = {
   config: RunConfigSchema,
   run: AgentRunRecordSchema,
@@ -304,8 +296,7 @@ export interface RunStore {
   loadConfig(): Promise<RunConfig>;
   loadRuns(): Promise<AgentRunRecord[]>;
   loadAttempts(): Promise<AttemptRecord[]>;
-  /** Every judge call this results directory has settled. A directory written
-   *  before the ledger existed reports none. */
+  /** Every judge call this results directory has settled. */
   loadJudgeAttempts(): Promise<JudgeAttemptRecord[]>;
   loadScores(): Promise<ScoreRecord[]>;
   appendRun(record: AgentRunRecord): Promise<void>;
@@ -317,115 +308,9 @@ export interface RunStore {
   writeArtifact(name: string, text: string): Promise<void>;
 }
 
-export interface ReadOnlyRunEvidence {
-  readonly directory: string;
-  loadConfig(): Promise<RunConfig>;
-  loadRuns(): Promise<AgentRunRecord[]>;
-  loadAttempts(): Promise<AttemptRecord[]>;
-  loadJudgeAttempts(): Promise<JudgeAttemptRecord[]>;
-  loadScores(): Promise<ScoreRecord[]>;
-}
-
 /** Which results directory a store reads and writes, and the root it must stay
  *  inside. The benchmark catalog owns that root; nothing else derives one. */
 export interface RunStoreLocation {
   readonly resultsRoot: string;
   readonly directory: string;
-}
-
-const DIRECTORY_LABEL = "The benchmark results directory";
-
-/** Strictly reads a historical split-ledger campaign (run-config.json beside one
- *  JSON Lines file per record kind) without creating, repairing, or writing any
- *  artifact. Nothing writes this format any more; new evidence goes to the
- *  persona campaign ledger. */
-export async function openReadOnlyRunEvidence(location: RunStoreLocation): Promise<ReadOnlyRunEvidence> {
-  const directory = await realDirectoryUnder(location.resultsRoot, location.directory, DIRECTORY_LABEL);
-  const resolvedPath = async (name: string): Promise<string> => join(await realDirectoryUnder(location.resultsRoot, location.directory, DIRECTORY_LABEL), name);
-  const runs = createJsonLinesLedger(resolvedPath.bind(undefined, "runs.jsonl"), AgentRunRecordSchema, "reject");
-  const attempts = createJsonLinesLedger(resolvedPath.bind(undefined, "attempts.jsonl"), AttemptRecordSchema, "reject");
-  const judgeAttempts = createJsonLinesLedger(resolvedPath.bind(undefined, "judge-attempts.jsonl"), JudgeAttemptRecordSchema, "reject");
-  const scores = createJsonLinesLedger(resolvedPath.bind(undefined, "scores.jsonl"), ScoreRecordSchema, "reject");
-  const loadConfig = async (): Promise<RunConfig> => {
-    const path = await resolvedPath("run-config.json");
-    const text = await readJsonFile(path);
-    if (text === undefined) throw new Error(`Missing run config: ${path}`);
-    return decodeConfig(JSON.parse(text));
-  };
-  const validated = Promise.all([
-    loadConfig(),
-    runs.load(),
-    attempts.load(),
-    judgeAttempts.load(),
-    scores.load(),
-  ]).then(([config, runRows, attemptRows, judgeAttemptRows, scoreRows]) => {
-    const variants = new Map(config.variants.map((variant) => [variant.id, variant]));
-    if (variants.size !== config.variants.length) throw new Error("Duplicate benchmark variant IDs in persisted config");
-    const assertCell = (row: { persona: string; mode: string; variant: string; model?: string; effort?: string; task: string; repeat: number }): void => {
-      const variant = variants.get(row.variant);
-      if (row.persona !== config.persona || row.mode !== config.mode) throw new Error("Benchmark ledger persona or mode does not match its campaign config");
-      if (!variant || row.model !== variant.model || row.effort !== variant.effort) throw new Error(`Benchmark ledger variant identity does not match config: ${row.variant}`);
-      if (row.repeat >= config.repeats) throw new Error(`Benchmark ledger repeat is outside configured range: ${row.repeat}`);
-    };
-    const runKeys = new Set<string>();
-    for (const row of runRows) {
-      assertCell(row);
-      const key = runKey(row);
-      if (runKeys.has(key)) throw new Error(`Duplicate completed benchmark cell: ${key}`);
-      runKeys.add(key);
-    }
-    const attemptIds = new Set<string>();
-    for (const row of attemptRows) {
-      assertCell(row);
-      if (attemptIds.has(row.attemptId)) throw new Error(`Duplicate benchmark attempt: ${row.attemptId}`);
-      attemptIds.add(row.attemptId);
-    }
-    const assertScoreIdentity = (score: JudgeScoreIdentity): void => {
-      const allowed = config.mode === "research"
-        ? score.kind === "pair-score" || score.kind === "research-score"
-        : config.mode === "reviewer"
-          ? score.kind === "review-score"
-          : score.kind === "pair-score" || score.kind === "trap-score";
-      if (!allowed) throw new Error(`Judge score kind ${score.kind} is not valid for campaign mode ${config.mode}`);
-      if (score.kind === "pair-score") {
-        if (score.slotA === score.slotB) throw new Error("Judge pair must reference two distinct completed run cells");
-        if (!runKeys.has(runKey({ variant: score.slotA, task: score.task, repeat: score.repeat }))
-          || !runKeys.has(runKey({ variant: score.slotB, task: score.task, repeat: score.repeat }))) {
-          throw new Error("Judge pair must reference two distinct completed run cells");
-        }
-      } else if (!runKeys.has(runKey(score))) {
-        throw new Error(`Judge score must reference an exact completed run cell: ${runKey(score)}`);
-      }
-    };
-    const judgeAttemptIds = new Set<string>();
-    for (const row of judgeAttemptRows) {
-      if (row.persona !== config.persona || row.mode !== config.mode) throw new Error("Judge attempt persona or mode does not match its campaign config");
-      assertScoreIdentity(row.score);
-      if (judgeAttemptIds.has(row.attemptId)) throw new Error(`Duplicate judge attempt: ${row.attemptId}`);
-      judgeAttemptIds.add(row.attemptId);
-    }
-    const scoreKeys = new Set<string>();
-    for (const row of scoreRows) {
-      if (row.persona !== config.persona || row.mode !== config.mode) throw new Error("Score persona or mode does not match its campaign config");
-      const identity: JudgeScoreIdentity = row.kind === "pair-score"
-        ? { kind: "pair-score", task: row.verdict.task, repeat: row.verdict.repeat, slotA: row.verdict.slotA, slotB: row.verdict.slotB }
-        : { kind: row.kind, variant: row.score.variant, task: row.score.task, repeat: row.score.repeat };
-      assertScoreIdentity(identity);
-      if (row.kind === "pair-score" && row.verdict.winner !== "tie" && row.verdict.winner !== row.verdict.slotA && row.verdict.winner !== row.verdict.slotB) {
-        throw new Error(`Pair score winner is not one of its slots: ${row.verdict.winner}`);
-      }
-      const key = scoreRecordIdentityKey(row);
-      if (scoreKeys.has(key)) throw new Error(`Duplicate successful benchmark score: ${key}`);
-      scoreKeys.add(key);
-    }
-    return { config, runRows, attemptRows, judgeAttemptRows, scoreRows };
-  });
-  return {
-    directory,
-    async loadConfig() { return (await validated).config; },
-    async loadRuns() { return (await validated).runRows; },
-    async loadAttempts() { return (await validated).attemptRows; },
-    async loadJudgeAttempts() { return (await validated).judgeAttemptRows; },
-    async loadScores() { return (await validated).scoreRows; },
-  };
 }

@@ -33,7 +33,7 @@ it("a subagent keeps its persona while initializing and reveals its full card wh
     initial,
     { ...initial, description: "Read the files and report", model: "gpt-6-astra high" },
     { ...initial, status: "active", linkUri: "flywheel://session/child", activeStartedAt: Date.now() },
-    { ...initial, status: "active", linkUri: "flywheel://session/child", model: "gpt-6-astra high", children: [{ kind: "tool", id: "read", name: "read", presentation: { name: "Read", detail: "preview.ts" }, status: "completed", timestamp: 1 }], totalToolCount: 1 },
+    { ...initial, status: "active", linkUri: "flywheel://session/child", model: "gpt-6-astra high", children: [{ kind: "tool", id: "read", name: "read", action: "file_read", presentation: { name: "Read", detail: "preview.ts" }, status: "completed", timestamp: 1 }], totalToolCount: 1 },
   ]
   for (const partial of partials) {
     setBlock(partial)

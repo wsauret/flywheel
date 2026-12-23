@@ -30,12 +30,14 @@ import { createSessionDetailPublisher } from "./session-detail-publisher.js"
 import { createBackgroundFollows } from "../../background/background-follows.js"
 import type { AccountUpdates } from "../../../update/account-updates.js"
 import { createGitProjection } from "../../projections/changes/git-projection.js"
+import { createClientPlaces, type ClientPlaces } from "../../projections/client-places.js"
 import { createWaitingSessionsProjection } from "../../projections/waiting-sessions-projection.js"
 import { createUnreadChatsProjection } from "../../projections/unread-chats-projection.js"
 import { isUnreadChatsMutation } from "../../../../protocol/session/unread-protocol-types.js"
 import { replaceOwnedCatalogErrors } from "./catalog-error-ownership.js"
 import { dispatchProjectInterrupt, type ProjectInterruptOptions } from "./project-control-interrupt.js"
 import { gitCursor } from "../../../../protocol/git/git-protocol-types.js"
+import { repeatsOnConnection } from "../../../../protocol/modules.js"
 
 /** The account's update coordinator, as one project serves it. */
 export type ProjectUpdates = Pick<AccountUpdates, "status" | "setAutoInstall" | "subscribe">
@@ -85,6 +87,10 @@ export interface ProjectControlClientOptions extends ProjectInterruptOptions {
   /** Public client demand starts optional presentation work only after the
    * transport can deliver its result. */
   readonly onPublicSubscriptionChange?: (active: boolean) => void
+  /** Told when a client asks for an action, before it is served. What a
+   *  client sends by itself does not count, so an attached client that nobody
+   *  uses stays silent however often it reconnects. */
+  readonly onClientAction?: () => void
   /** Update state is account-wide: this facade answers it from the account's
    *  one coordinator and publishes each view it hears, and never asks the
    *  executor (ARCH-PROTOCOL-043). */
@@ -122,6 +128,8 @@ export interface ProjectControlClient extends RuntimeClient {
   /** The connection ended. Its session holds wait out their grace, and its
    *  detail holds end at once. */
   disconnect(connection: SessionHolder): void
+  /** Where the clients of this project look, for a service that works only while they do. */
+  readonly places: ClientPlaces
 }
 
 /** A query's options, and the connection that sent it. */
@@ -180,6 +188,10 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   const tasks = new Set<Promise<void>>()
   const closed = Promise.withResolvers<void>()
   let closing = false
+  const attachmentChanged = (active: boolean) => {
+    options.onPublicSubscriptionChange?.(active)
+    places.changed()
+  }
   let errors: readonly SessionCatalogError[] = []
   let unsubscribeExecutor: (() => void) | undefined
   let unsubscribeRecovery: (() => void) | undefined
@@ -189,17 +201,21 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   // shows is held, so its catalog row carries the admission its detail read
   // found, and a root chat surface reads it from that row (C5).
   const admissions = new Map<string, SessionRow>()
-  const git = createGitProjection({ projectRoot: options.directories.projectRoot, publish: bus.publish })
+  const git = createGitProjection({ projectRoot: options.directories.projectRoot, publish: (patch) => { bus.publish(patch); places.changed() } })
   const waitingSessions = createWaitingSessionsProjection({ reader: state, onStored: state.onStored, bus })
   const unreadChats = createUnreadChatsProjection<SessionHolder>({ reader: state, readNewest: (...args) => readNewestPerAggregate(state, ...args), writer: state.writer, onStored: state.onStored, bus })
+  const places = createClientPlaces({ git, attached: () => listeners.size > 0, present: unreadChats.present })
   const details = createSessionDetailPublisher({
     state, bus, own, closing: () => closing,
     read: (sessionId) => queryRaw({ type: "sessionDetail", sessionId }),
     // A close never waits for totals that a rebuild has not finished.
     totalsReady: (sessionId) => Promise.race([fromHistory(() => options.history.waitForTotals([sessionId])).then(() => {}), closed.promise]),
     onRead: (sessionId, row) => {
+      const held = git.directoryOf(sessionId)
       if (row) git.holdSession(sessionId, row.executionCwd)
       else git.releaseSession(sessionId)
+      // A session can move between directories that are already held, which publishes no Git change.
+      if (git.directoryOf(sessionId) !== held) places.changed()
       admit(sessionId, row)
     },
     onReleased: (sessionId) => { admissions.delete(sessionId); git.releaseSession(sessionId) },
@@ -617,11 +633,36 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     return result && typeof result === "object" && "snapshotPosition" in result ? { ...result, snapshotPosition } : result
   }
 
+  // The connections that reported a presence. A client repeats its report on
+  // each new connection by itself, so only a later one says that a person moved.
+  const reportedPresence = new WeakSet<SessionHolder>()
+  /** Whether `command` asks for something, rather than states again on a new
+   *  connection what its client holds or waits for, or lets go of it. */
+  function isClientAction(command: FrontendMutation, connection: SessionHolder | undefined): boolean {
+    switch (command.type) {
+      case "session.activate":
+      case "session.release":
+      case "session_detail.release":
+      case "background.release":
+      case "session.claim_composer_returns":
+        return false
+      case "chat.presence": {
+        if (connection === undefined) return false
+        const moved = reportedPresence.has(connection)
+        reportedPresence.add(connection)
+        return moved
+      }
+      default:
+        return !repeatsOnConnection(command)
+    }
+  }
+
   const pausedWithoutRestart = () => options.executionPaused?.() && !options.restartScheduled?.()
 
   function dispatch<C extends FrontendMutation>(command: C, connection?: SessionHolder): Promise<MutationResult<C>>
   async function dispatch(command: FrontendMutation, connection?: SessionHolder): Promise<MutationResult<FrontendMutation>> {
     if (closing) throw new Error("Project control client is closed")
+    if (isClientAction(command, connection)) options.onClientAction?.()
     // Holds change before the first await, so a release that a connection
     // sends right after its activation always finds the hold.
     if (command.type === "session.release" || command.type === "session_detail.release") {
@@ -636,7 +677,11 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     }
     if (command.type === "session.activate") return activate(command, connection)
     // Read state is the account's own and never reaches the executor (ARCH-SESSIONS-052).
-    if (isUnreadChatsMutation(command)) return unreadChats.dispatch(command, connection)
+    if (isUnreadChatsMutation(command)) {
+      const answer = unreadChats.dispatch(command, connection)
+      if (command.type === "chat.presence") places.changed()
+      return answer
+    }
     if (options.accountModules?.owns(command)) return options.accountModules.mutate(command)
     if (command.type === "settings.set_update_auto_install") return settingsWriteResult(await options.updates.setAutoInstall(command.expected, command.value))
     if (command.type === "service.restart") return options.service.restart()
@@ -698,17 +743,19 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       details.drop(connection)
       backgroundFollows.drop(connection)
       unreadChats.disconnect(connection)
+      places.changed()
     },
+    places,
     subscribe(listener) {
       if (closing) throw new Error("Project control client is closed")
       const first = listeners.size === 0
       listeners.add(listener)
       bus.addListener(listener)
-      if (first) options.onPublicSubscriptionChange?.(true)
+      if (first) attachmentChanged(true)
       return () => {
         listeners.delete(listener)
         bus.removeListener(listener)
-        if (listeners.size === 0) options.onPublicSubscriptionChange?.(false)
+        if (listeners.size === 0) attachmentChanged(false)
       }
     },
     async close() {
@@ -732,7 +779,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       const hadListeners = listeners.size > 0
       for (const listener of listeners) bus.removeListener(listener)
       listeners.clear()
-      if (hadListeners) options.onPublicSubscriptionChange?.(false)
+      if (hadListeners) attachmentChanged(false)
       // A not-yet-ready executor belongs to the account owner, not this facade.
       await Promise.all(tasks)
       await catalogWork.settled()

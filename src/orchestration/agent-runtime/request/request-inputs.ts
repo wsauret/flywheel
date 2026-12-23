@@ -2,13 +2,12 @@
  * The inputs of a run's requests: what a send's loop and a pre-start's preparation both read. Building them
  * resolves the model selection and its route, reads the environment, the instructions, and memory, plans the tools,
  * and builds the system prompt, the turn reminders, the request context, and the conversation's seed. The resources
- * of a send's turn (usage, request audit, the checkpoint notes' legacy import, lifecycle hooks) are built around them
- * in runtime-assembly.ts.
+ * of a send's turn (usage, request audit, lifecycle hooks) are built around them in runtime-assembly.ts.
  */
 
 import { liveExecutionCwd } from "../types.js";
 import { Effect, Scope } from "effect";
-import { resolveConversationResources } from "../../session/conversation-records/conversation-resources.js";
+import { conversationScratchDir } from "../../session/conversation-records/conversation-resources.js";
 import { ownedCommandRunner } from "../../../infra/owned-command.js";
 import { loadEngineeringDoctrine, loadSystemPrompt } from "../../../infra/definitions/agent-assets/system-prompt.js";
 import { canonicalize } from "../../../infra/providers/canonical-name.js";
@@ -50,7 +49,7 @@ import { ProviderRuntimeCache, providerRuntimeRoutingKey, providerRuntimeServing
 import { createRuntimeRequestAudit, type RuntimeConversation } from "./runtime-conversation.js";
 import { withTurnRequestScope } from "./usage/turn-request-model-client.js";
 import { modelRequestRoute } from "./active-request-context.js";
-import { assembleInitialRequestContextWithSessionNotes, createRuntimeSessionNotes, importLegacyRuntimeSessionNotes } from "./runtime-session-notes.js";
+import { assembleInitialRequestContextWithSessionNotes, createRuntimeSessionNotes } from "./runtime-session-notes.js";
 import { resolveCapturedRole } from "../../config/models/role-resolution.js";
 import { ModelUnavailable } from "../llm/routing/runtime-errors.js";
 import { AllCandidatesExhaustedError } from "../llm/errors.js";
@@ -116,9 +115,6 @@ interface AssembledRequestInputs {
   readonly moduleRuntimes: ModuleRuntimes;
   readonly checkpoint: AgentLoopOptions["checkpoint"];
   readonly scratchDir: string | undefined;
-  /** Writes the checkpoint notes that a build before the checkpoint kept as files, once. A durable write, so only a
-   *  send's turn runs it. */
-  readonly importLegacyNotes: () => Promise<void>;
   /** Reloads memory and project instructions at the person's next turn. */
   readonly onPersonTurn: (() => void) | undefined;
 }
@@ -200,11 +196,10 @@ function notOfferedFailure(options: AgentOptions, model: string, listed: boolean
   });
 }
 
-/** What plans the tools of a run's requests: the run's source, its session identity, the shared state of its chat
- *  tree when it is tree-hosted, and its turn when it sends. */
+/** What plans the tools of a run's requests: the run's source, the shared state of its chat tree when it is
+ *  tree-hosted, and its turn when it sends. */
 interface RunToolsSource {
   readonly input: Omit<RequestInputsSource, "providerRuntimeCache" | "providerSessionLifetime" | "runScope">;
-  readonly runtimeIdentity: Awaited<ReturnType<NonNullable<RuntimeToolSurfaces["sessions"]>["identity"]>> | undefined;
   readonly tree: SharedTree | undefined;
   readonly turn?: TurnHooks;
   /** The serving model that the module runtimes read; absent for a capability plan. */
@@ -228,7 +223,7 @@ function treeCaptureOf(options: RunnableAgentOptions): SharedTreeCapture {
   return { modules: options.moduleSelection(), shellWriteGuard: config.shellWriteGuard, allowPersistentProcesses: config.allowPersistentProcesses, disabledTypes: disabledAgentTypes(config.moduleSections) };
 }
 
-async function runtimeIdentityOf(options: RunnableAgentOptions, sessionId: string | undefined): Promise<RunToolsSource["runtimeIdentity"]> {
+async function runtimeIdentityOf(options: RunnableAgentOptions, sessionId: string | undefined): Promise<Awaited<ReturnType<NonNullable<RuntimeToolSurfaces["sessions"]>["identity"]>> | undefined> {
   return sessionId && options.runtimeSurfaces.sessions ? await options.runtimeSurfaces.sessions.identity(sessionId) : undefined;
 }
 
@@ -286,7 +281,7 @@ function sameValue(left: unknown, right: unknown): boolean {
 /** Plans the tools of a run's requests: the one path that a send, a pre-start, and a capability plan
  *  (`planRunCapabilities`) take. It builds the run's module runtimes and its kernel for each request. */
 function runToolPlanner(source: RunToolsSource) {
-  const { input, runtimeIdentity, tree, turn } = source;
+  const { input, tree, turn } = source;
   const { options, definitions, conversation, createRunner } = input;
   const promptKind = promptKindForPurpose(options.purpose);
   const sessionId = conversation.sessionId;
@@ -306,7 +301,6 @@ function runToolPlanner(source: RunToolsSource) {
   // Dispatching a subagent starts work that outlives this turn, so it takes a
   // host that owns it. No owner, no dispatch surface.
   const dispatchOwner = registry.size > 0 ? background : undefined;
-  const resources = resolveConversationResources(options.sessionDir, conversation.aggregateId, review?.reviewRunId, runtimeIdentity?.importedResources);
   const checkpointOwner = conversation.requestAccounting?.owner ?? (sessionId ? { kind: "session" as const, sessionId } : undefined);
   const checkpointConversationId = review?.reviewRunId ?? conversation.aggregateId;
   const checkpoint = createRuntimeSessionNotes(options, checkpointConversationId, checkpointOwner);
@@ -399,7 +393,7 @@ function runToolPlanner(source: RunToolsSource) {
     });
     return { ...plan, kernel };
   };
-  return { planRequestTools, moduleRuntimesFor, moduleRuntimes, checkpoint, checkpointOwner, checkpointConversationId, resources };
+  return { planRequestTools, moduleRuntimesFor, moduleRuntimes, checkpoint };
 }
 
 /** What a capability plan reads: the run's options and conversation and the authorities that build its runs. */
@@ -420,7 +414,7 @@ export async function planRunCapabilities(input: RunCapabilitySource): Promise<C
   const treeRoot = runtimeIdentity?.rootSessionId ?? options.treeRootSessionId;
   const hold = sharesTreeHost(options.purpose) && treeRoot !== undefined ? holdSharedTree(treeRoot, () => treeCaptureOf(options)) : undefined;
   try {
-    const { planRequestTools } = runToolPlanner({ input, runtimeIdentity, tree: hold?.tree, serving: () => ({}) });
+    const { planRequestTools } = runToolPlanner({ input, tree: hold?.tree, serving: () => ({}) });
     const { requestModules } = requestModulesOf(options, hold?.tree);
     return requestCapabilities(await planRequestTools({ moduleSnapshot: requestModules(), runtimeConfig: options.captureRuntimeConfig() }));
   } finally {
@@ -612,8 +606,8 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
       const initialRuntimeConfig = initialProviderRuntime.runtimeConfig ?? options.captureRuntimeConfig();
       const client = initialProviderRuntime.mainRoute.client;
       const planned = initialProviderRuntime.plannedAttempt;
-      const { planRequestTools, moduleRuntimesFor, moduleRuntimes, checkpoint, checkpointOwner, checkpointConversationId, resources } = runToolPlanner({
-        input, runtimeIdentity, tree, ...(turn ? { turn } : {}),
+      const { planRequestTools, moduleRuntimesFor, moduleRuntimes, checkpoint } = runToolPlanner({
+        input, tree, ...(turn ? { turn } : {}),
         servingModel: {
           model: client.model,
           modelFamily: client.modelFamily,
@@ -634,7 +628,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
           };
         },
       });
-      const { scratchDir } = resources;
+      const scratchDir = conversationScratchDir(options.sessionDir, runtimeIdentity?.importedResources);
       await moduleRuntimesFor(moduleSnapshot);
 
       const toolSurface = await createRequestToolSurface(
@@ -765,7 +759,6 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
         moduleRuntimes,
         checkpoint,
         scratchDir,
-        importLegacyNotes: () => importLegacyRuntimeSessionNotes(resources, options, checkpointConversationId, checkpointOwner),
         onPersonTurn: refreshesAtPersonTurn ? onPersonTurn : undefined,
       };
     },

@@ -54,16 +54,13 @@ export class AssistantDraftProjector {
     if (thinking.trim()) this.thoughtDrafts.add(blockKey)
   }
 
-  /** Settles the thought whose draft streamed under `draftBlockKey` as the
-   *  recorded part `blockKey` with text `content`, in place. Only a recorded
-   *  fact from before thoughts streamed under their settled key names another
-   *  draft key; that draft leaves. */
-  finalizeThinking(blockKey: string | undefined, content: string, timestamp: number, draftBlockKey: string | undefined): void {
+  /** Settles the thought that streamed under `blockKey` with text `content`,
+   *  in place. */
+  finalizeThinking(blockKey: string | undefined, content: string, timestamp: number): void {
     if (blockKey === undefined) return
-    const steps = draftBlockKey === undefined || draftBlockKey === blockKey ? [] : this.draftRetraction(draftBlockKey, timestamp)
     // A settling thought is live thinking output, whatever its row needs.
     this.projector.apply({ type: "set-model-phase", phase: "thinking", timestamp })
-    for (const step of [...steps, ...this.thoughtReconciliation(blockKey, content, timestamp)]) this.projector.apply(step)
+    for (const step of this.thoughtReconciliation(blockKey, content, timestamp)) this.projector.apply(step)
   }
 
   completeText(blockKey: string | undefined, timestamp: number): void {

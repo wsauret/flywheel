@@ -40,7 +40,7 @@ describe("TUI output height estimates", () => {
       samples: [{ kind: "applied", path: "large.ts" }],
     }
     const memory: FrontendOutputBlock = {
-      kind: "tool", id: "reference", name: "memory", presentation: { name: "Memory", detail: "" },
+      kind: "tool", id: "reference", name: "memory", action: "ui_meta", presentation: { name: "Memory", detail: "" },
       status: "completed", timestamp: 1, mutationEvidence,
       content: "captured\noutput", diff: "@@ -1 +1 @@\n-before\n+after",
     }
@@ -64,7 +64,7 @@ describe("TUI output height estimates", () => {
   })
 
   it("counts invocation-body source lines with the first line sharing the header row", () => {
-    const codeBlock = (content: string): FrontendOutputBlock => ({ kind: "tool", id: "tool-9", name: "code", presentation: { name: "Code", detail: "" }, status: "completed", timestamp: 1, invocationBody: { content, filetype: "javascript" } })
+    const codeBlock = (content: string): FrontendOutputBlock => ({ kind: "tool", id: "tool-9", name: "code", action: "shell_exec", presentation: { name: "Code", detail: "" }, status: "completed", timestamp: 1, invocationBody: { content, filetype: "javascript" } })
 
     expect(estimateFrontendOutputBlockRows(codeBlock("return 1"), false)).toBe(DEFAULT_ESTIMATE)
     expect(estimateFrontendOutputBlockRows(codeBlock("const a = 1\nconst b = 2\nreturn a + b\n"), false)).toBe(4)

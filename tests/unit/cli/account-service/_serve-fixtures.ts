@@ -1,7 +1,9 @@
-import { afterEach, expect } from "bun:test"
+import { afterEach, expect, spyOn } from "bun:test"
 import * as fs from "node:fs"
 import * as path from "node:path"
 
+import * as eventLoopLag from "../../../../src/infra/diagnostics/event-loop-lag.js"
+import * as processMemory from "../../../../src/infra/process/kernel/process-memory.js"
 import { createLoginShellPath, type LoginShellPath } from "../../../../src/infra/environment/login-shell-path.js"
 import { accountServeStartRecordPath } from "../../../../src/infra/platform/files/paths.js"
 import type { LauncherContext } from "../../../../src/infra/process-supervisor.js"
@@ -95,4 +97,13 @@ export const IDLE_SERVE = {
   serveLifetime: () => new ServeLifetime({ resident: false, startupGraceMs: 20, idleGraceMs: 10 }),
   installedBuild: () => undefined,
   probation: () => () => {},
+}
+
+/** Stands in for the two process samplers that the service holds, and names
+ *  each one in `events` when the service releases it. */
+export function heldSamplers(events: string[]): Disposable {
+  const spies = new DisposableStack()
+  spies.use(spyOn(eventLoopLag, "ensureEventLoopLagSampler").mockReturnValue({ [Symbol.dispose]: () => { events.push("lag sampler released") } }))
+  spies.use(spyOn(processMemory, "ensureProcessMemorySampler").mockReturnValue({ [Symbol.dispose]: () => { events.push("memory sampler released") } }))
+  return spies
 }

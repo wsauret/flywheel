@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { Schema } from "effect";
 import { openCampaignLedger } from "../campaign/campaign-ledger.js";
 import { structuredIdentity } from "../campaign/content-identity.js";
-import { readJsonFile, writeArtifactFile } from "../campaign/json-lines.js";
+import { writeArtifactFile } from "../campaign/json-lines.js";
 import { ensuredDirectoryUnder, realDirectoryUnder } from "../campaign/paths.js";
 import { PersonaRecordSchemas, type RunConfig, type RunStore, type RunStoreLocation } from "../scoring/run-store.js";
 import { validateAttempts, validateJudgeAttempts, validateRuns, validateScoreCells } from "./persona-evidence-validation.js";
@@ -32,19 +32,6 @@ export interface PersonaStore extends RunStore {
   roleReport(): Promise<string>;
 }
 
-/** Historical split-ledger results have no writable persona campaign contract. Their retained report.md stays readable. */
-async function readPersonaManifest(location: RunStoreLocation): Promise<Manifest> {
-  const directory = await realDirectoryUnder(location.resultsRoot, location.directory, "The benchmark results directory");
-  const text = await readJsonFile(join(directory, "campaign.json"));
-  if (text === undefined) {
-    if (await readJsonFile(join(directory, "run-config.json")) !== undefined) {
-      throw new Error("Historical persona results are read-only; read their retained report.md or start a new results directory");
-    }
-    throw new Error(`No persona campaign at ${directory}`);
-  }
-  return Schema.decodeUnknownSync(ManifestSchema, { onExcessProperty: "error" })(JSON.parse(text));
-}
-
 function validate(manifest: Manifest, events: readonly Event[]): void {
   const plan = { ...manifest.config, tasks: manifest.taskIds.map(id => ({ id })) };
   const tasks = new Set(manifest.taskIds);
@@ -67,7 +54,6 @@ export async function createPersonaStore(location: RunStoreLocation, config?: Ru
     ? await ensuredDirectoryUnder(location.resultsRoot, location.directory, "The benchmark results directory")
     : await realDirectoryUnder(location.resultsRoot, location.directory, "The benchmark results directory");
   const expected = config ? { kind: "persona-benchmark" as const, version: 1 as const, config, taskIds: [...taskIds ?? []] } : undefined;
-  if (!expected) await readPersonaManifest(location);
   const ledger = await openCampaignLedger(directory, {
     manifest: ManifestSchema, events: EventSchema, validate,
     resolvePath: async name => join(await realDirectoryUnder(location.resultsRoot, directory, "The benchmark results directory"), name),

@@ -402,7 +402,7 @@ describe("workflow live protocol projection", () => {
         expect((await latest())?.agents.find(({ sessionId }) => sessionId === sessionA)).toMatchObject({ runtimeActivity: "thinking" })
         expect(published).toHaveLength(beforeFirstCall + 1)
         const composedA = readsOfA
-        entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "tool_executing", outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", presentation: { name: "Bash", detail: "echo" }, sentence: { name: "Ran", detail: "echo" }, timestamp: 1, status: "pending" }] })
+        entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "tool_executing", outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo" }, timestamp: 1, status: "pending" }] })
         storeChanged(new Set([sessionB]))
         const afterCall = await latest()
         expect(afterCall?.agents.find(({ sessionId }) => sessionId === sessionB)).toMatchObject({ activity: { name: "Bash", detail: "echo" } })
@@ -414,7 +414,7 @@ describe("workflow live protocol projection", () => {
         storeChanged(new Set([sessionB]))
         await projection.settled()
         expect(published).toHaveLength(afterFirstCall)
-        entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "generating", outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", presentation: { name: "Bash", detail: "echo" }, sentence: { name: "Ran", detail: "echo" }, timestamp: 1, status: "completed" }] })
+        entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "generating", outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo" }, timestamp: 1, status: "completed" }] })
         storeChanged(new Set([sessionB]))
         expect(agents(await latest()).b?.revision).toBe(live!.revision + 1)
         expect(published).toHaveLength(afterFirstCall + 1)

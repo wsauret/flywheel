@@ -127,7 +127,7 @@ const AgentResumedFromUser = defineEvent({
   data: EmptyDataSchema,
 });
 
-export const AgentSystemMessageV1DataSchema = Schema.Struct({
+const AgentSystemMessageV1DataSchema = Schema.Struct({
   message: Schema.String,
   level: Schema.optionalKey(Schema.Union([Schema.Literal("info"), Schema.Literal("error")])),
   /** Present only on a learning review notice: the skill writes the

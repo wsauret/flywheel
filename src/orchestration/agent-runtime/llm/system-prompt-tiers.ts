@@ -7,7 +7,7 @@
  * cache prefix, so a different tool surface is a different cache line by
  * construction and the tier need not be independent of it.
  *
- * The session tier holds shared request context. For workflow agents, the conversation tier holds session identity and the agent scratch and notes paths. Sibling workflow agents with equal shared inputs have byte-identical stable and session tiers, so the prefix hold shares their cache write. Chat and subagent prompt parts keep their existing tiers.
+ * The session tier holds shared request context. For workflow agents, the conversation tier holds session identity and the agent scratch path. Sibling workflow agents with equal shared inputs have byte-identical stable and session tiers, so the prefix hold shares their cache write. Chat and subagent prompt parts keep their existing tiers.
  *
  * No tier holds a brief: an agent's brief is a turn of its conversation.
  *

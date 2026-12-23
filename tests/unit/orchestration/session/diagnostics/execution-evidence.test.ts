@@ -1,8 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Schema } from "effect";
-import { decodeExecutionEvidence, ExecutionEvidenceSchema, type ExecutionEvidence } from "../../../../../src/protocol/session/execution-evidence.js";
+import { decodeExecutionEvidence, type ExecutionEvidence } from "../../../../../src/protocol/session/execution-evidence.js";
 import { subcommandDispatch } from "../../../../../src/cli/subcommands.js";
 import type { LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types.js";
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js";
@@ -98,17 +97,9 @@ describe("durable execution evidence", () => {
       }], usageEntries: [] }],
       accounting: { usage: "unavailable", price: "estimate", providerInvoicedCost: "unavailable" },
     };
-    const decode = Schema.decodeUnknownSync(ExecutionEvidenceSchema, { onExcessProperty: "error" });
-    expect(decode(value)).toEqual(value);
-    expect(() => decode({ ...value, version: 3 })).toThrow();
-    expect(() => decodeExecutionEvidence({ ...value, version: 3 })).toThrow();
-    // Remove after 2027-04-30 with the version 1 conversion. Benchmark result directories keep version 1 evidence,
-    // whose entries predate coverage and held the provider's final report.
-    const { coverage: _coverage, ...uncovered } = usage(measuredId);
-    const rootEvidence = value.sessions[0]!;
-    expect(decodeExecutionEvidence({ ...value, version: 1, sessions: [{ ...rootEvidence, usageEntries: [uncovered] }] }))
-      .toEqual({ ...value, sessions: [{ ...rootEvidence, usageEntries: [usage(measuredId)] }] });
-    expect(() => decode({ ...value, sessions: [{
+    expect(decodeExecutionEvidence(value)).toEqual(value);
+    for (const version of [1, 3]) expect(() => decodeExecutionEvidence({ ...value, version })).toThrow();
+    expect(() => decodeExecutionEvidence({ ...value, sessions: [{
       ...value.sessions[0], requests: [{
         ...value.sessions[0]!.requests[0], identity: { providerSessionKey: "root", prompt: "private" },
       }],
@@ -137,6 +128,10 @@ describe("durable execution evidence", () => {
       append(store, "grandchild", "model.usage.measured", 6, { ...usage(unmatchedId), budgetStreamId: "budget" }, "provider");
       // A newer build's usage fact: this build cannot read it, so it warns and counts nothing for it.
       append(store, "grandchild", "model.usage.measured", 99, { attemptId: unmatchedId }, "provider");
+      append(store, "root", "model.image.requested", 1, {
+        requestId: "picture", identity: { providerSessionKey: "root", conversationId: "root" }, turn: 1, model: "image-model", accessProvider: "provider", modelFamily: "openai",
+        accessProviderCandidate: { kind: "subscription", providerId: "provider", instanceId: "account", spendMode: "included" }, references: [],
+      });
       request(store, "unrelated", "unrelated-request");
       append(store, "root", "tool-execution-output-recorded", 1, { content: "unrelated tool output" });
     } finally {
@@ -173,6 +168,7 @@ describe("durable execution evidence", () => {
     expect(result.error).toBe("");
     const evidence = decodeExecutionEvidence(JSON.parse(result.output));
     expect(evidence.version).toBe(2);
+    expect(evidence.sessions[0]?.requests.find(({ requestId }) => requestId === "picture")).toMatchObject({ purpose: "image", model: "image-model", attemptId: "picture", dispatchState: "prepared", completionState: "unknown" });
     expect(evidence.rootSessionId).toBe("root");
     expect(evidence.sessions.map((row: { sessionId: string }) => row.sessionId)).toEqual(["root", "child", "grandchild"]);
     expect(evidence.sessions[0]?.requests[0]).toMatchObject({ requestId: "prepared", attemptId: "prepared", dispatchState: "prepared", completionState: "unknown", purpose: "normal", measurement: "unavailable", model: "model", accessProvider: "provider", reasoningEffort: "high" });

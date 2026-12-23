@@ -59,7 +59,7 @@ function runner(slowUnder: readonly number[], bounds: (number | undefined)[]) {
 }
 
 function install(target: Account, run: ReturnType<typeof runner>) {
-  return installBuild({ userDataRoot: target.userDataRoot, sourceDir: target.payload, wrapperDir: target.wrapperDir, platform: "win32", platformArch: PLATFORM_ARCH, runCommand: run, processTable: async () => [] });
+  return installBuild({ userDataRoot: target.userDataRoot, sourceDir: target.payload, wrapperDir: target.wrapperDir, platform: "win32", platformArch: PLATFORM_ARCH, runCommand: run });
 }
 
 describe("the run proof of a staged build", () => {

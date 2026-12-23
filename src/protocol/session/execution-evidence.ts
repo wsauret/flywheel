@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { migrateUncoveredUsageEntry, UncoveredUsageEntrySchema, UsageEntrySchema } from "../../infra/providers/llm/usage/usage-entry.js";
+import { UsageEntrySchema } from "../../infra/providers/llm/usage/usage-entry.js";
 import { AccessProviderCandidateSchema } from "../auth/auth-status-protocol-schemas.js";
 
 const RequestEvidenceSchema = Schema.Struct({
@@ -19,7 +19,8 @@ const RequestEvidenceSchema = Schema.Struct({
   durationMs: Schema.optional(Schema.Number),
   dispatchState: Schema.Literals(["prepared", "dispatched", "unknown"]),
   completionState: Schema.Literals(["unknown", "terminal"]),
-  purpose: Schema.Literals(["normal", "compaction"]),
+  /** `image` is a request to an image model, which an agent's tool sent. */
+  purpose: Schema.Literals(["normal", "compaction", "image"]),
   model: Schema.optional(Schema.String),
   accessProvider: Schema.optional(Schema.String),
   accessProviderCandidate: Schema.optional(AccessProviderCandidateSchema),
@@ -29,7 +30,11 @@ const RequestEvidenceSchema = Schema.Struct({
   measurement: Schema.Literals(["available", "unavailable"]),
 });
 
-const ExecutionEvidenceFields = {
+/** Public JSON v2 contains canonical usage and safe request identities, not request bodies or provider invoices.
+ * Version 2 entries state their coverage, and a served request without a usage report is an unmeasured entry.
+ * Usage with no measured entry is unavailable. Metadata gaps can hide descendants. Unknown versions are refused. */
+export const ExecutionEvidenceSchema = Schema.Struct({
+  version: Schema.Literal(2),
   projectRoot: Schema.String,
   rootSessionId: Schema.NonEmptyString,
   descendantDiscovery: Schema.Literals(["current-metadata", "incomplete"]),
@@ -43,42 +48,16 @@ const ExecutionEvidenceFields = {
     price: Schema.Literal("estimate"),
     providerInvoicedCost: Schema.Literal("unavailable"),
   }),
-} as const;
-
-const evidenceSession = <Entry extends Schema.Top>(entry: Entry) => Schema.Struct({
-  sessionId: Schema.NonEmptyString,
-  kind: Schema.Literals(["chat", "workflow", "workflow-agent", "subagent"]),
-  parentSessionId: Schema.optional(Schema.NonEmptyString),
-  requests: Schema.Array(RequestEvidenceSchema),
-  usageEntries: Schema.Array(entry),
-});
-
-/** Public JSON v2 contains canonical usage and safe request identities, not request bodies or provider invoices.
- * Version 2 entries state their coverage, and a served request without a usage report is an unmeasured entry.
- * Usage with no measured entry is unavailable. Metadata gaps can hide descendants. Unknown versions are refused. */
-export const ExecutionEvidenceSchema = Schema.Struct({
-  version: Schema.Literal(2),
-  ...ExecutionEvidenceFields,
-  sessions: Schema.Array(evidenceSession(UsageEntrySchema)),
+  sessions: Schema.Array(Schema.Struct({
+    sessionId: Schema.NonEmptyString,
+    kind: Schema.Literals(["chat", "workflow", "workflow-agent", "subagent"]),
+    parentSessionId: Schema.optional(Schema.NonEmptyString),
+    requests: Schema.Array(RequestEvidenceSchema),
+    usageEntries: Schema.Array(UsageEntrySchema),
+  })),
 });
 
 export type ExecutionEvidence = typeof ExecutionEvidenceSchema.Type;
 
-// Remove after 2027-04-30. Version 1 evidence, which benchmark result directories keep, predates coverage: each of
-// its entries held the provider's final report.
-const ExecutionEvidenceV1Schema = Schema.Struct({
-  version: Schema.Literal(1),
-  ...ExecutionEvidenceFields,
-  sessions: Schema.Array(evidenceSession(UncoveredUsageEntrySchema)),
-});
-
-/** Decodes stored or emitted evidence JSON, converting version 1 to the current shape. Throws on any other shape. */
-export function decodeExecutionEvidence(value: unknown): ExecutionEvidence {
-  const decoded = Schema.decodeUnknownSync(Schema.Union([ExecutionEvidenceSchema, ExecutionEvidenceV1Schema]), { onExcessProperty: "error" })(value);
-  if (decoded.version === 2) return decoded;
-  return {
-    ...decoded,
-    version: 2,
-    sessions: decoded.sessions.map((session) => ({ ...session, usageEntries: session.usageEntries.map(migrateUncoveredUsageEntry) })),
-  };
-}
+/** Decodes stored or emitted evidence JSON. Throws on any other shape or version. */
+export const decodeExecutionEvidence: (value: unknown) => ExecutionEvidence = Schema.decodeUnknownSync(ExecutionEvidenceSchema, { onExcessProperty: "error" });

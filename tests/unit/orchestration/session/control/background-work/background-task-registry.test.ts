@@ -591,6 +591,49 @@ describe("createBackgroundWorkRegistry (child results and handoff)", () => {
     expect(registry.assertHandoffReady()).toBeNull();
   });
 
+  it("pauses an interrupted agent's work: each command ends and says why, each subagent pauses with no notice, and a wait, standing work, and a person's command stay", async () => {
+    const notes: string[] = [];
+    const kills: string[] = [];
+    let interrupted = false;
+    const registry = createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: (text) => { notes.push(text); }, isPaused: () => interrupted });
+    const track = (id: string, type: string, work: { wait?: true; standing?: true; toolUseId?: string } = {}): void => {
+      const { toolUseId = `${id}-call`, ...kind } = work;
+      const done = Promise.withResolvers<BackgroundWorkResult>();
+      registry.track({
+        done: done.promise, meta: { id, type, description: id, toolUseId }, ...kind,
+        kill: { run: (source) => {
+          kills.push(`${id} ${source}`);
+          done.resolve(type === "subagent"
+            ? { status: "interrupted", content: "", interruptedBy: "runtime" }
+            : { status: "failed", content: "Background command ended by signal SIGTERM", exit: { signal: "SIGTERM" } });
+        } },
+      });
+    };
+    track("tests", "background_command");
+    track("review", "subagent");
+    track("reply", "reply_wait", { wait: true });
+    track("comments", "artifact_watch", { standing: true });
+    track("shell", "background_command", { toolUseId: newPersonShellId() });
+
+    interrupted = true;
+    registry.pause();
+    // A call that the interrupt overtook can still register its work.
+    track("late", "background_command");
+    await delay(5);
+
+    expect(kills).toEqual(["tests pause", "review pause", "late pause"]);
+    expect(registry.processRecords().map(({ id, status }) => [id, status])).toEqual([["tests", "cancelled"], ["review", "interrupted"], ["late", "cancelled"], ["reply", "running"], ["comments", "running"]]);
+    expect(notes).toHaveLength(2);
+    for (const note of notes) {
+      expect(note).toContain("This work stopped because your turn was interrupted. It did not fail. Run it again if you still need it.");
+      expect(note).toContain("ended by signal SIGTERM");
+    }
+
+    interrupted = false;
+    track("again", "background_command");
+    expect(registry.processRecord("again")?.status).toBe("running");
+  });
+
   it("formats a synthesized subagent failure as an XML subagent batch", async () => {
     const notes: string[] = [];
     const registry = createBackgroundWorkRegistry({

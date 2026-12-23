@@ -44,7 +44,6 @@ interface SessionViewBase {
   conversationId: string
   /** Provider continuation token used to resume the same prompt-cache slot. */
   providerConversationId?: string
-  seedContext?: string
 }
 
 export interface ChatSessionView extends SessionViewBase {
@@ -89,7 +88,7 @@ export function toSessionView(id: string, entry: SessionEntry, lifecycleState: S
     compactionStartedAt: entry.compactionStartedAt,
   }
 
-  const conversation = { ...base, conversationId: entry.conversationId, providerConversationId: entry.providerConversationId, seedContext: entry.seedContext }
+  const conversation = { ...base, conversationId: entry.conversationId, providerConversationId: entry.providerConversationId }
   // SAFETY: both live and passive callers supply the membership from the member's committed creation.
   return entry.kind === "workflow-agent" ? { ...conversation, kind: entry.kind, workflowMembership: workflowMembership! } : { ...conversation, kind: entry.kind }
 }
@@ -138,7 +137,7 @@ async function loadSessionView(sessionId: string, reader: AsyncEventStateReadSur
     // removed. The writer travels along because the runtime's read surface is
     // not a local append store.
     if (session.kind === "chat" && !await durableBranchHasUserMessage({ conversationId: session.conversationId, sessionId, store: reader, ...(writer ? { writer } : {}) })) return null
-    const conversation = { ...base, conversationId: session.conversationId, providerConversationId: session.providerConversationId, seedContext: session.seedContext }
+    const conversation = { ...base, conversationId: session.conversationId, providerConversationId: session.providerConversationId }
     return session.kind === "workflow-agent" ? { ...conversation, kind: session.kind, workflowMembership: session.workflowMembership } : { ...conversation, kind: session.kind }
 }
 

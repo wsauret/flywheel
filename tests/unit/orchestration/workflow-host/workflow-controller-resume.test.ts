@@ -13,8 +13,6 @@ import { createWorkflowController } from "../../../../src/orchestration/workflow
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { prepareWorkflowLaunch } from "../../../../src/orchestration/workflow-host/lifecycle/publish"
 import { commitWorkflowEvent, createMockWorkflowHosts } from "./_workflow-host-fixtures"
-import { convertWorkflowAgentSessions } from "../../../../src/orchestration/modules/workflows/migrations/workflow-agent-sessions"
-import { adoptWorkflowChildren } from "../../../../src/orchestration/modules/workflows/migrations/adopt-workflow-children"
 import type { WorkflowView } from "../../../../src/workflows/view/types.js"
 import { plainAgentTree } from "../../../helpers/workflow-view.js"
 import { loadAgentInputProjection } from "../../../../src/orchestration/session/agent-input/agent-input-projection"
@@ -28,7 +26,6 @@ import {
   seedWorkflowRequest,
   fixtureWorkflow,
 } from "./_workflow-controller-fixtures"
-import { historicalWorkflowSessionCreatedFacts } from "../../../fixtures/tolerant-reprojection-fixtures.js"
 import { WorkflowPreflightError, type WorkflowHandBack } from "../../../../src/orchestration/workflow-host/runner-types.js"
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
 import { Database } from "bun:sqlite"
@@ -386,78 +383,20 @@ describe("WorkflowController", () => {
 
       expect(await createWorkflowController(deps).resumeWorkflow("damaged-workflow")).toEqual(result)
     })
-    it("session_metadata unknown-older-version workflow-resume starts session.created@1 and @2 through project fallback", async () => {
-      const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-controller-historical-"))
-      trackProjectRoot(projectRoot)
-      const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
+    // A run that v0.1.0 to v0.1.7 converted from an earlier workflow session can record no execution directory.
+    it("resumes a run that recorded no execution directory in the project directory", async () => {
+      const deps = createDeps()
+      await seedWorkflowRequest(deps, "converted", "Converted workflow")
+      const db = new Database(resolveEventStoreDbFile(deps.projectRoot))
       try {
-        const wfDeps = makeWorkflowDeps()
-        const prepared = await prepareWorkflowLaunch({
-          authProfileId: wfDeps.activeProfileId ?? "default",
-          workflow: await fixtureWorkflow({ projectRoot }),
-          description: "Legacy workflow",
-          deps: wfDeps,
-          projectRoot,
-          definitionRevision: wfDeps.definitions.captureRevision(),
-        })
-        eventReader.appendBatch(historicalWorkflowSessionCreatedFacts("legacy-workflow").map((fact) => ({
-          ...fact, payload: { ...fact.payload, workflowDefinitionId: FIXTURE_WORKFLOW_ID },
-        })))
-        for (const version of [1, 2]) {
-          const sessionId = `legacy-workflow-${version}`
-          eventReader.appendBatch(prepared.workflowFacts.map((fact, index) => ({
-            ...fact,
-            aggregateId: `workflow:${sessionId}`,
-            sessionId,
-            timestamp: 10 + index,
-          })))
-        }
-        adoptWorkflowChildren(resolveEventStoreDbFile(projectRoot), projectRoot)
-        expect(convertWorkflowAgentSessions(resolveEventStoreDbFile(projectRoot)).converted).toBe(2)
-        const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: eventReader })
-        const workflowHosts = createMockWorkflowHosts()
-        const controller = createWorkflowController(createDeps({ manager, workflowHosts, projectRoot, eventReader: asAsyncEventReadSurface(eventReader), prepareWorkflowDeps: async () => wfDeps }))
-
-        for (const version of [1, 2]) {
-          const sessionId = `legacy-workflow-${version}`
-          await expect(controller.resumeWorkflow(sessionId)).resolves.toEqual({ kind: "resumed", sessionId })
-          expect(workflowHosts._startCalls.at(-1)?.executionCwd).toBe(realpathSync(projectRoot))
-        }
+        db.run("update event set payload = json_remove(payload, '$.settings.executionCwd') where aggregate_id = 'workflow:converted' and type = 'workflow.run.registered'")
       } finally {
-        eventReader.close()
-        // Removal is the shared cleanup's: it closes the tracked stores first.
+        db.close()
       }
-    })
-    it("resumes identity-only workflow metadata through the project fallback", async () => {
-      const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-controller-identity-only-"))
-      trackProjectRoot(projectRoot)
-      const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
-      try {
-        const sessionId = "identity-only-workflow"
-        const wfDeps = makeWorkflowDeps()
-        const prepared = await prepareWorkflowLaunch({ workflow: await fixtureWorkflow({ projectRoot }), description: "Identity workflow", deps: wfDeps, authProfileId: wfDeps.activeProfileId ?? "default", projectRoot, definitionRevision: wfDeps.definitions.captureRevision() })
-        eventReader.append({
-          aggregateId: `session:${sessionId}`,
-          sessionId,
-          type: "session.created",
-          version: 3,
-          actor: "flywheel",
-          timestamp: 1,
-          payload: { kind: "workflow", command: "workflow", workflowDefinitionId: FIXTURE_WORKFLOW_ID, label: "Identity workflow", name: "Identity workflow", lastUpdated: "2026-01-01T00:00:00.000Z", lifecycleState: "inactive" },
-        })
-        eventReader.appendBatch(prepared.workflowFacts.map((fact, index) => ({ ...fact, aggregateId: `workflow:${sessionId}`, sessionId, timestamp: 10 + index })))
-        adoptWorkflowChildren(resolveEventStoreDbFile(projectRoot), projectRoot)
-        expect(convertWorkflowAgentSessions(resolveEventStoreDbFile(projectRoot)).converted).toBe(1)
-        const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: eventReader })
-        const workflowHosts = createMockWorkflowHosts()
-        const controller = createWorkflowController(createDeps({ manager, workflowHosts, projectRoot, eventReader: asAsyncEventReadSurface(eventReader), prepareWorkflowDeps: async () => wfDeps }))
+      const workflowHosts = createMockWorkflowHosts()
 
-        await expect(controller.resumeWorkflow(sessionId)).resolves.toEqual({ kind: "resumed", sessionId })
-        expect(workflowHosts._startCalls[0]?.executionCwd).toBe(realpathSync(projectRoot))
-      } finally {
-        eventReader.close()
-        // Removal is the shared cleanup's: it closes the tracked stores first.
-      }
+      expect(await createWorkflowController({ ...deps, workflowHosts }).resumeWorkflow("converted")).toEqual({ kind: "resumed", sessionId: "converted" })
+      expect(workflowHosts._startCalls[0]?.executionCwd).toBe(realpathSync(deps.projectRoot))
     })
 
     it("workflow_control valid-current workflow-resume starts the registered durable workflow", async () => {

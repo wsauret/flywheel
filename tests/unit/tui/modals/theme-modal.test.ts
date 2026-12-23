@@ -8,7 +8,6 @@ import { createSettingsTree } from "../../../../src/tui/hooks/overlays/modals/se
 import { runtimeDispatch, type DispatchAnswer } from "../../../helpers/runtime-dispatch.js"
 import { configValues } from "./settings/_settings-modal-fixtures.js"
 
-import { RENAMED_THEME_IDS } from "../../../../src/protocol/settings/themes.js"
 const { ThemeProvider, useTheme } = await import("../../../../src/tui/context/theme.js")
 const { useThemeModal } = await import("../../../../src/tui/hooks/overlays/modals/use-theme-modal.js")
 type ThemeModal = ReturnType<typeof useThemeModal>
@@ -73,16 +72,6 @@ function themeRowIndex(modal: ThemeModal, themeName: string): number {
 }
 
 describe("useThemeModal", () => {
-  it("reads a theme id saved before the 2026-10-27 rename as its renamed theme", async () => {
-    for (const [savedId, renamedId] of RENAMED_THEME_IDS) {
-      await mountedThemeModal(async ({ modal, themeName }) => {
-        expect(themeName()).toBe(renamedId)
-        modal.openThemeModal()
-        expect(modal.themeModalCursor()).toBe(themeRowIndex(modal, renamedId))
-      }, savedId)
-    }
-  })
-
   it("creates an absent-value mutation for an unauthored theme", async () => {
     await mountedThemeModal(async ({ modals, modal, publishTheme, configDispatch }) => {
       modal.openThemeModal()

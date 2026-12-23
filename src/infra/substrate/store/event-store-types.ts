@@ -202,11 +202,6 @@ export interface StoredFact extends Omit<EventStoreAppend, "payloadJson" | "cont
   position: number
   id: EventId
   seq: number
-  /** Causal links that only rows from releases before 2026-11-15 hold. No
-   *  append writes them, and the row read shows them so that a historical
-   *  row reads as it was stored. */
-  parentEventId?: string
-  causedByEventId?: string
 }
 
 /** What the store assigns to an appended fact. Every other field of the
@@ -287,6 +282,11 @@ export interface EventStoreReadSurface extends EventReader {
   /** What a persisted fold of `scope` must match to be current
    *  (ARCH-SUBSTRATE-046). Reads only the scope's aggregates and types. */
   foldEvidence(scope: FoldScope, anchorAt: number): FoldEvidence
+  /** The position of the `rows`th fact that a read of `query` examines for its
+   *  tool-use id filter, or undefined when fewer facts are left or the query
+   *  has no such filter. It reads index entries only, so a caller can bound a
+   *  filtered read by what the read examines instead of by what it returns. */
+  examinedThrough(query: FactQuery, rows: number): number | undefined
 }
 
 /** A scope whose fold may be persisted: named aggregates, families, or both.
@@ -349,9 +349,11 @@ export interface AsyncEventReadSurface {
    * `query.afterPosition` and the `afterPosition` cursor, strictly before
    * `query.beforePosition`, and at or below `upperPosition`. `query.limit`
    * caps the rows of this page, not of the whole read; `pageReadQuery` owns
-   * these bounds. A strict page decodes every row it reads, its lookahead
-   * row included, and never reads a row past `upperPosition`. An absent
-   * ceiling is captured in this first page and returned for continuations.
+   * these bounds. A page of a tool-use id filter can also end at the facts it
+   * examined, so it can hold no fact and still continue. A strict page
+   * decodes every row it reads, its lookahead row included, and never reads
+   * a row past `upperPosition`. An absent ceiling is captured in this first
+   * page and returned for continuations.
    * With `evidence`, the page also carries the fold evidence of `query`; a
    * reader that cannot read it returns the page without it. */
   readPage(
@@ -407,6 +409,11 @@ export function readCapturedFacts(reader: AsyncEventReadSurface, query: FactQuer
  *  so a caller that reads many aggregates at once splits its read by this
  *  bound. */
 export const MAX_STATE_PAGE_ROWS = 256
+/** The facts that one state page examines for a tool-use id filter. No index
+ *  holds those ids, so the filter reads the payload of each fact of the
+ *  aggregate's types: without this bound, one page of a long chat read its
+ *  whole tool history while every other state request waited. */
+export const MAX_STATE_PAGE_EXAMINED_ROWS = 1_024
 
 /** Exact asynchronous state reads used by interactive executors and by local
  * offline compositions through the direct adapter. */
@@ -465,8 +472,7 @@ export interface EventReader {
    *  that reconciles interrupted operations needs to find them without a fact
    *  to scan for. */
   sessionsWithInFlight(kind: string): string[]
-  /** Keys of the cells whose payload.profileId or payload.entry.profileId names the profile, without reading
-   *  session cells. */
+  /** Keys of the cells whose payload.entry.profileId names the profile, without reading session cells. */
   inFlightProfileKeys(kind: string, profileId: string): string[]
   currentPosition(): number
   countByAggregate(aggregateId: string): number

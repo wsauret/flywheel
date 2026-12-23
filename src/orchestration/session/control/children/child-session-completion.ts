@@ -5,18 +5,8 @@ import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js"
 import type { tryOpenConversationTree } from "../../conversation/tree/conversation-tree-handle.js"
 
-/** Old result bytes remain the notification identity when only the words
- *  changed: the workflow terminology, or an earlier wording of the same
- *  result, which `contents` lists after the current one. */
-export function retainedSettledContent(contents: string | readonly string[], workflowId: string, tool: ToolExecutionEntry): string {
-  const wordings = typeof contents === "string" ? [contents] : contents
-  const variants = wordings.flatMap((content) => [content, content.replace(`(workflow ${workflowId})`, `(session ${workflowId})`).replace("from its workflow card.", "from its session.")])
-  return variants.find((content) => tool.contentSha256 === contentEvidence(content).sha256) ?? wordings[0] ?? ""
-}
-
 /** Prepares the canonical result without inventing provider identity for
- *  runtime invocations. An adoption names only the call it publishes in the
- *  same batch, which no timeline holds yet. */
+ *  runtime invocations. */
 export function childSessionResultFact(tool: Pick<ToolExecutionEntry, "toolUseId" | "modelRequestId" | "parentToolUseId">, content: string, outcome: ToolOutcome) {
   const [fact] = mapRuntimeEventToSessionRuntimeFacts(createRuntimeEvent("tool.result.recorded", {
     tool_use_id: tool.toolUseId,
@@ -48,8 +38,7 @@ export function isCompletionEntry(
     && entry.message.replyRequired === true
 }
 
-/** The entry a live completion, Stop, or start failure of a workflow child
- *  commits in its parent. A result that differs from the one its parent
+/** The entry a live completion of a workflow child commits in its parent. A result that differs from the one its parent
  *  already read is a new outcome, such as a resumed run's, and gets its own
  *  entry; `revision` names that outcome, so a repeated reconciliation of it
  *  finds the same entry. */
@@ -60,11 +49,12 @@ export function workflowCompletionEntryId(
   existingBaseEntry: Parameters<typeof isCompletionEntry>[0],
 ): string {
   return existingBaseEntry && !isCompletionEntry(existingBaseEntry, message)
-    ? revisedCompletionEntryId(childSessionId, revision, message)
+    ? revisedCompletionEntryId(childSessionId, revision, contentEvidence(message).sha256)
     : `workflow-completion:${childSessionId}`
 }
 
-/** The entry of an outcome that differs from the one its parent already read or holds. */
-export function revisedCompletionEntryId(childSessionId: string, revision: number | string, message: string): string {
-  return `workflow-completion:${childSessionId}:${revision}:${contentEvidence(message).sha256}:reply-required`
+/** The entry that names its outcome: `revision` identifies it, and
+ *  `contentSha256` is the hash of its result's words. */
+export function revisedCompletionEntryId(childSessionId: string, revision: number | string, contentSha256: string): string {
+  return `workflow-completion:${childSessionId}:${revision}:${contentSha256}:reply-required`
 }

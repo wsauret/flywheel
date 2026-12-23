@@ -5,7 +5,7 @@ import { benchmarkSlug, normalizeModelScores } from "../../../src/infra/provider
 import { readModelScores, scoresForModel } from "../../../src/infra/providers/llm/models/model-scores.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 import { createModelsClient } from "../../../src/infra/providers/llm/models/models.js";
-import { modelsDevDocument } from "../../helpers/model-catalog-fixtures.js";
+import { combinedModelsDevProviders, modelsDevDocument } from "../../helpers/model-catalog-fixtures.js";
 import { scoreCatalogModels } from "../../../src/orchestration/config/models/model-score-scope.js";
 
 const directories = temporaryDirectories();
@@ -182,6 +182,6 @@ test("scope includes recent direct catalogs and excludes old, future, unknown-da
     "router-only": { id: "router-only", release_date: "2026-09-01" },
   } };
   const path = join(directories("model-score-catalog-"), "models.json");
-  await Bun.write(path, JSON.stringify(document));
+  await Bun.write(path, JSON.stringify(combinedModelsDevProviders(document)));
   expect(scoreCatalogModels(now, createModelsClient(path))).toEqual(["recent"]);
 });

@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
+import { Log } from "../../../diagnostics/log.js";
+import { authProfileId } from "../../../platform/auth-profile-id.js";
 import type { AuthProfileAccess } from "../store/auth-profile-store.js";
 import { subscriptionAccountIdentityKey, type SubscriptionAccountIdentity } from "./subscription-account-identity.js";
 import { createSubscriptionSpendEnvelope, isCanonicalSubscriptionSpendEnvelope, type SubscriptionSpendDecision, type SubscriptionSpendEnvelope, type SubscriptionSpendEnvelopeState } from "./subscription-spend-consent.js";
@@ -7,6 +9,7 @@ import { createSubscriptionSpendEnvelope, isCanonicalSubscriptionSpendEnvelope, 
 export const SUBSCRIPTION_SPEND_CONSENT_FILE = "subscription-spend-consent-v1.sqlite";
 const PROTOCOL_VERSION = 1;
 const MAX_BYTES = 4 * 1024 * 1024;
+const log = Log.create({ service: "subscription-spend-consent-store" });
 
 export class SubscriptionSpendConsentCorruptError extends Error {
   readonly _tag = "SubscriptionSpendConsentCorruptError" as const;
@@ -74,52 +77,44 @@ export function createSubscriptionSpendConsentStore(options: { readonly profileI
   };
 }
 
-/** Moves the decisions of each `from` account to its `to` account, and returns how many moved. A decision keeps
- *  its subject, so it applies to the `to` account only while that account names the same subject. A `to` account
- *  that already holds a decision for a mode keeps its own. */
-export async function transferSubscriptionSpendDecisions(access: AuthProfileAccess, transfers: readonly { readonly from: SubscriptionAccountSlot; readonly to: SubscriptionAccountSlot }[]): Promise<number> {
-  return await access.withLock(() => {
-    const bytes = access.readFile(SUBSCRIPTION_SPEND_CONSENT_FILE, MAX_BYTES);
-    if (bytes === undefined) return 0;
-    const db = deserializeAuthority(bytes);
-    try {
-      const profileId = db.query<{ profile_id: string }, []>("select profile_id from authority").get()?.profile_id;
-      if (profileId === undefined) throw new SubscriptionSpendConsentCorruptError("subscription spend consent authority metadata is invalid");
-      const authority = readAuthority(db, profileId);
-      let moved = 0;
-      db.transaction(() => {
-        for (const { from, to } of transfers) {
-          const rows = db.query<StoredDecision & { readonly envelope_id: string }, [string, string]>("select envelope_id, provider_id, instance_id, subject_digest, mode, decision from decisions where provider_id = ? and instance_id = ?").all(from.providerId, from.instanceId);
-          for (const row of rows) {
-            if ((row.mode !== "prepaid" && row.mode !== "automatic") || (row.decision !== "accepted" && row.decision !== "declined")) throw new SubscriptionSpendConsentCorruptError("subscription spend consent decision is invalid");
-            const envelope = createSubscriptionSpendEnvelope(profileId, { ...to, subjectDigest: row.subject_digest }, row.mode);
-            db.query("delete from decisions where envelope_id = ?").run(row.envelope_id);
-            db.query("insert into decisions values ($id, $provider, $instance, $subject, $mode, $decision) on conflict(envelope_id) do nothing").run({ $id: envelope.id, $provider: envelope.providerId, $instance: envelope.instanceId, $subject: envelope.subjectDigest, $mode: envelope.mode, $decision: row.decision });
-            moved += 1;
-          }
-        }
-        if (moved > 0) db.query("update authority set revision = $revision where singleton = 1").run({ $revision: authority.revision + 1 });
-      }).immediate();
-      if (moved > 0) access.writeFile(SUBSCRIPTION_SPEND_CONSENT_FILE, Buffer.from(db.serialize()).toString("base64"));
-      return moved;
-    } finally {
-      db.close();
-    }
-  });
-}
-
-/** The provider and account of a decision, without its subject. */
-interface SubscriptionAccountSlot {
-  readonly providerId: string;
-  readonly instanceId: string;
-}
-
-function deserializeAuthority(bytes: Buffer): Database {
+/** Opens the stored authority for a caller that holds the profile lock. Undefined when nothing is stored. */
+function openAuthority(access: AuthProfileAccess): Database | undefined {
+  const bytes = access.readFile(SUBSCRIPTION_SPEND_CONSENT_FILE, MAX_BYTES);
+  if (bytes === undefined) return undefined;
+  let db: Database;
+  let renamed: boolean;
   try {
-    return Database.deserialize(Buffer.from(bytes.toString("utf8"), "base64"));
+    db = Database.deserialize(Buffer.from(bytes.toString("utf8"), "base64"));
+    renamed = renameMixedCaseProfile(db);
   } catch {
     throw new SubscriptionSpendConsentCorruptError("subscription spend consent authority is malformed");
   }
+  if (renamed) {
+    writeAuthority(access, db);
+    log.info("stored the paid-use decisions under the lowercase profile id");
+  }
+  return db;
+}
+
+function writeAuthority(access: AuthProfileAccess, db: Database): void {
+  access.writeFile(SUBSCRIPTION_SPEND_CONSENT_FILE, Buffer.from(db.serialize()).toString("base64"));
+}
+
+/** Names the profile by its lowercase id, and answers whether it changed the authority. An earlier release recorded the
+ *  profile as the person typed it, and each decision's id is a digest that includes it. The first open stores the result,
+ *  because the runtime reads consent before it normalizes the profile, and a profile that it does not normalize is read
+ *  too. Compatibility: last written by v0.1.7. */
+function renameMixedCaseProfile(db: Database): boolean {
+  const recorded = db.query<{ profile_id: string }, []>("select profile_id from authority").get()?.profile_id;
+  if (recorded === undefined || authProfileId(recorded) === recorded) return false;
+  const profileId = authProfileId(recorded);
+  db.query("update authority set profile_id = ?").run(profileId);
+  for (const row of db.query<StoredDecision & { readonly envelope_id: string }, []>("select envelope_id, provider_id, instance_id, subject_digest, mode, decision from decisions").all()) {
+    if (row.mode !== "prepaid" && row.mode !== "automatic") continue;
+    const envelope = createSubscriptionSpendEnvelope(profileId, { providerId: row.provider_id, instanceId: row.instance_id, subjectDigest: row.subject_digest }, row.mode);
+    db.query("update decisions set envelope_id = ? where envelope_id = ?").run(envelope.id, row.envelope_id);
+  }
+  return true;
 }
 
 async function mutate(
@@ -149,13 +144,13 @@ async function mutate(
 interface Authority { readonly incarnation: string; readonly revision: number }
 
 function withAuthority<T>(access: AuthProfileAccess, profileId: string, persist: boolean, use: (db: Database, authority: Authority) => T): T {
-  const bytes = access.readFile(SUBSCRIPTION_SPEND_CONSENT_FILE, MAX_BYTES);
-  const db = bytes === undefined ? new Database(":memory:") : deserializeAuthority(bytes);
+  const stored = openAuthority(access);
+  const db = stored ?? new Database(":memory:");
   try {
-    if (bytes === undefined) createAuthorityTable(db, profileId);
+    if (stored === undefined) createAuthorityTable(db, profileId);
     const authority = readAuthority(db, profileId);
     const result = use(db, authority);
-    if (bytes === undefined || persist) access.writeFile(SUBSCRIPTION_SPEND_CONSENT_FILE, Buffer.from(db.serialize()).toString("base64"));
+    if (stored === undefined || persist) writeAuthority(access, db);
     return result;
   } catch (error) {
     if (error instanceof SubscriptionSpendConsentCorruptError || error instanceof SubscriptionSpendConsentStaleError) throw error;

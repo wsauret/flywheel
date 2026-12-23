@@ -1,0 +1,154 @@
+/** The state generation of a project: the entries of `.flywheel` that belong to
+ *  one epoch of the storage layout.
+ *
+ *  A release opens only the generation it knows (ARCH-SUBSTRATE-030). Any other
+ *  is refused with its exact layout kept, because emptying a store on the word
+ *  of a failed read would delete the person's history on a reader bug. */
+
+import { Database } from "bun:sqlite"
+import { constants, copyFileSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import * as path from "node:path"
+import { pathToFileURL } from "node:url"
+import type { ContainedDirectory } from "../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
+import { SESSION_ARTIFACT_ROOTS } from "../../infra/platform/files/paths.js"
+import { errorMessage } from "../../infra/diagnostics/error-message.js"
+import { ServeStartupFailure, type ServeStartRefusal } from "../../protocol/runtime/serve-handshake.js"
+import { redactSecrets } from "../../infra/redact-secrets.js"
+
+export const WORKSPACE_STATE_EPOCH = 2
+
+const EVENT_STORE_MEMBER = "flywheel.sqlite"
+
+/** Primary state and every rebuildable database belong to one source generation. */
+const DATABASE_MEMBERS = [EVENT_STORE_MEMBER, "session-summary.sqlite", "conversation-search.sqlite", "projection-folds.sqlite"]
+  .flatMap((name) => [name, `${name}-wal`, `${name}-shm`])
+
+/** A refusal reason is an operator-facing string. It is redacted and bounded
+ *  because it can carry a filesystem error. */
+const REASON_MAX_CHARS = 500
+
+/** Admit the generation in the project's held `.flywheel` directory, or create
+ *  an empty one where there is none. `dbFile` is the event store path inside
+ *  that directory. A created generation holds no facts, so no upgrade pass has
+ *  work in it. A live owner requires SQLite locking for a WAL read.
+ *
+ *  Throws, having touched nothing, for state this release cannot read. */
+export function settleWorkspaceGeneration(flywheel: ContainedDirectory, dbFile: string, otherOwnersLive = false): "created" | "current" {
+  const present = DATABASE_MEMBERS.filter((name) => flywheel.hasRegularFile(name))
+  const artifacts = SESSION_ARTIFACT_ROOTS.filter((name) => flywheel.hasEntry(name))
+  if (present.length === 0 && artifacts.length === 0) {
+    flywheel.makePrivate()
+    createStampedDatabase(flywheel, dbFile)
+    return "created"
+  }
+  if (!present.includes(EVENT_STORE_MEMBER)) {
+    throw generationRefusal(`orphaned workspace members without an event store: ${[...present, ...artifacts].join(", ")}`)
+  }
+  checkGeneration(flywheel, dbFile, present, otherOwnersLive)
+  flywheel.makePrivate()
+  return "current"
+}
+
+/** Refuse unless the held generation is the one this release reads.
+ *
+ *  Every database member is admitted through the descriptor first, so a link at
+ *  the database, its write-ahead log, or its shared-memory file is refused
+ *  before SQLite can follow it, and the directory the path names is proven to be
+ *  the held one before the handle is opened. Set `otherOwnersLive` when a
+ *  participant holds this generation open, including in this process. */
+export function requireCurrentGeneration(flywheel: ContainedDirectory, dbFile: string, otherOwnersLive = false): void {
+  checkGeneration(flywheel, dbFile, DATABASE_MEMBERS.filter((name) => flywheel.hasRegularFile(name)), otherOwnersLive)
+}
+
+function checkGeneration(flywheel: ContainedDirectory, dbFile: string, present: readonly string[], otherOwnersLive: boolean): void {
+  flywheel.requireSamePathAs(path.dirname(dbFile))
+  let stamp: GenerationStamp
+  try {
+    stamp = readGenerationStamp(dbFile, present.includes(`${EVENT_STORE_MEMBER}-wal`), otherOwnersLive)
+  } catch (err) {
+    throw generationRefusal(`event store could not be opened: ${errorMessage(err)}`)
+  }
+  const { epoch, contentSchema } = stamp
+  // Only a later release stamps an epoch above this one, and only updating
+  // Flywheel opens its state; resetting the service never does.
+  if (epoch > WORKSPACE_STATE_EPOCH) {
+    throw generationRefusal(
+      `a newer release wrote workspace state epoch ${epoch}; this release reads epoch ${WORKSPACE_STATE_EPOCH}`,
+      { kind: "state-from-newer-release", stateEpoch: epoch, readableEpoch: WORKSPACE_STATE_EPOCH },
+    )
+  }
+  if (epoch < WORKSPACE_STATE_EPOCH || contentSchema === "old") {
+    throw generationRefusal(
+      `an earlier release wrote this workspace state (epoch ${epoch}), and this release no longer reads it. Move the .flywheel folder of the project aside, then open the project again.`,
+      { kind: "state-from-older-release", stateEpoch: epoch },
+    )
+  }
+  for (const name of present) flywheel.admitPrivateFile(name)
+}
+
+function generationRefusal(reason: string, refusal?: ServeStartRefusal): ServeStartupFailure {
+  return new ServeStartupFailure(`workspace state cannot be prepared: ${redactSecrets(reason).slice(0, REASON_MAX_CHARS)}`, refusal)
+}
+
+interface GenerationStamp {
+  readonly epoch: number
+  readonly contentSchema?: "absent" | "old" | "current"
+}
+
+function readGenerationStamp(dbFile: string, hasWal: boolean, otherOwnersLive: boolean): GenerationStamp {
+  // The epoch is stamped before WAL mode, and no writer removes the content
+  // column. Only a missing table or column can need an uncheckpointed upgrade.
+  const main = inspectStore(`${pathToFileURL(dbFile).href}?immutable=1`)
+  if (main.epoch !== WORKSPACE_STATE_EPOCH || main.contentSchema === "current" || !hasWal) return main
+  // A live owner has already admitted the store. SQLite must coordinate with
+  // its locks: closing an ordinary copy descriptor can release them on POSIX.
+  if (otherOwnersLive) return inspectStore(dbFile)
+
+  // Even a readonly SQLite open rebuilds a stopped writer's shared memory.
+  // Let SQLite recover the committed schema on a private copy instead.
+  const directory = mkdtempSync(path.join(tmpdir(), "flywheel-generation-"))
+  try {
+    const copy = path.join(directory, EVENT_STORE_MEMBER)
+    for (const suffix of ["", "-wal"]) copyFileSync(dbFile + suffix, copy + suffix, constants.COPYFILE_FICLONE)
+    return inspectStore(copy, { readwrite: true, create: false })
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+function inspectStore(file: string, options: ConstructorParameters<typeof Database>[1] = { readonly: true }): GenerationStamp {
+  const db = new Database(file, options)
+  try {
+    const epoch = db.query<{ user_version: number }, []>("pragma user_version").get()?.user_version
+    if (epoch === undefined) throw new Error("the event store states no epoch")
+    if (epoch !== WORKSPACE_STATE_EPOCH) return { epoch }
+    const columns = db.query<{ name: string }, []>("pragma table_info(tool_content)").all()
+    if (columns.length === 0) return { epoch, contentSchema: "absent" }
+    return { epoch, contentSchema: columns.some(({ name }) => name === "session_content_node") ? "current" : "old" }
+  } finally {
+    db.close()
+  }
+}
+
+/** Create the empty event store and stamp it with the current epoch. The entry
+ *  is created through the descriptor, so the file SQLite then opens by path is
+ *  the one this start just made, and the bytes are flushed before any caller is
+ *  told the database exists. */
+function createStampedDatabase(flywheel: ContainedDirectory, dbFile: string): void {
+  if (!flywheel.createExclusive(EVENT_STORE_MEMBER, "")) throw new Error(`workspace state refuses an existing ${EVENT_STORE_MEMBER}`)
+  flywheel.requireSamePathAs(path.dirname(dbFile))
+  const db = new Database(dbFile, { create: true })
+  try {
+    // Incremental auto-vacuum lets the service give freed pages back to the
+    // file system in small idle steps. SQLite fixes the mode when the first
+    // page is written, so it is set before the epoch stamp; an older store
+    // changes mode only through a full VACUUM.
+    db.exec("PRAGMA auto_vacuum = INCREMENTAL")
+    db.exec(`PRAGMA user_version = ${WORKSPACE_STATE_EPOCH}`)
+  } finally {
+    db.close()
+  }
+  flywheel.admitPrivateFile(EVENT_STORE_MEMBER)
+  flywheel.syncFile(EVENT_STORE_MEMBER)
+}

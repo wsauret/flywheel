@@ -59,8 +59,6 @@ export interface AccountServiceRegistrationControl {
   readonly launchd?: {
     /** The fingerprint of the registration file on disk. */
     registeredFingerprint(): Promise<string | undefined>
-    /** The pid of the process launchd runs for the job. */
-    jobPid(): Promise<number | undefined>
     /** Whether a reload helper job is loaded now. */
     reloadInFlight(): Promise<boolean>
     /** Submits a transient launchd job, outside the service's own coalition,
@@ -84,13 +82,6 @@ export interface AccountServiceRegistrationControl {
 }
 
 export interface ServiceEnvironment { readonly [name: string]: string | undefined }
-/** A service registration an earlier release installed under another name.
- *  Installing the account service removes it, so one machine runs one service. */
-export interface RetiredServiceInstallation {
-  readonly launchdLabel: string
-  readonly systemdUnit: string
-  readonly windowsTask: string
-}
 
 export interface AccountServicePlatform {
   readonly platform: NodeJS.Platform
@@ -116,7 +107,6 @@ export interface AccountServicePlatform {
    *  throwaway ones, so the real launchd sequence runs without touching the
    *  real service. */
   readonly names: ServiceNames
-  readonly retired: readonly RetiredServiceInstallation[]
   readonly runCommand: ServiceCommandRunner
   readonly sleep: (milliseconds: number) => Promise<void>
   readonly now: () => number

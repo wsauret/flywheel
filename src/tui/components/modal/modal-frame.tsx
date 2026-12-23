@@ -8,7 +8,8 @@ import { BOLD } from "@tui/terminal/text-attributes"
 import { displayWidth } from "@tui/terminal/text"
 
 const MODAL_SIDE_PADDING = 2
-const MODAL_FRAME_CHROME_ROWS = 5
+/** The rows of the frame around its body: the border, the padding, and the title. */
+export const MODAL_FRAME_CHROME_ROWS = 5
 const TERMINAL_VERTICAL_MARGIN_ROWS = 2
 export const MODAL_FRAME_HORIZONTAL_INSET = 2 * (1 + MODAL_SIDE_PADDING)
 /** The columns between the title row's content and the close affordance,

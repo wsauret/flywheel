@@ -158,9 +158,9 @@ export function createUpdateInstaller(deps: UpdateInstallerDeps): UpdateInstalle
  *  failure of the build collector rejects. `signal` withdraws the sweep
  *  between two removals. */
 export async function collectInstalledBuilds(location: Pick<UpdateInstallerDeps, "userDataRoot" | "wrapperDir" | "platform" | "platformArch">, signal?: AbortSignal): Promise<void> {
-  // The Windows launcher directory holds the launchers an update renamed
-  // out of the way and what a flat installation left, each removable only
-  // once nothing runs it.
+  // The Windows launcher directory holds the executables an update renamed
+  // out of the way and the entries its record leaves for collection, each
+  // removable only once nothing runs it.
   if (location.platform === "win32") {
     try {
       collectWindowsLauncherDirectory(location.wrapperDir, activeLaunchers(location.userDataRoot, location.platformArch));

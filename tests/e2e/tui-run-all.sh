@@ -15,7 +15,6 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BASE_DIR="$SCRIPT_DIR/results/$(date +%Y%m%d-%H%M%S)"
 
 ALL_MODULES=(
-  tui-headless
   tui-chat
   tui-model-modal
   tui-multi-session
@@ -87,8 +86,6 @@ for module in "${MODULES[@]}"; do
     fi
     TOTAL_PASS=$((TOTAL_PASS + pass))
     TOTAL_FAIL=$((TOTAL_FAIL + fail))
-  elif [ "$module" = "tui-headless" ] && [ "$status" = "OK" ]; then
-    MODULE_RESULTS+=("  $module: no summary (OK)")
   else
     TOTAL_FAIL=$((TOTAL_FAIL + 1))
     MODULE_RESULTS+=("  $module: missing summary (1 failed; status=${status})")

@@ -223,16 +223,14 @@ describe("catalog-derived harness capability policy", () => {
     });
   });
 
-  test("startup reports migration failure, keeps defaults, and follows a repaired selection", async () => {
-    const source = "self_improvement = { enabled = false, review_cadence = 3 }\n";
+  test("an invalid selection at startup runs defaults, reports once, and follows the repaired file", async () => {
+    const source = 'disabled_modules = ["telepathy"]\n';
     await withConfig(source, async (configPath) => {
       const started = await startModulePolicy({ configPath });
       const seen: ModuleState[] = [];
       started.policy.onChange((state) => seen.push(state));
 
-      expect(started.migrationError).toContain("self_improvement.enabled");
       expect(started.policy.state().moduleIds).toEqual(DEFAULT_MODULE_IDS);
-      expect(started.policy.state().error).toContain("self_improvement.enabled");
       expect((await started.policy.admit(RECONCILE)).ok).toBe(true);
       await started.policy.refresh();
       expect(seen).toEqual([]);
@@ -252,7 +250,6 @@ describe("catalog-derived harness capability policy", () => {
       const starting = startModulePolicy({ configPath });
       if (timing === "during startup") writeFileSync(configPath, source);
       const started = await starting;
-      expect(started.migrationError).toBeUndefined();
       expect(started.policy.state().moduleIds).toEqual(DEFAULT_MODULE_IDS);
       expect(started.policy.state().error).toBeUndefined();
       expect((await started.policy.admit(RECONCILE)).ok).toBe(true);
@@ -266,23 +263,4 @@ describe("catalog-derived harness capability policy", () => {
       await started.dispose();
     });
   });
-
-  test("startup and refresh migrate retired selections before publication", async () => {
-    await withConfig('features = ["skills", "learning"]\n', async (configPath) => {
-      const started = await startModulePolicy({ configPath });
-      expect(started.migrationError).toBeUndefined();
-      expect(started.policy.state().moduleIds).toContain("file-tools");
-      expect(started.policy.state().moduleIds).toContain("learning");
-      expect(await readFile(configPath, "utf8")).not.toContain("features =");
-      await writeFile(configPath, 'modules = ["core-tools", "runtime-tools", "skills", "skills"]\n');
-      await started.policy.refresh();
-      const enabled = (["ask-user", "bash", "computer-use", "definition-overrides", "discovery", "experiments", "file-tools", "mcp", "papercuts", "persistent-mode", "project-notifications", ...DEFAULT_MODULE_IDS.filter((id) => id.startsWith("provider-")), "recall", "reclaim-storage", "side-question", "skills"] as const).toSorted();
-      expect(started.policy.state().moduleIds).toEqual(enabled);
-      expect(await readFile(configPath, "utf8")).toBe(disabledLine(enabled));
-    });
-    await withConfig("", async (configPath) => {
-      expect((await startModulePolicy({ configPath })).policy.state().moduleIds).toEqual(DEFAULT_MODULE_IDS);
-    });
-  });
-
 });

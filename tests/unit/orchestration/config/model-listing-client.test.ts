@@ -142,7 +142,7 @@ describe("ModelListingClient", () => {
       const access = await new AuthProfileStore(root).create("default");
       const lineage = "ed487c86-b65f-4d5b-9b71-1680f41a5a5b";
       access.writeFile("auth.json", JSON.stringify({
-        anthropic_api: { lineageId: lineage, credential: { type: "api_key", key: "anthropic-test-key" } },
+        anthropic_api: { type: "api_key", key: "anthropic-test-key", lineageId: lineage },
       }));
       const authDir = access.authDirectory;
       access.close();

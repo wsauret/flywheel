@@ -39,7 +39,7 @@ const proposal = {
 const tool: FrontendToolEntry = {
   kind: "tool",
   id: "tool-1",
-  name: "edit",
+  name: "edit", action: "file_edit",
   fileChangeKind: "patch",
   presentation: { name: "Edit", detail: "src/a.ts" },
   status: "streaming",

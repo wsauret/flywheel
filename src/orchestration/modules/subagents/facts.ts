@@ -131,10 +131,6 @@ const ChildRunCreatedV4Schema = defineFact({
 // system prompt the provider received: the runtime assembles that per request
 // (core prompt, project instructions, tool guidance, environment, provider
 // notes) and records it in the `prompt.assembled` audit fact.
-// Version 3 states the `task` key. Version 2 was written under two names for
-// that field (`taskInstructions`, then `task`), so a version-2 row is
-// ambiguous and the migration in ./migrations/subagent-prompt.ts adopts every
-// earlier version into this one before a strict reader opens the store.
 const SubagentPromptedSchema = defineFact({
   type: "subagent.prompted",
   version: 3,

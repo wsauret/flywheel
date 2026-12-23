@@ -14,7 +14,7 @@ import type { SubagentDispatchDeps } from "../../../../../src/orchestration/modu
 import { buildRegistry, grantOf, makeContext, makeDeps, settleDispatchedWork, makeMockRunnerFactory, runnerEffort, TEST_RATIONALE, childTask } from "./_fixtures.js";
 import { prepareSubagentTools } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-preparation.js";
 import type { ContinuationTarget } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/control-actions.js";
-import { canUseCheckpoint } from "../../../../../src/infra/definitions/agent-assets/session-notes.js";
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { noSkills } from "../../../../helpers/project-definitions.js";
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js";
 
@@ -57,7 +57,7 @@ describe("subagent tool — general agent dispatch", () => {
     const moduleServices = NO_MODULE_SERVICES;
     const launcher = refusingLauncher;
     const parentBackground = deps.backgroundTasks;
-    deps.inheritableRuntimeSurfaces = { webSearch, moduleServices, launcher };
+    deps.inheritableRuntimeSurfaces = { accountRequests: noAccountRequests, webSearch, moduleServices, launcher };
     const tool = createSubagentDispatch(deps);
     const ctx = makeContext({ availableTools: PARENT_TOOLS });
 
@@ -94,21 +94,18 @@ describe("subagent tool — general agent dispatch", () => {
     rmSync(sessionDir, { recursive: true, force: true });
   });
 
-  it("adds the checkpoint tools to a continuation whose recorded tool list has none, and keeps its recorded grants", async () => {
+  it("gives a continuation its recorded tools, task, and turn limit instead of the parent's live surface", async () => {
     const deps = generalDeps();
     const continuation: ContinuationTarget = {
       childSessionId: "child", childConversationId: "child-conversation", childRunId: "child-run",
-      attempt: { kind: "same_run", expectedSeq: 1 }, task: "recorded task", toolNames: ["read", "bash", "handoff"], personaKind: "general",
+      attempt: { kind: "same_run", expectedSeq: 1 }, task: "recorded task", toolNames: ["read", "handoff", "checkpoint_read"], personaKind: "general",
       capabilityGrant: grantOf(["subagents"]), admittedModuleIds: [], skillsRevision: 0, maxTurns: 7, statedMaxTurns: 7, maxTokens: 0,
     };
     const prepared = await prepareSubagentTools({ agent: deps.agentRegistry.get("general")!, context: makeContext({ availableTools: PARENT_TOOLS }), deps, childDepth: 1, continuation });
     if (!prepared.ok) throw new Error("the continuation was refused");
-    expect(prepared.toolNames).toEqual(["read", "bash", "handoff", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
+    expect(prepared.toolNames).toEqual(["read", "handoff", "checkpoint_read"]);
     expect(prepared.task).toBe("recorded task");
     expect(prepared.maxTurns).toBe(7);
-    // The loop compacts exactly when the checkpoint tools are on the surface.
-    expect(canUseCheckpoint(true, new Set(prepared.toolNames))).toBe(true);
-    expect(canUseCheckpoint(true, new Set(continuation.toolNames))).toBe(false);
   });
 
   it("a general fork inherits the snapshot and framed assignment but no absent services", async () => {
@@ -175,7 +172,7 @@ describe("subagent tool — general agent dispatch", () => {
     const webSearchCapability = { available: () => true, run: async () => ({ results: [], outcomes: [] }) };
     const webSearch = () => webSearchCapability;
     const moduleServices = NO_MODULE_SERVICES;
-    const deps = generalDeps({ sessionDir, createRunner: factory, inheritableRuntimeSurfaces: { webSearch, moduleServices } });
+    const deps = generalDeps({ sessionDir, createRunner: factory, inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, webSearch, moduleServices } });
     const tool = createSubagentDispatch(deps);
     const snapshot: ConversationMessage[] = [
       { kind: "user", content: "original user ask" },

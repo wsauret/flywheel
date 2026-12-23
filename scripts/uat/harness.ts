@@ -9,7 +9,7 @@ import { copyActiveBuild } from "../../tests/helpers/placed-build.js"
 import { RELEASE_HARNESS_ENVIRONMENT } from "../../tests/helpers/real-process-fixture.js"
 import { AuthProfileManager, type AuthProfileManagerOptions } from "../../src/orchestration/auth/auth-profile-manager.js"
 import { openContainedDirectory, openExistingContainedDirectory } from "../../src/infra/platform/files/descriptor-directory.js"
-import { authDir, requireAuthProfileName } from "../../src/infra/platform/files/paths.js"
+import { authDir, requireAuthProfileId } from "../../src/infra/platform/files/paths.js"
 import { osAccount } from "../../src/infra/platform/os-account.js"
 import { resolveInstalledBinary } from "./installed-binary.js"
 import { attachApp, INSTALLED_LAUNCH_EXCLUDED_ENV, killTmuxSession, launchApp, PanePollError, startSessionReaper, type PollOutcome, type TmuxApp } from "./tmux-driver.js"
@@ -146,8 +146,8 @@ async function writeCredentialFile(destination: string, content: Buffer | undefi
 /** Copies the profile's auth files and writes token-free Claude login references. Links, missing credentials, or existing destination files fail without changing the source. */
 export async function cloneAuthProfileFiles(sourceProfile: string, destination: string): Promise<void> {
   const source = resolve(sourceProfile)
-  const id = requireAuthProfileName(basename(source))
-  const access = openExistingContainedDirectory(dirname(source), [id], { noFollowBase: true })
+  const id = requireAuthProfileId(basename(source))
+  const access = openExistingContainedDirectory(dirname(source), [basename(source)], { noFollowBase: true })
   if (access === undefined) throw new Error(`auth profile does not exist: ${id}`)
   try {
     const auth = access.readFile("auth.json", 16 * 1024 * 1024)
@@ -308,7 +308,7 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
   let sessionName: string | undefined
   try {
     const binaryPath = await resolveInstalledBinary(options.sourceProjectRoot)
-    copyActiveBuild(options.installationHome ?? process.env.HOME ?? homedir(), sandbox.home, false)
+    copyActiveBuild(options.installationHome ?? process.env.HOME ?? homedir(), sandbox.home)
     sessionName = sessionNameFor(sandbox.root)
     const env = sandboxEnvironment(sandbox, options.nonSecretEnv)
     app = launchApp({

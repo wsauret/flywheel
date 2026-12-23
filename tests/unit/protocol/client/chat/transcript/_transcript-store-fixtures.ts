@@ -17,7 +17,7 @@ export const blocks = (start: number, count: number) => Array.from({ length: cou
 
 export function toolBlock(status: "streaming" | "completed", content?: string): FrontendToolEntry {
   return {
-    kind: "tool", id: "call-1", name: "bash",
+    kind: "tool", id: "call-1", name: "bash", action: "shell_exec",
     presentation: { name: "Bash", detail: "printf output" },
     timestamp: 0, status, ...(content === undefined ? {} : { content }),
   }

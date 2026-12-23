@@ -4,7 +4,7 @@ import { join } from "node:path"
 import type { StoredFact } from "../../src/infra/substrate/store/event-store-types.js"
 import { configureSqliteEventStore } from "../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { resolveEventStoreDbFile } from "../../src/infra/platform/files/paths.js"
-import { WORKSPACE_STATE_EPOCH } from "../../src/orchestration/workspace-state/workspace-state-retirement.js"
+import { WORKSPACE_STATE_EPOCH } from "../../src/orchestration/workspace-state/workspace-state-generation.js"
 
 export const SESSION_SUMMARY_FIXTURE_FACT_TYPES = [
   "budget.process.started",
@@ -27,36 +27,17 @@ export interface SessionSummaryFixtureDimensions {
 
 const FIXTURE_SESSION_COUNT = 633
 
-/** The kind the fixture gives each session: a chat root, then one workflow in
- *  ten, one chat in eleven, and a subagent child everywhere else. */
-export function fixtureSessionKind(index: number): "chat" | "workflow" | "subagent" {
-  if (index === 0) return "chat"
-  return index % 10 === 0 ? "workflow" : index % 11 === 0 ? "chat" : "subagent"
+/** One session in eleven is a chat, the root included, and every other session is a subagent. */
+function fixtureSessionKind(index: number): "chat" | "subagent" {
+  return index % 11 === 0 ? "chat" : "subagent"
 }
-
-/** The session each fixture session launches from. Every other workflow
- *  launches from the root chat, and the ownership migration keeps that
- *  parent. The other workflows launch inside the subagent tree like any other
- *  child. When that parent is not a chat, the migration adopts the workflow
- *  into a new chat, so the summary replay applies a second ancestry edge after
- *  the workflow's usage. */
-function fixtureParentIndex(index: number): number {
-  return fixtureSessionKind(index) === "workflow" && index % 20 === 10 ? 0 : Math.floor((index - 1) / 2)
-}
-
-const FIXTURE_SESSIONS = Array.from({ length: FIXTURE_SESSION_COUNT }, (_, index) => index)
-const FIXTURE_WORKFLOWS = FIXTURE_SESSIONS.filter((index) => fixtureSessionKind(index) === "workflow")
-const FIXTURE_ADOPTING_CHATS = FIXTURE_WORKFLOWS.filter((index) => fixtureSessionKind(fixtureParentIndex(index)) !== "chat").length
 
 export const LARGE_SESSION_SUMMARY_HISTORY = {
   relevantFacts: 530_000,
   semanticUsageIds: 59_000,
   sessions: FIXTURE_SESSION_COUNT,
-  /** The fixture's chats plus the chats that the migration creates to adopt
-   *  workflows whose launch parent is not a chat. */
-  listedSessions: FIXTURE_SESSIONS.filter((index) => fixtureSessionKind(index) === "chat").length + FIXTURE_ADOPTING_CHATS,
-  workflows: FIXTURE_WORKFLOWS.length,
-  adoptingChats: FIXTURE_ADOPTING_CHATS,
+  /** The session catalog lists only chats. */
+  listedSessions: Array.from({ length: FIXTURE_SESSION_COUNT }, (_, index) => fixtureSessionKind(index)).filter((kind) => kind === "chat").length,
   createFacts(): Iterable<StoredFact> {
     return generateLargeSessionSummaryHistory()
   },
@@ -88,8 +69,8 @@ export function createSessionSummaryHistoryFixture(projectRoot: string): Session
     const insert = db.query(`
       insert into event (
         position, id, aggregate_id, seq, type, version, timestamp, actor,
-        session_id, run_id, parent_event_id, caused_by_event_id, payload
-      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, null, null, null, ?)
+        session_id, run_id, payload
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?)
     `)
     db.transaction(() => {
       for (const fact of LARGE_SESSION_SUMMARY_HISTORY.createFacts()) {
@@ -280,7 +261,7 @@ function* generateLargeSessionSummaryHistory(): Generator<StoredFact> {
   for (let index = 1; index < LARGE_SESSION_SUMMARY_HISTORY.sessions; index++) {
     const sessionId = `session-${index}`
     const kind = fixtureSessionKind(index)
-    const parentId = `session-${fixtureParentIndex(index)}`
+    const parentId = `session-${Math.floor((index - 1) / 2)}`
     const semanticIndex = index - 1
     yield linkedFact(position++, parentId, sessionId)
     yield semanticIndex % 2 === 0

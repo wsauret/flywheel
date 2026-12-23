@@ -158,7 +158,7 @@ describe("createOutputTranscriptCache (residency and fetch dedupe)", () => {
     await createRoot(async (dispose) => {
       const fake = fakeRuntimeClient()
       const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000, maxSessions: 2 })
-      const bash: FrontendOutputBlock = { kind: "tool", id: "bash-active", name: "bash", presentation: { name: "Bash", detail: "long command" }, status: "pending", timestamp: 1 }
+      const bash: FrontendOutputBlock = { kind: "tool", id: "bash-active", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "long command" }, status: "pending", timestamp: 1 }
       const streamingToolText = { [bash.id]: { content: "prior output\nstill running" } }
       await fake.live(cache, "s1", liveView([bash], streamingToolText))
       const s1 = cache.retain("s1")

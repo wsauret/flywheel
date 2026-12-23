@@ -538,7 +538,7 @@ test("a start that cannot write the project's state names that cause", async () 
   await host.launched
   // A start failure crosses from the executor as text, so the cause is read
   // from the message: here a file write that met a full disk.
-  admission.reject(new Error("Module definition reconciliation preparation failed: the contained operation cannot open part of its path (code=ENOSPC, errno=28, operation=openat)"))
+  admission.reject(new Error("Module definition reconciliation failed: the contained operation cannot open part of its path (code=ENOSPC, errno=28, operation=openat)"))
   await client.ready.catch(() => {})
   await client.closed
   expect(causes).toEqual(["could not write the project's saved state"])

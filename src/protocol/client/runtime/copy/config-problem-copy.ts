@@ -5,6 +5,7 @@ import type { RuntimeConfigDiagnostic, RuntimeConfigStatusView } from "../../../
  *  whole does not put the default in force: the runtime keeps the last valid
  *  file, so every other edit in the rejected file waits too. */
 export function configProblemText(reason: RuntimeConfigDiagnostic["reason"], status: RuntimeConfigStatusView): string {
+  if (reason === "unknown-entry") return "Flywheel does not know every entry here. It skips the unknown ones and keeps them in the file."
   if (reason === "normalized-value") return "Flywheel adjusted this value to one it accepts."
   if (status.kind === "malformed" && status.fallback === "last-valid") return "This value is invalid, so Flywheel kept the last valid file."
   return "This value is invalid, so the default is in force."

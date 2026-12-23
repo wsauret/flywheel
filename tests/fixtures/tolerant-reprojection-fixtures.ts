@@ -82,7 +82,6 @@ export const tolerantReprojectionFixtures = {
         "metadata-listing": executable("session_metadata unknown-older-version metadata-listing makes session.created@1 and @2 unavailable"),
         "output-history": executable("session_metadata unknown-older-version output-history reports session.created@1 and @2 unavailable"),
         "chat-reactivation": executable("session_metadata unknown-older-version chat-reactivation opens session.created@1 and @2 through project fallback"),
-        "workflow-resume": executable("session_metadata unknown-older-version workflow-resume starts session.created@1 and @2 through project fallback"),
       }) },
       "newer-version": { fact: { type: "session.created", version: 4, actor: "flywheel", payloadBytes: "{\"shape\":\"newer-binary\"}" }, surfaces: surfaces("Only retirement classifies whether an unreadable newer wire can be deleted.", { retirement: executable("session_metadata newer-version retirement preserves the exact payload bytes") }) },
       "invalid JSON": { payloadBytes: "{{{not-json", surfaces: surfaces("Only the metadata projection and strict event read consume this metadata row directly.", { "strict-projection": executable("session_metadata invalid JSON strict-projection captures a per-session error and strict read throws") }) },
@@ -142,7 +141,6 @@ export const registeredPhaseOneWireTestNames = [
   "session_metadata unknown-older-version metadata-listing makes session.created@1 and @2 unavailable",
   "session_metadata unknown-older-version output-history reports session.created@1 and @2 unavailable",
   "session_metadata unknown-older-version chat-reactivation opens session.created@1 and @2 through project fallback",
-  "session_metadata unknown-older-version workflow-resume starts session.created@1 and @2 through project fallback",
   "session_metadata newer-version retirement preserves the exact payload bytes",
   "session_metadata invalid JSON strict-projection captures a per-session error and strict read throws",
   "session_metadata mutation-before-creation strict-projection records the missing creation invariant",
@@ -232,24 +230,6 @@ export function historicalSessionCreatedFacts(sessionId: string): readonly Event
     actor: fact.actor,
     timestamp: index + 1,
     payload: JSON.parse(fact.payloadBytes),
-  }))
-}
-
-export function historicalWorkflowSessionCreatedFacts(sessionId: string): readonly EventStoreAppend[] {
-  return [1, 2].map((version) => ({
-    aggregateId: `session:${sessionId}-${version}`,
-    sessionId: `${sessionId}-${version}`,
-    type: "session.created",
-    version,
-    actor: "flywheel",
-    timestamp: version,
-    payload: {
-      kind: "workflow",
-      command: "workflow",
-      workflowDefinitionId: "implement",
-      label: `legacy-${version}`,
-      lifecycleState: "inactive",
-    },
   }))
 }
 

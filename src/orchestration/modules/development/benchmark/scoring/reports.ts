@@ -225,25 +225,17 @@ function isControl(task: ReviewTask): boolean {
   return task.manifest.defects.length === 0;
 }
 
-/** The P1/P2 unsupported count of some scores, or undefined when one of them
- *  was scored before the judge counted severity. */
-function severeCount(scores: readonly ReviewScore[]): number | undefined {
-  let total = 0;
-  for (const score of scores) {
-    if (score.unsupportedSevereFindingCount === undefined) return undefined;
-    total += score.unsupportedSevereFindingCount;
-  }
-  return total;
+/** The P1/P2 unsupported count of some scores. */
+function severeCount(scores: readonly ReviewScore[]): number {
+  return sum(scores.map((score) => score.unsupportedSevereFindingCount));
 }
 
 /** Alarms on controls: the share of scored control cells with at least one
  *  P1/P2 finding, and the mean P1/P2 count per scored control cell. */
 function controlAlarms(scores: readonly ReviewScore[]): string {
   if (scores.length === 0) return "n/a";
-  const severe = severeCount(scores);
-  if (severe === undefined) return "not measured";
-  const alarmed = scores.filter((score) => (score.unsupportedSevereFindingCount ?? 0) > 0).length;
-  return `${alarmed}/${scores.length} (${(alarmed / scores.length * 100).toFixed(1)}%), mean ${(severe / scores.length).toFixed(2)}`;
+  const alarmed = scores.filter((score) => score.unsupportedSevereFindingCount > 0).length;
+  return `${alarmed}/${scores.length} (${(alarmed / scores.length * 100).toFixed(1)}%), mean ${(severeCount(scores) / scores.length).toFixed(2)}`;
 }
 
 /** One report row's measurements over some fixtures and one variant. */
@@ -261,7 +253,7 @@ function reviewTally(tasks: readonly ReviewTask[], variant: string, results: rea
       sum(tasks.map((task) => task.manifest.defects.length * defectScores.filter((score) => score.task === task.id).length)),
     ),
     uncertain: sum(runScores.map((score) => score.uncertain.length)),
-    unsupported: `${sum(defectScores.map((score) => score.unsupportedFindingCount))} (${severeCount(defectScores) ?? "not measured"})`,
+    unsupported: `${sum(defectScores.map((score) => score.unsupportedFindingCount))} (${severeCount(defectScores)})`,
     alarms: controlAlarms(runScores.filter((score) => controls.has(score.task))),
     latency: Math.round(average(runs.map((run) => run.durationMs))),
   };

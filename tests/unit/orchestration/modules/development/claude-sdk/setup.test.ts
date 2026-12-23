@@ -70,23 +70,23 @@ describe("the claude-sdk setup", () => {
     mkdirSync(userDataRoot, { recursive: true });
     writeFileSync(join(userDataRoot, "flywheel.toml"), settings);
     const store = new AuthProfileStore(userDataRoot);
-    (await store.create("Personal")).close();
-    await store.writeStickyProfile("Personal");
-    const personal = authDir(userDataRoot, "Personal");
+    (await store.create("personal")).close();
+    await store.writeStickyProfile("personal");
+    const personal = authDir(userDataRoot, "personal");
     const personalFiles = readdirSync(personal).sort();
 
     await expect(setupClaudeSdkHome({ userDataRoot, accounts })).rejects.toThrow("--profile-only");
-    expect((await store.list()).map(({ id }) => id)).toEqual(["Personal"]);
+    expect((await store.list()).map(({ id }) => id)).toEqual(["personal"]);
 
     await setupClaudeSdkProfile({ userDataRoot, accounts });
     const result = await setupClaudeSdkProfile({ userDataRoot, accounts });
 
     expect(readFileSync(join(userDataRoot, "flywheel.toml"), "utf8")).toBe(settings);
-    expect(await store.readStickyProfile()).toBe("Personal");
+    expect(await store.readStickyProfile()).toBe("personal");
     expect(readdirSync(personal).sort()).toEqual(personalFiles);
     // The account's own `claude` login is no login of the profile.
     expect(result.accounts).toEqual([]);
-    expect((await store.list()).map(({ id }) => id).toSorted()).toEqual(["Personal", CLAUDE_SDK_PROFILE]);
+    expect((await store.list()).map(({ id }) => id).toSorted()).toEqual([CLAUDE_SDK_PROFILE, "personal"]);
   });
 
   test("profile-only setup refuses a missing home but accepts one with only logs", async () => {

@@ -48,11 +48,7 @@ export const REGISTRATION_FINGERPRINT_ENV = "FLYWHEEL_SERVICE_REGISTRATION"
 /** The argument the scheduled task passes to `serve`, which says that Task
  *  Scheduler started the service. Task Scheduler passes the action no
  *  environment, and the Schedule service that starts it names no task, so an
- *  argument of the task's own definition is the only start marker it has.
- *  A task that a release before 2026-09-23 registered passes none: every
- *  update runs `serve install`, which recreates that task because its
- *  fingerprint differs, and until then its service is resident only in a
- *  proven login home. Remove this note after 2027-03-23. */
+ *  argument of the task's own definition is the only start marker it has. */
 export const SCHEDULED_TASK_ARGUMENT = "--scheduled-task"
 
 /** The loop guard's record of the one launchd reload attempted for the

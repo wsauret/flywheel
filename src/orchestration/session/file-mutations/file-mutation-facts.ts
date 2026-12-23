@@ -85,13 +85,6 @@ const FileMutationOriginEvidenceSchema = Schema.Struct({
   origin: FileMutationOriginSchema,
 })
 
-const FileChangedOriginFactSchema = defineFact({
-  type: "file.changed",
-  version: 3,
-  actor: Schema.Literal("flywheel"),
-  payload: FileMutationOriginEvidenceSchema,
-})
-
 const FileChangedAccessFactSchema = defineFact({
   type: "file.changed",
   version: 4,
@@ -235,7 +228,6 @@ const FileMutationRecoveryWarnedFactSchema = defineFact({
 export const FileMutationFactSchemas = [
   FileChangedFactSchema,
   FileChangedCurrentFactSchema,
-  FileChangedOriginFactSchema,
   FileChangedAccessFactSchema,
   FileReviewedFactSchema,
   FileArtifactRecordedFactSchema,

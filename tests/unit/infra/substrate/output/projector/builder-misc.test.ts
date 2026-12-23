@@ -67,7 +67,7 @@ describe("StructuredOutputBuilder — misc", () => {
       for (let i = 0; i < 60; i++) {
         // Alternate text and standalone tool to prevent merging/grouping
         capped.pushText(`text-${i}\n`, now + i * 2, `text-${i}`);
-        capped.pushTool("Edit", { name: "Edit", detail: `detail-${i}` }, now + i * 2 + 1);
+        capped.pushStandaloneToolEntry({ kind: "tool", id: `edit-${i}`, name: "Edit", action: "file_edit", presentation: { name: "Edit", detail: `detail-${i}` }, timestamp: now + i * 2 + 1, status: "pending" });
       }
       const blocks = capped.getBlocks();
       expect(blocks.length).toBeLessThanOrEqual(100);

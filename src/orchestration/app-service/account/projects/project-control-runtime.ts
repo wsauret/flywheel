@@ -45,6 +45,7 @@ import type { MaintenanceQueue } from "../../background/runtime-maintenance-owne
 import { createIdleStoreReclaim } from "./idle-store-reclaim.js"
 import { createProjectStorage, type StorageReclaimHost } from "./project-storage.js"
 import { resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
+import { sessionDeletionFactTypes } from "../../../session/persistence/storage/deleted-session-erase.js"
 import { serveProjectStateChannel } from "../../project-state/project-state-channel.js"
 import { createMessagePortProcessEndpoint } from "../../../../infra/process/channels/internal-process-channel.js"
 import type { RuntimeBackgroundClient } from "../../background/worker-background-client.js"
@@ -52,6 +53,7 @@ import type { FrontendEvent, FrontendMutation, MutationResult, RuntimeChatDefaul
 import type { StartupReached } from "../../../../protocol/runtime/startup-steps.js"
 import type { ReplacementBlocker, ReplacementBlockerReason, ReplacementState } from "../../executor/replacement-blockers.js"
 import type { SessionHoldGrace } from "./session-holds.js"
+import type { ClientPlaces } from "../../projections/client-places.js"
 import type { SettledControlUiAssetState } from "../web-serving/control-ui-assets.js"
 import type { ProjectControlExecutor, ProjectServiceState, ProjectUpdates } from "./project-control-client.js"
 import type { BuildProof } from "../../../update/build-fallback.js"
@@ -203,19 +205,30 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     // Each run plans the superseded rows written since the runs before it,
     // so its cost follows the change, not the store's whole history.
     const plannedThrough: { [eventType: string]: number } = {}
+    let lastClientAction = Date.now()
     const idleReclaim = scope.own("idle-reclaim", createIdleStoreReclaim({
       blockers: () => runtimeBlockers(),
-      convert: () => storage.convertIfSmall(),
+      lastClientAction: () => lastClientAction,
+      convert: () => storage.convertOlderStore(),
       start: () => {
+        let finished = false
         const job = options.maintenance.project({
-          kind: "idle-reclaim", directories, serveState, onUsage: storage.report,
+          kind: "idle-reclaim", directories, serveState, onUsage: storage.report, onFinished: () => { finished = true },
           plannedThrough: { ...plannedThrough }, onPlanned: (eventType, through) => { plannedThrough[eventType] = through },
         })
         job.admit()
-        return job
+        return { settled: job.settled.then(() => finished), withdraw: () => job.withdraw() }
       },
     }), (owner) => owner.dispose())
     const checkIdleReclaim = (): void => { if (idleReclaimArmed) idleReclaim.check() }
+    // Every deletion commits through this state client's store, whoever asked
+    // for it. One stored before the first check is covered by the first run.
+    const deletionTypes: ReadonlySet<string> = new Set(sessionDeletionFactTypes())
+    scope.own("idle-reclaim-facts", state.onStored((facts) => {
+      if (!idleReclaimArmed) return
+      idleReclaim.factsStored()
+      if (facts.some((fact) => deletionTypes.has(fact.type))) idleReclaim.deletionStored()
+    }), (stop) => stop())
     const selection = () => composeRealmModuleSnapshot({ moduleIds: config.snapshot().config.modules })
     const enabled = () => selection().enabledModuleIds
     const failures: unknown[] = []
@@ -402,6 +415,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
       onFrontendEvent(listener) { bus.addListener(listener); return () => bus.removeListener(listener) },
       // Module services start with the project's deferred work, after the client exists.
       readUnreadChats: (): Promise<RuntimeUnreadChatsSnapshotResult> => client.query({ type: "unreadChatsSnapshot" }),
+      clientPlaces: (): ClientPlaces => client.places,
       onSelectionChanged: (listener) => config.subscribe("moduleSelection", listener),
     }), async (owner) => {
       await Promise.all(writes)
@@ -513,6 +527,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
         publicClientAttached = active
         if (active) startChatDefault(generations.current)
       },
+      onClientAction() { lastClientAction = Date.now() },
       accountModules: routes, bus, onError, updates: options.updates, service: options.service,
       sessionHolds: options.sessionHolds,
     }), (owner) => owner.close())
@@ -528,7 +543,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     }), (owner) => owner.dispose())
     scope.sequence("executor", "stop-runners", ["session-auto-delete", "client", "executor"])
     scope.shutdown("maintenance", "stop-runners")
-    scope.shutdown("idle-reclaim", "stop-runners")
+    scope.sequence("idle-reclaim", "stop-runners", ["idle-reclaim-facts", "idle-reclaim"])
     scope.sequence("account-modules", "flush-durable-state", ["selection", "modules", "notification-delivery-failures"])
     scope.sequence("account-views", "close-client-streams", ["history", "routes", "transports", "bus", "config"])
     scope.sequence("state-worker", "release-state", ["state", "endpoints"])

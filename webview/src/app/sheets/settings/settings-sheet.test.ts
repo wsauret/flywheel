@@ -75,7 +75,7 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
     const shown = mounted.rowLabels()
     assert.deepEqual(shown.filter((label) => catalog.includes(label)), catalog)
     assert.deepEqual(mounted.outline(), [
-      ["Appearance & notifications", "Theme", "Compatible rendering", "Diff colours", "Font", "Show build", "Show thinking", "Write syntax theme"],
+      ["Appearance & notifications", "Header", "Theme", "Compatible rendering", "Diff colours", "Font", "Show build", "Show thinking", "Write syntax theme"],
       ["Chats & storage", "Sessions", "Auto compact at", "Auto-delete unused chats", "Idle compaction"],
       ["Accounts & models", "Authentication", "Manage profiles", "Models", "Available models", "Active profile", "Profile for this project", "GitHub Copilot"],
       ["Usage & costs", "Copilot limit"],
@@ -113,7 +113,7 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
     assert.ok(!mounted.rowLabels().includes("Machines"))
     assert.ok(!mounted.rowLabels().includes("Remote access pairing"))
     assert.ok(mounted.rowLabels().includes("Enable remote access"))
-    for (const [query, label] of [["dark", "Theme"], ["/FONT", "Font"], ["borders", "Compatible rendering"]] as const) {
+    for (const [query, label] of [["dark", "Theme"], ["/FONT", "Font"], ["/statusline", "Header"], ["borders", "Compatible rendering"]] as const) {
       mounted.search(query)
       assert.equal(mounted.rowLabels()[0], label)
     }

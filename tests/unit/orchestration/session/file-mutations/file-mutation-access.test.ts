@@ -143,7 +143,6 @@ describe("durable file access evidence", () => {
     const payloads = [
       { ...content, toolUseId: "tool" },
       { ...content, mutationId: "mutation", toolUseId: "tool" },
-      { ...content, mutationId: "mutation", operationId: "operation", origin: { kind: "tool_call", toolUseId: "tool" } },
     ]
     for (const [index, payload] of payloads.entries()) {
       const input = { type: "file.changed", version: index + 1, actor: "flywheel", payload }

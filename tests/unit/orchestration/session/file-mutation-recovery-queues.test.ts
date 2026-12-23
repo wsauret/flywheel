@@ -29,7 +29,6 @@ describe("file mutation recovery queues", () => {
         sessionId,
         store: asAsyncEventReadSurface(store),
         writer: {
-          appendBatch: base.appendBatch,
           appendBatchGuarded: async events => {
             suffix = withMutationQueueKeys([b], async () => { suffixAcquired = true })
             const result = await base.appendBatchGuarded(events)

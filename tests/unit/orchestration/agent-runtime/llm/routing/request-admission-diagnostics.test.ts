@@ -10,14 +10,14 @@ import { FUNCTION_TOOL_PRESENTATION } from "../../../../../../src/orchestration/
 import { testDirectories } from "../../../../../helpers/directories.js";
 import { testEligibility, testProviderRegistry, testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
 import { authProviders } from "../../../../../helpers/auth-context.js";
-import { modelsDevJson } from "../../../../../helpers/model-catalog-fixtures.js";
+import { combinedModelsDevJson } from "../../../../../helpers/model-catalog-fixtures.js";
 
 const directories = testDirectories("/scratch");
 // A catalog snapshot on disk keeps the models client off the network. Without
 // one, the first attempt waits for a live models.dev fetch of up to 10 seconds.
 const snapshotFile = modelsSnapshotFile(directories.userDataRoot);
 mkdirSync(dirname(snapshotFile), { recursive: true });
-writeFileSync(snapshotFile, modelsDevJson());
+writeFileSync(snapshotFile, combinedModelsDevJson());
 const auth = {
   providers: authProviders({ apiKeys: { openai_api: "credential-bytes" } }),
   credentialLineages: {},

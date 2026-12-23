@@ -41,7 +41,7 @@ function writeAuthJson(dir: string, data: { [key: string]: unknown }): void {
 }
 
 function metered(credential: Credential) {
-  return { lineageId: crypto.randomUUID(), credential };
+  return { ...credential, lineageId: crypto.randomUUID() };
 }
 
 describe("strict auth mutation", () => {
@@ -284,38 +284,6 @@ describe("subscription credential collections", () => {
   });
 });
 
-describe("legacy credential instance reset", () => {
-  test("excludes a legacy instance silently and keeps collection-based accounts", () => {
-    const dir = makeTmpDir();
-    writeAuthJson(dir, { chatgpt: [
-      { id: "legacy", identity: "legacy", credential: { type: "oauth", access: "old", expires: 1 } },
-      { id: "account", identity: "a@example.com", credential: { type: "oauth", access: "a", expires: 2 } },
-    ] });
-    const result = loadAuthStoreWithDiagnostics(dir, undefined, slots);
-    expect(result.store.chatgpt).toEqual([
-      { id: "account", identity: "a@example.com", credential: { type: "oauth", access: "a", expires: 2 } },
-    ]);
-    expect(result.dropped).toEqual([]);
-    expect(result.diagnostics).toEqual([]);
-  });
-
-  test("excludes a lone legacy instance on both read paths and persists removal on the next write", async () => {
-    const dir = makeTmpDir();
-    writeAuthJson(dir, { chatgpt: [
-      { id: "legacy", identity: "legacy", credential: { type: "oauth", access: "old", expires: 1 } },
-    ] });
-    expect(loadAuthStoreWithDiagnostics(dir).store.chatgpt).toEqual([]);
-    expect(loadAuthStoreWithDiagnostics(dir, undefined, slots).store.chatgpt).toEqual([]);
-
-    await appendCredentialInstanceWithReceipt("chatgpt", {
-      id: "account", identity: "a@example.com", credential: { type: "oauth", access: "a", expires: 2 },
-    }, dir, slots);
-    expect(JSON.parse(readFileSync(authJsonPath(dir), "utf8")).chatgpt).toEqual([
-      { id: "account", identity: "a@example.com", lineageId: expect.any(String), credential: { type: "oauth", access: "a", expires: 2 } },
-    ]);
-  });
-});
-
 describe("metered credential writes", () => {
   test("refuses to create a missing auth profile directory", async () => {
     const dir = join(makeTmpDir(), "nested", "auth");
@@ -326,29 +294,19 @@ describe("metered credential writes", () => {
 });
 
 describe("metered credential lineages", () => {
-  test("reads direct credentials and normalizes nested records on mutation", async () => {
+  test("reads a credential stored without a lineage and gives it one on the next write", async () => {
     const dir = makeTmpDir();
     const direct = { type: "api_key" as const, key: "direct-secret" };
-    const nested = { type: "api_key" as const, key: "nested-secret" };
-    const nestedLineage = crypto.randomUUID();
-    writeAuthJson(dir, {
-      anthropic_api: direct,
-      openai_api: { lineageId: nestedLineage, credential: nested },
-    });
+    writeAuthJson(dir, { anthropic_api: direct });
 
-    expect(loadAuthStoreWithDiagnostics(dir, ["anthropic_api", "openai_api"], slots).store).toEqual({
-      anthropic_api: direct,
-      openai_api: nested,
-    });
+    expect(loadAuthStoreWithDiagnostics(dir, ["anthropic_api"], slots).store).toEqual({ anthropic_api: direct });
 
     await setMeteredCredentialWithReceipt("exa", { type: "api_key", key: "new-secret" }, dir, slots);
     const normalized = JSON.parse(readFileSync(authJsonPath(dir), "utf8"));
     expect(normalized.anthropic_api).toEqual({ ...direct, lineageId: expect.any(String) });
-    expect(normalized.openai_api).toEqual({ ...nested, lineageId: nestedLineage });
     expect(normalized.exa).toEqual({ type: "api_key", key: "new-secret", lineageId: expect.any(String) });
     expect(loadAuthStoreWithDiagnostics(dir).store).toEqual({
       anthropic_api: direct,
-      openai_api: nested,
       exa: { type: "api_key", key: "new-secret" },
     });
   });

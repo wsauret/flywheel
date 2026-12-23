@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
-import { agentResults, readWorkflowCompletionEvidence, terminalWorkflow, workflowCompletionContent, workflowCompletionContents } from "../../../../../src/workflows/vm/recovery/workflow-completion.js"
+import { readAdvancingCompletionEvidence, readTerminalHandoff, readWorkflowCompletionEvidence, terminalWorkflow, workflowCompletionContent, workflowCompletionContents } from "../../../../../src/workflows/vm/recovery/workflow-completion.js"
 import { loadQueueFromEvents } from "../../../../../src/workflows/vm/recovery/workflow-view.js"
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
 import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js"
@@ -81,7 +81,6 @@ describe("the workflow completion result", () => {
           ? { label: "last", status: "failed", reason: "last failed" }
           : { label: "last", status: "completed", content: { summary: "last" } },
       ])
-      expect(agentResults(store.events, evidence)).toEqual(evidence.results)
       if (named && !failed) {
         const input = { ...evidence, label: "Chain", sessionId: "session", status: "completed" as const }
         const words = workflowCompletionContents(input)
@@ -460,6 +459,32 @@ describe("the workflow completion result", () => {
     }
   })
 
+  // Reconciliation compares the stored words byte for byte, so the parent's cap on a join is part of them.
+  it("names each join result that the parent's 64 KB cannot hold", async () => {
+    const workflow = loadedWorkflow({
+      id: "large-join", name: "Large join",
+      phases: [
+        { phase: "find", ...record("find"), output: { fields: { items: { type: "list", max: 3, unique: "id", of: { type: "object", fields: { id: { type: "string" } } } } } } },
+        { phase: "review", over: "find.items", ...record("review"), join: { reducer: "collect" } },
+      ],
+    })
+    const store = createMemoryStore(initialFacts(workflow))
+    const host = testHost(store, {
+      workflow,
+      attemptRunner: { run: async (input, active) => ({
+        kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, reassessment: null,
+        handoff: input.definitionId === "find" ? { summary: "Found", items: [{ id: "a" }, { id: "b" }, { id: "c" }] } : { summary: "x".repeat(30_000) },
+      }) },
+    })
+    try {
+      expect((await host.run()).kind).toBe("completed")
+      const handoff = await readTerminalHandoff(asAsyncEventReadSurface(store), "session")
+      expect(handoff?.unexpandedReferences).toEqual(["large-join:node:2:item:3:phase:1:attempt:1"])
+    } finally {
+      await host.dispose()
+    }
+  })
+
   it("references only exact, unique rows of the same phase that survive the budget", async () => {
     const findings = { type: "list", max: 3, of: { type: "object", fields: { id: { type: "string" }, detail: { type: "string" } } } }
     const workflow = loadedWorkflow({
@@ -522,7 +547,9 @@ describe("the workflow completion result", () => {
       expect(oversized).toContain("--type context.accumulated -n 0 --json")
       const pending = { nodes: evidence.tree.nodes.map((node) => node.kind === "phase" && node.join
         ? { ...node, join: { ...node.join, state: "pending" as const } } : node) }
-      expect(agentResults(store.events, { tree: pending })).toEqual([security, perf])
+      const queue = loadQueueFromEvents(store.events)
+      if (!queue) throw new Error("Expected the completed workflow queue")
+      expect((await readAdvancingCompletionEvidence(asAsyncEventReadSurface(store), "session", null, { ...queue, tree: pending })).results).toEqual([security, perf])
     } finally {
       await host.dispose()
     }

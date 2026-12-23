@@ -219,7 +219,7 @@ const PUBLISHED: readonly BuiltInCommandDescriptor[] = [
   { id: "bg", title: "Background work", description: "Manage background work", aliases: ["tasks"] },
   { id: "fork", title: "Fork conversation", description: "Fork this chat", aliases: [] },
   { id: "papercuts", title: "Papercuts", description: "Drain project papercuts", aliases: [] },
-  { id: "learn", title: "Learn", description: "Run the learning review", aliases: ["reflect"] },
+  { id: "learn", title: "Learn", description: "Run the learning review", aliases: [] },
   { id: "unheard-of", title: "Synthetic", description: "Published by a module this client never imported", aliases: [] },
 ]
 

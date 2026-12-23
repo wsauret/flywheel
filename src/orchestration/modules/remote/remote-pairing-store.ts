@@ -3,7 +3,6 @@ import { mkdirSync, watch as watchDirectory } from "node:fs";
 import { Redacted, Schema } from "effect";
 import { accountAuthDir, accountSecretFile } from "../../../infra/platform/files/paths.js";
 import { readLockedJsonStore, mutateLockedJsonStore, type LockedJsonStoreOptions } from "../../../infra/providers/auth/store/locked-json-store.js";
-import type { AccountProjectRegistry } from "../../app-service/account/account-project-registry.js";
 import type { RemotePushSubscription } from "../../../protocol/modules/remote.js";
 import { DEFAULT_RELAY_URL, DEV_RELAY_URL } from "../../../protocol/modules/remote/relay-protocol.js";
 
@@ -23,7 +22,7 @@ import { DEFAULT_RELAY_URL, DEV_RELAY_URL } from "../../../protocol/modules/remo
  *  access service; this module only keeps what it is given. */
 
 /** Each lane keeps its own relay identity and pairings. The installed store owns
- *  the machine's VAPID key in its release-compatible version-2 shape.
+ *  the machine's VAPID key.
  *  The machine-wide push store owns subscriptions independently of pairings. */
 const storeFile = (lane: ServeLane): string => lane === "installed" ? "remote.json" : "remote-dev.json";
 const pushStoreFile = "remote-push.json";
@@ -48,37 +47,23 @@ const PairedDeviceSchema = Schema.Struct({
   label: Schema.NonEmptyString,
   publicKey: Base64Url,
   pairedAt: Schema.Number,
-  // Remove this conversion field after 2027-04-24: earlier releases stored subscriptions on pairings.
+  // Releases before v0.1.2 wrote the subscription here. The strict decoder
+  // accepts it, because a refusal would unpair every phone, and `fromPersisted`
+  // drops it, so the next write of the store no longer holds it.
   pushSubscription: Schema.optionalKey(PushSubscriptionSchema),
 });
-export type PairedDevice = typeof PairedDeviceSchema.Type;
+export type PairedDevice = Omit<typeof PairedDeviceSchema.Type, "pushSubscription">;
 
-const PlacementRecordSchema = Schema.Struct({
-  projectRoot: Schema.NonEmptyString,
-  projectLabel: Schema.NonEmptyString,
-  lastAttachedAt: Schema.Number,
-});
-type LegacyRemotePlacementRecord = typeof PlacementRecordSchema.Type;
-
-const PersistedRemoteStoreV1Schema = Schema.Struct({
-  version: Schema.Literal(1),
-  /** Absent until the user pairs against a relay; the hosted default applies. */
-  relayUrl: Schema.optionalKey(Schema.NonEmptyString),
-  identity: Schema.optionalKey(Schema.Struct({ publicKey: Base64Url, privateKey: Base64Url })),
-  vapid: Schema.optionalKey(Schema.Struct({ publicKey: Base64Url, privateKey: Base64Url })),
-  devices: Schema.Array(PairedDeviceSchema),
-  placements: Schema.optionalKey(Schema.Array(PlacementRecordSchema)),
-});
 const PersistedRemoteStoreSchema = Schema.Struct({
   version: Schema.Literal(2),
+  /** Absent until the user pairs against a relay; the hosted default applies. */
   relayUrl: Schema.optionalKey(Schema.NonEmptyString),
   identity: Schema.optionalKey(Schema.Struct({ publicKey: Base64Url, privateKey: Base64Url })),
   vapid: Schema.optionalKey(Schema.Struct({ publicKey: Base64Url, privateKey: Base64Url })),
   devices: Schema.Array(PairedDeviceSchema),
 });
 type PersistedRemoteStore = typeof PersistedRemoteStoreSchema.Type;
-type DecodedRemoteStore = { readonly store: RemotePairingStore; readonly legacyPlacements: readonly LegacyRemotePlacementRecord[] };
-const decodePersisted = Schema.decodeUnknownSync(Schema.Union([PersistedRemoteStoreV1Schema, PersistedRemoteStoreSchema]), { onExcessProperty: "error" });
+const decodePersisted = Schema.decodeUnknownSync(PersistedRemoteStoreSchema, { onExcessProperty: "error" });
 const decodePushStore = Schema.decodeUnknownSync(Schema.Struct({
   version: Schema.Literal(1),
   subscriptions: Schema.Record(Base64Url, PushSubscriptionSchema),
@@ -107,17 +92,14 @@ function emptyStore(): RemotePairingStore {
   return { relayUrl: undefined, identity: undefined, vapid: undefined, devices: [] };
 }
 
-function fromPersisted(persisted: ReturnType<typeof decodePersisted>): DecodedRemoteStore {
+function fromPersisted(persisted: PersistedRemoteStore): RemotePairingStore {
   const redact = (pair: { readonly publicKey: string; readonly privateKey: string } | undefined): StoredKeyPair | undefined =>
     pair === undefined ? undefined : { publicKey: pair.publicKey, privateKey: Redacted.make(pair.privateKey) };
   return {
-    store: {
-      relayUrl: persisted.relayUrl,
-      identity: redact(persisted.identity),
-      vapid: redact(persisted.vapid),
-      devices: [...persisted.devices],
-    },
-    legacyPlacements: persisted.version === 1 ? [...(persisted.placements ?? [])] : [],
+    relayUrl: persisted.relayUrl,
+    identity: redact(persisted.identity),
+    vapid: redact(persisted.vapid),
+    devices: persisted.devices.map(({ pushSubscription: _retired, ...device }) => device),
   };
 }
 
@@ -137,17 +119,8 @@ function storeOptions(userDataRoot: string, lane: ServeLane): LockedJsonStoreOpt
   return {
     location: accountSecretFile(accountAuthDir(userDataRoot), storeFile(lane)),
     empty: emptyStore,
-    decode: (value) => fromPersisted(decodePersisted(value)).store,
-    encode: toPersisted,
-  };
-}
-
-function migrationStoreOptions(userDataRoot: string, lane: ServeLane): LockedJsonStoreOptions<DecodedRemoteStore> {
-  return {
-    location: accountSecretFile(accountAuthDir(userDataRoot), storeFile(lane)),
-    empty: () => ({ store: emptyStore(), legacyPlacements: [] }),
     decode: (value) => fromPersisted(decodePersisted(value)),
-    encode: ({ store }) => toPersisted(store),
+    encode: toPersisted,
   };
 }
 
@@ -174,24 +147,7 @@ export async function mutateRemotePairingStore(userDataRoot: string, lane: Serve
 function pushStoreOptions(userDataRoot: string): LockedJsonStoreOptions<RemotePushStore> {
   return {
     location: accountSecretFile(accountAuthDir(userDataRoot), pushStoreFile),
-    empty: () => {
-      // Remove this conversion after 2027-04-24. Creation adopts once under the push-store lock.
-      // A dev subscription is valid only under the shared key. A different key needs phone registration again.
-      // Older installed releases may still use remote.json, so dev never strips its records.
-      // Writes by those releases after creation are not adopted; removal must never resurrect a subscription.
-      const installed = readRemotePairingStore(userDataRoot, "installed");
-      const dev = readRemotePairingStore(userDataRoot, "dev");
-      const subscriptions = new Map<string, RemotePushSubscription>();
-      for (const device of installed.devices) {
-        if (device.pushSubscription !== undefined) subscriptions.set(device.id, device.pushSubscription);
-      }
-      if (dev.vapid !== undefined && dev.vapid.publicKey === installed.vapid?.publicKey) {
-        for (const device of dev.devices) {
-          if (device.pushSubscription !== undefined && !subscriptions.has(device.id)) subscriptions.set(device.id, device.pushSubscription);
-        }
-      }
-      return { subscriptions };
-    },
+    empty: () => ({ subscriptions: new Map() }),
     decode: (value) => ({ subscriptions: new Map(Object.entries(decodePushStore(value).subscriptions)) }),
     encode: (store) => ({ version: 1, subscriptions: Object.fromEntries(store.subscriptions) }),
   };
@@ -209,31 +165,6 @@ export function readRemotePushStore(userDataRoot: string): RemotePushStore {
 export async function mutateRemotePushStore(userDataRoot: string, mutate: (store: RemotePushStore) => void): Promise<void> {
   await mutateLockedJsonStore(pushStoreOptions(userDataRoot), mutate);
   announceWrite(userDataRoot);
-}
-
-/** Converts previous lane subscriptions once and removes only this lane's obsolete fields. */
-export async function importLegacyRemotePushSubscriptions(userDataRoot: string, lane: ServeLane): Promise<void> {
-  // Remove this conversion after 2027-04-24. Both lanes must import before dev drops its previous key.
-  const state = readLockedJsonStore(pushStoreOptions(userDataRoot));
-  if (state.tag === "malformed") throw new MalformedRemotePairingStoreError(`The remote push store under ${userDataRoot} is not valid JSON in the expected shape. Repair or move it and try again.`);
-  if (state.tag === "absent") await mutateRemotePushStore(userDataRoot, () => {});
-  if (readRemotePairingStore(userDataRoot, lane).devices.some((device) => device.pushSubscription !== undefined)) {
-    await mutateRemotePairingStore(userDataRoot, lane, (store) => {
-      store.devices = store.devices.map(({ id, label, publicKey, pairedAt }) => ({ id, label, publicKey, pairedAt }));
-    });
-  }
-}
-
-/** Imports version-1 placement rows into their sole current authority, then rewrites the credential store in the current shape. */
-export async function importLegacyRemotePlacements(userDataRoot: string, lane: ServeLane, registry: Pick<AccountProjectRegistry, "record" | "list">): Promise<void> {
-  const state = readLockedJsonStore(migrationStoreOptions(userDataRoot, lane));
-  if (state.tag === "malformed") throw new MalformedRemotePairingStoreError(`The remote pairing store under ${userDataRoot} is not valid JSON in the expected shape. Repair or move it and try again.`);
-  if (state.tag !== "valid" || state.value.legacyPlacements.length === 0) return;
-  for (const placement of state.value.legacyPlacements) {
-    if ((await registry.list()).some((project) => project.projectRoot === placement.projectRoot)) continue;
-    await registry.record({ projectRoot: placement.projectRoot, label: placement.projectLabel, lastAttachedAt: placement.lastAttachedAt });
-  }
-  await mutateRemotePairingStore(userDataRoot, lane, () => {});
 }
 
 /** Every store write this process commits, by account. One account service

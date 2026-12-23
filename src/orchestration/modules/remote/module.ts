@@ -6,7 +6,7 @@ import { remoteNoun } from "./cli/registration.js"
 import { remoteConfigSection } from "./config.js"
 import { createRemoteProtocol } from "./protocol.js"
 import { createRemoteService, remoteService } from "./service.js"
-import { createAccountRelayService, retiredServiceInstallation } from "./account-relay-service.js"
+import { createAccountRelayService } from "./account-relay-service.js"
 import { servedClientOf } from "./relay-control-channel.js"
 import { createKeepAwake, NO_KEEP_AWAKE } from "./keep-awake.js"
 import { configSection } from "../../config/schema/config-section.js"
@@ -19,7 +19,6 @@ export const remoteModule = {
   contributions: [
     {
       domain: "accountServices", id: "remote", value: {
-        retiredInstallation: retiredServiceInstallation,
         configuration: (config) => configSection(config, remoteConfigSection).keep_awake,
         create: (options) => {
           const config = configSection(options.config, remoteConfigSection)

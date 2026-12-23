@@ -99,7 +99,11 @@ export function createWorkflowLoopObservers(
     // tool batch, through the runtime-notice channel, so the agent reads the
     // notice with that batch's results (ARCH-TOOLS-007).
     async onToolBatchSettled(): Promise<void> {
-      for (const notice of await observerChain?.onBatchSettled() ?? []) injectionQueue.enqueueRuntimeNotice(notice);
+      const notices = await observerChain?.onBatchSettled() ?? [];
+      // A notice behind a waiting compaction would open the fresh context. The
+      // observers start over, so each one still due speaks there from its own reading.
+      if (notices.length > 0 && injectionQueue.holdsCompact) observerChain?.reset();
+      else for (const notice of notices) injectionQueue.enqueueRuntimeNotice(notice);
     },
 
     async onTurnEnded(ctx: TurnEndedContext): Promise<void> {

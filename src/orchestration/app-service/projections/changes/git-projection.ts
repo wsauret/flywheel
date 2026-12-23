@@ -7,6 +7,8 @@ const log = Log.create({ service: "git-projection" })
 
 export interface GitProjection {
   view(): GitView
+  /** The directory of a held session. */
+  directoryOf(sessionId: string): string | undefined
   /** Holds or updates the canonical directory of a session shown by held detail. */
   holdSession(sessionId: string, directory: string): void
   releaseSession(sessionId: string): void
@@ -52,6 +54,7 @@ export function createGitProjection(options: {
   started = true
   return Object.freeze({
     view: () => view,
+    directoryOf: (sessionId: string) => sessions.get(sessionId),
     holdSession(sessionId: string, directory: string) {
       if (sessions.get(sessionId) === directory) return
       sessions.set(sessionId, directory)

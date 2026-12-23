@@ -56,15 +56,14 @@ export interface WebMenuRows {
   readonly settings: WebMenuRow & SettingLink
 }
 
-/** A count a module shows in the toolbar after the kernel's own controls,
- *  with the one action that addresses it: a surface of the module's own, or a
- *  runtime command by its catalog id. */
-export interface ToolbarBadge {
+/** A count a module shows beside the session list's search, with the one
+ *  action that addresses it: a surface of the module's own, or a runtime
+ *  command by its catalog id. */
+export interface ModuleCount {
   readonly id: string
-  /** The noun the count counts, in the chip's own words: "3 notifications". */
+  /** The noun the count counts, in the pill's own words: "3 Alerts". */
   readonly label: string
   readonly count: number
-  readonly tone?: "warning" | "alert"
   readonly action: { readonly kind: "surface" | "command"; readonly id: string }
 }
 
@@ -89,9 +88,9 @@ export interface WebModule {
   readonly menu?: {
     readonly [K in keyof WebMenuRows]?: (client: ClientContextValue) => readonly WebMenuRows[K][]
   }
-  /** The `toolbar.badges` slot: one badge computed from the module's own
-   *  views through the reader, or none while there is nothing to count. */
-  readonly toolbar?: (read: DomainReader) => ToolbarBadge | undefined
+  /** One count beside the session list's search, computed from the module's
+   *  own views through the reader, or none while there is nothing to count. */
+  readonly count?: (read: DomainReader) => ModuleCount | undefined
 }
 
 /** Only a published selection can exclude a module, including before connection. */

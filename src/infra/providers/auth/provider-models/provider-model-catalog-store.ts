@@ -214,10 +214,9 @@ export async function deleteProviderModelCatalog(
   });
 }
 
-/** Converts versions 1, 2, 4, and 5 before eligibility readers start, preserving rows and audit evidence. Version 5 only
- *  adds the optional refusals of each entry, so a version 4 document reads unchanged. Version 6 names the Chat
- *  Completions transport `chat-completions` (`renamedChatCompletionsTransport`). Remove the version 1 and 2 conversions
- *  after 2027-03-01, the version 4 conversion after 2027-04-08, and the version 5 conversion after 2027-05-20. */
+/** Converts version 5 before eligibility readers start, preserving rows, audit evidence, and refusals. Version 6 names the
+ *  Chat Completions transport `chat-completions` (`validateSavedRows`). Remove the conversion after
+ *  2027-05-20. */
 export async function adoptPreviousProviderModelCatalogs(access: AuthProfileAccess, limits: CatalogLimits): Promise<boolean> {
   return access.withLock(() => {
     let bytes: Buffer | undefined;
@@ -236,31 +235,36 @@ export async function adoptPreviousProviderModelCatalogs(access: AuthProfileAcce
     } catch {
       return false;
     }
-    if (version !== 1 && version !== 2 && version !== 4 && version !== 5) return false;
+    if (isRetiredVersion(version)) log.info("saved provider catalogs of an earlier release are read again from the providers", { version });
+    if (version !== 5) return false;
     const document = decode(bytes, limits);
     return document === undefined ? false : writeDocument(access, document, limits);
   });
+}
+
+/** Versions that only releases before v0.1.0 wrote. */
+function isRetiredVersion(version: unknown): version is number {
+  return typeof version === "number" && version < 5;
 }
 
 function decode(bytes: Buffer | undefined, limits: CatalogLimits): CatalogDocument | undefined {
   if (!bytes) return { version: VERSION, accounts: [] };
   try {
     const value: unknown = JSON.parse(bytes.toString("utf8"));
-    if (!isObject(value) || Object.keys(value).some((key) => key !== "version" && key !== "accounts") || (value.version !== 1 && value.version !== 2 && value.version !== 4 && value.version !== 5 && value.version !== VERSION) || !Array.isArray(value.accounts) || value.accounts.length > MAX_ACCOUNTS) return undefined;
+    if (!isObject(value)) return undefined;
+    // The catalog is a cache: a retired version holds nothing, and the next listing writes the file again.
+    if (isRetiredVersion(value.version)) return { version: VERSION, accounts: [] };
+    if (Object.keys(value).some((key) => key !== "version" && key !== "accounts") || (value.version !== 5 && value.version !== VERSION) || !Array.isArray(value.accounts) || value.accounts.length > MAX_ACCOUNTS) return undefined;
     const accounts: SavedProviderModelCatalog[] = [];
     const identities = new Set<string>();
     for (const raw of value.accounts) {
-      // Remove the published v2 field conversion after 2027-03-01.
-      const auditKey = value.version === 2 ? "superGrok" : "audit";
-      const fields = value.version === 1 ? [] : value.version === 2 || value.version === 4 ? [auditKey] : [auditKey, "refusals"];
-      if (!isObject(raw) || Object.keys(raw).some((key) => key !== "account" && key !== "lineage" && key !== "rows" && !fields.includes(key)) || !boundedIdentity(raw.lineage) || !Array.isArray(raw.rows)) return undefined;
+      if (!isObject(raw) || Object.keys(raw).some((key) => !["account", "lineage", "rows", "audit", "refusals"].includes(key)) || !boundedIdentity(raw.lineage) || !Array.isArray(raw.rows)) return undefined;
       const account = decodeAccount(raw.account);
       if (!account) return undefined;
       const validated = validateSavedRows(raw.rows, value.version, limits);
-      const rawAudit = raw[auditKey];
-      if (validated.kind !== "valid" || (validated.rows.length === 0 && rawAudit === undefined && raw.refusals === undefined)) return undefined;
-      const audit = rawAudit === undefined ? undefined : decodeAudit(rawAudit);
-      if (rawAudit !== undefined && audit === undefined) return undefined;
+      if (validated.kind !== "valid" || (validated.rows.length === 0 && raw.audit === undefined && raw.refusals === undefined)) return undefined;
+      const audit = raw.audit === undefined ? undefined : decodeAudit(raw.audit);
+      if (raw.audit !== undefined && audit === undefined) return undefined;
       const refusals = raw.refusals === undefined ? undefined : decodeRefusals(raw.refusals);
       if (raw.refusals !== undefined && refusals === undefined) return undefined;
       const identity = `${accessProviderAccountKey(account)}\0${raw.lineage}`;

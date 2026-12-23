@@ -2,13 +2,10 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { WorkflowProposalEventV4Schema } from "../../../../src/workflows/control-facts/historical-codecs.js"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
-import { loadQueueFromEvents } from "../../../../src/workflows/vm/recovery/workflow-view.js"
 import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js"
-import {
-  proposeFollowUpTransfer,
-  replayDecodedWorkflow,
-  transitionDecodedWorkflow,
-} from "../../../../src/workflows/vm/control/transition.js"
+import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition.js"
+import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js"
+import type { DecodedWorkflowProposalEvent } from "../../../../src/workflows/control-facts/events.js"
 import { createMemoryStore, initialFacts, recordHistoricalFollowUp, recordProposal, testHost } from "./host-test-support.js"
 
 const transferDestination = {
@@ -22,6 +19,16 @@ const queuedMappings = [
   { sourceKey: "queued:first", destinationEntryId: "parent-queued-first" },
   { sourceKey: "queued:second", destinationEntryId: "parent-queued-second" },
 ] as const
+
+type FollowUpTransfer = Extract<DecodedWorkflowProposalEvent, { type: "FOLLOW_UP_TRANSFERRED" }>
+
+/** The facts of a transfer of the pending follow-up of `control`, as the
+ *  conversion in v0.1.0 to v0.1.7 recorded them, and the control they commit. */
+function recordedTransfer(control: CommittedWorkflowControl, input: Omit<FollowUpTransfer, "type">) {
+  const { command, state } = transitionDecodedWorkflow(replayDecodedWorkflow(control), { type: "FOLLOW_UP_TRANSFERRED", ...input })
+  if (command.kind !== "commit" || !state.context.pending) throw new Error("Expected a follow-up transfer to commit")
+  return { facts: command.proposal.facts, control: state.context.pending.proposedCommitted }
+}
 
 async function completedFollowUp() {
   const store = createMemoryStore(initialFacts())
@@ -101,7 +108,7 @@ describe("workflow VM host historical follow-up", () => {
     expect(new Bun.CryptoHasher("sha256").update(document).digest("hex")).toBe("039ec9fb3bd44aefeefa76111316531e0a764b49494d8c366b5e37f92e0b66d3")
   })
 
-  it.each(["follow_up", "paused"] as const)("refuses to run pending %s input and leaves it intact for transfer to the parent chat", async (status) => {
+  it.each(["follow_up", "paused"] as const)("refuses to run pending %s input and leaves it intact, and replays its recorded transfer to the parent chat", async (status) => {
     const store = await completedFollowUp()
     await recordHistoricalFollowUp(store, {
       identity: { kind: "identified", inputID: "pending-transfer" },
@@ -136,44 +143,27 @@ describe("workflow VM host historical follow-up", () => {
       requestSequence: 2,
       identity: { kind: "identified", inputID: "pending-transfer" },
     } as const
-    const queue = loadQueueFromEvents(store.events)
-    const transfer = proposeFollowUpTransfer(before, queue, {
-      source,
-      destination: transferDestination,
-      queuedMappings,
-    })
-
-    expect(transfer.event).toEqual({
-      type: "FOLLOW_UP_TRANSFERRED",
-      source,
-      destination: transferDestination,
-      queuedMappings,
-    })
-    // The proposal carries the queue view restated from control, as every
-    // control commit does. Only the paused queue differs from completed.
-    const restated: [string, number][] = status === "paused" ? [["queue.state.changed", 2]] : []
-    expect(transfer.proposal.facts.map(({ type, version }): [string, number] => [type, version])).toEqual([
-      ...restated,
+    const transfer = recordedTransfer(before, { source, destination: transferDestination, queuedMappings })
+    expect(transfer.facts.map(({ type, version }) => [type, version])).toEqual([
       ["follow_up.transferred", 1],
       ["workflow.control.committed", 15],
     ])
-    expect(queue?.status).toBe(status === "paused" ? "paused" : "completed")
-    expect(parseWorkflowSessionFact(transfer.proposal.facts[restated.length])).toEqual({
+    expect(parseWorkflowSessionFact(transfer.facts[0])).toEqual({
       type: "follow_up.transferred",
       version: 1,
       actor: "flywheel",
       payload: { source, destination: transferDestination, queuedMappings },
     })
-    expect(transfer.proposedControl).toEqual({
+    expect(transfer.control).toEqual({
       ...before,
       status: "completed",
       followUp: { ...beforeFollowUp, pendingInput: null },
-      aggregateSeq: before.aggregateSeq + 2 + restated.length,
+      aggregateSeq: before.aggregateSeq + 2,
     })
 
     const historicalFacts = store.events.map(({ type, version, actor, payload }) => ({ type, version, actor, payload }))
-    const replayed = replayWorkflowControl([...historicalFacts, ...transfer.proposal.facts])
-    expect(replayed).toEqual(transfer.proposedControl)
+    const replayed = replayWorkflowControl([...historicalFacts, ...transfer.facts])
+    expect(replayed).toEqual(transfer.control)
     expect(replayed.attempts).toEqual(before.attempts)
     expect(replayed.followUp).toEqual({
       conversationId: "conversation-1",
@@ -181,10 +171,6 @@ describe("workflow VM host historical follow-up", () => {
       identity: { kind: "identified", inputID: "pending-transfer" },
       pendingInput: null,
     })
-    const { aggregateId, sessionId } = store.events[0] ?? {}
-    if (!aggregateId || !sessionId) throw new Error("Expected workflow facts")
-    await store.appendBatch(transfer.proposal.facts.map((fact) => ({ ...fact, aggregateId, sessionId, timestamp: Date.now() })))
-    expect(loadQueueFromEvents(store.events)).toMatchObject({ status: "completed", followUpConversationId: "conversation-1" })
   })
 
   it("rejects a mismatched source identity and a repeated transfer", async () => {
@@ -204,23 +190,22 @@ describe("workflow VM host historical follow-up", () => {
       queuedMappings,
     } as const
 
-    const queue = loadQueueFromEvents(store.events)
     for (const source of [
       { ...input.source, conversationId: "other-conversation" },
       { ...input.source, requestSequence: 1 },
       { ...input.source, identity: { kind: "identified" as const, inputID: "other-input" } },
     ]) {
-      expect(() => proposeFollowUpTransfer(before, queue, { ...input, source })).toThrow("source does not match")
+      expect(() => recordedTransfer(before, { ...input, source })).toThrow("source does not match")
     }
 
-    const transferred = proposeFollowUpTransfer(before, queue, input)
-    expect(() => proposeFollowUpTransfer(transferred.proposedControl, null, input)).toThrow("pending follow-up")
-    const committed = transferred.proposal.facts.at(-1)
+    const transferred = recordedTransfer(before, input)
+    expect(transitionDecodedWorkflow(replayDecodedWorkflow(transferred.control), { type: "FOLLOW_UP_TRANSFERRED", ...input }).command.kind).not.toBe("commit")
+    const committed = transferred.facts.at(-1)
     if (!committed || committed.type !== "workflow.control.committed") throw new Error("Expected terminal workflow control fact")
     expect(() => parseWorkflowSessionFact({ ...committed, version: 4 })).toThrow()
     expect(() => parseWorkflowSessionFact({
-      ...transferred.proposal.facts[0],
-      payload: { ...transferred.event, type: undefined },
+      ...transferred.facts[0],
+      payload: { ...input, type: undefined },
     })).toThrow()
   })
 
@@ -244,7 +229,7 @@ describe("workflow VM host historical follow-up", () => {
       ...requested.command.proposal.facts,
     ]
     const before = replayWorkflowControl(facts)
-    const transfer = proposeFollowUpTransfer(before, null, {
+    const transfer = recordedTransfer(before, {
       source: {
         conversationId: "conversation-1",
         requestSequence: 2,
@@ -253,7 +238,7 @@ describe("workflow VM host historical follow-up", () => {
       destination: transferDestination,
       queuedMappings,
     })
-    const replayed = replayWorkflowControl([...facts, ...transfer.proposal.facts])
+    const replayed = replayWorkflowControl([...facts, ...transfer.facts])
 
     expect(replayed.status).toBe("completed")
     expect(replayed.followUp).toEqual({

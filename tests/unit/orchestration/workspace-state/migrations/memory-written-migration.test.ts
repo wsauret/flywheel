@@ -19,25 +19,23 @@ const tmpRoot = path.join(os.tmpdir(), `flywheel-memory-written-migration-${proc
 afterEach(() => fs.rmSync(tmpRoot, { recursive: true, force: true }))
 
 describe("migrateMemoryWrittenFacts", () => {
-  it("adopts the reach vocabulary and the explicit identity, advancing only the fact version", () => {
+  it("states unrecorded changes in a version-3 write, advancing only the fact version", () => {
     const dbFile = makeDbFile()
-    seedWrite(dbFile, "legacy-project", 1, legacyV1Payload("memory"))
-    seedWrite(dbFile, "legacy-global", 1, legacyV1Payload("user"))
+    seedWrite(dbFile, "legacy", 3, legacyV3Payload())
     seedWrite(dbFile, "current", 4, currentPayload())
     const before = memoryRows(dbFile)
 
-    expect(migrateMemoryWrittenFacts(dbFile)).toEqual({ repaired: 2 })
+    expect(migrateMemoryWrittenFacts(dbFile)).toEqual({ repaired: 1 })
 
     const after = memoryRows(dbFile)
     expect(withoutVersionAndPayload(after[0]!)).toEqual(withoutVersionAndPayload(before[0]!))
     expect(after[0]?.version).toBe(4)
-    expect(JSON.parse(after[0]?.payload ?? "{}")).toEqual(adoptedV1Payload("project"))
-    expect(JSON.parse(after[1]?.payload ?? "{}")).toEqual(adoptedV1Payload("global"))
-    expect(after[2]).toEqual(before[2]!)
+    expect(JSON.parse(after[0]?.payload ?? "{}")).toEqual({ ...legacyV3Payload(), changes: { kind: "unrecorded" } })
+    expect(after[1]).toEqual(before[1]!)
     expect(migrationFacts(dbFile)).toEqual([{
       migrationId: "memory-written-v4",
       factTypes: ["memory.written"],
-      repaired: 2,
+      repaired: 1,
     }])
 
     const afterFirst = eventRows(dbFile)
@@ -46,31 +44,10 @@ describe("migrateMemoryWrittenFacts", () => {
     expect(eventRows(dbFile)).toEqual(afterFirst)
   })
 
-  it("keeps a version-2 prepared identity and states the adopted case for the rest", () => {
-    const dbFile = makeDbFile()
-    seedWrite(dbFile, "journalled", 2, { ...legacyV2Payload(), mutationId: "mutation-1" })
-    seedWrite(dbFile, "pre-journal", 2, legacyV2Payload())
-
-    expect(migrateMemoryWrittenFacts(dbFile)).toEqual({ repaired: 2 })
-
-    const after = memoryRows(dbFile)
-    expect(after.map(({ version }) => version)).toEqual([4, 4])
-    expect(JSON.parse(after[0]?.payload ?? "{}")).toEqual({
-      ...legacyV2Payload(),
-      identity: { kind: "recorded", mutationId: "mutation-1" },
-      changes: { kind: "unrecorded" },
-    })
-    expect(JSON.parse(after[1]?.payload ?? "{}")).toEqual({
-      ...legacyV2Payload(),
-      identity: { kind: "adopted_v1" },
-      changes: { kind: "unrecorded" },
-    })
-  })
-
   it("rolls back all rows and the migration fact when one legacy payload is malformed", () => {
     const dbFile = makeDbFile()
-    seedWrite(dbFile, "valid", 1, legacyV1Payload("memory"))
-    seedWrite(dbFile, "malformed", 1, { ...legacyV1Payload("memory"), target: "workspace" })
+    seedWrite(dbFile, "valid", 3, legacyV3Payload())
+    seedWrite(dbFile, "malformed", 3, { ...legacyV3Payload(), target: "workspace" })
     const before = eventRows(dbFile)
 
     expect(() => migrateMemoryWrittenFacts(dbFile)).toThrow()
@@ -80,7 +57,7 @@ describe("migrateMemoryWrittenFacts", () => {
 
   it("rejects a legacy envelope whose actor contradicts its origin", () => {
     const dbFile = makeDbFile()
-    seedWrite(dbFile, "legacy", 1, legacyV1Payload("memory"), "user")
+    seedWrite(dbFile, "legacy", 3, legacyV3Payload(), "user")
     const before = eventRows(dbFile)
 
     expect(() => migrateMemoryWrittenFacts(dbFile)).toThrow()
@@ -120,11 +97,11 @@ describe("migrateMemoryWrittenFacts", () => {
       store.append({
         aggregateId: "session:legacy",
         type: "memory.written",
-        version: 1,
+        version: 3,
         timestamp: 1,
         actor: "agent",
         sessionId: "legacy",
-        payload: legacyV1Payload("user"),
+        payload: legacyV3Payload(),
       })
     } finally {
       store.close()
@@ -142,7 +119,7 @@ describe("migrateMemoryWrittenFacts", () => {
         payload: event?.payload,
       })
       expect(fact.type).toBe("memory.written")
-      expect(fact.payload).toMatchObject({ target: "global", identity: { kind: "adopted_v1" }, changes: { kind: "unrecorded" } })
+      expect(fact.payload).toEqual({ ...legacyV3Payload(), changes: { kind: "unrecorded" } })
     } finally {
       reopened.close()
       migrated.generation.release()
@@ -160,45 +137,22 @@ interface EventRow {
   payload: string
 }
 
-function legacyV1Payload(target: "memory" | "user"): UnknownObject {
-  return {
-    target,
-    action: "add",
-    origin: { kind: "agent", sessionId: "sess-1" },
-    contentHash: "a".repeat(64),
-  }
-}
-
-function legacyV2Payload(): UnknownObject {
+function legacyV3Payload(): UnknownObject {
   return {
     target: "project",
     action: "add",
     origin: { kind: "agent", sessionId: "sess-1" },
-    contentHash: "a".repeat(64),
-  }
-}
-
-function legacyV3Payload(): UnknownObject {
-  return {
-    ...legacyV2Payload(),
     identity: { kind: "recorded", mutationId: "mutation-v3" },
+    contentHash: "a".repeat(64),
   }
 }
 
 function currentPayload(): UnknownObject {
   return {
-    ...legacyV2Payload(),
+    ...legacyV3Payload(),
     identity: { kind: "recorded", mutationId: "mutation-current" },
     changes: { kind: "recorded", previousContentHash: null, added: [{ content: "Repo uses bun.", protected: false }], removed: [] },
   }
-}
-
-/** The version-1 write as the upgrade records it: the legacy store name becomes
- *  the reach it named, and the fact states that it predates journalled write
- *  identities. */
-function adoptedV1Payload(target: "project" | "global"): UnknownObject {
-  const { target: _legacy, ...rest } = legacyV1Payload(target === "global" ? "user" : "memory")
-  return { ...rest, target, identity: { kind: "adopted_v1" }, changes: { kind: "unrecorded" } }
 }
 
 function makeDbFile(): string {

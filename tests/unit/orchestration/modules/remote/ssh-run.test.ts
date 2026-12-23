@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { Redacted } from "effect"
+import { writeFileSync } from "node:fs"
 
-import { answerAskpass, type SshTerminal } from "../../../../../src/orchestration/modules/remote/terminal/ssh-run.js"
+import type { LauncherScope } from "../../../../../src/infra/process-supervisor.js"
+import type { OwnedProcess, OwnedProcessExit } from "../../../../../src/infra/supervision/launch/owned-subprocess.js"
+import { answerAskpass, runSsh, type SshTerminal } from "../../../../../src/orchestration/modules/remote/terminal/ssh-run.js"
+import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 
 /** The askpass channel of an SSH run (PI-REMOTE-037): requests that the
  *  askpass program writes to the request pipe, read here from memory. */
@@ -57,5 +61,88 @@ describe("the askpass channel", () => {
     const ended = new AbortController()
     ended.abort()
     expect(await answerAskpass(requests("\nPassword: \0"), io, async () => {}, ended.signal)).toBeUndefined()
+  })
+})
+
+/** A scope whose SSH takes its input and runs until it is ended, as a remote
+ *  command that waits for more input does. */
+function waitingSsh() {
+  const taken: string[] = []
+  const commands: (readonly string[])[] = []
+  const exit = Promise.withResolvers<OwnedProcessExit>()
+  const child = (overrides: Partial<OwnedProcess>): OwnedProcess => ({
+    pid: 7, token: "owned:ssh", stdin: undefined, stdout: undefined, stderr: undefined,
+    exited: Promise.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" }),
+    terminate() { return this.exited },
+    ...overrides,
+  })
+  const stdin: OwnedProcess["stdin"] = {
+    write: (chunk) => taken.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)),
+    flush: () => 0,
+    end: () => 0,
+    start: () => {},
+    ref: () => {},
+    unref: () => {},
+  }
+  const scope: LauncherScope = {
+    ...refusingLauncher,
+    async spawnOwned(command) {
+      if (command[0] === "mkfifo") {
+        // SSH asks nothing here, so an empty file stands for each pipe.
+        for (const pipe of command.slice(-2)) writeFileSync(pipe, "")
+        return child({})
+      }
+      commands.push(command)
+      return child({
+        stdin,
+        exited: exit.promise,
+        terminate() {
+          exit.resolve({ code: null, signal: "SIGTERM", statusOf: "payload", ownership: "surrendered" })
+          return exit.promise
+        },
+      })
+    },
+  }
+  return { scope, taken, commands }
+}
+
+describe.skipIf(process.platform === "win32")("the input of an SSH run", () => {
+  test("ends the run with the input's own error when a later part cannot be read", async () => {
+    const ssh = waitingSsh()
+    const unreadable = new Error("a part could not be read")
+    async function* input() {
+      yield Redacted.make(encoder.encode("part 1"))
+      throw unreadable
+    }
+    const run = await runSsh(ssh.scope, { words: ["ssh", "box", "receive"], env: {}, stdin: input() }, terminal([]).io)
+    await expect(run.exited).rejects.toBe(unreadable)
+    expect(ssh.taken).toEqual(["part 1"])
+  })
+})
+
+/** The last word of SSH's command as the machine's login shell runs it, with
+ *  its input open for as long as the connection lasts. */
+async function onMachine(command: string) {
+  const ssh = waitingSsh()
+  const run = await runSsh(ssh.scope, { words: ["ssh", "box", command], env: {} }, terminal([]).io)
+  await run.end()
+  return Bun.spawn(["sh", "-c", ssh.commands[0]?.at(-1) ?? ""], { windowsHide: true, stdin: "pipe", stdout: "pipe", stderr: "ignore" })
+}
+
+describe.skipIf(process.platform === "win32")("the remote command of an SSH run", () => {
+  test("ends on the machine when the connection closes, although it never reads its input", async () => {
+    const shell = await onMachine("echo $$; exec sleep 60")
+    const { value } = await shell.stdout.getReader().read()
+    const waiting = Number(new TextDecoder().decode(value))
+    expect(process.kill(waiting, 0)).toBe(true)
+    await shell.stdin.end()
+    expect(await shell.exited).not.toBe(0)
+    expect(() => process.kill(waiting, 0)).toThrow()
+  })
+
+  test("keeps the command's output and exit status", async () => {
+    const shell = await onMachine("printf '%s' \"it's done\"; exit 3")
+    expect(await new Response(shell.stdout).text()).toBe("it's done")
+    expect(await shell.exited).toBe(3)
   })
 })

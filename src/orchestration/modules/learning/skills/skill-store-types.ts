@@ -105,11 +105,12 @@ export interface SkillMutationPlan {
    * before and after bytes rather than from a later reread. */
   readonly diff: MutationDiff;
   readonly message: string;
-  /** User-readable statement of the mutation, shown with the question. */
+  /** User-readable statement of the mutation, shown with a recommended promotion. */
   readonly summary: string;
   /** Whole-package digest the outgoing location held when the plan was made,
    *  absent when the mutation creates a package where none was installed. The
-   *  publisher revalidates it, so one confirmation approves one transition. */
+   *  publisher revalidates it, so a plan applies only to the package state it
+   *  was computed from. */
   readonly basePackageSha256?: string;
   /** Review-authored content must carry verified evidence bound to this exact
    * package and registry revision before the plan can publish. */

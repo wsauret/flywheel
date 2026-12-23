@@ -123,19 +123,12 @@ function projectCopy(project: NonNullable<RemoteReach["project"]>, machine: stri
 }
 
 /** The notice for a start that the service refused with a named cause,
- *  whose remedy is not the lane reset alone. An empty claim asks nothing of
- *  the person: it clears itself. A held hub port names the reset for the
- *  case that the program on it is an earlier Flywheel, and the command that
- *  names any other program. Each host that starts the service shows these
+ *  whose remedy is not the lane reset alone. A held hub port names the reset
+ *  for the case that the program on it is an earlier Flywheel, and the
+ *  command that names any other program. Each host that starts the service shows these
  *  words, the editor's included. */
 export function startRefusalCopy(refusal: ServeStartRefusal, reach?: FaultReach): Pick<RuntimeFaultCopy, "tone" | "title" | "remedy"> {
   switch (refusal.kind) {
-    case "claim-settling":
-      return {
-        tone: "warning",
-        title: "Flywheel's background service is waiting to start: an earlier version of Flywheel left an empty start claim.",
-        remedy: `The claim clears itself once it is 10 minutes old, and Flywheel can start after that. The claim is \`${refusal.path}\`.`,
-      }
     case "address-access":
       return {
         tone: "fault",
@@ -153,6 +146,12 @@ export function startRefusalCopy(refusal: ServeStartRefusal, reach?: FaultReach)
         tone: "fault",
         title: `Flywheel cannot open this project: a newer Flywheel release saved its state (state version ${refusal.stateEpoch}; this release reads version ${refusal.readableEpoch}).`,
         remedy: "Update Flywheel with `flywheel update`, then open the project again.",
+      }
+    case "state-from-older-release":
+      return {
+        tone: "fault",
+        title: `Flywheel cannot open this project: an earlier Flywheel release saved its state (state version ${refusal.stateEpoch}), and this release no longer reads it.`,
+        remedy: "Move the `.flywheel` folder of the project aside, then open the project again. The folder that you moved keeps the earlier chats.",
       }
   }
 }

@@ -11,7 +11,7 @@ const facts: readonly SessionMetadataFact[] = [
   { type: "session.created", version: 5, actor: "flywheel", payload: { kind: "chat", command: "chat", conversationId: "conversation", label: "Chat", name: "Chat", lastUpdated: now, lifecycleState: "inactive", executionCwd: WORKSPACE, createdAt: now, repo: "repo", branch: "main" } },
   { type: "session.label.updated", version: 1, actor: "flywheel", payload: { label: "Label", shortLabel: "Short", name: "Name", lastUpdated: now } },
   { type: "session.lifecycle.changed", version: 1, actor: "flywheel", payload: { lifecycleState: "active", activatedAt: now, lastUpdated: now } },
-  { type: "session.chat_metadata.updated", version: 1, actor: "flywheel", payload: { providerConversationId: "provider", seedContext: "seed", lastUpdated: now } },
+  { type: "session.chat_metadata.updated", version: 1, actor: "flywheel", payload: { providerConversationId: "provider", lastUpdated: now } },
   { type: "session.execution_cwd.updated", version: 1, actor: "flywheel", payload: { executionCwd: WORKSPACE, lastUpdated: now } },
   { type: "session.roles.snapshotted", version: 1, actor: "flywheel", payload: { roles: { implementer: { model: "model", effort: "high", provider: "provider" } }, lastUpdated: now } },
   { type: "session.roles.snapshotted", version: 2, actor: "flywheel", payload: { roles: { implementer: { model: "model", effort: "high" } }, lastUpdated: now } },

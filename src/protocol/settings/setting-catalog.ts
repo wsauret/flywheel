@@ -50,7 +50,7 @@ export const SETTING_TOPICS = [
 export type SettingTopic = (typeof SETTING_TOPICS)[number]
 
 const EXAMPLES = {
-  "Appearance & notifications": "Theme, colours, thinking, notifications, show build",
+  "Appearance & notifications": "Theme, header, colours, thinking, notifications, show build",
   "Chats & storage": "Sessions, side questions, compaction, cleanup, disk space",
   "Accounts & models": "Sign in, switch profiles, choose providers, models and effort",
   "Usage & costs": "Subscription usage, credit limits and alert thresholds",
@@ -109,6 +109,7 @@ const ROWS = {
   "allow-training-routes": { setting: "allowTrainingRoutes", topic: "Privacy & reporting", shortcutRank: 50, keywords: "data sharing", label: "Allow training routes", description: "Let providers train on requests sent through contributor routes.", control: "switch", scope: "profile" },
   status: { topic: "Status & updates", label: KERNEL_COMMAND_NAMES.status, description: "Version, model, account, and connection health.", control: "screen", scope: "account" },
   theme: { topic: "Appearance & notifications", keywords: "dark light colours", tokens: ["theme"], label: KERNEL_COMMAND_NAMES.theme, description: "Choose the interface color theme.", control: "screen", scope: "account", setting: "theme" },
+  header: { topic: "Appearance & notifications", keywords: "status line widgets readings tabs branch pull request ci", tokens: ["header", ...SETTINGS_COMMAND_ALIASES.header], label: KERNEL_COMMAND_NAMES.header, description: "Choose what the header shows, and in what order.", control: "screen", scope: "account", setting: "header" },
   "show-thinking": { topic: "Appearance & notifications", shortcutRank: 70, keywords: "reasoning", label: "Show thinking", description: "Show the model's thinking as text in the transcript.", control: "switch", scope: "account", setting: "showThinking" },
   "write-syntax-theme": { topic: "Appearance & notifications", shortcutRank: 80, keywords: "highlighting", label: "Write syntax theme", description: "Write tool colors only. Chat Markdown keeps the interface theme.", control: "choice", scope: "account", setting: "writeSyntaxTheme" },
   "diff-colors": { topic: "Appearance & notifications", shortcutRank: 90, keywords: "diff colors", label: "Diff colours", description: "Theme tints, or the standard green and red every diff tool uses.", control: "choice", scope: "account", setting: "diffColors" },
@@ -319,9 +320,14 @@ function settingRanker(query: string) {
   }
 }
 
+/** The text that a Settings or command search compares: a leading slash and letter case do not count (PI-INTERACTION-206). */
+export function searchText(input: string): string {
+  return input.trim().replace(/^\//, "").trimStart().toLowerCase()
+}
+
 /** Search visible destinations across topics. Return the original rows, keeping display order for ties. */
 export function searchSettings<Row extends SearchableSetting>(rows: readonly Row[], input: string): readonly Row[] {
-  const query = input.trim().replace(/^\//, "").trimStart().toLowerCase()
+  const query = searchText(input)
   if (!query) return rows
   const rank = settingRanker(query)
   const matches: { row: Row; score: number }[] = []
@@ -330,4 +336,16 @@ export function searchSettings<Row extends SearchableSetting>(rows: readonly Row
     if (score !== undefined) matches.push({ row, score })
   }
   return matches.sort((left, right) => left.score - right.score).map(({ row }) => row)
+}
+
+/** Search a command menu. `tokens` holds each command's name and aliases, which a person types,
+ *  so every match on one leads the title and description matches (PI-INTERACTION-221). */
+export function searchCommands<Row extends SearchableSetting>(rows: readonly Row[], input: string): readonly Row[] {
+  const query = searchText(input)
+  const nameRank = ({ tokens = [] }: Row) => {
+    if (tokens.includes(query)) return 0
+    if (tokens.some((token) => token.startsWith(query))) return 1
+    return tokens.some((token) => token.includes(query)) ? 2 : 3
+  }
+  return query ? searchSettings(rows, input).toSorted((left, right) => nameRank(left) - nameRank(right)) : rows
 }

@@ -7,7 +7,7 @@ import { asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { buildHandoffValidatedFact, buildHandoffWrittenFact } from "../../../../src/workflows/output-contract/facts.js"
-import { loadHandoffsFromEvents } from "../../../../src/workflows/output-contract/projection.js"
+import { handoffRecords } from "../../../helpers/handoff-records.js"
 import { compileOutput } from "../../../../src/workflows/output-contract/compile.js"
 import { renderAgentOutput } from "../../../../src/workflows/output-contract/render.js"
 import { Schema } from "effect"
@@ -39,7 +39,7 @@ describe("step output facts", () => {
 
       const events = eventStore.read({ aggregateId: `session:${sessionId}` })
       expect(events.map(({ type }) => type)).toEqual(["handoff.written", "handoff.validated", "handoff.written", "handoff.validated"])
-      const records = loadHandoffsFromEvents(events)
+      const records = handoffRecords(events)
       expect(records).toMatchObject([
         { ...plan, content: { summary: "done", phases: ["build"] }, validationStatus: "passed", validationIssues: [] },
         { ...work, content: { summary: "missing artifact" }, validationStatus: "failed", validationIssues: [{ path: "artifact", message: "missing file" }] },
@@ -60,7 +60,7 @@ describe("step output facts", () => {
     const content = { summary: "Fixed.", commands_run: [{ toolUseId: "toolu_1", exitCode: 1, observation: "2 failures", command: "bun test" }] }
     await writer.record(buildHandoffWrittenFact({ attemptId: "s1", agentName: "Fix", definitionId: "debug.fix", workflowDefinitionId: "debug", content }))
 
-    const [record] = loadHandoffsFromEvents(eventStore.read({ aggregateId: `session:${sessionId}` }))
+    const [record] = handoffRecords(eventStore.read({ aggregateId: `session:${sessionId}` }))
     expect(Schema.decodeUnknownSync(compileOutput({ commands: { min: 1 } }).schema)(record?.content)).toEqual(content)
     expect(renderAgentOutput(record?.content ?? {}, {})).toContain("- `bun test` (exit 1): 2 failures")
 
@@ -81,7 +81,7 @@ describe("step output facts", () => {
       eventStore.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, version: 1, ...fact })
     }
 
-    expect(loadHandoffsFromEvents(eventStore.read({ aggregateId: `session:${sessionId}` }))).toEqual([
+    expect(handoffRecords(eventStore.read({ aggregateId: `session:${sessionId}` }))).toEqual([
       expect.objectContaining({ attemptId: "s1", agentName: "Review", definitionId: "review", content: { summary: "clean" }, validationStatus: "passed" }),
     ])
     eventStore.close()

@@ -21,9 +21,6 @@ interface UsageInput {
   stepId?: string
   parentToolUseId?: string
 }
-interface Metadata {
-  [key: string]: unknown
-}
 
 export function withEfficiencyStore(sessionId: string, run: (store: LocalSqliteEventStore) => void): void {
   const tmp = mkdtempSync(join(tmpdir(), "step-efficiency-"))
@@ -181,38 +178,6 @@ export function appendUsage(
       deltaCostUsd: input.deltaCostUsd,
       ...(input.stepId ? { stepId: input.stepId } : {}),
       ...(input.parentToolUseId ? { parentToolUseId: input.parentToolUseId } : {}),
-    },
-  }, timestamp)
-}
-
-export function appendStreamEvent(
-  store: LocalSqliteEventStore,
-  sessionId: string,
-  input: {
-    requestId: string
-    conversationId: string
-    turn: number
-    sequence: number
-    source: "provider" | "normalized" | "watchdog" | "request"
-    kind: string
-    metadata?: Metadata
-  },
-  timestamp: number,
-): void {
-  appendFact(store, sessionId, {
-    type: "model.stream.event_observed",
-    version: 1,
-    actor: "provider",
-    payload: {
-      requestId: input.requestId,
-      conversationId: input.conversationId,
-      turn: input.turn,
-      sequence: input.sequence,
-      source: input.source,
-      kind: input.kind,
-      elapsedMs: 10 * input.sequence,
-      sincePreviousMs: 10,
-      metadata: input.metadata ?? {},
     },
   }, timestamp)
 }

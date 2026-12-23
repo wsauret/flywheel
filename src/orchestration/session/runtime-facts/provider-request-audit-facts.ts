@@ -1,11 +1,11 @@
-import { Schema, SchemaTransformation } from "effect"
+import { Schema } from "effect"
 import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import type { StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { isRecord } from "../../../infra/guards/record.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
-import { ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, ProviderRequestToolSchema, HistoricalProviderRequestToolSchema, ProviderRequestTreePointerSchema, HistoricalProviderStreamSummarySchema, ProviderStreamSummarySchema, ProviderStreamSummaryV2Schema, providerRequestIdentityFromPayload, type ProviderRequestIdentity, type ProviderStreamSummary, ProviderStreamTelemetrySourceSchema, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderTransportContextSchema, RETIRED_INTERACTION_PROFILE_IDS, MODEL_INTERACTION_PROFILE_IDS } from "./provider-request-audit-types.js"
+import { ImageRequestAuditSchema, ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, ProviderRequestToolSchema, HistoricalProviderRequestToolSchema, ProviderRequestTreePointerSchema, HistoricalProviderStreamSummarySchema, ProviderStreamSummarySchema, ProviderStreamSummaryV2Schema, providerRequestIdentityFromPayload, type ProviderRequestIdentity, type ProviderStreamSummary, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderTransportContextSchema } from "./provider-request-audit-types.js"
 import { AccessProviderCandidateSchema, AccessProviderCatalogProvenanceSchema } from "../../../infra/providers/llm/access/access-provider.js"
 
 
@@ -15,44 +15,6 @@ const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const NonNegativeNumber = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
 const LowercaseSha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
-
-const ModuleTransformerOutcomeSchema = Schema.Union([Schema.Literal("applied"), Schema.Literal("error")])
-// Remove the retired ids after 2027-10-30: v6 facts that builds before 2026-10-30 wrote for gpt-6-luna name them.
-const RecordedInteractionProfileIdSchema = Schema.Union([...MODEL_INTERACTION_PROFILE_IDS, ...RETIRED_INTERACTION_PROFILE_IDS].map((id) => Schema.Literal(id)))
-// Remove after 2027-10-16: recorded Luna contracts used a numeric model-generation prefix.
-const HistoricalInteractionProfileIdSchema = Schema.Union([
-  RecordedInteractionProfileIdSchema,
-  Schema.String.check(Schema.isPattern(/^gpt-\d+(?:\.\d+)?-luna(?:-shell)?-v1$/)),
-]).pipe(Schema.decodeTo(RecordedInteractionProfileIdSchema, SchemaTransformation.transform({
-  decode: (id) => id === "default" ? id : id.endsWith("-shell-v1") ? "luna-shell-v1" : "luna-native-v1",
-  encode: (id) => id,
-})))
-const ContextApplicationRecordedSchema = defineFact({
-  type: "context.application.recorded",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    requestId: Schema.String,
-    conversationId: Schema.String,
-    turn: PositiveInt,
-    contextApplicationId: Schema.String,
-    applicationCount: NonNegativeInt,
-    sequenceDigest: Schema.String,
-  }),
-})
-const ModuleTransformerApplicationPayloadSchema = Schema.Struct({
-  requestId: Schema.String,
-  conversationId: Schema.String,
-  turn: PositiveInt,
-  contextApplicationId: Schema.String,
-  applicationId: Schema.String,
-  transformerId: Schema.String,
-  seam: Schema.String,
-  order: Schema.Number,
-  outcome: ModuleTransformerOutcomeSchema,
-  inputHash: Schema.String,
-  outputHash: Schema.String,
-})
 
 // Tier-1 Ref fact. Always stores the hashes, sha, token counts, and tree
 // pointer. The `systemPrompt` body is present ONLY the first time a given
@@ -118,13 +80,6 @@ const PresentedProviderRequestToolSchema = Schema.Struct({
   inputFormatSha256: LowercaseSha256,
 })
 
-const ContextTransformerAppliedSchema = defineFact({
-  type: "context.transformer.applied",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: ModuleTransformerApplicationPayloadSchema,
-})
-
 const ModelRequestedV1Schema = defineFact({
   type: "model.requested",
   version: 1,
@@ -154,7 +109,7 @@ const ModelRequestedV2Schema = defineFact({
     model: Schema.String,
     accessProvider: Schema.String,
     modelFamily: Schema.String,
-    interactionProfileId: HistoricalInteractionProfileIdSchema,
+    interactionProfileId: NonEmptyString,
     reasoningEffort: Schema.optionalKey(Schema.String),
     cacheRetention: Schema.optionalKey(Schema.String),
     cacheKey: Schema.optionalKey(Schema.String),
@@ -167,7 +122,7 @@ const ModelRequestedV3Schema = defineFact({
   payload: Schema.Struct({
     requestId: NonEmptyString, conversationId: NonEmptyString, turn: PositiveInt,
     model: NonEmptyString, accessProvider: NonEmptyString, modelFamily: NonEmptyString,
-    interactionProfileId: HistoricalInteractionProfileIdSchema,
+    interactionProfileId: NonEmptyString,
     reasoningEffort: Schema.optionalKey(Schema.String), cacheRetention: Schema.optionalKey(Schema.String),
     cacheKey: Schema.optionalKey(Schema.String), providerOptions: Schema.optionalKey(ProviderRequestAuditOptionsSchema),
   }),
@@ -179,7 +134,7 @@ const ModelRequestedV4Schema = defineFact({
     requestId: NonEmptyString, conversationId: NonEmptyString, turn: PositiveInt,
     model: NonEmptyString, accessProvider: NonEmptyString, accessProviderCandidate: AccessProviderCandidateSchema,
     catalogProvenance: Schema.optionalKey(AccessProviderCatalogProvenanceSchema), modelFamily: NonEmptyString,
-    interactionProfileId: HistoricalInteractionProfileIdSchema,
+    interactionProfileId: NonEmptyString,
     reasoningEffort: Schema.optionalKey(Schema.String), cacheRetention: Schema.optionalKey(Schema.String),
     cacheKey: Schema.optionalKey(Schema.String), providerOptions: Schema.optionalKey(ProviderRequestAuditOptionsSchema),
   }),
@@ -232,49 +187,6 @@ const ModelUsageRecordedSchema = defineFact({
   }),
 })
 
-const ModelStreamStartedSchema = defineFact({
-  type: "model.stream.started",
-  version: 1,
-  actor: Schema.Literal("provider"),
-  payload: Schema.Struct({
-    requestId: Schema.String,
-    conversationId: Schema.String,
-    turn: PositiveInt,
-  }),
-})
-
-const ModelStreamEventObservedSchema = defineFact({
-  type: "model.stream.event_observed",
-  version: 1,
-  actor: Schema.Literal("provider"),
-  payload: Schema.Struct({
-    requestId: Schema.String,
-    conversationId: Schema.String,
-    turn: PositiveInt,
-    sequence: PositiveInt,
-    source: ProviderStreamTelemetrySourceSchema,
-    kind: Schema.NonEmptyString,
-    elapsedMs: NonNegativeNumber,
-    sincePreviousMs: NonNegativeNumber,
-    metadata: UnknownRecordSchema,
-  }),
-})
-
-const ModelStreamCompletedSchema = defineFact({
-  type: "model.stream.completed",
-  version: 1,
-  actor: Schema.Literal("provider"),
-  payload: Schema.Struct({
-    requestId: Schema.String,
-    conversationId: Schema.String,
-    turn: PositiveInt,
-    durationMs: NonNegativeNumber,
-    eventCount: NonNegativeInt,
-    outcome: ProviderRequestOutcomeSchema,
-    lastEventKind: Schema.optionalKey(Schema.String),
-  }),
-})
-
 const ModelStreamSummaryRecordedSchema = defineFact({
   type: "model.stream.summary.recorded",
   version: 1,
@@ -308,7 +220,9 @@ const PromptAssembledV5Schema = defineFact({
     toolHistoryProjection: Schema.optionalKey(PromptToolHistoryProjectionSchema),
     // Absent on requests recorded before 2026-10-27 and on requests whose lowering withheld nothing.
     historyLowering: Schema.optionalKey(PromptHistoryLoweringSchema),
-    requestContext: Schema.optionalKey(NonEmptyString), contextApplicationId: Schema.optionalKey(NonEmptyString),
+    requestContext: Schema.optionalKey(NonEmptyString),
+    // Requests recorded through v0.1.3 hold it. Nothing reads it, but the strict decode refuses an undeclared field.
+    contextApplicationId: Schema.optionalKey(NonEmptyString),
   }),
 })
 const ToolSurfaceSelectedV4Schema = defineFact({
@@ -327,38 +241,30 @@ const ToolSurfaceSelectedV5Schema = defineFact({
     omittedTools: Schema.Array(ProviderRequestOmittedToolSchema),
   }),
 })
-const ContextApplicationRecordedV2Schema = defineFact({
-  type: "context.application.recorded", version: 2, actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt,
-    contextApplicationId: NonEmptyString, applicationCount: NonNegativeInt, sequenceDigest: NonEmptyString,
-  }),
-})
-const ContextTransformerAppliedV2Schema = defineFact({
-  type: "context.transformer.applied", version: 2, actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt,
-    contextApplicationId: NonEmptyString, applicationId: NonEmptyString, transformerId: NonEmptyString,
-    seam: NonEmptyString, order: Schema.Number, outcome: ModuleTransformerOutcomeSchema,
-    inputHash: NonEmptyString, outputHash: NonEmptyString,
-  }),
-})
 const ModelRequestedV5Schema = defineFact({
   type: "model.requested", version: 5, actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
     requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt,
     model: NonEmptyString, accessProvider: NonEmptyString, accessProviderCandidate: Schema.optionalKey(AccessProviderCandidateSchema),
     catalogProvenance: Schema.optionalKey(AccessProviderCatalogProvenanceSchema), modelFamily: NonEmptyString,
-    interactionProfileId: HistoricalInteractionProfileIdSchema,
+    interactionProfileId: NonEmptyString,
     reasoningEffort: Schema.optionalKey(Schema.String), cacheRetention: Schema.optionalKey(Schema.String),
     cacheKey: Schema.optionalKey(Schema.String), providerOptions: Schema.optionalKey(ProviderRequestAuditOptionsSchema),
   }),
 })
 const ModelRequestedV6Schema = defineFact({
   type: "model.requested", version: 6, actor: Schema.Literal("flywheel"),
+  payload: ModelRequestedV5Schema.fields.payload,
+})
+// A request to an image model. It has no system prompt, tool surface, or stream, so it opens with its own fact instead
+// of `prompt.assembled` and `model.requested`; the dispatch, response, and usage facts are those of every request. It
+// names what was sent by size and hash, never the prompt, a file path, or picture bytes.
+const ModelImageRequestedSchema = defineFact({
+  type: "model.image.requested", version: 1, actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
-    ...ModelRequestedV5Schema.fields.payload.fields,
-    interactionProfileId: RecordedInteractionProfileIdSchema,
+    requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt,
+    model: NonEmptyString, modelFamily: NonEmptyString, accessProvider: NonEmptyString,
+    accessProviderCandidate: AccessProviderCandidateSchema, ...ImageRequestAuditSchema.fields,
   }),
 })
 const ModelRequestDispatchedV2Schema = defineFact({
@@ -430,26 +336,6 @@ const ModelUsageRecordedV5Schema = defineFact({
     cacheCreationInputTokens: NullableTokens, reasoningTokens: NullableTokens, promptTokens: NullableTokens,
   }),
 })
-const ModelStreamStartedV2Schema = defineFact({
-  type: "model.stream.started", version: 2, actor: Schema.Literal("provider"),
-  payload: Schema.Struct({ requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt }),
-})
-const ModelStreamEventObservedV2Schema = defineFact({
-  type: "model.stream.event_observed", version: 2, actor: Schema.Literal("provider"),
-  payload: Schema.Struct({
-    requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt,
-    sequence: PositiveInt, source: ProviderStreamTelemetrySourceSchema, kind: NonEmptyString,
-    elapsedMs: NonNegativeNumber, sincePreviousMs: NonNegativeNumber, metadata: UnknownRecordSchema,
-  }),
-})
-const ModelStreamCompletedV2Schema = defineFact({
-  type: "model.stream.completed", version: 2, actor: Schema.Literal("provider"),
-  payload: Schema.Struct({
-    requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt,
-    durationMs: NonNegativeNumber, eventCount: NonNegativeInt, outcome: ProviderRequestOutcomeSchema,
-    lastEventKind: Schema.optionalKey(Schema.String),
-  }),
-})
 const ModelStreamSummaryRecordedV2Schema = defineFact({
   type: "model.stream.summary.recorded", version: 2, actor: Schema.Literal("flywheel"), payload: ProviderStreamSummaryV2Schema,
 })
@@ -464,17 +350,13 @@ export const PROVIDER_REQUEST_DIAGNOSTIC_TYPES = [
 ] as const
 
 export const ProviderRequestAuditFactSchemas = [
-  ContextApplicationRecordedSchema, ContextApplicationRecordedV2Schema,
   PromptAssembledV2Schema, PromptAssembledV3Schema, PromptAssembledV4Schema, PromptAssembledV5Schema,
   ToolSurfaceSelectedV2Schema, ToolSurfaceSelectedV3Schema, ToolSurfaceSelectedV4Schema, ToolSurfaceSelectedV5Schema,
-  ContextTransformerAppliedSchema, ContextTransformerAppliedV2Schema,
   ModelRequestedV1Schema, ModelRequestedV2Schema, ModelRequestedV3Schema, ModelRequestedV4Schema, ModelRequestedV5Schema, ModelRequestedV6Schema,
+  ModelImageRequestedSchema,
   ModelRequestDispatchedSchema, ModelRequestDispatchedV2Schema,
   ModelResponseReceivedSchema, ModelResponseReceivedV2Schema, ModelResponseReceivedV3Schema,
   ModelUsageRecordedSchema, ModelUsageRecordedV2Schema, ModelUsageRecordedV3Schema, ModelUsageRecordedV4Schema, ModelUsageRecordedV5Schema,
-  ModelStreamStartedSchema, ModelStreamStartedV2Schema,
-  ModelStreamEventObservedSchema, ModelStreamEventObservedV2Schema,
-  ModelStreamCompletedSchema, ModelStreamCompletedV2Schema,
   ModelStreamSummaryRecordedSchema, ModelStreamSummaryRecordedV2Schema, ModelStreamSummaryRecordedV3Schema,
 ] as const
 

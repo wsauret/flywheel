@@ -339,7 +339,7 @@ describe("universal scoped notes assembly", () => {
     expect(JSON.stringify(requests[4]?.messages)).toContain("fresh context window")
   })
 
-  it("does not give a stateless audit a notes directory or note guidance", async () => {
+  it("does not give a stateless audit a checkpoint or note guidance", async () => {
     const assembled = await assembledRuntime("headless", {
       purpose: { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: "audit" } },
       requestContext: "audit context",

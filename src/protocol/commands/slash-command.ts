@@ -15,8 +15,3 @@ export function parseSlashCommand(text: string) {
   if (name === undefined) return undefined
   return { name, args: match?.[2]?.replace(/^"([\s\S]*)"$/, "$1") }
 }
-
-/** Named workflow launches retired. Remove this notice after 2027-04-30. */
-export function retiredWorkflowCommandRefusal(name: string): string | undefined {
-  return /^workflow:/i.test(name) ? `Unknown command "/${name}". Ask the chat to write and launch a workflow.` : undefined
-}

@@ -81,6 +81,7 @@ describe("the executor's keeper of handed-over commands", () => {
       rows: async () => (await commandHandoversOfAsync(reader, STEP.sessionId, STEP.conversationId)).map((stored) => stored.row),
       shown: () => keptCommandsOf(reader, STEP.sessionId),
       held: () => store.readInFlight(STEP.sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map((stored) => ({ key: stored.key, conversationId: stored.payload.conversationId })),
+      heldText: () => store.readInFlight(STEP.sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map((stored) => stored.payload.text),
       recordedOutputs: () => store.read({ sessionId: STEP.sessionId, types: ["tool.execution_output.recorded"] }).map((fact) => fact.payload.toolUseId),
       commandRecords: () => store.read({ sessionId: STEP.sessionId, types: ["tool.background_command.recorded"] }).map((fact) => fact.payload),
       delete: (sessionId: string) => { for (const listener of deletions) listener({ kind: "deleted", sessionId }) },
@@ -100,6 +101,19 @@ describe("the executor's keeper of handed-over commands", () => {
     expect(await fixture.rows()).toEqual([])
     expect(await Promise.all(shownAtChange)).toEqual([0])
     expect(fixture.held()).toEqual([{ key: `command:${fixture.row.processId}`, conversationId: STEP.conversationId }])
+  })
+
+  test("pauses the kept command of an interrupted agent, whose next run reads why it stopped", async () => {
+    const fixture = await kept()
+    await fixture.keep()
+    fixture.keeper.pause("another-session")
+    expect(fixture.events).toEqual([])
+    fixture.keeper.pause(STEP.sessionId)
+    await fixture.keeper.close()
+    expect(fixture.events).toEqual(["terminate"])
+    expect(fixture.commandRecords().at(-1)).toMatchObject({ state: "settled", status: "cancelled" })
+    expect(fixture.heldText()).toEqual([expect.stringContaining("This work stopped because your turn was interrupted.")])
+    expect(await fixture.rows()).toEqual([])
   })
 
   test("keeps a person's command alive with bounded redacted output and retires it on Stop without holding a notification", async () => {
@@ -381,7 +395,7 @@ describe("the executor's keeper of handed-over commands", () => {
       },
       prior: {
         blocks: [{
-          kind: "tool", id: "toolu_previous", name: "bash",
+          kind: "tool", id: "toolu_previous", name: "bash", action: "shell_exec",
           presentation: { name: "Bash", detail: "serve" },
           status: "completed", timestamp: 1, content: "old seeded body",
         }],

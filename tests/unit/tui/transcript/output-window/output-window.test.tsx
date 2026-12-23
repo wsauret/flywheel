@@ -95,7 +95,7 @@ function pendingBash(id = "bash-live"): ToolEntry {
   return {
     kind: "tool",
     id,
-    name: "bash",
+    name: "bash", action: "shell_exec",
     presentation: { name: "Bash", detail: "bun run test" },
     status: "pending",
     timestamp: 1,
@@ -196,7 +196,7 @@ describe("OutputWindow", () => {
     const blocks = Array.from({ length: total }, (_, index): FrontendOutputBlock => index === target
       ? { ...pendingBash("target-process"), action: "shell_exec", presentation: { name: "Bash", detail: command }, status: "completed" }
       : diffEvery !== undefined && index % diffEvery === 0
-        ? { kind: "tool", id: `diff${index}`, name: "subagent", status: "completed", presentation: { name: "Subagent", detail: `diff ${index}` }, timestamp: 1,
+        ? { kind: "tool", id: `diff${index}`, name: "subagent", action: "task_subagent", status: "completed", presentation: { name: "Subagent", detail: `diff ${index}` }, timestamp: 1,
           diff: `@@ -1,20 +1,20 @@\n${Array.from({ length: 20 }, (_line, line) => `-old ${index} ${line}\n+new ${index} ${line}`).join("\n")}` }
         : { kind: "text", id: `t${index}`, content: Array.from({ length: paragraphs }, (_paragraph, paragraph) => `para ${index} part ${paragraph}`).join("\n\n"), timestamp: 1 })
     const whole = transcriptOf(blocks).visibleRange()!

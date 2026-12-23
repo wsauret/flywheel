@@ -34,12 +34,6 @@ async function dispatchSubagent(
   if (!toolUseId) throw new Error("Subagent dispatch requires a parent tool-use id");
   const parentConversationId = context.conversationId;
   if (!parentConversationId) throw new Error("Subagent dispatch requires a parent conversation id");
-  // Retired call shapes: the tool controlled a child before `process` did,
-  // and a model that reads an older conversation can still send one. Remove
-  // this refusal after 2027-04-08.
-  if (!continuation && (input.kind === "resume" || input.kind === "retry")) {
-    return { content: "The subagent tool only dispatches. Use process(action='resume') with the child's session_id on an interrupted, partial, or failed child, never on a completed or canceled one.", outcome: "error" };
-  }
   const modelRequestId = context.modelRequestId;
   const preparation = await waitWithin(context.resumeWindow, "the child's preparation", prepareSubagentDispatch(input, context, deps, continuation));
   if (!preparation.ok) return preparation.error;

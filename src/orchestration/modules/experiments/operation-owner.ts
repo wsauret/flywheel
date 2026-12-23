@@ -6,9 +6,7 @@ import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import type { ExperimentFact } from "./state/facts.js"
 
 const EXPERIMENT_OPERATION_KIND = "experiment.operation"
-const EXPERIMENT_GIT_SETTLEMENT_KIND = "experiment.git_settlement"
 const EXPERIMENT_OPERATION_KEY = "run"
-const INTERRUPTION_KINDS = [EXPERIMENT_OPERATION_KIND, EXPERIMENT_GIT_SETTLEMENT_KIND]
 const log = Log.create({ service: "experiment-operation" })
 
 /** Retires the live run's hold in the commit of the fact that records its outcome. */
@@ -81,7 +79,7 @@ type HeldWork =
 function heldWork(rows: readonly InFlightRecord[]): HeldWork {
   const [row] = rows
   if (row === undefined) return { status: "none" }
-  if (rows.length !== 1 || row.kind !== EXPERIMENT_OPERATION_KIND) return { status: "interrupted" }
+  if (rows.length !== 1) return { status: "interrupted" }
   const hold = readHold(row.payload)
   if (hold === undefined) {
     unknownHolds.observe(`${row.kind}:${row.key}:${Bun.hash(row.raw).toString(16)}`, row.raw.length)
@@ -204,7 +202,7 @@ export function createExperimentOperation(deps: ExperimentOperationDependencies)
   // first read still sees only what the runner opened with.
   let atOpen: Promise<void> | undefined
   const opened = (): Promise<void> => {
-    atOpen ??= deps.listInFlight(INTERRUPTION_KINDS).then(
+    atOpen ??= deps.listInFlight([EXPERIMENT_OPERATION_KIND]).then(
       (rows) => apply({ type: "opened", held: heldWork(rows) }),
       (error: unknown) => {
         atOpen = undefined
@@ -294,7 +292,7 @@ export function createExperimentOperation(deps: ExperimentOperationDependencies)
 /** Reports unresolved experiment work without mutating or interpreting it. A
  *  pending result is not interrupted: the runner that opens it settles it. */
 export async function findExperimentInterruption(listInFlight: ListInFlight): Promise<string | undefined> {
-  return heldWork(await listInFlight(INTERRUPTION_KINDS)).status === "interrupted" ? experimentInterruptionMessage : undefined
+  return heldWork(await listInFlight([EXPERIMENT_OPERATION_KIND])).status === "interrupted" ? experimentInterruptionMessage : undefined
 }
 
 /** What a stop retires of the holds a runner would open with: a pending
@@ -303,7 +301,7 @@ export async function findExperimentInterruption(listInFlight: ListInFlight): Pr
  *  the owner whose own work is not live, and for the stop that runs with no
  *  live runner, so both retire the same holds. */
 export async function experimentStopRetirement(listInFlight: ListInFlight, discard: boolean): Promise<InFlightWrite[] | undefined> {
-  const rows = await listInFlight(INTERRUPTION_KINDS)
+  const rows = await listInFlight([EXPERIMENT_OPERATION_KIND])
   const held = heldWork(rows)
   if (held.status === "pending") return [...EXPERIMENT_OPERATION_RETIREMENT]
   if (held.status === "interrupted" && discard) return rows.map((row): InFlightWrite => ({ op: "drop", kind: row.kind, key: row.key }))

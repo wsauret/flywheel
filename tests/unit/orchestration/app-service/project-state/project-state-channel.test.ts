@@ -146,11 +146,9 @@ function stateHarness() {
     writer,
     hoistSessionContent: async (item) => item,
     upkeep: {
-      pruneRetiredFamilyChunk: async () => 0,
-      dropRetiredIndexes: async () => 0,
+      eraseDeletedSessionsStep: async () => 0,
       pruneSupersededStep: async () => 0,
       incrementalVacuumStep: async () => 0,
-      retireFinalizedCheckpointPage: async ({ afterRowid }) => ({ kind: "checkpoint-maintenance", afterRowid, examined: 0, retired: 0, complete: true, transactionMs: 0 }),
       correctHistory: async () => "clean",
     },
     onStored(listener) {
@@ -399,11 +397,11 @@ describe("project state channel", () => {
     client.onStored(() => observed.push("stored"))
 
     expect(await client.capturePosition()).toBe(1)
-    const write = await client.control({ kind: "maintenance.prune-retired", eventType: "file.read" })
+    const write = await client.control({ kind: "maintenance.incremental-vacuum", pages: 1 })
     expect(write.kind).toBe("failed")
     expect(await client.execution({ kind: "generation.admit", projectId: "p", generation: 1 })).toMatchObject({ kind: "refused", reason: "invalid" })
 
-    expect(account.calls).toEqual(["control:position.capture", "control:maintenance.prune-retired"])
+    expect(account.calls).toEqual(["control:position.capture", "control:maintenance.incremental-vacuum"])
     expect(observed).toEqual([])
     await client.close()
     await dispose()

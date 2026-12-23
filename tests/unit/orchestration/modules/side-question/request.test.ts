@@ -17,7 +17,6 @@ test("an attached side host outlives turns, streams through the shared fold, and
   const runners: Array<{ options: AgentOptions; finish: (result: AgentRunResult) => void }> = []
   const deps = createTestChatSessionDeps({
     sessionId: "parent",
-    seedContext: "parent task",
     resolveRoles: async () => new Map([["chat", { roleId: "chat", model: "test", effort: "high", providerOptions: { google: { temperature: 0.3 } } }]]),
     createAgent: (options) => {
       const done = Promise.withResolvers<AgentRunResult>()

@@ -15,7 +15,7 @@ const theme = resolveTheme(flywheelThemeJson, "dark")
 async function renderBashBlock(tool: ToolEntry = {
   kind: "tool",
   id: "bash-block",
-  name: "bash",
+  name: "bash", action: "shell_exec",
   presentation: bashPresentation("bun run test"),
   status: "completed",
   content: "line one\nline two",
@@ -61,7 +61,7 @@ function pendingBashRow(id = "bash-row"): ToolEntry {
   return {
     kind: "tool",
     id,
-    name: "bash",
+    name: "bash", action: "shell_exec",
     presentation: bashPresentation("bun run test"),
     status: "pending",
     timestamp: Date.now(),
@@ -71,7 +71,7 @@ function pendingBashRow(id = "bash-row"): ToolEntry {
 describe("bash output rows", () => {
   it("shows a compact reference-backed mutation detail without disclosing its output", async () => {
     const row: ToolEntry = {
-      kind: "tool", id: "compact-memory", name: "memory", presentation: { name: "Memory", detail: "" },
+      kind: "tool", id: "compact-memory", name: "memory", action: "ui_meta", presentation: { name: "Memory", detail: "" },
       status: "completed", timestamp: 1, content: "hidden output",
       mutationEvidence: {
         version: 2, manifest: { version: 1, root: "a".repeat(64), bytes: 20_000_000, entries: 5000 },
@@ -97,7 +97,7 @@ describe("bash output rows", () => {
     const result = await renderBashRow({
       kind: "tool",
       id: "memory-row",
-      name: "memory",
+      name: "memory", action: "ui_meta",
       presentation: resolveToolRowPresentation("memory", { action: "replace", title: "Refine Bun runtime fact" }, CWD).presentation,
       status: "completed",
       timestamp: Date.now(),
@@ -117,7 +117,7 @@ describe("bash output rows", () => {
     const result = await renderBashRow({
       kind: "tool",
       id: "bash-wide-invocation",
-      name: "bash",
+      name: "bash", action: "shell_exec",
       presentation: bashPresentation("run"),
       status: "completed",
       invocationBody: { content: "alpha bravo charlie delta echo foxtrot golf hotel", filetype: "bash" },
@@ -273,7 +273,7 @@ describe("bash output rows", () => {
     const result = await renderBashRow({
       kind: "tool",
       id: "bash-grouped-tail",
-      name: "bash",
+      name: "bash", action: "shell_exec",
       presentation: bashPresentation("seq 1 1001"),
       status: "completed",
       content: lines.join("\n"),
@@ -317,7 +317,7 @@ describe("bash output rows", () => {
   // the command, highlighted, above its output.
   it("shows a summarized command as its summary and opens to the command above its output", async () => {
     const presentation = resolveToolRowPresentation("bash", { summary: "Run the unit tests", command: "bun run test &&\n  bun run lint" }, CWD).presentation
-    const result = await renderBashRow({ kind: "tool", id: "bash-summary", name: "bash", presentation, status: "completed", content: "line one", timestamp: Date.now() })
+    const result = await renderBashRow({ kind: "tool", id: "bash-summary", name: "bash", action: "shell_exec", presentation, status: "completed", content: "line one", timestamp: Date.now() })
     try {
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("└ Bash Run the unit tests ▸")
@@ -339,7 +339,7 @@ describe("bash output rows", () => {
     const { createStore } = await import("solid-js/store")
     const [streaming, setStreaming] = createStore<{ [id: string]: { content: string } }>({})
     const presentation = resolveToolRowPresentation("bash", { summary: "Run the tool", command: "python3 tool.py --verbose" }, CWD).presentation
-    const result = await renderBashRow({ kind: "tool", id: "bash-live-summary", name: "bash", presentation, status: "pending", timestamp: Date.now() }, {
+    const result = await renderBashRow({ kind: "tool", id: "bash-live-summary", name: "bash", action: "shell_exec", presentation, status: "pending", timestamp: Date.now() }, {
       streamingToolText: streaming,
       height: 40,
     })
@@ -369,7 +369,7 @@ describe("bash output rows", () => {
     const tool: ToolEntry = {
       kind: "tool",
       id: "bash-background-output",
-      name: "bash",
+      name: "bash", action: "shell_exec",
       presentation: bashPresentation("bun run dev"),
       status: "completed",
       ...(background === undefined ? {} : { background }),
@@ -418,7 +418,7 @@ describe("bash output rows", () => {
     const tool: ToolEntry = {
       kind: "tool",
       id: "bash-background",
-      name: "bash",
+      name: "bash", action: "shell_exec",
       presentation: bashPresentation("bun run dev"),
       status: "completed",
       background: true,
@@ -542,7 +542,7 @@ describe("bash output rows", () => {
     const result = await renderBashRow({
       kind: "tool",
       id: "bash-interrupted",
-      name: "bash",
+      name: "bash", action: "shell_exec",
       presentation: bashPresentation("bun run test"),
       status: "interrupted",
       timestamp: Date.now(),

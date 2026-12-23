@@ -56,7 +56,7 @@ function reviewOf(runner: SpawnedRunner) {
 /** Lifecycle with the review enabled. Runner index 0 is the chat runner;
  *  `learn()` spawns the review fork as runner index 1. Zero intervals keep
  *  the counter cadence out of the tests; reflect fires regardless. */
-function makeLifecycle(seedContext?: string, treeWriter = makeMemoryTreeWriter(), facts: readonly StoredFact[] = []) {
+function makeLifecycle(treeWriter = makeMemoryTreeWriter(), facts: readonly StoredFact[] = []) {
   const runners: SpawnedRunner[] = []
   const chatStarted = Promise.withResolvers<void>()
   const reviewStarted = Promise.withResolvers<void>()
@@ -83,7 +83,6 @@ function makeLifecycle(seedContext?: string, treeWriter = makeMemoryTreeWriter()
     treeWriter,
     ...(facts.length > 0 ? { infra: { ...createTestChatSessionDeps({ sessionId: "session-recommendation", createAgent }).infra, eventStore: asAsyncEventReadSurface(inMemoryEventReader([...facts])), projectionReader: asAsyncEventReadSurface(inMemoryEventReader([...facts])) } } : {}),
     reviewConfig: { memory: { review_interval_turns: 0 }, skills: { notifications: "off", review_interval_iterations: 0, stale_after_days: 30, archive_after_days: 90 } },
-    seedContext,
     // The review's own policy resolves through the same admitted model as Chat.
     resolveRoles: async () => new Map([
       ["chat", { roleId: "chat", model: "gpt-5.4", effort: "high" }],
@@ -130,22 +129,14 @@ async function fireReview(lifecycle: ReturnType<typeof makeLifecycle>["lifecycle
 }
 
 describe("chat runner lifecycle recommendation delivery", () => {
-  it("preserves seed context in the chat runner and its learning review", async () => {
-    const seedContext = "Continue the approved architecture review."
-    const { lifecycle, runners, chatStarted, reviewStarted } = makeLifecycle(seedContext)
+  it("keeps the admitted module host through the chat turn and its learning review", async () => {
+    const { lifecycle, runners, chatStarted, reviewStarted } = makeLifecycle()
     const admittedHost = lifecycle.chatModuleHosts.get(learningChatHost)
     expect(admittedHost).toBeDefined()
     expect(runners).toHaveLength(0)
-    const { chat, parked, abort } = await startAndParkChatTurn(lifecycle, runners, chatStarted)
+    const { parked, abort } = await startAndParkChatTurn(lifecycle, runners, chatStarted)
     const review = await fireReview(lifecycle, runners, reviewStarted)
     expect(lifecycle.chatModuleHosts.get(learningChatHost)).toBe(admittedHost)
-
-    // The seed context is a turn of the chat's tree, so the review's replay
-    // of that tree carries it too.
-    for (const options of [chat.options, review.options]) {
-      if (!("priorMessages" in options.conversation) || !options.conversation.priorMessages) throw new Error("expected prior messages")
-      expect(options.conversation.priorMessages.filter((message) => JSON.stringify(message).includes(seedContext))).toHaveLength(1)
-    }
 
     review.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } })
     abort.abort()
@@ -211,7 +202,7 @@ describe("chat runner lifecycle recommendation delivery", () => {
       result: { kind: "proposed", operations: [{ kind: "delete", target: "project", entry: { content: "Use bun.", sha256: "c".repeat(64) }, reason: "Stale." }] },
     })
     const stored: StoredFact = { ...fact, position: 1, id: "f-1", aggregateId: "session:session-recommendation", seq: 1, timestamp: 1, sessionId: "session-recommendation" }
-    const { lifecycle, runners, chatStarted, reviewStarted } = makeLifecycle(undefined, makeMemoryTreeWriter(), [stored])
+    const { lifecycle, runners, chatStarted, reviewStarted } = makeLifecycle(makeMemoryTreeWriter(), [stored])
     const { chat, parked, abort } = await startAndParkChatTurn(lifecycle, runners, chatStarted)
     let woken: AgentLoopInput | null | undefined
     void parked.then((input) => { woken = input })
@@ -233,7 +224,7 @@ describe("chat runner lifecycle recommendation delivery", () => {
   for (const [state, rows] of [["a chat at rest", 0], ["a running turn", 1]] as const) {
     it(`shows ${rows} row${rows === 1 ? "" : "s"} for a review notice that the writer of ${state} did not append`, async () => {
       const committedIds: (string | undefined)[] = []
-      const { lifecycle, runners, eventBus, chatStarted, reviewStarted } = makeLifecycle(undefined, { ...makeMemoryTreeWriter(), commitSystemMessage: async (message) => { committedIds.push(typeof message === "string" ? undefined : message.id); return null } })
+      const { lifecycle, runners, eventBus, chatStarted, reviewStarted } = makeLifecycle({ ...makeMemoryTreeWriter(), commitSystemMessage: async (message) => { committedIds.push(typeof message === "string" ? undefined : message.id); return null } })
       const shown: string[] = []
       const shownIds: (string | undefined)[] = []
       eventBus.subscribeToType("agent.system_message.recorded", (event) => { shown.push(event.data.message); shownIds.push("id" in event.data ? event.data.id : undefined) }, { delivery: "direct", deliveryClass: "critical", label: "review-notice-rows" })

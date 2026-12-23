@@ -68,8 +68,7 @@ const ToolEntryBaseSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   presentation: ToolPresentationSchema,
-  sentence: Schema.optionalKey(ToolPresentationSchema),
-  action: Schema.optionalKey(ToolActionSchema),
+  action: ToolActionSchema,
   timestamp: Schema.Number,
   runCategoryOverride: Schema.optionalKey(Schema.Literal("execute")),
   invocationBody: Schema.optionalKey(Schema.Struct({ content: Schema.String, filetype: Schema.String, presentation: Schema.optionalKey(Schema.Literal("disclosure")) })),
@@ -91,6 +90,8 @@ const ToolEntryBaseSchema = Schema.Struct({
   diffOmission: Schema.optionalKey(DiffOmissionSchema),
   invocationBodyOmittedBytes: Schema.optionalKey(Schema.Number),
   contentOmittedLines: Schema.optionalKey(Schema.Number),
+  imageCount: Schema.optionalKey(PositiveInt),
+  imageText: Schema.optionalKey(Schema.String),
 })
 const ToolEntrySchema = Schema.Union([
   ToolEntryBaseSchema.pipe(Schema.fieldsAssign({ status: Schema.Union([Schema.Literal("pending"), Schema.Literal("streaming"), Schema.Literal("completed"), Schema.Literal("interrupted")]) })),
@@ -109,7 +110,6 @@ const QuestionEntrySchema = Schema.Struct({ question: Schema.String, header: Sch
 export const QuestionBlockSchema = Schema.Struct({
   kind: Schema.Literal("question"),
   toolUseId: Schema.String,
-  sentence: Schema.optionalKey(ToolPresentationSchema),
   questions: Schema.mutable(Schema.Array(QuestionEntrySchema)),
   answers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   chosen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
@@ -160,7 +160,6 @@ export const FrontendOutputBlockSchema = Schema.Union([
     level: Schema.optionalKey(Schema.Union([Schema.Literal("info"), Schema.Literal("error")])),
     mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
     watch: Schema.optionalKey(SystemWatchSchema),
-    diffOmission: Schema.optionalKey(DiffOmissionSchema),
     timestamp: Schema.Number,
   }),
   Schema.Struct({ kind: Schema.Literal("thinking"), id: Schema.String, content: Schema.String, status: Schema.Union([Schema.Literal("streaming"), Schema.Literal("completed")]), timestamp: Schema.Number, completedAt: Schema.optionalKey(Schema.Number) }),

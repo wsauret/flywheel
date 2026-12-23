@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { AuthProfileIdSchema } from "../../infra/platform/auth-profile-id-schema.js"
 import { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js"
 import { parseReleaseVersion } from "../../infra/update/version-order.js"
 import type {
@@ -21,7 +22,7 @@ const ConfigStatusSchema = Schema.Union([
 ])
 const TierConfigViewSchema = Schema.Struct({ model: Schema.optionalKey(Schema.String), effort: Schema.optionalKey(EffortSchema) })
 const RuntimeConfigValuesSchema = Schema.Struct({
-  theme: Schema.optionalKey(Schema.String), moduleSelection: Schema.Array(Schema.String), allowPersistentProcesses: Schema.Boolean, shellWriteGuard: Schema.Boolean, foregroundBashHoldSeconds: Schema.Int,
+  theme: Schema.optionalKey(Schema.String), header: Schema.Array(Schema.String), headerTabs: NonNegativeInt, moduleSelection: Schema.Array(Schema.String), allowPersistentProcesses: Schema.Boolean, shellWriteGuard: Schema.Boolean, foregroundBashHoldSeconds: Schema.Int,
   showThinking: Schema.Boolean, idleCompaction: Schema.Boolean, writeSyntaxTheme: WriteSyntaxThemeIdSchema, requireWorkflowConfirmation: Schema.Boolean, diffColors: Schema.Literals(["theme", "standard"]), compatibleRendering: Schema.Literals(["auto", "on", "off"]), webSearchProvider: Schema.Literals(["chatgpt", "exa"]),
   fontTipDismissed: Schema.Boolean, tabsHintDismissed: Schema.Boolean, proactiveCompactionThreshold: Schema.Int, autoDeleteSessionDays: NonNegativeInt, showBuild: Schema.Boolean, moduleSections: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Array(Schema.Int)]))), autoInstall: Schema.Boolean, notificationsDesktop: Schema.Boolean,
   acknowledgedReleaseVersion: Schema.optionalKey(ReleaseVersionSchema),
@@ -33,7 +34,7 @@ const RuntimeConfigValuesSchema = Schema.Struct({
   budget: Schema.Struct({ max_invocations: NonNegativeInt, max_tokens: NonNegativeInt, max_wall_clock_minutes: NonNegativeInt }), workflow: Schema.Struct({ max_attempts: NonNegativeInt }),
 })
 const RuntimeConfigSettingIdSchema = Schema.Literals([
-  "theme", "moduleSelection", "allowPersistentProcesses", "shellWriteGuard", "foregroundBashHoldSeconds", "showThinking", "idleCompaction", "writeSyntaxTheme",
+  "theme", "header", "moduleSelection", "allowPersistentProcesses", "shellWriteGuard", "foregroundBashHoldSeconds", "showThinking", "idleCompaction", "writeSyntaxTheme",
   "requireWorkflowConfirmation", "diffColors", "compatibleRendering", "webSearchProvider",
   "fontTipDismissed", "tabsHintDismissed", "acknowledgedReleaseVersion", "proactiveCompactionThreshold", "allowTrainingRoutes",
   "autoInstall", "notificationsDesktop", "showBuild", "autoDeleteSessionDays",
@@ -41,7 +42,7 @@ const RuntimeConfigSettingIdSchema = Schema.Literals([
 const RuntimeConfigDiagnosticSchema = Schema.Struct({
   kind: Schema.Literal("setting"),
   settingId: RuntimeConfigSettingIdSchema,
-  reason: Schema.Literals(["invalid-value", "normalized-value"]),
+  reason: Schema.Literals(["invalid-value", "normalized-value", "unknown-entry"]),
 })
 const RuntimeConfigViewSchema: Schema.Codec<RuntimeConfigView> = Schema.Struct({ revision: NonNegativeInt, values: RuntimeConfigValuesSchema, status: ConfigStatusSchema, warnings: Schema.Array(Schema.Struct({ code: Schema.Literal("config-normalized"), message: Schema.Literal("Some configuration values were ignored or normalized.") })), diagnostics: Schema.Array(RuntimeConfigDiagnosticSchema) })
 export const RuntimeConfigSnapshotResultSchema: Schema.Codec<RuntimeConfigSnapshotResult> = Schema.Struct({ snapshotPosition: Schema.Number, config: RuntimeConfigViewSchema })
@@ -53,7 +54,7 @@ const configExpectedSchema = <S extends Schema.Top>(value: S) => Schema.Union([
 const configSettingMutationSchema = <Id extends string, S extends Schema.Top>(id: Id, value: S) => Schema.Struct({ id: Schema.Literal(id), expected: configExpectedSchema(value), desired: value })
 const moduleSettingMutationSchema = Schema.Struct({ ...configSettingMutationSchema("module", Schema.Union([Schema.Boolean, Schema.Array(Schema.Number)])).fields, section: Schema.String, key: Schema.String })
 const workspaceSettingMutationSchema = Schema.Union([
-  configSettingMutationSchema("theme", Schema.String), configSettingMutationSchema("moduleSelection", Schema.Array(Schema.String)), configSettingMutationSchema("allowPersistentProcesses", Schema.Boolean), configSettingMutationSchema("shellWriteGuard", Schema.Boolean),
+  configSettingMutationSchema("theme", Schema.String), configSettingMutationSchema("header", Schema.Array(Schema.String)), configSettingMutationSchema("headerTabs", NonNegativeInt), configSettingMutationSchema("moduleSelection", Schema.Array(Schema.String)), configSettingMutationSchema("allowPersistentProcesses", Schema.Boolean), configSettingMutationSchema("shellWriteGuard", Schema.Boolean),
   configSettingMutationSchema("foregroundBashHoldSeconds", Schema.Number), configSettingMutationSchema("showThinking", Schema.Boolean), configSettingMutationSchema("idleCompaction", Schema.Boolean), configSettingMutationSchema("writeSyntaxTheme", WriteSyntaxThemeIdSchema),
   configSettingMutationSchema("requireWorkflowConfirmation", Schema.Boolean), configSettingMutationSchema("diffColors", Schema.Literals(["theme", "standard"])), configSettingMutationSchema("compatibleRendering", Schema.Literals(["auto", "on", "off"])),
   configSettingMutationSchema("webSearchProvider", Schema.Literals(["chatgpt", "exa"])), configSettingMutationSchema("fontTipDismissed", Schema.Boolean), configSettingMutationSchema("tabsHintDismissed", Schema.Boolean),
@@ -68,9 +69,9 @@ const profileSettingMutationSchema = Schema.Union([
 ])
 export const RuntimeConfigMutationSchema: Schema.Codec<RuntimeConfigMutation> = Schema.Union([
   Schema.Struct({ type: Schema.Literal("config.mutate"), target: Schema.optionalKey(Schema.Struct({ kind: Schema.Literal("workspace") })), setting: workspaceSettingMutationSchema }),
-  Schema.Struct({ type: Schema.Literal("config.mutate"), target: Schema.Struct({ kind: Schema.Literal("profile"), profileId: Schema.NonEmptyString }), setting: profileSettingMutationSchema }),
+  Schema.Struct({ type: Schema.Literal("config.mutate"), target: Schema.Struct({ kind: Schema.Literal("profile"), profileId: AuthProfileIdSchema }), setting: profileSettingMutationSchema }),
   Schema.Struct({ type: Schema.Literal("config.mutate"), target: Schema.Struct({ kind: Schema.Literal("project") }), setting: Schema.Union([configSettingMutationSchema("showBuild", Schema.Boolean), configSettingMutationSchema("autoDeleteSessionDays", NonNegativeInt)]) }),
-  Schema.Struct({ type: Schema.Literal("config.reset"), profileId: Schema.NonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("config.reset"), profileId: AuthProfileIdSchema }),
 ])
 export const RuntimeConfigMutationResultSchema: Schema.Codec<RuntimeConfigMutationResult> = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("stale"), message: Schema.Literal("The configuration changed before this update. Try again.") }), Schema.Struct({ kind: Schema.Literal("lock-failed"), message: Schema.Literal("The configuration is busy. Try again.") }),

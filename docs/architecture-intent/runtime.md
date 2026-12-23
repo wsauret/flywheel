@@ -25,8 +25,13 @@ Not: Passing over a model that cannot serve to another role preference.
 
 ## ARCH-RUNTIME-083: The project's control composition owns store usage and idle reclaim
 
-The project's control composition owns the store's usage as live state, which each maintenance job reports. Only idle reclaim plans superseded rows, so no per-change path reads the history. Idle reclaim runs after the startup job, while executors report no work, hourly at most. It writes through the state Worker in bounded steps and is withdrawn when work starts. A full VACUUM runs only in the Reclaim storage run, with the project closed, under the exclusive state generation. An open's first idle check starts that run, unannounced, for a store under 2 GiB not in incremental mode.
-Because: A VACUUM holds the store's only lock for minutes, which only a closed project can give it, though a small store's takes under half a minute; bounded steps keep a write's wait to one step.
+The project's control composition owns the store's usage as live state, which each maintenance job reports. Only idle reclaim looks for deleted chats and superseded rows, so no per-change path reads the history. It runs after the startup job, while executors report no work, hourly at most, except that a deletion makes a run due at once. It erases deleted chats first, then superseded rows, then returns free pages. It writes through the state Worker in bounded steps and is withdrawn when work starts.
+Because: Bounded steps keep a write's wait to one step.
+
+## ARCH-RUNTIME-091: A full store rebuild runs only while the project is closed
+
+A full VACUUM runs only in the Reclaim storage run, with the project closed, under the exclusive state generation. The service starts that run by itself, unannounced and at most once per open, for a store not in incremental mode with less than 8 GiB of live data. It does so after an idle reclaim run has finished, once executors report no work and no client has asked for an action for 10 minutes.
+Because: A VACUUM holds the store's only lock for minutes, which only a closed project can give it.
 
 ## ARCH-RUNTIME-004: Headless chat is a frontend over the production runtime
 
@@ -251,7 +256,7 @@ Not: Update work in each project runtime.
 
 ## ARCH-RUNTIME-044: The account service runs startup maintenance one job at a time
 
-Each open project admits one startup maintenance job after its foreground readiness, and the account service runs the jobs, with its idle reclaim and Reclaim storage jobs, one at a time in one-shot Workers. A startup or idle reclaim job reads the store read-only and writes only through its project's state Worker. It runs deterministic maintenance before optional cleanup, contains cleanup failure, and is withdrawn and joined when its project closes. The Reclaim storage job owns the closed store alone under the exclusive state generation (ARCH-RUNTIME-083).
+Each open project admits one startup maintenance job after its foreground readiness, and the account service runs the jobs, with its idle reclaim and Reclaim storage jobs, one at a time in one-shot Workers. A startup or idle reclaim job reads the store read-only and writes only through its project's state Worker. It runs deterministic maintenance before optional cleanup, contains cleanup failure, and is withdrawn and joined when its project closes. The Reclaim storage job owns the closed store alone under the exclusive state generation (ARCH-RUNTIME-091).
 
 Because: Maintenance contends for the store's write lock, so readiness comes first and jobs never overlap.
 
@@ -316,7 +321,7 @@ Chat reviews and observers are owned generations of the selected composition, an
 
 ## ARCH-RUNTIME-056: One config projection owns ordinary configuration reads
 
-One runtime config projection is the resident authority for ordinary configuration reads, and it decodes canonical config bytes through one pure decode boundary that changes no file, store, resource, or subscriber. Conversion of retired config shapes, including module-selection vocabulary, happens before that decode under the config ownership lock, preserves the old intent, and publishes in one atomic, byte-idempotent rewrite. Ambiguous, malformed, or unclassifiable bytes are refused without changing one byte, and a failed conversion publishes nothing. Runtime code keeps no second decoder, normalized config cache, or startup-threaded config copy.
+One runtime config projection is the resident authority for ordinary configuration reads, and it decodes canonical config bytes through one pure decode boundary that changes no file, store, resource, or subscriber. Conversion of a retired config shape happens before that decode under the config ownership lock, preserves the old intent, and publishes in one atomic, byte-idempotent rewrite. Ambiguous or malformed bytes are refused without changing one byte. A retired value that cannot be rewritten reads as its current value, with one warning; any other failed conversion publishes nothing. Runtime code keeps no second decoder, config cache, or startup-threaded config copy.
 
 Because: Each feature that decodes its own copy invents its own freshness, malformed-input, and publication semantics.
 Not: A config decoder or cache per feature.

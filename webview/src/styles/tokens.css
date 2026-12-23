@@ -59,6 +59,10 @@
      and every entry's content starts at --fw-gutter. */
   --fw-gutter: 26px;
   --fw-marker-x: 13px;
+  /* The least width that a chat's name keeps in its header, on a narrow pane
+     and on a wide one. The header's readings share the rest. */
+  --fw-title-min: 96px;
+  --fw-title-min-wide: 180px;
   --fw-image-preview-width: 400px;
   --fw-image-preview-height: min(240px, calc(100dvh / 3));
 

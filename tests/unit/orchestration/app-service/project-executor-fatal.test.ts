@@ -3,7 +3,6 @@ import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import * as crashPolicy from "../../../../src/infra/process/crash-policy.js"
 import * as internalProcessChannel from "../../../../src/infra/process/channels/internal-process-channel.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
-import * as processMemory from "../../../../src/infra/process/kernel/process-memory.js"
 import * as processPriority from "../../../../src/infra/process/container/process-priority.js"
 import * as processWatchdog from "../../../../src/infra/supervision/process-watchdog.js"
 import * as executorStopSignals from "../../../../src/orchestration/app-service/executor/executor-stop-signals.js"
@@ -38,7 +37,6 @@ function executor(order: string[], flushDurableState: () => Promise<void>) {
   spyOn(processPriority, "establishProcessPriority").mockReturnValue(true)
   spyOn(Log, "init").mockResolvedValue(undefined)
   spyOn(Log, "closeGlobal").mockResolvedValue(undefined)
-  spyOn(processMemory, "ensureProcessMemorySampler").mockReturnValue(undefined)
   const exit = (code?: number | string | null): void => {
     order.push(`exit ${code}`)
     exited.resolve(Number(code ?? 0))

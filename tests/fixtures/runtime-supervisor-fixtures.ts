@@ -116,7 +116,7 @@ export function quietSupervisorCollaborators(): Pick<RuntimeSupervisorDeps, "ret
     retainedOperations: [],
     sessionStops: async () => undefined,
     beginStop: () => false,
-    keeper: { terminate: () => false, close: async () => {} },
+    keeper: { terminate: () => false, pause: () => {}, close: async () => {} },
     onRunnerError: () => {},
     resumeWorkflow: async () => { throw new Error("Supervisor test must inject resumeWorkflow") },
     reconcileChildSessionCompletions: async () => ({ reconciledCount: 0, workflowAggregateReads: 0 }),

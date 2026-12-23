@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 import type { ProviderStreamEvent } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import { assembleRuntimeForTurn } from "../../../../../src/orchestration/agent-runtime/runner/runtime-assembly.js"
@@ -46,11 +47,11 @@ async function assembledRuntime(extraOptions: AgentOptionsOverride, facts: Provi
     onEvent: () => {},
     moduleSelection: testCapabilityModules,
     awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
-    runtimeSurfaces: {},
     conversation: { kind: "stateless" },
     lifecycle: { kind: "one-shot" },
     auditObserver: (fact: ProviderRequestAuditFact) => { facts.push(fact) },
     ...extraOptions,
+    runtimeSurfaces: { accountRequests: noAccountRequests, ...extraOptions.runtimeSurfaces },
   }
   const signal = new AbortController().signal
   return assembleRuntimeForTurn({
@@ -73,7 +74,7 @@ async function assembledRuntime(extraOptions: AgentOptionsOverride, facts: Provi
 }
 
 describe("runtime request audit conversation identity", () => {
-  it("records the tree and leaf for each request without a context application when no module transforms it", async () => {
+  it("records the tree and leaf for each request", async () => {
     const facts: ProviderRequestAuditFact[] = []
     const conversation: AgentOptions["conversation"] = {
       kind: "durable-tree",
@@ -94,10 +95,8 @@ describe("runtime request audit conversation identity", () => {
         identity: { providerSessionKey: "agent-runner-id", conversationId: "tree-1" },
         treeLeafEntryId: "leaf-1",
       })
-      expect("contextApplicationId" in prompt.payload).toBe(false)
     }
     expect(facts.filter((fact) => fact.type === "model.requested")).toHaveLength(2)
-    expect(facts.filter((fact) => fact.type === "context.application.recorded" || fact.type === "context.transformer.applied")).toEqual([])
   })
 
   it("uses the durable session as artifact and retrieval scope independently of the provider key", () => {
@@ -164,7 +163,7 @@ describe("runtime request audit conversation identity", () => {
         await observerReleased.promise;
         observedConfig = config;
       },
-      runtimeSurfaces: { gitAiAttribution: service },
+      runtimeSurfaces: { accountRequests: noAccountRequests, gitAiAttribution: service },
       conversation: { kind: "stateless" as const },
       lifecycle: { kind: "one-shot" as const },
       auditObserver: (fact: ProviderRequestAuditFact) => { facts.push(fact) },

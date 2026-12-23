@@ -93,8 +93,7 @@ export const AUX_ROLE_IDS: readonly RoleId[] = [LEARNING_REVIEW_ROLE_ID, MEMORY_
 
 
 
-function isKnownRoleId(rawRoleId: RoleId, registeredBriefIds: ReadonlySet<string> = new Set()): boolean {
-  const roleId = canonicalRoleId(rawRoleId);
+function isKnownRoleId(roleId: RoleId, registeredBriefIds: ReadonlySet<string> = new Set()): boolean {
   if (roleId in DEFAULT_ROLES) return true;
   if (AGENT_ROLE_IDS.includes(roleId)) return true;
   if (AUX_ROLE_IDS.includes(roleId)) return true;
@@ -106,14 +105,13 @@ function isKnownRoleId(rawRoleId: RoleId, registeredBriefIds: ReadonlySet<string
   return registeredBriefIds.size === 0 || registeredBriefIds.has(selector.briefId);
 }
 
-/** Classify authored config roles, retaining brief settings even when their definition is absent. */
-export function configRoleRetention(rawRoleId: RoleId): "retained" | "retired" | "unknown" {
-  const roleId = canonicalRoleId(rawRoleId);
+/** Classify the role ids of a profile's role table. A brief seat is unknown there: only a session sets one. */
+export function configRoleRetention(roleId: RoleId): "retained" | "retired" | "unknown" {
   if (REMOVED_ROLE_IDS.has(roleId)) return "retired";
-  return roleId.startsWith("brief.") || isKnownRoleId(roleId) ? "retained" : "unknown";
+  return parseBriefRoleId(roleId) === undefined && isKnownRoleId(roleId) ? "retained" : "unknown";
 }
 
 export function validateRoleIds(roleIds: Iterable<RoleId>, registeredBriefIds: ReadonlySet<string> = new Set()): string[] {
-  return Array.from(roleIds).filter((roleId) => !isKnownRoleId(roleId, registeredBriefIds));
+  return Array.from(roleIds).filter((roleId) => !isKnownRoleId(canonicalRoleId(roleId), registeredBriefIds));
 }
 

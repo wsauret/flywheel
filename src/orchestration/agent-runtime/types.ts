@@ -11,6 +11,7 @@ import type { UsageEntry } from "../../infra/providers/llm/usage/usage-entry.js"
 import type { RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js";
 import type { ConnectionState } from "../../infra/substrate/events/output-blocks.js";
 import type { WebSearchPort, WebSearchProviderId } from "./web-search/types.js";
+import type { AccountRequests } from "./llm/routing/account-requests.js";
 import type { SessionNoticeOperation } from "../../infra/substrate/events/session-notice.js";
 import type { AgentLoopWakeInput, InputSource, LogicalTurnStartedContext, TurnEndedContext, TurnParkedContext } from "../../infra/substrate/events/agent-loop-events.js";
 import type { ToolAction } from "../../infra/definitions/workflow/workflow-types.js";
@@ -58,7 +59,7 @@ import type { ShellRuntimeClient } from "./tools/bash/execution/shell-runtime-ty
 
 import type { SessionMessaging } from "../session/control/messaging/session-messaging.js";
 import type { ExternalSkillChildGrant } from "./tools/definitions/skill.js";
-import type { CaptureRuntimeConfig } from "../config/request-config.js";
+import type { CaptureRuntimeConfig, RuntimeConfigRequestCapture } from "../config/request-config.js";
 
 export interface RequestRoleSelection {
   readonly roleId?: string;
@@ -183,10 +184,10 @@ export interface AgentLifecycleCallbacks {
   readonly maintenance?: AgentLoopMaintenance;
   readonly onCompactionContinuation?: () => void | Promise<void>;
   readonly onTurnEnded?: (ctx: TurnEndedContext) => void | Promise<void>;
-  /** After each settled tool batch; a runtime notice enqueued here reaches the next request with the batch's results. */
+  /** After each settled tool batch outside a compaction's save round; a runtime notice enqueued here reaches the next request with the batch's results. */
   readonly onToolBatchSettled?: () => void | Promise<void>;
   readonly onTurnParked?: (ctx: TurnParkedContext) => void | Promise<void>;
-  readonly onTurnResumed?: () => void;
+  readonly onTurnResumed?: () => void | Promise<void>;
   /** Brackets an account login wait after its failed request has settled. Stop ends the wait. */
   readonly onLoginWait?: (waiting: boolean) => void;
   readonly onLogicalTurnStarted?: (ctx: LogicalTurnStartedContext) => void;
@@ -235,6 +236,9 @@ export interface RuntimeToolSurfaces extends RunnerToolSurfaces {
   /** The process-scoped services of the enabled modules, one generation's; a runner's module runtimes read their own through their handles. */
   moduleServices?: ModuleServices;
   webSearch?: (moduleSnapshot: FirstPartyModuleComposition, preference: WebSearchProviderId) => WebSearchPort;
+  /** The accounts of the enabled providers for a module's own requests, under one agent request's policy capture. The
+   *  agent factory supplies it to every runner, and a child inherits it. */
+  accountRequests: (moduleSnapshot: FirstPartyModuleComposition, runtimeConfig: RuntimeConfigRequestCapture) => AccountRequests;
   launcher?: LauncherScope;
   /** The executor's command handover. A child inherits it, so the background
    *  owner of a child hands its commands over and adopts them as its parent's
@@ -251,6 +255,9 @@ export interface RuntimeToolSurfaces extends RunnerToolSurfaces {
    *  of its agents runs in a private copy (PI-AGENT-119). A child inherits it. */
   headless?: true;
 }
+
+/** The surfaces that a host gives a run, before the agent factory adds those of its runtime generation. */
+export type HostToolSurfaces = Omit<RuntimeToolSurfaces, "accountRequests">;
 
 export interface AgentToolInput {
   [field: string]: unknown;
@@ -286,7 +293,7 @@ interface AgentBaseOptions {
   proactiveCompactionThreshold?: () => number;
   /** Tool authorities pinned to this runner generation. Optional here because
    *  a completion seam attaches them; RunnableAgentOptions requires them. */
-  runtimeSurfaces?: RuntimeToolSurfaces;
+  runtimeSurfaces?: HostToolSurfaces;
   /** Live module composition resolver. Each provider request captures one
    *  immutable result. Optional here because a completion seam attaches it;
    *  RunnableAgentOptions requires it. */

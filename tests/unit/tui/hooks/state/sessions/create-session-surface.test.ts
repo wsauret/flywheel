@@ -8,7 +8,6 @@ import { sessionCursor } from "../../../../../../src/protocol/runtime/runtime-ui
 import { offeredSessionControls, workflowStateLabel } from "../../../../../../src/protocol/client/work/session-controls.js"
 import { createRuntimeUiPatchSequencer } from "../../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
 import { createBudgetCache } from "../../../../../../src/tui/hooks/state/sessions/create-budget-cache.js"
-import { sessionHeaderParts } from "../../../../../../src/tui/hooks/state/create-header-display.js"
 import { createSessionCatalog } from "../../../../../../src/tui/hooks/state/create-session-catalog.js"
 import { createSessionSurface as bindSessionSurface, type SessionSurfaceDeps } from "../../../../../../src/tui/hooks/state/sessions/create-session-surface.js"
 import { createSessionDetailCache } from "../../../../../../src/tui/adapters/session-detail-cache.js"
@@ -16,6 +15,7 @@ import { createStatusCache } from "../../../../../../src/tui/hooks/state/session
 import { catalogRow, readyCatalogRow, snapshotResult } from "../../../../../helpers/session-catalog.js"
 import { fakeLanes, LANE_BREAK } from "../../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
+import { headerDisplay, headerSettings, readingsText } from "../../../header-fixtures.js"
 import { transcriptCache } from "./_session-surface-transcript-fixture.js"
 
 const detailEvents = new WeakMap<RuntimeClient["query"], (row: RuntimeSessionDetailView["row"] | null, id: string) => void>()
@@ -528,10 +528,10 @@ describe("a surface across a reattach", () => {
           row: catalog.row, now, hydrateToHead: async () => {}, onTranscriptFailure: () => {},
         }, () => "chat")
         statusCache.ensureMany(["chat"])
+        const header = headerDisplay({ settings: headerSettings({ choice: ["time", "context", "money-spent", "subscription-value"] }).settings })
         const shown: string[] = []
         createEffect(() => {
-          const parts = sessionHeaderParts(surface, 120, 270_000)
-          shown.push(`${parts.before}${parts.context}${parts.after}`)
+          shown.push(readingsText(header.readingsOf(surface)))
         })
         await Bun.sleep(1)
         expect(shown.at(-1)).toBe("58s · 15% ctx · ~$0.10")

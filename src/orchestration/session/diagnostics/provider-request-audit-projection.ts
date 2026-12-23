@@ -4,7 +4,6 @@ import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import { canonicalProviderStreamSummary, readProviderRequestAuditFact, type ProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
 import { hashSystemPrompt, hashToolSurface } from "./provider-request-audit-hash.js"
 import {
-  digestProviderRequestContextApplications,
   type ProviderRequestAuditEntry,
   providerRequestIdentityKey,
   providerRequestIdentityFromPayload,
@@ -12,22 +11,11 @@ import {
   type ProviderRequestAuditOmittedTool,
   type HistoricalProviderRequestAuditTool,
   type ProviderRequestAuditTool,
-  type RecordedTransformerApplication,
 } from "../runtime-facts/provider-request-audit-types.js"
 
 interface ResolvedToolSurface {
   tools: readonly (ProviderRequestAuditTool | HistoricalProviderRequestAuditTool)[]
   omittedTools: readonly ProviderRequestAuditOmittedTool[]
-}
-
-interface ContextApplicationEvidence {
-  applications: RecordedTransformerApplication[]
-  applicationCount: number
-  sequenceDigest: string
-  manifestEvent: StoredFact
-  requestId: string
-  identity: ProviderRequestIdentity
-  turn: number
 }
 
 // `type` (not `interface`) so the shape carries the implicit index signature
@@ -42,8 +30,6 @@ type ProviderRequestAuditState = {
   // hash-only `tool_surface.selected` resolves back to the body that was stored
   // once for that hash within the conversation.
   toolSurfaceByHash: Map<string, ResolvedToolSurface>
-  contextApplicationsByIdentity: Map<string, ContextApplicationEvidence>
-  requestIdsByContextApplicationId: Map<string, Set<string>>
   promptEvents: Map<string, StoredFact>
   toolSurfaceEvents: Map<string, StoredFact>
   requestEvents: Map<string, StoredFact>
@@ -57,20 +43,14 @@ type ProviderRequestAuditState = {
   requestVersions: Map<string, number>
 }
 
-type ProviderRequestStream = NonNullable<ProviderRequestAuditEntry["stream"]>
-
 export const PROVIDER_REQUEST_AUDIT_FACT_TYPES = [
   "prompt.assembled",
   "tool_surface.selected",
   "model.requested",
+  "model.image.requested",
   "model.request.dispatched",
-  "context.application.recorded",
-  "context.transformer.applied",
   "model.response_received",
   "model.usage.recorded",
-  "model.stream.started",
-  "model.stream.event_observed",
-  "model.stream.completed",
   "model.stream.summary.recorded",
 ] as const
 
@@ -82,17 +62,9 @@ export function loadProviderRequestAuditFromEvents(
     reduce: reduceProviderRequestAuditEvent,
     factTypes: PROVIDER_REQUEST_AUDIT_FACT_TYPES,
   })
-  validateContextApplicationEvidence(state)
   validateStrictRequestEvidence(state)
   for (const [requestId, requestEvent] of state.requestEvents) validateVersionBundle(state, requestId, requestEvent)
-  return state.order.map((requestId) => snapshotEntry(requireEntry(state, requestId)))
-}
-
-function snapshotEntry(entry: ProviderRequestAuditEntry): ProviderRequestAuditEntry {
-  if (entry.contextApplications) {
-    entry.contextApplications = entry.contextApplications.map((application) => ({ ...application }))
-  }
-  return entry
+  return state.order.map((requestId) => requireEntry(state, requestId))
 }
 
 function initialState(): ProviderRequestAuditState {
@@ -101,8 +73,6 @@ function initialState(): ProviderRequestAuditState {
     order: [],
     historicalIdentityByRequestId: new Map(),
     toolSurfaceByHash: new Map(),
-    contextApplicationsByIdentity: new Map(),
-    requestIdsByContextApplicationId: new Map(),
     promptEvents: new Map(),
     toolSurfaceEvents: new Map(),
     requestEvents: new Map(),
@@ -194,15 +164,8 @@ function reduceProviderRequestAuditEvent(
           ...(fact.version === 5 && fact.payload.toolHistoryProjection ? { toolHistoryProjection: fact.payload.toolHistoryProjection } : {}),
           ...(fact.version === 5 && fact.payload.historyLowering ? { historyLowering: fact.payload.historyLowering } : {}),
           ...((fact.version === 3 || fact.version === 4 || fact.version === 5) && fact.payload.requestContext ? { requestContext: fact.payload.requestContext } : {}),
-          ...(fact.payload.contextApplicationId ? { contextApplicationId: fact.payload.contextApplicationId } : {}),
         }
         applyToolSurface(state, entry, identityKey, fact.payload.toolSurfaceHash)
-        if (fact.payload.contextApplicationId) {
-          const owners = state.requestIdsByContextApplicationId.get(fact.payload.contextApplicationId) ?? new Set<string>()
-          owners.add(fact.payload.requestId)
-          state.requestIdsByContextApplicationId.set(fact.payload.contextApplicationId, owners)
-          entry.contextApplications = state.contextApplicationsByIdentity.get(fact.payload.contextApplicationId)?.applications
-        }
       })
     }
     case "tool_surface.selected": {
@@ -226,54 +189,6 @@ function reduceProviderRequestAuditEvent(
         applyToolSurface(state, entry, identityKey, fact.payload.toolSurfaceHash)
       })
     }
-    case "context.application.recorded": {
-      if (state.contextApplicationsByIdentity.has(fact.payload.contextApplicationId)) {
-        throw contextEvidenceViolation("duplicate-event", event, `duplicate manifest for contextApplicationId ${fact.payload.contextApplicationId}`)
-      }
-      const owner = state.byRequestId.get(fact.payload.requestId)
-      if (owner?.prompt?.contextApplicationId !== fact.payload.contextApplicationId) {
-        throw contextEvidenceViolation("orphan-event", event, `manifest has no matching prompt for contextApplicationId ${fact.payload.contextApplicationId}`)
-      }
-      const evidence: ContextApplicationEvidence = {
-        applications: [],
-        applicationCount: fact.payload.applicationCount,
-        sequenceDigest: fact.payload.sequenceDigest,
-        manifestEvent: event,
-        requestId: fact.payload.requestId,
-        identity,
-        turn: fact.payload.turn,
-      }
-      state.contextApplicationsByIdentity.set(fact.payload.contextApplicationId, evidence)
-      for (const requestId of state.requestIdsByContextApplicationId.get(fact.payload.contextApplicationId) ?? []) {
-        requireEntry(state, requestId).contextApplications = evidence.applications
-      }
-      return state
-    }
-    case "context.transformer.applied": {
-      const evidence = state.contextApplicationsByIdentity.get(fact.payload.contextApplicationId)
-      if (!evidence) {
-        throw contextEvidenceViolation("missing-producer-event", event, `manifest has not been observed for contextApplicationId ${fact.payload.contextApplicationId}`)
-      }
-      if (evidence.requestId !== fact.payload.requestId
-        || providerRequestIdentityKey(evidence.identity) !== identityKey
-        || evidence.turn !== fact.payload.turn) {
-        throw contextEvidenceViolation("schema-mismatch", event, `transformer application does not match manifest owner for contextApplicationId ${fact.payload.contextApplicationId}`)
-      }
-      evidence.applications.push({
-        applicationId: fact.payload.applicationId,
-        transformerId: fact.payload.transformerId,
-        seam: fact.payload.seam,
-        order: fact.payload.order,
-        outcome: fact.payload.outcome,
-        inputHash: fact.payload.inputHash,
-        outputHash: fact.payload.outputHash,
-      })
-      state.contextApplicationsByIdentity.set(fact.payload.contextApplicationId, evidence)
-      for (const requestId of state.requestIdsByContextApplicationId.get(fact.payload.contextApplicationId) ?? []) {
-        requireEntry(state, requestId).contextApplications = evidence.applications
-      }
-      return state
-    }
     case "model.requested":
       requireProducer(state, event, fact.payload.requestId, identity, fact.payload.turn, "prompt.assembled")
       rejectDuplicate(state.requestEvents, fact.payload.requestId, event)
@@ -296,6 +211,17 @@ function reduceProviderRequestAuditEvent(
           cacheKey: fact.payload.cacheKey,
           providerOptions: fact.payload.providerOptions,
         }
+      })
+    case "model.image.requested":
+      rejectDuplicate(state.requestEvents, fact.payload.requestId, event)
+      validateIdentity(state, event, fact.payload.requestId, identity, fact.payload.turn)
+      state.requestEvents.set(fact.payload.requestId, event)
+      return upsertRequest(state, fact.payload.requestId, identity, fact.payload.turn, (entry) => {
+        const { size, references, model, modelFamily, accessProvider, accessProviderCandidate } = fact.payload
+        entry.preparedAt = event.timestamp
+        entry.dispatchState = "prepared"
+        entry.request = { model, modelFamily, accessProvider, accessProviderCandidate }
+        entry.image = { ...(size === undefined ? {} : { size }), references }
       })
     case "model.request.dispatched":
       requireProducer(state, event, fact.payload.requestId, identity, fact.payload.turn, "model.requested")
@@ -350,43 +276,10 @@ function reduceProviderRequestAuditEvent(
         }
       })
     }
-    case "model.stream.started":
-      validateIdentity(state, event, fact.payload.requestId, identity, fact.payload.turn)
-      return updateStream(state, fact.payload.requestId, event, (stream) => {
-        stream.startedAt = event.timestamp
-      })
-    case "model.stream.event_observed":
-      validateIdentity(state, event, fact.payload.requestId, identity, fact.payload.turn)
-      return updateStream(state, fact.payload.requestId, event, (stream) => {
-        stream.events.push({
-          sequence: fact.payload.sequence,
-          timestamp: event.timestamp,
-          source: fact.payload.source,
-          kind: fact.payload.kind,
-          elapsedMs: fact.payload.elapsedMs,
-          sincePreviousMs: fact.payload.sincePreviousMs,
-          metadata: { ...fact.payload.metadata },
-        })
-      })
-    case "model.stream.completed":
-      validateIdentity(state, event, fact.payload.requestId, identity, fact.payload.turn)
-      return updateStream(state, fact.payload.requestId, event, (stream) => {
-        stream.completedAt = event.timestamp
-        stream.durationMs = fact.payload.durationMs
-        stream.eventCount = fact.payload.eventCount
-        stream.outcome = fact.payload.outcome
-        stream.lastEventKind = fact.payload.lastEventKind
-      })
     case "model.stream.summary.recorded":
-      validateIdentity(state, event, fact.payload.requestId, identity, fact.payload.turn)
-      return updateStream(state, fact.payload.requestId, event, (stream) => {
-        stream.summary = canonicalProviderStreamSummary(fact, identity)
-        stream.startedAt ??= fact.payload.startedAt
-        stream.completedAt ??= fact.payload.completedAt
-        stream.durationMs ??= fact.payload.durationMs
-        stream.eventCount ??= fact.payload.rawEventCount
-        stream.outcome ??= fact.payload.outcome
-        stream.lastEventKind ??= fact.payload.lastEventKind
+      requireProducer(state, event, fact.payload.requestId, identity, fact.payload.turn, "prompt.assembled")
+      return upsertRequest(state, fact.payload.requestId, identity, fact.payload.turn, (entry) => {
+        entry.stream = canonicalProviderStreamSummary(fact, identity)
       })
   }
 }
@@ -428,52 +321,10 @@ function ensureEntry(
   return created
 }
 
-function updateStream(
-  state: ProviderRequestAuditState,
-  requestId: string,
-  event: StoredFact,
-  mutate: (stream: ProviderRequestStream) => void,
-): ProviderRequestAuditState {
-  const entry = state.byRequestId.get(requestId)
-  if (!entry) {
-    throw new InvariantViolation({
-      kind: "missing-producer-event",
-      eventType: event.type,
-      eventPosition: event.position,
-      aggregateId: event.aggregateId,
-      detail: `prompt.assembled has not been observed for requestId ${requestId}`,
-    })
-  }
-  entry.stream ??= { events: [] }
-  mutate(entry.stream)
-  return state
-}
-
 function requireEntry(state: ProviderRequestAuditState, requestId: string): ProviderRequestAuditEntry {
   const entry = state.byRequestId.get(requestId)
   if (!entry) throw new Error(`provider-request-audit projection lost requestId ${requestId}`)
   return entry
-}
-
-function validateContextApplicationEvidence(state: ProviderRequestAuditState): void {
-  for (const entry of state.byRequestId.values()) {
-    const identity = entry.prompt?.contextApplicationId
-    if (!identity) continue
-    const evidence = state.contextApplicationsByIdentity.get(identity)
-    if (!evidence) {
-      throw new InvariantViolation({
-        kind: "missing-producer-event",
-        eventType: "context.application.recorded",
-        eventPosition: 0,
-        aggregateId: providerRequestIdentityKey(entry.identity),
-        detail: `missing manifest for contextApplicationId ${identity}`,
-      })
-    }
-    const digest = digestProviderRequestContextApplications(evidence.applications)
-    if (evidence.applicationCount !== evidence.applications.length || evidence.sequenceDigest !== digest) {
-      throw contextEvidenceViolation("schema-mismatch", evidence.manifestEvent, `inconsistent transformer sequence for contextApplicationId ${identity}`)
-    }
-  }
 }
 
 function validateStrictRequestEvidence(state: ProviderRequestAuditState): void {
@@ -538,10 +389,6 @@ function auditViolation(
   event: StoredFact,
   detail: string,
 ): InvariantViolation {
-  return new InvariantViolation({ kind, eventType: event.type, eventPosition: event.position, aggregateId: event.aggregateId, detail })
-}
-
-function contextEvidenceViolation(kind: "duplicate-event" | "missing-producer-event" | "orphan-event" | "schema-mismatch", event: StoredFact, detail: string): InvariantViolation {
   return new InvariantViolation({ kind, eventType: event.type, eventPosition: event.position, aggregateId: event.aggregateId, detail })
 }
 

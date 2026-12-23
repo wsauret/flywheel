@@ -9,7 +9,7 @@ type DispositionContext = Pick<SessionRuntimeActorContext, "sessionStore" | "man
 export type PreparedDisposition =
   | { readonly kind: "none" }
   | { readonly kind: "delete" }
-  | { readonly kind: "deactivate"; readonly chatMetadata?: { readonly providerConversationId?: string; readonly seedContext?: string } }
+  | { readonly kind: "deactivate"; readonly chatMetadata?: { readonly providerConversationId?: string } }
 
 /** Whether this chat is an empty chat (`isEmptyChat`), the one rule that
  *  a stop's removal of paused chats also applies. A message that the open
@@ -21,13 +21,10 @@ export async function shouldTombstone(ctx: DispositionContext, sessionId: string
   return isEmptyChat(await ctx.manager.read(sessionId), ctx.projectionReader)
 }
 
-function chatMetadata(ctx: DispositionContext, sessionId: string): { readonly providerConversationId?: string; readonly seedContext?: string } | undefined {
+function chatMetadata(ctx: DispositionContext, sessionId: string): { readonly providerConversationId?: string } | undefined {
   const entry = ctx.sessionStore.get(sessionId)
   if (entry?.kind !== "chat") return undefined
-  return {
-    ...(entry.providerConversationId ? { providerConversationId: entry.providerConversationId } : {}),
-    ...(entry.seedContext ? { seedContext: entry.seedContext } : {}),
-  }
+  return entry.providerConversationId ? { providerConversationId: entry.providerConversationId } : {}
 }
 
 /** A finished runner keeps its session, inactive. */

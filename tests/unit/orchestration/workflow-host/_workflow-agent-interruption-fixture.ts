@@ -25,9 +25,13 @@ import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 import type { TurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { appendTurnEnd } from "../chat/_chat-session-agent-runtime-fixtures"
+import type { ChildSessionControl } from "../../../../src/orchestration/session/control/messaging/child-session-control"
+import type { BackgroundExecutionOwner } from "../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner"
+import { unusedChildSessionControl } from "../../../helpers/child-session-control"
 
-/** The first agent can fail without a handoff or wait for model capacity while its sibling runs. */
-export async function fixture(queuedSuccessor = false, opening?: "before" | "assembling", messageAtPublication = false, firstFailure?: "no handoff" | { capacityAt: number }) {
+/** The first agent can fail without a handoff or wait for model capacity while its sibling runs. With `resumeChild`,
+ *  the agents control their own subagents through it. */
+export async function fixture(queuedSuccessor = false, opening?: "before" | "assembling", messageAtPublication = false, firstFailure?: "no handoff" | { capacityAt: number }, resumeChild?: ChildSessionControl["resume"]) {
   const root = mkdtempSync(join(tmpdir(), "workflow-target-interrupt-"))
   const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(root)))
   const store = await runtime.runPromise(EventStoreService)
@@ -44,9 +48,12 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
   const ready = Promise.withResolvers<void>()
   const counts = new Map<string, number>()
+  const backgrounds = new Map<string, BackgroundExecutionOwner>()
   const parks = new Map<string, PromiseWithResolvers<void>>()
   const resumed = new Map<string, PromiseWithResolvers<string>>()
   const finishes = new Map<string, PromiseWithResolvers<void>>()
+  // What an agent's cut stream waits for before it ends, as a slow provider or tool does.
+  const unwinds = new Map<string, Promise<void>>()
   const completed = new Map<string, PromiseWithResolvers<void>>()
   const unsubscribe = runtime.runSync(LocalEventStoreService).onStored((facts) => {
     for (const fact of facts) if (fact.type === "attempt.succeeded") completed.get(String(fact.payload.attemptId))?.resolve()
@@ -79,6 +86,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   let earlyMessage = messageAtPublication
   // Runs while a member opens, before its input reads the attempt's durable turn end.
   let onAttach: ((memberSessionId: string) => Promise<void>) | undefined
+  let onRequest: ((attemptId: string) => void) | undefined
   const makeRunner = (wake?: WorkflowWake, startMode: "launch" | "operator_resume" = "launch") => createWorkflowRunner({
     sessionId: "session", workflow: definition, startMode, wake, description: "task", projectRoot: root, executionCwd: root,
     runtime, projectionReader: store,
@@ -99,9 +107,11 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
           : { ok: false, missing: ["workflows"], reason: "Workflows are disabled" },
       },
       definitionRevision: revision,
+      ...(resumeChild ? { childSessions: { ...unusedChildSessionControl(), resume: resumeChild } } : {}),
       createAgent(options) {
         if (options.purpose.kind !== "workflow-agent") return { send() {}, abort() {}, done: Promise.resolve({ servedRequests: 0, durationMs: 0, terminal: { kind: "completed" } }) }
         const id = options.purpose.workflowAttemptId
+        if (options.runtimeSurfaces?.background) backgrounds.set(id, options.runtimeSurfaces.background)
         if (typeof firstFailure === "object" && capacityAttempt === undefined) {
           capacityAttempt = id
           counts.set(id, 1)
@@ -144,6 +154,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
           async *streamWithTools(request) {
             counts.set(id, (counts.get(id) ?? 0) + 1)
             if (!opened.has(id)) opened.set(id, JSON.stringify(request.messages))
+            onRequest?.(id)
             if (new Set([...parks.keys(), ...counts.keys()]).size === expected) ready.resolve()
             if (counts.get(id)! > 1) resumed.get(id)?.resolve(JSON.stringify(request.messages))
             yield { kind: "text_delta", text: "working", blockKey: "text" }
@@ -151,6 +162,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
               if (request.signal?.aborted) resolve()
               else request.signal?.addEventListener("abort", () => resolve(), { once: true })
             })])
+            if (request.signal?.aborted) await unwinds.get(id)
             if (!request.signal?.aborted) {
               yield { kind: "tool_use", toolCall: { id: `handoff-${id}`, name: "handoff", input: { summary: "done", files_modified: [] } } }
               yield { kind: "done", stopReason: "tool_use" }
@@ -179,8 +191,37 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   }
   const attempts = [...new Set([...counts.keys(), ...parks.keys()])]
   for (const id of attempts) { if (!parks.has(id)) parks.set(id, Promise.withResolvers<void>()); resumed.set(id, Promise.withResolvers<string>()); completed.set(id, Promise.withResolvers<void>()) }
+  /** What the service does with the run once its exit cut the agents. */
+  const endRun = async (): Promise<void> => {
+    await runner.abort("exit")
+    await running
+    await runner.dispose()
+  }
+  /** The orderly exit of the service, as its supervisor makes it. */
+  const stop = async (): Promise<void> => {
+    ledger?.close()
+    await runner.interruptForExit()
+    await endRun()
+  }
+  /** The next start of the service, which re-enters the run. */
+  const start = async (wake: WorkflowWake): Promise<void> => {
+    for (const id of attempts) { parks.set(id, Promise.withResolvers<void>()); resumed.set(id, Promise.withResolvers<string>()) }
+    runner = makeRunner(wake, "operator_resume")
+    expect(await runner.prepare()).toBeNull()
+    running = runner.run()
+  }
+  const reopen = async (wake: WorkflowWake, runtimeAttempts: readonly string[] = []): Promise<void> => {
+    await start(wake)
+    const reopened = await Promise.all(attempts.map((id) => Promise.race([
+      resumed.get(id)!.promise.then(() => "running"),
+      parks.get(id)!.promise.then(() => "parked"),
+      running.then((result) => { throw new Error(`Workflow ended before ${id} opened: ${JSON.stringify(result)}`) }),
+    ])))
+    expect(reopened).toEqual(attempts.map((id) => runtimeAttempts.includes(id) ? "running" : "parked"))
+  }
   return {
-    failed, opened, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
+    endRun, stop, start, reopen, unwinds,
+    failed, opened, backgrounds, manager, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
     capacityAttempt,
     control: liveWorkflowControl(runtime.runSync(EventReaderService), "session")!,
     async pair() {
@@ -198,24 +239,12 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
     },
     deactivateMember: (sessionId: string) => manager.updateLifecycleState(sessionId, "inactive"),
     setHandBackEnabled(enabled: boolean) { handBackEnabled = enabled },
+    onRequest(hook: (attemptId: string) => void) { onRequest = hook },
     onAttach(hook: (memberSessionId: string) => Promise<void>) { onAttach = hook },
     async restart(wake: WorkflowWake, runtimeAttempts: readonly string[] = [], beforeRestart?: () => Promise<void>) {
-      ledger?.close()
-      await runner.interruptForExit()
-      await runner.abort("exit")
-      await running
-      await runner.dispose()
+      await stop()
       await beforeRestart?.()
-      for (const id of attempts) { parks.set(id, Promise.withResolvers<void>()); resumed.set(id, Promise.withResolvers<string>()) }
-      runner = makeRunner(wake, "operator_resume")
-      expect(await runner.prepare()).toBeNull()
-      running = runner.run()
-      const reopened = await Promise.all(attempts.map((id) => Promise.race([
-        resumed.get(id)!.promise.then(() => "running"),
-        parks.get(id)!.promise.then(() => "parked"),
-        running.then((result) => { throw new Error(`Workflow ended before ${id} opened: ${JSON.stringify(result)}`) }),
-      ])))
-      expect(reopened).toEqual(attempts.map((id) => runtimeAttempts.includes(id) ? "running" : "parked"))
+      await reopen(wake, runtimeAttempts)
     },
     async dispose() {
       await runner.abort("runtime")

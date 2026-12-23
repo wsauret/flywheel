@@ -1,4 +1,3 @@
-import { PERSON_STOP_INSTRUCTION } from "../../../infra/substrate/runtime-facts/tool-outcome.js"
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { createEventProjection, parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
@@ -9,7 +8,6 @@ import { attemptNodeIdOf } from "../../control-facts/graph-types.js"
 import { advanceRetryEvidence, NO_RETRY_EVIDENCE, resumesFailedAgentsWith, type FailedAgentRetryEvidence } from "./fact-fold.js"
 import { readWorkflowRecovery } from "./recovery-fold.js"
 import { itemScopeOf } from "../transitions/list-transitions.js"
-import { recoverWorkflowControl } from "./recovery.js"
 import { parseWorkflowSessionFact } from "../facts/session-facts.js"
 import { workflowAggregateId } from "../../run/run-facts.js"
 import type { WorkflowTree, WorkflowTreeAgent, WorkflowTreeNode, WorkflowTreePhase } from "../../../protocol/session/workflow-view-protocol-types.js"
@@ -19,8 +17,13 @@ import type { WorkflowView } from "../../view/types.js"
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js"
 import { describeOutputIssues } from "../../output-contract/accept.js"
 import { parseHandoffFact, type HandoffIssue } from "../../output-contract/facts.js"
-import { reduceHandoffRecord, loadHandoffsFromEvents, type HandoffRecord } from "../../output-contract/projection.js"
+import { reduceHandoffRecord, type HandoffRecord } from "../../output-contract/projection.js"
 import { renderAgentOutput } from "../../output-contract/render.js"
+
+/** The most bytes of item handoff content that the terminal handoff expands
+ *  into a post-join artifact for the parent. Reconciliation compares recorded
+ *  words with the words that this cap gives, so it does not change. */
+const JOIN_EXPANSION_CAP_BYTES = 64 * 1024
 
 interface HandoffSources {
   readonly handoffs: Map<string, HandoffRecord>
@@ -92,7 +95,7 @@ function projectedTerminalHandoff(state: HandoffSources): TerminalHandoff | null
   if (state.latest.kind === "attempt") return state.handoffs.get(state.latest.id) ?? null
   const { entry } = state.latest
   const expanded = expandJoinReferences(entry.handoff, (attemptId) =>
-    state.itemAgents.has(attemptNodeIdOf(attemptId) ?? "") ? state.handoffs.get(attemptId)?.content : undefined)
+    state.itemAgents.has(attemptNodeIdOf(attemptId) ?? "") ? state.handoffs.get(attemptId)?.content : undefined, JOIN_EXPANSION_CAP_BYTES)
   return {
     attemptId: entry.entryId, agentName: entry.agentName, definitionId: entry.definitionId,
     workflowDefinitionId: entry.workflowDefinitionId, content: expanded.value, validationIssues: [],
@@ -100,7 +103,7 @@ function projectedTerminalHandoff(state: HandoffSources): TerminalHandoff | null
   }
 }
 
-/** A run's registration, which a conversion migration can also write after the
+/** A run's registration, which the conversion in v0.1.0 to v0.1.7 also wrote after the
  *  run ended, executes nothing; every other workflow fact counts as execution. */
 export function isWorkflowExecutionFact(fact: Pick<StoredFact, "type">): boolean {
   return fact.type !== "workflow.run.registered"
@@ -144,35 +147,13 @@ function itemAgentNodeIds(events: readonly StoredFact[]): ReadonlySet<string> {
   return ids
 }
 
-/** An agent that failed for good, as the parent's completion result names it. */
+/** An agent that failed for good, as the parent's completion result names it.
+ *  An agent that a Resume ran again and that then finished is not failed any
+ *  more. An agent fails for good only from encoding 8, so the result of a run
+ *  that an earlier build finished states no failed agent, as it did then. */
 export interface FailedAgent {
   readonly name: string
   readonly reason: string
-}
-
-/** Each agent that is failed now, in the order it last failed, with the
- *  reason of that failure. An agent of an item is named with its item key
- *  (`failedAgentName`). An agent that a Resume ran again and that then
- *  finished is not failed any more (`attempts` holds the status of each
- *  agent now). An agent fails for good only from encoding 8, so the result
- *  of a run that an earlier build finished states no failed agent, as it did
- *  then. */
-export function failedAgents(events: readonly StoredFact[], attempts: readonly { readonly id: string; readonly name: string; readonly status: string }[]): readonly FailedAgent[] {
-  const recovered = recoverWorkflowControl(events)
-  const control = recovered.executable ? recovered.control : null
-  const superseded = supersededAttempts(control)
-  const failed = new Map(attempts.filter(({ id, status }) => status === "failed" && !superseded.has(id)).map(({ id, name }) => [id, name]))
-  const latest = new Map<string, FailedAgent>()
-  for (const event of events) {
-    if (event.type !== "attempt.failed") continue
-    const fact = parseProjectionFact(event, parseWorkflowSessionFact)
-    if (fact.type !== "attempt.failed") continue
-    const name = failed.get(fact.payload.attemptId)
-    if (name === undefined) continue
-    latest.delete(fact.payload.attemptId)
-    latest.set(fact.payload.attemptId, { name: failedAgentName(control, fact.payload.attemptId, name), reason: fact.payload.reason })
-  }
-  return [...latest.values()]
 }
 
 /** The attempts that a continuation replaced, which are not failed now. */
@@ -189,51 +170,12 @@ function failedAgentName(control: CommittedWorkflowControl | null, attemptId: st
 }
 
 /** The terminal handoff of a workflow. A post-join artifact expands the
- *  item handoffs it references, as an agent that reads it after the join
- *  receives them. `unexpandedReferences` names, in item order, each item
- *  handoff that stayed a reference because its content did not fit the
- *  expansion cap. It is absent for any other handoff. */
+ *  item handoffs it references, up to {@link JOIN_EXPANSION_CAP_BYTES}.
+ *  `unexpandedReferences` names, in item order, each item handoff that stayed
+ *  a reference because its content did not fit. It is absent for any other
+ *  handoff. */
 export interface TerminalHandoff extends HandoffRecord {
   readonly unexpandedReferences?: readonly string[]
-}
-
-/** The last workflow-scope handoff of a workflow, or null before any agent
- *  handed off. It is the latest of the handoffs that agents outside a list
- *  wrote and the post-join artifacts of settled lists. An item handoff is
- *  evidence local to its list, so it is never the result. For a completed
- *  workflow it is the result of the terminal agent; for a failed one it can
- *  be a blocked result or successful work whose continuation was refused. A
- *  post-join artifact expands its references through the expansion that
- *  the context bundle uses, with the item handoff records as the content. */
-export function terminalHandoff(events: readonly StoredFact[]): TerminalHandoff | null {
-  // A failed agent of an item writes its handoff with no context entry, so
-  // the item agent nodes that expansion recorded, not the context scope,
-  // find every item handoff.
-  const itemAgents = itemAgentNodeIds(events)
-  const itemLocal = (attemptId: string): boolean => itemAgents.has(attemptNodeIdOf(attemptId) ?? "")
-  const records = new Map(loadHandoffsFromEvents(events).map((record) => [record.attemptId, record]))
-  let latest: TerminalHandoff | null = null
-  for (const event of events) {
-    if (event.type === "handoff.written") {
-      const { attemptId } = parseProjectionFact(event, parseHandoffFact).payload
-      const record = itemLocal(attemptId) ? undefined : records.get(attemptId)
-      if (record?.content !== undefined) latest = record
-    }
-    const entry = workflowJoinEntry(event)
-    if (entry !== null) {
-      const expanded = expandJoinReferences(entry.handoff, (attemptId) => itemLocal(attemptId) ? records.get(attemptId)?.content : undefined)
-      latest = {
-        attemptId: entry.entryId,
-        agentName: entry.agentName,
-        definitionId: entry.definitionId,
-        workflowDefinitionId: entry.workflowDefinitionId,
-        content: expanded.value,
-        validationIssues: [],
-        unexpandedReferences: expanded.unexpanded,
-      }
-    }
-  }
-  return latest
 }
 
 /** The workflow-scope join entry that a stored fact records, or null for
@@ -246,8 +188,14 @@ function workflowJoinEntry(event: StoredFact): HandoffEntry | null {
   return scope === null && joinedListNodeId(entry.entryId) !== null ? entry : null
 }
 
-/** The last workflow-scope handoff of workflow `sessionId` (refer to
- *  {@link terminalHandoff}). */
+/** The last workflow-scope handoff of workflow `sessionId`, or null before
+ *  any agent handed off. It is the latest of the handoffs that agents outside
+ *  a list wrote and the post-join artifacts of settled lists. An item handoff
+ *  is evidence local to its list, so it is never the result. For a completed
+ *  workflow it is the result of the terminal agent; for a failed one it can
+ *  be a blocked result or successful work whose continuation was refused. A
+ *  post-join artifact expands its references through the expansion that the
+ *  context bundle uses, with the item handoff records as the content. */
 export async function readTerminalHandoff(reader: AsyncEventReadSurface, sessionId: string): Promise<TerminalHandoff | null> {
   return projectedTerminalHandoff(await handoffSources(reader, sessionId).replay())
 }
@@ -286,29 +234,6 @@ export interface AgentResult {
   /** The problems that remain in a completed agent's handoff that the
    *  runtime delivered after the agent's handoff correction ran out. */
   readonly issues?: readonly HandoffIssue[]
-}
-
-/** The reason of the latest failure of each attempt. */
-function failureReasons(events: readonly StoredFact[]): ReadonlyMap<string, string> {
-  const reasons = new Map<string, string>()
-  for (const event of events) {
-    if (event.type !== "attempt.failed") continue
-    const fact = parseProjectionFact(event, parseWorkflowSessionFact)
-    if (fact.type === "attempt.failed") reasons.set(fact.payload.attemptId, fact.payload.reason)
-  }
-  return reasons
-}
-
-/** The latest output of each settled join, keyed by its entry id, with
- *  its item handoffs left as references: the completion lists the handoff
- *  of each item on its own. */
-function joinOutputs(events: readonly StoredFact[]): ReadonlyMap<string, { readonly [key: string]: unknown }> {
-  const outputs = new Map<string, { readonly [key: string]: unknown }>()
-  for (const event of events) {
-    const entry = workflowJoinEntry(event)
-    if (entry) outputs.set(entry.entryId, entry.handoff)
-  }
-  return outputs
 }
 
 interface ResultSources {
@@ -365,18 +290,6 @@ function treeResults(tree: WorkflowTree, sources: ResultSources, joins: Readonly
   })
 }
 
-/** Each agent's result in preorder, with the output of each join after the
- *  agents of its items. A missing workflow view has no agent results. A
- *  historical view must cross the view reader first. */
-export function agentResults(events: readonly StoredFact[], queue: Pick<WorkflowView, "tree"> | null | undefined): readonly AgentResult[] {
-  if (!queue) return []
-  const sources: ResultSources = {
-    handoffs: new Map(loadHandoffsFromEvents(events).map((record) => [record.attemptId, record])),
-    failures: failureReasons(events),
-  }
-  return treeResults(queue.tree, sources, joinOutputs(events))
-}
-
 /** What the parent's completion result states of workflow `sessionId`
  *  beside its verdict: each agent's result, the terminal handoff that a
  *  completion recorded before it listed every agent, the agents that failed,
@@ -412,14 +325,15 @@ export interface WorkflowCompletionInput {
   readonly label: string
   readonly sessionId: string
   readonly reason?: string
-  /** Each agent's result in graph order ({@link agentResults}). */
+  /** Each agent's result in graph order, with the output of each join after
+   *  the agents of its items. */
   readonly results: readonly AgentResult[]
   /** The terminal handoff, which only {@link terminalOnlyCompletionContent}
    *  states. */
   readonly handoff: TerminalHandoff | null
   /** The loaded workflow's canonical operational tree. */
   readonly tree: WorkflowTree
-  /** Each agent that failed for good ({@link failedAgents}). */
+  /** Each agent that is failed now, in the order it last failed. */
   readonly failedAgents: readonly FailedAgent[]
   /** Whether a Resume runs the failed agents again (`resumesFailedAgents`). */
   readonly resumable: boolean
@@ -657,9 +571,7 @@ export function terminalOnlyCompletionContent(input: WorkflowCompletionInput, ea
  *  the last handoff an agent wrote before the Cancel. That handoff is work
  *  the run finished, so the parent does not redo it; the words frame it as a
  *  record, never as a request to continue. The same words are the durable
- *  tool result and the notification that reaches the waiting parent. A
- *  result recorded before 2026-12-08 keeps its earlier words, because
- *  reconciliation never rewrites a delivered Cancel. */
+ *  tool result and the notification that reaches the waiting parent. */
 export function workflowStopContent(input: {
   readonly label: string
   readonly sessionId: string
@@ -675,26 +587,6 @@ export function workflowStopContent(input: {
     : head
 }
 
-/** The words that builds before 2026-12-08 recorded for a workflow's
- *  Cancel, when a Cancel did not yet make the run final. A recorded result
- *  in these words is history: reconciliation keeps it and announces nothing
- *  again (`workflowStopContents`). */
-function workflowStopContentBefore20261208(input: Parameters<typeof workflowStopContent>[0]): string {
-  const head = `Workflow stopped: "${input.label}" (workflow ${input.sessionId}).`
-  const evidence = input.handoff?.content
-    ? `\n\nThe last handoff before the Stop, a record of finished work and not a request to continue, is from ${handoffBlock(input.handoff)}\n\n`
-    : " "
-  return input.stoppedBy === "person"
-    ? `${head} The user stopped it before it finished; it will not resume.${evidence}${PERSON_STOP_INSTRUCTION}`
-    : `${head} You canceled it before it finished; it will not resume.${evidence.trimEnd()}`
-}
-
-/** Every wording of one Cancel's result, current first, so a reader matches
- *  the recorded result against each. */
-export function workflowStopContents(input: Parameters<typeof workflowStopContent>[0]): readonly string[] {
-  return [workflowStopContent(input), workflowStopContentBefore20261208(input)]
-}
-
 /** Why a canceled workflow takes no Resume, Restart, or message. */
 export function workflowCanceledText(by: "person" | "agent"): string {
   return `This workflow was canceled${by === "agent" ? " by its parent agent" : ""} and is final. Continue in the parent chat or launch a new workflow.`
@@ -703,8 +595,7 @@ export function workflowCanceledText(by: "person" | "agent"): string {
 /** What the parent's model reads when its workflow tool call ends because the
  *  published run could not start. The same words are the durable tool result
  *  and the notification that reaches the waiting parent. The run stays
- *  paused, so the words do not say it will never run. Reconciliation retains
- *  earlier terminology when its bytes match the recorded result. */
+ *  paused, so the words do not say it will never run. */
 export function workflowStartFailureContent(input: { readonly label: string; readonly sessionId: string }): string {
   return `Workflow failed to start: "${input.label}" (workflow ${input.sessionId}). Its runtime stopped before the first step. The workflow is paused, and the user can resume it from its workflow card.`
 }

@@ -259,7 +259,6 @@ The live faces are:
 - `ab-persona/bench.ts`, for persona seats.
 - `ab-persona/strategy-bench.ts`, for research strategy arms.
 - `ab-persona/chat-routing-bench.ts`, for parent Chat routing.
-- `ab-persona/compare.ts`, for content-identified cross-run implement quality judging.
 - `chat-ab/bench.ts` and `chat-ab/compare.ts`, for parent Chat work methods judged end to end on real Flywheel bugs.
 - `chat-ab/coding-ab.ts`, exposed by `bun run bench:coding`, for pinned source revisions on coding workflows. [Setup, task menu, resume, and judging](chat-ab/README.md).
 - The embedded `benchmark` Agent tool, which exposes the persona service.
@@ -280,17 +279,17 @@ bun bench/ab-persona/bench.ts --persona implementer \
   --repeats 2
 ```
 
-`--variant` is `model:effort`; access-provider routing is automatic. Pairwise judging needs two or more variants in one run. To compare two or more persisted implementer candidates without re-running agents, use the cross-directory comparator. It reads source campaigns without changing them and writes a separate comparison directory. Every source must contain the complete current implement task matrix and matching persona guidance.
+`--variant` is `model:effort`; access-provider routing is automatic. Pairwise judging needs two or more variants in one run.
 
 A solo research campaign skips pairwise judging and makes no judge requests. `--tasks` selects comma-separated registered IDs for any persona. `--auth-profile` selects the auth profile that the run uses. Without it, the run uses the profile that a headless Flywheel run selects, which `FLYWHEEL_AUTH_PROFILE` can name. The old `--task` and `--profile` flags are refused with their replacements. Persona execution remains a direct in-process Agent turn, not a parent Chat or a public persona-run command.
 
 ```bash
 bun run --conditions=browser bench/ab-persona/bench.ts --persona explorer --tasks model-effort-resolution --repeats 1 --dry-run
 bun run --conditions=browser bench/ab-persona/bench.ts --resume <results-dir>
-bun run --conditions=browser bench/ab-persona/bench.ts --report <historical-results-dir>
+bun run --conditions=browser bench/ab-persona/bench.ts --report <results-dir>
 ```
 
-`--report` reads the retained report without runtime admission or writes. Historical persona results are read-only and cannot resume or rescore. New persona campaigns use the shared versioned `campaign.json` manifest and strict `events.jsonl` ledger. They retain successful cells, unsuccessful accounting, judge accounting, scores, and per-cell inherited role snapshots. Resume reuses successful cells and scores, refuses changed task, guidance, judge, or scoring content, and accepts profile changes and unrelated Flywheel source changes. Each cell records the Flywheel source identity that ran it, and the report names every source that ran cells. Reports disclose inherited role changes rather than pooling them silently. A torn final ledger line is refused and never repaired.
+`--report` reads the retained report without runtime admission or writes. Persona campaigns use the shared versioned `campaign.json` manifest and strict `events.jsonl` ledger. They retain successful cells, unsuccessful accounting, judge accounting, scores, and per-cell inherited role snapshots. Resume reuses successful cells and scores, refuses changed task, guidance, judge, or scoring content, and accepts profile changes and unrelated Flywheel source changes. Each cell records the Flywheel source identity that ran it, and the report names every source that ran cells. Reports disclose inherited role changes rather than pooling them silently. A torn final ledger line is refused and never repaired.
 
 #### Benchmark records, ranking, and rejudging
 
@@ -329,19 +328,7 @@ bun run bench:calibration --judge claude-opus-5.5:xhigh
 
 `--calibrate` judges each control that the judge has no current result of, under the current identity and for the control's current patch, summary, request, and reference, and writes its results file. It has no `--dry-run`, because admitting the judge is all it does before a judge call. `bench:calibration` reads only the committed data and records, prints PASS or FAIL with the evidence per judge, and exits 1 when a reported judge fails.
 
-An implementation task has two identities: what the candidate answers (its prompt, starting source, and limits) and what grades the change (a plan task's hidden acceptance tests and `checks.json`; for a native task, every file its adapter can read, `checks.json` included). `bun bench/ab-persona/bench.ts --regrade` finds every recorded implementer cell whose task changed only in grading since the cell ran, runs the current grader on the cell's stored diff (without `__pycache__` sections), and appends a grade line keyed by the grader identity. A timed-out cell has no diff and is never graded. No candidate or judge runs. The ranking reads a cell under a changed grader only through such a grade line, and a cell whose candidate-facing content changed stays out. A native task's candidate identity covers its instruction, environment, and limits; a source change that a stored diff no longer applies to fails the regrade.
-
-```bash
-bun bench/ab-persona/compare.ts \
-  --candidate <dirA> claude-opus-5@medium \
-  --candidate <dirB> claude-fable-5@low \
-  --candidate <dirC> <stored-variant-id> \
-  --results <comparison-dir>
-```
-
-`compare.ts` retains its historical split-ledger input contract and does not read new persona campaigns. Compare new seats inside one persona matrix with repeated `--variant` flags.
-
-Use `--dry-run` to validate all source evidence and judge admission without creating the comparison directory. Resume incomplete judging with `--resume <comparison-dir>` and no candidate or results arguments. Successful pair scores are reused; failed judge attempts remain in the cumulative attempt ledger and are retried. The fixed artifacts are `run-config.json`, `judge-attempts.jsonl`, `scores.jsonl`, and `report.md`.
+An implementation task has two identities: what the candidate answers (its prompt, starting source, and limits) and what grades the change (a plan task's hidden acceptance tests and `checks.json`; for a native task, every file its adapter can read, `checks.json` included). `bun bench/ab-persona/bench.ts --regrade` finds every recorded implementer cell whose task changed only in grading since the cell ran, runs the current grader on the cell's stored diff, and appends a grade line keyed by the grader identity. A timed-out cell has no diff and is never graded. No candidate or judge runs. The ranking reads a cell under a changed grader only through such a grade line, and a cell whose candidate-facing content changed stays out. A native task's candidate identity covers its instruction, environment, and limits; a source change that a stored diff no longer applies to fails the regrade.
 
 #### `strategy-bench.ts` - research strategy A/B
 
@@ -350,7 +337,7 @@ Compares two research strategies on identical pre-implementation research topics
 - `explorer-single`: one explorer researches the whole topic.
 - `explorer-facets`: one explorer per facet, dispatched concurrently. Each brief is the fenced facet brief in `src/agent-skills/references/research-protocol.md`, read at run time. The facets are fixed data in each task, so every run splits the topic the same way. The brief is part of the task identity, so a protocol edit refuses resume and rescore of an earlier campaign. Facet cells sum cost and tokens across every facet run; latency is the arm's wall clock across the concurrent fanout.
 
-The judge scores each arm's combined brief for a planner: coverage of integration points, existing solutions, and conflicts, rather than Q&A concision. Runs use the historical split-ledger run store and shared blinded pairwise reports.
+The judge scores each arm's combined brief for a planner: coverage of integration points, existing solutions, and conflicts, rather than Q&A concision. Runs use the persona campaign ledger and shared blinded pairwise reports.
 
 ```bash
 bun bench/ab-persona/strategy-bench.ts --repeats 2
@@ -538,7 +525,7 @@ A stop is a cancellation, not a kill. The service starts no further cell group, 
 - `events.jsonl` is the persona execution, accounting, scoring, and role-evidence authority. Successful `agent-run` records alone skip candidate work. Unsuccessful `agent-run-attempt` records retain spend and never create a completion key. Every judge call records `judge-attempt`; successful score records alone skip scoring.
 - `cell-roles` records name each cell attempt's inherited roles, profile, Usage-authority incarnation, and artifact directory. Later cells inherit current profile settings without campaign-wide role pins.
 - `ab-persona/records/<persona>/<stamp>.jsonl` is the committed public ledger of the campaign's completed cells, timed-out implementer cells, other failed attempts, and every judge's absolute scores. Rankings and rejudging read it, never the results folder.
-- `report.md`, `raw.json`, and notifications are projections. They never authorize execution. Historical split-ledger persona reports remain readable without conversion; strategy, Chat-routing, and comparison ledgers keep their existing contracts.
+- `report.md`, `raw.json`, and notifications are projections. They never authorize execution. Chat-routing and Chat comparison ledgers keep their existing contracts.
 
 All owned records use strict schemas. Candidate and judge accounting comes from committed `UsageEntry` observations and keeps tokens and serving attribution as observed values or explicit unavailable reasons. Reports distinguish estimated-equivalent cost from billed cost. Subscription-covered work can have positive estimated-equivalent cost and zero billed cost. Missing price evidence is unavailable, never `$0.0000`, and a report marks incomplete accounting instead of presenting a partial sum.
 
@@ -557,10 +544,9 @@ The benchmark faces persist each settled candidate, unsuccessful attempt, judge 
 
 - `--resume <results-dir>` reruns only failed or missing cells and reuses successful judge scores.
 - `--rescore <results-dir>` reruns no agents; it rebuilds scoring from persisted artifacts and retries failed judge calls.
-- `compare.ts` adds pairwise quality across finished runs without candidate-agent spend; its judge calls still have strict judge-attempt accounting.
 - `--dry-run` performs preflight and prints the matrix without candidate or judge model calls.
 
-Recall, acceptance, and trap metrics are absolute per-cell and compare across runs: rank across campaigns with `bun run bench:rank`, so a new setting takes its place among stored results without a rerun of older settings. Pairwise quality W-L-T is only meaningful within a judged set and never enters the ranking; to bridge runs for it, include an anchor variant from the earlier run or use `compare.ts`.
+Recall, acceptance, and trap metrics are absolute per-cell and compare across runs: rank across campaigns with `bun run bench:rank`, so a new setting takes its place among stored results without a rerun of older settings. Pairwise quality W-L-T is only meaningful within a judged set and never enters the ranking; to bridge runs for it, include an anchor variant from the earlier run.
 
 Persona judges use the live profile's `benchmark-judge` setting, then its coded preferences and tier. Older Chat A/B scorers keep an explicit run setting read from the same table entry. Every judge request uses the resolver. Stored scoring identities and report semantics stay unchanged, and each harness applies its own cross-family scoring rule to the resolved judge model.
 

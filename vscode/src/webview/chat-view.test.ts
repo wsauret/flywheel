@@ -234,21 +234,6 @@ test("a malformed client bundle fails replacement preparation without swapping t
   } finally { respondClient = undefined; host.dispose() }
 })
 
-test("a version-1 client reload request replaces its rejected bundle on a version-2 host", async () => {
-  const host = new ChatViewProvider(() => {}, () => {}, { content: client })
-  try {
-    const view = chatView(host)
-    await served(view)
-    const oldHtml = view.webview.html
-    respondClient = socket => socket.end(`{"flywheel":"account.client","dir":"/runtime/successor/editor","identity":"${"ef".repeat(32)}"}\n`)
-    view.send({ type: "capability", requestId: 11, request: { name: "reload" } })
-    while (!view.messages.some(message => message.type === "capability.result" && message.requestId === 11)) await new Promise(resolve => setTimeout(resolve, 1))
-    assert.match(view.webview.html, /\/runtime\/successor\/editor\/webview\.js/)
-    assert.notEqual(view.webview.html, oldHtml)
-    assert.ok(view.messages.some(message => message.type === "capability.result" && message.requestId === 11 && message.ok))
-  } finally { respondClient = undefined; host.dispose() }
-})
-
 test("the panel goes from a status page to the client and keeps the commands asked for on the way", async () => {
   const diagnostics: string[] = []
   const actions: string[] = []

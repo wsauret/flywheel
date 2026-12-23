@@ -319,10 +319,12 @@ describe("planned agent-loop compaction", () => {
     } });
     const history: ConversationMessage[] = [];
     const waits: AgentLoopInput[] = [compactInput()];
+    const observedResponses: number[] = [];
     const info = spyOn(Log.create({ service: "agent-loop" }), "info");
     const infoCalls = info.mock.calls;
     const result = await runAgentLoop({
       client, ...notes, systemPrompt: stableSystemPrompt("test"), instruction: "do it",
+      lifecycle: { onToolBatchSettled: () => { observedResponses.push(capturedMessages.length); } },
       executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
       providerSessionKey: "save-round", promptCacheKey: "save-round", artifactScopeId: "save-round", retrievalSessionId: "save-round",
       standingBrief: async () => ({ text: "The recorded brief.", images: [] }),
@@ -337,6 +339,8 @@ describe("planned agent-loop compaction", () => {
     const unsavedResets = infoCalls.filter(([message]) => message === "context reset without a checkpoint save");
     expect(unsavedResets).toEqual(recovery === UNSAVED ? [["context reset without a checkpoint save", { sessionId: "save-round", kind: "manual", requests: 4 }]] : []);
     expect(probes).toBe(0);
+    // The batch observers speak only before the round: a notice raised in it would open the fresh context (PI-AGENT-176).
+    expect(observedResponses).toEqual([1]);
     if (typeof rounds[0] !== "string" && rounds[0].some((call) => call.name === "probe")) expect(JSON.stringify(history)).toContain("Tool 'probe' denied: this context window is exhausted");
     // Each retry notice names the sections whose writes were refused and are still unsaved.
     const retryNotices = history.flatMap((message) => message.kind === "user" && typeof message.content === "string" && message.content.includes("The checkpoint save is not complete")

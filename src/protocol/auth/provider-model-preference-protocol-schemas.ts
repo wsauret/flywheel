@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { AuthProfileIdSchema } from "../../infra/platform/auth-profile-id-schema.js"
 import type {
   ProviderModelRow,
   ProviderModelTarget,
@@ -45,12 +46,12 @@ export const ProviderModelViewSchema: Schema.Codec<ProviderModelView> = Schema.S
 })
 
 export const RuntimeProviderModelsQuerySchema = Schema.Struct({
-  profileId: Schema.NonEmptyString,
+  profileId: AuthProfileIdSchema,
   target: ProviderModelTargetSchema,
 })
 
 export const RuntimeSetProviderModelMutationSchema = Schema.Struct({
-  queriedProfileId: Schema.NonEmptyString,
+  queriedProfileId: AuthProfileIdSchema,
   queriedEligibilityRevision: NonNegativeInt,
   target: ProviderModelTargetSchema,
   modelId: ModelIdSchema,
@@ -58,26 +59,26 @@ export const RuntimeSetProviderModelMutationSchema = Schema.Struct({
 })
 
 export const RuntimeDeselectAllProviderModelsMutationSchema = Schema.Struct({
-  queriedProfileId: Schema.NonEmptyString,
+  queriedProfileId: AuthProfileIdSchema,
   queriedEligibilityRevision: NonNegativeInt,
   target: ProviderModelTargetSchema,
 })
 
 export const RuntimeRecheckProviderModelsMutationSchema = Schema.Struct({
-  queriedProfileId: Schema.NonEmptyString,
+  queriedProfileId: AuthProfileIdSchema,
   queriedEligibilityRevision: NonNegativeInt,
   target: ProviderModelTargetSchema,
 })
 
 export const RuntimeSetProviderFreeRoutesMutationSchema = Schema.Struct({
-  queriedProfileId: Schema.NonEmptyString,
+  queriedProfileId: AuthProfileIdSchema,
   queriedEligibilityRevision: NonNegativeInt,
   target: ProviderModelTargetSchema,
   enabled: Schema.Boolean,
 })
 
 export const RuntimeSetProviderAutoEnableNewModelsMutationSchema = Schema.Struct({
-  queriedProfileId: Schema.NonEmptyString,
+  queriedProfileId: AuthProfileIdSchema,
   queriedEligibilityRevision: NonNegativeInt,
   target: ProviderModelTargetSchema,
   enabled: Schema.Boolean,

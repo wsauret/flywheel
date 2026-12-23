@@ -130,19 +130,23 @@ describe("provider request audit identity", () => {
         },
       },
       {
-        type: "model.stream.started",
-        version: 2,
-        actor: "provider",
+        type: "model.requested",
+        version: 5,
+        actor: "flywheel",
         payload: {
           requestId: "req-mismatch",
           identity: { providerSessionKey: "provider-b", conversationId: "conv-1" },
           turn: 1,
+          model: "test-model",
+          accessProvider: "test-provider",
+          modelFamily: "test-family",
+          interactionProfileId: "default",
         },
       },
     ]
 
     expect(() => loadProviderRequestAuditFromEvents(facts.map((fact, index) => storedFact(fact, index + 1))))
-      .toThrow(InvariantViolation)
+      .toThrow(/request identity or turn does not match/)
   })
 
   test("rejects a current tree leaf without a durable conversation owner", () => {

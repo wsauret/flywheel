@@ -65,7 +65,7 @@ describe("recursive child session deletion", () => {
     await manager.createChat({ id: "peer", conversationId: "peer-conversation", name: "Peer", initialState: "inactive" })
     await deliverWorkflowInput({
       projectionReader: deps.projectionReader, eventWriter: asAsyncEventWriter(store), manager,
-    }, "first", { text: "Retained peer input", producer: { kind: "session", sessionId: "peer", conversationId: "peer-conversation", toolUseId: "message", hop: 1 } })
+    }, "first", { text: "Retained peer input", producer: { kind: "session", sessionId: "peer", conversationId: "peer-conversation", toolUseId: "message", hop: 1, envelope: { name: "Peer", relation: "other", waits: false } } })
     expect(store.readInFlight("first", "chat.queued_user_input")).toHaveLength(1)
     const plan = await manager.admitDeletion("first")
     expect(plan.targets).toEqual([{ kind: "workflow", rootSessionId: "first", workflowId: "first", parentSessionId: "parent" }])
@@ -81,24 +81,11 @@ describe("recursive child session deletion", () => {
     expect(store.readInFlight("peer", "chat.queued_background_notification")).toHaveLength(1)
     store.close()
   })
-  test("strictly decodes retained v1 deletion cells", () => {
-    expect(decodeRetainedChildSessionDeletion({
-      version: 1,
-      rootSessionId: "root",
-      edges: [{ parentSessionId: "root", childSessionId: "child" }],
-    }, "root")).toEqual({
-      version: 1,
-      rootSessionId: "root",
-      edges: [{ parentSessionId: "root", childSessionId: "child" }],
-    })
-    expect(() => decodeRetainedChildSessionDeletion({
-      version: 1,
-      rootSessionId: "root",
-      edges: [
-        { parentSessionId: "root", childSessionId: "child" },
-        { parentSessionId: "root", childSessionId: "child" },
-      ],
-    }, "root")).toThrow("unknown recursive deletion edge")
+  test("refuses a retained deletion cell that names one target twice", () => {
+    const child = { kind: "child", rootSessionId: "root", parentSessionId: "root", sessionId: "child" }
+    const root = { kind: "root", rootSessionId: "root", sessionId: "root" }
+    expect(() => decodeRetainedChildSessionDeletion({ version: 2, rootSessionId: "root", targets: [child, child, root] }, "root"))
+      .toThrow("Duplicate deletion target session:child")
   })
 
   test("deletes mixed live descendants from leaves to root and preserves independent chats", async () => {
@@ -220,7 +207,7 @@ describe("recursive child session deletion", () => {
     await manager.createChat({ id: "adopter", conversationId: "adopter-conversation", name: "adopter", initialState: "inactive" })
     await publishTestWorkflow(manager, { id: "adopted", launchedFrom: { parentSessionId: "old", conversationId: "old-conversation", toolUseId: "old-tool" } })
     await manager.adoptWorkflow({ workflowId: "adopted", launchedFrom: { parentSessionId: "adopter", conversationId: "adopter-conversation", toolUseId: "new-tool" } })
-    store.putInFlight("old", "session.subagent_recursive_deletion", "old", { version: 1, rootSessionId: "old", edges: [] })
+    store.putInFlight("old", "session.subagent_recursive_deletion", "old", { version: 2, rootSessionId: "old", targets: [{ kind: "root", rootSessionId: "old", sessionId: "old" }] })
     const ports = { projectRoot, reader: deps.projectionReader, projectionReader: deps.projectionReader, writer, read: manager.read, finalizeDeletionTarget: manager.finalizeDeletionTarget }
     await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, true)
     expect(await manager.read("old")).toBeNull()
@@ -258,9 +245,9 @@ describe("recursive child session deletion", () => {
     const writer = asAsyncEventWriter(store)
 
     await writer.putInFlight("deleted-root", "session.subagent_recursive_deletion", "deleted-root", {
-      version: 1,
+      version: 2,
       rootSessionId: "deleted-root",
-      edges: [],
+      targets: [{ kind: "root", rootSessionId: "deleted-root", sessionId: "deleted-root" }],
     })
 
     await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, true)
@@ -374,8 +361,8 @@ describe("recursive child session deletion", () => {
     await tree.appendEntries([{ kind: "message", id: "question", parentId: null, timestamp: new Date().toISOString(), message: { kind: "user", content: "question" } }])
     tree.dispose()
     const fork = await manager.forkChat("a-unreadable")
-    store.putInFlight("a-unreadable", "session.subagent_recursive_deletion", "a-unreadable", { version: 9, rootSessionId: "a-unreadable", edges: [] })
-    store.putInFlight("b-deleted", "session.subagent_recursive_deletion", "b-deleted", { version: 1, rootSessionId: "b-deleted", edges: [] })
+    store.putInFlight("a-unreadable", "session.subagent_recursive_deletion", "a-unreadable", { version: 9, rootSessionId: "a-unreadable" })
+    store.putInFlight("b-deleted", "session.subagent_recursive_deletion", "b-deleted", { version: 2, rootSessionId: "b-deleted", targets: [{ kind: "root", rootSessionId: "b-deleted", sessionId: "b-deleted" }] })
     const warn = spyOn(Log.create({ service: "project-state-recovery" }), "warn").mockImplementation(() => {})
 
     try {

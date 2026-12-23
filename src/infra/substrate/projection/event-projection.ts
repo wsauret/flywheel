@@ -155,10 +155,11 @@ export interface PositionedEventProjection<S extends object> extends EventProjec
   /** Folds facts that the caller read for this projection, with no durable
    *  request, so one read of many aggregates can advance many projections.
    *  The caller must have read, through `upperPosition`, every committed fact
-   *  of this projection's scope after `getReadPosition()`, with the same
-   *  tolerance as the projection's own reads, and pass them as pages in
-   *  position order. Facts at or below the read position are skipped, so a
-   *  read that started below it is safe. Runs after every earlier queued
+   *  of this projection's scope after `getReadPosition()`, and pass them as
+   *  pages in position order. The read may be tolerant: a damaged row then
+   *  fails a projection that folds none, as its own strict read does. Facts
+   *  at or below the read position are skipped, so a read that started below
+   *  it is safe. Runs after every earlier queued
    *  operation, initializes the projection first, and then sets the read
    *  position to `upperPosition`. A projection with a reset boundary can
    *  still read that boundary after a failed fold. */
@@ -358,8 +359,10 @@ export function createEventProjection<S extends object>(
         }
         folded ??= definition.draft ? definition.draft(state) : state
         if (entry instanceof CorruptEventRowError) {
-          // SAFETY: tolerant pages are requested only when this reducer is supplied.
-          folded = definition.reduceCorruptRow!(folded, entry)
+          // Supplied pages can hold a damaged row that this projection's own
+          // strict read would refuse, so the fold refuses it the same way.
+          if (!definition.reduceCorruptRow) throw entry
+          folded = definition.reduceCorruptRow(folded, entry)
         } else {
           folded = reduceReadable(definition, folded, entry, page.toolContent)
         }

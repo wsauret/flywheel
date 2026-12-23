@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { AuthProfileStore } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js";
 import { createSubscriptionAccountIdentity } from "../../../../../../src/infra/providers/auth/subscription/subscription-account-identity.js";
@@ -36,6 +36,46 @@ describe("subscription spend consent store", () => {
     const accepted = await store.save({ expectedIncarnation: initial.incarnation, expectedRevision: initial.revision, envelopes: [prepaid, automatic], reviewedEnvelopeIds: [automatic.id], acceptedEnvelopeIds: [automatic.id] });
     const partial = await store.save({ expectedIncarnation: accepted.incarnation, expectedRevision: accepted.revision, envelopes: [prepaid, automatic], reviewedEnvelopeIds: [prepaid.id], acceptedEnvelopeIds: [] });
     expect(partial.envelopes.map(({ status }) => status)).toEqual(["declined", "accepted"]);
+    access.close();
+  });
+
+  test("the first read stores the decisions of a mixed-case profile id under the lowercase id, once", async () => {
+    const root = temporaryDirectory("subscription-consent-mixed-case-");
+    const access = await new AuthProfileStore(root).create("work", "Work");
+    const store = createSubscriptionSpendConsentStore({ profileId: "work", access, currentAccounts: accountsNow("account-a").currentAccounts });
+    const account = createSubscriptionAccountIdentity("chatgpt", "instance-a", "account-a");
+    const prepaid = createSubscriptionSpendEnvelope("work", account, "prepaid");
+    const automatic = createSubscriptionSpendEnvelope("work", account, "automatic");
+    const initial = await store.read([prepaid]);
+    await store.save({ expectedIncarnation: initial.incarnation, expectedRevision: 0, envelopes: [prepaid], reviewedEnvelopeIds: [prepaid.id], acceptedEnvelopeIds: [prepaid.id] });
+    const file = "subscription-spend-consent-v1.sqlite";
+    const db = Database.deserialize(Buffer.from(access.readFile(file, 1024 * 1024)!.toString("utf8"), "base64"));
+    db.exec("update authority set profile_id = 'Work'");
+    db.query("update decisions set envelope_id = ?").run(createSubscriptionSpendEnvelope("Work", account, "prepaid").id);
+    access.writeFile(file, Buffer.from(db.serialize()).toString("base64"));
+    db.close();
+    const writes = spyOn(access, "writeFile");
+
+    const read = await store.read([prepaid, automatic]);
+    expect(read).toMatchObject({ profileId: "work", incarnation: initial.incarnation, revision: 1, envelopes: [{ status: "accepted" }, { status: "unreviewed" }] });
+    const stored = Database.deserialize(Buffer.from(access.readFile(file, 1024 * 1024)!.toString("utf8"), "base64"));
+    expect(stored.query("select profile_id, incarnation, revision from authority").all()).toEqual([{ profile_id: "work", incarnation: initial.incarnation, revision: 1 }]);
+    expect(stored.query("select envelope_id, decision from decisions").all()).toEqual([{ envelope_id: prepaid.id, decision: "accepted" }]);
+    stored.close();
+    expect(await store.read([prepaid, automatic])).toEqual(read);
+    expect(writes).toHaveBeenCalledTimes(1);
+    await store.save({ expectedIncarnation: read.incarnation, expectedRevision: 1, envelopes: [prepaid, automatic], reviewedEnvelopeIds: [automatic.id], acceptedEnvelopeIds: [] });
+    expect((await store.read([prepaid, automatic])).envelopes.map(({ status }) => status)).toEqual(["accepted", "declined"]);
+    access.close();
+  });
+
+  test("reports an authority that it cannot read as corrupt and leaves its bytes", async () => {
+    const access = await new AuthProfileStore(temporaryDirectory("subscription-consent-malformed-")).create("work", "Work");
+    const store = createSubscriptionSpendConsentStore({ profileId: "work", access, currentAccounts: () => [] });
+    const malformed = Buffer.from("not a database").toString("base64");
+    access.writeFile("subscription-spend-consent-v1.sqlite", malformed);
+    await expect(store.read([])).rejects.toBeInstanceOf(SubscriptionSpendConsentCorruptError);
+    expect(access.readFile("subscription-spend-consent-v1.sqlite", 1024)?.toString("utf8")).toBe(malformed);
     access.close();
   });
 

@@ -12,6 +12,7 @@
  */
 
 import type { CodeModeToolSet } from "./descriptors.js"
+import { CODE_MODE_LIMITS } from "./limits.js"
 import upstream from "./script/upstream-text.json" with { type: "json" }
 
 export const UPSTREAM = upstream.texts
@@ -84,6 +85,12 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
     find: "`image(dataUrlOrImageBlock)`, `exit()`, ",
     replace: "",
     reason: "scripts have no image or exit helper",
+  },
+  {
+    text: "description",
+    find: '"timeout_ms": 60000}`.',
+    replace: `"timeout_ms": 60000}\`. The most that \`max_output_tokens\` can ask for is ${CODE_MODE_LIMITS.maxOutputTokens}.`,
+    reason: "the host caps the option, and a script that asks for more gets a cut result",
   },
   {
     text: "editGuidelines",

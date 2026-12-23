@@ -1,4 +1,4 @@
-import { admitCurrentModelsDocument, type RawApi } from "../src/infra/providers/llm/models/models-document.js";
+import { admitModelsDocument, type RawApi } from "../src/infra/providers/llm/models/models-document.js";
 import { readBoundedModelsResponse } from "../src/infra/providers/llm/models/models.js";
 import { canonicalModelId, parseCanonicalModelGeneration, type ModelGeneration } from "../src/infra/providers/model-id.js";
 import { ROLE_MODEL_DEFAULTS, type RoleModelDefault } from "../src/orchestration/config/models/role-model-defaults.js";
@@ -54,7 +54,7 @@ async function checkLiveCatalog(): Promise<FreshnessVerdict> {
   try {
     const response = await fetch("https://models.dev/catalog.json", { signal: AbortSignal.timeout(30_000) });
     if (!response.ok) return { status: "blocked", lines: [`models.dev returned HTTP ${response.status}`] };
-    catalog = admitCurrentModelsDocument(await readBoundedModelsResponse(response)).document;
+    catalog = admitModelsDocument(await readBoundedModelsResponse(response)).document;
   } catch {
     return { status: "blocked", lines: ["Could not fetch or validate the live models.dev catalog"] };
   }

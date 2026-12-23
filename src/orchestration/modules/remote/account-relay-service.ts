@@ -14,7 +14,7 @@ import { decodeMachineRequest, machinePlacementId, type MachineAnswer, type Mach
 import { sealedSocket } from "../../../protocol/modules/remote/sealed-socket.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../protocol/runtime-liveness.js"
 import { bridgeExternalPromise } from "../../agent-runtime/external-promise-bridge.js"
-import { defaultRelayUrl, importLegacyRemotePlacements, mutateRemotePairingStore, onRemoteStoresWritten, readRemotePairingStore, type PairedDevice } from "./remote-pairing-store.js"
+import { defaultRelayUrl, mutateRemotePairingStore, onRemoteStoresWritten, readRemotePairingStore, type PairedDevice } from "./remote-pairing-store.js"
 import { createPairingWindow, exchangePairing, machineName, PAIRING_WINDOW_MS, type PairingWindow } from "./pairing/remote-pairing-exchange.js"
 import { createRelayControlChannel, linkConnection, linkFailure, type RelayControlChannel, type RelayLink, type ServedClient } from "./relay-control-channel.js"
 import { dialRelayDataChannel } from "./relay-data-channel.js"
@@ -33,13 +33,6 @@ const CREATE_REQUEST_TIMEOUT_MS = 30_000
 /** How long one device's repeated machine channel failures count before the
  *  count is recorded. */
 const MACHINE_CHANNEL_FAILURE_WINDOW_MS = 10 * 60_000
-
-const retiredServiceStem = ["remote", "host"].join("-")
-export const retiredServiceInstallation = {
-  launchdLabel: `sh.flywl.flywheel.${retiredServiceStem}`,
-  systemdUnit: `flywheel-${retiredServiceStem}.service`,
-  windowsTask: ["Flywheel", "Remote", "Host"].join(" "),
-} as const
 
 interface OpenedProject { dispose(): Promise<void> }
 /** One creation a device asked for: `cloned` settles once the clone is
@@ -476,7 +469,6 @@ export function createAccountRelayService(options: {
 
   const reconcile = async (): Promise<void> => {
     if (disposed) return
-    await importLegacyRemotePlacements(options.userDataRoot, options.lane, options.registry)
     const store = readRemotePairingStore(options.userDataRoot, options.lane)
     relayUrl = store.relayUrl ?? defaultRelayUrl(options.lane)
     const before = devices

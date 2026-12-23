@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { loadConfig } from "../../../../src/orchestration/config/loader.js";
-import { ConfigWriteError, migrateLegacyModelSpellings, migrateModelAssignments, patchProfileBoolean, patchProfileProviderSetting, seedConfigDefaults, setAuthProjectProfile, updateDefinedSetting } from "../../../../src/orchestration/config/writer.js";
+import { DEFAULT_MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js";
+import { ConfigWriteError, migrateLegacyModelSpellings, patchProfileBoolean, patchProfileProviderSetting, seedConfigDefaults, setAuthProjectProfile, updateDefinedSetting } from "../../../../src/orchestration/config/writer.js";
 import { createRuntimeConfigOwner } from "../../../../src/orchestration/config/runtime-config-owner.js";
 import { MIN_PROACTIVE_COMPACTION_THRESHOLD, profileBooleanSettingDefinition } from "../../../../src/orchestration/config/schema/setting-definitions.js";
 
@@ -37,43 +38,7 @@ function occurrences(text: string, needle: string): number {
 }
 
 describe("config settings persistence", () => {
-  test("migrates role model assignments to dotted identities without disturbing other TOML", async () => {
-    const source = '# keep\nnotes = """model = "claude-opus-4-7"\n"""\n\n[profiles.personal.roles.chat]\nmodel = " Vendor/Model-1-2 " # role\n\n[profiles."work profile".roles.reviewer]\nmodel = "gpt-6-1-sol-20260901"\n\n[profiles.work.roles.explorer]\nmodel = "claude-sonnet-4-20250514"\n\n[profiles.work.roles.implementer]\nmodel = "claude-opus-4-6-2026-02-01"\n\n[model_efforts]\n"claude-opus-4-6-20260101" = "low"\n"claude-opus-4-6-20260201" = "high" # newest\n"gpt-6-1-sol" = "medium" # stable\n"gpt-6-1-sol-2026-03-01" = "max"\n';
-    await withConfig(source, async (path) => {
-      expect(migrateModelAssignments({ configPath: path })).toEqual({ ok: true });
-
-      const migrated = await readFile(path, "utf8");
-      expect(migrated).toContain('# keep\nnotes = """model = "claude-opus-4-7"\n"""');
-      expect(migrated).toContain('model = " Vendor/Model-1.2 " # role');
-      expect(migrated).toContain('model = "gpt-6.1-sol"');
-      expect(migrated).toContain('model = "claude-sonnet-4"');
-      expect(migrated).toContain('model = "claude-opus-4.6"');
-      expect(Bun.TOML.parse(migrated)).not.toHaveProperty("model_efforts");
-      expect(migrated).not.toMatch(/20260101|20260201|2026-03-01/);
-
-      expect(migrateModelAssignments({ configPath: path })).toEqual({ ok: true });
-      expect(await readFile(path, "utf8")).toBe(migrated);
-    });
-  });
-
-  test("converts pins saved with a dotted parameter size only when the catalog names one model", async () => {
-    const source = '[profiles.work.roles.chat]\nmodel = "qwen3.8b" # pinned\n\n[profiles.work.roles.reviewer]\nmodel = "llama-3.3.70b-instruct"\n\n[profiles.work.roles.explorer]\nmodel = "qwen3.5.0.8b"\n\n[profiles.work.roles.implementer]\nmodel = "glm-4.5v"\n\n[model_efforts]\n"qwen3.8b" = "high"\n"llama-3.3.70b-instruct" = "low"\n"llama-3.3-70b-instruct" = "max"\n';
-    const catalog = new Map(["qwen3-8b", "llama-3.3-70b-instruct", "qwen3.5-0.8b", "glm-4.5v"].map((model) => [model, [model]]));
-    await withConfig(source, async (path) => {
-      expect(await migrateLegacyModelSpellings({ configPath: path }, catalog)).toEqual({ ok: true, rewritten: true });
-
-      const migrated = await readFile(path, "utf8");
-      expect(migrated).toContain('model = "qwen3-8b" # pinned');
-      expect(Bun.TOML.parse(migrated)).toEqual({
-        profiles: { work: { roles: { chat: { model: "qwen3-8b" }, explorer: { model: "qwen3.5-0.8b" }, implementer: { model: "glm-4.5v" }, reviewer: { model: "llama-3.3-70b-instruct" } } } },
-      });
-      expect(await migrateLegacyModelSpellings({ configPath: path }, catalog)).toEqual({ ok: true, rewritten: false });
-      expect(await readFile(path, "utf8")).toBe(migrated);
-    });
-  });
-
   test.each([
-    ["two catalog models share its dotted former spelling", "m-1.2.3b", new Map<string, string[]>([["m-1-2.3b", []], ["m-1.2-3b", []]])],
     ["two catalog models serve its former wire", "deepseek-v4-flash", new Map<string, string[]>([["deepseek-v4-flash-0420", ["deepseek-v4-flash"]], ["deepseek-v4.1-flash-1017", ["deepseek-v4-flash"]]])],
     // A model that no signed-in account lists arrives without wires, and it still names the pin.
     ["it is itself a catalog model that another model's wire spells", "deepseek-v4-pro", new Map<string, string[]>([["deepseek-v4-pro-0813", ["deepseek-v4-pro"]], ["deepseek-v4-pro", []]])],
@@ -94,29 +59,11 @@ describe("config settings persistence", () => {
     ]);
     await withConfig(source, async (path) => {
       expect(await migrateLegacyModelSpellings({ configPath: path }, catalog)).toEqual({ ok: true, rewritten: true });
-      expect(Bun.TOML.parse(await readFile(path, "utf8"))).toEqual({
-        profiles: { work: { roles: { chat: { model: "beam-1.0-501b-a23b" }, explorer: { model: "space-bunny" }, reviewer: { model: "minimax-m3.1-flash" } } } },
-      });
+      const converted = await readFile(path, "utf8");
+      expect(converted).toBe(source.replace("beam-free", "beam-1.0-501b-a23b").replace("minimax-m3.1-flash-free", "minimax-m3.1-flash"));
+      expect(await migrateLegacyModelSpellings({ configPath: path }, catalog)).toEqual({ ok: true, rewritten: false });
+      expect(await readFile(path, "utf8")).toBe(converted);
     });
-  });
-
-  test("retires semantic model effort forms without changing profile role efforts", async () => {
-    const fixtures = [
-      '[model_efforts] # remembered\n"gpt-6-luna" = "high"\n',
-      '["model_efforts"]\n"gpt-6-luna" = "high"\n',
-      'model_efforts = { "gpt-6-luna" = "high" }\n',
-      'model_efforts."gpt-6-luna" = "high"\n',
-    ];
-    const siblings = '[profiles.personal.roles.chat]\nmodel = "gpt-6-luna"\neffort = "low"\n[profiles.other.roles.explorer]\neffort = "medium"\n';
-    for (const source of fixtures) {
-      await withConfig(`${source}${siblings}`, async (path) => {
-        expect(migrateModelAssignments({ configPath: path })).toEqual({ ok: true });
-        const migrated = await readFile(path, "utf8");
-        expect(migrated).toBe(siblings);
-        expect(migrateModelAssignments({ configPath: path })).toEqual({ ok: true });
-        expect(await readFile(path, "utf8")).toBe(migrated);
-      });
-    }
   });
 
   test("appends an absent setting without changing multiline string bytes", async () => {
@@ -128,7 +75,7 @@ describe("config settings persistence", () => {
   });
 
   test("resets modal-owned config values without changing roles", async () => {
-    await withConfig('theme = "aura"\nshow_thinking = true\ndiff_colors = "standard"\nproactive_compaction_threshold = 400000\nfeatures = ["skills"]\n\n[profiles.personal.roles.chat]\nmodel = "gpt-5.4-mini"\n\n[updates]\nauto_install = false\n\n[web_search]\nprovider = "exa"\n', async (path) => {
+    await withConfig('theme = "aura"\nshow_thinking = true\ndiff_colors = "standard"\nproactive_compaction_threshold = 400000\nunrecognized = ["kept"]\n\n[profiles.personal.roles.chat]\nmodel = "gpt-5.4-mini"\n\n[updates]\nauto_install = false\n\n[web_search]\nprovider = "exa"\n', async (path) => {
       expect(updateDefinedSetting("writeSyntaxTheme", "vesper", { configPath: path })).toEqual({ ok: true });
       expect(await readFile(path, "utf8")).toContain('write_syntax_theme = "vesper"');
       expect(loadConfig(path, {}).config.write_syntax_theme).toBe("vesper");
@@ -143,7 +90,7 @@ describe("config settings persistence", () => {
       expect(config.proactive_compaction_threshold).toBe(500_000);
       expect(config.web_search.provider).toBe("chatgpt");
       expect(text).toContain('[profiles.personal.roles.chat]\nmodel = "gpt-5.4-mini"');
-      expect(text).toContain('features = ["skills"]');
+      expect(text).toContain('unrecognized = ["kept"]');
       expect(text).toContain("auto_install = false");
     });
   });
@@ -203,14 +150,61 @@ describe("config settings persistence", () => {
     expect(patchProfileBoolean("[profiles.other]\ngit_ai_attribution = true\n", "work", profileBooleanSettingDefinition("gitAiAttribution"), false)).toBe("[profiles.other]\ngit_ai_attribution = true\n");
   });
 
-  test("does not seed or recognize the retired root Copilot cap", async () => {
-    await withConfig("[providers.github_copilot]\nmonthly_credit_cap = 1200\n", async (path) => {
-      expect(seedConfigDefaults({ configPath: path })).toEqual({ ok: true });
-      expect(loadConfig(path, {}).config.profiles).toEqual({});
-      expect(await readFile(path, "utf8")).toContain("monthly_credit_cap = 1200");
+  // An account from before v0.1.0 can still hold every one of these.
+  test("ignores settings of earlier releases with one warning each, and keeps their bytes through a write", async () => {
+    const source = [
+      "summarize_compaction = true",
+      'intro_hints_seen_version = "0.0.9"',
+      'openai_auth = "chatgpt"',
+      'openai_email = "person@example.com"',
+      'modules = ["skills"]',
+      'capability_modules = ["skills"]',
+      'features = ["skills"]',
+      "",
+      "[self_improvement]",
+      "enabled = false",
+      "",
+      "[queue]",
+      "max_steps = 7",
+      "",
+      "[roles.chat]",
+      'model = "gpt-5.5"',
+      "",
+      "[model_efforts]",
+      '"gpt-5.5" = "high"',
+      "",
+      "[providers.github_copilot]",
+      "monthly_credit_cap = 1200",
+      "",
+      "[profiles.work]",
+      "allow_google_antigravity = true",
+      "",
+      "[profiles.work.roles.step-agent]",
+      'model = "gpt-5.5"',
+      "",
+      '[profiles.work.roles."brief.fly.implement"]',
+      'model = "gpt-5.5"',
+      "",
+      "[profiles.work.roles.chat]",
+      'model = "gpt-5.4-mini"',
+      'provider = "openai_api"',
+      "",
+    ].join("\n");
+    await withConfig(source, async (path) => {
+      const { config, warnings, moduleError } = loadConfig(path, {});
+      expect(moduleError).toBeUndefined();
+      expect(warnings.filter((warning) => warning.startsWith("Pruned unknown role"))).toEqual([expect.stringContaining("step-agent, brief.fly.implement")]);
+      expect(warnings.flatMap((warning) => /^WARNING: Unrecognized config key "([^"]+)"/.exec(warning)?.[1] ?? []).toSorted()).toEqual([
+        "capability_modules", "features", "intro_hints_seen_version", "model_efforts", "modules", "openai_auth", "openai_email",
+        "profiles.work.allow_google_antigravity", "profiles.work.roles.chat.provider", "providers", "queue", "roles", "self_improvement", "summarize_compaction",
+      ]);
+      expect(config.modules).toEqual(DEFAULT_MODULE_IDS);
+      expect(config.workflow.max_attempts).toBe(50);
+      expect(config.profiles.work).toMatchObject({ roles: { chat: { model: "gpt-5.4-mini" } }, providers: {} });
+      expect(updateDefinedSetting("showThinking", true, { configPath: path })).toEqual({ ok: true });
+      expect((await readFile(path, "utf8")).replace("show_thinking = true\n", "")).toBe(source);
     });
   });
-
 
   test("preserves authored TOML forms when updating a semantic setting", async () => {
     const fixtures = [
@@ -238,7 +232,7 @@ describe("config settings persistence", () => {
 
   test.skipIf(!POSIX_FAILURE_STAGING)("fsyncs the config directory after rename", async () => {
     const fs = await import("node:fs")
-    await withConfig('[roles.chat]\nmodel = "gpt-5.4-mini"\n', async (path) => {
+    await withConfig('[profiles.personal.roles.chat]\nmodel = "gpt-5.4-mini"\n', async (path) => {
       const original = fs.fsyncSync
       let syncedDirectory = false
       const fsync = spyOn(fs, "fsyncSync").mockImplementation((fd) => {
@@ -272,56 +266,18 @@ describe("config settings persistence", () => {
     });
   });
 
-  test("TOML with legacy openai_auth/openai_email fields parses without error", async () => {
-    await withConfig('openai_auth = "chatgpt"\nopenai_email = "person@example.com"\n', async (path) => {
-      const { config } = loadConfig(path, {});
-      expect("openai_auth" in config).toBe(false);
-      expect("openai_email" in config).toBe(false);
-    });
-  });
-
-  test("a retired intro_hints_seen_version key loads silently and leaves the tabs hint visible", async () => {
-    await withConfig('intro_hints_seen_version = "0.9.0"\n', async (path) => {
+  test("loads and writes a config that still assigns the removed compaction roles without a warning", async () => {
+    await withConfig('[profiles.work.roles.compactor]\nmodel = "gpt-5.4-mini"\n\n[profiles.work.roles.summarizer]\nmodel = "gpt-5.4-mini"\n', async (path) => {
       const { config, warnings } = loadConfig(path, {});
       expect(warnings).toEqual([]);
-      expect(config.tabs_hint_dismissed).toBe(false);
-    });
-  });
-
-  for (const summarize of [true, false]) test(`retired compaction settings (summarize_compaction = ${summarize}) and roles load and accept settings writes silently`, async () => {
-    await withConfig([
-      `summarize_compaction = ${summarize}`,
-      "",
-      "[roles.compactor]",
-      'model = "gpt-5.4-mini"',
-      "",
-      "[roles.summarizer]",
-      'model = "gpt-5.4-mini"',
-      "",
-      "[profiles.work.roles.compactor]",
-      'model = "gpt-5.4-mini"',
-      "",
-      "[profiles.work.roles.summarizer]",
-      'model = "gpt-5.4-mini"',
-      "",
-    ].join("\n"), async (path) => {
-      const { config, warnings } = loadConfig(path, {});
-      expect(warnings).toEqual([]);
-      expect("summarize_compaction" in config).toBe(false);
-      expect(config).not.toHaveProperty("roles");
-      expect(config.profiles.work?.roles.compactor).toBeUndefined();
-      expect(config.profiles.work?.roles.summarizer).toBeUndefined();
+      expect(config.profiles.work?.roles).toEqual({});
       expect(updateDefinedSetting("showThinking", true, { configPath: path })).toEqual({ ok: true });
-      const reloaded = loadConfig(path, {});
-      expect(reloaded.warnings).toEqual([]);
-      expect(reloaded.config.show_thinking).toBe(true);
-      expect("summarize_compaction" in reloaded.config).toBe(false);
-      expect(reloaded.config).not.toHaveProperty("roles");
+      expect(loadConfig(path, {}).warnings).toEqual([]);
     });
   });
 
   test("persists updates.auto_install in one section and preserves an explicit false when seeding", async () => {
-    await withConfig('show_thinking = true\n\n[roles.chat]\nmodel = "gpt-5.4-mini"\n', async (path) => {
+    await withConfig('show_thinking = true\n\n[profiles.personal.roles.chat]\nmodel = "gpt-5.4-mini"\n', async (path) => {
       expect(updateDefinedSetting("autoInstall", false, { configPath: path })).toEqual({ ok: true });
 
       const text = await readFile(path, "utf8");

@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { runEventSearch } from "../../../../src/cli/events/event-search"
@@ -12,15 +11,19 @@ import { resolveDebugLogDirectory } from "../../../../src/infra/diagnostics/debu
 import { appendProviderRequestFacts, providerRequestFacts } from "../../orchestration/session/_provider-request-audit-fixtures"
 import { buildSessionContext } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context"
 import { createConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
+import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state"
+import { temporaryDirectories, testDirectories } from "../../../helpers/directories"
 
+const temporaryDirectory = temporaryDirectories()
 let tmpDir: string
 
 beforeEach(() => {
-  tmpDir = mkdtempSync(join(tmpdir(), "event-search-reconstruct-"))
+  const directories = testDirectories(temporaryDirectory("event-search-reconstruct-"))
+  tmpDir = directories.projectRoot
+  prepareWorkspaceState(directories).generation.release()
 })
 
 afterEach(() => {
-  rmSync(tmpDir, { recursive: true, force: true })
   process.exitCode = 0
 })
 
@@ -177,12 +180,12 @@ describe("events search --reconstruct", () => {
       detail: "a subagent conversation is not a durable tree",
       promptSha256: "bbb",
       systemPrompt: "assembled subagent system prompt",
-      tools: null,
+      tools,
     }, { json: false })
 
     expect(text).toContain("reconstruction=unavailable reason=no-durable-messages")
     expect(text).toContain("assembled subagent system prompt")
-    expect(text).toContain("(not durably recorded)")
+    expect(text).toContain(`tools (${tools.length}):`)
     expect(text).not.toContain("verified=")
   })
 })

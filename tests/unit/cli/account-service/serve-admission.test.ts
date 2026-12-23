@@ -19,7 +19,7 @@ import { claimProjectServing } from "../../../../src/orchestration/app-service/r
 import { ServeLifetime } from "../../../../src/orchestration/app-service/account/serve-lifetime.js"
 import type { AccountUpdates } from "../../../../src/orchestration/update/account-updates.js"
 import * as accountRelay from "../../../../src/orchestration/modules/remote/account-relay-service.js"
-import { countStart, IDLE_SERVE, shortAccountHomes, startRecordText, unusedLauncher, waitFor } from "./_serve-fixtures.js"
+import { countStart, heldSamplers, IDLE_SERVE, shortAccountHomes, startRecordText, unusedLauncher, waitFor } from "./_serve-fixtures.js"
 
 // A serve run in this test process serves the lane of this process's executable.
 const lane = serveLaneFor(process.execPath)
@@ -106,9 +106,10 @@ describe("a start of the account service", () => {
     }
   }, 15_000)
 
-  test("whose composition fails after its hub started stops the hub, and the open that the hub requested claims nothing", async () => {
+  test("whose composition fails after its hub started stops the hub and its samplers, and the open that the hub requested claims nothing", async () => {
     const { directories, userDataRoot, projectRoot, projectId } = await accountWithProject("fw-serve-failed-")
     const events: string[] = []
+    using _samplers = heldSamplers(events)
     const opened = Promise.withResolvers<unknown>()
     const write = spyOn(process.stdout, "write").mockImplementation(() => true)
     const watch = spyOn(fs, "watch")
@@ -122,7 +123,7 @@ describe("a start of the account service", () => {
           return { origin: "http://127.0.0.1:41000", held: () => true, stop() { events.push("hub stopped") } }
         },
       })).rejects.toThrow(`Cannot watch ${userDataRoot}`)
-      expect(events).toEqual(["hub stopped"])
+      expect(events.toSorted()).toEqual(["hub stopped", "lag sampler released", "memory sampler released"])
       expect(await opened.promise).toBeInstanceOf(Error)
       expect(fs.existsSync(path.join(projectRoot, ".flywheel"))).toBe(false)
     } finally {
@@ -132,10 +133,12 @@ describe("a start of the account service", () => {
     }
   }, 15_000)
 
-  test("whose account module service cannot start keeps listening and serving without it, and records one warning", async () => {
+  test("whose account module service cannot start keeps listening and serving without it, records one warning, and holds its samplers until it stops", async () => {
     const { root, accountHome: home, userDataRoot } = accountHome("fw-serve-module-")
     await countStart(userDataRoot)
     const relay = spyOn(accountRelay, "createAccountRelayService").mockImplementation(() => { throw new Error("the relay service cannot start") })
+    const released: string[] = []
+    using _samplers = heldSamplers(released)
     const warn = spyOn(Log.create({ service: "account-service-runtime" }), "warn")
     const output: string[] = []
     const write = spyOn(process.stdout, "write").mockImplementation((chunk) => { output.push(String(chunk)); return true })
@@ -151,8 +154,10 @@ describe("a start of the account service", () => {
       expect(warn.mock.calls).toEqual([["account module configuration could not be applied", { module: "remote", error: "the relay service cannot start" }]])
       const client = await Bun.connect({ unix: accountServeSocketPath(userDataRoot, lane), socket: { data() {} } })
       client.end()
+      expect(released).toEqual([])
       process.emit("SIGINT", "SIGINT")
       expect(await serving).toBe(SERVE_EXIT.restart)
+      expect(released.toSorted()).toEqual(["lag sampler released", "memory sampler released"])
     } finally {
       manager.releaseAll()
       write.mockRestore()

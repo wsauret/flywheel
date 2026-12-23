@@ -4,12 +4,13 @@ import * as path from "node:path";
 import { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { errorMessage } from "../../../diagnostics/error-message.js";
+import { authProfileId } from "../../../platform/auth-profile-id.js";
 import { applySqliteDurabilityPragmas, isSqliteBusyError } from "../../../platform/files/sqlite-durability.js";
 import { subscriptionUsageAuthorityDbFile } from "../../../platform/files/paths.js";
 import { normalizeSubscriptionUsageReport, SubscriptionUsageMetricSchema, type NormalizedSubscriptionUsageReport, type SubscriptionUsageOutcome, type SubscriptionUsageReport } from "./subscription-usage.js";
 import type { CapturedSubscriptionCredential } from "../../auth/auth-context.js";
 import { createSubscriptionAccountIdentity as accountKeyFromIdentity, subscriptionAccountIdentityFromRef as accountKeyFromRef, subscriptionAccountIdentityKey as keyString } from "../../auth/subscription/subscription-account-identity.js";
-import { migrateSubscriptionUsageAuthority } from "./subscription-usage-store-migration.js";
+import { initializeSubscriptionUsageAuthority } from "./subscription-usage-store-schema.js";
 import { USAGE_AUTHORITY_PROTOCOL_VERSION } from "./usage-authority-codec.js";
 import {
   StoredMetricsSchema,
@@ -143,7 +144,7 @@ export function createSubscriptionUsageStore(options: SubscriptionUsageStoreOpti
   if (options.profileDir === undefined && configuredDbFile === undefined) throw new Error("subscription usage store requires profileDir or dbFile");
   const profileDir = options.profileDir === undefined ? path.dirname(requireText(configuredDbFile, "dbFile")) : path.resolve(options.profileDir);
   const dbFile = configuredDbFile ?? subscriptionUsageAuthorityDbFile(profileDir);
-  const profileId = options.profileId ?? profileDir;
+  const profileId = authProfileId(options.profileId ?? profileDir);
   const now = options.now ?? Date.now;
   const owner = randomUUID();
   const inFlight = new Map<string, Promise<SubscriptionUsageSnapshot | undefined>>();
@@ -173,7 +174,7 @@ export function createSubscriptionUsageStore(options: SubscriptionUsageStoreOpti
   }
 
   function initialize(opened: Database): void {
-    opened.transaction((): void => migrateSubscriptionUsageAuthority(opened, profileId)).immediate();
+    opened.transaction((): void => initializeSubscriptionUsageAuthority(opened, profileId, now())).immediate();
   }
 
   function assertSchema(opened: Database): void {

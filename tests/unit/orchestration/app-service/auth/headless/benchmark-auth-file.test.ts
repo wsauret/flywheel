@@ -27,6 +27,7 @@ describe("headless auth snapshot", () => {
     const candidate = { id: "account-a", identity: "alice@example.com", label: "Personal", lineageId: crypto.randomUUID(), credential: { type: "oauth" as const, access: "oauth-a", refresh: "refresh-a", expires: 123 } }
     const bundle: HeadlessAuthSnapshot = {
       profile: "Work",
+      modelAccess: [],
       credentials: {
         openai_api: { type: "api_key", key: "openai-key", lineageId: crypto.randomUUID() },
         chatgpt: [{ id: "chatgpt-primary", identity: "chatgpt@example.com", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "chatgpt-token", expires: 456 } }],
@@ -36,7 +37,7 @@ describe("headless auth snapshot", () => {
     const { directory, path } = fixture(JSON.stringify(bundle))
     try {
       const consumed = consumeHeadlessAuthSnapshot(path, PROVIDERS)
-      expect(consumed).toEqual(bundle)
+      expect(consumed).toEqual({ ...bundle, profile: "work" })
       expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow("A snapshot works for one run only")
       const snapshot = await captureHeadlessSnapshotConnection(consumed, directory, PROVIDERS)
       expect(snapshot.connection.oauthPersistence).toBe("access-only")
@@ -57,8 +58,8 @@ describe("headless auth snapshot", () => {
     installCustomProviders([{ id: "ollama", section: "local_providers", displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, contextLimit: 32_768 }])
     const providers = accessProviderRegistry(composeFirstPartyModules()).selection.definitions
     const local = providers.find(({ id }) => id === "ollama")
-    const empty = fixture(JSON.stringify({ profile: "Work", credentials: {} }))
-    const carried = fixture(JSON.stringify({ profile: "Work", credentials: { ollama: { type: "api_key", key: "stale-key", lineageId: crypto.randomUUID() } } }))
+    const empty = fixture(JSON.stringify({ profile: "Work", modelAccess: [], credentials: {} }))
+    const carried = fixture(JSON.stringify({ profile: "Work", modelAccess: [], credentials: { ollama: { type: "api_key", key: "stale-key", lineageId: crypto.randomUUID() } } }))
     try {
       const snapshot = await captureHeadlessSnapshotConnection(consumeHeadlessAuthSnapshot(empty.path, providers), empty.directory, providers)
       // Usage settlement records the serving lineage, so the endpoint's identity stands in for a credential's.
@@ -73,7 +74,7 @@ describe("headless auth snapshot", () => {
 
   test("refuses a snapshot with two accounts of one subscription provider and names the provider", () => {
     const account = (id: string) => ({ id, identity: `${id}@example.com`, lineageId: crypto.randomUUID(), credential: { type: "oauth", access: `${id}-access`, expires: 1 } })
-    const { directory, path } = fixture(JSON.stringify({ profile: "Work", credentials: { chatgpt: [account("one"), account("two")] } }))
+    const { directory, path } = fixture(JSON.stringify({ profile: "Work", modelAccess: [], credentials: { chatgpt: [account("one"), account("two")] } }))
     try {
       expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow("this profile has 2 chatgpt accounts")
     } finally {
@@ -83,7 +84,7 @@ describe("headless auth snapshot", () => {
 
   test("each token of a token login is its own account, and a weekly usage limit of one token moves the run to the next token, also for its next request; release removes every token's engine directory", async () => {
     const tokens = ["sk-ant-oat-first-token", "sk-ant-oat-second-token"]
-    const { directory, path } = fixture(JSON.stringify({ profile: "benchmark", credentials: {}, externalLogins: { claude_agent_sdk: tokens.map((access) => ({ access })) } }))
+    const { directory, path } = fixture(JSON.stringify({ profile: "benchmark", modelAccess: [], credentials: {}, externalLogins: { claude_agent_sdk: tokens.map((access) => ({ access })) } }))
     const owner = createProviderAvailability()
     let captured: CapturedHeadlessSnapshot | undefined
     try {
@@ -136,23 +137,23 @@ describe("headless auth snapshot", () => {
     ["empty", "", invalidSize],
     ["oversized", "x".repeat(64 * 1024 + 1), invalidSize],
     ["malformed JSON", "{", invalidContent],
-    ["unknown provider", JSON.stringify({ profile: "Work", credentials: { unknown_provider: { type: "api_key", key: "secret", lineageId: crypto.randomUUID() } } }), invalidContent],
-    ["credential command", JSON.stringify({ profile: "Work", credentials: { openai_api: { type: "api_key", key: "!echo not-allowed", lineageId: crypto.randomUUID() } } }), invalidContent],
-    ["unexpected providerCatalogs field", JSON.stringify({ profile: "Work", credentials: {}, providerCatalogs: { chatgpt: ["gpt-test"] } }), invalidContent],
+    ["unknown provider", JSON.stringify({ profile: "Work", modelAccess: [], credentials: { unknown_provider: { type: "api_key", key: "secret", lineageId: crypto.randomUUID() } } }), invalidContent],
+    ["credential command", JSON.stringify({ profile: "Work", modelAccess: [], credentials: { openai_api: { type: "api_key", key: "!echo not-allowed", lineageId: crypto.randomUUID() } } }), invalidContent],
+    ["unexpected providerCatalogs field", JSON.stringify({ profile: "Work", modelAccess: [], credentials: {}, providerCatalogs: { chatgpt: ["gpt-test"] } }), invalidContent],
     ["unknown access outcome", JSON.stringify({ profile: "Work", credentials: { google_vertex: { type: "api_key", key: "AQ.test", lineageId: VERTEX_LINEAGE } }, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: VERTEX_LINEAGE, outcomes: { model: "unknown" } }] }), invalidContent],
     ["access result for another singleton credential generation", JSON.stringify({ profile: "Work", credentials: { google_vertex: { type: "api_key", key: "AQ.test", lineageId: VERTEX_LINEAGE } }, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: crypto.randomUUID(), outcomes: { model: "completed" } }] }), invalidContent],
     ["access account without its credential", JSON.stringify({ profile: "Work", credentials: {}, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: crypto.randomUUID(), outcomes: { model: "completed" } }] }), invalidContent],
     ["access result for another credential generation", JSON.stringify({ profile: "Work", credentials: { supergrok: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", expires: 123 } }] }, modelAccess: [{ account: { kind: "subscription", providerId: "supergrok", instanceId: "one" }, lineage: crypto.randomUUID(), outcomes: { model: "completed" } }] }), invalidContent],
     // An access-only run never rotates, so a snapshot (also one an older binary wrote) carries no rotating refresh token.
-    ["ChatGPT refresh token", JSON.stringify({ profile: "Work", credentials: { chatgpt: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", refresh: "r", expires: 123 } }] } }), invalidContent],
-    ["SuperGrok refresh token", JSON.stringify({ profile: "Work", credentials: { supergrok: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", refresh: "r", expires: 123 } }] } }), invalidContent],
-    ["token login of a provider that takes none", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { chatgpt: [{ access: "token" }] } }), invalidContent],
-    ["token login of an uninstalled provider", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { no_such_provider: [{ access: "token" }] } }), invalidContent],
-    ["empty token login", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { claude_agent_sdk: [{ access: "" }] } }), invalidContent],
-    ["token login without a token", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { claude_agent_sdk: [] } }), invalidContent],
+    ["ChatGPT refresh token", JSON.stringify({ profile: "Work", modelAccess: [], credentials: { chatgpt: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", refresh: "r", expires: 123 } }] } }), invalidContent],
+    ["SuperGrok refresh token", JSON.stringify({ profile: "Work", modelAccess: [], credentials: { supergrok: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", refresh: "r", expires: 123 } }] } }), invalidContent],
+    ["token login of a provider that takes none", JSON.stringify({ profile: "Work", modelAccess: [], credentials: {}, externalLogins: { chatgpt: [{ access: "token" }] } }), invalidContent],
+    ["token login of an uninstalled provider", JSON.stringify({ profile: "Work", modelAccess: [], credentials: {}, externalLogins: { no_such_provider: [{ access: "token" }] } }), invalidContent],
+    ["empty token login", JSON.stringify({ profile: "Work", modelAccess: [], credentials: {}, externalLogins: { claude_agent_sdk: [{ access: "" }] } }), invalidContent],
+    ["token login without a token", JSON.stringify({ profile: "Work", modelAccess: [], credentials: {}, externalLogins: { claude_agent_sdk: [] } }), invalidContent],
     // A snapshot that an older binary wrote holds one token login object. It is a one-use transient file, so the
     // reader refuses it with no conversion, and the remedy is a new export.
-    ["token login of one object", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { claude_agent_sdk: { access: "token" } } }), invalidContent],
+    ["token login of one object", JSON.stringify({ profile: "Work", modelAccess: [], credentials: {}, externalLogins: { claude_agent_sdk: { access: "token" } } }), invalidContent],
   ])("rejects and consumes %s content", (_name, content, error) => {
     const { directory, path } = fixture(content)
     try {
@@ -169,7 +170,7 @@ describe("headless auth snapshot", () => {
     ["missing lineage", { id: "one", identity: "one@example.com", credential: { type: "oauth", access: "a", expires: 1 } }],
     ["wrong credential type", { id: "one", identity: "one@example.com", lineageId: crypto.randomUUID(), credential: { type: "api_key", key: "a" } }],
   ])("rejects and consumes a subscription instance with %s", (_name, instance) => {
-    const { directory, path } = fixture(JSON.stringify({ profile: "Work", credentials: { github_copilot: [instance] } }))
+    const { directory, path } = fixture(JSON.stringify({ profile: "Work", modelAccess: [], credentials: { github_copilot: [instance] } }))
     try {
       expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow("Headless auth snapshot content is invalid")
       expect(existsSync(path)).toBe(false)
@@ -203,7 +204,7 @@ describe("headless auth snapshot", () => {
       { id: "two", identity: "same@example.com", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "b", expires: 1 } },
     ]],
   ])("rejects and consumes a collection with %s", (_name, instances) => {
-    const { directory, path } = fixture(JSON.stringify({ profile: "Work", credentials: { github_copilot: instances } }))
+    const { directory, path } = fixture(JSON.stringify({ profile: "Work", modelAccess: [], credentials: { github_copilot: instances } }))
     try {
       expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow("Headless auth snapshot content is invalid")
       expect(existsSync(path)).toBe(false)
@@ -215,7 +216,7 @@ describe("headless auth snapshot", () => {
   test("refuses to consume an unrelated private file", () => {
     const directory = mkdtempSync(join(tmpdir(), "flywheel-unrelated-private-"))
     const path = join(directory, "auth.json")
-    writeFileSync(path, JSON.stringify({ profile: "Work", credentials: {} }), { mode: 0o600 })
+    writeFileSync(path, JSON.stringify({ profile: "Work", modelAccess: [], credentials: {} }), { mode: 0o600 })
     try {
       expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow("dedicated stage")
       expect(existsSync(path)).toBe(true)
@@ -228,7 +229,7 @@ describe("headless auth snapshot", () => {
   // through the containing stage's ACL instead, so a group-readable mode is not
   // a rejection ground there and this case has nothing to assert.
   test.skipIf(process.platform === "win32")("rejects and consumes a non-private file", () => {
-    const { directory, path } = fixture(JSON.stringify({ profile: "Work", credentials: { github_copilot: { type: "oauth", access: "a", refresh: "r", expires: 1 } } }), 0o644)
+    const { directory, path } = fixture(JSON.stringify({ profile: "Work", modelAccess: [], credentials: { github_copilot: { type: "oauth", access: "a", refresh: "r", expires: 1 } } }), 0o644)
     try {
       expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow("private, owner-controlled")
       expect(existsSync(path)).toBe(false)
@@ -238,7 +239,7 @@ describe("headless auth snapshot", () => {
   })
 
   test("rejects and consumes a multiply-linked file name", () => {
-    const { directory, path } = fixture(JSON.stringify({ profile: "Work", credentials: { github_copilot: { type: "oauth", access: "a", refresh: "r", expires: 1 } } }))
+    const { directory, path } = fixture(JSON.stringify({ profile: "Work", modelAccess: [], credentials: { github_copilot: { type: "oauth", access: "a", refresh: "r", expires: 1 } } }))
     const other = join(directory, "other.json")
     linkSync(path, other)
     try {
@@ -251,7 +252,7 @@ describe("headless auth snapshot", () => {
   })
 
   test("refuses a symlink without deleting its target", () => {
-    const { directory, path: target } = fixture(JSON.stringify({ profile: "Work", credentials: { github_copilot: { type: "oauth", access: "a", refresh: "r", expires: 1 } } }))
+    const { directory, path: target } = fixture(JSON.stringify({ profile: "Work", modelAccess: [], credentials: { github_copilot: { type: "oauth", access: "a", refresh: "r", expires: 1 } } }))
     const link = join(directory, "link.json")
     symlinkSync(target, link)
     try {
@@ -265,7 +266,7 @@ describe("headless auth snapshot", () => {
   test("a run in an empty account home creates the snapshot's own profile and serves its credentials, and only with a snapshot", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-fresh-home-"))
     const userDataRoot = join(root, "fresh-home", ".flywheel")
-    const { directory, path } = fixture(JSON.stringify({ profile: "benchmark", credentials: { openai_api: { type: "api_key", key: "transferred-key", lineageId: crypto.randomUUID() } } }))
+    const { directory, path } = fixture(JSON.stringify({ profile: "benchmark", modelAccess: [], credentials: { openai_api: { type: "api_key", key: "transferred-key", lineageId: crypto.randomUUID() } } }))
     try {
       await expect(resolveHeadlessAuth({ userDataRoot, projectRoot: root }, { profile: "benchmark" }, PROVIDERS)).rejects.toThrow("auth profile does not exist: benchmark")
       const resolved = await resolveHeadlessAuth({ userDataRoot, projectRoot: root }, { profile: "benchmark", snapshotPath: path }, PROVIDERS)
@@ -283,7 +284,7 @@ describe("headless auth snapshot", () => {
   test("refuses a run that selects another profile than its snapshot names, after consuming the snapshot, and creates no profile", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-other-profile-"))
     const userDataRoot = join(root, "fresh-home", ".flywheel")
-    const { directory, path } = fixture(JSON.stringify({ profile: "benchmark", credentials: {} }))
+    const { directory, path } = fixture(JSON.stringify({ profile: "benchmark", modelAccess: [], credentials: {} }))
     try {
       await expect(resolveHeadlessAuth({ userDataRoot, projectRoot: root }, { profile: "typo", snapshotPath: path }, PROVIDERS)).rejects.toThrow("The headless auth snapshot is for profile benchmark, but this run selects profile typo. Run with --auth-profile benchmark.")
       expect(existsSync(path)).toBe(false)
@@ -301,7 +302,7 @@ describe("headless auth snapshot", () => {
     const userDataRoot = join(root, "home", ".flywheel")
     const other = await new AuthProfileStore(userDataRoot).create("other", "other")
     other.close()
-    const { directory, path } = fixture(JSON.stringify({ profile: "benchmark", credentials: { openai_api: { type: "api_key", key: "transferred-key", lineageId: crypto.randomUUID() } } }))
+    const { directory, path } = fixture(JSON.stringify({ profile: "benchmark", modelAccess: [], credentials: { openai_api: { type: "api_key", key: "transferred-key", lineageId: crypto.randomUUID() } } }))
     try {
       const resolved = await resolveHeadlessAuth({ userDataRoot, projectRoot: root, env: {} }, { snapshotPath: path }, PROVIDERS)
       expect(resolved.profile.id).toBe("benchmark")

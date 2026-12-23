@@ -89,6 +89,9 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
     gates: ["toolExecution", "toolExposure"],
   },
   "file-tools": { contributions: { tools: ["edit", "read", "write"] } },
+  // Its header readings leave with its protocol entry, which the header composition test holds.
+  "github-status": { contributions: {} },
+  "image-generation": { contributions: { tools: ["generate_image"], definitions: ["image-generation"], settings: ["image-generation"] }, settlesAfterAdmission: ["image-generation"] },
   learning: {
     contributions: { tools: ["memory", "skill_manage"], promptFragments: ["learning-memory"], memory: ["learning-memory"], settings: ["learning"], commands: ["learn"] },
     settlesAfterAdmission: ["learning"],
@@ -121,6 +124,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
     contributions: { tools: ["skill"], promptRosters: ["skills"], definitions: ["skills"], settings: ["skills"] },
     settlesAfterAdmission: ["skills"],
   },
+  spotlight: { contributions: { settings: ["spotlight"] } },
   "subscription-usage": { contributions: { settings: ["subscription-usage", "subscription-usage-alert-thresholds"], commands: ["usage"] } },
   subagents: { contributions: { tools: ["subagent"], definitions: ["subagents"], settings: ["subagents"] }, settlesAfterAdmission: ["subagents"] },
   web: { contributions: { tools: ["web"], promptRosters: ["web"], settings: ["web"] }, settlesAfterAdmission: ["web"] },
@@ -146,7 +150,7 @@ async function observe(composition: FirstPartyModuleComposition): Promise<Capabi
   const silentContinuations: string[] = [];
   for (const entry of composition.observers) {
     if (entry.seam === "workflow") {
-      const notice = await entry.observer({ getBudgetInfo: async () => ({ remainingCalls: 4, remainingTokens: 9_999 }), getContextPercent: async () => 0 }).onBatchSettled();
+      const notice = await entry.observer({ getBudgetInfo: async () => ({ remainingCalls: 4, remainingTokens: 9_999 }), getContextUse: async () => ({ promptTokens: 0, contextWindow: 0, resets: 0 }), capabilities: () => true }).onBatchSettled();
       if (notice !== null) messages.push(notice);
       continue;
     }
@@ -292,6 +296,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
       expect(["/profile", "/model", "effort", "/effort", "/available", "offered models", "/phone"].map((term) => search(term)[0])).toEqual([
         "Active profile", "Models", "Models", "Models", "Available models", "Available models", "Remote access pairing",
       ]);
+      for (const term of ["/header", "/statusline", "widgets", "status line"]) expect(search(term)[0]).toBe("Header");
       expect(search("files")[0]).toBe("File tools");
       expect(search("rename profile")[0]).toBe("Manage profiles");
       expect(search("Home")).toContain("Available models");
@@ -331,7 +336,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
     expect(shortcuts.slice(0, 7).map((entry) => entry.label)).toEqual([
       "Active profile", "Profile for this project", "Show build", "Git AI attribution", "Allow training routes", "Copilot monthly credit cap", "Show thinking",
     ]);
-    expect(shortcuts.map((entry) => entry.label).join("|")).toContain("Web search|Restrict Bash writes|Allow persistent processes|Ask user");
+    expect(shortcuts.map((entry) => entry.label).join("|")).toContain("Web search|Image generation|Restrict Bash writes|Allow persistent processes|Ask user");
   });
 
   const catalogs = [CATALOG, CATALOG.toReversed()];

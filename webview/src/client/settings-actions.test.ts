@@ -59,6 +59,8 @@ const nordSettings: PanelSettings = {
   idleCompaction: true, shellWriteGuard: true,
   autoDeleteSessionDays: 0,
   webSearchProvider: "chatgpt",
+  header: ["context", "from-a-newer-build", "time"],
+  headerTabs: 1,
   showThinking: true,
   showBuild: false,
   writeSyntaxTheme: "nord",
@@ -407,4 +409,22 @@ describe("a queued write states the value in force when it runs", () => {
     await fixture.actions.applySetting({ kind: "set-module-setting", setting: { ...toggle, value: false }, on: true })
     assert.deepEqual(fixture.mutations, [{ type: "config.mutate", setting: { id: "module", section: "synthetic", key: "enabled", expected: { kind: "value", value: false }, desired: true } }])
   })
+})
+
+test("a header edit writes the list that it makes of the readings in force, and an edit that changes nothing writes nothing", async () => {
+  const mutations: FrontendMutation[] = []
+  const committed = async () => ({ kind: "committed" as const, revision: 1 })
+  const dispatch = recordedDispatch((mutation) => { mutations.push(mutation) }, runtimeDispatch({ "config.mutate": committed }))
+  const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
+  const expected = { kind: "value", value: nordSettings.header }
+  for (const action of [
+    { kind: "change-header", change: { kind: "move", id: "time", before: "context" } },
+    { kind: "change-header", change: { kind: "add", id: "time" } },
+    { kind: "set-header-tabs", count: 2 },
+    { kind: "set-header-tabs", count: 1 },
+  ] as const) assert.deepEqual(await applyInlineSetting(connection, action, nordSettings, undefined), { kind: "applied" })
+  assert.deepEqual(mutations, [
+    { type: "config.mutate", setting: { id: "header", expected, desired: ["time", "context", "from-a-newer-build"] } },
+    { type: "config.mutate", setting: { id: "headerTabs", expected: { kind: "value", value: 1 }, desired: 2 } },
+  ])
 })

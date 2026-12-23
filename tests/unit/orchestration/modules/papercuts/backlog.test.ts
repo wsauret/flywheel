@@ -25,7 +25,7 @@ function recorded(id: string, position: number, sessionId: string, observation =
   }
 }
 
-function disposed(id: string, position: number, recordedFactId: string, disposition: "fixed" | "dismissed" | "promoted" = "fixed"): StoredFact {
+function disposed(id: string, position: number, recordedFactId: string, disposition: "fixed" | "dismissed" = "fixed"): StoredFact {
   return {
     id,
     position,
@@ -64,8 +64,6 @@ describe("projectPapercutBacklog", () => {
       recorded("p1", 1, "s1", "first"),
       recorded("p3", 4, "s1"),
       recorded("p4", 5, "s2"),
-      recorded("p5", 6, "s3"),
-      disposed("d3", 9, "p5", "promoted"),
       disposed("d1", 7, "p3", "fixed"),
       disposed("d2", 8, "p4", "dismissed"),
     ])

@@ -26,6 +26,13 @@ describe("createRecallTool", () => {
     expect(await recent.execute({}, ctx)).toEqual({ outcome: "ok", content: "No entries in session history." });
   });
 
+  it("ends with its call's signal while the search still runs", async () => {
+    const stop = new AbortController();
+    const slow = createRecallTool(() => new Promise(() => {})).execute({ query: "secret" }, makeContext({ signal: stop.signal }));
+    stop.abort(new Error("the call reached its limit"));
+    await expect(slow).rejects.toThrow("the call reached its limit");
+  });
+
   it("returns No matches under default lineage scope", async () => {
     const r = await tool.execute({ query: "secret" }, ctx);
     expect(r.content).toContain("No matches");
@@ -72,13 +79,20 @@ describe("createRecallTool", () => {
   });
 
   it("renders pagination header and footer when results span pages", async () => {
-    const r = await createRecallTool(async () => ({
+    const many = createRecallTool(async () => ({
       hits: [{ index: 0, entryId: "hit-id", role: "user", summary: "hit", snippet: "[hit]" }],
-      totalMatches: 12,
-    })).execute({ query: "many" }, ctx);
-    const text = r.content;
-    expect(text).toContain("Page 1/3 (12 total matches)");
+      totalMatches: 52,
+    }));
+    const text = (await many.execute({ query: "many" }, ctx)).content;
+    expect(text).toContain("Page 1/6 (52 total matches)");
     expect(text).toContain("--- Use page:2 for more results ---");
+    // The next page starts after this one only under the same limit, so the footer names it, capped as the search caps it.
+    const five = (await many.execute({ query: "many", limit: 5, page: 2, scope: "all" }, ctx)).content;
+    expect(five).toContain("Page 2/11 (52 total matches (scope: all))");
+    expect(five).toContain("--- Use page:3 with limit:5 with scope:'all' for more results ---");
+    const capped = (await many.execute({ query: "many", limit: 500 }, ctx)).content;
+    expect(capped).toContain("Page 1/3 (52 total matches)");
+    expect(capped).toContain("--- Use page:2 with limit:25 for more results ---");
   });
 
   it("rejects invalid scope, references, ranges and filters before calling the owner", async () => {
@@ -111,9 +125,9 @@ describe("createRecallTool", () => {
   });
 
   it("renders project hits with their chat, date, and coordinate, and a next page without a total", async () => {
-    const request = { scope: "project", query: "kafka", since: "2026-11-01", until: "2026-12-01T10:00:00Z", roles: ["user", "tool"], match: "any", page: 2 } as const;
+    const request = { scope: "project", query: "kafka", since: "2026-11-01", until: "2026-12-01T10:00:00Z", roles: ["user", "tool"], match: "any", page: 2, limit: 20 } as const;
     const r = await createRecallTool(async (input) => {
-      expect(input).toEqual({ ...request, expand: [], offset: 0, limit: 2000 });
+      expect(input).toEqual({ ...request, expand: [], offset: 0 });
       return {
         hits: [
           { index: 4, entryId: "e-1", role: "user", snippet: "[kafka] rollout", sessionId: "s-other", sessionTitle: "Kafka rollout", timestamp: "2026-12-01T10:00:00.000Z" },
@@ -126,12 +140,12 @@ describe("createRecallTool", () => {
     expect(text).toContain('Page 2 (scope: project) for "kafka":');
     expect(text).toContain('session:s-other "Kafka rollout" 2026-12-01T10:00:00.000Z #4 id:e-1 [user] [kafka] rollout');
     expect(text).toContain("session:s-new #7 id:e-2 [assistant] untitled [kafka]");
-    expect(text).toContain("--- Use page:3 for more results ---");
+    expect(text).toContain("--- Use page:3 with limit:20 for more results ---");
   });
 
   it("renders a maximum range read of another chat with the coordinate that continues it", async () => {
     const r = await createRecallTool(async (input) => {
-      expect(input).toEqual({ scope: "lineage", action: "read", conversation: "s-other", from: "e-3", count: 20, expand: [], page: 1, offset: 0, limit: 2000 });
+      expect(input).toEqual({ scope: "lineage", action: "read", conversation: "s-other", from: "e-3", count: 20, expand: [], page: 1, offset: 0 });
       return {
         hits: Array.from({ length: 20 }, (_, i) => ({ index: 3 + i, entryId: `e-${3 + i}`, role: "user" as const, text: "hello", offset: 0, totalLength: 5 })),
         conversation: { sessionId: "s-other", title: "Kafka rollout" },

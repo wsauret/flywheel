@@ -25,7 +25,7 @@ export class SqliteAggregateSeqConflict extends Error {
   }
 }
 
-export interface SqliteEventInserter {
+interface SqliteEventInserter {
   stageSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void
   insertEventRows(events: readonly SqliteEventInsert[]): StoredFact[]
   /** In-flight recovery state written with no fact beside it, for the moment
@@ -334,32 +334,6 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
   return { insertEventRows, writeInFlight, stageSessionContentNodes }
 }
 
-/** The index for one session's facts of one type. SQLite chooses it without
- *  a hint, so the sqlite3 CLI and agent scripts, which cannot pin an index,
- *  seek those facts instead of walking every fact of that type in the store. */
-const CREATE_SESSION_TYPE_INDEX = "create index if not exists event_session_type_position_idx on event(session_id, type, position)"
-
-/** Builds the session-type index on a store that a release before 2026-10-27
- *  wrote, and calls `onBuild` first. The build reads every fact and holds the
- *  write lock until it ends, which is minutes on a large store, so only a
- *  start that owns the store alone calls this, in its own startup step. A
- *  store that has the index, or has no event table, builds nothing.
- *  Remove after 2027-04-27, when every store opened since has the index. */
-export function buildMissingSessionTypeIndex(dbFile: string, onBuild: () => void): void {
-  if (!existsSync(dbFile)) return
-  admitPrivateDatabaseFiles(dbFile)
-  const db = new Database(dbFile)
-  try {
-    applySqliteBusyTimeout(db, 5000)
-    const present = (name: string) => db.query("select 1 from sqlite_schema where name = ?").get(name) !== null
-    if (!present("event") || present("event_session_type_position_idx")) return
-    onBuild()
-    db.exec(CREATE_SESSION_TYPE_INDEX)
-  } finally {
-    db.close()
-  }
-}
-
 /** The request id of a fact, as the request-id index keys it. A reader's
  *  query repeats this text byte for byte, because SQLite uses an expression
  *  index only for the identical expression. A payload that is not JSON reads
@@ -408,10 +382,6 @@ export function buildRequestIndex(dbFile: string): RequestIndexBuild {
 function initializeSqliteEventStore(db: Database): void {
   db.exec("create table if not exists event_sequence (aggregate_id text primary key, seq integer not null)")
   createInFlightTable(db)
-  // parent_event_id and caused_by_event_id hold only the causal links that
-  // releases before 2026-11-15 wrote. No append sets them. Two readers keep
-  // them: the workflow ownership migration (event-owner-transfer.ts) and the
-  // row read (event-row.ts), which shows historical links in event search.
   db.exec(`
     create table if not exists event (
       position integer primary key autoincrement,
@@ -424,8 +394,6 @@ function initializeSqliteEventStore(db: Database): void {
       actor text not null,
       session_id text not null,
       run_id text,
-      parent_event_id text,
-      caused_by_event_id text,
       payload text not null,
       unique(aggregate_id, seq)
     )
@@ -436,10 +404,14 @@ function initializeSqliteEventStore(db: Database): void {
   db.exec("create index if not exists event_type_idx on event(type, position)")
   db.exec("create index if not exists event_aggregate_position_idx on event(aggregate_id, position)")
   db.exec("create index if not exists event_aggregate_type_position_idx on event(aggregate_id, type, position)")
-  // A store with facts builds the session-type index only in its start's own
-  // step, and the request-id index only in `buildRequestIndex`.
+  // An index build over a store with facts reads every fact under the write
+  // lock, so an open creates these two only while the store is empty. The
+  // request-id index of a store with facts is built in `buildRequestIndex`.
   if (db.query("select 1 from event limit 1").get() === null) {
-    db.exec(CREATE_SESSION_TYPE_INDEX)
+    // The index for one session's facts of one type. SQLite chooses it without
+    // a hint, so the sqlite3 CLI and agent scripts, which cannot pin an index,
+    // seek those facts instead of walking every fact of that type in the store.
+    db.exec("create index if not exists event_session_type_position_idx on event(session_id, type, position)")
     db.exec(CREATE_REQUEST_INDEX)
   }
   createEventRewriteGeneration(db)
@@ -538,7 +510,6 @@ function createInFlightTable(db: Database): void {
       primary key (session_id, kind, key)
     )
   `)
-  db.exec(`create index if not exists in_flight_profile_idx on in_flight(kind, json_extract(case when json_valid(payload) then payload else '{}' end, '$.profileId'))`)
   db.exec(`create index if not exists in_flight_entry_profile_idx on in_flight(kind, json_extract(case when json_valid(payload) then payload else '{}' end, '$.entry.profileId'))`)
 }
 
@@ -546,9 +517,8 @@ function createInFlightTable(db: Database): void {
 /** Session-scoped content-addressed tool text (tool output dedup): facts and
  *  chat entries store a reference; these rows hold the bytes, once per
  *  (session, sha256). Session scoping lets deletion drop a session's content
- *  exactly like its facts, with no reference counting. Exported so the
- *  one-time dedup migration can convert a store that predates this table. */
-export function createToolContentTable(db: Database): void {
+ *  exactly like its facts, with no reference counting. */
+function createToolContentTable(db: Database): void {
   db.exec(`
     create table if not exists tool_content (
       session_id text not null,
@@ -559,12 +529,4 @@ export function createToolContentTable(db: Database): void {
       primary key (session_id, sha256)
     )
   `)
-  // Rows written before 2026-10-16 are ordinary tool text, even if they contain
-  // node-shaped JSON. Remove this additive conversion after 2027-04-16.
-  const columns = db.query<{ name: string }, []>("pragma table_info(tool_content)").all()
-  if (!columns.some(column => column.name === "session_content_node")) {
-    db.exec("alter table tool_content add column session_content_node integer not null default 0")
-  }
 }
-
-

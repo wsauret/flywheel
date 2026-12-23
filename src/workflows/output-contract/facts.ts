@@ -21,9 +21,8 @@ const HandoffBaseV1Schema = Schema.Struct({
   definitionId: Schema.String,
   workflowDefinitionId: Schema.String,
   // History only: builds before the brief cutover named the agent's
-  // handoff type here. No current writer sets it. A stored fact keeps it, an
-  // excess key is a decode error, and event search prints it when a fact
-  // carries it. Remove after 2027-04-30.
+  // handoff type here. No current writer sets it. A stored fact keeps it, because
+  // an excess key is a decode error. Remove after 2027-04-30.
   handoffType: Schema.optionalKey(Schema.String),
 })
 

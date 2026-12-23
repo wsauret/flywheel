@@ -90,6 +90,18 @@ export function formatElapsed(ms: number): string {
   return formatWholeSeconds(totalSec)
 }
 
+/** A running clock whose text keeps its width while seconds pass, such as
+ *  `3m 09s`, for a place where a wider text would move its neighbors. */
+export function formatClock(ms: number): string {
+  const seconds = Math.floor(ms / 1000)
+  const minutes = Math.floor(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  const padded = (value: number) => String(value).padStart(2, "0")
+  const tail = `${padded(seconds % 60)}s`
+  if (minutes === 0) return tail
+  return hours === 0 ? `${minutes}m ${tail}` : `${hours}h ${padded(minutes % 60)}m ${tail}`
+}
+
 /** A duration at the precision its unit shows. Each step rounds before it
  *  picks the unit and splits hours, minutes, and seconds, so a rounded figure
  *  carries into the next unit instead of reading `60.0s` or `1m 60s`. */
@@ -110,7 +122,7 @@ function formatWholeSeconds(seconds: number): string {
 }
 
 /** Formats positive USD amounts to the nearest cent; omits nonpositive amounts. */
-function formatCost(usd: number): string {
+export function formatCost(usd: number): string {
   if (usd <= 0) return ""
   return `$${usd.toFixed(2)}`
 }

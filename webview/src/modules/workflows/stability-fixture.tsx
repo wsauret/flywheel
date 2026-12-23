@@ -18,7 +18,7 @@ import type { WorkflowAgentModel } from "../../../../src/protocol/client/work/wo
 import { WorkflowCard } from "./card.js"
 import { workflowCard } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
-import { ToolbarBadges } from "../../app/toolbar/toolbar-badges.js"
+import { ModuleCounts } from "../../app/sessions/counts/module-counts.js"
 import { SettingsSheet } from "../../app/sheets/settings/settings-sheet.js"
 import { StatusSheet } from "../../app/sheets/workspace/status-sheet.js"
 import type { PanelSettings } from "../../client/session-settings.js"
@@ -282,19 +282,20 @@ export function mountWorkflowIdentity(inline = false) {
   })
 }
 
-/** `moduleId` names the module whose badge the toolbar shows. */
-export function mountToolbarIdentity(moduleId: ModuleId) {
+/** `moduleId` names the module whose count shows beside the search. */
+export function mountCountIdentity(moduleId: ModuleId) {
   return createRoot((dispose) => {
     const root = createElement("root")
     const [state, setState] = createSignal(fakeViewState())
     const [count, setCount] = createSignal(3)
-    Reflect.set(globalThis, "__flywheelStabilityTestClient", fakeClient({ state }))
-    insert(root, createComponent(ToolbarBadges, {
-      modules: [{ id: moduleId, toolbar: () => ({ id: "bench", label: "benches", count: count(), action: { kind: "surface", id: "bench-board" } }) }],
-      report() {},
+    const opened: string[] = []
+    Reflect.set(globalThis, "__flywheelStabilityTestClient", fakeClient({
+      state, openSurface: (id) => { opened.push(id) },
+      modules: [{ id: moduleId, count: () => ({ id: "bench", label: "Benches", count: count(), action: { kind: "surface", id: "bench-board" } }) }],
     }))
+    insert(root, createComponent(ModuleCounts, {}))
     return {
-      dispose,
+      dispose, opened,
       row: () => nodes(root).find((node) => node.tag === "button"),
       /** One client publish, as a fresh state, that shows `next` benches. */
       refresh: async (next = count()) => {

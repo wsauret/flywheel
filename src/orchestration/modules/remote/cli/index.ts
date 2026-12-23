@@ -1,6 +1,6 @@
 import { serveLaneFor } from "../../../../infra/platform/cli-subprocess.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
-import { defaultRelayUrl, importLegacyRemotePlacements, readRemotePairingStore } from "../remote-pairing-store.js"
+import { defaultRelayUrl, readRemotePairingStore } from "../remote-pairing-store.js"
 import type { LauncherContext } from "../../../../infra/process-supervisor.js"
 import { REMOTE_USAGE } from "./usage.js"
 import { PAIR_FROM_INSTALLED_APP } from "../../../../protocol/modules/remote.js"
@@ -13,7 +13,6 @@ import { accountServicePlatform, createAccountServiceInstallation } from "../../
 import type { AccountServiceInstallation } from "../../../app-service/account/installation/account-service-platform.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
 import { createAccountProjectRegistry } from "../../../app-service/account/account-project-registry.js"
-import { retiredServiceInstallation } from "../account-relay-service.js"
 
 interface RemoteCliIo {
   readonly log: (line: string) => void
@@ -31,7 +30,7 @@ const QR_ON = "\x1b[47m\x1b[30m"
 const QR_OFF = "\x1b[0m"
 
 function serviceInstallationFor(directories: StartupDirectories, launcher: LauncherContext) {
-  const platform = accountServicePlatform({ userDataRoot: directories.userDataRoot, accountHome: directories.accountHome, retired: [retiredServiceInstallation], runCommand: ownedCommandRunner(launcher.scope) })
+  const platform = accountServicePlatform({ userDataRoot: directories.userDataRoot, accountHome: directories.accountHome, runCommand: ownedCommandRunner(launcher.scope) })
   return platform === undefined ? undefined : createAccountServiceInstallation(() => platform)
 }
 
@@ -41,7 +40,6 @@ function serviceInstallationFor(directories: StartupDirectories, launcher: Launc
 export async function runStatus(directories: StartupDirectories, launcher: LauncherContext, io: RemoteCliIo = defaultIo, installation: AccountServiceInstallation | undefined = serviceInstallationFor(directories, launcher)): Promise<void> {
   const store = readRemotePairingStore(directories.userDataRoot, LANE)
   const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
-  await importLegacyRemotePlacements(directories.userDataRoot, LANE, registry)
   io.log(`Relay:     ${store.relayUrl ?? defaultRelayUrl(LANE)}`)
   io.log(`Identity:  ${store.identity === undefined ? "not created (created on first pairing)" : store.identity.publicKey}`)
   io.log(`Devices:   ${store.devices.length}`)
@@ -122,7 +120,6 @@ export async function runProjects(args: readonly string[], context: RemoteComman
   }
   const registry = createAccountProjectRegistry({ userDataRoot: context.directories.userDataRoot })
   try {
-    await importLegacyRemotePlacements(context.directories.userDataRoot, LANE, registry)
     const projects = await registry.list()
     if (projects.length === 0) {
       io.log("No projects yet. A project is recorded when a runtime for it attaches to the relay while a device is paired.")
@@ -134,8 +131,10 @@ export async function runProjects(args: readonly string[], context: RemoteComman
   }
 }
 
-/** Opens the account service's pairing window, shows its code, and waits
- *  until a device pairs or the window expires. The window closes when this
+/** Opens the account service's pairing window, shows its code once the relay
+ *  knows the window, and waits until a device pairs or the window expires.
+ *  The relay refuses a device before then, and a machine that was not paired
+ *  yet attaches only for the window. The window closes when this
  *  command ends, by any exit or signal, because the service withdraws a
  *  request whose connection closes. */
 export async function runPair(args: readonly string[], context: RemoteCommandContext, io: RemoteCliIo = defaultIo): Promise<void> {
@@ -157,10 +156,15 @@ export async function runPair(args: readonly string[], context: RemoteCommandCon
   }
   let end: Extract<RemoteAccountAnswer, { readonly type: "paired" | "expired" | "stopped" }> | undefined
   let lastConnection: string | undefined
+  let unshown: Extract<RemoteAccountAnswer, { readonly type: "pairing" }> | undefined
   const answered = await requestRemote(context, { type: "remote.pair.open", ...(relayUrl === undefined ? {} : { relayUrl }) }, io, (answer) => {
-    if (answer.type === "pairing") showCode(answer, io)
+    if (answer.type === "pairing") unshown = answer
     else if (answer.type === "relay" && answer.connection !== lastConnection) {
       lastConnection = answer.connection
+      if (answer.connection === "connected" && unshown !== undefined) {
+        showCode(unshown, io)
+        unshown = undefined
+      }
       io.log(answer.connection === "connected" ? "Attached to the relay; waiting for a device..." : `Relay: ${answer.connection}${answer.lastError ? ` (${answer.lastError})` : ""}`)
     } else if (answer.type === "paired" || answer.type === "expired" || answer.type === "stopped") end = answer
   })

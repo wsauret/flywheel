@@ -42,18 +42,14 @@ export function activatePlacedBuild(userDataRoot: string, build: BuildRef): void
 }
 
 /** Copy only the active immutable payload into a fresh fixture account and activate it.
- * Legacy self-contained baselines can have no activation. Invalid activations still fail.
  * No account configuration, credentials, or caches cross this boundary. */
-export function copyActiveBuild(sourceHome: string, targetHome: string, legacyBaseline: boolean): void {
+export function copyActiveBuild(sourceHome: string, targetHome: string): void {
   const sourceRoot = join(sourceHome, ".flywheel");
   const account = openExistingContainedDirectory(sourceHome, [".flywheel"]);
   let active: ReturnType<typeof openActiveBuild>;
   try {
     active = account ? openActiveBuild(account, sourceRoot) : undefined;
-    if (!active) {
-      if (legacyBaseline && (account === undefined || !account.hasEntry("current"))) return;
-      throw new Error(`No active immutable build under ${sourceHome}`);
-    }
+    if (!active) throw new Error(`No active immutable build under ${sourceHome}`);
     const identity = decodeBuildMetadata(readFileSync(join(active.path, BUILD_METADATA_FILE), "utf8"));
     assertInstallLocation(identity, active.path);
     const targetRoot = join(targetHome, ".flywheel");

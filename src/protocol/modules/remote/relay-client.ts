@@ -5,7 +5,7 @@ import { reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
 import { attachDeviceChannel, RelayRefusal, watchPresence, type PresenceWatch } from "./relay-channel.js"
 import type { MachinePicker, MachinePickerSnapshot, RemoteCreation, RemotePairing, RemoteRuntimeSummary, RemoteStart } from "./machine-picker.js"
 import { parseRepository } from "../../git/repository-reference.js"
-import { isMachinePlacement, LEGACY_MACHINE_PLACEMENT_LABEL, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
+import { isMachinePlacement, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
 import { deviceIdentity, type DeviceStore, type PairedRuntime, type RemoteSelection } from "./relay-device.js"
 import { pairDevice } from "./relay-pairing.js"
 import { fromBase64Url, RELAY_PROJECT_START_TIMEOUT_MS, type Placement } from "./relay-protocol.js"
@@ -173,7 +173,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       // keeps it for while the machine sleeps; a write that fails only means
       // the next launch shows the earlier name until the machine wakes.
       const named = placements.find((placement) => isMachinePlacement(state.paired.runtimeId, placement))?.projectLabel
-      if (named !== undefined && named !== LEGACY_MACHINE_PLACEMENT_LABEL && named !== state.paired.label) {
+      if (named !== undefined && named !== state.paired.label) {
         const renamed = { ...state.paired, label: named }
         state.paired = renamed
         writeRuntimes(() => store.putRuntime(renamed)).catch(() => {})

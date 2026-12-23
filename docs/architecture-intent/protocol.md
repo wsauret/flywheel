@@ -189,7 +189,7 @@ Not: Constructing protocol runtimes only for enabled modules.
 
 ## ARCH-PROTOCOL-034: Modules reach a client only through its slot map
 
-A module reaches clients only through the slot map. Its slots are declarative intro and status rows from pure selectors in its protocol home, a strip above the composer, surfaces opened by id, a terminal presence hook, and a web toolbar badge. Its terminal and web homes each export one module object that the client's one module registry lists. The client's slot host names no module, renders every registered contribution through one reader over its intake, and contains a render failure to its slot.
+A module reaches clients only through the slot map. Pure selectors in its protocol home declare its intro rows, status rows, and header readings. Its other slots are a strip above the composer, surfaces opened by id, a terminal presence hook, and a web count beside the session list's search. Its terminal and web homes each export one module object that the client's one module registry lists. The client's slot host names no module, renders every registered contribution through one reader over its intake, and contains a render failure to its slot.
 Not: A client host that branches on a module id.
 
 ## ARCH-PROTOCOL-035: An unknown module selection admits module contributions
@@ -308,7 +308,7 @@ Not: Accepting another client's snapshot, a running read, or a workspace waterma
 
 ## ARCH-PROTOCOL-059: Large bodies stay out of transcript rows
 
-A live tool result over the inline limit leaves its row with a line count. A collapsed tool input body leaves a byte count. Clients read both bodies on demand. A user message row carries an image count, and a question row carries the media type and size of each image; a client reads image bytes on demand. A body whose identity has retired returns an explicit missing result that the client never keeps as a body. Long streaming text splits into bounded appends applied in order.
+A live tool result over the inline limit leaves its row with a line count. A collapsed tool input body leaves a byte count. Clients read both bodies on demand. User message rows and tool rows carry an image count. A tool row also names each image, and a question row carries each image's media type and size. A client reads image bytes on demand. A body whose identity has retired returns an explicit missing result that the client never keeps as a body. Long streaming text splits into bounded appends applied in order.
 
 ## ARCH-PROTOCOL-060: Transcript recovery protects the reader's span
 

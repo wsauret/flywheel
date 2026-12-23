@@ -18,6 +18,7 @@ import type { AgentHost } from "../../../../src/orchestration/modules/provider-c
 import { processAgentHosts, type HostPlace, type HostRegistry } from "../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/host-registry.js"
 import { createClaudeAgentSdkClient } from "../../../../src/orchestration/modules/provider-claude-agent-sdk/client.js"
 import { SUBAGENT_HANDOFF_SCHEMA } from "../../../../src/orchestration/modules/subagents/execution/prompts.js"
+import { noAccountRequests } from "../../../helpers/account-requests.js"
 import { unusedSessionMessaging } from "../../../helpers/child-session-control.js"
 import { repoDefinitions } from "../../../helpers/project-definitions.js"
 import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
@@ -217,6 +218,7 @@ async function hostPlace(name: string, cwd: string, variation: Variation = {}): 
     ...(variation.providerOptions === undefined ? {} : { providerOptions: variation.providerOptions }),
     ...extra,
     runtimeSurfaces: {
+      accountRequests: noAccountRequests,
       ...extra.runtimeSurfaces,
       ...(kind.ownSession === true ? { sessions: { ...unusedSessionMessaging(), identity: async () => ({ sessionId, conversationId: sessionId, kind: "subagent" as const, rootSessionId: ROOT }) } } : {}),
     },

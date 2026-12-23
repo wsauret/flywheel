@@ -12,7 +12,7 @@ import { temporaryDirectories } from "../../helpers/directories.js";
 const temporaryDirectory = temporaryDirectories();
 const evidence = (options?: EvidenceOptions) => trialEvidence(temporaryDirectory("tb-analyzer-"), options);
 /** A profile that an earlier build recorded and the serving-model resolver no longer selects. */
-const retiredProfile = "luna-shell-v1" satisfies NonNullable<EvidenceOptions["requestProfile"]>;
+const retiredProfile = "luna-shell-v1";
 
 describe("Harbor tool outcome analyzer", () => {
   const analyze = (root: string) => analyzeToolOutcomes(root, { ...manifest(), source_archive_sha256: sourceDigest });

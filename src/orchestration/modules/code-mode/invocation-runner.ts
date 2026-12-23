@@ -221,7 +221,7 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
   let closed = false
   let callIndex = 0
   let acceptedBytes = 0
-  const collected: { readonly index: number; readonly images: readonly ImagePart[] }[] = []
+  const collected: { readonly index: number; readonly toolUseId: string; readonly images: readonly ImagePart[] }[] = []
   const reply = (id: number, answer: CallReply): void => {
     if (closed) return
     // The post clones the whole result on this thread, which takes several
@@ -232,7 +232,7 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
   const call = (id: number, name: string, input: unknown): void => {
     const index = callIndex++
-    void Effect.runPromise(batch.execute(name, input)).then(({ result, tool }) => {
+    void Effect.runPromise(batch.execute(name, input)).then(({ result, tool, toolUseId }) => {
       if (tool !== undefined) settled.push(`${tool.name} (${result.outcome})`)
       if (closed) return
       if (tool === undefined) return reply(id, { kind: "unresolved" })
@@ -244,7 +244,7 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
       }
       acceptedBytes += bytes
       if (encoded.script === undefined) {
-        if (images.length > 0) collected.push({ index, images })
+        if (images.length > 0 && toolUseId !== undefined) collected.push({ index, toolUseId, images })
         return reply(id, { kind: "ok", outcome: encoded.outcome, content: encoded.content })
       }
       if (encoded.script === "reject") return reply(id, { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.` })
@@ -279,7 +279,8 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
   if (signal?.aborted === true) onAbort()
   else signal?.addEventListener("abort", onAbort, { once: true })
   return {
-    images: (): ImagePart[] => collected.toSorted((left, right) => left.index - right.index).flatMap(({ images }) => images),
+    /** The accepted images in invocation order, each with the call that made it. */
+    images: () => collected.toSorted((left, right) => left.index - right.index).flatMap(({ images, toolUseId }) => images.map((image) => ({ image, toolUseId }))),
     detach(): void {
       closed = true
       worker.removeEventListener("message", onMessage)
@@ -392,7 +393,10 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
     })
     return {
       outcome,
-      content: images.length === 0 ? text : [{ type: "text", text }, ...images],
+      ...(images.length === 0 ? { content: text } : {
+        content: [{ type: "text", text }, ...images.map(({ image }) => image)],
+        imageCalls: images.map(({ toolUseId }) => toolUseId),
+      }),
       ...(reserveToolState ? { reserveToolState } : {}),
       ...recovery,
     } satisfies ToolResult

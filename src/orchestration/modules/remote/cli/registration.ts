@@ -23,13 +23,13 @@ export const remoteNoun = {
       forms: [{
         // The root help keeps every row within 80 columns, so the flags are in the description.
         syntax: "machines setup [options] [ssh <ssh arguments>]",
-        description: "Set up another machine: install Flywheel over SSH, pair, prepare a repository (--repository <repo>), copy private files (--copy-env), and send a profile and settings (--profile <profile>). --no-open leaves the project closed.",
+        description: "Set up another machine over SSH: clone your local environment (--clone <project>) or start fresh (--fresh, --repository <repo>). --copy-env sends private files, --profile <profile> sends a profile, and --no-open leaves the project closed.",
       }],
       runsWhileOff: true,
       // Setup has its own help, and a help flag after its `ssh` word is SSH's.
       answersHelp: true,
       run: async (args, context) => args[0] === "setup"
-        ? (await import("./machine-setup.js")).runMachineSetupCommand(args.slice(1), context)
+        ? (await import("./machine-setup-command.js")).runMachineSetupCommand(args.slice(1), context)
         : (await import("./machines.js")).runMachines(args, context.directories),
     },
     // Run on the machine that holds the profile, which is the device here.

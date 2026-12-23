@@ -63,7 +63,7 @@ export interface ChatRunnerDeps {
   projectionReader: AsyncEventStateReadSurface
   manager: Pick<SessionManager, "allocateId" | "publishSubagent" | "read" | "updateLifecycleState" | "publishActivation" | "captureRolesIfAbsent" | "replaceRoleSnapshot" | "subscribe">
   onSessionName?: (labels: { label: string; shortLabel: string }) => void
-  onChatMetadata?: (patch: { providerConversationId?: string; seedContext?: string }) => void
+  onChatMetadata?: (patch: { providerConversationId?: string }) => void
   onError: (message: string) => void
   onEnded: () => void
   /** True when the shell already holds display blocks (a reactivated durable
@@ -107,7 +107,6 @@ export interface ChatRunnerDeps {
   /** Provider continuation token from a prior run, replayed to resume the
    *  same prompt-cache slot. Absent on a brand-new chat. */
   providerConversationId?: string
-  seedContext?: string
   /** Launch a workflow as a background session. Provided by the runtime supervisor. */
   startWorkflow: StartModelWorkflow
   /** Conversation recall executes in the runtime's bounded background Worker. */
@@ -267,7 +266,6 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
       generateTitleForNextMessage: deps.generateTitleForNextMessage,
       suppressTitleGeneration: deps.suppressTitleGeneration,
       initialProviderConversationId: deps.providerConversationId,
-      seedContext: deps.seedContext,
       reviewConfig,
       ...(capabilityAccess ? { capabilityAccess } : {}),
       ...(workflowDeps.headless ? { headless: true } : {}),

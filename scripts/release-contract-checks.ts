@@ -17,7 +17,7 @@
  *  - the build holds its executable under `buildExecutable(platform)`, which
  *    is executable on a POSIX target;
  *  - a Windows build carries its launchers under the `WINDOWS_LAUNCHERS`
- *    native names, which a flat Windows installation must place;
+ *    native names, which a first Windows installation must place;
  *  - the host target's executable exits 0 when it is asked `--version`, as
  *    every client's run proof asks it. */
 

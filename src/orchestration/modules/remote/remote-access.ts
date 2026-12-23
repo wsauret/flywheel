@@ -4,7 +4,7 @@ import { basename } from "node:path"
 import { Effect, Exit, Scope } from "effect"
 import { Socket } from "effect/socket"
 
-import { defaultRelayUrl, importLegacyRemotePlacements, mutateRemotePairingStore, mutateRemotePushStore, readRemotePairingStore, readRemotePushStore, onRemoteStoresWritten, watchRemotePushStore, type PairedDevice, type RemotePairingStore, type StoredKeyPair } from "./remote-pairing-store.js"
+import { defaultRelayUrl, mutateRemotePairingStore, mutateRemotePushStore, readRemotePairingStore, readRemotePushStore, onRemoteStoresWritten, watchRemotePushStore, type PairedDevice, type RemotePairingStore, type StoredKeyPair } from "./remote-pairing-store.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { HeartbeatTiming, RelayChannelSocket, RelayChannelStreams } from "../../../protocol/modules/remote/relay-channel.js"
@@ -334,7 +334,6 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
    *  their reads in the order they took them. */
   async function reloadStore(): Promise<void> {
     try {
-      await importLegacyRemotePlacements(options.userDataRoot, options.lane, projectRegistry)
       // The identity keys every project's placement id, so it loads before the list.
       if (readRemotePairingStore(options.userDataRoot, options.lane).identity !== undefined) {
         identity = await ensureRemoteIdentity(options.userDataRoot, options.lane)

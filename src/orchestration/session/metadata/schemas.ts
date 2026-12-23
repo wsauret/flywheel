@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { isAbsolute, resolve } from "node:path";
+import { AuthProfileIdSchema } from "../../../infra/platform/auth-profile-id-schema.js";
 import { ProviderRequestOptionsSchema } from "../../../infra/providers/llm/access/provider-options.js";
 import { normalizeRoleAssignments } from "../../config/retired-config-names.js";
 import { parseBriefRoleId } from "../../../protocol/auth/brief-role-id.js";
@@ -121,7 +122,7 @@ const baseFields = {
   label: Schema.String,
   shortLabel: Schema.optionalKey(Schema.String),
   lastUpdated: Schema.String,
-  authProfileId: Schema.optionalKey(NonEmptyString),
+  authProfileId: Schema.optionalKey(AuthProfileIdSchema),
   lifecycleState: SessionLifecycleStateSchema,
   /** Directory this session's tools execute in. Session metadata is the only
    *  execution-directory authority: a reader takes this value as written and
@@ -155,7 +156,6 @@ const conversationFields = {
   /** Provider-side continuation/cache token (OpenAI thread, Anthropic
    *  conversation). Adapter metadata only; never the tree key. */
   providerConversationId: Schema.optionalKey(Schema.String),
-  seedContext: Schema.optionalKey(Schema.String),
 };
 
 const chatFields = {
@@ -240,8 +240,8 @@ export const ReplayedSessionSchema = Schema.Union([
 ]);
 
 type ReplayedSessionVariant<S> = S extends { readonly kind: string } ? Omit<S, "executionCwd"> & { readonly executionCwd?: string } : never
-// Remove the historical workflow arm after 2027-10-17. Conversion and admitted
-// deletion recovery must read the previous representation before they replace it.
+// Remove the historical workflow arm after 2027-10-17. History replay reads it,
+// and so does the deletion of a chat that still links a workflow container.
 export type ReplayedSession = ReplayedSessionVariant<Session | typeof WorkflowSessionSchema.Type>
 
 /** The single-session metadata read that the session manager answers. */

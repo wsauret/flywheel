@@ -10,7 +10,8 @@ import { connectOwnedProcessBridge } from "../../../infra/owned-process-bridge.j
 import { resolveEventStoreDbFile } from "../../../infra/platform/files/paths.js"
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
 import type { AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
-import { INCREMENTAL_VACUUM_STEP_PAGES, pruneRetiredFactFamiliesThrough, pruneSupersededFactsThrough, readEventStoreSizeStats, readStoreUsage, type StoreUsage, type SupersededPlanBounds } from "../../session/persistence/storage/event-store-maintenance.js"
+import { INCREMENTAL_VACUUM_STEP_PAGES, pruneSupersededFactsThrough, readEventStoreSizeStats, readStoreUsage, type StoreUsage, type SupersededPlanBounds } from "../../session/persistence/storage/event-store-maintenance.js"
+import { eraseDeletedSessions } from "../../session/persistence/storage/deleted-session-erase.js"
 import { reclaimStoreExclusively } from "../../workspace-state/store-reclaim.js"
 import type { StorageReclaimOutcome } from "../../../protocol/store-reclaim.js"
 import { sweepIdleScratch } from "../../session/persistence/storage/session-artifacts.js"
@@ -19,15 +20,15 @@ import type { WorkerSelf } from "../../../infra/process/workers/bun-worker-rpc.j
 import { createProjectExecutionState } from "../project-state/project-execution-state.js"
 import type { ProjectStateClient } from "../project-state/project-state-client.js"
 import { connectProjectStateChannel } from "../project-state/project-state-channel.js"
-import { planFinalizedToolResultCheckpointPage } from "../../workspace-state/migrations/finalized-tool-result-checkpoints.js"
 import { runHistoryCorrectionScan } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 
 /* The jobs one maintenance Worker runs:
  *  - `startup`: the upkeep a project's open defers until its foreground is ready.
- *  - `idle-reclaim`: the superseded prune and incremental vacuum while the
- *    project runs no work, in bounded steps that stop when work starts.
- *  - `reclaim`: the Reclaim storage command's prune and full VACUUM, on a
- *    project the account has closed, so it has no state channel. */
+ *  - `idle-reclaim`: the erase of deleted chats, the superseded prune, and
+ *    the incremental vacuum while the project runs no work, in bounded steps
+ *    that stop when work starts.
+ *  - `reclaim`: the Reclaim storage command's erase, prune, and full VACUUM,
+ *    on a project the account has closed, so it has no state channel. */
 
 export type RuntimeMaintenanceWorkerInit = {
   readonly flywheel: "maintenance.init"
@@ -47,10 +48,12 @@ export type RuntimeMaintenanceWorkerInit = {
 )
 
 /** The frames the maintenance Worker posts to its owner: its log records,
- *  the store usage a project job measured last, and the reclaim's outcome. */
+ *  the store usage a project job measured last, that a project job did all its
+ *  work, and the reclaim's outcome. */
 export type RuntimeMaintenanceWorkerFrame =
   | { readonly flywheel: "maintenance.log"; readonly record: DebugLogRecordInput }
   | { readonly flywheel: "maintenance.usage"; readonly usage: StoreUsage }
+  | { readonly flywheel: "maintenance.finished" }
   | { readonly flywheel: "maintenance.reclaimed"; readonly outcome: StorageReclaimOutcome }
   | { readonly flywheel: "maintenance.planned"; readonly eventType: string; readonly through: number }
 
@@ -100,6 +103,7 @@ export async function runRuntimeMaintenanceWorker(worker: WorkerSelf, init: Runt
       // job plans none, because the idle run that follows it plans them from
       // the start of the store.
       postUsage(0)
+      post({ flywheel: "maintenance.finished" })
     },
     closeLauncher: async () => {
       try {
@@ -178,11 +182,13 @@ async function runMaintenanceWork(steps: MaintenanceSteps, directories: StartupD
 }
 
 /** Gives space back while the project runs no work (ARCH-RUNTIME-083): the
- *  superseded rows first, then the free pages, each in bounded steps through
- *  the store's one writer with a pause between steps, so a write that arrives
- *  waits out one step at most. The owner withdraws the job when work starts,
- *  which stops it at the next step. One record when the run finishes: INFO
- *  when it gave something back, DEBUG for a run that found nothing. */
+ *  deleted chats first, then the superseded rows, then the free pages, each in
+ *  bounded steps through the store's one writer. Each step is sent when the
+ *  one before it finished, so the writer's queue never holds two: a write that
+ *  arrives waits out one step at most, with no pause between steps. The owner
+ *  withdraws the job when work starts, which stops it at the next step. One record when the
+ *  run finishes: INFO when it gave something back, DEBUG for a run that found
+ *  nothing. */
 async function runIdleReclaim(
   directories: StartupDirectories,
   state: ProjectStateClient,
@@ -192,6 +198,7 @@ async function runIdleReclaim(
 ): Promise<void> {
   const started = performance.now()
   const dbPath = resolveEventStoreDbFile(directories.projectRoot)
+  const erased = await eraseDeletedSessions(directories.projectRoot, (sessionIds) => state.upkeep.eraseDeletedSessionsStep(sessionIds), signal)
   const pruned = await pruneSupersededFactsThrough(dbPath, (step) => state.upkeep.pruneSupersededStep(step.eventType, step.positions), { signal, plannedThrough, ...listeners })
   const { pageSize } = readEventStoreSizeStats(dbPath)
   let pagesFreed = 0
@@ -202,20 +209,17 @@ async function runIdleReclaim(
     // A step that frees less than it may has emptied the free list, and a
     // store not in incremental mode frees nothing at its first step.
     if (freed < INCREMENTAL_VACUUM_STEP_PAGES) break
-    await Bun.sleep(IDLE_STEP_PAUSE_MS)
   }
   const done = {
+    ...erased,
     rowsDeleted: pruned.rowsDeleted,
     payloadBytesDeleted: pruned.payloadBytesDeleted,
     bytesFreed: pagesFreed * pageSize,
     durationMs: Math.round(performance.now() - started),
   }
-  if (done.rowsDeleted > 0 || done.bytesFreed > 0) log.info("idle store reclaim done", done)
+  if (done.rowsErased > 0 || done.rowsDeleted > 0 || done.bytesFreed > 0) log.info("idle store reclaim done", done)
   else log.debug("idle store reclaim done", done)
 }
-
-/** The window between idle-reclaim steps in which a waiting write takes the lock. */
-const IDLE_STEP_PAUSE_MS = 15
 
 async function runStartupSteps(directories: StartupDirectories, launcher: LauncherScope, state: ProjectStateClient, writer: AsyncEventWriter, signal: AbortSignal): Promise<void> {
   // The state client is the reader, as in the executor, so a projection that
@@ -232,40 +236,7 @@ async function runStartupSteps(directories: StartupDirectories, launcher: Launch
     }
   }
   await runSerializedMaintenanceSteps(signal, [
-    contained("finalized tool result checkpoint maintenance failed", async () => {
-      const started = performance.now()
-      let afterRowid = 0
-      let retired = 0
-      let examined = 0
-      let longestTransactionMs = 0
-      for (;;) {
-        signal.throwIfAborted()
-        const plan = planFinalizedToolResultCheckpointPage(dbPath, afterRowid)
-        const page = await state.upkeep.retireFinalizedCheckpointPage({ afterRowid, ...plan })
-        retired += page.retired
-        examined += page.examined
-        longestTransactionMs = Math.max(longestTransactionMs, page.transactionMs)
-        afterRowid = page.afterRowid
-        if (page.complete) break
-        await Bun.sleep(15)
-      }
-      if (examined > 0) log.info("finalized tool result checkpoint maintenance done", {
-        retired, examined, longestTransactionMs, durationMs: performance.now() - started,
-      })
-    }),
-    contained("startup module maintenance failed before store maintenance", () => runModuleMaintenance("before-store", input)),
-    contained("retired event-store index drop failed", async () => {
-      const dropped = await state.upkeep.dropRetiredIndexes()
-      if (dropped > 0) log.info("retired event-store indexes dropped", { count: dropped })
-    }),
-    contained("startup event-store maintenance failed", async () => {
-      const result = await pruneRetiredFactFamiliesThrough(dbPath, (eventType) => state.upkeep.pruneRetiredFamilyChunk(eventType), signal)
-      log.info("startup event-store maintenance done", {
-        rowsDeleted: result.rowsDeleted,
-        deletedByType: Object.fromEntries(result.deletedByType.map((family) => [family.type, family.count])),
-      })
-    }),
-    contained("startup module maintenance failed after store maintenance", () => runModuleMaintenance("after-store", input)),
+    contained("startup module maintenance failed", () => runModuleMaintenance(input)),
     // The scan's payload reads run on this Worker's own connection; the
     // state Worker, the store's one writer, corrects each candidate
     // (ARCH-SUBSTRATE-048).

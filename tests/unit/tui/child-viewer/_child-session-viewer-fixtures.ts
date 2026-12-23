@@ -58,7 +58,7 @@ export function openerViewerProps(overrides: Partial<ReturnType<Parameters<typeo
     createSurface: () => viewerSurface("subagent"),
     appService: { dispatch: async () => { throw new Error("unexpected dispatch") }, query: async () => { throw new Error("unexpected query") } },
     submissions: createChatSubmissions({ lanes: { onLane: () => () => {} }, dispatch: async () => { throw new Error("unexpected send") } }),
-    compactionThreshold: () => undefined,
+    readingsOf: () => [],
     ...overrides,
   }
 }
@@ -69,7 +69,7 @@ export function viewerComposer(overrides: Partial<ViewerComposerHost> = {}): Vie
   return {
     keymap: createKeymap().keymap,
     slashCatalog: () => [
-      { id: "effort", value: "/effort", title: "Model and effort" },
+      { id: "effort", value: "/effort", title: "Effort" },
       { id: "settings", value: "/settings", title: "Settings", aliases: ["config"], footer: "/settings /config" },
       { id: "help", value: "/help", title: "Commands" },
     ],

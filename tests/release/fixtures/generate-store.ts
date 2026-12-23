@@ -4,7 +4,7 @@
  * The store is generated at run time as one shared historical workload for
  * both the baseline and candidate binaries. Conversation appends and session
  * creations use the newest shape that both binaries understand. Workflow
- * publication uses a frozen previous-shape serializer; other facts keep the
+ * publication uses a frozen serializer; other facts keep the
  * current writer's exact output. The pattern follows
  * tests/fixtures/create-tolerant-reprojection-workspace.ts.
  *
@@ -189,14 +189,14 @@ export async function generateFixtureWorkspace(workDir: string, workload: Fixtur
     }
     const giantUpdatedMs = baseMs - 60 * 1000
     await writeChatSession(store, writer, projectRoot, GIANT_SESSION_ID, GIANT_SESSION_NAME, giantUpdatedMs, giant)
-    sessionIds.push(GIANT_SESSION_ID, ...await writeWorkflowFamily(store, writer, projectRoot, baseMs, {
+    sessionIds.push(GIANT_SESSION_ID, await writeWorkflowFamily(store, writer, projectRoot, baseMs, {
       id: "fixture-reconciliation",
       parentName: RECONCILIATION_PARENT_NAME,
       parentMarker: RECONCILIATION_PARENT_MARKER,
       childDescription: "Reconciliation child",
       childCount: RECONCILIATION_CHILD_COUNT,
       historyToolCalls: 0,
-    }), ...await writeWorkflowFamily(store, writer, projectRoot, baseMs - 2 * 60 * 1000, {
+    }), await writeWorkflowFamily(store, writer, projectRoot, baseMs - 2 * 60 * 1000, {
       id: "fixture-history-heavy",
       parentName: "History-heavy parent",
       parentMarker: "History-heavy fixture",
@@ -228,7 +228,7 @@ export async function generateFixtureWorkspace(workDir: string, workload: Fixtur
 }
 
 interface WorkflowFamily {
-  /** Prefix of the parent and child session ids. */
+  /** Prefix of the parent session id and the workflow ids. */
   id: string
   parentName: string
   parentMarker: string
@@ -239,17 +239,17 @@ interface WorkflowFamily {
   historyToolCalls: number
 }
 
-/** One chat parent that launched workflows, half of them finished. Each child
- *  points back at its launching tool call on the parent. */
+/** Writes one chat parent that launched workflows, half of them finished, and
+ *  returns its session id. Each workflow points back at its launching tool call
+ *  on the parent. */
 async function writeWorkflowFamily(
   store: ReturnType<typeof createSqliteEventStore>,
   writer: AsyncEventWriter,
   projectRoot: string,
   updatedMs: number,
   family: WorkflowFamily,
-): Promise<readonly string[]> {
+): Promise<string> {
   const parentSessionId = `${family.id}-parent`
-  const sessionIds = [parentSessionId]
   await writeChatSession(
     store,
     writer,
@@ -269,19 +269,18 @@ async function writeWorkflowFamily(
     output: `history-${call}`,
   })))
   for (let index = 0; index < family.childCount; index++) {
-    const childSessionId = `${family.id}-child-${index}`
-    sessionIds.push(childSessionId)
     const description = `${family.childDescription} ${index}`
     store.appendBatch(historicalWorkflowPublicationFacts({
-      childSessionId,
+      workflowId: `${family.id}-child-${index}`,
       parentSessionId,
+      parentConversationId: chatConversationId(parentSessionId),
       description,
       projectRoot,
       timestamp: Date.now(),
       completed: index % 2 === 0,
     }))
   }
-  return sessionIds
+  return parentSessionId
 }
 
 /** One completed foreground tool call recorded beside a conversation. */
@@ -379,6 +378,10 @@ function toolResultFact(toolUseId: string, output: string): SessionFact {
   return fact
 }
 
+function chatConversationId(sessionId: string): string {
+  return `${sessionId}-conversation`
+}
+
 async function writeChatSession(
   store: ReturnType<typeof createSqliteEventStore>,
   writer: AsyncEventWriter,
@@ -388,7 +391,7 @@ async function writeChatSession(
   updatedMs: number,
   messages: readonly ConversationMessage[],
 ): Promise<void> {
-  const conversationId = `${sessionId}-conversation`
+  const conversationId = chatConversationId(sessionId)
   const lastUpdated = new Date(updatedMs).toISOString()
   store.append({
     aggregateId: `session:${sessionId}`,

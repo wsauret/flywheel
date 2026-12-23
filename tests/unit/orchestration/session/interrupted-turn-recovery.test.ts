@@ -326,13 +326,7 @@ describe("a turn a dead process left unfinished", () => {
       writer: asAsyncEventWriter(ctx.store),
     });
     try {
-      // The shape a 2026-09-04 binary wrote: no conversation, tool name,
-      // budget flag, or ordinal. No current contract can finish it.
-      await checkpointWriter.putInFlight("finalized-tool-result", "legacy", {
-        toolUseId: "legacy",
-        content: [{ type: "text", text: "from an older binary" }],
-        outcome: "ok",
-      });
+      await checkpointWriter.putInFlight("finalized-tool-result", `${ctx.conversationId}:unknown`, { version: 999, toolUseId: "unknown" });
       await checkpointFinalizedToolResult(checkpointWriter, {
         conversationId: ctx.conversationId,
         toolUseId: "t1",
@@ -357,7 +351,7 @@ describe("a turn a dead process left unfinished", () => {
 
     expect(ctx.store.read({ aggregateId: `session:${ctx.sessionId}`, types: ["tool.result.recorded"] })
       .map((fact) => fact.payload.toolUseId)).toEqual(["t1"]);
-    expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result").map((row) => row.key)).toEqual(["legacy"]);
+    expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result").map((row) => row.key)).toEqual([`${ctx.conversationId}:unknown`]);
   });
 
   it("recovers finalized checkpoints in registration order before interruption history", async () => {
@@ -433,10 +427,12 @@ describe("a turn a dead process left unfinished", () => {
     recordToolCall("read_file", "t1");
     recordToolResult("t1");
     ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:t1`, {
+      version: 2,
       conversationId: ctx.conversationId,
       toolUseId: "t1",
       toolName: "read_file",
       budgetExempt: true,
+      turnBudgetChars: 200_000,
       registrationOrdinal: 0,
       content: [{ type: "text", text: "durable model result" }],
       outcome: "ok",
@@ -463,10 +459,12 @@ describe("a turn a dead process left unfinished", () => {
     await writer.commitUserTurn(userMessage("inspect nested work"));
     const large = "nested exact output\n".repeat(180);
     ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:nested-result`, {
+      version: 2,
       conversationId: ctx.conversationId,
       toolUseId: "nested-result",
       toolName: "nested",
       budgetExempt: false,
+      turnBudgetChars: 200_000,
       registrationOrdinal: 0,
       parentToolUseId: "parent-tool",
       modelRequestId: "request-1",

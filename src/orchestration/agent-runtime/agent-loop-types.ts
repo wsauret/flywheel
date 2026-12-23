@@ -10,7 +10,7 @@ import type { CommittedTree } from "../session/conversation/conversation-project
 import type { HandoffRejection, HandoffToolSchema } from "./tools/sessions/handoff-tool-schema.js";
 import type { InputSource, LogicalTurnStartedContext, TurnEndedContext, TurnParkedContext } from "../../infra/substrate/events/agent-loop-events.js";
 import type { ProviderRequestAuditWriter } from "./llm/provider-request-audit.js";
-import type { UsageSettlement } from "../session/history/usage-settlement.js";
+import type { UsageSettlementContext } from "./request/usage/attempt-settlement.js";
 import type { BackgroundExecutionOwner } from "./background-execution/background-execution-owner.js";
 import type { AfterToolCallHook } from "./loop/tool-calls/agent-loop-tools.js";
 import type { CacheRetention, ServingAttempt, StreamEvent, TurnModelClient } from "./llm/types.js";
@@ -149,7 +149,8 @@ interface AgentLoopLifecycle {
   onCompactionContinuation?: () => void | Promise<void>;
   onTurnEnded?: (ctx: TurnEndedContext) => void | Promise<void>;
   /** Fires after each tool batch settles, before the loop drains queued input:
-   *  a runtime notice enqueued here reaches the next request with the batch's results. */
+   *  a runtime notice enqueued here reaches the next request with the batch's results.
+   *  It does not fire in the save round of a planned compaction. */
   onToolBatchSettled?: () => void | Promise<void>;
   /** Fires after the loop installs its input wait reservation. Distinct from
    *  onTurnEnded, which fires for both the 'continue' and 'park' branches;
@@ -159,8 +160,9 @@ interface AgentLoopLifecycle {
   /** Symmetric with onTurnParked: fires immediately after the input wait
    *  returns non-null input that the loop will consume. Bridge layers
    *  translate this into `agent.turn.resumed` on the event bus, which drives
-   *  the idle → streaming transition on the entry. */
-  onTurnResumed?: () => void;
+   *  the idle → streaming transition on the entry. The loop consumes the
+   *  input once a returned promise settles. */
+  onTurnResumed?: () => void | Promise<void>;
   /** Brackets an account login wait outside the provider stream lifetime. */
   onLoginWait?: (waiting: boolean) => void;
   /** Fires when the loop consumes a queued/resumed message as a new logical
@@ -305,14 +307,7 @@ export interface AgentLoopOptions {
     retire(requestId: string): void;
   };
   sessionEventWriter?: SessionFactWriter;
-  usageSettlement?: {
-    readonly settlement: UsageSettlement;
-    readonly profileId: string;
-    readonly budgetStreamId: string;
-    readonly identity: Parameters<UsageSettlement["begin"]>[0]["identity"];
-    readonly workflowAttemptId?: string;
-    readonly parentToolUseId?: string;
-  };
+  usageSettlement?: UsageSettlementContext;
   /** The shared runtime event store; tools writing non-session aggregates
    *  funnel through its single writer lane instead of opening a connection. */
   sessionEventStore?: AsyncEventStateReadSurface;

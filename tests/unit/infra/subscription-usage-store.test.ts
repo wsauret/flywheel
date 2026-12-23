@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { createSubscriptionUsageStore } from "../../../src/infra/providers/llm/usage/subscription-usage-store.js";
 import { subscriptionUsageAuthorityDbFile } from "../../../src/infra/platform/files/paths.js";
 import { SubscriptionUsageSpendSourceSchema, type SubscriptionUsageReport } from "../../../src/infra/providers/llm/usage/subscription-usage.js";
-import { CREATE_USAGE_LEDGER } from "../../../src/infra/providers/llm/usage/usage-authority-codec.js";
+import { initializeUsageLedger } from "../../../src/infra/providers/llm/usage/usage-authority-codec.js";
 import { createUsageAuthority } from "../../../src/infra/providers/llm/usage/usage-authority.js";
 
 const roots: string[] = [];
@@ -43,7 +43,7 @@ function makeStore(now = 1_700_000_000_000) {
 }
 
 describe("subscription usage authority", () => {
-  test.each(["record", "completeFetch"] as const)("%s updates report evidence without writing legacy current rows", (method) => {
+  test.each(["record", "completeFetch"] as const)("%s updates report evidence", (method) => {
     const { store, now } = makeStore();
     const db = new Database(store.dbFile);
     try {
@@ -64,7 +64,6 @@ describe("subscription usage authority", () => {
         expect(store.revision()).toBe(revision + index + 1);
         expect(store.threshold(observation, "premium_interactions", 75)).toMatchObject({ lastValue: 100 - remaining, armed: remaining !== 0 });
         expect(store.alerts(observation).map(({ threshold }) => threshold)).toEqual(index === 0 ? [] : [75]);
-        expect(db.query<{ count: number }, []>("select count(*) as count from subscription_usage_current").get()?.count).toBe(0);
         if (claim !== undefined) expect(db.query<{ lease_expires_at: number }, []>("select lease_expires_at from subscription_usage_fetch_leases").get()?.lease_expires_at).toBe(0);
       }
     } finally {
@@ -88,29 +87,6 @@ describe("subscription usage authority", () => {
     expect(resumed).toEqual(prepared);
     if (resumed.kind !== "prepared") throw new Error("reset checkpoint did not reopen");
     expect(reopened.completeReset(resumed.checkpoint)).toBe(true);
-    reopened.dispose();
-  });
-
-  test("migrates a version 5 authority before persisting reset evidence", () => {
-    const { root, store } = makeStore();
-    const committed = store.record(report(1_700_000_000_123, 42));
-    store.dispose();
-    const legacy = new Database(subscriptionUsageAuthorityDbFile(root));
-    legacy.exec("update subscription_usage_authority set protocol_version = 5; drop table if exists subscription_usage_reset_in_flight; alter table subscription_usage_snapshots drop column reset_credits_json");
-    legacy.close();
-
-    const migrated = createUsageAuthority({ profileDir: root, profileId: root });
-    expect(migrated.current(committed.snapshot)?.metrics).toEqual(committed.snapshot.metrics);
-    const resetReport = { ...report(1_700_000_000_124, 0), providerId: "chatgpt", instanceId: "chat", identity: "chat-user", resetCredits: { availableCount: 1, credits: [{ id: "credit", resetType: "codex_rate_limits", status: "available", expiresAtMs: 1_800_000_000_000 }] } } as const;
-    migrated.record(resetReport);
-    migrated.dispose();
-
-    const hinted = new Database(subscriptionUsageAuthorityDbFile(root));
-    hinted.exec("update subscription_usage_snapshots set reset_credits_json = json_set(reset_credits_json, '$.applicableCount', 0) where reset_credits_json != 'null'");
-    hinted.close();
-
-    const reopened = createUsageAuthority({ profileDir: root, profileId: root });
-    expect(reopened.current(resetReport)?.resetCredits).toEqual(resetReport.resetCredits);
     reopened.dispose();
   });
 
@@ -149,7 +125,7 @@ describe("subscription usage authority", () => {
     store.dispose();
   });
 
-  test("preserves allowance mode and decodes legacy metrics as unclassified", () => {
+  test("preserves the allowance mode of a metric", () => {
     const { store } = makeStore();
     const observedAtMs = 1_700_000_000_123;
     const committed = store.record({
@@ -158,11 +134,6 @@ describe("subscription usage authority", () => {
     });
     expect(committed.snapshot.metrics[0]?.allowanceMode).toBe("finite");
     expect(store.history(committed.snapshot, ALL_HISTORY)[0]?.metrics[0]?.allowanceMode).toBe("finite");
-
-    const db = new Database(store.dbFile);
-    db.query("update subscription_usage_snapshots set metrics_json = $metrics").run({ $metrics: JSON.stringify([{ metricKey: "ai_credits", label: "AI Credits", scope: { kind: "account" }, rank: 0, timing: { kind: "unavailable" }, used: { kind: "count", value: 1, unit: "AI Credits", provenance: "provider", precision: "exact" } }]) });
-    db.close();
-    expect(store.current(committed.snapshot)?.metrics[0]?.allowanceMode).toBe("unclassified");
     store.dispose();
   });
 
@@ -384,109 +355,17 @@ describe("subscription usage authority", () => {
     store.dispose();
   });
 
-  test("evolves old-shape v2 state in place and preserves exact rows", () => {
-    const now = 1_700_000_000_000;
-    const { root, store } = makeStore(now);
-    const account = { providerId: "github_copilot", instanceId: "account-a", identity: "example-user" } as const;
-    store.record(report(now - 1, 20, "cycle"), [90]);
-    store.record(report(now, 10, "cycle"), [90]);
-    const lease = store.claimFetch(account, { nowMs: now, leaseMs: 10_000, owner: "legacy-owner" });
-    expect(lease.kind).toBe("won");
-    store.dispose();
-
-    const v2File = subscriptionUsageAuthorityDbFile(root);
-    const legacy = new Database(v2File);
-    legacy.exec("alter table subscription_usage_snapshots drop column spend_sources_json; alter table subscription_usage_history drop column spend_sources_json; alter table subscription_usage_alerts drop column project_root");
-    legacy.close();
-
-    const evolved = createSubscriptionUsageStore({ profileDir: root, now: () => now });
-    const key = evolved.accountKey(account);
-    expect(evolved.current(key)?.spendSources).toEqual([]);
-    expect(evolved.history(key, ALL_HISTORY)[0]?.spendSources).toEqual([]);
-    expect(evolved.thresholds(key)).toHaveLength(1);
-    expect(evolved.alerts(key)).toHaveLength(1);
-    expect(evolved.claimFetch(key, { nowMs: now, owner: "other" }).kind).toBe("lost");
-    evolved.dispose();
-
-    const source = new Database(v2File);
-    expect(source.query<{ protocol_version: number }, []>("select protocol_version from subscription_usage_authority").get()?.protocol_version).toBe(7);
-    expect(source.query<{ spend_sources_json: string }, []>("select spend_sources_json from subscription_usage_snapshots").get()?.spend_sources_json).toBe("[]");
-    expect(source.query<{ spend_sources_json: string }, []>("select spend_sources_json from subscription_usage_history").get()?.spend_sources_json).toBe("[]");
-    expect(source.query<{ project_root: string | null }, []>("select project_root from subscription_usage_alerts").get()?.project_root).toBeNull();
-    source.exec(`
-      insert into subscription_usage_snapshots (provider_id, instance_id, subject_digest, label, plan, tier, provider_status, observed_at, reader_generation, metrics_json)
-      select provider_id, instance_id, 'legacy-writer', label, plan, tier, provider_status, observed_at, reader_generation, metrics_json from subscription_usage_snapshots limit 1;
-      insert into subscription_usage_history (provider_id, instance_id, subject_digest, hour_start, label, plan, tier, provider_status, metrics_json, observed_at, reader_generation)
-      select provider_id, instance_id, 'legacy-writer', hour_start, label, plan, tier, provider_status, metrics_json, observed_at, reader_generation from subscription_usage_history limit 1
-    `);
-    expect(source.query<{ spend_sources_json: string }, []>("select spend_sources_json from subscription_usage_snapshots where subject_digest = 'legacy-writer'").get()?.spend_sources_json).toBe("[]");
-    expect(source.query<{ spend_sources_json: string }, []>("select spend_sources_json from subscription_usage_history where subject_digest = 'legacy-writer'").get()?.spend_sources_json).toBe("[]");
-    source.close();
-    expect(existsSync(join(root, "subscription-usage-authority-v3.sqlite"))).toBe(false);
-  });
-
-  test("migrates provider-owned metric identities and preserves unknown names", () => {
-    const now = 1_700_000_000_000;
-    const { root, store } = makeStore(now);
-    const accounts = [
-      { providerId: "chatgpt", instanceId: "chat", identity: "chat-user" },
-      { providerId: "opencode_go", instanceId: "go", identity: "go-user" },
-      { providerId: "github_copilot", instanceId: "copilot", identity: "copilot-user" },
-      { providerId: "supergrok", instanceId: "grok", identity: "grok-user" },
-    ] as const;
-    for (const account of accounts) store.record({ ...account, providerStatus: "ok", observedAtMs: now, metrics: [{ metricKey: "placeholder", label: "Placeholder", scope: { kind: "account" }, rank: 0, timing: { kind: "unavailable" }, usedFraction: 0 }] });
-    store.dispose();
-
-    const legacyMetrics = (names: readonly string[]) => JSON.stringify(names.map((name) => ({ name, usedFraction: 0 })));
-    const source = new Database(subscriptionUsageAuthorityDbFile(root));
-    source.exec("update subscription_usage_authority set protocol_version = 4");
-    const update = source.query("update subscription_usage_snapshots set metrics_json = ? where provider_id = ?");
-    source.exec("delete from subscription_usage_history");
-    update.run(legacyMetrics(["Primary window", "Secondary window", "reviews:primary_window", "reviews:secondary_window", "Odd / Meter"]), "chatgpt");
-    update.run(legacyMetrics(["Rolling", "Weekly", "Monthly"]), "opencode_go");
-    update.run(legacyMetrics(["Premium interactions", "AI Credits"]), "github_copilot");
-    update.run(legacyMetrics(["Credits", "product:GrokBuild", "Monthly"]), "supergrok");
-    source.close();
-
-    const migrated = createSubscriptionUsageStore({ profileDir: root, now: () => now });
-    expect(migrated.current(accounts[0])?.metrics).toEqual([
-      expect.objectContaining({ metricKey: "primary_window", scope: { kind: "account" }, rank: 0 }),
-      expect.objectContaining({ metricKey: "secondary_window", scope: { kind: "account" }, rank: 1 }),
-      expect.objectContaining({ metricKey: "reviews:primary_window", scope: { kind: "feature", featureKey: "reviews" }, rank: 2 }),
-      expect.objectContaining({ metricKey: "reviews:secondary_window", scope: { kind: "feature", featureKey: "reviews" }, rank: 3 }),
-      expect.objectContaining({ metricKey: "legacy:Odd%20%2F%20Meter", scope: { kind: "account" }, rank: 4 }),
-    ]);
-    expect(migrated.current(accounts[1])?.metrics.map(({ metricKey }) => metricKey)).toEqual(["rolling", "weekly", "monthly"]);
-    expect(migrated.current(accounts[2])?.metrics.map(({ metricKey }) => metricKey)).toEqual(["premium_interactions", "ai_credits"]);
-    expect(migrated.current(accounts[3])?.metrics).toEqual([
-      expect.objectContaining({ metricKey: "credits", scope: { kind: "account" } }),
-      expect.objectContaining({ metricKey: "product:GrokBuild", scope: { kind: "feature", featureKey: "GrokBuild" } }),
-      expect.objectContaining({ metricKey: "monthly", scope: { kind: "account" } }),
-    ]);
-    migrated.dispose();
-  });
-
-  test("fails strict reads for malformed spend sources after old-shape v2 evolution", () => {
-    const now = 1_700_000_000_000;
-    const { root, store } = makeStore(now);
-    store.record(report(now, 10, "cycle"));
-    store.dispose();
-
-    const v2File = subscriptionUsageAuthorityDbFile(root);
-    const legacy = new Database(v2File);
-    legacy.exec("alter table subscription_usage_snapshots drop column spend_sources_json; alter table subscription_usage_history drop column spend_sources_json");
-    legacy.close();
-
-    const evolved = createSubscriptionUsageStore({ profileDir: root, now: () => now });
-    evolved.dispose();
-    const malformed = new Database(v2File);
-    malformed.exec("update subscription_usage_snapshots set spend_sources_json = '{}'");
-    malformed.close();
-
-    const reopened = createSubscriptionUsageStore({ profileDir: root, now: () => now });
-    expect(() => reopened.current({ providerId: "github_copilot", instanceId: "account-a", identity: "example-user" })).toThrow();
-    reopened.dispose();
-    expect(existsSync(join(root, "subscription-usage-authority-v3.sqlite"))).toBe(false);
+  test("fails strict reads for malformed spend sources", () => {
+    const { store } = makeStore();
+    try {
+      store.record(report(1_700_000_000_000, 10, "cycle"));
+      const malformed = new Database(store.dbFile);
+      malformed.exec("update subscription_usage_snapshots set spend_sources_json = '{}'");
+      malformed.close();
+      expect(() => store.current(ACCOUNT)).toThrow("Malformed subscription usage authority");
+    } finally {
+      store.dispose();
+    }
   });
 
   test("fails closed on a foreign profile database", () => {
@@ -530,7 +409,7 @@ describe("subscription usage authority", () => {
     const now = 1_700_000_000_000;
     const { store } = makeStore(now);
     const ledger = new Database(store.dbFile);
-    ledger.exec(CREATE_USAGE_LEDGER);
+    initializeUsageLedger(ledger);
     ledger.query("insert into usage_ledger (attempt_id, occurred_at_ms, profile_id, attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, price_available, estimated_usd, entry_json) values ('old-attempt', 0, 'profile', 'unattributed', null, null, 'direct_api', 'credential', 'model', 'real_spend', 0, 0, 0, 0, 0, 0, null, '{}')").run();
     ledger.close();
     const old = now - 90 * 24 * HOUR_MS - HOUR_MS;

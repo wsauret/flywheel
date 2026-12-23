@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Redacted, Schema } from "effect";
 
-import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js";
-import { importLegacyRemotePlacements, mutateRemotePairingStore, mutateRemotePushStore, readRemotePairingStore, readRemotePushStore } from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js";
+import { mutateRemotePairingStore, mutateRemotePushStore, readRemotePairingStore } from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js";
 import { ensureRemoteIdentity, remoteIdentityFrom } from "../../../../../src/orchestration/modules/remote/pairing/remote-identity.js";
-import { asKeyPair, keyDigest, toBase64Url } from "../../../../../src/protocol/modules/remote/relay-protocol.js";
+import { keyDigest, toBase64Url } from "../../../../../src/protocol/modules/remote/relay-protocol.js";
 
 const ReleaseBase64Url = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/));
 const ReleaseKeyPair = Schema.Struct({ publicKey: ReleaseBase64Url, privateKey: ReleaseBase64Url });
@@ -49,6 +48,7 @@ describe("remote pairing store", () => {
       const store = readRemotePairingStore(root, "installed");
       expect(store.identity?.publicKey).toBeDefined();
       expect(store.vapid?.publicKey).toBeDefined();
+      await mutateRemotePushStore(root, () => {});
       const path = join(root, "auth", "remote.json");
       if (process.platform !== "win32") {
         expect(statSync(path).mode & 0o077).toBe(0);
@@ -84,43 +84,6 @@ describe("remote pairing store", () => {
       expect((await remoteIdentityFrom(revoked)).runtimeId).toBe(identity.runtimeId);
     }));
 
-  test.each(["installed", "dev"] as const)("imports each version-1 %s placement once and current writes omit placements", (lane) =>
-    withUserData(async (root) => {
-      await ensureRemoteIdentity(root, lane);
-      const path = join(root, "auth", lane === "installed" ? "remote.json" : "remote-dev.json");
-      const persisted = JSON.parse(readFileSync(path, "utf8"));
-      // The registry forgets a project whose directory is gone, so each
-      // placement names a directory that exists.
-      const projectDirectory = (name: string): string => {
-        mkdirSync(join(root, "work", name), { recursive: true });
-        return realpathSync(join(root, "work", name));
-      };
-      const flywheel = projectDirectory("flywheel");
-      const other = projectDirectory("other");
-      persisted.version = 1;
-      persisted.placements = [
-        { projectRoot: flywheel, projectLabel: "flywheel", lastAttachedAt: 5 },
-        { projectRoot: other, projectLabel: "other", lastAttachedAt: 6 },
-      ];
-      await Bun.write(path, JSON.stringify(persisted));
-      const registry = createAccountProjectRegistry({ userDataRoot: root });
-      try {
-        await Promise.all([
-          importLegacyRemotePlacements(root, lane, registry),
-          importLegacyRemotePlacements(root, lane, registry),
-        ]);
-        expect((await registry.list()).map(({ projectRoot, label, lastAttachedAt }) => ({ projectRoot, label, lastAttachedAt }))).toEqual([
-          { projectRoot: flywheel, label: "flywheel", lastAttachedAt: 5 },
-          { projectRoot: other, label: "other", lastAttachedAt: 6 },
-        ]);
-        await mutateRemotePairingStore(root, lane, () => {});
-        expect(JSON.parse(readFileSync(path, "utf8"))).not.toHaveProperty("placements");
-        expect((await remoteIdentityFrom(readRemotePairingStore(root, lane))).runtimeId).toBeDefined();
-      } finally {
-        await registry.dispose();
-      }
-    }));
-
   test("refuses a malformed store instead of starting over", () =>
     withUserData(async (root) => {
       const path = join(root, "auth", "remote.json");
@@ -147,104 +110,26 @@ describe("remote pairing store", () => {
       expect(readRemotePairingStore(root, "dev").vapid).toBeUndefined();
     }));
 
-  test("adopts the previous lane's VAPID key before generating one for another lane", () =>
+  test.each(["installed", "dev"] as const)("a %s store that v0.1.1 wrote, with a push subscription on its device, keeps its phone and its keys", (lane) =>
     withUserData(async (root) => {
-      await ensureRemoteIdentity(root, "dev");
-      const previous = JSON.parse(readFileSync(join(root, "auth", "remote-dev.json"), "utf8"));
-      previous.version = 2;
-      const pair = asKeyPair(await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]));
-      previous.vapid = {
-        publicKey: toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))),
-        privateKey: toBase64Url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey))),
-      };
-      const subscription = { endpoint: "https://push.test/adopted", expirationTime: null, keys: { p256dh: "key", auth: "auth" } };
-      previous.devices = [{ id: "phone", label: "Phone", publicKey: "AAAA", pairedAt: 1, pushSubscription: subscription }];
-      // A version-2 lane is the only credential file an existing installation has.
-      const otherRoot = mkdtempSync(join(tmpdir(), "flywheel-remote-legacy-"));
-      try {
-        mkdirSync(join(otherRoot, "auth"), { mode: 0o700 });
-        await Bun.write(join(otherRoot, "auth", "remote-dev.json"), JSON.stringify(previous));
-        await ensureRemoteIdentity(otherRoot, "installed");
-        expect(readRemotePairingStore(otherRoot, "installed").vapid?.publicKey).toBe(previous.vapid.publicKey);
-        expect(JSON.parse(readFileSync(join(otherRoot, "auth", "remote-push.json"), "utf8")).subscriptions).toEqual({ phone: subscription });
-        await ensureRemoteIdentity(otherRoot, "dev");
-        expect(readRemotePairingStore(otherRoot, "installed").vapid?.publicKey).toBe(previous.vapid.publicKey);
-        expect(JSON.parse(readFileSync(join(otherRoot, "auth", "remote-dev.json"), "utf8"))).not.toHaveProperty("vapid");
-        expect(Redacted.value(readRemotePairingStore(otherRoot, "installed").vapid!.privateKey)).toBe(previous.vapid.privateKey);
-      } finally { rmSync(otherRoot, { recursive: true, force: true }); }
-    }));
-
-  test.each([1, 2] as const)("converts version-%s subscriptions once without letting dev strip installed credentials", (version) =>
-    withUserData(async (root) => {
-      await ensureRemoteIdentity(root, "installed");
-      await ensureRemoteIdentity(root, "dev");
-      const installedPath = join(root, "auth", "remote.json");
-      const devPath = join(root, "auth", "remote-dev.json");
-      const installed = JSON.parse(readFileSync(installedPath, "utf8"));
-      const dev = JSON.parse(readFileSync(devPath, "utf8"));
-      const device = { id: "phone", label: "installed phone", publicKey: "AAAA", pairedAt: 1 };
-      const installedSubscription = { endpoint: "https://push.test/installed", expirationTime: null, keys: { p256dh: "key", auth: "auth" } };
-      const devSubscription = { ...installedSubscription, endpoint: "https://push.test/dev" };
-      installed.version = version;
-      dev.version = version;
-      installed.devices = [{ ...device, pushSubscription: installedSubscription }];
-      dev.vapid = installed.vapid;
-      dev.devices = [{ ...device, label: "dev phone", pushSubscription: devSubscription }];
-      await Bun.write(installedPath, JSON.stringify(installed));
-      await Bun.write(devPath, JSON.stringify(dev));
-      rmSync(join(root, "auth", "remote-push.json"), { force: true });
-      await ensureRemoteIdentity(root, "dev");
-      const shared = JSON.parse(readFileSync(installedPath, "utf8"));
-      const lane = JSON.parse(readFileSync(devPath, "utf8"));
-      expect(shared).toEqual(installed);
-      expect(JSON.parse(readFileSync(join(root, "auth", "remote-push.json"), "utf8")).subscriptions).toEqual({ phone: installedSubscription });
-      expect(lane.devices).toEqual([{ ...device, label: "dev phone" }]);
-      expect(lane.identity).toEqual(dev.identity);
-      await mutateRemotePushStore(root, (store) => { store.subscriptions.delete("phone"); });
-      await ensureRemoteIdentity(root, "dev");
-      expect(readRemotePushStore(root).subscriptions).toEqual(new Map());
-      expect(JSON.parse(readFileSync(installedPath, "utf8"))).toEqual(installed);
-      await ensureRemoteIdentity(root, "installed");
-      expect(decodeReleaseV2(JSON.parse(readFileSync(installedPath, "utf8"))).devices).toEqual([device]);
-    }));
-
-  test.each(["installed", "dev"] as const)("keeps %s writes readable by the installed release's version-2 schema", (lane) =>
-    withUserData(async (root) => {
-      const subscription = { endpoint: "https://push.test/phone", expirationTime: null, keys: { p256dh: "key", auth: "auth" } };
-      const device = { id: "phone", label: "Phone", publicKey: "AAAA", pairedAt: 1, pushSubscription: subscription };
-      mkdirSync(join(root, "auth"), { mode: 0o700 });
-      await Bun.write(join(root, "auth", "remote.json"), JSON.stringify({ version: 2, devices: [device] }));
       await ensureRemoteIdentity(root, lane);
-      const installed = decodeReleaseV2(JSON.parse(readFileSync(join(root, "auth", "remote.json"), "utf8")));
-      expect(installed.vapid).toBeDefined();
-      expect(installed.devices[0]?.pushSubscription).toEqual(lane === "dev" ? subscription : undefined);
-      expect(readRemotePushStore(root).subscriptions).toEqual(new Map([["phone", subscription]]));
-      await mutateRemotePairingStore(root, lane, (store) => {
-        store.devices = [device];
-      });
-      const persisted = JSON.parse(readFileSync(join(root, "auth", lane === "installed" ? "remote.json" : "remote-dev.json"), "utf8"));
-      expect(decodeReleaseV2(persisted).devices[0]?.pushSubscription).toEqual(subscription);
-    }));
-
-  test.each(["matching", "distinct"] as const)("converts a dev-only subscription with a %s previous key", (key) =>
-    withUserData(async (root) => {
-      await ensureRemoteIdentity(root, "dev");
-      const path = join(root, "auth", "remote-dev.json");
-      const previous = JSON.parse(readFileSync(path, "utf8"));
-      previous.version = 2;
-      const device = {
-        id: "phone", label: "Phone", publicKey: "AAAA", pairedAt: 1,
-        pushSubscription: { endpoint: "https://push.test/dev", expirationTime: null, keys: { p256dh: "key", auth: "auth" } },
-      };
-      previous.devices = [device];
-      const sharedKey = readRemotePairingStore(root, "installed").vapid!;
-      previous.vapid = key === "matching"
-        ? { publicKey: sharedKey.publicKey, privateKey: Redacted.value(sharedKey.privateKey) }
-        : { publicKey: "different", privateKey: "different" };
+      const path = join(root, "auth", lane === "installed" ? "remote.json" : "remote-dev.json");
+      const phone = { id: "phone", label: "Phone", publicKey: "AAAA", pairedAt: 1 };
+      const pushSubscription = { endpoint: "https://push.test/phone", expirationTime: null, keys: { p256dh: "key", auth: "auth" } };
+      // Each lane of v0.1.1 kept its own VAPID key.
+      const vapid = { publicKey: "lane-key", privateKey: "lane-private" };
+      const previous = decodeReleaseV2({ ...JSON.parse(readFileSync(path, "utf8")), vapid, devices: [{ ...phone, pushSubscription }] });
       await Bun.write(path, JSON.stringify(previous));
-      rmSync(join(root, "auth", "remote-push.json"), { force: true });
-      await ensureRemoteIdentity(root, "dev");
-      expect(JSON.parse(readFileSync(join(root, "auth", "remote-push.json"), "utf8")).subscriptions).toEqual(key === "matching" ? { phone: device.pushSubscription } : {});
-      expect(decodeReleaseV2(JSON.parse(readFileSync(path, "utf8"))).devices).toEqual([{ id: "phone", label: "Phone", publicKey: "AAAA", pairedAt: 1 }]);
+
+      const identity = await ensureRemoteIdentity(root, lane);
+
+      const store = readRemotePairingStore(root, lane);
+      expect(store.devices).toEqual([phone]);
+      expect(store.vapid?.publicKey).toBe("lane-key");
+      expect(toBase64Url(identity.publicKey)).toBe(previous.identity!.publicKey);
+      // The write drops the retired field and decodes in that release too, so a rollback keeps the phones.
+      const tablet = { id: "tablet", label: "Tablet", publicKey: "BBBB", pairedAt: 2 };
+      await mutateRemotePairingStore(root, lane, (current) => { current.devices.push(tablet); });
+      expect(decodeReleaseV2(JSON.parse(readFileSync(path, "utf8"))).devices).toStrictEqual([phone, tablet]);
     }));
 });

@@ -32,11 +32,11 @@ describe("capability module regression baseline", () => {
   });
 
   test("characterizes the production workflow observer chain", async () => {
-    const context = { getBudgetInfo: async () => ({ remainingCalls: 4, remainingTokens: 9_999 }), getContextPercent: async () => 61 };
+    const context = { getBudgetInfo: async () => ({ remainingCalls: 4, remainingTokens: 9_999 }), getContextUse: async () => ({ promptTokens: 61_000, contextWindow: 200_000, compactionTriggerTokens: 100_000, resets: 0 }), capabilities: () => true };
     const chain = createObserverChain(composeFirstPartyModules().observers.flatMap((declaration) =>
       declaration.seam === "workflow" ? [declaration.observer(context)] : []));
     const budget = expect.stringContaining("Workflow budget running low: 4 attempts and 9999 tokens remain. This agent can finish, but no attempt starts after the budget runs out. Prioritize completing your brief efficiently.");
-    const pressure = expect.stringContaining("Context is filling up. Be concise in your responses and tool usage to preserve context space.");
+    const pressure = expect.stringContaining("Your context holds about 61,000 tokens and resets at about 100,000.");
     expect(await chain.onBatchSettled()).toEqual([budget, pressure]);
     expect(await chain.onBatchSettled()).toEqual([]);
     chain.reset();

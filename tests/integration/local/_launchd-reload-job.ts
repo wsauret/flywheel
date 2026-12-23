@@ -42,7 +42,6 @@ const platform: AccountServicePlatform = {
   command: [config.executable],
   launcher: undefined,
   names: { ...SERVICE_NAMES.installed, launchd: config.labels.service, reloadHelper: config.labels.helper },
-  retired: [],
   runCommand: async (command) => {
     const child = Bun.spawn([...command], { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true })
     const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])

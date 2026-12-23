@@ -4,6 +4,7 @@ import type { ChildRow, ChildSessionControl, ChildStatus } from "../../../sessio
 import type { ChildStopAnswer } from "../../../module-contract/module-seams.js";
 import type { BackgroundWorkRegistry } from "../../../session/control/background-work/background-work.js";
 import type { BackgroundOutputRequest, BackgroundProcessRecord } from "../../../session/control/background-work/background-work-processes.js";
+import { NEW_COMMAND_SECONDS } from "../bash/execution/running-command-check.js";
 import { formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
 import { readBoundedSpoolTail, type BoundedSpoolTail, type RandomAccessSpool } from "../bash/execution/bash-output-tail.js";
 import type { AdvertisedTool, ToolContext, RuntimeTool, RuntimeToolInput, ToolResult } from "../types.js";
@@ -19,7 +20,7 @@ const PROCESS_TARGETS_SCHEMA = { type: "array", items: { type: "string" }, descr
 // again: the recorded budget, or none after a run that ended at its budget
 // (PI-AGENT-019, PI-AGENT-139).
 const PROCESS_TURN_BUDGET_SCHEMA = turnBudgetInputSchema("resume: the LLM-call budget of the resumed work, or 'none' for no limit.");
-const PROCESS_WAIT_TIMEOUT_SCHEMA = { type: "number", exclusiveMinimum: 0, maximum: WAIT_CEILING_SECONDS, description: `wait: seconds, from your estimate of the remaining work. Default ${DEFAULT_WAIT_SECONDS}.` } as const;
+const PROCESS_WAIT_TIMEOUT_SCHEMA = { type: "number", exclusiveMinimum: 0, maximum: WAIT_CEILING_SECONDS, description: `wait: seconds, from your estimate of the remaining work. Default ${DEFAULT_WAIT_SECONDS}, also the longest wait on a command that has run for less than ${NEW_COMMAND_SECONDS / 60} minutes.` } as const;
 const PROCESS_WAIT_GUIDANCE = "When everything left depends on managed work, call process with action='wait' and soft_timeout from your estimate of all remaining managed work; never poll, sleep, or stop or restart a command to wait. Completion or expiry wakes you once without stopping the work. After a wake or a status check, if nothing needs action or a reply, wait again with a fresh estimate and no visible text; do not send status chatter.";
 
 /** The input schema. Only a workflow child has addresses, so `targets` is left

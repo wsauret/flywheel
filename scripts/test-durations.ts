@@ -111,11 +111,8 @@ export function readDurationRecord(path: string = durationRecordPath): DurationR
     const record = new Map<string, readonly number[]>();
     const isDuration = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
     for (const [key, value] of Object.entries(parsed)) {
-      // A record written before 2026-10-18 holds one number per file, which
-      // reads as one sample. Remove this conversion after 2026-11-18.
-      const samples: unknown[] = Array.isArray(value) ? value : [value];
-      if (samples.length === 0 || samples.length > KEPT_SAMPLES || !samples.every(isDuration)) throw new Error(`the durations of ${key} are not one to ${KEPT_SAMPLES} non-negative numbers`);
-      record.set(key, samples);
+      if (!Array.isArray(value) || value.length === 0 || value.length > KEPT_SAMPLES || !value.every(isDuration)) throw new Error(`the durations of ${key} are not one to ${KEPT_SAMPLES} non-negative numbers`);
+      record.set(key, value);
     }
     return record;
   } catch (error) {

@@ -486,6 +486,11 @@ describe("subagent interrupt and resume", () => {
     const second = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
     const client = second.client
     try {
+      // Until this client attached, nothing held the project, so it can close
+      // as soon as the parent rests (ARCH-RUNTIME-025). The parent is then a
+      // closed chat with no runner, whose activity is `absent`. Opening it
+      // attaches its runner in either order and starts no turn (ARCH-SESSIONS-038).
+      expect(await client.dispatch({ type: "session.activate", sessionId: parent })).toMatchObject({ ok: true })
       await until("parent finished", () => parentStatus(client, parent), (status) => status?.activity === "idle" && status.waitingOnBackgroundWork === false)
       expect((await childRow(client, child)).admittedActions).toEqual(["session.delete"])
       expect(await parentCard(client, parent)).toMatchObject({ status: "completed", linkUri: `flywheel://session/${child}` })

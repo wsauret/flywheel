@@ -1,5 +1,6 @@
 import { Schema } from "effect"
-import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
+import { AuthProfileIdSchema } from "../../../infra/platform/auth-profile-id-schema.js"
+import { defineFact, type FactFolder } from "../../../infra/substrate/facts/event-registry.js"
 import { CanonicalDirectorySchema, RoleAssignmentEntryV1Schema, RoleAssignmentsV1Schema, RoleAssignmentEntrySchema, RoleAssignmentsSchema, HistoricalRoleAssignmentSnapshotSchema, ReplayedSessionSchema, SalvagedSessionSchema, SessionSchema, recoverRoleAssignmentSnapshot, type ReplayedSession, type RoleSettingEntry, type RoleSettings, type SalvagedSession, type Session } from "./schemas.js"
 import { normalizeRoleAssignments } from "../../config/retired-config-names.js"
 import { RoleAssignmentSnapshotSchema, RoleSettingEntrySchema } from "../../../infra/providers/role-settings.js"
@@ -11,7 +12,7 @@ const DateTimeStringSchema = Schema.String.check(
 )
 
 // Remove after 2027-10-17. Version 5 workflow containers remain readable only
-// for registered conversion and already-admitted deletion recovery.
+// for history replay and for the deletion of a chat that still links one.
 const SessionCreatedV5Schema = defineFact({
   type: "session.created", version: 5, actor: Schema.Literal("flywheel"), payload: ReplayedSessionSchema,
 })
@@ -26,7 +27,7 @@ const SessionAuthProfileSelectedSchema = defineFact({
   type: "session.auth.profile.selected",
   version: 1,
   actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ authProfileId: Schema.NonEmptyString }),
+  payload: Schema.Struct({ authProfileId: AuthProfileIdSchema }),
 })
 
 const SessionLabelUpdatedSchema = defineFact({
@@ -60,7 +61,6 @@ const SessionChatMetadataUpdatedSchema = defineFact({
   actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
     providerConversationId: Schema.optionalKey(Schema.String),
-    seedContext: Schema.optionalKey(Schema.String),
     lastUpdated: DateTimeStringSchema,
   }),
 })
@@ -237,6 +237,12 @@ const SessionRepresentationRetiredSchema = defineFact({
   }),
 })
 
+export const SESSION_FACT_FOLDERS: readonly FactFolder[] = [
+  { type: "session.created", path: ["executionCwd"] },
+  { type: "session.execution_cwd.updated", path: ["executionCwd"] },
+  { type: "chat.execution_directory.moved", path: ["moves", "*", "directory"] },
+]
+
 export const SessionMetadataFactSchemas = [
   SessionCreatedV5Schema,
   SessionCreatedSchema,
@@ -267,19 +273,6 @@ export type SessionMetadataFact = typeof SessionMetadataFactSchema.Type
 
 export function parseSessionMetadataFact(value: unknown): SessionMetadataFact {
   return Schema.decodeUnknownSync(SessionMetadataFactSchema, { onExcessProperty: "error" })(value)
-}
-
-/** Recover only the original v3 workflow creation request. publishWorkflow
- * writes the exact description to label; later label facts have no task authority. */
-export function recoverWorkflowCreationRequest(value: unknown): string | null {
-  try {
-    const fact = parseSessionMetadataFact(value)
-    return fact.type === "session.created" && fact.payload.kind === "workflow" ? fact.payload.label : null
-  } catch {
-    if (!isRecord(value) || value.type !== "session.created" || value.version !== 3 || value.actor !== "flywheel" || !isRecord(value.payload)) return null
-    return value.payload.kind === "workflow" && value.payload.command === "workflow" && typeof value.payload.workflowDefinitionId === "string" && typeof value.payload.label === "string"
-      ? value.payload.label : null
-  }
 }
 
 /** What the catalog reducer consumes: every current fact as written, and a

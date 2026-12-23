@@ -173,7 +173,7 @@ export function moduleRuntime(options: {
 
 export function configValues(overrides: Partial<RuntimeConfigValues> = {}): RuntimeConfigValues {
   return {
-    theme: "flywheel", moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 2,
+    theme: "flywheel", header: [], headerTabs: 1, moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 2,
     showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, writeSyntaxTheme: "nord", requireWorkflowConfirmation: true,
     diffColors: "theme", compatibleRendering: "auto", webSearchProvider: "chatgpt",
     fontTipDismissed: false, tabsHintDismissed: false, proactiveCompactionThreshold: 500_000, showBuild: false,

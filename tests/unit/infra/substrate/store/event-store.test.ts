@@ -309,37 +309,6 @@ describe("tool content sidecar", () => {
 })
 
 describe("writer over a store from an older release", () => {
-  test("preserves genuine old content rows without classifying JSON text as staged nodes", () => {
-    const dbFile = path.join(tmpDir, "old-content.sqlite")
-    const db = new Database(dbFile, { create: true })
-    const content = JSON.stringify({ version: 1, kind: "text", text: "old ordinary output" })
-    const sha256 = createHash("sha256").update(content).digest("hex")
-    db.exec("create table tool_content (session_id text not null, sha256 text not null, content text not null, bytes integer not null, primary key(session_id, sha256))")
-    db.query("insert into tool_content values (?, ?, ?, ?)").run("legacy", sha256, content, Buffer.byteLength(content))
-    db.close()
-    const old = createSqliteEventStore(dbFile)
-    try {
-      expect(old.toolContent.resolve("legacy", sha256)).toBe(content)
-      expect(old.readSessionContentNode?.("legacy", sha256)).toBeNull()
-    } finally {
-      old.close()
-    }
-  })
-  test("an append stores NULL causality columns, and a row written with values still reads them", () => {
-    const parent = appendFact("a.parent")
-    const child = appendFact("a.child")
-    const db = new Database(path.join(tmpDir, "flywheel.sqlite"))
-    try {
-      expect(db.query("select parent_event_id, caused_by_event_id from event where id = ?").get(child.id))
-        .toEqual({ parent_event_id: null, caused_by_event_id: null })
-      db.query("update event set parent_event_id = ?, caused_by_event_id = ? where id = ?").run(parent.id, parent.id, child.id)
-    } finally {
-      db.close()
-    }
-    expect(store.read({ aggregateId: "session:txn" }).find((event) => event.id === child.id))
-      .toMatchObject({ parentEventId: parent.id, causedByEventId: parent.id })
-  })
-
   // Migration passes build inserters over raw connections before the store is
   // configured, and a store written by an older release lacks the companion
   // tables the inserter prepares against eagerly. This launch path must not

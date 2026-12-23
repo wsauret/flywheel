@@ -28,7 +28,7 @@ describe("live/derived output equivalence", () => {
       const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
       const allocate = () => tree.allocateId()
       const [userId, firstId, readResultId, bashResultId, secondId] = [await allocate(), await allocate(), await allocate(), await allocate(), await allocate()]
-      const delta = (blockKey: string, data: { type: string, thinking?: string, text?: string, presentation?: "progress", provisional_block_key?: string }) =>
+      const delta = (blockKey: string, data: { type: string, thinking?: string, text?: string, presentation?: "progress" }) =>
         live.dispatchRuntimeEvent({ type: "model.content.delta", data: { delta: data, block_key: blockKey } })
       const firstStep = [
         { type: "thinking" as const, thinking: "\nWeigh the options.\n\nThen read.", signature: "c2lnLTE=" },
@@ -52,7 +52,7 @@ describe("live/derived output equivalence", () => {
       delta(`${firstId}:0`, { type: "thinking_delta", thinking: "options." })
       delta(`${firstId}:0`, { type: "thinking_delta", thinking: "\n\n" })
       delta(`${firstId}:0`, { type: "thinking_delta", thinking: "Then read." })
-      delta(`${firstId}:0`, { type: "thinking_complete", thinking: "\nWeigh the options.\n\nThen read.", provisional_block_key: `${firstId}:0` })
+      delta(`${firstId}:0`, { type: "thinking_complete", thinking: "\nWeigh the options.\n\nThen read." })
       delta(`${firstId}:1`, { type: "thinking_delta", thinking: "Reading the config first.", presentation: "progress" })
       live.dispatchRuntimeEvent({ type: "model.text.completed", data: { block_key: `${firstId}:1` } })
       delta(`${firstId}:2`, { type: "text_delta", text: "Checking the file." })
@@ -63,7 +63,7 @@ describe("live/derived output equivalence", () => {
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "bash-1", content: [{ type: "text", text: "1 pass" }] } })
       live.dispatchRuntimeEvent({ type: "agent.provider_response.started", data: {} })
       delta(`${secondId}:0`, { type: "thinking_delta", thinking: "The tests pass." })
-      delta(`${secondId}:0`, { type: "thinking_complete", thinking: "The tests pass.", provisional_block_key: `${secondId}:0` })
+      delta(`${secondId}:0`, { type: "thinking_complete", thinking: "The tests pass." })
       delta(`${secondId}:1`, { type: "text_delta", text: "Done." })
       live.dispatchRuntimeEvent({ type: "model.assistant_message.recorded", data: { entry_id: secondId, message: { content: secondStep } } })
       live.endTurn("completed")

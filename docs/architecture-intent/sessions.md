@@ -31,7 +31,7 @@ Not: A synthetic session for each auxiliary task.
 
 ## ARCH-SESSIONS-007: The session directory is disposable
 
-Durable session state, including each conversation's checkpoint and every earlier version, lives in the project store. The session directory holds only an ephemeral process lock and disposable scratch, under the project root and in the same state generation as the project store, so retiring the generation retires it. Deleting a session removes its directory before it records the deletion and never purges immutable history.
+Durable session state, including each conversation's checkpoint and every earlier version, lives in the project store. The session directory holds only an ephemeral process lock and disposable scratch, under the project root and in the same state generation as the project store. Deleting a session removes its directory before it records the deletion, and its facts are erased later (ARCH-SUBSTRATE-050).
 Because: A recorded deletion whose directory survives leaves artifacts that no listed session names, while a missing directory is one a later start creates again.
 
 ## ARCH-SESSIONS-008: Each conversation owns one versioned checkpoint
@@ -61,7 +61,7 @@ Each workflow retry and overflow continuation runs in a new attempt session, and
 
 ## ARCH-SESSIONS-013: Live ownership is distinct from immutable ancestry
 
-A live child link exists only while the child's current binding names that parent, and the latest adoption supplies that binding without rewriting the launch. Only the live binding authorizes completion, direct-child control, settlement, and deletion. Immutable creation, link, adoption, and fork facts serve inspection and accounting, survive unlink and deletion, and tolerate missing endpoints, and live child supervision is derived runtime state.
+A live child link exists only while the child's current binding names that parent, and the latest adoption supplies that binding without rewriting the launch. Only the live binding authorizes completion, direct-child control, settlement, and deletion. Immutable creation, link, adoption, and fork facts serve inspection and accounting, survive unlink, stay until their deleted chat is erased, and tolerate missing endpoints, and live child supervision is derived runtime state.
 Because: Launch, adoption, and fork lineage is history, not current ownership.
 
 ## ARCH-SESSIONS-014: Deletion follows current work ownership under one fence
@@ -84,7 +84,7 @@ Interrupt, resume, and stop of a child are not concurrency-safe. They run only a
 
 ## ARCH-SESSIONS-018: Interrupt is the one cut inside a session, and its actor is a parameter
 
-Interrupt is the one cut inside every agent-shaped session: a chat turn, a subagent run, and a workflow agent. It is the ordinary per-session interrupt with its actor, the person, a parent agent, or the runtime, as a parameter that its turn-end record keeps (ARCH-SESSIONS-035). Interrupt never ends background work, which keeps its own Stop or Cancel through the parent's call, and interrupt and continuation of one session take turns in one lane where the person's latest decision wins.
+Interrupt is the one cut inside every agent-shaped session: a chat turn, a subagent run, and a workflow agent. It is the ordinary per-session interrupt with its actor, the person, a parent agent, or the runtime, as a parameter that its turn-end record keeps (ARCH-SESSIONS-035). A chat's Interrupt never ends background work, which keeps its own Stop or Cancel through the parent's call. A child's Interrupt by a person or its parent agent ends its commands and pauses its subagents, which Resume continues. Interrupt and continuation of one session take turns in one lane where the person's latest decision wins.
 Not: A person-facing pause beside Interrupt, or a separate interrupt-actor field beside the turn-end record.
 
 ## ARCH-SESSIONS-019: One predicate decides whether a parent may continue its child

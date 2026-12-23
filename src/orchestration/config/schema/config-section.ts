@@ -29,6 +29,12 @@ export interface ModuleConfigSection<S extends Schema.Top = Schema.Top> {
   readonly owner: string;
   readonly applications: readonly [SettingApplication, ...SettingApplication[]];
   readonly protocolExposure: ProtocolExposure;
+  /** The section describes the computer that holds the file, such as its power use, so setup of another machine never
+   *  sends it. */
+  readonly machineOnly?: true;
+  /** The keys of a section with secrets that never hold one. Setup of another machine sends these with the settings, and
+   *  the module's own setup step sends the rest by its own rules. */
+  readonly portableKeys?: readonly string[];
   /** Validate a retired account choice before moving it to existing profiles. Throw to leave invalid input untouched. */
   readonly retiredAccountSetting?: {
     readonly key: string;

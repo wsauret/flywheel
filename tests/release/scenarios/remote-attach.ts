@@ -25,13 +25,6 @@
  * open, so the numbers measure the terminal and the relay path; a wake of an
  * asleep project adds the machine's own project start, which the
  * account-service scenario measures.
- *
- * A published baseline that predates the remote terminal refuses
- * `flywheel remote machines` with its usage text, and reports no metrics: the
- * relative rule then has nothing to compare, and binds from the first
- * published release that has the remote terminal. Any other failure of that
- * probe fails the baseline, and a baseline whose probe succeeds must produce
- * every metric.
  */
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -44,7 +37,7 @@ import { withTimeout } from "../lib/isolated-serve.js"
 import type { MetricValues } from "../lib/metrics.js"
 import { INTRO_TITLE_MARKER, READY_MARKER, READY_TIMEOUT_MS, type ScenarioContext, type ScenarioResult } from "./scenario-context.js"
 
-/** The metrics a candidate run must produce. */
+/** The metrics a run must produce. */
 export const REMOTE_ATTACH_METRICS = ["remoteAttach.pickerMs", "remoteAttach.firstFrameMs", "remoteAttach.readyMs"] as const
 
 /** The picker's question once it lists a project to choose. */
@@ -57,17 +50,8 @@ export async function runRemoteAttachScenario(context: ScenarioContext): Promise
   const projectRoot = join(machineHome, "project")
   const laptopHome = join(machineHome, "laptop")
   mkdirSync(projectRoot, { recursive: true })
-  copyActiveBuild(machineHome, laptopHome, context.measurementRole === "baseline")
+  copyActiveBuild(machineHome, laptopHome)
   const laptop = commandsFor(context, laptopHome, laptopHome)
-  const probe = await laptop(["remote", "machines"])
-  if (context.measurementRole === "baseline" && predatesRemoteTerminal(probe)) {
-    writeFileSync(join(context.evidenceDir, "unavailable.txt"), `this baseline has no remote terminal:\n${probe.stderr}`)
-    return { metrics: {}, failures: [] }
-  }
-  if (probe.exitCode !== 0) {
-    return { metrics: {}, failures: [`remoteAttach: \`flywheel remote machines\` exited ${probe.exitCode}: ${probe.stderr.trim()}`] }
-  }
-
   let relay: LocalRelayProcess | undefined
   let machineApp: TmuxApp | undefined
   let laptopApp: TmuxApp | undefined
@@ -131,34 +115,24 @@ export async function runRemoteAttachScenario(context: ScenarioContext): Promise
     })
   }
   if (failures.length > 0) return { metrics: {}, failures }
-  return remoteAttachMetrics(readBootPhases(stderrFile), context.measurementRole)
+  return remoteAttachMetrics(readBootPhases(stderrFile))
 }
 
 /** The launch's own time to the picker, its first frame, and an interactive
  *  prompt, less the time the picker waited for the answer. */
-function remoteAttachMetrics(phases: ReturnType<typeof readBootPhases>, role: ScenarioContext["measurementRole"]): ScenarioResult {
+function remoteAttachMetrics(phases: ReturnType<typeof readBootPhases>): ScenarioResult {
   const metrics: MetricValues = {}
   const failures: string[] = []
   const questions = remoteQuestions(phases)
   if (questions.kind === "missing") return { metrics, failures: [`remoteAttach: boot trace has no "${questions.phase}" phase`] }
   metrics["remoteAttach.pickerMs"] = questions.firstShownMs
-  const firstFrame = firstFrameMs(phases, role)
+  const firstFrame = firstFrameMs(phases)
   if (firstFrame.kind === "missing") failures.push(`remoteAttach: boot trace has no "${firstFrame.phase}" phase`)
   else metrics["remoteAttach.firstFrameMs"] = firstFrame.elapsedMs - questions.answerWaitMs
-  const ready = newChatReadyMs(phases, role)
+  const ready = newChatReadyMs(phases)
   if (ready.kind === "missing") failures.push(`remoteAttach: boot trace has no "${ready.phase}" phase`)
   else metrics["remoteAttach.readyMs"] = ready.elapsedMs - questions.answerWaitMs
   return { metrics, failures }
-}
-
-/** True only for the usage refusal of a binary whose `flywheel remote`
- *  has no `machines` verb: exit 2 and a usage line that does not name it.
- *  Every other failure of the probe is a failure of the baseline, so the
- *  relative rule cannot stop binding without a report. */
-export function predatesRemoteTerminal(probe: CommandResult): boolean {
-  if (probe.exitCode !== 2) return false
-  const usage = probe.stderr.split("\n").find((line) => line.startsWith("Usage: flywheel remote "))
-  return usage !== undefined && !usage.includes("machines")
 }
 
 interface CommandResult {

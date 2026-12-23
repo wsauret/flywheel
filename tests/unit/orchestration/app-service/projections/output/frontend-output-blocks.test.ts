@@ -9,7 +9,7 @@ import type { MutationEvidence } from "../../../../../../src/infra/substrate/fil
 import { buildMutationDiffEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 
 function child(id: string): ToolEntry {
-  return { kind: "tool", id, name: "read", presentation: { name: "Read", detail: `${id}.ts` }, status: "completed", timestamp: 1 }
+  return { kind: "tool", id, name: "read", action: "file_read", presentation: { name: "Read", detail: `${id}.ts` }, status: "completed", timestamp: 1 }
 }
 
 function agentGroup(children: ToolEntry[], totalToolCount: number, containerKind: "subagent" | "workflow" = "subagent"): AgentGroupBlock {
@@ -98,6 +98,11 @@ describe("projectFrontendOutputBlock", () => {
       ...plain, imageCount: 1,
     })
   })
+
+  it("leaves the images of an operation out of a card's compact row", () => {
+    expect(compactGroupChild({ ...child("shot"), imageCount: 2, imageText: "[image: shot.png]\n[image: b.png]" })).toEqual(child("shot"))
+  })
+
   it("ships the card's activity and count without reading child rows", () => {
     const undisclosedChild = child("undisclosed")
     const children = Array.from({ length: 500 }, () => undisclosedChild)
@@ -137,10 +142,10 @@ describe("projectFrontendOutputBlock", () => {
       mutationEvidence: await buildMutationDiffEvidence({ version: 1, files: [{ path: "src/a.ts", change: "modified", unifiedDiff: "@@ -1 +1 @@\n-a\n+b" }], omissions: [] }, "shell", async () => {}),
     }
     const wire = { children: [heavy, memory, shellMutation].map(compactGroupChild) }
-    expect(wire.children[0]).toEqual({ kind: "tool", id: "c0", name: "bash", presentation: { name: "Bash", detail: "git diff" }, status: "completed", timestamp: 1, exitCode: 0 })
+    expect(wire.children[0]).toEqual({ kind: "tool", id: "c0", name: "bash", action: heavy.action, presentation: { name: "Bash", detail: "git diff" }, status: "completed", timestamp: 1, exitCode: 0 })
     // A row whose detail came from its mutation keeps that detail, stated once.
-    expect(wire.children[1]).toEqual({ kind: "tool", id: "c1", name: "memory", presentation: { name: "Memory", detail: "notes.md" }, status: "completed", timestamp: 1, mutationEvidence: memory.mutationEvidence })
-    expect(wire.children[2]).toEqual({ kind: "tool", id: "c2", name: "bash", presentation: { name: "Bash", detail: "src/a.ts" }, status: "completed", timestamp: 1, exitCode: 0, declaresMutation: true, mutationEvidence: shellMutation.mutationEvidence })
+    expect(wire.children[1]).toEqual({ kind: "tool", id: "c1", name: "memory", action: memory.action, presentation: { name: "Memory", detail: "notes.md" }, status: "completed", timestamp: 1, mutationEvidence: memory.mutationEvidence })
+    expect(wire.children[2]).toEqual({ kind: "tool", id: "c2", name: "bash", action: shellMutation.action, presentation: { name: "Bash", detail: "src/a.ts" }, status: "completed", timestamp: 1, exitCode: 0, declaresMutation: true, mutationEvidence: shellMutation.mutationEvidence })
     expect(rowPresentation(wire.children[2]!)).toEqual({ name: "Edit", detail: "src/a.ts" })
   })
 

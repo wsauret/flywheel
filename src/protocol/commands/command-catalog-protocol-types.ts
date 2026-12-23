@@ -19,6 +19,7 @@ type BuiltInCommandId = string
  *  - `new-chat`: a new chat, brought to the front.
  *  - `clear`: a fresh chat, without deleting history.
  *  - `theme`: theme selection.
+ *  - `header`: the header editor, which chooses the header readings.
  *  - `font`: terminal font status, installation, and tip controls.
  *  - `restart`: restart the service through this client's host.
  *  - `exit`: detach this client without ending the session.
@@ -31,7 +32,7 @@ type BuiltInCommandId = string
 export type KernelSurface =
   | "background" | "models" | "provider-models" | "settings" | "auth-profiles" | "status" | "keyboard-shortcuts" | "commands"
   | "new-chat" | "sessions" | "resume" | "attach-files" | "find" | "close-chat"
-  | "theme" | "font" | "clear" | "restart" | "exit"
+  | "theme" | "header" | "font" | "clear" | "restart" | "exit"
 
 /** A place inside a surface that a command opens at. */
 export type SurfacePlace = "authentication"

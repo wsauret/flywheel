@@ -1,7 +1,7 @@
 import { render } from "solid-js/web"
 
 import { createRuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
-import { MINIMUM_HOST_CONTRACT_VERSION } from "../../src/protocol/client/host/host-contract.js"
+import { HOST_CONTRACT_VERSION } from "../../src/protocol/client/host/host-contract.js"
 import { App } from "./app/app.js"
 import { WEB_MODULES } from "./modules.js"
 import { createClientActions } from "./client/actions.js"
@@ -12,7 +12,7 @@ import { installTouchActivation } from "./client/input/touch-activation.js"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
 import type { CaptureSurfaceOpener } from "../../src/protocol/client/commands/surface-presentation.js"
 import type { ClientHandle, ClientHost } from "./host.js"
-import { checkpointOutbox, type ComposerCheckpointSource, type InputReloadCheckpoint, type InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
+import type { ComposerCheckpointSource, InputReloadCheckpoint, InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
 import { browserInputReloadStorage } from "./client/input/input-reload-storage.js"
 import { createInputReload, NewChatInputPending } from "./client/input/input-reload.js"
 import { createInputAdmission, createInputFocus } from "./client/input/input-reload-dom.js"
@@ -103,11 +103,9 @@ interface MountedClient extends ClientHandle {
 
 function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => string, storage: InputReloadStorage, checkpoint: InputReloadCheckpoint | undefined, exit: (saved: InputReloadCheckpoint) => void): MountedClient {
   const diagnostic = host.onDiagnostic ?? (() => {})
-  // Initial admission needs only the mounting contract. Replacement negotiates
-  // its newer vocabulary separately and keeps version-1 input owners alive.
-  if (host.hostContract !== undefined && !(host.hostContract >= MINIMUM_HOST_CONTRACT_VERSION)) {
+  if (host.hostContract !== undefined && !(host.hostContract >= HOST_CONTRACT_VERSION)) {
     root.textContent = "This Flywheel host is older than the client the runtime serves. Update it to continue."
-    diagnostic(`the host offers contract ${host.hostContract}; this client needs ${MINIMUM_HOST_CONTRACT_VERSION}`)
+    diagnostic(`the host offers contract ${host.hostContract}; this client needs ${HOST_CONTRACT_VERSION}`)
     return { command() {}, savePlace() {}, dispose() { root.textContent = "" } }
   }
   // A runtime that refuses this build is answered by loading the client again
@@ -176,7 +174,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     initialNewChat: host.initialSessionId === undefined && checkpoint?.composer !== undefined && checkpoint.composer.sessionId === undefined,
     initialPlaces: checkpoint?.places ?? [],
     connection,
-    unsent: checkpoint === undefined ? [] : checkpointOutbox(checkpoint),
+    unsent: checkpoint?.outbox ?? [],
     onDiagnostic: diagnostic,
     ...(initialSessionId === undefined ? {} : { initialSessionId }),
   })

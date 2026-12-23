@@ -35,6 +35,8 @@ export interface ToolResultDisplayMeta {
   readonly mutationEvidence?: MutationEvidence
   /** The name of the session or web page the call addressed, whatever its outcome. */
   readonly targetName?: string
+  /** The nested call that made each image of a script's result, whatever the script's outcome. */
+  readonly imageCalls?: readonly string[]
   /** The line of an ok result whose work now waits, such as a held message:
    *  its row settles as waiting with this line. */
   readonly statusMessage?: string

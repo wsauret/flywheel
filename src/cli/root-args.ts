@@ -54,18 +54,10 @@ export async function rootCliAction(args: readonly string[]): Promise<RootCliAct
   if (rest.some((arg) => VERSION_FLAGS.has(arg))) return { kind: "version" }
   if (rest.some((arg) => HELP_FLAGS.has(arg))) return { kind: "help" }
   const isHeadlessLaunch = rest.includes("--headless")
-  // Remove this refusal after 2027-04-30.
-  if (isHeadlessLaunch && rest.some((arg) => ["--description", "--workflow"].some((flag) => arg === flag || arg.startsWith(`${flag}=`)))) {
-    return { kind: "error", message: 'Headless workflow mode is retired: --description and --workflow no longer start a workflow. Run "flywheel --headless" for a headless chat, whose agent writes and launches workflows, or "flywheel --headless --task <text>" for one direct task.' }
-  }
   const hasDirectTask = rest.some((arg) => arg === "--task" || arg.startsWith("--task="))
-  // Remove these refusals of the JSONL chat options after 2027-05-31.
-  if (rest.includes("--one-shot")) return { kind: "error", message: 'Headless chat speaks only the Agent Client Protocol: --one-shot is removed. Run "flywheel --headless --unattended" for one unattended prompt.' }
-  if (isHeadlessLaunch && rest.some((arg) => arg === "--session" || arg.startsWith("--session="))) return { kind: "error", message: "Headless chat speaks only the Agent Client Protocol: --session is removed. Continue a chat with the ACP request session/load or session/resume." }
-  if (isHeadlessLaunch && !hasDirectTask && rest.includes("--jsonl")) return { kind: "error", message: 'Headless chat speaks only the Agent Client Protocol: --jsonl is removed for chat. Run "flywheel --headless" from an ACP client, or "flywheel --headless --task <text> --jsonl" for the output of one direct task.' }
   const hasDeadline = rest.some((arg) => arg === "--deadline-seconds" || arg.startsWith("--deadline-seconds="))
   if (hasDeadline && !isHeadlessLaunch) return { kind: "error", message: "Unknown option: --deadline-seconds" }
-  if (rest.includes("--jsonl") && !isHeadlessLaunch) return { kind: "error", message: "--jsonl is only valid with --headless --task" }
+  if (rest.includes("--jsonl") && (!isHeadlessLaunch || !hasDirectTask)) return { kind: "error", message: "--jsonl is only valid with --headless --task" }
   const hasSystemPrompt = rest.some((arg) => arg === "--system-prompt" || arg.startsWith("--system-prompt="))
   if (rest.includes("--acp") && (!isHeadlessLaunch || hasDirectTask)) return { kind: "error", message: "--acp is only valid with headless chat" }
   if (rest.includes("--unattended") && (!isHeadlessLaunch || hasDirectTask)) return { kind: "error", message: "--unattended is only valid with headless chat" }

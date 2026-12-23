@@ -15,7 +15,6 @@
 
 export interface MetricBudget {
   ceiling: number
-  paired?: "ratio" | "difference"
   tolerancePct?: number
   toleranceFloor?: number
 }
@@ -31,28 +30,6 @@ export interface MetricValues {
 export interface MetricPair {
   readonly candidate: MetricValues
   readonly baseline: MetricValues
-}
-
-/** Reduces three matched runs as median_i(candidate_i / baseline_i), or
- * median_i(candidate_i - baseline_i). Never subtract variant medians or take the worst pair.
- * Each active heap sample is its run's single post-GC observation; upgrade heap remains a peak. */
-export function assertPairedBudgets(pairs: readonly MetricPair[], budgets: Budgets): BudgetViolation[] {
-  if (!Object.values(budgets).some(budget => budget.paired)) return []
-  if (pairs.length !== 3) throw new Error("paired evidence requires exactly three pairs")
-  const violations: BudgetViolation[] = []
-  for (const [metric, budget] of Object.entries(budgets)) {
-    if (!budget.paired) continue
-    const samples = pairs.map(({ candidate, baseline }) => {
-      const value = candidate[metric]
-      const previous = baseline[metric]
-      if (value === undefined || previous === undefined || !Number.isFinite(value) || !Number.isFinite(previous)
-        || (budget.paired === "ratio" && (previous <= 0 || value < 0))) throw new Error(`invalid paired evidence for ${metric}`)
-      return budget.paired === "ratio" ? value / previous : value - previous
-    })
-    const measured = median(samples)
-    if (measured > budget.ceiling) violations.push({ metric, measured, limit: budget.ceiling, kind: "ceiling" })
-  }
-  return violations
 }
 
 export interface BudgetViolation {
@@ -93,7 +70,6 @@ export function percentile(values: readonly number[], p: number): number {
 export function assertBudgets(measured: MetricValues, budgets: Budgets, pairs: readonly MetricPair[] = []): BudgetViolation[] {
   const violations: BudgetViolation[] = []
   for (const [metric, budget] of Object.entries(budgets)) {
-    if (budget.paired) continue
     const value = measured[metric]
     // A budgeted metric the run did not produce is a scenario failure, which
     // the runner reports separately; the budget pass only judges what ran.
@@ -166,14 +142,11 @@ function parseBudget(metric: string, budget: unknown, inheritedCeiling?: number)
   const ceiling = fields.ceiling ?? inheritedCeiling
   const tolerancePct = fields.tolerancePct
   const toleranceFloor = fields.toleranceFloor
-  const paired = fields.paired
   if (typeof ceiling !== "number") throw new Error(`budget for ${metric} needs a numeric ceiling`)
   if (tolerancePct !== undefined && typeof tolerancePct !== "number") throw new Error(`tolerancePct for ${metric} must be a number`)
   if (toleranceFloor !== undefined && typeof toleranceFloor !== "number") throw new Error(`toleranceFloor for ${metric} must be a number`)
-  if (paired !== undefined && paired !== "ratio" && paired !== "difference") throw new Error(`invalid paired comparison for ${metric}`)
   return {
     ceiling,
-    ...(paired === undefined ? {} : { paired }),
     ...(tolerancePct === undefined ? {} : { tolerancePct }),
     ...(toleranceFloor === undefined ? {} : { toleranceFloor }),
   }

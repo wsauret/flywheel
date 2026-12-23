@@ -33,7 +33,7 @@ The shared dispatcher applies an inactivity watchdog to every ordinary tool. A t
 
 ## ARCH-TOOLS-007: Each agent loop observes repeated call sequences once
 
-Every agent loop owns one repeated-call observer that checks each tool batch. A repeated identical call sequence produces a private runtime notice that requires a different approach, instead of silently consuming the remaining budget. A wait that parks on live work does not count. The observer starts its history again at each person message or Resume. The workflow budget-awareness and context-pressure observers also check each batch and speak through the same channel.
+Every agent loop owns one repeated-call observer that checks each tool batch. A repeated identical call sequence produces a private runtime notice that requires a different approach, instead of silently consuming the remaining budget. A wait that parks on live work does not count. The observer starts its history again at each person message or Resume. The workflow budget-awareness and context-pressure observers also check each batch, except in the save round of a compaction, and speak through the same channel.
 
 ## ARCH-TOOLS-008: The module execution gate changes behavior, not ownership
 
@@ -72,7 +72,7 @@ An agent is read-only exactly when its own persona grants neither the edit tool 
 
 ## ARCH-TOOLS-012: One publication path owns every file mutation
 
-Edit presentations, the write tool, and declared mutating shell commands publish file mutations through one shared path. That path admits current state, prepares the durable operation, publishes under compare-and-swap, verifies readback, and settles facts. Parsing and planning take text and caller-owned snapshots, enforce bounds, and return plans, but never take a filesystem path or hold write authority. Publication refuses final targets that are symbolic links or reparse points. It keys on each target's physical identity, while tool output and mutation history keep the logical path. Git attribution keys on that identity and rejects results outside the selected repository.
+Edit presentations, the write and image tools, and declared mutating shell commands publish file mutations through one shared path. That path admits current state, prepares the durable operation, publishes under compare-and-swap, verifies readback, and settles facts. Parsing and planning take text and caller-owned snapshots, enforce bounds, and return plans, but never take a filesystem path or hold write authority. Publication refuses final targets that are symbolic links or reparse points. It keys on each target's physical identity, while tool output and mutation history keep the logical path. Git attribution keys on that identity and rejects results outside the selected repository.
 Because: One owner of filesystem authority is what lets two edit grammars and shell landings share one race guard, one record of changes, and one recovery.
 
 ## ARCH-TOOLS-013: Only Flywheel's own state is created owner-only
@@ -322,3 +322,14 @@ A supervisor's natural-exit termination decision names each process that it ends
 
 A web call can hold several operations. Its result keeps each operation that worked and names each one that failed, with the reason. The call fails only when all of its operations failed. This rule is the same for every retrieval provider.
 Because: One missing page otherwise discards the searches and pages that the same call already paid for.
+
+## ARCH-TOOLS-072: A line ranker scores lines and the shell keeps the cut
+
+A module can contribute one line ranker. The shell calls it once for a settled foreground command, only when its own generic rule would cut output that an agent reads. The ranker receives secret-masked text and returns one score for each line, or nothing. The shell chooses the lines within its own byte room, marks each omission, and hands over the full output (ARCH-TOOLS-040). Without scores, the shell's own rule applies.
+Not: A module that rewrites a tool result.
+
+## ARCH-TOOLS-073: One owner asks an agent about its running commands
+
+One owner holds the bound on early waits, the facts, and the question that an agent reads about its running commands (PI-AGENT-174). An expired wait and the foreground limit both read it. The bound derives from the wait's opening, the command's start, and the holds that its executor saw (ARCH-TOOLS-051), so a restored wait needs no stored state. The owner works only when a wait opens or ends, and has no model and no authority to end a command.
+Because: Only the agent knows what it still needs from a command, and a wait that already expires is the cheapest moment to ask.
+Not: A judge model, a monitor process, a limit for each kind of command, or an expected duration that the agent declares.

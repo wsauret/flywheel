@@ -4,6 +4,7 @@ import "../../scripts/shipped-modules.js";
 import { Schema } from "effect";
 import { IncludedChatGPTSchema } from "../../src/orchestration/modules/development/benchmark/persona/native-persona-codec.js";
 import { ApiError } from "../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js";
+import { ensureEventLoopLagSampler } from "../../src/infra/diagnostics/event-loop-lag.js";
 import { createOwnedCredentialCommandRunner, createKeyResolver } from "../../src/infra/providers/auth/resolve-key.js";
 import { selectStartupDirectories, type StartupDirectories } from "../../src/infra/platform/files/directory-authorities.js";
 import { findConfigFile } from "../../src/infra/platform/files/paths.js";
@@ -125,6 +126,8 @@ const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
   disposeAvailability: disposeSharedProviderAvailability,
   async prepare(directories, { stored, authProfile: selected, authSnapshot, excludedModules = [], definitions: definitionOwner, watchConfig = false, includedChatGPT }) {
     await using resources = new AsyncDisposableStack();
+    // The request timing facts of the run read the lag of this process.
+    resources.use(ensureEventLoopLagSampler());
     const definitions = definitionOwner ?? createInstalledDefinitionRegistry(directories);
     const launcher = await createCliLauncher();
     resources.defer(async () => { await launcher.dispose(); });

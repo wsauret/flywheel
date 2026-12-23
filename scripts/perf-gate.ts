@@ -22,11 +22,9 @@
  *  the absolute-ceiling scenarios (modal, runner reconciliation, scroll,
  *  account service); `bun run release` runs it with --archive so the archive
  *  that passes the gate is byte-identical to the archive it publishes.
- *  The pinned pre-D workflow comparison is a one-time design acceptance, not
- *  a release prerequisite. Set FLYWHEEL_RELEASE_BASELINE_DRIVER to its verified
- *  manifest to enable it. Published reconciliation drivers are materialized
- *  from the local release tag and cached with the archive; fetch missing tags
- *  with `git fetch --tags`. FLYWHEEL_RELEASE_PUBLISHED_DRIVER overrides that cache.
+ *  Published reconciliation drivers are materialized from the local release tag
+ *  and cached with the archive; fetch missing tags with `git fetch --tags`.
+ *  FLYWHEEL_RELEASE_PUBLISHED_DRIVER overrides that cache.
  *
  *  The published baseline for one tag never changes, so its install is kept
  *  under the gate directory and reused across gate runs; only the measurement
@@ -60,7 +58,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { enterValidationLane } from "./validation-lane.js";
 
@@ -70,14 +68,6 @@ import { downloadReleaseAsset, latestReleaseTag } from "./release-repo.js";
 import { RELEASE_HARNESS_ENVIRONMENT, stopHarnessProcesses, type TaggedProcess } from "../tests/helpers/real-process-fixture.js";
 import { readRevisionDriver } from "../tests/release/lib/revision-driver.js";
 import { SERVICE_NAMES } from "../src/orchestration/app-service/account/installation/account-service-registration.js";
-
-/** Selects comparison families and validates an explicitly supplied pinned driver. */
-export function comparisonPlan(manifestPath?: string) {
-  return {
-    comparisons: manifestPath ? ["published", "workflow"] as const : ["published"] as const,
-    driver: manifestPath ? readRevisionDriver(manifestPath) : undefined,
-  };
-}
 
 /** Resolves the published manifest override or its persistent per-tag cache path. */
 export function publishedDriverPath(cache: string, override?: string): string {
@@ -172,10 +162,9 @@ export function suiteLaunch(input: {
   readonly set: string;
   readonly evidence: string;
   readonly work: string;
-  readonly comparison?: "published" | "workflow";
 }) {
   return {
-    command: ["bun", "run", "tests/release/run.ts", "--binary", input.candidate.binary, "--binary-home", input.candidate.home, ...(input.baseline ? ["--baseline", input.baseline.binary, "--baseline-home", input.baseline.home] : []), "--set", input.set, "--out", input.evidence, "--work", input.work, ...(input.comparison ? ["--comparison", input.comparison] : [])],
+    command: ["bun", "run", "tests/release/run.ts", "--binary", input.candidate.binary, "--binary-home", input.candidate.home, ...(input.baseline ? ["--baseline", input.baseline.binary, "--baseline-home", input.baseline.home] : []), "--set", input.set, "--out", input.evidence, "--work", input.work],
     env: gateEnvironment(),
   };
 }
@@ -242,12 +231,7 @@ export function resolvePublishedDriver(
   if (override !== undefined) return manifest;
   if (existsSync(manifest)) {
     try {
-      const driver = readRevisionDriver(manifest, tag);
-      const outputRoot = resolve(cache, "driver");
-      // Legacy hashes cover selected files, not the checkout's dependency closure.
-      if (driver.sourceRoot !== outputRoot || driver.entrypoint !== join(outputRoot, "published-driver.js")) {
-        throw new Error("cached published driver is not an owned bundle");
-      }
+      readRevisionDriver(manifest, tag);
       return manifest;
     } catch {
       console.log(`perf-gate: cached ${tag} driver failed validation; rematerializing at ${cache}`);
@@ -288,7 +272,7 @@ function argument(flag: string): string | undefined {
   return index === -1 ? undefined : process.argv[index + 1];
 }
 
-/** Runs the gate. Tests import its comparison planning and launch contracts. */
+/** Runs the gate. Tests import its driver and launch contracts. */
 async function runGate(): Promise<void> {
   // The suite drives the binary through tmux: the real one on macOS and Linux,
   // and psmux on Windows, which installs as `tmux` and answers the same commands.
@@ -351,17 +335,6 @@ async function runGate(): Promise<void> {
     candidateStaging = join(stagingRoot, `flywheel-${platformArch}`);
   }
   const candidate = await timeline.time("install-candidate", () => install(candidateStaging, root, "candidate"));
-  const manifestPath = process.env.FLYWHEEL_RELEASE_BASELINE_DRIVER;
-  const plan = comparisonPlan(manifestPath);
-  const driver = plan.driver;
-  let pinned: { binary: string; home: string } | undefined;
-  if (driver) {
-    const pinnedStaging = join(root, "pre-d-archive");
-    mkdirSync(pinnedStaging, { recursive: true });
-    runGateCommand([tarExecutable(), "-xzf", driver.archivePath, "-C", pinnedStaging]);
-    pinned = install(join(pinnedStaging, `flywheel-${platformArch}`), root, "pre-d");
-  } else console.log("perf-gate: skipping the pinned pre-D workflow comparison; set FLYWHEEL_RELEASE_BASELINE_DRIVER to a verified manifest to enable it");
-
   if (latest === undefined) console.log("perf-gate: the public repository serves no release; the gate runs absolute-only");
   const baseline = latest === undefined ? undefined : await installedBaseline(latest);
   if (set === "release" && latest !== undefined) {
@@ -382,7 +355,6 @@ async function runGate(): Promise<void> {
       archiveSha256: createHash("sha256").update(readFileSync(candidateArchive)).digest("hex"),
       build: JSON.parse(readFileSync(join(candidateStaging, "build", "build.json"), "utf8")),
     },
-    preD: driver ? { manifestPath, ...driver } : undefined,
     published: latest === undefined ? undefined : {
       tag: latest,
       archiveSha256: createHash("sha256").update(readFileSync(join(baselines, `${latest}-${platformArch}`, "archive", archive))).digest("hex"),
@@ -392,18 +364,11 @@ async function runGate(): Promise<void> {
   console.log(`perf-gate: running the ${set} performance set; evidence lands in ${evidence}`);
   // Spawned without blocking so an interrupt reaches the gate's exit hook while
   // the suite runs.
-  let exitCode = 0;
-  for (const comparison of plan.comparisons) {
-    const workflow = comparison === "workflow";
-    const suite = suiteLaunch({ candidate, baseline: workflow ? pinned : baseline, set,
-      evidence: workflow ? join(evidence, "workflow") : evidence, work: join(root, workflow ? "wf" : "w"), comparison });
-    const code = await timeline.time(workflow ? "workflow-suite" : "suite",
-      () => Bun.spawn(suite.command, { env: suite.env, stdout: "inherit", stderr: "inherit", windowsHide: true }).exited);
-    exitCode ||= code;
-  }
+  const suite = suiteLaunch({ candidate, baseline, set, evidence, work: join(root, "w") });
+  const exitCode = await timeline.time("suite",
+    () => Bun.spawn(suite.command, { env: suite.env, stdout: "inherit", stderr: "inherit", windowsHide: true }).exited);
   // The suite already printed its own breakdown; the gate adds the phases the
   // suite cannot see and writes the whole run to one file.
-  mkdirSync(evidence, { recursive: true });
   writeFileSync(join(evidence, "timings.json"), `${JSON.stringify([...timeline.entries(), ...suiteEntries(evidence)], null, 2)}\n`);
   console.log(`\nwhere the gate's time went:\n${timeline.summary()}`);
   console.log(`perf-gate: evidence: ${evidence}`);

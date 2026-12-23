@@ -119,7 +119,7 @@ export function emitAgentStreamEvent(
       }
       if (streamEvent.outputIdentity) {
         options.onEvent(createRuntimeEvent("model.content.delta", {
-          delta: { type: "thinking_complete", thinking: streamEvent.thinking, provisional_block_key: blockKey },
+          delta: { type: "thinking_complete", thinking: streamEvent.thinking },
           block_key: blockKey,
           ...(parentToolUseId ? { parent_tool_use_id: parentToolUseId } : {}),
         }));
@@ -135,7 +135,7 @@ export function emitAgentStreamEvent(
       // The streamed summary or raw reasoning text settles to the persisted
       // part, with the text a reopened transcript shows for it.
       options.onEvent(createRuntimeEvent("model.content.delta", {
-        delta: { type: "thinking_complete", thinking: reasoningSummaryText(streamEvent), provisional_block_key: blockKey },
+        delta: { type: "thinking_complete", thinking: reasoningSummaryText(streamEvent) },
         block_key: blockKey,
         ...(parentToolUseId ? { parent_tool_use_id: parentToolUseId } : {}),
       }));

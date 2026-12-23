@@ -8,13 +8,19 @@ import { errnoCode } from "../../../../infra/platform/files/system-error.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 
 /** The person's SSH command: its words from `ssh` on, and the variables it
- *  sets in SSH's environment, such as `AWS_PROFILE` for an SSM proxy. */
+ *  sets in SSH's environment, such as `AWS_PROFILE` for an SSM proxy. A run
+ *  takes the remote command as one more word, the last one. */
 export interface SshCommand {
   readonly words: readonly string[]
   readonly env: { readonly [name: string]: string }
   /** Private input to the remote command. SSH questions use the separate askpass pipes. */
-  readonly stdin?: Redacted.Redacted<Uint8Array>
+  readonly stdin?: SshInput
 }
+
+/** The whole private input, or its parts in order. SSH takes each part
+ *  before the next one is read, so an input of any size holds one part in
+ *  memory, and a part can wait for what the remote command answers. */
+type SshInput = Redacted.Redacted<Uint8Array> | AsyncIterable<Redacted.Redacted<Uint8Array>>
 
 /** What one run of the person's SSH command reaches on this computer's terminal. */
 export interface SshTerminal {
@@ -35,7 +41,8 @@ export interface SshRun {
   /** Settles with SSH's exit status once it ends: the remote command's
    *  status, or 255 when SSH itself failed. Null when a signal ended it.
    *  Rejects with the rejection of `ask` when the person refused a question,
-   *  which ends the run. Never waits for a question that is still open. */
+   *  or with the error of an input that could not be read or sent whole, and
+   *  each of them ends the run. Never waits for a question that is still open. */
   readonly exited: Promise<number | null>
   /** Ends SSH, and with it the remote command, unless it has ended. Never rejects. */
   end(): Promise<void>
@@ -86,7 +93,8 @@ export async function runSsh(scope: LauncherScope, command: SshCommand, terminal
     stopped?.throwIfAborted()
     // Only SSH sets the kind of a question, so an inherited value never shows a secret.
     const { SSH_ASKPASS_PROMPT: _inherited, ...env } = { ...process.env, ...command.env }
-    child = await scope.spawnOwned(command.words, { ...(command.stdin === undefined ? { stdin: "ignore" } : {}), env: { ...env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: "force" } })
+    const words = command.stdin === undefined ? [...command.words.slice(0, -1), endedWithConnection(command.words.at(-1) ?? "")] : command.words
+    child = await scope.spawnOwned(words, { env: { ...env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: "force" } })
   } catch (cause) {
     release()
     throw cause
@@ -102,12 +110,15 @@ export async function runSsh(scope: LauncherScope, command: SshCommand, terminal
   const streams = Promise.all([readLines(child.stdout, terminal.output), readLines(child.stderr, terminal.say), (async () => {
     if (command.stdin === undefined || child.stdin === undefined) return
     try {
-      child.stdin.write(Redacted.value(command.stdin))
+      await writeInput(child.stdin, command.stdin, child.exited)
       await child.stdin.end()
     } catch (cause) {
       // A failed SSH command can close its pipe before a large transfer drains.
       // Prefer its status, but never count an incomplete write as success.
-      if (errnoCode(cause) !== "EPIPE" || (await child.exited).code === 0) throw cause
+      if (errnoCode(cause) === "EPIPE" && (await child.exited).code !== 0) return
+      // The remote command waits for the rest of an input that failed here.
+      await child.terminate()
+      throw cause
     }
   })()])
   void streams.catch(() => {})
@@ -134,6 +145,46 @@ export async function runSsh(scope: LauncherScope, command: SshCommand, terminal
       await exited.catch(() => {})
     },
   }
+}
+
+/** `command` for the machine's login shell, ended there once the connection
+ *  closes. SSH tells a remote command of that only through its input and
+ *  output, so one that uses neither, such as a sign-in that waits for a
+ *  browser, would run on. SSH's input stays open here for the whole run, and
+ *  its end on the machine ends the command, with the processes it started
+ *  where `setsid` can group them. A command with an input of its own reads
+ *  that end itself. */
+function endedWithConnection(command: string): string {
+  return `sh -c ${shellQuoted([
+    "exec 3<&0",
+    `$(command -v setsid) sh -c ${shellQuoted(command)} </dev/null 3<&- &`,
+    "command=$!",
+    `(while read -r _; do :; done; kill -- "-$command" || kill "$command") <&3 >/dev/null 2>&1 &`,
+    "watch=$!",
+    "exec 3<&-",
+    `wait "$command"`,
+    "status=$?",
+    `kill "$watch" 2>/dev/null`,
+    `exit "$status"`,
+  ].join("\n"))}`
+}
+
+/** Writes `input` and waits for the pipe to take each part. An input in
+ *  parts can wait for an answer that never comes once SSH has `exited`, so
+ *  that ends it. One race covers all parts: a race for each part would keep
+ *  every part in memory until SSH ends. */
+async function writeInput(pipe: Pick<Bun.FileSink, "write" | "flush">, input: SshInput, exited: Promise<unknown>): Promise<void> {
+  if (Redacted.isRedacted(input)) {
+    pipe.write(Redacted.value(input))
+    return
+  }
+  const pour = async (): Promise<void> => {
+    for await (const part of input) {
+      pipe.write(Redacted.value(part))
+      await pipe.flush()
+    }
+  }
+  await Promise.race([pour(), exited])
 }
 
 /** The askpass program. SSH runs it with the question as its argument, sets

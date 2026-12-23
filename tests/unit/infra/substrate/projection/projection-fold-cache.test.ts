@@ -5,13 +5,12 @@ import { statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Equal, HashMap, HashSet, Option } from "effect"
 import { createEventProjection } from "../../../../../src/infra/substrate/projection/event-projection.js"
-import { transferEventOwnership } from "../../../../../src/infra/substrate/facts/event-owner-transfer.js"
 import { asAsyncEventReadSurface, type AsyncEventReadSurface, type EventStoreAppend, type FactQuery, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { attachProjectionFoldCache, openProjectionFoldCache, type FoldCacheSlot, type FoldSavePolicy } from "../../../../../src/infra/substrate/projection/projection-fold-cache.js"
 import { heldProjection } from "../../../../../src/infra/substrate/projection/projection-registry.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { migrateFactVersions } from "../../../../../src/orchestration/workspace-state/migrations/engine.js"
-import { deleteRetiredFamilyChunk } from "../../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
+import { pruneRetiredFactFamilies } from "../../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 
 const directory = temporaryDirectories()
@@ -125,21 +124,32 @@ test("an entry bound to a format version serves every build of that version and 
   expect(cacheSlot(path, "build-a").load()).toBeUndefined()
 })
 
-test("a cache file of an older format is emptied when it opens, and then saves and loads", async () => {
+test("a cache file of an older format is emptied when it opens, and then saves and loads folds and pages", async () => {
   const path = join(directory("fold-cache-format-"), "folds.sqlite")
   const old = new Database(path)
   old.exec(`create table fold (role text not null, key text not null, code text not null, position integer not null, read_position integer not null,
     anchor_position integer, anchor_id text, generation integer not null, written_at integer not null, state blob not null, primary key (role, key))`)
   old.query("insert into fold values ('executor', ?, 'build-a', 1, 1, null, null, 0, 0, ?)").run(KEY, new Uint8Array([1, 2, 3]))
-  old.exec("pragma user_version = 1")
+  // Version 2 kept the holder of a pin outside page_root.
+  old.exec(`create table page_root (owner text not null, slot text not null, pid integer not null, hash text not null,
+    cursor integer not null, written integer not null, primary key (owner, slot)) without rowid;
+    insert into page_root values ('', 'old', 0, 'old', 1, 0)`)
+  old.exec("pragma user_version = 2")
   old.close()
-  const slot = cacheSlot(path)
+  const published = Promise.withResolvers<void>()
+  const cache = openProjectionFoldCache(path, "build-a", { quietMs: 0, onPageSave: () => published.resolve() })
+  opened.push(cache)
+  const slot = cache.slot("executor", KEY)
   expect(slot.load()).toBeUndefined()
   const reopened = new Database(path, { readonly: true })
-  expect(reopened.query<{ user_version: number }, []>("pragma user_version").get()?.user_version).toBe(2)
+  expect(reopened.query<{ user_version: number }, []>("pragma user_version").get()?.user_version).toBe(3)
   reopened.close()
   expect(await saveAt(slot, { at: 1 })).toBe(true)
   expect(slot.adopt(slot.load()!, evidenceAt(1))).toEqual({ at: 1 })
+  const pages = () => cache.pages!("executor", KEY, 1, "tally:a")
+  pages().save(1, async () => function* (writer) { return writer.put({ at: 1 }, []) })
+  await published.promise
+  expect(pages().load<object>()).toEqual({ at: 1 })
 })
 
 test("a fold that a rewrite in its scope overtook before the save is never saved", async () => {
@@ -189,23 +199,9 @@ const rewrites: RewriteCase[] = [
     keeps: false,
   },
   {
-    name: "an owner transfer into the aggregate",
-    setup: (store) => { store.append(fact("tally:b", 9_000)) },
-    rewrite: (_store, storePath) => {
-      const db = new Database(storePath)
-      try {
-        const moved = db.query<{ position: number }, []>("select position from event where aggregate_id = 'tally:b'").all().map((row) => row.position)
-        db.exec("begin immediate")
-        transferEventOwnership(db, moved, "s", "tally:a")
-        db.exec("commit")
-      } finally { db.close() }
-    },
-    keeps: false,
-  },
-  {
     name: "a prune of a retired family",
     setup: (store) => { store.append(fact("tally:a", 8_000, "span.started")) },
-    rewrite: (_store, storePath) => { expect(deleteRetiredFamilyChunk(storePath, "span.started")).toBe(1) },
+    rewrite: (_store, storePath) => { expect(pruneRetiredFactFamilies(storePath).rowsDeleted).toBe(1) },
     keeps: false,
   },
   {

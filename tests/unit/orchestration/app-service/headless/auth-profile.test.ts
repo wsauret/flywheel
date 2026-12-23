@@ -71,7 +71,7 @@ describe("headless auth profile", () => {
     const profileDirectory = access.authDirectory
     access.close()
     const lineageId = "00000000-0000-4000-8000-000000000001"
-    await writeFile(authFile, JSON.stringify({ profile: "Work", credentials: { github_copilot: [{ id: "copilot-work", identity: "work@example.com", lineageId, credential: { type: "oauth", access: "copilot-secret", refresh: "github-secret", expires: 1 } }] } }), { mode: 0o600 })
+    await writeFile(authFile, JSON.stringify({ profile: "Work", modelAccess: [], credentials: { github_copilot: [{ id: "copilot-work", identity: "work@example.com", lineageId, credential: { type: "oauth", access: "copilot-secret", refresh: "github-secret", expires: 1 } }] } }), { mode: 0o600 })
     const preferencePath = join(profileDirectory, "model-preferences.json")
     const preferenceBytes = '{"version":1,"providers":{"github_copilot":{"disabled":["gpt-5"]}}}'
     await writeFile(preferencePath, preferenceBytes)
@@ -120,6 +120,7 @@ describe("headless auth profile", () => {
     access.close()
     await writeFile(authFile, JSON.stringify({
       profile: "RouteWork",
+      modelAccess: [],
       credentials: {
         chatgpt: [{ id: "chatgpt-primary", identity: "chatgpt@example.com", lineageId: "00000000-0000-4000-8000-000000000002", credential: { type: "oauth", access: "chatgpt-secret", expires: Date.now() + 60_000 } }],
         github_copilot: [{ id: "copilot-primary", identity: "copilot@example.com", lineageId: "00000000-0000-4000-8000-000000000003", credential: { type: "oauth", access: "copilot-secret", refresh: "github-secret", expires: Date.now() + 60_000 } }],
@@ -190,7 +191,7 @@ describe("headless auth profile", () => {
     const root = await mkdtemp(join(tmpdir(), "flywheel-headless-auth-sentinel-"))
     const authFile = join(await privateStage(root), "auth.json")
     const sentinel = "sentinel-secret-value"
-    await writeFile(authFile, JSON.stringify({ profile: "Work", credentials: {}, excess: sentinel }), { mode: 0o600 })
+    await writeFile(authFile, JSON.stringify({ profile: "Work", modelAccess: [], credentials: {}, excess: sentinel }), { mode: 0o600 })
     try {
       let message = ""
       try {

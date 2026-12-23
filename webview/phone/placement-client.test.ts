@@ -21,9 +21,9 @@ function harness(address?: NotificationAddress) {
   let selectedKey = ""
   const placement = mountPerPlacement(
     { capability: { select: (selection) => { selected.push(selection); const key = `${selection.runtimeId}:${selection.placementId}`; const changed = key !== selectedKey; selectedKey = key; choose(changed) } }, onSelectionChange(listener) { choose = listener; return () => {} } },
-    (initialSessionId, initialAttention) => {
+    (opened) => {
       const commands: ClientCommand[] = []
-      const mount = { commands, disposed: false, ...(initialSessionId === undefined ? {} : { initialSessionId }), ...(initialAttention ? { initialAttention: true } : {}) }
+      const mount = { commands, disposed: false, ...(opened === undefined ? {} : { initialSessionId: opened.sessionId }), ...(opened?.attention ? { initialAttention: true } : {}) }
       mounts.push(mount)
       return { command: (command) => { mount.commands.push(command) }, dispose() { mount.disposed = true } }
     },
@@ -33,7 +33,7 @@ function harness(address?: NotificationAddress) {
 }
 
 test("switching projects drops the notification session and reselecting keeps the new client and lane", () => {
-  const { placement, mounts, choose } = harness({ sessionId: "run-1", attention: false })
+  const { placement, mounts, choose } = harness({ sessionId: "run-1", selection: { runtimeId: "studio", placementId: "project" }, attention: false })
   const first = placement.handle
   choose(true)
   expect(mounts).toEqual([{ commands: [], disposed: true, initialSessionId: "run-1" }, { commands: [], disposed: false }])

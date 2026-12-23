@@ -116,7 +116,7 @@ function withoutExactAssignment(
   return {
     ...deps,
     ...(profile && profileId !== undefined ? { config: { ...config, profiles: { ...config.profiles, [profileId]: {
-      ...profile, roles: Object.fromEntries(Object.entries(profile.roles).filter(([id]) => canonicalRoleId(id) !== canonicalId)),
+      ...profile, roles: Object.fromEntries(Object.entries(profile.roles).filter(([id]) => id !== canonicalId)),
     } } } } : {}),
     ...(session ? { sessionRoleAssignments: { ...session, overrides: Object.fromEntries(Object.entries(session.overrides).filter(([id]) => canonicalRoleId(id) !== canonicalId)) } } : {}),
   };

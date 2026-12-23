@@ -1,31 +1,25 @@
-import { createMemo, createSignal, Show, type Accessor } from "solid-js"
+import { createMemo, createSignal, Show } from "solid-js"
 
-import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
-import { formatGenerationSpeed } from "../../../../src/protocol/session/generation-statistics.js"
-import type { WebModule } from "../../web-module.js"
 import { sessionLocationOf, summaryOf } from "../../client/session/view-state.js"
 import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
-import { describeFailure } from "../../client/format/failure-message.js"
 import { Icon, ICONS } from "../controls/icons.js"
-import { ToolbarBadges } from "./toolbar-badges.js"
 import { ComposerStatus } from "./composer-status.js"
-import { ContextGauge } from "./context-gauge.js"
+import { HeaderReadings } from "./readings/header-readings.js"
 import { describeUpdateStatus } from "../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 
-/** The header row: which chat this is, and the readings a person glances at
- *  while a turn runs. Everything else lives in the command panel, so this row
- *  carries only what a glance needs: the session, the cost, generation speed,
- *  what needs attention, and whether the runtime is reachable. */
-/** `wide` says the rail is beside the pane, so the title is a plain title;
+/** The header row: which chat this is, the readings that the person chose, and
+ *  whether other chats need the person. Everything else lives in the command
+ *  panel.
+ *
+ *  `wide` says the rail is beside the pane, so the title is a plain title;
  *  otherwise the title is the way to the session list. `rail` is present
  *  whenever the pane is wide enough to have a rail at all, folded or not, so
- *  the toolbar can offer the fold and the unfold in the same spot. `modules`
- *  is the registry whose badges follow the kernel's own controls. */
-export function Toolbar(props: { readonly wide: boolean; readonly rail?: { readonly collapsed: boolean; readonly toggle: () => void } | undefined; readonly modules: readonly WebModule[] }) {
+ *  the toolbar can offer the fold and the unfold in the same spot. */
+export function Toolbar(props: { readonly wide: boolean; readonly rail?: { readonly collapsed: boolean; readonly toggle: () => void } | undefined }) {
   const client = useClient()
   const state = client.state
-  const current = () => summaryOf(state(), state().sessionId)
+  const current = client.header.chat
   const location = createMemo(() => sessionLocationOf(state(), client.stack?.placement()?.project))
   const locationLine = () => (
     <>
@@ -47,14 +41,6 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
   }
   // The same three states the session rows show, for the chat in view.
   const dot = () => <span class="session-dot" classList={{ open: current()?.active === true, live: current()?.working === true, waiting: current()?.awaitingAnswer === true }} />
-  // Questions plus stopped unread chats, the count the tab title leads with.
-  const needs = () => (
-    <Show when={state().needsYou.count > 0}>
-      <span class="toolbar-needs" title={needsYouLabel(state().needsYou.count)} aria-label={needsYouLabel(state().needsYou.count)}>
-        <span class="toolbar-needs-count">{state().needsYou.count}</span><span class="toolbar-needs-words">{state().needsYou.count === 1 ? " needs you" : " need you"}</span>
-      </span>
-    </Show>
-  )
   const heading = () => (
     <span class="toolbar-title-text">
       {title()}
@@ -97,7 +83,21 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
           </button>
         )}
       </Show>
-      <Show
+      <Show when={!props.wide && client.stack}>
+        {(stack) => (
+          // An agent view's entry sits over its workflow's, so the
+          // history's back returns to where the agent opened from.
+          <button
+            class="ghost toolbar-back"
+            title={state().parentSessionId === undefined ? "Sessions" : parent() === undefined ? "Open parent session" : `Open parent: ${parent()?.title}`}
+            aria-label={state().parentSessionId === undefined ? "Back to sessions" : parent() === undefined ? "Open parent session" : `Open parent session ${parent()?.title}`}
+            onClick={() => stack().back()}
+          >
+            <Icon path={ICONS.chevronLeft} size={18} />
+          </button>
+        )}
+      </Show>
+      <HeaderReadings><Show
         when={!props.wide}
         fallback={
           <span class="toolbar-title" aria-busy={acting()}>
@@ -117,7 +117,6 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
                 {dot()}
                 <span class="toolbar-title" aria-busy={acting()}>{heading()}</span>
                 <span class="toolbar-location" title={location().directory}>{locationLine()}</span>
-                {needs()}
                 <Icon path={ICONS.chevronDown} />
               </button>
               {/* New chat sits beside the picker on purpose: choosing a session and
@@ -128,89 +127,34 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
             </>
           }
         >
-          {(stack) => (
-            <>
-              {/* An agent view's entry sits over its workflow's, so the
-                  history's back returns to where the agent opened from. */}
-              <button
-                class="ghost toolbar-back"
-                title={state().parentSessionId === undefined ? "Sessions" : parent() === undefined ? "Open parent session" : `Open parent: ${parent()?.title}`}
-                aria-label={state().parentSessionId === undefined ? "Back to sessions" : parent() === undefined ? "Open parent session" : `Open parent session ${parent()?.title}`}
-                onClick={() => stack().back()}
-              >
-                <Icon path={ICONS.chevronLeft} size={18} />
-              </button>
-              <span class="toolbar-heading">
-                <span class="toolbar-title" aria-busy={acting()}>
-                  {dot()}
-                  {heading()}
-                </span>
-                <span class="toolbar-subtitle" title={location().directory}>{locationLine()}</span>
-              </span>
-              {needs()}
-            </>
-          )}
+          <span class="toolbar-heading">
+            <span class="toolbar-title" aria-busy={acting()}>
+              {dot()}
+              {heading()}
+            </span>
+            <span class="toolbar-subtitle" title={location().directory}>{locationLine()}</span>
+          </span>
         </Show>
-      </Show>
+      </Show></HeaderReadings>
 
-      <span class="toolbar-spacer" />
-
-      <Show when={state().budget}>
-        {(budget) => <>
-          <ToolbarBudgetReadings budget={budget} />
-          <ContextGauge budget={budget} compact={() => client.actions.compact()} compacting={client.actions.working(actionKey("compact", state().sessionId))} />
-        </>}
-      </Show>
-
+      <ComposerStatus />
       {/* An update the runtime has fetched but not yet running, the way the
-          TUI's composer border shows it. Opening Status says what to do. */}
+          TUI's composer border shows it. Opening Status says what to do. A
+          narrow header cuts the words short, down to the arrow, so the
+          tooltip has them all. */}
       <Show when={updateChip()}>{(chip) => (
         <span class="toolbar-update">
-          <button class="connection connection-update" title="Open Status for update details" onClick={() => client.openSheet("status")}>{chip().label}</button>
+          <button class="connection connection-update" title={`${chip().label}. Open Status for details.`} onClick={() => client.openSheet("status")}><span class="connection-update-text"><Icon path={ICONS.arrowUp} size={12} />{chip().label}</span></button>
           <button class="ghost" title="Dismiss update" aria-label="Dismiss update" onClick={() => setDismissed(chip().id)}><Icon path={ICONS.close} size={13} /></button>
         </span>
       )}</Show>
-      <ComposerStatus />
-      <ToolbarBadges modules={props.modules} report={(module, error) => client.report("warning", `The ${module.id} module could not count its badge: ${describeFailure(error)}`)} />
+      {/* Questions plus stopped unread chats, the count the tab title leads
+          with. A list beside the chat shows them itself. */}
+      <Show when={!props.wide && state().needsYou.count > 0}>
+        <button class="toolbar-needs" title={needsYouLabel(state().needsYou.count)} aria-label={needsYouLabel(state().needsYou.count)} aria-haspopup="dialog" onClick={() => client.openSheet("sessions")}>{state().needsYou.count} ?</button>
+      </Show>
     </header>
   )
-}
-
-function ToolbarBudgetReadings(props: {
-  readonly budget: Accessor<BudgetSummary>
-}) {
-  const ready = () => readyBudget(props.budget())
-  return (
-    <>
-      <Show when={ready()} fallback={<span class="cost-pill" aria-busy={true}>totals loading</span>}>
-        {(budget) => (
-          <span
-            class="cost-pill"
-            title={
-              budget().priceUnavailable
-                ? `$${budget().cost.toFixed(2)} known model cost this session; pricing is unavailable for some usage, so the total is incomplete`
-                : budget().billedCost > 0
-                  ? `$${budget().billedCost.toFixed(2)} billed to your API keys this session${budget().cost - budget().billedCost > 0.005 ? `, plus ~$${(budget().cost - budget().billedCost).toFixed(2)} covered by your subscription` : ""}`
-                  : `~$${budget().cost.toFixed(2)} of model value this session, covered by your subscription`
-            }
-          >
-            {budget().priceUnavailable
-              ? "price unavailable"
-              : budget().cost === 0
-                ? "no usage"
-                : budget().billedCost > 0 ? `$${budget().billedCost.toFixed(2)}` : `~$${budget().cost.toFixed(2)}`}
-          </span>
-        )}
-      </Show>
-      <Show when={formatGenerationSpeed(ready()?.averageGenerationTokensPerSecond)}>
-        {(speed) => <span class="generation-speed" title="This agent's average generation speed in local comparison tokens. Open Stats for coverage.">{speed()}</span>}
-      </Show>
-    </>
-  )
-}
-
-function readyBudget(budget: BudgetSummary): Extract<BudgetSummary, { readonly totalsLoading: false }> | undefined {
-  return budget.totalsLoading ? undefined : budget
 }
 
 function needsYouLabel(count: number): string {

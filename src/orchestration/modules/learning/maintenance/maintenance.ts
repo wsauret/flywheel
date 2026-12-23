@@ -13,8 +13,23 @@ import { createInstalledDefinitionRegistry } from "../../../app-service/definiti
 
 const log = Log.create({ service: "runtime-maintenance" })
 
-/** The optional corpus pass runs after core store maintenance and joins its work. */
-export async function maintainSkillCorpus(input: ModuleMaintenanceInput): Promise<void> {
+/** Runs the deterministic lifecycle pass, then the optional corpus pass
+ *  (ARCH-RUNTIME-044). A failed pass does not stop the next one, and the
+ *  rejection carries every failure. An abort ends the run. */
+export async function maintainLearning(input: ModuleMaintenanceInput): Promise<void> {
+  const failures: unknown[] = []
+  for (const pass of [maintainSkillLifecycleIfAdmitted, maintainSkillCorpus]) {
+    try {
+      await pass(input)
+    } catch (error) {
+      if (input.signal.aborted) throw error
+      failures.push(error)
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, "Learning maintenance failed")
+}
+
+async function maintainSkillCorpus(input: ModuleMaintenanceInput): Promise<void> {
   input.signal.throwIfAborted()
   await runSkillCorpusCleanupForProject(input)
   log.info("startup skill corpus cleanup done")
@@ -24,10 +39,8 @@ export async function maintainSkillCorpus(input: ModuleMaintenanceInput): Promis
  *  configuration.
  *
  *  Pruning archives managed skill packages, so it is managed-learning mutation
- *  and needs Skills plus Learning. This Worker is its own realm, so it migrates
- *  the obsolete Learning opt-out and admits for itself rather than trusting the
- *  host that spawned it. Retired-family pruning is core workspace upkeep and is
- *  not gated here. */
+ *  and needs Skills plus Learning. This Worker is its own realm, so it admits
+ *  for itself rather than trusting the host that spawned it. */
 export async function maintainSkillLifecycleIfAdmitted(input: Pick<ModuleMaintenanceInput, "directories" | "reader" | "writer" | "signal">): Promise<{ readonly ran: boolean; readonly reason?: string }> {
   const { directories, signal } = input
   signal.throwIfAborted()
@@ -35,8 +48,6 @@ export async function maintainSkillLifecycleIfAdmitted(input: Pick<ModuleMainten
   let started: Awaited<ReturnType<typeof startModulePolicy>> | undefined
   try {
     started = await startModulePolicy({ userDataRoot: directories.userDataRoot }, runtimeConfig)
-    if (started.migrationError) log.warn("learning capability migration failed", { error: started.migrationError })
-    if (started.notice) log.warn(started.notice)
     const admission = await started.policy.admit({ operation: "skill lifecycle maintenance", required: moduleRequirementsForContribution("tools", "skill_manage") })
     if (!admission.ok) {
       log.info("startup skill lifecycle maintenance skipped", { reason: admission.reason })

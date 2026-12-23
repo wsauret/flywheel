@@ -78,6 +78,12 @@ describe("the hub's view of a project", () => {
     })
   })
 
+  test("the hub shows the state version and the folder to move for an older project", async () => {
+    const refused = new ServeStartupFailure("older state", { kind: "state-from-older-release", stateEpoch: 1 })
+    const project = await hubReading({ state: "failed", error: refused }, resolved)
+    expect(project).toMatchObject({ state: "failed", error: expect.stringMatching(/state version 1.*Move the `.flywheel` folder.*open the project again/) })
+  })
+
   test("reports closing separately from opening", async () => {
     expect(await hubReading({ state: "closing", closing: Promise.resolve() }, resolved)).toMatchObject({ state: "closing" })
   })

@@ -16,7 +16,7 @@ describe("mutation transcript protocol", () => {
     const mutation = { version: 1, files: [], omissions: [] }
     const decodeRow = Schema.decodeUnknownSync(FrontendOutputBlockSchema, { onExcessProperty: "error" })
     expect(() => decodeRow({
-      kind: "tool", id: "edit", name: "edit", presentation: { name: "Edit", detail: "" },
+      kind: "tool", id: "edit", name: "edit", action: "file_edit", presentation: { name: "Edit", detail: "" },
       status: "completed", timestamp: 1, mutation,
     })).toThrow()
     expect(() => Schema.decodeUnknownSync(HydratedOutputBlockBodySchema, { onExcessProperty: "error" })({
@@ -31,7 +31,7 @@ describe("mutation transcript protocol", () => {
       addedLines: 6000, removedLines: 4000, conflictMarkers: 0, samples: [],
     }
     const blocks: AnyBlock[] = [
-      { kind: "tool", id: "edit-evidence", name: "edit", presentation: { name: "Edit", detail: "5000 files" },
+      { kind: "tool", id: "edit-evidence", name: "edit", action: "file_edit", presentation: { name: "Edit", detail: "5000 files" },
         status: "completed", timestamp: 1, mutationEvidence },
       { kind: "system", id: "review-evidence", message: "Saved changes", timestamp: 2, mutationEvidence },
     ]
@@ -73,42 +73,5 @@ describe("mutation transcript protocol", () => {
         Schema.encodeUnknownSync(HydratedOutputBlockBodySchema)(body))).toEqual(body)
       expect(JSON.stringify(wire).length).toBeLessThan(1024)
     }
-  })
-
-  it("suppresses stale legacy diffs when canonical evidence is present", async () => {
-    const mutationEvidence = {
-      version: 2 as const,
-      manifest: { version: 1 as const, root: "a".repeat(64), bytes: 128, entries: 1 },
-      applied: 0, retainedFiles: 0, omissions: 1, unknownChanges: 1, notApplied: 0, added: 0, modified: 0, removed: 0,
-      addedLines: 0, removedLines: 0, conflictMarkers: 0, samples: [],
-    }
-    const source: AnyBlock = {
-      kind: "tool",
-      id: "edit-1",
-      name: "edit",
-      presentation: { name: "Edit", detail: ".env" },
-      status: "completed",
-      diff: "-TOKEN=old\n+TOKEN=new",
-      filetype: "text",
-      mutationEvidence,
-      timestamp: 1,
-    }
-    const history = { ...indexOutputBlocks([source]), consistencyToken: "sequence:v1" }
-    const range = await hydrateDerivedOutputRange(history, {
-      anchor: { kind: "tail" },
-      maxBlocks: 1,
-      maxBytes: 32_768,
-    })
-    if (range.kind !== "ok" || range.blocks[0]?.kind !== "tool") {
-      throw new Error("expected edit tool range")
-    }
-
-    expect(range.blocks[0].diff).toBeUndefined()
-    expect(range.blocks[0].mutationEvidence).toEqual(mutationEvidence)
-    expect(await hydrateDerivedOutputBlockBody(history, { blockId: "tool:edit-1" })).toEqual({
-      blockId: "tool:edit-1",
-      filetype: "text",
-      mutationEvidence,
-    })
   })
 })

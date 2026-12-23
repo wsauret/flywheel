@@ -1,5 +1,4 @@
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { parseRepository } from "../../../../protocol/git/repository-reference.js"
 import { shellQuoted, type SshCommand, type SshRunner, type SshTerminal } from "../terminal/ssh-run.js"
 
 /** What the GitHub sign-in reads of the setup terminal. */
@@ -33,22 +32,11 @@ const ONE_TIME_CODE = /one-time code(?:: | \()(\S+?)\)?(?:\s|$)/i
 /** The form of a code that GitHub's device page takes. */
 const DEVICE_CODE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/
 
-/** Whether `repository`, as a person typed it, is cloned from GitHub over
- *  https, which is the only way a GitHub sign-in of `gh` gives git access.
- *  A GitHub address over SSH uses the machine's SSH key instead. */
-export function clonesFromGitHub(repository: string): boolean {
-  try {
-    const url = new URL(parseRepository(repository).url)
-    return url.protocol === "https:" && url.hostname.toLowerCase() === "github.com"
-  } catch {
-    return false
-  }
-}
-
 /** Signs the machine in to GitHub over the person's SSH command `ssh`: the
  *  machine gets GitHub's `gh` program when it has none, `gh` signs in with a
  *  one-time code that this computer shows and approves in its browser, and
- *  git on the machine then uses that sign-in. The machine gets its own grant:
+ *  git on the machine then uses that sign-in, also for a GitHub address that
+ *  names SSH. The machine gets its own grant:
  *  no token of this computer is read or sent (PI-REMOTE-039). With a terminal, the person
  *  can stop the wait with Enter or Ctrl+C. Rejects when SSH asked a question
  *  that nobody answered. */
@@ -140,13 +128,21 @@ function gitHubSignInCommand(): string {
     `  tar -xzf "$dir/$archive.tar.gz" -C "$dir" && mkdir -p "$HOME/.local/bin" && cp "$dir/$archive/bin/gh" "$HOME/.local/bin/gh" && chmod 755 "$HOME/.local/bin/gh" || fail "The machine could not install GitHub's gh program in ~/.local/bin."`,
     `  gh="$HOME/.local/bin/gh"`,
     `fi`,
-    `if "$gh" auth status --hostname github.com >/dev/null 2>&1; then`,
+    // A remote that names GitHub over SSH uses the same sign-in, so a copied
+    // project needs no SSH key and keeps its own settings.
+    `use_sign_in() {`,
     `  "$gh" auth setup-git --hostname github.com >&2 || fail "The machine could not set git to use its GitHub sign-in."`,
+    `  for address in git@github.com: ssh://git@github.com/; do`,
+    `    git config --global --get-all url.https://github.com/.insteadOf 2>/dev/null | grep -Fqx "$address" || git config --global --add url.https://github.com/.insteadOf "$address" || fail "The machine could not set git to use its GitHub sign-in."`,
+    `  done`,
+    `}`,
+    `if "$gh" auth status --hostname github.com >/dev/null 2>&1; then`,
+    `  use_sign_in`,
     `  echo "${MARKER} already $("$gh" api user --jq .login 2>/dev/null || true)"`,
     `  exit 0`,
     `fi`,
     `"$gh" auth login --hostname github.com --git-protocol https --web >&2 || fail "The GitHub sign-in did not finish."`,
-    `"$gh" auth setup-git --hostname github.com >&2 || fail "The machine could not set git to use its GitHub sign-in."`,
+    `use_sign_in`,
     `echo "${MARKER} signed-in"`,
   ]
   return `sh -c ${shellQuoted(lines.join("\n"))}`

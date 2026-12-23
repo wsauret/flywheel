@@ -253,20 +253,14 @@ try {
   $archivePath = Join-Path $tmpDir $asset
   $checksumsPath = Join-Path $tmpDir "SHASUMS256.txt"
 
-  # The build the account runs now: the one the launcher's pointer names, or
-  # the metadata a flat installation of an earlier release keeps beside its
-  # executable. Remove the flat branch after 2026-12-28. Reading it only
-  # informs the person, so what cannot be read says "unknown" and never stops
-  # the installation.
+  # The build the account runs now: the one the launcher's pointer names.
+  # Reading it only informs the person, so what cannot be read says "unknown"
+  # and never stops the installation.
   $accountHome = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
-  $installDir = if ($env:FLYWHEEL_INSTALL_DIR) { $env:FLYWHEEL_INSTALL_DIR } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Flywheel\bin" } else { Join-Path $accountHome ".flywheel\bin" }
   try {
     $pointer = Join-Path $accountHome ".flywheel\current"
-    $installedMetadata = Join-Path $installDir "build.json"
     if (Test-Path -LiteralPath $pointer -PathType Leaf) {
       $installedMetadata = Join-Path (Join-Path (Join-Path $accountHome ".flywheel") ([System.IO.File]::ReadAllText($pointer).Trim())) "build.json"
-    }
-    if (Test-Path -LiteralPath $installedMetadata -PathType Leaf) {
       $installedVersion = (Get-Content -LiteralPath $installedMetadata -Raw | ConvertFrom-Json).version
       if ($installedVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { $installedVersion = "unknown" }
       Write-Host "Installed version: $installedVersion"

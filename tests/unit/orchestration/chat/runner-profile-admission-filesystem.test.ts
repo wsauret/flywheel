@@ -78,14 +78,15 @@ describe("session profile admission reads", () => {
   })
 
   test("an environment display name overrides the sticky profile for root and pinned work until an external rename", async () => {
-    const { root, admission } = await fixture("Personal")
+    const { root, admission } = await fixture("Home")
     try {
+      writeFileSync(join(authDir(root, "personal"), "profile.json"), JSON.stringify({ displayName: "Home" }))
       const snapshot = await admission.admitDefaults()
       expect(snapshot.profile).toEqual({ persistedId: "work", effectiveId: "personal" })
       expect(snapshot.workflowDeps.profileId).toBe("personal")
       expect((await admission.admit("pinned")).profile.effectiveId).toBe("personal")
       writeFileSync(join(authDir(root, "personal"), "profile.json"), JSON.stringify({ displayName: "Renamed" }))
-      await expect(admission.admit("pinned")).rejects.toThrow("auth profile does not exist: Personal")
+      await expect(admission.admit("pinned")).rejects.toThrow("auth profile does not exist: home")
     } finally {
       await admission.dispose()
     }

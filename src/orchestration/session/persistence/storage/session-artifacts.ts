@@ -28,7 +28,7 @@ import { openExistingContainedDirectory } from "../../../../infra/platform/files
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
-import { AGENT_OUTPUTS_DIR, LEGACY_SCRATCH_MUTATIONS_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, SCRATCH_NOTES_DIR, SESSIONS_DIR, sessionRelativeDir, workflowRelativeDir } from "../../../../infra/platform/files/paths.js"
+import { AGENT_OUTPUTS_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, SESSIONS_DIR, sessionRelativeDir, workflowRelativeDir } from "../../../../infra/platform/files/paths.js"
 import { directoryComponents, removeTreeUnder, writeFileUnder } from "../../../../infra/platform/files/write-file-under.js"
 
 const log = Log.create({ service: "session-artifacts" })
@@ -243,11 +243,10 @@ export interface ScratchSweep {
  *  entry, and one without its record goes after an hour, whatever its size
  *  (`ORPHANED_COPY`). Each runtime's Git shim folder under `mutation-git` goes
  *  once idle, whatever its size, except one whose runtime still exists, and at most
- *  `MUTATION_GIT_REMOVALS_PER_SWEEP` of them per pass (`MUTATION_GIT`). Scratch outside `notes` is disposable by contract
+ *  `MUTATION_GIT_REMOVALS_PER_SWEEP` of them per pass (`MUTATION_GIT`). Scratch is disposable by contract
  *  (ARCH-SESSIONS-007, PI-AGENT-045), so an entry an agent still wants is one it keeps writing to.
- *  `notes` is the session-lifetime exception and is never visited. A linked
- *  worktree inside a removed entry is removed through Git first, so its
- *  repository does not keep the registration. Failures are per entry: one
+ *  A linked worktree inside a removed entry is removed through Git first, so
+ *  its repository does not keep the registration. Failures are per entry: one
  *  that cannot be measured or removed is logged and kept. */
 export async function sweepIdleScratch(input: { readonly projectRoot: string; readonly now: number; readonly signal: AbortSignal; readonly runGit: OwnedCommandRunner; readonly mutationGit: MutationGitRetention }): Promise<ScratchSweep> {
   let removedEntries = 0
@@ -295,12 +294,11 @@ export async function sweepIdleScratch(input: { readonly projectRoot: string; re
     if (!scratch) return
     try {
       for (const name of scratch.entryNames()) {
-        if (name === SCRATCH_NOTES_DIR) continue
         if (name === SCRATCH_MUTATION_GIT_DIR) {
           await sweepMutationGit(sessionId, scratch)
           continue
         }
-        if (name !== SCRATCH_MUTATIONS_DIR && name !== LEGACY_SCRATCH_MUTATIONS_DIR) {
+        if (name !== SCRATCH_MUTATIONS_DIR) {
           await sweepOne(sessionId, scratch, name, name, IDLE_ENTRY)
           continue
         }

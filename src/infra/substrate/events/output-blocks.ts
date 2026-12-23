@@ -29,6 +29,8 @@ import { SessionRelationSchema } from "./chat-input-schema.js"
 //     Both live and historical rows omit disclosed inputs and oversized results (frontend-output-blocks.ts).
 //     Historical rows also bound diffs and smaller results (transcript-queries.ts). One outputBlockBody
 //     query returns the retained input and result together.
+//   - ToolEntry.{imageCount,imageText}: set only from a result that holds images. No row holds their bytes: the
+//     outputBlockBody query reads them from the stored result.
 //   - AgentGroupBlock.{agentType,duration,errorMessage,model,linkUri,totalTokens}: agentType exists only for
 //     subagent-backed groups; the remaining fields are populated as the agent runs and completes.
 //   - SystemBlock.level: defaults to "info" by omission; only set on "error".
@@ -117,14 +119,8 @@ export type ProvisionalDiffLine = typeof ProvisionalDiffLineSchema.Type
 export type ProvisionalDiffUnavailableReason = NonNullable<ProvisionalDiff["unavailable"]>
 
 /** Wire-only diff truncation metadata. Canonical mutation files identify their
- *  own omissions; legacy single diffs and review notices disclose as one body. */
-export const DiffOmissionSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("aggregate"), omittedLines: NonNegativeInteger }),
-  Schema.Struct({
-    kind: Schema.Literal("files"),
-    files: Schema.Array(Schema.Struct({ index: NonNegativeInteger, omittedLines: NonNegativeInteger })),
-  }),
-])
+ *  own omissions; a single diff discloses as one body. */
+export const DiffOmissionSchema = Schema.Struct({ kind: Schema.Literal("aggregate"), omittedLines: NonNegativeInteger })
 
 export type DiffOmission = typeof DiffOmissionSchema.Type
 
@@ -147,15 +143,11 @@ const ToolEntryBaseSchema = Schema.Struct({
    *  bash settlement key off this, never off the presentation name. */
   name: Schema.String,
   presentation: ToolPresentationSchema,
-  /** Older runtimes sent a separate activity sentence. Current readers use the row header. */
-  sentence: Schema.optionalKey(ToolPresentationSchema),
   /** What the tool does, read once from its display contract where the
    *  presentation is, so a client that cannot reach the registry (the web
    *  client, over a socket or the relay) folds runs and merges reads from the
-   *  same fact the terminal does. Every current producer sets it; it is
-   *  optional only because a client can outlive the runtime it reads, and a
-   *  row from an older runtime is then a row of its own. */
-  action: Schema.optionalKey(ToolActionSchema),
+   *  same fact the terminal does. */
+  action: ToolActionSchema,
   timestamp: Schema.Number,
   /** Display-only run category assigned once from the invocation's parent relationship. */
   runCategoryOverride: Schema.optionalKey(Schema.Literal("execute")),
@@ -192,6 +184,10 @@ const ToolEntryBaseSchema = Schema.Struct({
   diffOmission: Schema.optionalKey(DiffOmissionSchema),
   invocationBodyOmittedBytes: Schema.optionalKey(Schema.Number),
   contentOmittedLines: Schema.optionalKey(Schema.Number),
+  /** The images of the result. */
+  imageCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  /** One line that names each of those images, in result order, for a place that shows only text. */
+  imageText: Schema.optionalKey(Schema.String),
 })
 
 const ToolEntrySchema = Schema.Union([
@@ -212,12 +208,14 @@ const ToolEntrySchema = Schema.Union([
   })),
 ])
 
+/** The description of a subagent whose launch has not stated its goal yet. */
+export const INITIALIZING_DESCRIPTION = "Initializing…"
+
 const ContainerBaseSchema = Schema.Struct({
   kind: Schema.Literal("agentGroup"),
   id: Schema.String,
   label: Schema.String,
   description: Schema.String,
-  sentence: Schema.optionalKey(ToolPresentationSchema),
   children: Schema.mutable(Schema.Array(ToolEntrySchema)),
   totalToolCount: Schema.Number,
   /** The child's settled active time. It never includes an open episode, so
@@ -443,9 +441,6 @@ const SystemBlockSchema = Schema.Struct({
   mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
   /** Set only on the row of a watch's event or of its end. */
   watch: Schema.optionalKey(SystemWatchSchema),
-  /** Set only by the derived-history wire edge when it truncates the notice's
-   *  mutation previews (see transcript-queries.ts). */
-  diffOmission: Schema.optionalKey(DiffOmissionSchema),
   timestamp: Schema.Number,
 })
 
@@ -465,7 +460,7 @@ const DividerBlockSchema = Schema.Struct({
   timestamp: Schema.Number,
 })
 
-/** Saved image bytes for lazy transcript previews, in attachment order. */
+/** Saved image bytes for lazy transcript previews, of a user message or a tool result, in order. */
 export const UserMessageImageSchema = Schema.Struct({
   mediaType: Schema.String,
   data: Schema.String,
@@ -557,7 +552,6 @@ const QuestionEntrySchema = Schema.Struct({
 const QuestionBlockSchema = Schema.Struct({
   kind: Schema.Literal("question"),
   toolUseId: Schema.String,
-  sentence: Schema.optionalKey(ToolPresentationSchema),
   questions: Schema.mutable(Schema.Array(QuestionEntrySchema)),
   answers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** The ids of the options the person picked, keyed by question text like

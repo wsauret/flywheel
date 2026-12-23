@@ -32,7 +32,7 @@ describe("built-in command availability", () => {
     for (const modules of [composeRealmModuleSnapshot({ moduleIds: [] }), composeModules(repoModules, { disabledModuleIds: [] })]) {
       const commands = await publishedBuiltIns(modules)
       for (const [surface, ...tokens] of [
-        ["theme", "theme"], ["font", "font"], ["clear", "clear", "reset"], ["restart", "restart"],
+        ["theme", "theme"], ["header", "header", "statusline"], ["font", "font"], ["clear", "clear", "reset"], ["restart", "restart"],
         ["exit", "exit", "quit"], ["keyboard-shortcuts", "shortcuts", "hotkeys", "keybindings"],
       ]) {
         for (const token of tokens) {

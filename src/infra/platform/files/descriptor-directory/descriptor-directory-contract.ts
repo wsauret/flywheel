@@ -91,6 +91,10 @@ export interface ContainedDirectory {
   regularFileEntries(): readonly ContainedRegularFileEntry[];
   regularFileModifiedAt(name: string): number;
   canonicalPath(): string;
+  /** Return false if absent. Refuse links and non-files without opening the entry or changing permissions. */
+  hasRegularFile(name: string): boolean;
+  /** Restrict this directory to its owner after the caller accepts its contents. */
+  makePrivate(): void;
   admitPrivateFile(name: string): boolean;
   syncFile(name: string): void;
   syncDirectory(): void;

@@ -19,7 +19,7 @@ import { readOwedWork } from "../../../../src/orchestration/session/control/owed
 import { workflowRunReader, workflowRunOwner } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications"
 import { WorkflowSessionFactSchema } from "../../../../src/workflows/vm/facts/session-facts"
-import { replaceWorkflowState, terminalWorkflowFacts } from "./_child-session-reconciliation-fixtures"
+import { recordCompletionEntry, replaceWorkflowState, terminalWorkflowFacts } from "./_child-session-reconciliation-fixtures"
 import { createConversationTreeWriterController, type ConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer"
 import { createBackgroundNotificationDelivery } from "../../../../src/orchestration/workflow-host/execution/background-notification-delivery"
 import { WorkflowInjectionQueue } from "../../../../src/orchestration/workflow-host/execution/injection-queue"
@@ -165,6 +165,24 @@ describe("a workflow Stop", () => {
     expect(store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toEqual([])
   })
 
+  test.each(["first", "second"])("on reopen assigns a legacy base notice to the %s of two identical Cancels", async (order) => {
+    const { store, writer } = await setup()
+    await stop(store, writer, "person")
+    const first = await readToolExecution(asAsyncEventReadSurface(store), "parent", TOOL_USE_ID)
+    if (!first?.contentPreview || !first.resultEventId) throw new Error("missing first Cancel")
+    const notice = () => recordCompletionEntry(store, writer, "parent", "conversation", "child", first.contentPreview!, { replyRequired: true })
+    if (order === "first") await notice()
+    store.append({ aggregateId: "session:parent", sessionId: "parent", timestamp: Date.now(), type: "workflow.tool_result.resumed", version: 1, actor: "flywheel", payload: { toolUseId: TOOL_USE_ID, childSessionId: "child", resultEventId: first.resultEventId, by: "person" } })
+    expect(await stop(store, writer, "person")).toBe(true)
+    if (order === "second") await notice()
+
+    const reopened = openStore()
+    const reader = asAsyncEventReadSurface(reopened.store)
+    const result = await reconcileChildSessionCompletions({ parentSessionId: "parent", reader, projectionReader: reader, writer: reopened.writer })
+    expect(result.reconciledCount).toBe(order === "first" ? 1 : 0)
+    expect(reopened.store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toHaveLength(order === "first" ? 1 : 0)
+  })
+
   test("ends a call that crash recovery guessed interrupted, because the guess is no result: the row offers Stop, and the Stop becomes the call's result", async () => {
     const { store, writer } = await setup()
     const reader = asAsyncEventReadSurface(store)
@@ -238,7 +256,8 @@ describe("a workflow Stop", () => {
       abort: async (sessionId) => { aborted.push(sessionId) },
     })
 
-    expect(store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map(({ key }) => key)).toEqual(["workflow-completion:child"])
+    const settlement = (await readToolExecution(asAsyncEventReadSurface(store), "parent", TOOL_USE_ID))?.resultEventId
+    expect(store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map(({ key }) => key)).toEqual([expect.stringContaining(`workflow-completion:child:${settlement}:`)])
     expect(aborted).toEqual(["child"])
     expect(store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] }).map(({ payload }) => payload.outcome)).toEqual(["stopped"])
   })

@@ -6,6 +6,9 @@ import { settingCatalogRows } from "../../../helpers/setting-catalog-rows.js"
 import { DEFAULT_ROLES } from "../../../../src/orchestration/config/roles.js"
 import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js"
 import { DEVELOPMENT_MODULES } from "../../../../src/orchestration/development-modules.js"
+import { composeHeader } from "../../../../src/protocol/client/session/header/header-composition.js"
+import { moduleDomainReader } from "../../../../src/protocol/client/modules/module-domain.js"
+import type { GithubStatusView } from "../../../../src/protocol/modules/github-status.js"
 import {
   AUTH_CONTROL_COPY,
   AUTH_LIST_ACTION_COPY,
@@ -42,6 +45,7 @@ function modelState(view: ModelModalView, overrides: Partial<ModelModalState> = 
 const standardControls: AuthoredCopy[] = [
   ...MODAL_CONTROL_COPY.background.map((text) => ["background", text] as const),
   ...MODAL_CONTROL_COPY.commands.map((text) => ["commands", text] as const),
+  ...Object.values(MODAL_CONTROL_COPY.header).map((text) => ["header", text] as const),
   ...MODAL_CONTROL_COPY.help.map((text) => ["help", text] as const),
   ...MODAL_CONTROL_COPY.profile.map((text) => ["profile", text] as const),
   ...Object.values(MODAL_CONTROL_COPY.settings).map((text) => ["settings", text] as const),
@@ -76,6 +80,16 @@ const modelHelpRows: AuthoredCopy[] = [52, MODAL_FRAME_WIDTHS.model].flatMap((wi
 const usageRows: AuthoredCopy[] = (["accounts", "history", "spend"] as const).flatMap((view) =>
   usageFooterRows({ view }).map((text) => ["usage", text] as const))
 
+/** The header editor's row of a merged pull request with a six-digit number,
+ *  whose words are the longest. They start in one column, two cells after the
+ *  longest name. */
+const headerEditorRows: AuthoredCopy[] = (() => {
+  const status: GithubStatusView = { directories: { "/repo": { branch: "feature", reading: { kind: "commit", pullRequest: { number: 350_113, state: "merged", review: "changes-requested" }, checks: null } } } }
+  const { others } = composeHeader({ choice: [], enabled: undefined, views: { surface: "terminal", statistics: undefined, directory: "/repo", branch: "feature", read: moduleDomainReader((domain) => domain.domain === "github_status" ? status : undefined) } })
+  const longest = others.map(({ label }) => label).toSorted((left, right) => displayWidth(right) - displayWidth(left))[0]
+  return others.filter(({ id }) => id === "pull-request").map(({ words }) => ["header", `› [x] ${longest}  ${words}`] as const)
+})()
+
 const subscriptionSpendConsentCopy = [
   SUBSCRIPTION_SPEND_CONSENT_COPY.prepaidWarning,
   ...Object.values(SUBSCRIPTION_SPEND_CONSENT_COPY.mutationFeedback),
@@ -83,7 +97,7 @@ const subscriptionSpendConsentCopy = [
 
 describe("modal authored copy budgets", () => {
   it("keeps every production-authored description and control row within its modal content width", () => {
-    const offenders = [...standardControls, ...settingDescriptions, ...moduleDescriptions, ...modelDescriptions, ...modelHelpRows, ...usageRows, ...subscriptionSpendConsentCopy].flatMap(([modal, text, frameWidth]) => {
+    const offenders = [...standardControls, ...settingDescriptions, ...moduleDescriptions, ...modelDescriptions, ...modelHelpRows, ...usageRows, ...headerEditorRows, ...subscriptionSpendConsentCopy].flatMap(([modal, text, frameWidth]) => {
       const limit = modalCopyLimit(frameWidth ?? MODAL_FRAME_WIDTHS[modal])
       const width = displayWidth(text)
       return width > limit ? [`${modal}: ${width}/${limit} cells: ${JSON.stringify(text)}`] : []

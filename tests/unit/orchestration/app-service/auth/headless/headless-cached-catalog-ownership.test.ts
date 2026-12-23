@@ -15,7 +15,7 @@ import { credentialSlotClassifier, installedModules } from "../../../../../../sr
 import { modelsSnapshotFile } from "../../../../../../src/infra/platform/files/paths.js";
 import { createHeadlessProfileRuntime } from "../../../../../../src/orchestration/app-service/auth/headless/headless-profile-runtime.js";
 import { clearSharedModelListingClients, getSharedModelsClient } from "../../../../../../src/orchestration/config/models/llm-clients.js";
-import { modelsDevDocument, modelsDevJson, type MutableModelsDevProviders } from "../../../../../helpers/model-catalog-fixtures.js";
+import { combinedModelsDevJson, combinedModelsDevProviders, modelsDevDocument, type MutableModelsDevProviders } from "../../../../../helpers/model-catalog-fixtures.js";
 import { testAuthContext } from "../../../../../helpers/auth-context.js";
 import { catalogProfile } from "../../../../../helpers/catalog-profile.js";
 import { testCapabilityModules } from "../../../../../helpers/provider-authority.js";
@@ -73,7 +73,7 @@ describe("headless cached catalog ownership", () => {
       offerings: [{ wireModelId: cachedModel, metadata: null, dataUse: "standard", transport: "openai-responses" }],
     }];
     access.writeFile("auth.json", JSON.stringify({
-      openai_api: { lineageId: openAiLineage, credential: { type: "api_key", key: "source-key" } },
+      openai_api: { type: "api_key", key: "source-key", lineageId: openAiLineage },
     }));
     expect(await writeProviderModelCatalog(
       catalogProfile(access, accessProviderRegistry(composeFirstPartyModules()).selection.definitions),
@@ -117,10 +117,10 @@ describe("headless cached catalog ownership", () => {
     };
     const vertexRows = document["google-vertex"]!.models;
     vertexRows["gemini-refused"] = { ...vertexRows[vertexModel], id: "gemini-refused" };
-    await writeFile(snapshotFile, JSON.stringify({
+    await writeFile(snapshotFile, JSON.stringify(combinedModelsDevProviders({
       ...document,
       xai: { name: "xAI", models: Object.fromEntries(["grok-allowed", "grok-refused"].map((id) => [id, { ...vertexRows[vertexModel], id, family: "grok" }])) },
-    }));
+    })));
     expect((getSharedModelsClient(userDataRoot).getProviderCatalog(["google-vertex"], 10)).map(({ wireModelId }) => wireModelId))
       .toContain(vertexModel);
     const catalogBefore = await readFile(join(profileDirectory, "provider-model-catalogs.json"));
@@ -143,10 +143,10 @@ describe("headless cached catalog ownership", () => {
         google_vertex: { type: "api_key", key: "AQ.transferred-vertex-key", lineageId: "00000000-0000-4000-8000-000000000012" },
         supergrok: [{ id: "primary", identity: "person", lineageId: "00000000-0000-4000-8000-000000000013", credential: { type: "oauth", access: "grok-token", expires: 4_000_000_000_000 } }],
       },
-      ...(carried ? { modelAccess: [
+      modelAccess: carried ? [
         { account: { kind: "singleton", providerId: "google_vertex" }, lineage: "00000000-0000-4000-8000-000000000012", outcomes: { [vertexModel]: "completed", "gemini-refused": "refused" } },
         { account: { kind: "subscription", providerId: "supergrok", instanceId: "primary" }, lineage: "00000000-0000-4000-8000-000000000013", outcomes: { "grok-allowed": "completed", "grok-refused": "refused" } },
-      ] } : {}),
+      ] : [],
     }), { mode: 0o600 });
     const providers = accessProviderRegistry(testCapabilityModules()).selection.definitions;
     const { connection } = await captureHeadlessSnapshotConnection(consumeHeadlessAuthSnapshot(authFile, providers), transferredAuthDirectory, providers);
@@ -242,16 +242,16 @@ describe("headless cached catalog ownership", () => {
       id, name: id, family: "claude", reasoning: true, tool_call: true, attachment: true, temperature: true,
       modalities: { input: ["text"], output: ["text"] }, limit: { context: 200_000, output: 32_000 }, cost: { input: 1, output: 5 },
     }] as const;
-    await writeFile(snapshotFile, JSON.stringify({
+    await writeFile(snapshotFile, JSON.stringify(combinedModelsDevProviders({
       ...modelsDevDocument(),
       anthropic: { name: "Anthropic", npm: "@ai-sdk/anthropic", models: Object.fromEntries(["claude-haiku-5-5", "claude-opus-4-8"].map(anthropicRow)) },
-    }));
+    })));
     const stage = join(userDataRoot, "flywheel-auth-bundle-test");
     await mkdir(stage, { mode: 0o700 });
     if (process.platform === "win32") applyWindowsPrivateDirectoryAcl(stage);
     else chmodSync(stage, 0o700);
     const authFile = join(stage, "auth.json");
-    await writeFile(authFile, JSON.stringify({ profile: "default", credentials: {}, externalLogins: { claude_agent_sdk: [{ access: "sk-ant-oat-token" }] } }), { mode: 0o600 });
+    await writeFile(authFile, JSON.stringify({ profile: "default", modelAccess: [], credentials: {}, externalLogins: { claude_agent_sdk: [{ access: "sk-ant-oat-token" }] } }), { mode: 0o600 });
 
     const listings: string[] = [];
     const claude = createClaudeAgentSdkModule({
@@ -300,7 +300,7 @@ describe("headless cached catalog ownership", () => {
     const profileDirectory = access.authDirectory;
     access.writeFile("auth.json", JSON.stringify({ openai_api: { type: "api_key", key: "!helper", lineageId: "00000000-0000-4000-8000-000000000001" } }));
     access.writeFile("provider-model-catalogs.json", JSON.stringify({
-      version: 1,
+      version: 6,
       accounts: [{
         account: { kind: "singleton", providerId: "openai_api" },
         lineage: "00000000-0000-4000-8000-000000000001",
@@ -310,7 +310,7 @@ describe("headless cached catalog ownership", () => {
     access.close();
     const snapshotFile = modelsSnapshotFile(userDataRoot);
     await mkdir(dirname(snapshotFile), { recursive: true });
-    await writeFile(snapshotFile, modelsDevJson());
+    await writeFile(snapshotFile, combinedModelsDevJson());
 
     let networkInvoked = false;
     let networkSettled = false;

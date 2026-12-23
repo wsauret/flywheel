@@ -17,9 +17,6 @@ import type { ClientCommand, ClientSummary } from "./host-contract.js"
 /** One call the client makes on an editor capability. Every variant names a
  *  thing the editor does with its own APIs and the client cannot. */
 export type CapabilityRequest =
-  /** Version-1 clients request replacement without a checkpoint handshake.
-   *  Remove this transition after 2027-01-19. */
-  | { readonly name: "reload" }
   /** Resolve a successor while the requesting page and bridge stay resident. */
   | { readonly name: "prepareReload"; readonly generation: number; readonly transactionId: number }
   /** Replace only the page whose preparation completed for this transaction. */

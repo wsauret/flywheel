@@ -1,4 +1,4 @@
-import type { Database, Statement } from "bun:sqlite"
+import type { Database } from "bun:sqlite"
 
 import { rowToStoredFact, rowToStoredFactTolerant, type EventRow } from "./event-row.js"
 import type { CorruptEventRowError, EventStoreReadSurface, FactQuery, FoldAnchor, FoldScope, InFlightRecord, StoredFact } from "./event-store-types.js"
@@ -81,6 +81,10 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
   // fixed type set, so caching by SQL text (db.query's own cache) converges to
   // a handful of statements prepared once per connection.
   function queryRows(query: FactQuery): EventRow[] {
+    return selectRows<EventRow>("*", query)
+  }
+
+  function selectRows<Row>(columns: "*" | "position", query: FactQuery): Row[] {
     assertSupportedQuery(query)
     if (query.types?.length === 0 || query.aggregateIds?.length === 0 || query.positions?.length === 0 || query.parentToolUseIds?.length === 0 || query.toolUseIds?.length === 0 || query.limit === 0 || query.limitPerAggregate === 0) return []
     const where: string[] = []
@@ -143,7 +147,7 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
     // already in the text, so the statement cache gains no new shapes.
     const limit = query.limit === undefined ? "" : ` limit ${query.limit}`
     if (aggregateIds !== undefined && types !== undefined && query.limitPerAggregate !== undefined) {
-      return db.query<EventRow, [SqlParameters]>(perAggregateSql(aggregateIds.length, types.length, where, direction, query.limitPerAggregate, limit)).all(parameters)
+      return db.query<Row, [SqlParameters]>(perAggregateSql(aggregateIds.length, types.length, where, direction, query.limitPerAggregate, limit)).all(parameters)
     }
     const hint = indexHint(query)
     // Global and single-aggregate type equality scans merge in index order.
@@ -154,11 +158,11 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
       : [types === undefined ? undefined : `type in (${types.map((_, i) => `$t${i}`).join(", ")})`]
     const selects = typePredicates.map((typePredicate) => {
       const predicates = typePredicate === undefined ? where : [...where, typePredicate]
-      return `select * from event${hint}${predicates.length === 0 ? "" : ` where ${predicates.join(" and ")}`}`
+      return `select ${columns} from event${hint}${predicates.length === 0 ? "" : ` where ${predicates.join(" and ")}`}`
     })
     // db.query, not db.prepare: cached statements are finalized at close, which
     // the store's WAL-sidecar cleanup depends on.
-    return db.query<EventRow, [SqlParameters]>(`${selects.join(" union all ")} order by ${order} ${direction}${limit}`).all(parameters)
+    return db.query<Row, [SqlParameters]>(`${selects.join(" union all ")} order by ${order} ${direction}${limit}`).all(parameters)
   }
 
   const selectMaxPosition = db.query<{ position: number }, []>(
@@ -172,9 +176,6 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
   )
   const selectInFlightProfileKeys = db.query<{ key: string }, { $kind: string; $profileId: string }>(`
     select key from in_flight where kind = $kind
-      and json_extract(case when json_valid(payload) then payload else '{}' end, '$.profileId') = $profileId
-    union
-    select key from in_flight where kind = $kind
       and json_extract(case when json_valid(payload) then payload else '{}' end, '$.entry.profileId') = $profileId
   `)
   const selectAggregateSeq = db.query<{ seq: number } | null, { $aggregateId: string }>(
@@ -187,26 +188,16 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
     "select * from event indexed by event_aggregate_type_position_idx where aggregate_id = $aggregateId and type = $type order by position desc limit 1",
   )
 
-  // Prepared on first resolve, not at surface creation: a read-only connection
-  // to a store no current build has opened writable yet has no tool_content
-  // table, and such a store cannot hold a reference to resolve either.
-  let selectToolContent: Statement<{ content: string } | null, [{ $sessionId: string; $sha256: string }]> | null = null
+  const selectToolContent = db.query<{ content: string }, { $sessionId: string; $sha256: string }>(
+    "select content from tool_content where session_id = $sessionId and sha256 = $sha256",
+  )
 
   function resolveToolContent(sessionId: string, sha256: string): string | null {
-    selectToolContent ??= db.query<{ content: string } | null, { $sessionId: string; $sha256: string }>(
-      "select content from tool_content where session_id = $sessionId and sha256 = $sha256",
-    )
     return selectToolContent.get({ $sessionId: sessionId, $sha256: sha256 })?.content ?? null
   }
 
-  let hasSessionContentNodes = false
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- boundary: preserve malformed immutable storage values for shared validation and unavailable-evidence results.
   function readSessionContentNode(sessionId: string, sha256: string): unknown | null {
-    if (!hasSessionContentNodes) {
-      hasSessionContentNodes = db.query<{ name: string }, []>("pragma table_info(tool_content)").all()
-        .some(column => column.name === "session_content_node")
-      if (!hasSessionContentNodes) return null
-    }
     const row = db.query<{ content: string } | null, { $sessionId: string; $sha256: string }>(
       "select content from tool_content where session_id = $sessionId and sha256 = $sha256 and session_content_node = 1",
     ).get({ $sessionId: sessionId, $sha256: sha256 })
@@ -303,6 +294,11 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
     sessionsWithInFlight: (kind) => selectInFlightSessions.all({ $kind: kind }).map((row) => row.session_id),
     inFlightProfileKeys: (kind, profileId) => selectInFlightProfileKeys.all({ $kind: kind, $profileId: profileId }).map((row) => row.key),
     readInFlight,
+    examinedThrough(query, rows) {
+      const { toolUseIds, parentToolUseIds, ...examined } = query
+      if (toolUseIds === undefined && parentToolUseIds === undefined) return undefined
+      return selectRows<{ position: number }>("position", { ...examined, limit: rows })[rows - 1]?.position
+    },
     foldEvidence: (scope, at) => ({ head: selectMaxPosition.get()?.position ?? 0, generation: rewriteGeneration(scope), anchor: anchorAt(scope, at) }),
   }
 }

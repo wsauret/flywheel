@@ -124,6 +124,19 @@ test("a per-aggregate bound seeks each aggregate's newest rows and never scans i
   expect(() => reader.read({ aggregateIds: ["session:alpha"], limitPerAggregate: 1 })).toThrow("FactQuery.limitPerAggregate requires types")
 })
 
+test("the bound of a tool-use id filter counts the facts before the filter and reads no payload", () => {
+  const filtered: FactQuery = { aggregateId: "conversation:alpha", types: ["wanted", "other"], toolUseIds: ["call-none"] }
+  const query = spyOn(db, "query")
+  expect([1, 2, 3].map((rows) => reader.examinedThrough(filtered, rows))).toEqual([1, 4, undefined])
+  const sql = query.mock.calls.at(-1)?.[0]
+  query.mockRestore()
+  if (typeof sql !== "string") throw new Error("Expected a cached SQLite query")
+  const plan = db.query<{ detail: string }, [SqlParameters]>(`explain query plan ${sql}`).all({ $aggregateId: "conversation:alpha", $t0: "wanted", $t1: "other" }).map((row) => row.detail)
+  expect(plan.filter((step) => step.includes("event"))).toEqual(Array.from({ length: 2 }, () => "SEARCH event USING COVERING INDEX event_aggregate_type_position_idx (aggregate_id=? AND type=?)"))
+  expect(memory.examinedThrough(filtered, 2)).toBe(4)
+  expect([reader, memory].map((each) => each.examinedThrough({ ...filtered, toolUseIds: undefined }, 1))).toEqual([undefined, undefined])
+})
+
 test("a row bound that is not an integer is refused before any SQL runs", () => {
   const query = spyOn(db, "query")
   const refusal = (factQuery: FactQuery): string => {

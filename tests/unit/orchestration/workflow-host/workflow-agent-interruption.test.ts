@@ -25,6 +25,10 @@ import { CONTINUATION_MESSAGES } from "../../../../src/orchestration/session/con
 import { readAttemptStarts } from "../../../../src/workflows/vm/host/attempt-conversations"
 import { chatSessionActions } from "../../../../src/orchestration/session/control/chat-session-run-evidence"
 import { fixture } from "./_workflow-agent-interruption-fixture"
+import type { BackgroundWorkResult } from "../../../../src/orchestration/session/control/background-work/background-work-types"
+import { buildSubagentPaused } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
+import { prepareSessionFactAppend } from "../../../../src/orchestration/session/persistence/session-fact-writer"
+import { publishTestSubagent } from "../session/_session-manager-fixtures"
 
 test("a person's private message during member initialization releases only that member's opening interrupt", async () => {
   const f = await fixture(false, "before", true)
@@ -405,4 +409,94 @@ test("a person's Resume of an agent that failed while its sibling runs continues
     await f.dispose()
     cleanupProjectRoots()
   }
+})
+
+/** Runs one command and one subagent in the background of an agent. Each
+ *  records what stopped it. */
+function backgroundWork(f: Awaited<ReturnType<typeof fixture>>, attemptId: string): string[] {
+  const kills: string[] = []
+  for (const type of ["background_command", "subagent"]) {
+    const done = Promise.withResolvers<BackgroundWorkResult>()
+    f.backgrounds.get(attemptId)!.tasks.track({ done: done.promise, meta: { id: type, type, description: type, toolUseId: `${type}-call` }, kill: { run: (source) => {
+      kills.push(`${type} ${source}`)
+      done.resolve(type === "subagent" ? { status: "interrupted", content: "", interruptedBy: "runtime" } : { status: "failed", content: "ended", exit: { signal: "SIGTERM" } })
+    } } })
+  }
+  return kills
+}
+
+test("an Interrupt of one agent pauses its background work and leaves its sibling's, and the runtime's stop pauses none", async () => {
+  const f = await fixture()
+  try {
+    const { first, second } = await f.pair()
+    const interrupted = backgroundWork(f, first)
+    const sibling = backgroundWork(f, second)
+    expect(await f.runner.interrupt("person", await f.address("a"))).toBe(true)
+    expect(interrupted).toEqual(["background_command pause", "subagent pause"])
+    expect(sibling).toEqual([])
+    await f.parks.get(first)!.promise
+    await f.restart("exit", [second])
+    expect(sibling).toEqual(["background_command runtime", "subagent runtime"])
+  } finally { await f.dispose() }
+})
+
+test.each(["Resume", "message", "Resume after a restart"] as const)("a %s of an interrupted agent continues the subagent that the interrupt paused before the agent's next request, and no other", async (handBack) => {
+  const requestsAtResume: number[] = []
+  const continued: string[] = []
+  const f = await fixture(false, undefined, false, undefined, async (parentSessionId, childSessionId) => {
+    continued.push(`${parentSessionId} ${childSessionId}`)
+    requestsAtResume.push(f.counts.get(first)!)
+    return { ok: true }
+  })
+  const { first } = await f.pair()
+  try {
+    const member = await f.member(first)
+    for (const [id, end] of [
+      ["paused-child", { reason: "paused", pausedBy: "runtime", withParent: true }],
+      ["agent-child", { reason: "paused", pausedBy: "agent" }],
+      ["person-child", { reason: "paused", pausedBy: "person" }],
+    ] as const) {
+      await publishTestSubagent(f.manager, f.root, id, member.sessionId, member.conversationId)
+      await f.recordEnd({ sessionId: id, conversationId: `${id}-conversation` }, end)
+      await f.store.append(prepareSessionFactAppend(id, buildSubagentPaused({ childRunId: `${id}-run`, pausedBy: end.pausedBy === "agent" ? "person" : end.pausedBy })))
+    }
+    expect(await f.runner.interrupt("person")).toBe(true)
+    await Promise.all([...f.parks.values()].map(({ promise }) => promise))
+    if (handBack === "Resume after a restart") await f.restart("exit")
+    expect(continued).toEqual([])
+    const requests = f.counts.get(first)!
+    if (handBack === "message") expect(await f.message(member.sessionId)).toMatchObject({ status: "delivered", startsTurn: true })
+    else expect(await f.runner.handBack()).toEqual({ kind: "continued" })
+    await f.resumed.get(first)!.promise
+    expect(continued).toEqual([`${member.sessionId} paused-child`])
+    expect(requestsAtResume).toEqual([requests])
+  } finally { await f.dispose() }
+})
+
+test("a Resume that overtakes a subagent's pause waits for the subagent to stop and then continues it", async () => {
+  const continued: string[] = []
+  const f = await fixture(false, undefined, false, undefined, async (_parentSessionId, childSessionId) => {
+    continued.push(childSessionId)
+    return { ok: true }
+  })
+  try {
+    const { first } = await f.pair()
+    const member = await f.member(first)
+    await publishTestSubagent(f.manager, f.root, "slow-child", member.sessionId, member.conversationId)
+    const stopping = Promise.withResolvers<void>()
+    const done = Promise.withResolvers<BackgroundWorkResult>()
+    f.backgrounds.get(first)!.tasks.track({ done: done.promise, meta: { id: "slow-child-run", type: "subagent", description: "slow", toolUseId: "slow-call" }, kill: { run: () => { stopping.resolve() } } })
+    expect(await f.runner.interrupt("person", await f.address("a"))).toBe(true)
+    await stopping.promise
+    await f.parks.get(first)!.promise
+    expect(await f.runner.handBack(await f.address("a"))).toEqual({ kind: "continued" })
+    await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
+    expect(continued).toEqual([])
+    // The subagent records its turn end only after its own commands ended.
+    await f.recordEnd({ sessionId: "slow-child", conversationId: "slow-child-conversation" }, { reason: "paused", pausedBy: "runtime", withParent: true })
+    await f.store.append(prepareSessionFactAppend("slow-child", buildSubagentPaused({ childRunId: "slow-child-run", pausedBy: "runtime" })))
+    done.resolve({ status: "interrupted", content: "", interruptedBy: "runtime" })
+    await f.resumed.get(first)!.promise
+    expect(continued).toEqual(["slow-child"])
+  } finally { await f.dispose() }
 })

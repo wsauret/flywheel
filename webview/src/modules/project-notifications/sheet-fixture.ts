@@ -3,8 +3,8 @@ import { renderToString } from "solid-js/web"
 import { notificationAction } from "../../../../src/protocol/client/host/host-contract.js"
 import type { ProjectNotificationEpisode } from "../../../../src/protocol/modules/project-notifications.js"
 import { ClientContext, type ClientContextValue } from "../../app/client-context.js"
-import { fakeClient, fakeClientActions, fakeViewState } from "../../app/client-context-fixture.js"
-import { ToolbarBadges } from "../../app/toolbar/toolbar-badges.js"
+import { fakeClient, fakeViewState } from "../../app/client-context-fixture.js"
+import { ModuleCounts } from "../../app/sessions/counts/module-counts.js"
 import { projectNotificationsWeb } from "./index.js"
 import { NotificationsSheet, openNotificationTarget } from "./sheet.js"
 
@@ -24,12 +24,12 @@ export function renderNotifications(notifications: readonly ProjectNotificationE
   }))
 }
 
-/** The module's toolbar badge over the same view the sheet reads. */
-export function renderBadge(notifications: readonly ProjectNotificationEpisode[]): string {
-  const client = fakeClient({ state: notificationsFrame(notifications), actions: fakeClientActions({ invokeCommand: () => {} }) })
+/** The module's count beside the session list's search, over the same view the sheet reads. */
+export function renderCount(notifications: readonly ProjectNotificationEpisode[]): string {
+  const client = fakeClient({ state: notificationsFrame(notifications), modules: [projectNotificationsWeb] })
   return renderToString(() => createComponent(ClientContext.Provider, {
     value: client,
-    get children() { return createComponent(ToolbarBadges, { modules: [projectNotificationsWeb], report: () => {} }) },
+    get children() { return createComponent(ModuleCounts, {}) },
   }))
 }
 

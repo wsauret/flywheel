@@ -36,7 +36,7 @@ test("names each entry that the turn wrote over the limit once, and never a smal
   const reminder = createScratchReminder(scratch, "scratch-reminder");
   plant(join(scratch, "clone", "objects", "pack.bin"), LIMIT + 1);
   plant(join(scratch, "at-limit.tar"), LIMIT);
-  for (const managed of ["mutations/copy/tree.bin", "mutation-git/shim/git", "search-shims/abc/rg", "bin/bun", "workflows/x.workflow.yaml", "notes/abc/big.md", "flywheel-agent-bg-1234.log"]) plant(join(scratch, managed), LIMIT + 1);
+  for (const managed of ["mutations/copy/tree.bin", "mutation-git/shim/git", "search-shims/abc/rg", "bin/bun", "workflows/x.workflow.yaml", "flywheel-agent-bg-1234.log"]) plant(join(scratch, managed), LIMIT + 1);
 
   const text = await named(reminder);
   expect(text).toBe(`[scratch reminder] These entries in your scratch folder hold more than 100 MB:\n- ${join(scratch, "clone")}\nDelete each one that you no longer need before you hand off or report, or say in your report why it stays.`);

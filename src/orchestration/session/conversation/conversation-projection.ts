@@ -2,7 +2,7 @@ import { createEventProjection, type EventProjection } from "../../../infra/subs
 import type { ProjectionPages } from "../../../infra/substrate/projection/projection-pages.js"
 import { heldProjection, pinHeldProjection, releaseHeldProjectionWhenUnpinned } from "../../../infra/substrate/projection/projection-registry.js"
 import type { DegradedBlock } from "../../../infra/substrate/events/output-blocks.js"
-import { asAsyncEventReadSurface, CorruptEventRowError, type AsyncEventReadSurface, type EventStoreReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { resolveToolContentReference, type ContentResolver } from "../../../infra/substrate/runtime-facts/tool-content.js"
 import { hydrateStoredImage } from "../../../infra/substrate/stored-images.js"
 import { runToCompletion } from "../../../infra/process/task-scheduling.js"
@@ -11,7 +11,7 @@ import type { ConversationEntry, MessageEntry } from "./conversation-entry-types
 import { TURN_END_ID_PREFIX } from "./turn-end-record.js"
 import { admitEntries, chatTreeViolation, entryLink, type AdmissionFrontier, type EntryLink } from "./conversation-entry-admission.js"
 import { canChangeToolState, salvageConversationTreeFact, type ConversationTreeFact, type DegradedEntrySource, type ConversationTreeSalvageResult, type InlineConversationTreeFact, type SalvagedConversationEntry } from "./conversation-facts.js"
-import { sessionMessageSources, sessionMessageSourcesSync, recoverSessionMessageProducer, type SessionMessageSources } from "../metadata/session-message-sources.js"
+import { sessionMessageSources, recoverSessionMessageProducer, type SessionMessageSources } from "../metadata/session-message-sources.js"
 import { BranchEvidence, type BranchSelection } from "./indexes/branch-evidence.js"
 import { ConversationContextIdentities } from "./indexes/context-identities.js"
 import { DegradedTranscriptSequence, type DegradedFrontier, type DegradedTranscriptRecord } from "./indexes/degraded-records.js"
@@ -253,18 +253,6 @@ function conversationTreeState(reader: AsyncEventReadSurface, pages?: Projection
     degraded: new DegradedTranscriptSequence(pages, saved?.degraded),
     corrections: saved?.corrections ?? 0,
   }
-}
-/** Synchronous startup recovery uses the same historical fold before async owners exist.
- * The sender sources read every session creation, so a caller that folds many
- * conversations keeps one `sessionMessageSourcesSync` read and passes its result in. */
-export function readConversationSnapshotSync(reader: EventStoreReadSurface, conversationId: string, sources: SessionMessageSources = sessionMessageSourcesSync(reader)()): ConversationTreeProjectionState {
-  let state = conversationTreeState(asAsyncEventReadSurface(reader))
-  for (const fact of reader.readTolerant({ aggregateId: `conversation:${conversationId}`, types: CHAT_TREE_FACT_TYPES })) {
-    if (fact instanceof CorruptEventRowError) {
-      appendDegraded(state, corruptEventEnvelope(fact), { ordinal: 0 }, state.leafId, "decode_failure")
-    } else state = reduceConversationTreeEvent(state, fact, reader.toolContent, sources)
-  }
-  return state
 }
 
 /** Reconstruct an isolated history at one primary boundary. Unlike the live

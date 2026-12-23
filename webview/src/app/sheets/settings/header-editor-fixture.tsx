@@ -1,0 +1,77 @@
+import { createRoot, createSignal, Show, type Component } from "solid-js"
+
+import { DEFAULT_HEADER } from "../../../../../src/protocol/client/session/header/header-choice.js"
+import type { InlineSettingAction, SettingOutcome } from "../../../client/settings-actions.js"
+import { createElement, insert, nodes, textContent, type FixtureEvent } from "../../../test-support/render-ownership-host-fixture.js"
+import { settle } from "../../../test-support/session-connection-fixture.js"
+import { ClientContext } from "../../client-context.js"
+import { fakeClient, fakeClientActions, fakePanelSettings, fakeSessionSummary, fakeViewState } from "../../client-context-fixture.js"
+import { HeaderReadings } from "../../toolbar/readings/header-readings.js"
+
+type FixtureNode = ReturnType<typeof createElement>
+
+/** Opens the header editor over one chat with known usage. Each write settles
+ *  with `saved`. `withHeader` also mounts the chat header's readings. */
+export function mountHeaderEditor(header: readonly string[] = DEFAULT_HEADER, options: { readonly withHeader?: boolean; readonly saved?: Promise<SettingOutcome> } = {}) {
+  return createRoot((dispose) => {
+    const root = createElement("root")
+    const [sheet, setSheet] = createSignal<Component>()
+    const settings = (fields: { readonly header: readonly string[]; readonly headerTabs: number }) => fakePanelSettings({ moduleIds: ["subscription-usage"], ...fields })
+    const [state, setState] = createSignal(fakeViewState({
+      sessionId: "chat", sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: "Chat" })],
+      budget: { totalsLoading: false, totalTokens: 10, contextPromptTokens: 4000, cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000 },
+      settings: settings({ header, headerTabs: 1 }),
+    }))
+    const writes: InlineSettingAction[] = []
+    const client = fakeClient({
+      state,
+      openLocalSheet: (component) => setSheet(() => component),
+      closeSheet: () => setSheet(undefined),
+      actions: fakeClientActions({ applySetting: async (action) => { writes.push(action); return await (options.saved ?? { kind: "applied" }) } }),
+    })
+    insert(root, <ClientContext.Provider value={client}><Show when={options.withHeader}><HeaderReadings>Chat</HeaderReadings></Show><Show when={sheet()} keyed>{Surface => <Surface />}</Show></ClientContext.Provider>)
+    client.openSurface("header")
+    const list = () => nodes(root).find((node) => node.properties.class === "header-rows")
+    const labelled = (label: string) => nodes(root).find((node) => String(node.properties["aria-label"]).startsWith(label))
+    const fire = (node: FixtureNode | undefined, handler: string, event: FixtureEvent = {}) => {
+      const listener = node?.properties[handler]
+      if (typeof listener !== "function") throw new Error(`No ${handler} on the control`)
+      listener({ currentTarget: node, target: node, preventDefault() {}, stopPropagation() {}, ...event })
+    }
+    return {
+      dispose, writes, fire,
+      handle: (label: string) => labelled(`Move ${label}`),
+      toggle: (label: string) => nodes(root).find((node) => node.properties.role === "switch" && node.properties["aria-label"] === label),
+      row: (label: string) => list()?.children.find((node) => textContent(node).includes(label)),
+      lines: () => list()?.children.map((node) => {
+        const words = nodes(node).filter((child) => ["sheet-row-label", "sheet-row-detail"].includes(String(child.properties.class))).map(textContent)
+        return words.length === 0 ? textContent(node) : words.join(": ")
+      }),
+      headerTexts: () => nodes(root).find((node) => node.properties.class === "toolbar-reading-list")?.children.map(textContent),
+      text: () => textContent(root),
+      button: (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node) === label),
+      tabs: () => labelled("Tabs always shown: "),
+      tabsInput: () => nodes(root).find((node) => node.tag === "input"),
+      settle,
+      leaveOut: (ids: readonly string[]) => client.header.hidden[1](ids),
+      publish: (ids: readonly string[], headerTabs = 1) => setState((frame) => ({ ...frame, settings: settings({ header: ids, headerTabs }) })),
+      /** The inline `order` of each line that has one, by its text. */
+      orders: () => Object.fromEntries((list()?.children ?? []).flatMap((node) => {
+        const order = new Map(Object.entries(node.properties.style ?? {})).get("order")
+        const label = nodes(node).find((child) => child.properties.class === "sheet-row-label")
+        return order === undefined || label === undefined ? [] : [[textContent(label), order]]
+      })),
+      /** Drags the handle of `label` by touch from its row to the row at `to`, over rows that are 40 high. */
+      drag(label: string, to: number, beforeRelease: () => void = () => {}) {
+        const rows = list()?.children ?? []
+        for (const [index, row] of rows.entries()) row.getBoundingClientRect = () => ({ top: index * 40, bottom: index * 40 + 40, height: 40, width: 300, left: 0, right: 300 })
+        const from = rows.findIndex((node) => textContent(node).includes(label)) * 40 + 20
+        const base = { pointerId: 7, pointerType: "touch", button: 0, clientX: 0 }
+        fire(labelled(`Move ${label}`), "onPointerDown", { ...base, clientY: from })
+        fire(list(), "onPointerMove", { ...base, clientY: to * 40 + 10, buttons: 1 })
+        beforeRelease()
+        fire(list(), "onPointerUp", { ...base, clientY: to * 40 + 10 })
+      },
+    }
+  })
+}

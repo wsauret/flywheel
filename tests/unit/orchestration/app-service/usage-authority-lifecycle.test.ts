@@ -60,6 +60,7 @@ function service(profile: SubscriptionUsageProfile, appended: string[], close: (
     generation: () => ({ generation: 1, profileId: profile.id, profileDirectory: profile.directory, providerIds: [], enabledModuleIds: [], readerProviderIds: [], accounts: [], thresholds: [], identity: profile.id }),
     snapshot: () => undefined,
     store: (): UsageAuthority => Object.assign(Object.create(null), authority),
+    requireStore: (): UsageAuthority => Object.assign(Object.create(null), authority),
     currentAccounts: () => [],
     metric: () => ({ kind: "unknown" }),
     refresh: async () => undefined,
@@ -109,7 +110,7 @@ describe("usage authority lifecycle", () => {
     })
     const settlement = createSessionUsageSettlement(session.options)
     await settlement.checkpoint(draft)
-    const pending = mode === "settle" ? settlement.settle(entry.attemptId, { served: true }) : createSessionUsageSettlement(session.options).recover(session.cells()[0]?.payload ?? {})
+    const pending = mode === "settle" ? settlement.settle(entry.attemptId, { served: true }) : createSessionUsageSettlement(session.options).recover(draft)
     try {
       await acquired.promise
       const generation = resident.service.generation()?.generation

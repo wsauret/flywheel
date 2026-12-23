@@ -46,6 +46,25 @@ export function mountSheetField() {
         const input = find((label) => label === "Name").properties.onInput
         if (typeof input === "function") input({ currentTarget: { value } })
       },
+      press(key: "Enter" | "Escape") {
+        const input = find((label) => label === "Name")
+        const { onKeyDown, onBlur } = input.properties
+        let parent = input.parent
+        // A browser fires blur while it removes the focused input.
+        Object.defineProperty(input, "parent", {
+          get: () => parent,
+          set(next: typeof parent) {
+            parent = next
+            if (next === undefined && typeof onBlur === "function") onBlur({})
+          },
+        })
+        if (typeof onKeyDown === "function") onKeyDown({ key, preventDefault() {}, stopPropagation() {} })
+      },
+      leave() {
+        const leave = find((label) => label === "Name").properties.onBlur
+        if (typeof leave === "function") leave({})
+      },
+      valueFocused: () => find((label) => label.startsWith("Name:")).properties.focused === true,
       dispose() {
         tearingDown = true
         dispose()

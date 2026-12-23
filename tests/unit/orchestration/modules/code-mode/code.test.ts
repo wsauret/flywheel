@@ -237,6 +237,7 @@ describe("code tool", () => {
       { type: "image", mediaType: "image/png", data: "second-a" },
       { type: "image", mediaType: "image/png", data: "second-b" },
     ]);
+    expect(result.imageCalls).toEqual(["outer#1", "outer#1", "outer#2", "outer#2"]);
   });
 
   it("parses JSON-document text for the script and redacts after parsing", async () => {
@@ -258,6 +259,7 @@ describe("code tool", () => {
     expect(result.outcome).toBe("error");
     expect(text?.type === "text" ? text.text : "").toContain("Nested tool results exceeded the 4-byte aggregate limit");
     expect(images).toEqual([{ type: "image", mediaType: "image/png", data: "aGk=" }]);
+    expect(result.imageCalls).toEqual(["outer#1"]);
     expect(run.facts.filter((fact) => fact.startsWith("result:"))).toHaveLength(2);
   });
 

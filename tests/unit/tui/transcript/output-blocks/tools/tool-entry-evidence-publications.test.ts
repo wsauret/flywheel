@@ -15,7 +15,7 @@ function editDiff(hunkLines: number): string {
 }
 
 function editEntry(id: string, mutationEvidence: ToolEntryType["mutationEvidence"], fileChangeKind: "patch" | "create" = "patch"): ToolEntryType {
-  return { kind: "tool", id, name: "edit", presentation: { name: "Edit", detail: "src/example.ts" }, status: "completed", fileChangeKind, mutationEvidence, timestamp: 1 }
+  return { kind: "tool", id, name: "edit", action: "file_edit", presentation: { name: "Edit", detail: "src/example.ts" }, status: "completed", fileChangeKind, mutationEvidence, timestamp: 1 }
 }
 
 type EvidenceFixture = Awaited<ReturnType<typeof mutationEvidenceFixture>>
@@ -31,7 +31,7 @@ function openRows(...blocks: ToolEntryType[]) {
 async function observeExpandedArrival(fixture: EvidenceFixture) {
   let gate = Promise.withResolvers<void>()
   fixture.holdPatches(gate.promise)
-  const marker: ToolEntryType = { kind: "tool", id: "marker", name: "bash", presentation: { name: "Bash", detail: "END-MARKER" }, status: "completed", timestamp: 1 }
+  const marker: ToolEntryType = { kind: "tool", id: "marker", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "END-MARKER" }, status: "completed", timestamp: 1 }
   const edit = editEntry("edit-1", fixture.evidence)
   const result = await renderToolEntries([edit, marker], { height: 80, evidenceReader: fixture.reader, disclosure: openRows(edit) })
   const lines = () => result.captureCharFrame().split("\n")
@@ -68,7 +68,7 @@ async function observeExpandedArrival(fixture: EvidenceFixture) {
 /** Render one collapsed evidence row above a marker, settle its metadata page, then paint more
  * frames. The marker's row tells whether the preview above it changed height after metadata. */
 async function observeCollapsed(fixture: EvidenceFixture) {
-  const marker: ToolEntryType = { kind: "tool", id: "marker", name: "bash", presentation: { name: "Bash", detail: "END-MARKER" }, status: "completed", timestamp: 1 }
+  const marker: ToolEntryType = { kind: "tool", id: "marker", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "END-MARKER" }, status: "completed", timestamp: 1 }
   const edit = editEntry("edit-1", fixture.evidence)
   const result = await renderToolEntries([edit, marker], { height: 80, evidenceReader: fixture.reader, disclosure: openRows(edit) })
   const lines = () => result.captureCharFrame().split("\n")

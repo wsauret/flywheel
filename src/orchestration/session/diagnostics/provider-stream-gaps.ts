@@ -1,12 +1,11 @@
 import { searchEvents, type EventSearchQuery } from "../../../infra/substrate/store/search/event-search.js"
 import type { StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { formatDuration } from "../../../protocol/client/format.js"
-import { canonicalProviderStreamSummary, readProviderRequestAuditFact, type ProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
+import { canonicalProviderStreamSummary, readProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
 import type { ProviderStreamSummary } from "../runtime-facts/provider-request-audit-types.js"
 
-// Analyzes durable stream telemetry summaries. Historical stores can also hold
-// raw stream facts, which remain valid inputs until retired maintenance removes
-// them. Debug-log rows never enter this functional projection.
+// Analyzes durable stream telemetry summaries. Debug-log rows never enter this
+// functional projection.
 
 type Provider = "anthropic" | "openai" | "unknown"
 
@@ -28,7 +27,6 @@ interface GapStats {
 type SummaryGapStats = ProviderStreamSummary["interDelta"]
 
 interface StatsAccumulator {
-  values: number[]
   summaries: { count: number; p50: number; p90: number; p99: number }[]
   count: number
   sum: number
@@ -40,18 +38,7 @@ interface StatsAccumulator {
 }
 
 function createStatsAccumulator(): StatsAccumulator {
-  return { values: [], summaries: [], count: 0, sum: 0, max: 0, ge1s: 0, ge2s: 0, ge5s: 0, ge10s: 0 }
-}
-
-function addValue(acc: StatsAccumulator, value: number): void {
-  acc.values.push(value)
-  acc.count += 1
-  acc.sum += value
-  acc.max = Math.max(acc.max, value)
-  if (value >= 1000) acc.ge1s += 1
-  if (value >= 2000) acc.ge2s += 1
-  if (value >= 5000) acc.ge5s += 1
-  if (value >= 10000) acc.ge10s += 1
+  return { summaries: [], count: 0, sum: 0, max: 0, ge1s: 0, ge2s: 0, ge5s: 0, ge10s: 0 }
 }
 
 function addSummary(acc: StatsAccumulator, stats: SummaryGapStats): void {
@@ -83,13 +70,12 @@ function addMaxOnlySummary(acc: StatsAccumulator, count: number, max: number): v
 
 function finishStats(acc: StatsAccumulator): GapStats {
   if (acc.count === 0) return computeStats([])
-  const rawStats = computeStats(acc.values)
   return {
     count: acc.count,
     mean: acc.sum / acc.count,
-    p50: approximatePercentile(acc, rawStats, "p50"),
-    p90: approximatePercentile(acc, rawStats, "p90"),
-    p99: approximatePercentile(acc, rawStats, "p99"),
+    p50: approximatePercentile(acc, "p50"),
+    p90: approximatePercentile(acc, "p90"),
+    p99: approximatePercentile(acc, "p99"),
     max: acc.max,
     ge1s: acc.ge1s,
     ge2s: acc.ge2s,
@@ -118,8 +104,8 @@ function computeStats(values: number[]): GapStats {
   }
 }
 
-function approximatePercentile(acc: StatsAccumulator, rawStats: GapStats, key: "p50" | "p90" | "p99"): number {
-  let weighted = rawStats[key] * acc.values.length
+function approximatePercentile(acc: StatsAccumulator, key: "p50" | "p90" | "p99"): number {
+  let weighted = 0
   for (const summary of acc.summaries) weighted += summary[key] * summary.count
   return Math.round(weighted / acc.count)
 }
@@ -130,19 +116,9 @@ function percentile(sorted: number[], fraction: number): number {
   return sorted[index] ?? 0
 }
 
-const STREAM_EVENT_TYPE = "model.stream.event_observed"
 const STREAM_SUMMARY_TYPE = "model.stream.summary.recorded"
-const VISIBLE_DELTA_KINDS = new Set(["thinking_delta", "text_delta", "tool_input_delta"])
 const BIG_GAP_MS = 5000
 const BUCKET_MS = 2000
-
-interface StreamFact {
-  requestId: string
-  sequence: number
-  source: string
-  kind: string
-  elapsedMs: number
-}
 
 interface HistogramBucket {
   startMs: number
@@ -158,8 +134,6 @@ export interface StreamGapReport {
   storeFound: boolean
   dbPath: string
   requests: number
-  rawRequests: number
-  summarizedRequests: number
   // Time-to-first-visible-token per turn (request sent -> first visible delta).
   warmup: GapStats
   warmupByProvider: { provider: Provider; stats: GapStats }[]
@@ -174,30 +148,19 @@ export interface StreamGapReport {
 export function analyzeStreamGaps(scope: Pick<EventSearchQuery, "baseDir" | "sessionId" | "requestId" | "sinceTimestamp" | "untilTimestamp">): StreamGapReport {
   const result = searchEvents({
     ...scope,
-    typePatterns: [STREAM_EVENT_TYPE, STREAM_SUMMARY_TYPE],
+    typePatterns: [STREAM_SUMMARY_TYPE],
     limit: 0,
   })
   if (!result.storeFound) return emptyReport(result.dbPath)
 
-  const mergedFacts: StoredFact[] = result.matches.flatMap((row) => row.source === "store" ? [row.fact] : [])
-  const rawEvents = mergedFacts.filter((event) => event.type === STREAM_EVENT_TYPE)
-  const summaryEvents = mergedFacts.filter((event) => event.type === STREAM_SUMMARY_TYPE)
-  const byRequest = groupByRequest(rawEvents)
-  const summaries = summaryEvents.map(parseSummaryFact)
-  const summaryOnly = summaries.filter((summary) => !byRequest.has(summary.requestId))
+  const summaries = result.matches.flatMap((row) => row.source === "store" ? [parseSummaryFact(row.fact)] : [])
   const warmups: number[] = []
   const warmupBuckets = new Map<Provider, number[]>()
   const interDelta = createStatsAccumulator()
   const watchdog = createStatsAccumulator()
   const bigTransitions = new Map<string, number>()
 
-  for (const facts of byRequest.values()) {
-    addRawRequestGaps(facts, warmups, warmupBuckets, interDelta, bigTransitions)
-  }
-
-  addRawWatchdogGaps(rawEvents, watchdog)
-
-  for (const summary of summaryOnly) {
+  for (const summary of summaries) {
     addSummaryGaps(summary, warmups, warmupBuckets, interDelta, watchdog, bigTransitions)
   }
 
@@ -205,9 +168,7 @@ export function analyzeStreamGaps(scope: Pick<EventSearchQuery, "baseDir" | "ses
   return {
     storeFound: true,
     dbPath: result.dbPath,
-    requests: byRequest.size + summaryOnly.length,
-    rawRequests: byRequest.size,
-    summarizedRequests: summaryOnly.length,
+    requests: summaries.length,
     warmup: computeStats(warmups),
     warmupByProvider: [...warmupBuckets.entries()]
       .map(([provider, values]) => ({ provider, stats: computeStats(values) }))
@@ -222,56 +183,6 @@ export function analyzeStreamGaps(scope: Pick<EventSearchQuery, "baseDir" | "ses
   }
 }
 
-function addRawRequestGaps(
-  facts: StreamFact[],
-  warmups: number[],
-  warmupBuckets: Map<Provider, number[]>,
-  interDelta: ReturnType<typeof createStatsAccumulator>,
-  bigTransitions: Map<string, number>,
-): void {
-  facts.sort((a, b) => a.sequence - b.sequence)
-  const firstVisibleElapsed = addVisibleDeltaGaps(facts, interDelta, bigTransitions)
-  if (firstVisibleElapsed !== null) addWarmup(warmups, warmupBuckets, detectProvider(facts), firstVisibleElapsed)
-}
-
-function addVisibleDeltaGaps(
-  facts: readonly StreamFact[],
-  interDelta: ReturnType<typeof createStatsAccumulator>,
-  bigTransitions: Map<string, number>,
-): number | null {
-  let firstVisibleElapsed: number | null = null
-  let prevDelta: StreamFact | null = null
-  for (const fact of facts) {
-    if (fact.source === "watchdog") continue
-    if (fact.source !== "normalized" || !VISIBLE_DELTA_KINDS.has(fact.kind)) continue
-    if (firstVisibleElapsed === null) firstVisibleElapsed = fact.elapsedMs
-    if (prevDelta) recordInterDeltaGap(interDelta, bigTransitions, prevDelta, fact)
-    prevDelta = fact
-  }
-  return firstVisibleElapsed
-}
-
-function recordInterDeltaGap(
-  interDelta: ReturnType<typeof createStatsAccumulator>,
-  bigTransitions: Map<string, number>,
-  previous: StreamFact,
-  current: StreamFact,
-): void {
-  const gap = current.elapsedMs - previous.elapsedMs
-  addValue(interDelta, gap)
-  if (gap >= BIG_GAP_MS) {
-    const key = `${previous.kind}->${current.kind}`
-    bigTransitions.set(key, (bigTransitions.get(key) ?? 0) + 1)
-  }
-}
-
-function addRawWatchdogGaps(rawEvents: readonly StoredFact[], watchdog: ReturnType<typeof createStatsAccumulator>): void {
-  for (const event of rawEvents) {
-    const fact = parseStreamEventFact(event)
-    if (fact.source === "watchdog") addValue(watchdog, fact.sincePreviousMs)
-  }
-}
-
 function addSummaryGaps(
   summary: ProviderStreamSummary,
   warmups: number[],
@@ -280,7 +191,7 @@ function addSummaryGaps(
   watchdog: ReturnType<typeof createStatsAccumulator>,
   bigTransitions: Map<string, number>,
 ): void {
-  const provider = detectSummaryProvider(summary.countsByKind)
+  const provider = detectProvider(summary.countsByKind)
   if (summary.firstVisibleDeltaMs !== undefined) addWarmup(warmups, warmupBuckets, provider, summary.firstVisibleDeltaMs)
   addSummary(interDelta, summary.interDelta)
   if (summary.watchdog.thinkingStallCount > 0 && summary.watchdog.maxStallMs !== undefined) {
@@ -307,17 +218,6 @@ function addWarmup(
 // neither the strict decode nor a reviewed salvage rule reads is a writer bug,
 // so the reader surfaces it as an InvariantViolation rather than letting the
 // analyzer silently drop the row (ARCH-BOUNDARIES-004, ARCH-SUBSTRATE-012).
-function parseStreamEventFact(event: StoredFact): Extract<
-  ProviderRequestAuditFact,
-  { type: typeof STREAM_EVENT_TYPE }
->["payload"] {
-  const fact = readProviderRequestAuditFact(event)
-  if (fact.type !== STREAM_EVENT_TYPE) {
-    throw new Error(`expected ${STREAM_EVENT_TYPE} fact, got ${fact.type}`)
-  }
-  return fact.payload
-}
-
 function parseSummaryFact(event: StoredFact): ProviderStreamSummary {
   const fact = readProviderRequestAuditFact(event)
   if (fact.type !== STREAM_SUMMARY_TYPE) {
@@ -326,27 +226,12 @@ function parseSummaryFact(event: StoredFact): ProviderStreamSummary {
   return canonicalProviderStreamSummary(fact)
 }
 
-function groupByRequest(events: readonly StoredFact[]): Map<string, StreamFact[]> {
-  const byRequest = new Map<string, StreamFact[]>()
-  for (const event of events) {
-    const { requestId, sequence, source, kind, elapsedMs } = parseStreamEventFact(event)
-    const facts = byRequest.get(requestId) ?? []
-    facts.push({ requestId, sequence, source, kind, elapsedMs })
-    byRequest.set(requestId, facts)
-  }
-  return byRequest
-}
-
-function detectProvider(facts: readonly StreamFact[]): Provider {
-  for (const fact of facts) {
-    if (fact.kind.startsWith("content_block") || fact.kind === "message_start") return "anthropic"
-    if (fact.kind.startsWith("response.")) return "openai"
+function detectProvider(countsByKind: StringMap<number>): Provider {
+  for (const kind of Object.keys(countsByKind)) {
+    if (kind.startsWith("content_block") || kind === "message_start") return "anthropic"
+    if (kind.startsWith("response.")) return "openai"
   }
   return "unknown"
-}
-
-function detectSummaryProvider(countsByKind: StringMap<number>): Provider {
-  return detectProvider(Object.keys(countsByKind).map((kind, index) => ({ requestId: "summary", sequence: index, source: "provider", kind, elapsedMs: 0 })))
 }
 
 function histogram(values: number[]): HistogramBucket[] {
@@ -384,8 +269,6 @@ function emptyReport(dbPath: string): StreamGapReport {
     storeFound: false,
     dbPath,
     requests: 0,
-    rawRequests: 0,
-    summarizedRequests: 0,
     warmup: empty,
     warmupByProvider: [],
     warmupHistogram: [],
@@ -400,7 +283,7 @@ export function formatStreamGapReport(report: StreamGapReport, options: { json: 
   if (options.json) return JSON.stringify(report)
 
   const lines: string[] = []
-  lines.push(`stream gap analysis over ${report.requests} request(s) (${report.rawRequests} raw, ${report.summarizedRequests} summarized) in ${report.dbPath}`, "", "warmup (request sent -> first visible token):", `  ${formatStatsLine(report.warmup)}`)
+  lines.push(`stream gap analysis over ${report.requests} request(s) in ${report.dbPath}`, "", "warmup (request sent -> first visible token):", `  ${formatStatsLine(report.warmup)}`)
   for (const { provider, stats } of report.warmupByProvider) {
     lines.push(`    ${provider.padEnd(9)} ${formatStatsLine(stats)}`)
   }

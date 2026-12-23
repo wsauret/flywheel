@@ -75,23 +75,6 @@ describe("surface-specific release evidence", () => {
     },
   ] as const;
 
-  const historicalExtensionCommits = [
-    {
-      hash: "5814bd1798739446830958636a64331baff65907",
-      message: "feat(models): mirror the TUI model browser in the editor",
-      files: ["src/protocol/model-assignment.ts", "vscode/src/providers/model-commands.ts"],
-    },
-    {
-      hash: "3da322d6a6cfae5f6430571a1891f359ae411d43",
-      message: "feat(auth): connect a provider without a terminal",
-      files: ["src/protocol/auth.ts", "vscode/src/providers/provider-commands.ts"],
-    },
-  ] as const;
-
-  test("salvages extension-only outcomes whose old scopes were too broad", () => {
-    expect(historicalExtensionCommits.map(classifyReleaseSurface)).toEqual(["vscode", "vscode"]);
-  });
-
   test("keeps product-scoped outcomes on their interface despite support paths", () => {
     expect(
       classifyReleaseSurface({

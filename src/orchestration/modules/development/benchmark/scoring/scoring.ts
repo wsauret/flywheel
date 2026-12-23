@@ -18,8 +18,8 @@ export interface ReviewScore {
   unsupportedFindingCount: number;
   /** Unsupported findings the review rated P1 or P2. On a control fixture,
    *  which lists no defect, every finding is unsupported, so this is the
-   *  review's alarm count. Absent on persona-v2 scores, which did not ask. */
-  unsupportedSevereFindingCount?: number;
+   *  review's alarm count. */
+  unsupportedSevereFindingCount: number;
 }
 
 export type ReviewScoringOptions = JudgeLoopOptions<ReviewScore>;

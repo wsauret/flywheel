@@ -93,7 +93,7 @@ describe("session-metadata-projection invariants", () => {
     expect(tolerantReprojectionFixtures.chat_tree.descriptors).toContainEqual({ type: "chat.entries.appended", version: 1 })
     expect(tolerantReprojectionFixtures.decorations.descriptors).toContainEqual({ type: "tool.result.recorded", version: 1 })
     expect(tolerantReprojectionFixtures.workflow_control.descriptors).toContainEqual({ type: "workflow.control.committed", version: 2 })
-    expect(registeredPhaseOneWireTestNames).toHaveLength(15)
+    expect(registeredPhaseOneWireTestNames).toHaveLength(14)
   })
 
   // The metadata projection is workspace-wide, so corruption is captured as

@@ -11,8 +11,13 @@
  *
  * A tree builds the index of one root once, and then each update reads only
  * the rows of the part it names, so an owner that holds the tree advances it
- * per change (ARCH-SUBSTRATE-017). The full build and every update run the
- * same reads, so an advanced tree holds the rows that a fresh build reads.
+ * per change (ARCH-SUBSTRATE-017). The full build and every update fold the
+ * same facts, so an advanced tree holds the rows that a fresh build reads.
+ *
+ * A chat can hold hundreds of children, and every state read of the project
+ * waits in one queue. So a build reads its children in groups that share each
+ * read, one group after another: a read per child put hundreds of requests
+ * ahead of the next thing that the person opened.
  */
 
 import { MAX_STATE_PAGE_ROWS, CorruptEventRowError, type AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
@@ -26,12 +31,12 @@ import type { ActiveBackgroundCommandView, ReplyWaitView } from "../../../protoc
 import { workflowProgress } from "../../../protocol/client/work/workflow/workflow-progress.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { readWorkflowStatees } from "../../../workflows/view/view-store.js"
-import { readBackgroundCommands } from "../../session/runtime-facts/background-index-projection.js"
+import { readBackgroundCommands, readBackgroundCommandsOfEach } from "../../session/runtime-facts/background-index-projection.js"
 import { childCallOf } from "../../session/control/chat-session-run-evidence.js"
 import { awaitsContinuation } from "../../session/control/owed-work.js"
-import { readChildSessionRunEvidence, type ChildSessionRunEvidence } from "../../session/control/child-session-run-evidence.js"
-import { keptCommandsOf } from "../../session/command-handover.js"
+import { keptCommandsOf, keptCommandsOfEach } from "../../session/command-handover.js"
 import { installedChildSessionHistory } from "../../session/control/module-session-operations.js"
+import type { ChildSessionRun } from "../../module-contract/module-seams.js"
 import type { ReplayedSession } from "../../session/metadata/schemas.js"
 import { decodeSessionMetadataFactForReplay } from "../../session/metadata/session-metadata-facts.js"
 import { readToolExecutions } from "../../session/runtime-facts/tool-execution-projection.js"
@@ -43,6 +48,14 @@ const log = Log.create({ service: "background-index" })
 
 /** A build this slow is a pause a person who opened the index notices. */
 const SLOW_BUILD_MS = 250
+/** The children of one group, which share each read of their facts. The state
+ *  Worker serves one request at a time, and SQLite sorts every row of a group
+ *  for each page, so the size bounds how long one read holds up every other
+ *  reader of the project. */
+const CHILDREN_PER_READ = 32
+/** The workflows whose progress is read at once. Each reads its own queue, so
+ *  this bounds the requests that another reader waits behind. */
+const WORKFLOWS_AT_ONCE = 8
 
 export interface BackgroundIndexDeps {
   /** The project store, which holds the facts every row comes from. */
@@ -95,6 +108,9 @@ interface SessionPlace {
   held: ReadonlySet<string>
 }
 
+/** The place of a subagent. */
+type ChildPlace = SessionPlace & { readonly parentId: string; readonly card: string }
+
 /** A workflow of the root, with who stopped its launching call. */
 interface Launch {
   readonly toolUseId: string
@@ -139,6 +155,8 @@ const ACTIVE: ReadonlySet<BackgroundWorkStatus> = new Set(["running", "waiting_o
 const FINISHED: ReadonlySet<BackgroundWorkStatus> = new Set(["completed", "partial", "failed", "stopped", "cancelled"])
 
 type SubagentSession = Extract<ReplayedSession, { kind: "subagent" }>
+/** The runs of one child, or why its run history does not read. */
+type ChildRuns = PromiseSettledResult<readonly ChildSessionRun[]>
 
 /** The status of a child, and how long it ran once it finished. */
 interface ChildOutcome {
@@ -147,25 +165,32 @@ interface ChildOutcome {
 }
 
 export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundIndex {
-  const runs = workflowRunReader(deps.reader)
+  const workflowRuns = workflowRunReader(deps.reader)
   // A child's unreadable run history does not hide its row or the chat's other work.
   const childReads = containSessionReads(log, "background index child read")
 
-  async function childOutcome(childId: string, child: SubagentSession, parentId: string): Promise<ChildOutcome> {
-    const outcome = await subagentOutcome(childId, child.lifecycleState)
+  async function childOutcome(childId: string, child: SubagentSession, parentId: string, runs: ChildRuns): Promise<ChildOutcome> {
+    const outcome = await subagentOutcome(childId, child.lifecycleState, runs)
     return outcome.status === "running" && (await deps.replyWaits(childId)).some((wait) => wait.sessionId === parentId) ? { status: "waiting_on_parent" } : outcome
   }
 
   /** A finished subagent also states how long it ran: the time of each of
    *  its runs added together, as its card in the transcript counts it, so
    *  the wait between a run and its resume is not counted. */
-  async function subagentOutcome(childId: string, lifecycleState: SessionLifecycleState): Promise<ChildOutcome> {
+  async function subagentOutcome(childId: string, lifecycleState: SessionLifecycleState, runs: ChildRuns): Promise<ChildOutcome> {
     return await childReads.read(childId, async () => {
-      const status = subagentStatus(lifecycleState, await readChildSessionRunEvidence(deps.reader, childId), await awaitsContinuation(deps.reader, childId))
+      if (runs.status === "rejected") throw runs.reason
+      const newest = runs.value.at(-1)?.status
+      const status = finishedStatus(newest) ?? unfinishedStatus(lifecycleState, newest, await awaitsContinuation(deps.reader, childId))
       if (!FINISHED.has(status)) return { status }
-      const durations = (await installedChildSessionHistory().readRuns(deps.reader, childId)).flatMap((run) => run.durationMs === undefined ? [] : [run.durationMs])
+      const durations = runs.value.flatMap((run) => run.durationMs === undefined ? [] : [run.durationMs])
       return durations.length === 0 ? { status } : { status, durationMs: Math.round(durations.reduce((total, duration) => total + duration, 0)) }
-    }, { status: subagentStatus(lifecycleState, {}, false) })
+    }, { status: unfinishedStatus(lifecycleState, undefined, false) })
+  }
+
+  /** The runs of each named child, from one read. */
+  function childRuns(childIds: readonly string[]): Promise<ReadonlyMap<string, ChildRuns>> {
+    return installedChildSessionHistory().readRunsOfEach(deps.reader, childIds)
   }
 
   /** A workflow's progress from its queue, which its held projection keeps.
@@ -229,14 +254,23 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       const place = places.get(sessionId)
       if (!place) return
       const records = await readBackgroundCommands(deps.reader, sessionId)
+      putCommands(sessionId, place, records, await keptCommandsOf(deps.reader, sessionId), toolUseIds)
+    }
+
+    /** Reads every command row of each session of a group. */
+    async function commandsOfEach(sessionIds: readonly string[]): Promise<void> {
+      const placed = sessionIds.flatMap((sessionId) => { const place = places.get(sessionId); return place ? [{ sessionId, place }] : [] })
+      const records = await readBackgroundCommandsOfEach(deps.reader, sessionIds)
+      const kept = await keptCommandsOfEach(deps.reader, sessionIds)
+      for (const { sessionId, place } of placed) putCommands(sessionId, place, records.get(sessionId) ?? new Map(), kept.get(sessionId) ?? [])
+    }
+
+    function putCommands(sessionId: string, place: SessionPlace, records: ReadonlyMap<string, BackgroundCommandRecord>, kept: Awaited<ReturnType<typeof keptCommandsOf>>, toolUseIds?: ReadonlySet<string>): void {
+      if (places.get(sessionId) !== place) return
       // A record that says running is true only while a host here or the
       // executor's keeper still holds the command. Otherwise the command
       // ended with no recorded outcome, as in a crash.
-      const held = new Set([
-        ...deps.liveCommands(sessionId).map((command) => command.toolUseId),
-        ...(await keptCommandsOf(deps.reader, sessionId)).map((command) => command.toolUseId),
-      ])
-      if (places.get(sessionId) !== place) return
+      const held = new Set([...deps.liveCommands(sessionId), ...kept].map((command) => command.toolUseId))
       const touched = toolUseIds === undefined
         ? records.keys()
         : new Set([...toolUseIds, ...held.symmetricDifference(place.held)])
@@ -250,8 +284,8 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       }
     }
 
-    async function childRow(childId: string, child: SubagentSession, place: SessionPlace & { readonly parentId: string; readonly card: string }): Promise<BackgroundWorkRow> {
-      const { status, durationMs } = await childOutcome(childId, child, place.parentId)
+    async function childRow(childId: string, child: SubagentSession, place: ChildPlace, runs: ChildRuns): Promise<BackgroundWorkRow> {
+      const { status, durationMs } = await childOutcome(childId, child, place.parentId, runs)
       const toolUseId = place.toolUseId
       const live = toolUseId === undefined ? undefined : deps.liveCommands(place.parentId).find((command) => command.toolUseId === toolUseId)
       return {
@@ -280,25 +314,39 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
         admitting.add(id)
       }
       try {
-        await Promise.all((await subagentCandidates(added)).map(async (childId) => {
-          const child = await deps.readSession(childId)
-          if (!child || child.kind !== "subagent") return
-          const toolUseId = child.launchedFrom.toolUseId
-          const card = parent.card ?? toolUseId
-          if (card === undefined || places.get(parentId) !== parent) return
-          const place: SessionPlace = {
-            parentId, card, children: new Set<string>(), shown: new Set<string>(), commands: new Set<string>(), held: new Set<string>(),
-            ...(toolUseId === undefined ? {} : { toolUseId }),
-            ...(parent.card === undefined ? {} : { parentRowId: parentId }),
-          }
-          places.set(childId, place)
-          parent.shown.add(childId)
-          put(await childRow(childId, child, { ...place, parentId, card }))
-          await Promise.all([commands(childId), addChildren(childId, child.childSessionIds ?? [])])
-        }))
+        for (const group of inGroups(await subagentCandidates(added), CHILDREN_PER_READ)) await addGroup(parentId, parent, group)
       } finally {
         for (const id of added) admitting.delete(id)
       }
+    }
+
+    /** Adds the rows of one group of a session's subagents, then every row
+     *  under them. */
+    async function addGroup(parentId: string, parent: SessionPlace, group: readonly string[]): Promise<void> {
+      const placed: { readonly childId: string; readonly child: SubagentSession; readonly place: ChildPlace }[] = []
+      await Promise.all(group.map(async (childId) => {
+        const child = await deps.readSession(childId)
+        if (child?.kind !== "subagent") return
+        const toolUseId = child.launchedFrom.toolUseId
+        const card = parent.card ?? toolUseId
+        if (card === undefined || places.get(parentId) !== parent) return
+        const place: ChildPlace = {
+          parentId, card, children: new Set<string>(), shown: new Set<string>(), commands: new Set<string>(), held: new Set<string>(),
+          ...(toolUseId === undefined ? {} : { toolUseId }),
+          ...(parent.card === undefined ? {} : { parentRowId: parentId }),
+        }
+        places.set(childId, place)
+        parent.shown.add(childId)
+        placed.push({ childId, child, place })
+      }))
+      const childIds = placed.map(({ childId }) => childId)
+      const runs = await childRuns(childIds)
+      await Promise.all(placed.map(async ({ childId, child, place }) => {
+        // SAFETY: the read answers each child that it names.
+        put(await childRow(childId, child, place, runs.get(childId)!))
+      }))
+      await commandsOfEach(childIds)
+      for (const { childId, child } of placed) await addChildren(childId, child.childSessionIds ?? [])
     }
 
     function removeSubtree(sessionId: string): void {
@@ -329,7 +377,9 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       if (place?.parentId === undefined || place.card === undefined) return
       const session = await deps.readSession(sessionId)
       if (session?.kind !== "subagent" || places.get(sessionId) !== place) return
-      put(await childRow(sessionId, session, { ...place, parentId: place.parentId, card: place.card }))
+      // SAFETY: the read answers each child that it names.
+      const runs = (await childRuns([sessionId])).get(sessionId)!
+      put(await childRow(sessionId, session, { ...place, parentId: place.parentId, card: place.card }, runs))
     }
 
     /** Who stopped the launching call of each workflow in `launched` that
@@ -363,7 +413,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
         readWorkflowStatees(launched.map(({ workflowId }) => workflowId), deps.reader),
         launchesOf(launched),
       ])
-      await Promise.all(held.map(async ({ workflowId, run, launch }) => {
+      for (const group of inGroups(held, WORKFLOWS_AT_ONCE)) await Promise.all(group.map(async ({ workflowId, run, launch }) => {
         const toolUseId = launch.toolUseId
         const status = workflowStatus({ state: states.statuses.get(workflowId), stoppedBy: launch.stoppedBy })
         put({
@@ -384,7 +434,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
     }
 
     async function readLaunched(): Promise<void> {
-      const launched = await runs.listForParent(rootId)
+      const launched = await workflowRuns.listForParent(rootId)
       const current = new Set(launched.map(({ workflowId }) => workflowId))
       for (const workflowId of launches.keys()) {
         if (!current.has(workflowId)) removeWorkflow(workflowId)
@@ -393,7 +443,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
     }
 
     async function workflow(workflowId: string): Promise<void> {
-      const run = await runs.read(workflowId)
+      const run = await workflowRuns.read(workflowId)
       if (run?.launchedFrom.parentSessionId !== rootId) removeWorkflow(workflowId)
       else await putWorkflows([{ workflowId, run }])
     }
@@ -460,17 +510,28 @@ function commandRow(sessionId: string, record: BackgroundCommandRecord, held: bo
   }
 }
 
-/** The status of a subagent from its newest run. A run that a person or the
- *  runtime cut, or one that no runner holds, reads as interrupted: it reads
- *  nothing until it resumes. One that the runtime will continue
- *  (`awaitsContinuation`) reads as running. */
-function subagentStatus(lifecycleState: SessionLifecycleState, evidence: ChildSessionRunEvidence, continues: boolean): BackgroundWorkStatus {
-  const status = evidence.run?.status
-  switch (status) {
-    case "completed": case "partial": case "failed": case "stopped": case "cancelled": return status
-    case "paused": case "interrupted": return continues ? "running" : "interrupted"
-    case "created": case undefined: return lifecycleState === "active" || continues ? "running" : "interrupted"
+/** The status of a subagent whose newest run ended, which no continuation
+ *  changes, so a reader asks for one only without it. */
+function finishedStatus(newest: ChildSessionRun["status"] | undefined): BackgroundWorkStatus | undefined {
+  switch (newest) {
+    case "completed": case "partial": case "failed": case "stopped": case "cancelled": return newest
+    case "paused": case "interrupted": case "created": case undefined: return undefined
   }
+}
+
+/** The status of a subagent whose newest run did not end. A run that a
+ *  person or the runtime cut, or one that no runner holds, reads as
+ *  interrupted: it reads nothing until it resumes. One that the runtime will
+ *  continue (`awaitsContinuation`) reads as running. */
+function unfinishedStatus(lifecycleState: SessionLifecycleState, newest: ChildSessionRun["status"] | undefined, continues: boolean): BackgroundWorkStatus {
+  const cut = newest === "paused" || newest === "interrupted"
+  return continues || (!cut && lifecycleState === "active") ? "running" : "interrupted"
+}
+
+/** `items` in groups of at most `size`, in order.
+ *  @yields {readonly T[]} Each group. */
+function* inGroups<T>(items: readonly T[], size: number): Generator<readonly T[]> {
+  for (let start = 0; start < items.length; start += size) yield items.slice(start, start + size)
 }
 
 /** The status of a workflow. A Stop of its parent's call ends it whatever

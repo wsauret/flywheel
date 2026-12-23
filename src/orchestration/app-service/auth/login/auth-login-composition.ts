@@ -8,9 +8,15 @@ import { composeRealmModuleSnapshot } from "../../../module-contract/module-comp
 import { createAuthLoginService, type AuthLoginService } from "./auth-login-service.js"
 import type { AuthRuntime } from "../auth-runtime.js"
 
+/** What a login needs of the owner of the auth profiles: a project's auth
+ *  runtime, or an account that serves logins with no project. */
+export type AuthLoginOwner = Pick<AuthRuntime, "activeProfile" | "resolveOwnedProfile" | "resolveLoginProfile" | "refresh" | "publishLoginNotice" | "publishProfileNotice" | "settleCatalog"> & {
+  readonly authStatusProjection: Pick<AuthRuntime["authStatusProjection"], "view">
+}
+
 /** Binds client login operations to their admitted composition and owned auth profiles. */
 export function composeAuthLogin(options: {
-  readonly auth: AuthRuntime
+  readonly auth: AuthLoginOwner
   readonly resolveKey: KeyResolver
   readonly launcher: LauncherScope
   readonly admit: ModulePolicy["admit"]

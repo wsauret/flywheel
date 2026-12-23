@@ -69,6 +69,7 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
     providers: (modules) => [...new Set(modules.installedContributions.flatMap((contribution) => contribution.domain === "health" ? [contribution.module] : []))],
     execute: (host, _argument, modules) => doctorReport(host, modules),
   },
+  { id: "header", title: KERNEL_COMMAND_NAMES.header, description: "Choose what the header shows, and in what order", aliases: SETTINGS_COMMAND_ALIASES.header, opens: "header" },
   { id: "shortcuts", title: KERNEL_COMMAND_NAMES.shortcuts, description: "Show the keyboard shortcut reference", aliases: ["hotkeys", "keybindings"], menu: top(140), opens: "keyboard-shortcuts" },
   { id: "new", title: KERNEL_COMMAND_NAMES.new, description: "Start a new chat session", aliases: [], menu: chat(10), opens: "new-chat" },
   { id: "sessions", title: KERNEL_COMMAND_NAMES.sessions, description: "Manage sessions", aliases: [], menu: chat(20), opens: "sessions" },

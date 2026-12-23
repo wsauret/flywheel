@@ -3,14 +3,18 @@
    size before the bytes arrive: never wider than its column, the image, or
    the preview width, and never taller than the height its place allows. */
 .question-image-frame { --question-image-height: var(--fw-image-preview-height); min-width: 0; }
-/* The tracks and children never grow past the box the ratio sets, so the
-   bytes and the note fill it without changing its size. */
-.question-image {
+/* A tool row states only how many images its result holds, so every box takes
+   the one preview size before its bytes arrive. */
+.image-boxes { display: flex; flex-direction: column; gap: var(--fw-s2); min-width: 0; padding: var(--fw-s1) 0; }
+.image-box { flex: none; width: min(100%, var(--fw-image-preview-width)); height: var(--fw-image-preview-height); }
+.question-image { width: min(100%, var(--question-image-width), var(--fw-image-preview-width), calc(var(--question-image-height) * var(--question-image-ratio))); }
+/* The tracks and children never grow past the size of the box, so the
+   bytes and the note fill it without changing it. */
+.question-image, .image-box {
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   box-sizing: border-box;
-  width: min(100%, var(--question-image-width), var(--fw-image-preview-width), calc(var(--question-image-height) * var(--question-image-ratio)));
   padding: 0;
   border: 1px solid var(--fw-hairline);
   border-radius: var(--fw-radius);
@@ -18,10 +22,10 @@
   overflow: clip;
   cursor: zoom-in;
 }
-.question-image[aria-disabled="true"] { cursor: default; }
-.question-image:active > img { opacity: 0.75; }
-.question-image > * { min-width: 0; min-height: 0; }
-.question-image > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.question-image[aria-disabled="true"], .image-box[aria-disabled="true"] { cursor: default; }
+.question-image:active > img, .image-box:active > img { opacity: 0.75; }
+.question-image > *, .image-box > * { min-width: 0; min-height: 0; }
+.question-image > img, .image-box > img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .question-image-note {
   padding: var(--fw-s1) var(--fw-s2);
   font-size: var(--fw-text-xs);

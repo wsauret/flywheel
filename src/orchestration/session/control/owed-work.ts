@@ -26,7 +26,7 @@ import type { PausedBy } from "../../../infra/substrate/events/output-blocks.js"
 import { workflowRunOwner, workflowRunReader } from "../../module-contract/module-catalog.js"
 import { createConversationTreeWriter } from "../conversation/tree/conversation-tree-writer.js"
 import { tryOpenConversationTree } from "../conversation/tree/conversation-tree-handle.js"
-import { interruptedTurnEnd, isRuntimeInterruption, type ControlInterruption, type ExitCutInterrupt } from "../conversation/turn-end-record.js"
+import { interruptedTurnEnd, isRuntimeInterruption, type ControlInterruption, type ExitCutInterrupt, type TurnInterruption } from "../conversation/turn-end-record.js"
 import { readSessionMetadata } from "../metadata/catalog/session-metadata-store.js"
 import { listActiveSessionCandidateIds } from "../metadata/session-metadata-projection.js"
 import { workflowMembershipReader } from "../metadata/workflow-membership.js"
@@ -142,6 +142,9 @@ interface OwedWorkPorts {
    *  the repair records the cut. Absent where no exit is repaired. */
   readonly settle?: (sessionIds: readonly string[]) => Promise<void>
   readonly manager: { updateLifecycleState(id: string, state: "inactive"): Promise<void> }
+  /** Pauses the commands that the executor's keeper holds for a session at
+   *  rest. Absent where no executor runs, so nothing holds them. */
+  readonly pauseCommands?: (sessionId: string) => void
 }
 
 export interface OwedInterrupt extends OwedWorkPorts {
@@ -196,14 +199,16 @@ async function interruptOwedWorkflow(input: OwedInterrupt): Promise<boolean> {
   return interrupted
 }
 
-/** Ends the saved turn of a session that no runner holds and deactivates it. */
-async function endOwedTurn(input: OwedWorkPorts, turn: {
-  readonly by: PausedBy | "close"
+/** Ends the saved turn of a session that no runner holds and deactivates it.
+ *  An interrupt of an agent pauses its work with it (ARCH-SESSIONS-018). */
+export async function endOwedTurn(input: OwedWorkPorts, turn: {
+  readonly by: Exclude<TurnInterruption, "exit">
   readonly kind: "chat" | "subagent" | "workflow-agent"
   readonly sessionId: string
   readonly conversationId: string
 }): Promise<void> {
   const { by, kind, sessionId, conversationId } = turn
+  if (kind !== "chat" && !isRuntimeInterruption(by)) await pauseOwedChildren(input, sessionId)
   if (kind === "subagent") {
     const history = installedChildSessionHistory()
     const run = (await history.readRuns(input.reader, sessionId)).at(-1)
@@ -215,6 +220,20 @@ async function endOwedTurn(input: OwedWorkPorts, turn: {
   }
   await recordInterrupt(input, turn, [capacityWaitRetirement])
   await input.manager.updateLifecycleState(sessionId, "inactive")
+}
+
+/** Pauses the work of an agent at rest: its kept commands and each of its
+ *  subagents that would continue. The agent may have saved its own interrupt
+ *  after the supervisor stopped its children. */
+export async function pauseOwedChildren(input: OwedWorkPorts, parentSessionId: string): Promise<void> {
+  const { reader } = input
+  input.pauseCommands?.(parentSessionId)
+  for (const sessionId of (await readSessionMetadata(reader, parentSessionId))?.childSessionIds ?? []) {
+    await input.settle?.([sessionId])
+    const session = await readSessionMetadata(reader, sessionId)
+    if (session?.kind !== "subagent" || !await awaitsContinuation(reader, sessionId)) continue
+    await endOwedTurn(input, { by: "with-parent", kind: "subagent", sessionId, conversationId: session.conversationId })
+  }
 }
 
 /** Close chat ends the chat's own owed turn and those of its subagents, not
@@ -273,7 +292,7 @@ async function recordRunInterrupt(input: Pick<OwedInterrupt, "reader" | "writer"
  *  its text. */
 async function recordInterrupt(
   ports: Pick<OwedInterrupt, "reader" | "writer">,
-  { by, sessionId, conversationId }: { readonly by: PausedBy | "close"; readonly sessionId: string; readonly conversationId: string },
+  { by, sessionId, conversationId }: { readonly by: Exclude<TurnInterruption, "exit">; readonly sessionId: string; readonly conversationId: string },
   inFlight?: readonly InFlightWrite[],
 ): Promise<void> {
   const tree = await tryOpenConversationTree({ conversationId, sessionId, store: ports.reader, writer: ports.writer })

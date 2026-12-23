@@ -43,16 +43,6 @@ describe("subagent tool — execute validation", () => {
       ]);
     });
 
-    it("refuses a retired resume or retry call and names process resume", async () => {
-      const tool = createSubagentDispatch(makeDeps());
-      for (const kind of ["resume", "retry"]) {
-        expect(await tool.execute({ kind, session_id: "child-session" }, makeContext())).toEqual({
-          outcome: "error",
-          content: "The subagent tool only dispatches. Use process(action='resume') with the child's session_id on an interrupted, partial, or failed child, never on a completed or canceled one.",
-        });
-      }
-    });
-
     it("refuses a dispatch without a prompt, and names forking only while the general type is offered", async () => {
       const personas = repoDefinitions().personas();
       const refusal = async (off: readonly string[]) => {

@@ -179,7 +179,7 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
     const manager = new AuthProfileManager({ ...directories, config: () => config })
     const profile = await manager.resolve()
     if (profile.source === "environment" && !profile.availableProfiles.some(({ id }) => id === profile.id)) {
-      deps.error(`FLYWHEEL_AUTH_PROFILE names the auth profile "${profile.id}", which does not exist. Available profiles: ${profile.availableProfiles.map(({ displayName }) => displayName).join(", ") || "none"}.`)
+      deps.error(`FLYWHEEL_AUTH_PROFILE names the auth profile "${profile.displayName}", which does not exist. Available profiles: ${profile.availableProfiles.map(({ displayName }) => displayName).join(", ") || "none"}.`)
       deps.exit(1)
     }
     switch (command) {

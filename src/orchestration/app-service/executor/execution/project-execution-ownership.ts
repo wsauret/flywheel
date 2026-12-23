@@ -4,11 +4,13 @@ import type { RuntimeShutdownOwners } from "../../runtime/runtime-shutdown.js"
 /** Assigns the project's acquired resources to their shutdown phases.
  * Throws when a required resource is absent or an acquisition has no owner. */
 export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input: {
+  /** Only a served runtime queues startup recovery; a one-shot runtime continues nothing. */
+  readonly served: boolean
   readonly hasAttributionService: boolean
   readonly stateReleaseResources: readonly string[]
 }): RuntimeShutdownOwners {
   scope.shutdown("provider-observations", "stop-runners")
-  scope.shutdown("startup-recovery", "stop-runners")
+  if (input.served) scope.shutdown("startup-recovery", "stop-runners")
   // The role projection resolves provider connections through session auth
   // admission, which settles inside the runtime-supervisor step, so it stops first.
   scope.sequence("session-runtime", "stop-runners", ["role-projection", "workflow-held-messages", "child-result-notices", "runtime-supervisor", "workflow-hosts", "session-store", "capacity-waits-profile-recheck", "capacity-waits", "auth-session-admission"])
@@ -23,6 +25,8 @@ export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input
   scope.shutdown("persistent-process-client", "close-client-streams")
   // Reports the repeats of a delivery failure that later producers can still add to.
   scope.shutdown("notification-delivery-failures", "release-state")
+  // Measures the shutdown too, so it stops in the last phase.
+  scope.shutdown("event-loop-lag-sampler", "release-state")
   scope.sequence("background-runtime", "close-client-streams", ["background-lane", "background-process-client"])
   scope.shutdown("streaming-edit-validation", "close-client-streams")
   scope.shutdown("background-index", "close-client-streams")

@@ -71,7 +71,7 @@ describe("RuntimeSupervisor disposal", () => {
     const runner = mockRunner("closing", { dispose: async () => { order.push("session closing"); closing.resolve(); await disposing.promise; order.push("session closed") } })
     const supervisor = createRuntimeSupervisor({
       ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async () => runner }),
-      keeper: { terminate: () => false, close: async () => { order.push("keeper closed") } },
+      keeper: { terminate: () => false, pause: () => {}, close: async () => { order.push("keeper closed") } },
     })
     const sessionId = await supervisor.openSessionRuntime()
     await supervisor.ensureChatRunner(sessionId)

@@ -14,14 +14,13 @@ import type { ModuleId } from "../../../protocol/runtime/module-ids.js"
  *  the module declares in its descriptor, so `bun run lint:module-locality`
  *  can fail a family literal that leaks past its owner. Kernel families that
  *  share a spelling with a module prefix (`workflow.step.started` is the
- *  runner's attempt ledger, `context.application.recorded` is the provider
- *  request audit) stay kernel because the kernel writes them.
+ *  runner's attempt ledger) stay kernel because the kernel writes them.
  *
  *  The policies, from ARCH-SUBSTRATE-024 and ARCH-SUBSTRATE-025:
  *
  *  - `history`: every row is consulted after it settles (a fold, a
- *    projection, a transcript, a diagnostic read). Rows live as long as the
- *    session and are deleted only with it.
+ *    projection, a transcript, a diagnostic read). Rows live until their
+ *    deleted chat is erased (ARCH-SUBSTRATE-050).
  *  - `replace-latest`: one live value per aggregate; only the newest row is
  *    reachable, and superseded rows are loss-free dead weight a prune drops
  *    (at write for snapshot families, at session close for workflow-view
@@ -34,11 +33,17 @@ import type { ModuleId } from "../../../protocol/runtime/module-ids.js"
  *    dropped by `flywheel events maintain --prune-retired`, and the type must
  *    appear in `RETIRED_FACT_TYPES`.
  *
+ *  `outlivesSession` marks a history family whose rows the erase of a deleted
+ *  chat keeps: the deletion markers, which readers need to tell a deleted
+ *  session from a damaged one, and the project's own journals, which a session
+ *  only happened to write. A family without it is erased, and so is a type
+ *  that this table does not know.
+ *
  *  A checkpoint - state held only so an interrupted operation can finish -
  *  must not be declared here at all: it belongs in memory or in the
  *  `in_flight` companion table, never in the log. */
 export type FactRetention =
-  | { readonly policy: "history" }
+  | { readonly policy: "history"; readonly outlivesSession?: true }
   | { readonly policy: "replace-latest" }
   | { readonly policy: "replace-latest-keyed"; readonly key: string }
   | { readonly policy: "retired" }
@@ -51,6 +56,7 @@ interface FactFamilyGroup {
 }
 
 const HISTORY: FactRetention = { policy: "history" }
+const OUTLIVES_SESSION: FactRetention = { policy: "history", outlivesSession: true }
 const REPLACE_LATEST: FactRetention = { policy: "replace-latest" }
 const RETIRED: FactRetention = { policy: "retired" }
 
@@ -73,7 +79,7 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "chat.read.recorded": REPLACE_LATEST,
 
     // Conversation trees (ARCH-SESSIONS-047): append-only by design.
-    "session.representation.retired": HISTORY,
+    "session.representation.retired": OUTLIVES_SESSION,
     "chat.tree.created": HISTORY,
     "chat.entries.appended": HISTORY,
     "chat.follow_up_turn.completed": HISTORY,
@@ -93,19 +99,19 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     // The system prompt that a conversation fixed at its latest render; only the newest one applies (ARCH-CONTEXT-044).
     "conversation.prompt.fixed": { policy: "replace-latest-keyed", key: "$.conversationId" },
 
-    // File mutations: publication evidence, read by recovery and diff views.
+    // File mutations: publication evidence, read by diff views and the interrupted-turn summary.
     "file.changed": HISTORY,
     "file.reviewed": { policy: "replace-latest-keyed", key: "$.fileId" },
     "file.artifact.recorded": HISTORY,
     "file.mutation.settled": HISTORY,
     "file.mutation.recovery_warned": HISTORY,
     // Preparations moved to the in_flight table; the schema stays readable for
-    // stores written before that change, whose recovery still folds both homes.
+    // stores written before that change.
     "file.mutation.prepared": HISTORY,
 
     // Session metadata: low-frequency revisions with transition-log semantics.
     "session.created": HISTORY,
-    "session.deleted": HISTORY,
+    "session.deleted": OUTLIVES_SESSION,
     "session.forked": HISTORY,
     "session.lifecycle.changed": HISTORY,
     "session.label.updated": HISTORY,
@@ -164,17 +170,22 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "file.read": RETIRED,
     "chat.entry.provisional": RETIRED,
     "chat.provisionals.discarded": RETIRED,
+    "context.application.recorded": RETIRED,
+    "context.transformer.applied": RETIRED,
+    "improvement.proposed": RETIRED,
+    "improvement.vetted": RETIRED,
+    "improvement.committed": RETIRED,
+    "improvement.inspiration.recorded": RETIRED,
 
     // Durable provider-request audit projections live for the session lifespan.
     "prompt.assembled": HISTORY,
     "tool_surface.selected": HISTORY,
     "model.requested": HISTORY,
+    "model.image.requested": HISTORY,
     "model.request.dispatched": HISTORY,
     "model.response_received": HISTORY,
     "model.usage.recorded": HISTORY,
     "model.stream.summary.recorded": HISTORY,
-    "context.application.recorded": HISTORY,
-    "context.transformer.applied": HISTORY,
 
     // Raw stream milestones and deltas remain bounded diagnostics only. The
     // retired subagent dispatch breadcrumbs stay here with the runner ledger
@@ -197,7 +208,7 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "workflow.run.cut.updated": HISTORY,
     "workflow.run.settings.updated": HISTORY,
     "workflow.run.adopted": HISTORY,
-    "workflow.run.deleted": HISTORY,
+    "workflow.run.deleted": OUTLIVES_SESSION,
     // Workflow VM control ledger (ARCH-WORKFLOWS-032): the raw XState oracle replays the
     // exact fact stream, attempt rows included.
     "attempt.started": HISTORY,
@@ -262,29 +273,22 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
   } },
 
   { owner: "learning", families: {
-    // Memory, skills, and improvements.
-    "memory.written": HISTORY,
-    "memory.curation.proposed": HISTORY,
-    "skill.written": HISTORY,
-    "skill.loaded": HISTORY,
-    "skill.operation.transitioned": HISTORY,
-    "skill.recommendation.recorded": HISTORY,
-    "skill.review.completed": HISTORY,
-    "skill.cleanup.completed": HISTORY,
-    "improvement.proposed": HISTORY,
-    "improvement.vetted": HISTORY,
-    "improvement.committed": HISTORY,
-    "improvement.inspiration.recorded": HISTORY,
+    // The history of the project's memories and skills, which project-wide readers fold after the writing chat is gone.
+    "memory.written": OUTLIVES_SESSION,
+    "memory.curation.proposed": OUTLIVES_SESSION,
+    "skill.written": OUTLIVES_SESSION,
+    "skill.loaded": OUTLIVES_SESSION,
+    "skill.operation.transitioned": OUTLIVES_SESSION,
+    "skill.recommendation.recorded": OUTLIVES_SESSION,
+    "skill.review.completed": OUTLIVES_SESSION,
+    "skill.cleanup.completed": OUTLIVES_SESSION,
     "skill.loads.snapshotted": REPLACE_LATEST,
-    // The core-cleanup lease and its cooldowns moved to the in_flight table.
-    "skill.cleanup.claimed": RETIRED,
-    "skill.cleanup.renewed": RETIRED,
-    "skill.cleanup.deferred": RETIRED,
   } },
 
   { owner: "papercuts", families: {
-    "papercut.recorded": HISTORY,
-    "papercut.disposed": HISTORY,
+    // A disposal names the recorded fact of another session, so the backlog needs both after either session is gone.
+    "papercut.recorded": OUTLIVES_SESSION,
+    "papercut.disposed": OUTLIVES_SESSION,
   } },
 
   { owner: "persistent-mode", families: {
@@ -352,6 +356,11 @@ export function factOwner(type: string): FactOwner | undefined {
 
 export function declaredFactRetentionTypes(): readonly string[] {
   return [...FACT_FAMILIES.keys()]
+}
+
+/** The families whose rows stay when their deleted session is erased. */
+export function factTypesOutlivingSession(): readonly string[] {
+  return [...FACT_FAMILIES.entries()].flatMap(([type, { retention }]) => retention.policy === "history" && retention.outlivesSession ? [type] : [])
 }
 
 export function declaredRetiredFactTypes(): readonly string[] {

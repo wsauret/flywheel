@@ -128,7 +128,7 @@ Not: A provider-wide catalog or credential cache that reads across profiles.
 
 ## ARCH-PROVIDERS-008: Profile identity is immutable and its name is metadata
 
-A profile's identifier is immutable, and its mutable display name lives in profile metadata. A rename replaces only that metadata, so bindings, markers, environment references, credentials, and catalog evidence never move.
+A profile's identifier is immutable and lowercase, and its mutable display name, spelled as the person typed it, lives in profile metadata. Text becomes an identifier once, where it enters the program. A profile directory keeps the spelling that an earlier release gave it, because the Claude engine names its keychain item after the exact path. A rename replaces only that metadata, so bindings, markers, environment references, credentials, and catalog evidence never move.
 
 ## ARCH-PROVIDERS-009: One profile owner resolves the effective profile
 
@@ -180,9 +180,13 @@ Not: Silently restoring defaults when the preference state is malformed.
 
 Each incompatible preference format owns a distinct store in the profile. Under the profile lock, its first publication takes the previous choices without changing the earlier store. A published store is authoritative even when its last override is cleared. Revision checks and eligibility reads select the same store. A local preference refusal stops admission before dispatch and stays outside provider recovery.
 
+## ARCH-PROVIDERS-096: An image route belongs to its provider
+
+A provider that can make pictures declares one image route beside its client factory: the image model that it serves, its limits, and one wire attempt. The image module reads these routes from the composition and names no provider. An image model is no agent model: it has no role, tier, or effort and enters no model list.
+
 ## ARCH-PROVIDERS-017: Serveability comes from catalog evidence
 
-A provider definition owns model serveability through settled catalog evidence and transport capability, not through static model-id validation. Shipped providers declare no membership predicates, static baselines, canonical-alias tables, or provider defaults; exact first-party extraction, limits, metadata namespaces, evidenced wire cleanup, and an optional first-party fetch stay inside the provider contribution.
+A provider definition owns model serveability through settled catalog evidence and transport capability, not through static model-id validation. For agent models, shipped providers declare no membership predicates, static baselines, canonical-alias tables, or provider defaults; exact first-party extraction, limits, metadata namespaces, evidenced wire cleanup, and an optional first-party fetch stay inside the provider contribution.
 
 Not: Hardcoded per-provider model lists or alias tables.
 
@@ -213,7 +217,7 @@ Not: Treating the effective catalog as the router, or letting an explicit enable
 
 ## ARCH-PROVIDERS-023: The model client admits each request exactly once
 
-Every provider request that Flywheel starts, including compaction and embedded model work, passes through one model-client admission. Admission captures the registry, immutable credentials, exact-account eligibility, training-route permission, paid-use consent, included-allowance evidence, fixed candidate order, and account-bound availability. That capture alone governs planning, construction, retries, and failover, and no later step recaptures it. Each prepared attempt records its serving provider and account. Later publications of profile, account, preference, selection, or configuration affect only later requests. Changing selection, module composition, config revision, or profile before dispatch discards the prepared request. A committed session profile switch invalidates reusable captures before it settles.
+Every provider request that Flywheel starts, including compaction, embedded model work, and image generation, passes through one model-client admission. Admission captures the registry, immutable credentials, exact-account eligibility, training-route permission, paid-use consent, included-allowance evidence, fixed candidate order, and account-bound availability. That capture alone governs planning, construction, retries, and failover; no later step recaptures it. Each prepared attempt records its serving provider and account. Later publications of profile, account, preference, selection, or configuration affect only later requests. Changing selection, module composition, config revision, or profile before dispatch discards the prepared request. A committed session profile switch invalidates reusable captures before it settles.
 Not: Candidate-list admission diagnostics standing in for the identity that actually served an attempt.
 
 ## ARCH-PROVIDERS-024: Model selection is captured per request
@@ -423,6 +427,12 @@ Because: A session mirror that could precede its ledger entry lets budgets and p
 ## ARCH-PROVIDERS-057: Usage authority changes are atomic and fail closed
 
 Every usage authority migration runs in place as one transaction that commits or rolls back whole, preserves the authority's incarnation and existing rows, and fails closed on foreign, malformed, or newer versions. Each successful provider report replaces its snapshot, history sample, threshold state, and revision in one transaction, and a failed report keeps the last successful evidence and updates only failure and freshness state. A schema change keeps every structure that an admitted older writer of the same version still writes, because running processes stay pinned to their build across updates.
+
+## ARCH-PROVIDERS-097: A refused Usage authority fails only the work that needs it
+
+A Usage authority of a protocol older than every accepted one is set aside whole beside its place, with one warning that names it, and a new one starts. A foreign, malformed, newer, locked, or damaged authority is refused and left unchanged. The refusal fails each request of that profile with its reason and never stops the project from opening. Later requests open the authority again, so a passing fault ends without a restart.
+Because: The accounting file of one profile must not decide whether a person can open a project.
+Not: Setting an authority aside after any failed read, because a full disk or a newer build looks the same.
 
 ## ARCH-PROVIDERS-058: Quota, spend, and provider history are distinct reads
 

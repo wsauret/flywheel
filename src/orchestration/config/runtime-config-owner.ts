@@ -12,7 +12,7 @@ import { installedProviderSettings } from "../module-contract/module-catalog.js"
 import { PERSISTED_SETTING_DEFINITIONS, profileBooleanSettingDefinition, projectSettingDefinition, settingDefinitions, type ApplicationMode, type PersistedSettingDefinition, type ProfileBooleanSettingId, type ProjectSettingId, type SettingApplication, type SettingDefinition, type SettingDefinitionId } from "./schema/setting-definitions.js";
 import { ConfigWriteError, patchDefinedSetting, patchProfileBoolean, patchProfileProviderSetting, patchProjectSetting } from "./writer.js";
 import type { RuntimeConfigValues } from "../../protocol/settings/runtime-config-protocol-types.js";
-import { hasRetiredConfigTables, retireConfigTables, withoutAccountAutoDelete } from "./retired-config-tables.js";
+import { convertRetiredConfig, hasRetiredConfig, readUnconverted, withoutAccountAutoDelete } from "./retired-config-tables.js";
 
 export const CONFIG_VALUE_ABSENT = Symbol("config-value-absent");
 const log = Log.create({ service: "runtime-config" });
@@ -241,7 +241,7 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
           let nextText: string | undefined;
           let decoded: DecodedConfig;
           try {
-            const read = retireConfigTables(ownership, (text) => { decodePatchedText(text, options); }, options);
+            const read = convertRetiredConfig(ownership, (text) => { decodePatchedText(text, options); }, options);
             if (read.kind === "failure") throw new ConfigWriteError("Config file was refused or unreadable");
             const source = read.kind === "text" ? read.text : "";
             if (!expectedMatches(actualValue(source), expected)) {
@@ -325,8 +325,9 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
         expectation(current.config),
         (source) => expectation(decodeText(source, options).config),
         (source) => {
+          const { config } = decodeText(source, options);
           let next = source;
-          for (const definition of definitions) next = patchDefinedSetting(next, definition, definition.reset);
+          for (const definition of definitions) next = patchDefinedSetting(next, definition, typeof definition.reset === "function" ? definition.reset(config) : definition.reset);
           for (const setting of moduleSettings) next = patchDefinedSetting(next, setting, setting.defaultValue);
           for (const setting of providerSettings) next = patchProfileProviderSetting(next, profileId, setting.providerId, setting.key, setting.defaultValue);
           return next;
@@ -415,12 +416,11 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
       expected,
       (source) => {
         const authored = valueAt(parseTable(source), ["profiles", profileId, "providers", providerId, key]);
-        // The retired spelling `false` reads as off, the way the schema decodes it.
-        return authored === CONFIG_VALUE_ABSENT ? defaultValue : authored === false ? 0 : authored;
+        return authored === CONFIG_VALUE_ABSENT ? defaultValue : authored;
       },
       (source) => patchProfileProviderSetting(source, profileId, providerId, key, value),
     ),
-    revalidateUseTime: async (decode, decide) => await publicationLane.run(async () => (options.withOwnership ?? withConfigOwnership)(options, (ownership) => decide(decode(retireConfigTables(ownership, (text) => { decodePatchedText(text, options); }, options))))),
+    revalidateUseTime: async (decode, decide) => await publicationLane.run(async () => (options.withOwnership ?? withConfigOwnership)(options, (ownership) => decide(decode(convertRetiredConfig(ownership, (text) => { decodePatchedText(text, options); }, options))))),
     useTimeObserver: (decode) => {
       // The value the last ownership read decoded, and the identity of the
       // published file it read. The identity is taken before the read, so a
@@ -439,7 +439,7 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
         if (identity !== "" && identity === owned?.identity) return owned.value;
         return await publicationLane.run(async () => (options.withOwnership ?? withConfigOwnership)(options, (ownership) => {
           const held = publishedConfigIdentity(options);
-          const read = retireConfigTables(ownership, (text) => { decodePatchedText(text, options); }, options);
+          const read = convertRetiredConfig(ownership, (text) => { decodePatchedText(text, options); }, options);
           const value = decode(read);
           owned = held === "" || read.kind === "failure" ? undefined : { identity: held, value };
           return value;
@@ -464,11 +464,12 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
 
 async function readCurrentConfig(options: RuntimeConfigOwnerOptions): Promise<ConfigReadResult> {
   const read = readConfigAt(options);
-  if (read.kind !== "text" || !hasRetiredConfigTables(read.text)) return read;
+  if (read.kind !== "text" || !hasRetiredConfig(read.text)) return read;
   try {
-    return await (options.withOwnership ?? withConfigOwnership)(options, (ownership) => retireConfigTables(ownership, (text) => { decodePatchedText(text, options); }, options));
-  } catch {
-    return { kind: "failure", code: "refused-or-unreadable" };
+    return await (options.withOwnership ?? withConfigOwnership)(options, (ownership) => convertRetiredConfig(ownership, (text) => { decodePatchedText(text, options); }, options));
+  } catch (error) {
+    const text = readUnconverted(read.text, error);
+    return text === undefined ? { kind: "failure", code: "refused-or-unreadable" } : { kind: "text", text };
   }
 }
 

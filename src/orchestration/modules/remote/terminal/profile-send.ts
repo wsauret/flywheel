@@ -57,6 +57,8 @@ export interface SentProfile {
 export interface SendDestination {
   readonly machine: string
   readonly project: string
+  /** The machine's profile that takes the accounts. Without it, the one with the same display name does. */
+  readonly profileId?: string
 }
 
 /** The terminal that the person sends from. */
@@ -65,6 +67,10 @@ export interface SendTerminal {
    *  that needs a typed or pasted answer is skipped. Other sign-ins wait
    *  for the browser alone (PI-REMOTE-038). */
   readonly interactive: boolean
+  /** Set by setup, which asks no yes or no question after the person starts
+   *  it (PI-REMOTE-047): a paid account then never replaces the machine's
+   *  free-plan account. Without it, the person decides. */
+  readonly keepsFreePlan?: boolean
   readonly print: (line: string) => void
   /** Resolves with the trimmed answer. Rejects when the person presses
    *  Ctrl+C, input ends, or `signal` aborts. */
@@ -88,7 +94,7 @@ function needsPerson(profile: string): Outcome {
 }
 
 /** Makes `profile` the default profile of the runtime's machine, creating it
- *  there when no profile has its name, then sends each provider's keys or
+ *  there when `destination` names none and no profile has its name, then sends each provider's keys or
  *  makes each sign-in again, and then the model settings. Prints one result
  *  line for each provider, and resolves true only when every provider ended
  *  copied, signed in, already there, or skipped because no person is at the
@@ -99,7 +105,7 @@ function needsPerson(profile: string): Outcome {
 export async function sendProfile(runtime: SendRuntime, profile: SentProfile, destination: SendDestination, terminal: SendTerminal): Promise<boolean> {
   const notices = watchLoginNotices(runtime, terminal)
   try {
-    const profileId = await selectDefaultProfile(runtime, profile.displayName)
+    const profileId = await selectDefaultProfile(runtime, profile.displayName, destination.profileId)
     terminal.print(`${profile.displayName} is now the default profile on ${destination.machine}.`)
     const { auth } = await runtime.query({ type: "authStatusSnapshot", scope: { kind: "defaults" } })
     if (auth.profile.id !== profileId) {
@@ -126,11 +132,12 @@ export async function sendProfile(runtime: SendRuntime, profile: SentProfile, de
   }
 }
 
-/** Selects the profile named `displayName` as the runtime machine's default,
- *  and answers its id. Display names are unique without regard to case. */
-async function selectDefaultProfile(runtime: SendRuntime, displayName: string): Promise<string> {
+/** Selects the profile `profileId`, else the one named `displayName`, as the
+ *  runtime machine's default, and answers its id. Display names are unique
+ *  without regard to case. */
+async function selectDefaultProfile(runtime: SendRuntime, displayName: string, profileId: string | undefined): Promise<string> {
   const { auth } = await runtime.query({ type: "authStatusSnapshot", scope: { kind: "defaults" } })
-  const existing = auth.profile.availableProfiles.find((candidate) => candidate.displayName.toLowerCase() === displayName.toLowerCase())
+  const existing = auth.profile.availableProfiles.find((candidate) => profileId === undefined ? candidate.displayName.toLowerCase() === displayName.toLowerCase() : candidate.id === profileId)
   const result = existing === undefined
     ? await runtime.dispatch({ type: "auth.profile.create", scope: { kind: "defaults" }, displayName })
     : await runtime.dispatch({ type: "auth.profile.select", scope: { kind: "defaults" }, id: existing.id })
@@ -216,6 +223,10 @@ async function signIn(runtime: SendRuntime, notices: LoginNotices, terminal: Sen
     if (!terminal.interactive) {
       await stop()
       return needsPerson(profile)
+    }
+    if (terminal.keepsFreePlan === true) {
+      await stop()
+      return { kind: "skipped", reason: `the free-plan account stays; to replace it, run \`flywheel remote profile send ${profile}\` in a terminal` }
     }
     const confirmed = await confirm(terminal.prompt, `${ended.message} Replace it?`).catch(() => false)
     if (!confirmed) {

@@ -191,6 +191,9 @@
   border: 1px solid var(--fw-input-border);
   border-radius: var(--fw-radius);
 }
+/* The row takes the field's margin, so that what sits beside it centers on it. */
+.sheet-search-row { display: flex; align-items: center; gap: var(--fw-s2); margin: var(--fw-s1) 0 var(--fw-s2); }
+.sheet-search-row > .sheet-search { margin: 0; }
 .sheet-search:focus, .sheet-input:focus { outline: none; border-color: var(--fw-focus); }
 
 @keyframes sheet-rise { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -314,6 +317,34 @@
 .sheet-field-input[aria-invalid="true"] { border-color: var(--fw-error); }
 .sheet-field-problem { color: var(--fw-error); font-size: var(--fw-text-2xs); }
 .sheet-field-status { color: var(--fw-fg-muted); font-size: var(--fw-text-2xs); }
+
+/* The header editor's one list. While a reading is dragged, `order` places the
+   shown ones between the two group names. */
+.header-rows { display: flex; flex-direction: column; }
+.header-group-shown { order: -1; }
+.header-group-not-shown, .header-row:not(.header-row-shown) { order: 99; }
+.header-row { padding-block: 0; }
+/* The tab count starts where the names of the readings start. */
+.header-rows ~ .setting-row { padding-inline-start: calc(var(--fw-s2) + 20px); }
+.header-row-held { background: var(--fw-list-hover); box-shadow: var(--fw-shadow-tooltip); }
+.header-row-held .sheet-row-label { color: var(--fw-link); }
+/* The target reaches from the sheet's edge to the name, over the row's own
+   padding and gap, so the column itself takes little. */
+.header-row-handle {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 44px;
+  margin-inline: calc(-1 * var(--fw-s4)) calc(-1 * var(--fw-s3));
+  padding: 0 0 0 var(--fw-s4);
+  text-align: left;
+  background: transparent;
+  color: var(--fw-fg-muted);
+  cursor: grab;
+  touch-action: none;
+}
+.header-row-held .header-row-handle { cursor: grabbing; }
+/* A reading that does not show has no place to move, and keeps its indent. */
+.header-row:not(.header-row-shown) .header-row-handle { visibility: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   .sheet-switch, .sheet-switch-thumb { transition: none; }

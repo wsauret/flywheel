@@ -48,11 +48,10 @@ const idleNow = (): number => Date.now() + (SCRATCH_IDLE_DAYS + 1) * DAY_MS;
 const LARGE = SCRATCH_ENTRY_LIMIT_BYTES + 1;
 
 describe("the idle scratch sweep", () => {
-  it("removes a large entry only after the idle window, and keeps notes, small entries and links to large files", async () => {
+  it("removes a large entry only after the idle window, and keeps small entries and links to large files", async () => {
     const projectRoot = temporaryDirectory("flywheel-scratch-retention-");
     const scratch = scratchOf(projectRoot, "session-idle");
     const pack = plantFile(path.join(scratch, "clone", "objects", "pack.bin"), LARGE);
-    const note = plantFile(path.join(scratch, "notes", "abc", "big.md"), LARGE);
     const outside = plantFile(path.join(temporaryDirectory("flywheel-scratch-outside-"), "big.bin"), LARGE);
     const linked = path.join(scratch, "linked", "big.bin");
     fs.mkdirSync(path.dirname(linked), { recursive: true });
@@ -67,7 +66,6 @@ describe("the idle scratch sweep", () => {
     const swept = await sweepIdleScratch({ projectRoot, now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
 
     expect(fs.existsSync(path.join(scratch, "clone"))).toBe(false);
-    expect(fs.existsSync(note)).toBe(true);
     expect(fs.existsSync(script)).toBe(true);
     expect(fs.lstatSync(linked).isSymbolicLink()).toBe(true);
     expect(fs.existsSync(outside)).toBe(true);
@@ -75,26 +73,26 @@ describe("the idle scratch sweep", () => {
     expect(swept.removedBytes).toBeGreaterThanOrEqual(LARGE);
   });
 
-  it.each(["mutations", "edits"])("judges each private copy under %s on its own, including the previous directory name", async (directory) => {
+  it("judges each private copy on its own", async () => {
     const projectRoot = temporaryDirectory("flywheel-scratch-retention-");
     const scratch = scratchOf(projectRoot, "session-edits");
-    plantFile(path.join(scratch, directory, "copy-large", "tree", "dist.bin"), LARGE);
-    plantFile(path.join(scratch, directory, "copy-large", PRIVATE_COPY_RECORD), 64);
-    const small = plantFile(path.join(scratch, directory, "copy-small", "tree", "a.ts"), 128);
-    plantFile(path.join(scratch, directory, "copy-small", PRIVATE_COPY_RECORD), 64);
+    plantFile(path.join(scratch, "mutations", "copy-large", "tree", "dist.bin"), LARGE);
+    plantFile(path.join(scratch, "mutations", "copy-large", PRIVATE_COPY_RECORD), 64);
+    const small = plantFile(path.join(scratch, "mutations", "copy-small", "tree", "a.ts"), 128);
+    plantFile(path.join(scratch, "mutations", "copy-small", PRIVATE_COPY_RECORD), 64);
     const { runGit } = recordingGit();
 
     await sweepIdleScratch({ projectRoot, now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
 
-    expect(fs.existsSync(path.join(scratch, directory, "copy-large"))).toBe(false);
+    expect(fs.existsSync(path.join(scratch, "mutations", "copy-large"))).toBe(false);
     expect(fs.existsSync(small)).toBe(true);
   });
 
   it("removes a private copy without its record after an hour, whatever its size", async () => {
     const projectRoot = temporaryDirectory("flywheel-scratch-retention-");
     const scratch = scratchOf(projectRoot, "session-unfinished");
-    plantFile(path.join(scratch, "edits", "unfinished", "tree", "a.ts"), 128);
-    const recorded = plantFile(path.join(scratch, "edits", "recorded", PRIVATE_COPY_RECORD), 64);
+    plantFile(path.join(scratch, "mutations", "unfinished", "tree", "a.ts"), 128);
+    const recorded = plantFile(path.join(scratch, "mutations", "recorded", PRIVATE_COPY_RECORD), 64);
     const { runGit } = recordingGit();
     const sweep = (after: number) => sweepIdleScratch({ projectRoot, now: Date.now() + after, signal: new AbortController().signal, runGit, mutationGit });
 
@@ -102,7 +100,7 @@ describe("the idle scratch sweep", () => {
     expect((await sweep(10 * 60 * 1000)).removedEntries).toBe(0);
     expect((await sweep(2 * 60 * 60 * 1000)).removedEntries).toBe(1);
 
-    expect(fs.existsSync(path.join(scratch, "edits", "unfinished"))).toBe(false);
+    expect(fs.existsSync(path.join(scratch, "mutations", "unfinished"))).toBe(false);
     expect(fs.existsSync(recorded)).toBe(true);
   });
 

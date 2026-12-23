@@ -1,6 +1,8 @@
+import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../infra/diagnostics/log.js";
 import { formatRuntimeNotification } from "../../session/control/background-work/runtime-notifications.js";
+import type { ContextUtilization } from "../../session/runtime-facts/budget-store-types.js";
 
 const log = Log.create({ service: "batch-observers" });
 
@@ -73,26 +75,47 @@ export function createBudgetAwarenessObserver(
   };
 }
 
-export function createContextPressureObserver(
-  getContextPercent: () => number | Promise<number>,
-): BatchObserver {
-  let hasFired = false;
+/** The context of one agent as its latest request measured it. */
+export interface ContextUse extends Omit<ContextUtilization, "percent"> {
+  /** How many times the agent's context was reset, which tells one context from the next. */
+  readonly resets: number;
+}
+
+/** The one agent that the batch notices of a chain reach. */
+export interface ObservedAgent {
+  readonly getContextUse: () => Promise<ContextUse>;
+  /** The tools that the agent may call, which a notice may name (ARCH-CONTEXT-033). */
+  readonly capabilities: CapabilityCheck;
+}
+
+/** The share of the reset size above which an agent is warned. */
+const CONTEXT_PRESSURE_SHARE = 0.6;
+
+/** Tells the agent once in each context that a reset comes nearer, while it can
+ *  still save what it read (PI-AGENT-176). The reset size is the size of the
+ *  next automatic reset, or the window when none can run, because the context
+ *  then resets only when it overflows. At or above the reset size the save
+ *  round comes next, so the notice would be too late. */
+export function createContextPressureObserver({ getContextUse, capabilities }: ObservedAgent): BatchObserver {
+  let warnedAtResets: number | undefined;
 
   return {
     async onBatchSettled(): Promise<string | null> {
-      if (hasFired) return null;
-      const percent = await getContextPercent();
-      if (percent > 60) {
-        hasFired = true;
-        return formatRuntimeNotification({
-          tag: "context_pressure_notice",
-          handling: "Context is filling up. Be concise in your responses and tool usage to preserve context space.",
-        });
-      }
-      return null;
+      const { promptTokens, contextWindow, compactionTriggerTokens, resets } = await getContextUse();
+      const resetTokens = compactionTriggerTokens || contextWindow;
+      if (warnedAtResets === resets || promptTokens <= resetTokens * CONTEXT_PRESSURE_SHARE || promptTokens >= resetTokens) return null;
+      warnedAtResets = resets;
+      const about = (tokens: number): string => (Math.round(tokens / 1_000) * 1_000).toLocaleString("en-US");
+      const loss = capabilities("bash") || capabilities("write")
+        ? "A reset keeps your checkpoint and your files, and drops everything that you have read. From now on, write what your task needs from each part that you read to a file in your scratchpad directory before you read more."
+        : "A reset keeps your checkpoint, and drops everything that you have read.";
+      return formatRuntimeNotification({
+        tag: "context_pressure_notice",
+        handling: `Your context holds about ${about(promptTokens)} tokens and resets at about ${about(resetTokens)}. ${loss} Do not shorten the task.`,
+      });
     },
     reset(): void {
-      hasFired = false;
+      warnedAtResets = undefined;
     },
   };
 }

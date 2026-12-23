@@ -2,6 +2,7 @@ import type { CapabilityCheck } from "../../../../infra/definitions/capability-t
 import type { RuntimePlatform } from "./bash-script.js";
 import { WATCH_DEFAULT_DEADLINE_SEC } from "./execution/watch-stream.js";
 import { SEARCH_CPU_LIMIT_SECONDS, SHELL_SEARCH_PROGRAMS, SHELL_SEARCH_RULES, type ShellSearchProgram } from "../search/search-rules.js";
+import { TOOL_RESULT_MAX_BYTES } from "../results/truncation.js";
 import type { RuntimeTool } from "../types.js";
 
 const SHELL_OUTPUT_GUIDANCE = "Preserve live command output: the runtime captures stdout and stderr. Never redirect, suppress, filter, or capture diagnostic output with `>`, `>>`, `2>`, `2>&1`, `&>`, `/dev/null`, or log-filtering pipes. Redirect stdout only when stdout is the requested file artifact. Read the output of a command in managed execution with process read_output or its completion notification.";
@@ -44,7 +45,7 @@ const commandProperties = (background: boolean, persistence: boolean, mutatingDe
   ...(background ? { background: { type: "boolean", description: "Run the command as a managed background process." } } : {}),
   ...(background ? { watch: { type: "boolean", description: WATCH_GUIDANCE } } : {}),
   ...(persistence ? { persist_after_exit: { type: "boolean", description: `Let this background command outlive the runtime, such as a server that must keep running after you stop waiting. The runtime can inspect and stop it only until it exits. Requires background=true; cannot be combined with timeout${mutatingDeclaration ? " or mutates" : ""}.` } } : {}),
-  raw_output: { type: "boolean", description: "Skip output compression for this call. Without it, a long bun test run drops passing-test lines, and other output over about 28,000 bytes keeps its head, its tail, and its error and warning lines. The result marks each cut and names the file with the full output. Prefer streaming and chunked processing over loading everything into memory." },
+  raw_output: { type: "boolean", description: `Skip output compression for this call. Without it, a long bun test run drops passing-test lines, and other output over about 28,000 bytes keeps its head, its tail, and its error and warning lines. The result marks each cut and names the file with the full output. The limit of ${TOOL_RESULT_MAX_BYTES.toLocaleString("en-US")} bytes for one result still applies. Prefer streaming and chunked processing over loading everything into memory.` },
 });
 
 const headStart = (platform: RuntimePlatform) => `Execute a shell command in a fresh process: environment variables, the working directory, and shell state do not persist between calls. Commands run in ${platform === "win32" ? "PowerShell" : "bash"}. Set the working directory with cwd, not cd. Quote paths that contain spaces or special characters. Chain dependent commands with && or ; in one call`;

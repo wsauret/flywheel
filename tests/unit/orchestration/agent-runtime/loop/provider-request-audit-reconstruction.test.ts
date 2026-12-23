@@ -7,6 +7,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
 import { appendProviderRequestFacts } from "../../session/_provider-request-audit-fixtures"
 import { loadProviderRequestAuditFromEvents } from "../../../../../src/orchestration/session/diagnostics/provider-request-audit-projection"
+import { hashSystemPrompt } from "../../../../../src/orchestration/session/diagnostics/provider-request-audit-hash"
 import { createConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { buildSessionContext } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-context"
 import { reconstructProviderRequestPrompt } from "../../../../../src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction"
@@ -473,7 +474,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     store.close()
   })
 
-  test("reports unavailable, not a reconstruction, when the referenced system-prompt body was never stored", async () => {
+  test("fails, naming the body, when the referenced system-prompt body was never stored", async () => {
     const sessionId = "recon-lost-body"
     const conversationId = "conv-recon-lost-body"
 
@@ -499,7 +500,6 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     const sessionEvents = store.read({ aggregateId: `session:${sessionId}` })
     const entry = loadProviderRequestAuditFromEvents(sessionEvents)[0]
     expect(entry?.auditVersion).toBe(6)
-    // Strict current references fail closed when a body is absent.
     const withoutBody = sessionEvents.map((event) => {
       if (event.type !== "prompt.assembled") return event
       const { systemPrompt: _dropped, ...payload } = event.payload
@@ -510,6 +510,37 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
       reconstructProviderRequestPrompt({ entry: entry!, store, sessionEvents: withoutBody }),
     ).rejects.toThrow(/no stored system prompt body/)
     store.close()
+  })
+
+  // Stores from before v0.0.1 hold version 1 requests, whose projection does not check the bodies.
+  test.each([
+    { damage: "has no stored system-prompt body", body: {}, error: /no stored system prompt body/ },
+    { damage: "has a tool surface that does not match its hash", body: { systemPrompt: "sys" }, error: /tool surface body does not match hash/ },
+  ])("fails for a version 1 request that $damage", async ({ body, error }) => {
+    const sessionId = "recon-version-1"
+    const request = { requestId: "req-version-1", conversationId: "conv-recon-version-1", turn: 1 }
+    const toolSurfaceHash = "a".repeat(64)
+    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    try {
+      for (const fact of [
+        { type: "prompt.assembled", version: 2, payload: {
+          ...request, ...body, promptKind: "chat", systemPromptHash: hashSystemPrompt("sys"), toolSurfaceHash,
+          promptSha256: "b".repeat(64), messageCount: 1, estimatedContextTokens: 1, contextWindow: 200_000,
+          treePointer: { conversationId: request.conversationId, leafEntryId: "leaf" },
+        } },
+        { type: "tool_surface.selected", version: 2, payload: {
+          ...request, toolSurfaceHash, tools: [{ name: "read", description: "Read", input_schema: { type: "object" } }], omittedTools: [],
+        } },
+        { type: "model.requested", version: 1, payload: { ...request, model: "m", accessProvider: "anthropic_api", modelFamily: "anthropic" } },
+      ]) store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, actor: "flywheel", ...fact })
+
+      const sessionEvents = store.read({ aggregateId: `session:${sessionId}` })
+      const entry = loadProviderRequestAuditFromEvents(sessionEvents)[0]
+      expect(entry?.auditVersion).toBe(1)
+      await expect(reconstructProviderRequestPrompt({ entry: entry!, store, sessionEvents })).rejects.toThrow(error)
+    } finally {
+      store.close()
+    }
   })
 
   test("reports a clear error when the audit entry has no prompt ref", async () => {

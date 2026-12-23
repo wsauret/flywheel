@@ -56,6 +56,12 @@ describe("RuntimeNotice", () => {
     expect(spans.find((span) => span.text.includes("stopped again"))?.fg.equals(theme.warning)).toBe(true)
   })
 
+  it("shows an older project's state version and the folder to move", async () => {
+    const { frame, spans } = await renderNotice({ kind: "faulted", since: 1, refusal: { kind: "state-from-older-release", stateEpoch: 1 } })
+    expect(frame).toContain("Move the `.flywheel` folder of the project aside, then open the project again.")
+    expect(spans.find((span) => span.text.includes("state version 1"))?.fg.equals(theme.error)).toBe(true)
+  })
+
   it("renders a lost runtime in the error color with the lane's reset", async () => {
     const { frame, spans } = await renderNotice({ kind: "faulted", since: 1 })
     expect(frame).toContain("Flywheel's background service stopped answering.")

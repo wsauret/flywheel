@@ -21,10 +21,9 @@ import { recoverProjectionPages } from "../../../../infra/substrate/projection/p
 import { parseSessionRuntimeFact, type SessionRuntimeFact } from "../../../session/runtime-facts/session-runtime-event-types.js";
 import { prepareSessionFactAppend, type SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
 import { enforceTurnBudget } from "../../tools/results/truncation.js";
-import { turnBudgetChars } from "../../compaction/compaction-policy.js";
 import { openToolExchangeSuffix } from "../../../session/conversation/tree/conversation-tree-context.js";
 import { recoveredToolResultEntryId } from "../../../session/conversation/indexes/recovered-result-ids.js";
-import { decodeLegacyFinalizedToolResultCheckpoint, decodeRecoverableCheckpoint, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, FinalizedToolResultCheckpointSchema, StoredImageFinalizedToolResultCheckpointSchema, type FinalizedToolResultCheckpoint, type RecoverableCheckpoint } from "../../../session/history/finalized-tool-result-checkpoint-schema.js";
+import { decodeRecoverableCheckpoint, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, finalizedToolResultCheckpointKey, FinalizedToolResultCheckpointSchema, StoredImageFinalizedToolResultCheckpointSchema, type FinalizedToolResultCheckpoint, type RecoverableCheckpoint } from "../../../session/history/finalized-tool-result-checkpoint-schema.js";
 import { planStoredImages, readStoredContent, readStoredImages } from "../../../../infra/substrate/stored-images.js";
 import { buildSessionContent, stageSessionContentBatches, type SessionContentNodeRow } from "../../../../infra/substrate/session-content.js";
 import type { ToolStateReference } from "../../../../infra/substrate/session-content-schema.js";
@@ -80,13 +79,13 @@ export interface FinalizedToolResultCheckpointToken {
  * and returns the exact compare-and-swap token persistence wrote. */
 export async function checkpointFinalizedToolResult(
   writer: SessionFactWriter | undefined,
-  checkpoint: Omit<FinalizedToolResultCheckpoint, "version" | "details" | "turnBudgetChars" | "contextWindowTokens"> & { readonly turnBudgetChars: number; readonly details?: unknown },
+  checkpoint: Omit<FinalizedToolResultCheckpoint, "version" | "details"> & { readonly details?: unknown },
 ): Promise<FinalizedToolResultCheckpointToken | null> {
   if (!writer) return null;
   const parsed = checkpoint.content.some((part) => part.type === "image")
     ? decodeStoredImageCheckpoint({ ...checkpoint, version: 3, content: await storeImages(writer, checkpoint.content) })
     : decodeCheckpoint({ ...checkpoint, version: 2 });
-  const key = checkpointKey(parsed.conversationId, parsed.toolUseId);
+  const key = finalizedToolResultCheckpointKey(parsed.conversationId, parsed.toolUseId);
   const raw = JSON.stringify(parsed);
   await writer.putInFlight(FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, key, parsed);
   return { key, raw };
@@ -117,7 +116,7 @@ interface StoredCheckpoint {
 
 /** The durable evidence recovery still owes. A recorded session result alone
  * does not close a tool exchange in its canonical conversation. */
-export function finalizedToolResultRecoveryNeeds(checkpoint: Pick<RecoverableCheckpoint, "toolUseId" | "executionOutputTail">, evidence: {
+function finalizedToolResultRecoveryNeeds(checkpoint: Pick<RecoverableCheckpoint, "toolUseId" | "executionOutputTail">, evidence: {
   readonly results: ReadonlySet<string>;
   readonly executionOutput: ReadonlySet<string>;
   readonly derivatives: Pick<ReadonlySet<string>, "has">;
@@ -193,19 +192,12 @@ async function readCheckpoints(store: AsyncEventStateReadSurface, sessionId: str
 
 /** Prove each cell's content before a damaged reference can abort the shared append. */
 async function hydrateCheckpoint(store: AsyncEventStateReadSurface, sessionId: string, checkpoint: ReturnType<typeof decodeRecoverableCheckpoint>): Promise<RecoverableCheckpoint> {
-  if (!("version" in checkpoint)) return checkpoint;
   if (checkpoint.toolState) await readStoredContent(store, sessionId, checkpoint.toolState.content);
   if (checkpoint.version !== 3) return checkpoint;
   return { ...checkpoint, content: await readStoredImages(store, sessionId, checkpoint.content) };
 }
 
 async function readRecoveryEvidence(options: RecoverFinalizedToolResultCheckpointsOptions, toolUseIds: readonly string[]) {
-  const evidence = await readSessionRecoveryEvidence(options, toolUseIds);
-  const { branchEvidence } = await options.tree.getState();
-  return { ...evidence, derivatives: { has: (toolUseId: string) => branchEvidence.hasResult(toolUseId, "any-branch") } };
-}
-
-async function readSessionRecoveryEvidence(options: Pick<RecoverFinalizedToolResultCheckpointsOptions, "store" | "sessionId">, toolUseIds: readonly string[]) {
   const existingResults = new Set<string>();
   const existingExecutionOutput = new Set<string>();
   const slice = await options.store.readSlice({
@@ -222,51 +214,12 @@ async function readSessionRecoveryEvidence(options: Pick<RecoverFinalizedToolRes
     if (fact.type === "tool.execution_output.recorded") existingExecutionOutput.add(fact.payload.toolUseId);
   }
 
-  return { results: existingResults, executionOutput: existingExecutionOutput };
-}
-
-/** Bare-key cells written before 2026-10-17 lack conversation metadata.
- * Retire only when their result and canonical derivative prove completion.
- * Opens and disposes each recovery-only tree through the caller's factory.
- * Remove this conversion after 2027-04-17. */
-export async function retireLegacyFinalizedToolResultCheckpoints(options: {
-  readonly sessionId: string;
-  readonly store: AsyncEventStateReadSurface;
-  readonly writer: AsyncEventWriter;
-  readonly conversationIds: ReadonlySet<string>;
-  readonly openConversation: (conversationId: string) => Promise<ConversationTree | null>;
-}): Promise<void> {
-  const cells = await options.store.readInFlight(options.sessionId, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND);
-  const legacy = cells.flatMap((row) => {
-    if (typeof row.payload === "object" && row.payload !== null && "conversationId" in row.payload) return [];
-    try {
-      const checkpoint = decodeLegacyFinalizedToolResultCheckpoint(row.payload);
-      if (checkpoint.toolUseId === row.key) return [{ row, checkpoint }];
-    } catch {
-      log.warn("historical finalized result checkpoint is unreadable; leaving it in place", { sessionId: options.sessionId, key: row.key });
-    }
-    return [];
-  });
-  if (legacy.length === 0) return;
-  const derivatives = new Set<string>();
-  for (const conversationId of options.conversationIds) {
-    const tree = await options.openConversation(conversationId);
-    if (!tree) continue;
-    try {
-      const { branchEvidence } = await tree.getState();
-      for (const { checkpoint } of legacy) {
-        if (branchEvidence.hasResult(checkpoint.toolUseId, "any-branch")) derivatives.add(checkpoint.toolUseId);
-      }
-    } finally { tree.dispose(); }
-  }
-  const evidence = await readSessionRecoveryEvidence(options, legacy.map(({ checkpoint }) => checkpoint.toolUseId));
-  const completed = legacy.filter(({ checkpoint }) =>
-    evidence.results.has(checkpoint.toolUseId) && derivatives.has(checkpoint.toolUseId)
-    && (checkpoint.executionOutputTail === undefined || evidence.executionOutput.has(checkpoint.toolUseId)));
-  if (completed.length === 0) return;
-  await options.writer.swapInFlightBatch(options.sessionId, completed.map(({ row }) => ({
-    op: "swap", kind: FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, key: row.key, expectedRaw: row.raw, payload: null,
-  })));
+  const { branchEvidence } = await options.tree.getState();
+  return {
+    results: existingResults,
+    executionOutput: existingExecutionOutput,
+    derivatives: { has: (toolUseId: string) => branchEvidence.hasResult(toolUseId, "any-branch") },
+  };
 }
 
 async function buildRecoveryAppends(
@@ -303,18 +256,20 @@ async function buildRecoveryAppends(
       });
       return false;
     });
-  const replacements = await enforceTurnBudget(recoverable.map((checkpoint) => ({
+  const [first] = recoverable;
+  const replacements = first ? await enforceTurnBudget(recoverable.map((checkpoint) => ({
     toolUseId: checkpoint.toolUseId,
     toolName: checkpoint.toolName,
     exempt: checkpoint.budgetExempt,
     content: checkpoint.content,
     ...(checkpoint.fullContentPath ? { fullContentPath: checkpoint.fullContentPath } : {}),
   })), {
-    budgetChars: recordedTurnBudgetChars(recoverable[0]),
+    // The bound the batch ran under, so recovery replays it (ARCH-CONTEXT-029).
+    budgetChars: first.turnBudgetChars,
     executionCwd: options.projectRoot ?? ".",
     projectRoot: options.projectRoot ?? ".",
     artifactScopeId: options.sessionId,
-  });
+  }) : [];
   const replacementById = new Map(replacements.map((replacement) => [replacement.toolUseId, replacement.content]));
   const messages = recoverable
     .flatMap((checkpoint) => toolResultMessages([{
@@ -327,11 +282,6 @@ async function buildRecoveryAppends(
   })));
   appends.push(...conversation);
   return { appends, messages };
-}
-
-/** The bound the batch ran under, so recovery replays it (ARCH-CONTEXT-029). */
-function recordedTurnBudgetChars(checkpoint: RecoverableCheckpoint | undefined): number {
-  return checkpoint?.turnBudgetChars ?? turnBudgetChars(checkpoint?.contextWindowTokens);
 }
 
 function resultFact(checkpoint: RecoverableCheckpoint): SessionRuntimeFact {
@@ -354,7 +304,7 @@ function resultFact(checkpoint: RecoverableCheckpoint): SessionRuntimeFact {
 }
 
 function executionOutputFact(checkpoint: RecoverableCheckpoint): SessionRuntimeFact {
-  const mutationEvidence = "version" in checkpoint ? checkpoint.details?.mutationEvidence : undefined;
+  const mutationEvidence = checkpoint.details?.mutationEvidence;
   const [fact] = mapRuntimeEventToSessionRuntimeFacts(createRuntimeEvent("tool.execution_output.recorded", {
     tool_use_id: checkpoint.toolUseId,
     output: checkpoint.executionOutputTail ?? "",
@@ -407,8 +357,4 @@ export function finalizedToolResultCheckpointSwaps(
     key: call.checkpoint.key,
     expectedRaw: call.checkpoint.raw,
   }] : []);
-}
-
-function checkpointKey(conversationId: string, toolUseId: string): string {
-  return `${conversationId}:${toolUseId}`;
 }

@@ -26,7 +26,7 @@ import { authDir } from "../src/infra/platform/files/paths.js";
 import { compareSemanticVersions, parseSemanticVersion, type SemanticVersion } from "./release-version.js";
 import { AuthProfileManager } from "../src/orchestration/auth/auth-profile-manager.js";
 import { profileClaudeAccounts } from "../src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.js";
-import { lockedPackageIn, lockHasPackage, REGISTRY, SDK_PACKAGE } from "./claude-engine-asset.js";
+import { lockedPackageIn, REGISTRY, SDK_PACKAGE } from "./claude-engine-asset.js";
 
 /** The tracked file that holds a stale pin past the window, relative to the repository root. */
 export const HOLD_FILE = "scripts/claude-engine-hold.json";
@@ -102,12 +102,10 @@ export async function claudeEngineFreshness(input: { readonly lockText: string; 
   return holdVerdict({ pin, hold, supersededDays, nowMs: input.nowMs, lines, rule: HOLD_RULE });
 }
 
-/** Whether the SDK that `headLock` pins is new since the last release tag, whose lockfile `released` holds. A tag
- *  from before the SDK shipped pins none, so every pin is new to it. */
+/** Whether the SDK that `headLock` pins is new since the last release tag, whose lockfile `released` holds. */
 export function engineBump(headLock: string, released: { readonly tag: string; readonly lockText: string } | undefined): EngineBump {
   const pin = lockedPackageIn(headLock, SDK_PACKAGE).version;
   if (released === undefined) return { bumped: true, detail: `no release tag precedes ${SDK_PACKAGE} ${pin}` };
-  if (!lockHasPackage(released.lockText, SDK_PACKAGE)) return { bumped: true, detail: `${released.tag} shipped no ${SDK_PACKAGE}; this release adds ${pin}` };
   const shipped = lockedPackageIn(released.lockText, SDK_PACKAGE).version;
   return shipped === pin
     ? { bumped: false, detail: `${released.tag} already shipped ${SDK_PACKAGE} ${pin}` }

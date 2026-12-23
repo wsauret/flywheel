@@ -9,7 +9,8 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { createEventStoreWriterLane } from "../../../../src/infra/substrate/store/event-store-writer-lane.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreReadSurface, type FactQuery, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { SessionMetadataChange } from "../../../../src/orchestration/session/manager.js"
-import { deleteRetiredFamilyChunk, deleteSupersededStep, dropRetiredEventStoreIndexes, incrementalVacuumStep } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
+import { deleteSupersededStep, incrementalVacuumStep } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
+import { eraseDeletedSessionsStep } from "../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import { openProjectState, recoverOpenedProject, recoverOwedSessions } from "../../../helpers/project-recovery.js"
 
@@ -95,14 +96,9 @@ export async function fixture(
     },
     pruneSupersededEvents: (...args) => store.pruneSupersededEvents(...args),
     pruneSupersededKeyedEvents: (...args) => store.pruneSupersededKeyedEvents(...args),
-    pruneRetiredFamilyChunk: (eventType) => deleteRetiredFamilyChunk(path, eventType),
-    dropRetiredIndexes: () => dropRetiredEventStoreIndexes(path).length,
+    eraseDeletedSessionsStep: (sessionIds) => eraseDeletedSessionsStep(path, sessionIds),
     pruneSupersededStep: (eventType, positions) => deleteSupersededStep(path, { eventType, positions }),
     incrementalVacuumStep: (pages) => incrementalVacuumStep(path, pages),
-    retireFinalizedCheckpointPage: async (plan) => ({
-      kind: "checkpoint-maintenance",
-      ...(await import("../../../../src/orchestration/workspace-state/migrations/finalized-tool-result-checkpoints")).retireRecordedFinalizedToolResultCheckpointPage(path, plan.afterRowid, plan),
-    }),
     sessions,
     notifySessionChange: (change) => { for (const listener of sessionListeners) listener(change) },
     onStored: store.onStored,

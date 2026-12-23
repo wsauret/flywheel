@@ -255,7 +255,7 @@ describe("transcript resident window", () => {
     const seed = [textBlock("a"), { ...groupBlock("g"), children: [call("c1", "first")] }]
     // A whole-value assign may change a block's kind under the same identity.
     const sequence: Extract<OutputDelta, { visibleMessageCount: number }>[] = [
-      { visibleMessageCount: 1, blocks: [{ kind: "edit", index: 3, blockId: "tool:g", edits: [{ kind: "assign", path: [], value: { kind: "tool", id: "g", name: "bash", presentation: { name: "Bash", detail: "printf output" }, timestamp: 0, status: "completed", content: "done" } }] }] },
+      { visibleMessageCount: 1, blocks: [{ kind: "edit", index: 3, blockId: "tool:g", edits: [{ kind: "assign", path: [], value: { kind: "tool", id: "g", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "printf output" }, timestamp: 0, status: "completed", content: "done" } }] }] },
     ]
     const hydrated = { bodies: [], groups: ["g"] }
     const slot = await replayDeltas("slot", seed, sequence, hydrated)

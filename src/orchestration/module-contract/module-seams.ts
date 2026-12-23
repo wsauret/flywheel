@@ -229,7 +229,7 @@ export interface ModuleChildSession extends ModuleWorkControl<ChildSessionTarget
   readonly kind: "subagent"
 }
 export interface ModuleDefinitionReconciliation {
-  prepare(input: DefinitionReconciliationInput): Promise<((reader?: AsyncEventStateReadSurface) => Promise<void>) | undefined>
+  run(input: DefinitionReconciliationInput): Promise<void>
 }
 export interface ModuleMaintenanceInput {
   readonly directories: StartupDirectories
@@ -240,10 +240,6 @@ export interface ModuleMaintenanceInput {
    *  port, so a live project's committed facts have one source (ARCH-SUBSTRATE-018). */
   readonly writer: AsyncEventWriter
   readonly signal: AbortSignal
-}
-export interface ModuleMaintenance {
-  readonly phase: "before-store" | "after-store"
-  run(input: ModuleMaintenanceInput): Promise<void>
 }
 
 /** A module constructs its own projections when one chat generation begins. */
@@ -306,8 +302,6 @@ export interface WorkspaceMigration {
   readonly order: number
   readonly label: string
   readonly requiresExclusiveOwner?: true
-  /** Required conversions refuse a shared start while historical input remains. */
-  readonly requiredWhen?: (context: WorkspaceMigrationContext) => boolean
   run(context: WorkspaceMigrationContext): void
 }
 
@@ -618,13 +612,11 @@ export interface ModuleChildSessionHistory {
   openRunCandidates(dbFile: string): readonly string[]
   /** The retained child's persona identity, read once by the serving projection. */
   readAgentType(reader: AsyncEventStateReadSurface, sessionId: string): Promise<string | undefined>
-  prepareOwnershipRecovery(sessionId: string, input: {
-    readonly childRunId: string
-    readonly parentSessionId: string
-    readonly parentConversationId: string
-  }): EventStoreAppend
   loadRuns(events: readonly StoredFact[]): readonly ChildSessionRun[]
   readRuns(reader: AsyncEventStateReadSurface, sessionId: string): Promise<readonly ChildSessionRun[]>
+  /** The runs of each named child, as `readRuns` reads them, from one read of
+   *  every child. Unreadable history rejects only its own child's outcome. */
+  readRunsOfEach(reader: AsyncEventStateReadSurface, sessionIds: readonly string[]): Promise<ReadonlyMap<string, PromiseSettledResult<readonly ChildSessionRun[]>>>
   /** Records a resumable stop of the child's latest created run. */
   preparePaused(sessionId: string, childRunId: string, by: PausedBy): EventStoreAppend
   /** The runs of each named child of `parentSessionId`, from one held fold

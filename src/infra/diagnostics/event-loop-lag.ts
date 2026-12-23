@@ -4,7 +4,8 @@
  * One process, one event loop, one sampler; like `log`, this is legitimately a
  * module-scoped singleton. A self-rescheduling timer measures how late it fires
  * relative to its target; that delay is event-loop lag (the main thread was
- * busy and could not service the timer on time).
+ * busy and could not service the timer on time). The timer runs while a host
+ * of the process, such as a project runtime, holds the sampler.
  *
  * Why: the model-request dead zone (`model.requested` -> first `message_start`)
  * fuses our prep, client-side connect/TLS, and server think-time. A fourth,
@@ -27,7 +28,9 @@ export const SLOW_UNIT_BUDGET_MS = 8;
 // Captured at module load: the sampler must measure the real event loop even
 // when a test replaces globalThis.setTimeout, and an immediately-firing stub
 // would otherwise drive the self-rescheduling sampler into synchronous
-// infinite recursion.
+// infinite recursion. Bun's fake timers adopt this reference too, so a sampler
+// that outlives its host re-arms on the fake clock of a later test, where
+// `jest.runAllTimers()` never returns.
 const scheduleTimer = setTimeout;
 
 const SAMPLE_INTERVAL_MS = 50;
@@ -53,7 +56,8 @@ interface LoopSpan {
 }
 
 let samples: LagSample[] = [];
-let started = false;
+const holds = new Set<Disposable>();
+let sampleTimer: ReturnType<typeof setTimeout> | undefined;
 let observeStallsFromMs: number | null = null;
 let warnOnStallMs: number | null = null;
 const inflightSpans = new Map<symbol, LoopSpan>();
@@ -67,21 +71,38 @@ let gapUnits = new Map<string, { count: number; overlapMs: number }>();
 // sampler, so the stall record would otherwise lose it.
 let gapEndedSpans: string[] = [];
 
-/** Starts the sampler. A stall of at least `observeStallsFromMs` records at
- *  DEBUG with its attribution, which is what a fairness measurement reads; a
- *  stall of at least `warnOnStallMs` is one a person notices and reaches the
- *  default level, coalesced per window. */
-export function ensureEventLoopLagSampler(options: { readonly observeStallsFromMs?: number; readonly warnOnStallMs?: number } = {}): void {
+/** Runs the sampler until the returned hold is disposed. The process has one
+ *  sampler: it starts with the first hold and stops with the last, and the
+ *  samples it took stay readable. A stall of at least `observeStallsFromMs`
+ *  records at DEBUG with its attribution, which is what a fairness measurement
+ *  reads; a stall of at least `warnOnStallMs` is one a person notices and
+ *  reaches the default level, coalesced per window. */
+export function ensureEventLoopLagSampler(options: { readonly observeStallsFromMs?: number; readonly warnOnStallMs?: number } = {}): Disposable {
   if (options.warnOnStallMs !== undefined) warnOnStallMs = options.warnOnStallMs;
   if (options.observeStallsFromMs !== undefined) observeStallsFromMs = options.observeStallsFromMs;
-  if (started) return;
-  started = true;
-  schedule(performance.now() + SAMPLE_INTERVAL_MS);
+  const hold: Disposable = {
+    [Symbol.dispose]() {
+      if (holds.delete(hold) && holds.size === 0) stop();
+    },
+  };
+  holds.add(hold);
+  if (holds.size === 1) schedule(performance.now() + SAMPLE_INTERVAL_MS);
+  return hold;
+}
+
+function stop(): void {
+  clearTimeout(sampleTimer);
+  sampleTargetAt = null;
+  gapUnits = new Map();
+  gapEndedSpans = [];
+  observeStallsFromMs = null;
+  warnOnStallMs = null;
+  stalls.end();
 }
 
 function schedule(targetAt: number): void {
   sampleTargetAt = targetAt;
-  const timer = scheduleTimer(() => {
+  sampleTimer = scheduleTimer(() => {
     const now = performance.now();
     const lagMs = Math.max(0, now - targetAt);
     samples.push({ at: now, lagMs });
@@ -95,7 +116,7 @@ function schedule(targetAt: number): void {
     gapEndedSpans = [];
     schedule(now + SAMPLE_INTERVAL_MS);
   }, SAMPLE_INTERVAL_MS);
-  timer.unref?.();
+  sampleTimer.unref?.();
 }
 
 interface Stall {

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { noAccountRequests } from "../../../helpers/account-requests.js";
 import { testProviderSessionLifetime } from "../../../helpers/provider-authority.js";
 import { join } from "node:path"
 import { prepareAnthropicRequest } from "../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.js"
@@ -51,7 +52,7 @@ async function siblingRequest(sessionDir: string, attemptId: string, conversatio
     onEvent: () => {},
     moduleSelection: testCapabilityModules,
     awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
-    runtimeSurfaces: { handoff: { onContent: () => {}, ...(handoff ? { schema: handoff } : {}) } },
+    runtimeSurfaces: { accountRequests: noAccountRequests, handoff: { onContent: () => {}, ...(handoff ? { schema: handoff } : {}) } },
     conversation: { kind: "durable-tree", reserveMessageId: async () => crypto.randomUUID(), sessionId, conversationId, priorMessages: [], append: () => {}, captureCommittedForkMessages: async () => [], resolveLeafId: async () => null, committedTree: async () => ({ leafId: null, entriesById: {} }) },
     lifecycle: { kind: "one-shot" },
   }

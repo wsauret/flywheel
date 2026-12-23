@@ -110,9 +110,6 @@ export function createGoogleAntigravityModule(seams: GoogleAntigravitySeams = {}
   return {
     id: GOOGLE_ANTIGRAVITY_MODULE_ID,
     dependencies: [],
-    // Builds before 2026-11-28 turned the route on per profile with this key; the module switch replaced it then.
-    // Remove the conversion after 2027-05-28.
-    retiredProfileSwitch: { key: "allow_google_antigravity" },
     service: { handle: googleAntigravityService, portable: true, create: (services: PortableModuleServices) => createGoogleAntigravityService(services, seams) },
     contributions: [
       { domain: "providers", id: definition.id, value: { definition, createClient } },

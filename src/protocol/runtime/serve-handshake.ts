@@ -12,9 +12,6 @@ interface UnknownObject {
 /** The cause of a start that the lane reset alone does not remedy, named so
  *  that a client shows the remedy that works. An older client skips a kind
  *  that it does not know and still reads the failure record.
- *  - `claim-settling`: an empty reclaim claim that an earlier release left on
- *    the start lock. It is removed once it is proven ten minutes old, and the
- *    next start then serves.
  *  - `address-access`: the lane's address refused this user's connection
  *    with a permission error. Its permissions must be fixed, or the file
  *    removed.
@@ -22,12 +19,15 @@ interface UnknownObject {
  *    lane reset frees the port only when that program is an earlier
  *    Flywheel.
  *  - `state-from-newer-release`: a later release wrote the project's state,
- *    at a state epoch this release cannot read. Only an update opens it. */
+ *    at a state epoch this release cannot read. Only an update opens it.
+ *  - `state-from-older-release`: an earlier release wrote the project's state,
+ *    in a form this release no longer reads. The project opens again once the
+ *    person moves that state aside. */
 export type ServeStartRefusal =
-  | { readonly kind: "claim-settling"; readonly path: string }
   | { readonly kind: "address-access"; readonly path: string; readonly code: string }
   | { readonly kind: "port-in-use"; readonly port: number }
   | { readonly kind: "state-from-newer-release"; readonly stateEpoch: number; readonly readableEpoch: number }
+  | { readonly kind: "state-from-older-release"; readonly stateEpoch: number }
 
 /** A start that the serve command reported as failed, with the refusal it
  *  named, when it named one. */
@@ -190,12 +190,12 @@ export function readServeDiagnostic(line: string): { readonly level: ServeDiagno
  *  A kind this build does not know, or a malformed one, decodes as none. */
 export function decodeServeStartRefusal(value: unknown): ServeStartRefusal | undefined {
   if (!isObject(value)) return undefined
-  if (value.kind === "claim-settling" && hasOnly(value, ["kind", "path"]) && typeof value.path === "string") return { kind: value.kind, path: value.path }
   if (value.kind === "address-access" && hasOnly(value, ["kind", "path", "code"]) && typeof value.path === "string" && typeof value.code === "string") return { kind: value.kind, path: value.path, code: value.code }
   if (value.kind === "port-in-use" && hasOnly(value, ["kind", "port"]) && isSafeInteger(value.port)) return { kind: value.kind, port: value.port }
   if (value.kind === "state-from-newer-release" && hasOnly(value, ["kind", "stateEpoch", "readableEpoch"]) && isSafeInteger(value.stateEpoch) && isSafeInteger(value.readableEpoch)) {
     return { kind: value.kind, stateEpoch: value.stateEpoch, readableEpoch: value.readableEpoch }
   }
+  if (value.kind === "state-from-older-release" && hasOnly(value, ["kind", "stateEpoch"]) && isSafeInteger(value.stateEpoch)) return { kind: value.kind, stateEpoch: value.stateEpoch }
   return undefined
 }
 

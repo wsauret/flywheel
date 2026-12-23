@@ -1,4 +1,5 @@
 import type { Schema } from "effect"
+import type { ClientPlaces } from "../../projections/client-places.js"
 import type { ProjectStorage } from "./project-storage.js"
 import type { LauncherContext } from "../../../../infra/process-supervisor.js"
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
@@ -26,6 +27,9 @@ export type AccountProjectModuleServices = Pick<ModuleProcessServices,
      *  `unreadChatsSnapshot` does (ARCH-PROTOCOL-072). The set publishes its
      *  changes on the frontend events once something has read it. */
     readonly readUnreadChats: () => Promise<RuntimeUnreadChatsSnapshotResult>
+    /** Where the project's clients look. Read only from a service start hook
+     *  or a later call, because the client facade opens after the services. */
+    readonly clientPlaces: () => ClientPlaces
     /** The project's store usage and its Reclaim storage command (ARCH-RUNTIME-083). */
     readonly storage: ProjectStorage
     readonly projectRegistry: Omit<AccountProjectRegistry, "dispose">

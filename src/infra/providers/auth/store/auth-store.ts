@@ -5,10 +5,9 @@ import { accountSecretFile } from "../../../platform/files/paths.js";
 import { isRecord } from "../../../guards/record.js";
 import type { AuthProfileAccess } from "./auth-profile-store.js";
 import { AccountStorageAccessError, lockedJsonRevision, lockedJsonStorePath, readLockedJsonStore, readLockedJsonStoreRevision, type LockedJsonStoreOptions } from "./locked-json-store.js";
-import { AUTH_STORE_FILE, PersistedAuthStoreSchema, createAuthStoreSchema, CredentialInstanceSchema, CredentialSchema, isCredentialCollection, MeteredCredentialRecordSchema, NestedMeteredCredentialRecordSchema, type AuthStore, type Credential, type CredentialCollection, type CredentialInstance, type CredentialLineages, type CredentialSlotClassifier, type PersistedAuthStore } from "./auth-store-types.js";
+import { AUTH_STORE_FILE, PersistedAuthStoreSchema, createAuthStoreSchema, CredentialInstanceSchema, CredentialSchema, isCredentialCollection, MAX_AUTH_STORE_BYTES, MeteredCredentialRecordSchema, type AuthStore, type Credential, type CredentialInstance, type CredentialLineages, type CredentialSlotClassifier, type PersistedAuthStore } from "./auth-store-types.js";
 
 const log = Log.create({ service: "auth-store" });
-const MAX_AUTH_STORE_BYTES = 16 * 1024 * 1024;
 
 export type AuthStoreDiagnostic =
   | { readonly kind: "unknown_provider"; readonly providerId: string; readonly message: string }
@@ -26,7 +25,6 @@ export interface AuthStoreLoadResult {
   readonly dropped: readonly string[];
   readonly diagnostics: readonly AuthStoreDiagnostic[];
   readonly conditions: readonly AuthStoreCondition[];
-  readonly legacyResetProviders?: readonly string[];
 }
 
 function emptyAuthStoreLoadResult(revision = lockedJsonRevision(undefined), conditions: readonly AuthStoreCondition[] = []): AuthStoreLoadResult {
@@ -60,7 +58,6 @@ export function reportAuthStoreObservation(result: AuthStoreLoadResult): void {
   for (const diagnostic of result.diagnostics) {
     if (diagnostic.kind === "unknown_provider") log.warn("credential entry rejected: provider id is not installed", { provider: diagnostic.providerId });
   }
-  for (const provider of result.legacyResetProviders ?? []) log.warn("legacy subscription credential reset: reauthentication required", { provider });
 }
 
 /** The identity of what `loadAuthStoreWithDiagnostics(dir)` observes: the
@@ -125,8 +122,6 @@ function decodeMeteredCredential(value: unknown, rejectExcessProperties: boolean
   const options = rejectExcessProperties ? { onExcessProperty: "error" as const } : undefined;
   const canonical = Schema.decodeUnknownResult(MeteredCredentialRecordSchema, options)(value);
   if (Result.isSuccess(canonical)) return { credential: Schema.decodeUnknownSync(CredentialSchema)(canonical.success), lineageId: canonical.success.lineageId };
-  const nested = Schema.decodeUnknownResult(NestedMeteredCredentialRecordSchema, options)(value);
-  if (Result.isSuccess(nested)) return nested.success;
   const direct = Schema.decodeUnknownResult(CredentialSchema, options)(value);
   return Result.isSuccess(direct) ? { credential: direct.success } : undefined;
 }
@@ -143,9 +138,8 @@ export function decodeAuthStoreWithDiagnostics(
   const schemaOptions = rejectExcessProperties ? { onExcessProperty: "error" as const } : undefined;
   const result = Schema.decodeUnknownResult(schema, schemaOptions)(raw);
   const diagnostics: AuthStoreDiagnostic[] = [];
-  const legacyResetProviders: string[] = [];
   if (Result.isSuccess(result) && unknown.length === 0 && classifySlot === undefined) {
-    const loaded = { revision: lockedJsonRevision(undefined), ...projectPersistedStore(result.success, legacyResetProviders), dropped: [], diagnostics, conditions: [], legacyResetProviders };
+    const loaded = { revision: lockedJsonRevision(undefined), ...projectPersistedStore(result.success), dropped: [], diagnostics, conditions: [] };
     if (options.report !== false) reportAuthStoreObservation(loaded);
     return loaded;
   }
@@ -185,12 +179,12 @@ export function decodeAuthStoreWithDiagnostics(
     dropped.push(key);
   }
   diagnostics.push(...unknown.map((providerId) => ({ kind: "unknown_provider" as const, providerId, message: `Credential provider "${providerId}" is not installed. Remove its entry from auth.json.` })));
-  const loaded = { revision: lockedJsonRevision(undefined), store: withoutLegacyInstances(store, legacyResetProviders), credentialLineages, dropped, diagnostics, conditions: [], legacyResetProviders };
+  const loaded = { revision: lockedJsonRevision(undefined), store, credentialLineages, dropped, diagnostics, conditions: [] };
   if (options.report !== false) reportAuthStoreObservation(loaded);
   return loaded;
 }
 
-function projectPersistedStore(store: PersistedAuthStore, legacyResetProviders: string[]): Pick<AuthStoreLoadResult, "store" | "credentialLineages"> {
+function projectPersistedStore(store: PersistedAuthStore): Pick<AuthStoreLoadResult, "store" | "credentialLineages"> {
   const projected: AuthStore = {};
   const credentialLineages: MutableCredentialLineages = {};
   for (const [providerId, value] of Object.entries(store)) {
@@ -200,18 +194,5 @@ function projectPersistedStore(store: PersistedAuthStore, legacyResetProviders: 
       credentialLineages[providerId] = value.lineageId;
     }
   }
-  return { store: withoutLegacyInstances(projected, legacyResetProviders), credentialLineages };
-}
-
-function withoutLegacyInstances(store: { readonly [providerId: string]: Credential | CredentialCollection }, legacyResetProviders: string[]): AuthStore {
-  const next: AuthStore = {};
-  for (const [providerId, value] of Object.entries(store)) {
-    if (!isCredentialCollection(value)) next[providerId] = value;
-    else {
-      const remaining = value.filter((instance) => instance.id !== "legacy");
-      if (remaining.length !== value.length) legacyResetProviders.push(providerId);
-      next[providerId] = remaining;
-    }
-  }
-  return next;
+  return { store: projected, credentialLineages };
 }

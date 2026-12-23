@@ -21,6 +21,7 @@ import type { WebMenuRows } from "../../../web-module.js"
 import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "../../../client/session-settings.js"
 import { desktopPermissionDetail, desktopSwitchOn, isDesktopNotificationsSetting } from "../../../client/notifications/desktop-notifier.js"
 import { openFont, openTheme } from "./appearance.js"
+import { headerChoiceSummary } from "../../../../../src/protocol/client/session/header/header-composition.js"
 import { parseSettingNumber, moduleConfigId, moduleSettingId, parseProviderSetting, providerSettingId, settingKeys, settingRowKey, settingTarget, validCompactionThreshold, type InlineSettingAction, type SettingId, type SettingOutcome } from "../../../client/settings-actions.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { applyCapabilityPreset, presetKeys, presetOptions, WORKFLOWS_MODE_OPTIONS } from "./capability-preset.js"
@@ -427,6 +428,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     "show-thinking": inPlace("show-thinking"),
     "write-syntax-theme": inPlace("write-syntax-theme"),
     theme: entry => [<SheetRow label={entry.label} detail={current().problems.find(problem => problem.settingId === entry.setting)?.message ?? entry.description} value={namedTheme(current().theme) ?? "system"} onClick={() => openTheme(client)} />],
+    header: entry => [<SheetRow label={entry.label} detail={current().problems.find(problem => problem.settingId === entry.setting)?.message ?? entry.description} value={headerChoiceSummary({ choice: current().header, enabled: current().moduleIds })} onClick={() => client.openSurface("header")} />],
     font: entry => [<SheetRow label={entry.label} detail={entry.description} onClick={() => openFont(client)} />],
     "compatible-rendering": inPlace("compatible-rendering"),
     "diff-colors": inPlace("diff-colors"),

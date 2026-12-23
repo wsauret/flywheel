@@ -43,7 +43,7 @@ describe("project execution recovery after a generation closes", () => {
     expect(await manager.read(dormant)).toMatchObject({ lifecycleState: "inactive" })
   })
 
-  test("discovers an inactive session from its in-flight cells", async () => {
+  test("a usage cell of v0.1.1 stays in place without holding the recovery of its session", async () => {
     const { reader, writer, manager, directories } = fixture()
     const sessionId = await manager.createChat({ name: "unsettled", initialState: "inactive" })
     await writer.putInFlight(sessionId, USAGE_SETTLEMENT_IN_FLIGHT_KIND, "attempt-1", {
@@ -59,7 +59,8 @@ describe("project execution recovery after a generation closes", () => {
     const recovery = await recoverProject({ directories, reader, writer })
 
     expect(recovery.sessionIds).toEqual([sessionId])
-    expect(await reader.readInFlight(sessionId, USAGE_SETTLEMENT_IN_FLIGHT_KIND)).toEqual([])
+    expect(recovery.degraded).toEqual([])
+    expect((await reader.readInFlight(sessionId, USAGE_SETTLEMENT_IN_FLIGHT_KIND)).map(({ key }) => key)).toEqual(["attempt-1"])
   })
 
   test.each(["session", "workflow"] as const)("settles an indeterminate %s file cell once and leaves no later recovery owed", async (kind) => {
@@ -107,9 +108,9 @@ describe("project execution recovery after a generation closes", () => {
     expect(warn.mock.calls).toEqual([])
   })
 
-  test("startup sweeps historical finalized cells once per session and does not claim them again", async () => {
+  test("startup retires a finalized cell whose result its conversation holds, and does not claim the session again", async () => {
     const { store, reader, writer, manager, directories } = fixture()
-    const id = await manager.createChat({ name: "recorded historical result", initialState: "inactive" })
+    const id = await manager.createChat({ name: "recorded result", initialState: "inactive" })
     const session = await manager.read(id)
     if (session?.kind !== "chat") throw new Error("expected chat")
     const tree = await tryOpenConversationTree({ sessionId: id, conversationId: session.conversationId, store: reader, writer })
@@ -122,18 +123,13 @@ describe("project execution recovery after a generation closes", () => {
       if (saved.kind !== "committed") throw saved.cause
       store.append({ aggregateId: `session:${id}`, sessionId: id, type: "tool.result.recorded",
         version: 1, actor: "flywheel", timestamp: Date.now(), payload: { toolUseId: "done", outcome: "ok" } })
-      store.putInFlight(id, "finalized-tool-result", "done", {
-        toolUseId: "done", content: [{ type: "text", text: "output" }], outcome: "ok",
+      store.putInFlight(id, "finalized-tool-result", `${session.conversationId}:done`, {
+        version: 2, conversationId: session.conversationId, toolUseId: "done", toolName: "read", budgetExempt: true, turnBudgetChars: 200_000,
+        registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",
       })
-      const prefixes: (string | undefined)[] = []
-      const counted = { ...reader, async readInFlight(sessionId: string, kind: string | readonly string[], keyPrefix?: string) {
-        if (kind === "finalized-tool-result") prefixes.push(keyPrefix)
-        return reader.readInFlight(sessionId, kind, keyPrefix)
-      } }
-      const recovered = await recoverProject({ directories, reader: counted, writer })
+      const recovered = await recoverProject({ directories, reader, writer })
       expect(recovered.sessionIds).toEqual([id])
       expect(recovered.degraded).toEqual([])
-      expect(prefixes).toEqual([undefined, `${session.conversationId}:`])
       expect(store.readInFlight(id, "finalized-tool-result")).toEqual([])
       expect((await recoverProject({ directories, reader, writer })).sessionIds).toEqual([])
     } finally { tree.dispose() }

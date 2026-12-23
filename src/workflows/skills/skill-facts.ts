@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { defineFact } from "../../infra/substrate/facts/event-registry.js"
-import { LearningScopeSchema, type LearningScope } from "../../infra/definitions/learning/learning-scope.js"
+import { LearningScopeSchema } from "../../infra/definitions/learning/learning-scope.js"
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
@@ -8,8 +8,8 @@ const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 // skill.written records one mutation of a managed skill package through the
 // skill_manage tool. The package files are the durable artifact; the fact is
 // the audit trail: who wrote (origin), which mutation at which reach, the
-// identity of this one write, the content-bound proposal identity a global
-// change was confirmed under, and the content identities of the written file
+// identity of this one write, the content-bound identity of the proposal it
+// applied, and the content identities of the written file
 // and of the whole resulting package, so `skills:why <name>` can trace any
 // package state to the sessions that produced it.
 const SkillWriteOriginSchema = Schema.Union([
@@ -40,24 +40,18 @@ const CoreManifestSchema = Schema.Array(Schema.Struct({
 }))
 
 
-/** Identity of one recorded mutation. `recorded` is the only case a writer may
- *  produce: the unique identity of this one write, the content-bound proposal
- *  identity it applied, and the whole-package identity the write left behind.
- *  The write identity is what makes the audit outbox exact. A proposal identity
- *  is content-bound, so a later write that produces the same bytes carries the
- *  same one; only the write identity can tell a replay of one write from
- *  evidence of another. `adopted_v1` is the explicit statement that a fact
- *  predates prepared identities, so a reader never has to tell an unrecorded
- *  identity from a missing field. */
-const SkillWrittenIdentitySchema = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("recorded"),
-    writeId: Schema.String,
-    proposalId: Schema.String,
-    packageIdentity: PackageIdentitySchema,
-  }),
-  Schema.Struct({ kind: Schema.Literal("adopted_v1") }),
-])
+/** Identity of one recorded mutation: the unique identity of this one write,
+ *  the content-bound proposal identity it applied, and the whole-package
+ *  identity the write left behind. The write identity is what makes the audit
+ *  outbox exact. A proposal identity is content-bound, so a later write that
+ *  produces the same bytes carries the same one; only the write identity can
+ *  tell a replay of one write from evidence of another. */
+const SkillWrittenIdentitySchema = Schema.Struct({
+  kind: Schema.Literal("recorded"),
+  writeId: Schema.String,
+  proposalId: Schema.String,
+  packageIdentity: PackageIdentitySchema,
+})
 
 const SkillWrittenFactSchema = defineFact({
   type: "skill.written",
@@ -94,8 +88,9 @@ const SkillLoadedFactSchema = defineFact({
   payload: Schema.Struct({ name: Schema.String }),
 })
 
-// Rebuildable prefix cache for skill-load telemetry. The tool-input facts remain
-// authoritative; this snapshot only lets readers fold the unseen suffix.
+// Counted prefix of skill-load telemetry, so readers fold only the unseen
+// suffix. It cannot be rebuilt: the erase of a deleted chat takes the tool-input
+// facts that it counted.
 const SkillLoadsSnapshottedFactSchema = defineFact({
   type: "skill.loads.snapshotted",
   version: 1,
@@ -134,7 +129,7 @@ const SkillRecommendationRecordedFactSchema = defineFact({
   }),
 })
 
-// skill.operation.transitioned records one state change of a confirmed global
+// skill.operation.transitioned records one state change of a global
 // skill operation: claimed, staged, hidden, published, completed, or refused.
 // The durable manifest under the global store remains the sole progress
 // authority - recovery reads it and never these facts - so this is audit
@@ -145,17 +140,16 @@ const SkillOperationTransitionedFactSchema = defineFact({
   version: 1,
   actor: Schema.Literal("agent"),
   payload: Schema.Struct({
-    /** Identity of the one operation this transition belongs to: the
-     *  confirmation that authorized it, not the bytes it applies. Two
-     *  confirmations of identical bytes are two operations with two audit
-     *  trails. */
+    /** Identity of the one operation this transition belongs to: the call that
+     *  authorized it, not the bytes it applies. Two calls that apply identical
+     *  bytes are two operations with two audit trails. */
     operationId: Schema.String,
     /** Content-bound proposal identity the operation applies, shared with the
-     *  confirmation and the resulting skill.written fact. */
+     *  resulting skill.written fact. */
     proposalId: Schema.String,
     name: Schema.String,
     reach: LearningScopeSchema,
-    state: Schema.Literals(["claiming", "claimed", "staged", "hidden", "published", "completed", "refused"]),
+    state: Schema.Literals(["claimed", "staged", "hidden", "published", "completed", "refused"]),
     /** Why a terminal transition ended as it did, and where preserved bytes
      *  were left when a conflict prevented a rollback. */
     detail: Schema.optionalKey(Schema.String),
@@ -182,9 +176,8 @@ const SkillReviewCompletedFactSchema = defineFact({
       surface: Schema.Union([Schema.Literal("skill"), Schema.Literal("memory")]),
       name: Schema.String,
       action: Schema.String,
-      /** Reach the action wrote. `adopted_v1` states that the fact predates
-       *  per-action reach; no writer may produce it. */
-      reach: Schema.Union([LearningScopeSchema, Schema.Literal("adopted_v1")]),
+      /** Reach the action wrote. */
+      reach: LearningScopeSchema,
     })),
     /** Global changes the review proposed instead of writing them. */
     recommendations: Schema.Array(Schema.Struct({
@@ -206,74 +199,6 @@ const SkillReviewCompletedFactSchema = defineFact({
   }),
 })
 
-const HistoricalSkillCleanupClaimedFactSchema = defineFact({
-  type: "skill.cleanup.claimed",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ corpusIdentity: CorpusIdentitySchema, ownerId: Schema.String, token: Schema.String, claimedAt: NonNegativeInt, expiresAt: NonNegativeInt }),
-})
-const HistoricalSkillCleanupRenewedFactSchema = defineFact({
-  type: "skill.cleanup.renewed",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ corpusIdentity: CorpusIdentitySchema, ownerId: Schema.String, token: Schema.String, renewedAt: NonNegativeInt, expiresAt: NonNegativeInt }),
-})
-const HistoricalSkillCleanupDeferredFactSchema = defineFact({
-  type: "skill.cleanup.deferred",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ corpusIdentity: CorpusIdentitySchema, ownerId: Schema.String, token: Schema.String, deferredAt: NonNegativeInt, cooldownUntil: NonNegativeInt, reason: Schema.String }),
-})
-const HistoricalSkillCleanupCompletedFactSchema = defineFact({
-  type: "skill.cleanup.completed",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ corpusIdentity: CorpusIdentitySchema, ownerId: Schema.String, token: Schema.String, completedAt: NonNegativeInt }),
-})
-
-const PreviousSkillCleanupClaimedFactSchema = defineFact({
-  type: "skill.cleanup.claimed",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ coreIdentity: CorpusIdentitySchema, coreManifest: CoreManifestSchema, ownerId: Schema.String, token: Schema.String, claimedAt: NonNegativeInt, expiresAt: NonNegativeInt }),
-})
-const PreviousSkillCleanupRenewedFactSchema = defineFact({
-  type: "skill.cleanup.renewed",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ coreIdentity: CorpusIdentitySchema, ownerId: Schema.String, token: Schema.String, renewedAt: NonNegativeInt, expiresAt: NonNegativeInt }),
-})
-const PreviousSkillCleanupDeferredFactSchema = defineFact({
-  type: "skill.cleanup.deferred",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ coreIdentity: CorpusIdentitySchema, ownerId: Schema.String, token: Schema.String, deferredAt: NonNegativeInt, cooldownUntil: NonNegativeInt, reason: Schema.String }),
-})
-const PreviousSkillCleanupCompletedFactSchema = defineFact({
-  type: "skill.cleanup.completed",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ coreIdentity: CorpusIdentitySchema, coreManifest: CoreManifestSchema, ownerId: Schema.String, token: Schema.String, completedAt: NonNegativeInt }),
-})
-
-const SkillCleanupClaimedFactSchema = defineFact({
-  type: "skill.cleanup.claimed",
-  version: 4,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ coreIdentity: CorpusIdentitySchema, coreManifest: CoreManifestSchema, ownerId: Schema.String, token: Schema.String, forced: Schema.Boolean, claimedAt: NonNegativeInt, expiresAt: NonNegativeInt }),
-})
-const SkillCleanupRenewedFactSchema = defineFact({
-  type: "skill.cleanup.renewed",
-  version: 4,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ coreIdentity: CorpusIdentitySchema, ownerId: Schema.String, token: Schema.String, renewedAt: NonNegativeInt, expiresAt: NonNegativeInt }),
-})
-const SkillCleanupDeferredFactSchema = defineFact({
-  type: "skill.cleanup.deferred",
-  version: 4,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ coreIdentity: CorpusIdentitySchema, ownerId: Schema.String, token: Schema.String, deferredAt: NonNegativeInt, cooldownUntil: NonNegativeInt, reason: Schema.String }),
-})
 const SkillCleanupCompletedFactSchema = defineFact({
   type: "skill.cleanup.completed",
   version: 4,
@@ -288,17 +213,6 @@ export const SkillFactSchemas = [
   SkillRecommendationRecordedFactSchema,
   SkillOperationTransitionedFactSchema,
   SkillReviewCompletedFactSchema,
-  HistoricalSkillCleanupClaimedFactSchema,
-  HistoricalSkillCleanupRenewedFactSchema,
-  HistoricalSkillCleanupDeferredFactSchema,
-  HistoricalSkillCleanupCompletedFactSchema,
-  PreviousSkillCleanupClaimedFactSchema,
-  PreviousSkillCleanupRenewedFactSchema,
-  PreviousSkillCleanupDeferredFactSchema,
-  PreviousSkillCleanupCompletedFactSchema,
-  SkillCleanupClaimedFactSchema,
-  SkillCleanupRenewedFactSchema,
-  SkillCleanupDeferredFactSchema,
   SkillCleanupCompletedFactSchema,
 ] as const
 
@@ -319,13 +233,8 @@ export type SkillOperationTransitionedFact = typeof SkillOperationTransitionedFa
 export type SkillReviewCompletedFact = typeof SkillReviewCompletedFactSchema.Type
 export type SkillCleanupCompletedFact = typeof SkillCleanupCompletedFactSchema.Type
 
-/** Record one review firing. Every action of a fact this writer produces names
- *  the reach it wrote; the adopted version-1 case is not reachable from here. */
-export function skillReviewCompletedFact(
-  payload: Omit<SkillReviewCompletedFact["payload"], "actions"> & {
-    readonly actions: readonly (Omit<SkillReviewCompletedFact["payload"]["actions"][number], "reach"> & { readonly reach: LearningScope })[]
-  },
-): SkillReviewCompletedFact {
+/** Record one review firing. */
+export function skillReviewCompletedFact(payload: SkillReviewCompletedFact["payload"]): SkillReviewCompletedFact {
   return { type: "skill.review.completed", version: 2, actor: "agent", payload } satisfies SkillReviewCompletedFact
 }
 
@@ -337,15 +246,7 @@ export function skillLoadsSnapshottedFact(payload: SkillLoadsSnapshottedFact["pa
   return { type: "skill.loads.snapshotted", version: 1, actor: "flywheel", payload } satisfies SkillLoadsSnapshottedFact
 }
 
-/** Actor of one managed write. The origin decides it, so the current writer and
- *  the version-1 upgrade derive it the same way. */
-export function skillWriteActor(origin: SkillWrittenFact["payload"]["origin"]): SkillWrittenFact["actor"] {
-  return origin.kind === "user" ? "user" : origin.kind === "pruner" ? "flywheel" : "agent"
-}
-
-/** Record one landed mutation. A writer always knows the complete identity of
- *  what it wrote, so this constructor takes it directly and the payload's
- *  adopted-version-1 case stays unreachable from any write path. */
+/** Record one landed mutation. The origin decides the actor. */
 export function skillWrittenFact(
   payload: Omit<SkillWrittenFact["payload"], "identity"> & {
     readonly writeId: string
@@ -357,7 +258,7 @@ export function skillWrittenFact(
   return {
     type: "skill.written",
     version: 2,
-    actor: skillWriteActor(payload.origin),
+    actor: payload.origin.kind === "user" ? "user" : payload.origin.kind === "pruner" ? "flywheel" : "agent",
     payload: { ...rest, identity: { kind: "recorded", writeId, proposalId, packageIdentity } },
   } satisfies SkillWrittenFact
 }

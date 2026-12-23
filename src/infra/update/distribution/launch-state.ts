@@ -102,29 +102,6 @@ export type LaunchScroll = typeof Scroll.Type
 export type LaunchModalRoute = typeof Modal.Type
 
 const decodeLaunchState = Schema.decodeUnknownSync(LaunchStateSchema, { onExcessProperty: "error" })
-// Remove after 2027-04-02, once terminal replacements no longer originate on v1.
-const LaunchStateV1Schema = Schema.Struct({
-  ...LaunchStateSchema.fields,
-  version: Schema.Literal(1),
-  modal: Schema.Union([
-    Schema.Struct({ kind: Schema.Literal("none") }),
-    Schema.Struct({ kind: Schema.Literal("sessions") }),
-    Schema.Struct({ kind: Schema.Literal("subagent"), sessionId: Schema.String }),
-    Schema.Struct({ kind: Schema.Literal("theme") }),
-  ]),
-})
-const decodeLegacyLaunchState = Schema.decodeUnknownSync(LaunchStateV1Schema, { onExcessProperty: "error" })
-// Remove after 2027-10-17. Version 2 named workflow routes with a session field.
-const decodeV2 = Schema.decodeUnknownSync(Schema.Struct({
-  ...LaunchStateSchema.fields, version: Schema.Literal(2),
-  modal: Schema.Union([
-    Schema.Struct({ kind: Schema.Literal("none") }),
-    Schema.Struct({ kind: Schema.Literal("sessions") }),
-    Schema.Struct({ kind: Schema.Literal("theme") }),
-    Schema.Struct({ kind: Schema.Literal("child"), sessionId: Schema.String }),
-    Schema.Struct({ kind: Schema.Literal("workflowAgent"), sessionId: Schema.String, agentNodeId: Schema.String, follow: Schema.Boolean }),
-  ]),
-}), { onExcessProperty: "error" })
 
 /** Writes the state as one new owner-only file in `directory` and answers its
  *  path. The directory is the account service's private lane directory. */
@@ -138,7 +115,7 @@ export type TakenLaunchState =
   | { readonly kind: "restore"; readonly state: LaunchState }
   | { readonly kind: "plain"; readonly reason: string }
 
-/** Reads and removes the predecessor's file, converts the supported older shape, and refuses unknown shapes or a different project. */
+/** Reads and removes the predecessor's file, and refuses unknown shapes or a different project. */
 export function takeLaunchState(path: string, projectRoot: string): TakenLaunchState {
   let raw: string
   try {
@@ -157,16 +134,10 @@ export function takeLaunchState(path: string, projectRoot: string): TakenLaunchS
   // The version decides before the shape, so a newer writer is named as such
   // rather than reported as a malformed file.
   const version = typeof parsed === "object" && parsed !== null && "version" in parsed ? parsed.version : undefined
-  if (version !== 1 && version !== 2 && version !== LAUNCH_STATE_VERSION) return { kind: "plain", reason: `the launch state has version ${String(version)}, and this build reads version ${LAUNCH_STATE_VERSION}` }
+  if (version !== LAUNCH_STATE_VERSION) return { kind: "plain", reason: `the launch state has version ${String(version)}, and this build reads version ${LAUNCH_STATE_VERSION}` }
   let state: LaunchState
   try {
-    if (version === 1) {
-      const legacy = decodeLegacyLaunchState(parsed)
-      state = { ...legacy, version: LAUNCH_STATE_VERSION, modal: legacy.modal.kind === "subagent" ? { kind: "child", sessionId: legacy.modal.sessionId } : legacy.modal }
-    } else if (version === 2) {
-      const legacy = decodeV2(parsed)
-      state = { ...legacy, version: LAUNCH_STATE_VERSION, modal: legacy.modal.kind === "workflowAgent" ? { kind: "module", moduleId: "workflows", route: { workflowId: legacy.modal.sessionId, agentNodeId: legacy.modal.agentNodeId, follow: legacy.modal.follow } } : legacy.modal }
-    } else state = decodeLaunchState(parsed)
+    state = decodeLaunchState(parsed)
   } catch (error) {
     return { kind: "plain", reason: `the launch state does not match version ${LAUNCH_STATE_VERSION}: ${errorMessage(error)}` }
   }

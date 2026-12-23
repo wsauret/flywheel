@@ -10,7 +10,6 @@ import { recordProviderStreamSummary } from "../../../../../src/orchestration/se
 import type { ProviderStreamSummary, ProviderTransportContext } from "../../../../../src/orchestration/session/runtime-facts/provider-request-audit-types"
 
 const temporary = temporaryDirectories()
-const retiredGeneration = [5, 6].join(".")
 
 function appendFact(store: LocalSqliteEventStore, sessionId: string, fact: ProviderRequestAuditFact): void {
   store.append({
@@ -56,22 +55,29 @@ describe("provider-request-audit projection invariants", () => {
     expect(entries[1]?.prompt?.requestPurpose).toBe("compaction")
   })
 
-  test("model.stream.event_observed without prior prompt.assembled throws InvariantViolation kind=missing-producer-event", () => {
-    const orphan = storedFact({
-      type: "model.stream.event_observed",
-      version: 1,
-      actor: "provider",
+  test("reads a request that v0.1.3 recorded with a context manifest, before and after its manifest row is pruned", () => {
+    const prompt = storedFact({
+      type: "prompt.assembled", version: 5, actor: "flywheel",
       payload: {
-        requestId: "ghost-request",
-        conversationId: "conv-1",
-        turn: 1,
-        sequence: 1,
-        source: "provider",
-        kind: "delta",
-        elapsedMs: 10,
-        sincePreviousMs: 10,
-        metadata: {},
+        requestId: "manifest", identity: { providerSessionKey: "provider-1" }, turn: 1, promptKind: "chat",
+        systemPromptHash: "a".repeat(64), toolSurfaceHash: "b".repeat(64), promptSha256: "c".repeat(64), messageCount: 1,
+        estimatedContextTokens: 100, attemptStaticTokens: 10, contextWindow: 200_000, contextApplicationId: "application-1",
       },
+    })
+    const manifest = {
+      ...prompt, id: "event-2", seq: 2, position: 2, type: "context.application.recorded", version: 2,
+      payload: { requestId: "manifest", identity: { providerSessionKey: "provider-1" }, turn: 1, contextApplicationId: "application-1", applicationCount: 0, sequenceDigest: "d".repeat(64) },
+    }
+
+    const entries = loadProviderRequestAuditFromEvents([prompt, manifest])
+    expect(entries).toMatchObject([{ requestId: "manifest", prompt: { promptKind: "chat" } }])
+    expect(loadProviderRequestAuditFromEvents([prompt])).toEqual(entries)
+  })
+
+  test("a stream summary without prior prompt.assembled throws InvariantViolation kind=missing-producer-event", () => {
+    const orphan = storedFact({
+      type: "model.stream.summary.recorded", version: 1, actor: "flywheel",
+      payload: streamSummaryPayload("ghost-request"),
     })
 
     let caught: unknown
@@ -81,15 +87,13 @@ describe("provider-request-audit projection invariants", () => {
       caught = err
     }
 
-    expect(caught).toBeInstanceOf(InvariantViolation)
     if (!(caught instanceof InvariantViolation)) throw new Error("expected an InvariantViolation")
-    const violation = caught
-    expect(violation.kind).toBe("missing-producer-event")
-    expect(violation.eventType).toBe("model.stream.event_observed")
-    expect(violation.detail).toContain("ghost-request")
+    expect(caught.kind).toBe("missing-producer-event")
+    expect(caught.eventType).toBe("model.stream.summary.recorded")
+    expect(caught.detail).toContain("ghost-request")
   })
 
-  test("replays a historical stream and its usage under the original request identity", () => {
+  test("replays historical usage under the original request identity", () => {
     const prompt = storedFact({
       type: "prompt.assembled",
       version: 2,
@@ -109,25 +113,6 @@ describe("provider-request-audit projection invariants", () => {
         treePointer: { conversationId: "conv-1", leafEntryId: "leaf-1" },
       },
     })
-    const started = storedFact({
-      type: "model.stream.started",
-      version: 1,
-      actor: "provider",
-      payload: { requestId: "req-1", conversationId: "conv-1", turn: 1 },
-    }, 2)
-    const completed = storedFact({
-      type: "model.stream.completed",
-      version: 1,
-      actor: "provider",
-      payload: {
-        requestId: "req-1",
-        conversationId: "conv-1",
-        turn: 1,
-        durationMs: 150,
-        eventCount: 1,
-        outcome: "ok",
-      },
-    }, 3)
     const usage = storedFact({
       type: "model.usage.recorded",
       version: 1,
@@ -145,9 +130,9 @@ describe("provider-request-audit projection invariants", () => {
         promptTokens: 15,
         deltaCostUsd: 0.02,
       },
-    }, 4)
+    }, 2)
 
-    const entries = loadProviderRequestAuditFromEvents([prompt, started, completed, usage])
+    const entries = loadProviderRequestAuditFromEvents([prompt, usage])
 
     expect(entries).toHaveLength(1)
     expect(entries[0]).toMatchObject({
@@ -155,7 +140,6 @@ describe("provider-request-audit projection invariants", () => {
       identity: { providerSessionKey: "conv-1" },
       turn: 1,
     })
-    expect(entries[0]?.stream?.outcome).toBe("ok")
     expect(entries[0]?.usage).toMatchObject({
       workflowAttemptId: "step-1",
       inputTokens: 10,
@@ -233,49 +217,7 @@ describe("provider-request-audit projection invariants", () => {
     expect(Object.isFrozen(surface?.tools[0])).toBe(true)
   })
 
-  test("reconstructs proven empty and nonempty transformer sequences by context identity", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("flywheel-provider-audit-projection-")))
-    const sessionId = "audit-transformer-dedup"
-    appendFact(store, sessionId, promptFact("req-1", { contextApplicationId: "context-application-1" }))
-    appendFact(store, sessionId, contextManifest("req-1", "context-application-1", 1, "023e0c821760da4b2205b17589ead324dc74939f8a8470adf68c2db10919f271"))
-    appendFact(store, sessionId, {
-      type: "context.transformer.applied",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        requestId: "req-1", conversationId: "conv-1", turn: 1,
-        contextApplicationId: "context-application-1", applicationId: "application-1",
-        transformerId: "transformer-1", seam: "modelContext", order: 10, outcome: "applied",
-        inputHash: "a".repeat(64), outputHash: "b".repeat(64),
-      },
-    })
-    appendFact(store, sessionId, promptFact("req-2", { turn: 2, contextApplicationId: "context-application-1" }))
-    appendFact(store, sessionId, promptFact("req-empty", { turn: 3, contextApplicationId: "context-empty" }))
-    appendFact(store, sessionId, contextManifest("req-empty", "context-empty", 0, "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"))
-
-    const entries = loadProviderRequestAuditFromEvents(store.read({ aggregateId: `session:${sessionId}` }))
-    store.close()
-
-    expect(entries[0]?.contextApplications).toEqual(entries[1]?.contextApplications)
-    expect(entries[0]?.contextApplications).toHaveLength(1)
-    expect(entries[2]?.contextApplications).toEqual([])
-  })
-
-  test("throws when a referenced transformer sequence manifest is missing", () => {
-    const fact = promptFact("req-missing", { contextApplicationId: "context-missing" })
-    expect(() => loadProviderRequestAuditFromEvents([storedFact(fact)])).toThrow(InvariantViolation)
-  })
-
-  test("throws on duplicate or inconsistent transformer sequence evidence", () => {
-    const prompt = promptFact("req-invalid", { turn: 3, contextApplicationId: "context-invalid" })
-    const manifest = contextManifest("req-invalid", "context-invalid", 0, "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945")
-    expect(() => loadProviderRequestAuditFromEvents([storedFact(prompt), storedFact(manifest, 2), storedFact(manifest, 3)])).toThrow(/duplicate manifest/)
-
-    const inconsistent = contextManifest("req-invalid", "context-invalid", 1, manifest.payload.sequenceDigest)
-    expect(() => loadProviderRequestAuditFromEvents([storedFact(prompt), storedFact(inconsistent, 2)])).toThrow(/inconsistent transformer sequence/)
-  })
-
-  test.each([1, 2] as const)("reads v%i summary-only diagnostics without inventing historical generation", (version) => {
+  test.each([1, 2] as const)("reads v%i stream summaries without inventing historical generation", (version) => {
     const summaryFact: ProviderRequestAuditFact = version === 1 ? {
       type: "model.stream.summary.recorded", version: 1, actor: "flywheel",
       payload: streamSummaryPayload("req-summary"),
@@ -289,10 +231,10 @@ describe("provider-request-audit projection invariants", () => {
     const entries = loadProviderRequestAuditFromEvents([storedFact(promptFact("req-summary")), storedFact(summaryFact, 2)])
 
     expect(entries[0]?.stream).toMatchObject({
-      eventCount: 2,
+      rawEventCount: 2,
       outcome: "ok",
-      events: [],
-      summary: { rawEventCount: 2, firstVisibleDeltaMs: 100, generation: { kind: "unavailable", reason: "historical" } },
+      firstVisibleDeltaMs: 100,
+      generation: { kind: "unavailable", reason: "historical" },
     })
   })
 
@@ -319,41 +261,12 @@ describe("provider-request-audit projection invariants", () => {
     const reopened = createSqliteEventStore(dbFile)
     try {
       const entries = loadProviderRequestAuditFromEvents(reopened.read({ aggregateId: `session:${sessionId}` }))
-      expect(entries[0]?.stream?.summary?.generation).toEqual(summary.generation)
+      expect(entries[0]?.stream?.generation).toEqual(summary.generation)
     } finally {
       reopened.close()
     }
   })
 
-  test("keeps raw stream detail when raw events and summary facts coexist", () => {
-    const raw = storedFact({
-      type: "model.stream.event_observed",
-      version: 1,
-      actor: "provider",
-      payload: {
-        requestId: "req-mixed",
-        conversationId: "conv-1",
-        turn: 1,
-        sequence: 1,
-        source: "normalized",
-        kind: "thinking_delta",
-        elapsedMs: 100,
-        sincePreviousMs: 100,
-        metadata: {},
-      },
-    }, 2)
-    const summary = storedFact({
-      type: "model.stream.summary.recorded",
-      version: 1,
-      actor: "flywheel",
-      payload: streamSummaryPayload("req-mixed"),
-    }, 3)
-
-    const entries = loadProviderRequestAuditFromEvents([storedFact(promptFact("req-mixed")), raw, summary])
-
-    expect(entries[0]?.stream?.events.map((event) => event.kind)).toEqual(["thinking_delta"])
-    expect(entries[0]?.stream?.summary?.rawEventCount).toBe(2)
-  })
   test("distinguishes a prepared request from observed provider dispatch", () => {
     const requested: ProviderRequestAuditFact = {
       type: "model.requested", version: 1, actor: "flywheel",
@@ -402,23 +315,9 @@ describe("provider-request-audit projection invariants", () => {
       storedFact(promptFact("req-invalid-v2")),
       {
         ...storedFact(requested, 2),
-        payload: { ...requested.payload, requestId: "req-invalid-v2", interactionProfileId: "unknown" },
+        payload: { ...requested.payload, requestId: "req-invalid-v2", interactionProfileId: "" },
       },
     ])).toThrow()
-
-    const experimental = loadProviderRequestAuditFromEvents([
-      storedFact(promptFact("req-experimental")),
-      storedFact(toolSurfaceFact("req-experimental"), 2),
-      {
-        ...storedFact(requested, 3),
-        payload: {
-          ...requested.payload,
-          requestId: "req-experimental",
-          interactionProfileId: `gpt-${retiredGeneration}-luna-shell-v1`,
-        },
-      },
-    ])
-    expect(experimental[0]?.request?.interactionProfileId).toBe("luna-shell-v1")
   })
 
   test("rejects duplicate, orphaned, mismatched, and out-of-order strict request facts", () => {
@@ -501,13 +400,7 @@ function storedFact(fact: ProviderRequestAuditFact, position = 1): Parameters<ty
 
 type PromptAssembledV2Fact = Extract<ProviderRequestAuditFact, { type: "prompt.assembled"; version: 2 }>
 
-function contextManifest(requestId: string, contextApplicationId: string, applicationCount: number, sequenceDigest: string): Extract<ProviderRequestAuditFact, { type: "context.application.recorded"; version: 1 }> {
-  return {
-    type: "context.application.recorded", version: 1, actor: "flywheel",
-    payload: { requestId, conversationId: "conv-1", turn: requestId === "req-1" ? 1 : 3, contextApplicationId, applicationCount, sequenceDigest },
-  }
-}
-function promptFact(requestId: string, overrides: Partial<Pick<PromptAssembledV2Fact["payload"], "turn" | "contextApplicationId">> = {}): PromptAssembledV2Fact {
+function promptFact(requestId: string, overrides: Partial<Pick<PromptAssembledV2Fact["payload"], "turn">> = {}): PromptAssembledV2Fact {
   return {
     type: "prompt.assembled",
     version: 2,

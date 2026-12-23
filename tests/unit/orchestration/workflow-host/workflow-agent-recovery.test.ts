@@ -110,7 +110,7 @@ test("a direct peer message waits for the exact workflow member whose work will 
     const member = await f.member(first)
     const sibling = await f.member(second)
     const send = (text: string) => f.message(member.sessionId, {
-      text, producer: { kind: "session", sessionId: sibling.sessionId, conversationId: sibling.conversationId, toolUseId: text, hop: 0 },
+      text, producer: { kind: "session", sessionId: sibling.sessionId, conversationId: sibling.conversationId, toolUseId: text, hop: 0, envelope: { name: "Sibling", relation: "sibling", waits: false } },
     })
     const checked = Promise.withResolvers<void>()
     f.onAttach(async (sessionId) => {

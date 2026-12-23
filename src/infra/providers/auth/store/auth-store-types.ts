@@ -68,11 +68,6 @@ export const MeteredCredentialRecordSchema = Schema.Union([
   Schema.Struct({ ...OAuthCredentialFields, lineageId: LineageIdSchema }),
 ]);
 
-export const NestedMeteredCredentialRecordSchema = Schema.Struct({
-  lineageId: LineageIdSchema,
-  credential: CredentialSchema,
-});
-
 const CredentialCollectionSchema = Schema.Array(CredentialInstanceSchema).pipe(Schema.refine(
   (value): value is typeof value => new Set(value.map(({ id }) => id)).size === value.length,
   { message: "credential instance IDs must be unique within a provider" },
@@ -96,6 +91,7 @@ export function createAuthStoreSchema<const Id extends string>(installedIds: rea
 
 /** The auth store's file name inside an auth profile directory. */
 export const AUTH_STORE_FILE = "auth.json";
+export const MAX_AUTH_STORE_BYTES = 16 * 1024 * 1024;
 
 export const PersistedAuthStoreSchema = Schema.Record(Schema.String, Schema.Union([MeteredCredentialRecordSchema, CredentialCollectionSchema]));
 

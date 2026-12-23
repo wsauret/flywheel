@@ -69,6 +69,7 @@ export function inMemoryEventReader(
     readInFlight: () => [],
     sessionsWithInFlight: () => [],
     inFlightProfileKeys: () => [],
+    examinedThrough: ({ toolUseIds, parentToolUseIds, ...examined }, rows) => toolUseIds || parentToolUseIds ? read({ ...examined, limit: rows })[rows - 1]?.position : undefined,
     // A fact list is never rewritten, so its generation stays zero.
     foldEvidence: (scope, at) => {
       const anchor = read({ ...scope, beforePosition: at + 1, order: "desc", limit: 1 })[0]

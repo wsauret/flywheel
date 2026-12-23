@@ -77,6 +77,7 @@ function fixture(transports?: ModuleTransports, onSelectionChanged?: AccountProj
     profileStore: refusingProfileStore(),
     authProfileId: () => { throw new Error("the remote service reads no auth profile") },
     readUnreadChats: async () => ({ stopped: [], unread: [], turns: {}, snapshotPosition: 0 }),
+    clientPlaces: () => { throw new Error("the remote service reads no client places") },
     accountModuleFaults,
     config: { snapshot: () => { throw new Error("the remote service reads no config here") }, subscribe: () => async () => {}, mutateSection: async () => { throw new Error("the remote service writes no config") }, useTimeObserver: () => async () => { throw new Error("the remote service reads no config at use time") } },
     snapshotPosition: () => 0,

@@ -153,7 +153,6 @@ interface ConversationSessionEntryBase extends SessionEntryBase {
   readonly conversationId: string
   /** Provider continuation token, refreshed each turn from the runner. */
   providerConversationId?: string
-  seedContext?: string
 }
 
 interface ChatSessionEntry extends ConversationSessionEntryBase {
@@ -198,7 +197,6 @@ interface SessionRuntimeOptionsBase {
   accumulatedActiveMs?: number
   contextPercent?: number
   providerConversationId?: string
-  seedContext?: string
 }
 
 
