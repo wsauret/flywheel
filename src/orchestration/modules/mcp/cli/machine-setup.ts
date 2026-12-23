@@ -1,8 +1,9 @@
 import { Redacted } from "effect"
 import { listenForBrowserReturn } from "../../../../infra/platform/browser-login-return.js"
-import { accountAuthDir, globalConfigFile } from "../../../../infra/platform/files/paths.js"
-import { createRuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
+import { accountAuthDir } from "../../../../infra/platform/files/paths.js"
+import { readConfigSnapshot } from "../../../config/loader.js"
 import { configSection } from "../../../config/schema/config-section.js"
+import type { FlywheelConfig } from "../../../config/schema/schema.js"
 import type { MachineSetupContribution, MachineSetupHost } from "../../../module-contract/cli-contribution.js"
 import { mcpConfigSection, resolveMcpTemplate, type McpServerConfig } from "../config.js"
 import { McpVariableUnsetError } from "../errors.js"
@@ -15,10 +16,10 @@ const MCP = '"$HOME/.local/bin/flywheel" mcp'
  *  owns the sign-in, including registration and token storage. A failed
  *  server does not block another. Refusal of an SSH question stops setup. */
 export const sendMcpServers: MachineSetupContribution = async ({ userDataRoot }, host) => {
-  const owner = await createRuntimeConfigOwner({ configPath: globalConfigFile(userDataRoot), userDataRoot, watch: false })
-  const { config, status } = owner.snapshot()
-  await owner.dispose()
-  if (status.kind === "malformed") {
+  let config: FlywheelConfig
+  try {
+    config = readConfigSnapshot(userDataRoot).config
+  } catch {
     host.error("MCP servers: skipped. Check this computer's Flywheel settings.")
     return
   }

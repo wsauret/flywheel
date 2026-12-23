@@ -244,6 +244,7 @@ export const mcpConfigSection = {
   owner: "MCP servers",
   applications: [{ mode: "replace-resource", path: [] }],
   protocolExposure: "secret",
+  portableKeys: ["claude_ai_connectors", "connectors"],
   ownerIssues: mcpOwnerIssues,
 } as const satisfies ModuleConfigSection<typeof McpConfigSchema>;
 

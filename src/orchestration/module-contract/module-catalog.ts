@@ -1,6 +1,6 @@
 import { composeModules, createModuleCatalogSlot, type ModuleComposition, type ModuleDescriptor } from "../../infra/definitions/module-descriptor.js"
 import type { DefinitionBundle } from "../../workflows/definitions/loader.js"
-import type { AnyFactSchema } from "../../infra/substrate/facts/event-registry.js"
+import type { AnyFactSchema, FactFolder } from "../../infra/substrate/facts/event-registry.js"
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js"
 import type { WorkflowRunReader, WorkflowRunWriter } from "../session/metadata/workflow-run-record.js"
 import type { SessionManager } from "../session/manager.js"
@@ -51,6 +51,8 @@ export interface InstalledModuleHistory {
   readonly facts?: {
     readonly prefixes: readonly string[]
     readonly sessionSchemas?: () => readonly AnyFactSchema[]
+    /** The fields of these families that name the folder where work runs. */
+    readonly folders?: readonly FactFolder[]
     readonly invalidateSuperseded?: (dbPath: string) => SupersededFactInvalidationResult
   }
   /** Fact types that delete a session's conversation without a
@@ -693,6 +695,12 @@ export function installedWorkspaceMigrations(phase: WorkspaceMigration["phase"],
     orders.add(migration.order)
   }
   return migrations.toSorted((left, right) => left.order - right.order)
+}
+
+/** Every field of the installed modules' facts that names the folder where
+ *  work runs, whatever modules the project turns on. */
+export function installedFactFolders(): readonly FactFolder[] {
+  return installedModules().flatMap((module) => module.facts?.folders ?? [])
 }
 
 export async function recoverSessionHistory(input: SessionHistoryRecoveryInput, modules: readonly FirstPartyModule[] = installedModules()): Promise<void> {

@@ -18,7 +18,7 @@ export interface MachineSetupHost {
   readonly start: (
     command: string,
     terminal: { readonly output: (line: string) => void; readonly say: (line: string) => void },
-    stdin?: Redacted.Redacted<Uint8Array>,
+    stdin?: Redacted.Redacted<Uint8Array> | AsyncIterable<Redacted.Redacted<Uint8Array>>,
   ) => Promise<{ readonly exited: Promise<number | null>; end(): Promise<void> }>
   readonly shellQuoted: (word: string) => string
   /** Present only with a terminal. Cancel a pending question on browser return. */

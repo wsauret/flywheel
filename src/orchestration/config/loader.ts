@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { Result, Schema } from "effect";
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { Log } from "../../infra/diagnostics/log.js";
-import { configurationReferenceFile } from "../../infra/platform/files/paths.js";
+import { configurationReferenceFile, globalConfigFile } from "../../infra/platform/files/paths.js";
 import { installedModules } from "../module-contract/module-catalog.js";
 import { installedConfigSections } from "./schema/config-section.js";
 import { decodeModuleSelection, retiredProfileSwitches } from "./module-descriptor.js";
@@ -493,6 +493,14 @@ function safeType(value: unknown): string {
   if (value === null) return "null";
   if (isRecord(value)) return "table";
   return value === undefined ? "missing value" : typeof value;
+}
+
+/** The account's settings as its file states them now, for a command that only reads them. Unlike the runtime's owner, it
+ *  converts a retired shape in memory alone, so it never writes a file that another release serves. Throws for a file that
+ *  does not decode. */
+export function readConfigSnapshot(userDataRoot: string): LoadResult {
+  const file = globalConfigFile(userDataRoot);
+  return decodeCanonicalConfigText(readConfigFile(file) ?? "", process.env, userDataRoot, file);
 }
 
 /** Read current TOML after locked retirement, or undefined for a missing file. Refused reads and invalid migrations throw. */

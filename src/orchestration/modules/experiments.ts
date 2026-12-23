@@ -49,7 +49,10 @@ export const experimentsModule = {
   dependencies: [],
   runtime: { handle: experimentsRuntime, create: createExperimentsRuntime },
   protocol: moduleProtocol({ contract: experimentsProtocol, create: createExperimentsProtocol, background: experimentsBackgroundReaders }),
-  facts: { prefixes: ["experiment."], sessionSchemas: () => ExperimentFactSchemas },
+  facts: {
+    prefixes: ["experiment."], sessionSchemas: () => ExperimentFactSchemas,
+    folders: [{ type: "experiment.mode.changed", path: ["workDir"] }, { type: "experiment.initialized", path: ["workDir"] }],
+  },
   contributions: [
     { domain: "skillChildGrants", id: "experiments-finalize", value: { order: 0, create: ({ modules, revision }) => modules.get(experimentsRuntime)?.finalizeGrant(revision) } },
     { domain: "tools", id: "init_experiment", value: { kind: "tool", name: "init_experiment", declaration: declaration("init_experiment", "shell_exec", "initExperiment", 92, { shortForm: "Initialize the active experiment from its approved charter and measure its baseline and noise floor." }) } },

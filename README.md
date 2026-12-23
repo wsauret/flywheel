@@ -108,19 +108,18 @@ Set up a cloud server or a desktop at home, then open its projects from your com
 
 1. Run `flywheel remote machines setup` on your computer.
 2. Paste the SSH command you use to connect, such as `ssh ubuntu@203.0.113.7`.
-3. Name a repository, or press Enter to keep an existing project or skip this step.
-4. Answer the other questions. Enter means yes and `n` means no. Any other question says what Enter does.
+3. Press Enter to clone your local environment, or type `f` to start fresh.
 
-Over SSH, setup pairs the machine and installs the release you are running if needed. If you run a source or local build, Flywheel must already be installed on the other machine. Setup reuses an existing clone when it can, offers GitHub sign-in when needed, and asks before it runs the repository's mise and direnv setup. Without SSH, use the link from `flywheel remote pair` on the other machine. Setup shows you the project command to run there.
+**Clone** makes the machine work like your computer. Choose a project, read the list of what setup sends, and press Enter to start. Approve the sign-ins in your browser, and the rest needs no one. The machine gets the project with its uncommitted files, branches, and stashes, all of its chats, the auth profiles they use, your settings, skills, and memory, and the project's private files, each shown by path first. Sign-in tokens never leave your computer. Chats that were working wait on the machine until you resume them. If the upload stops, run setup again to continue it.
 
-To copy ignored `.env` and `.env.*` files, run setup from your clone of the same repository. Setup lists the files and the files they reference by absolute or home-relative path. Press Enter to copy them, or type `n` to skip the copy. Setup uses SSH for private copies and adjusts paths for the remote machine.
+**Start fresh** sends nothing from your computer. Setup signs the machine in to GitHub, clones the repository you name, and installs its tools.
 
-With a project, setup can send a profile. Over SSH it can also copy your MCP settings, skills, and memory without replacing existing files. Provider logins may need a new sign-in.
+Setup installs the release you are running if needed. If you run a source or local build, Flywheel must already be installed on the other machine. Existing files on the machine stay as they are. Without SSH, use the link from `flywheel remote pair` on the other machine and start fresh.
 
-For scripts, supply SSH access that does not prompt. Use `--copy-env` to opt in to sending private files and `--profile` to send the profile, MCP settings, skills, and memory. Run `flywheel --remote` to open a project from a paired terminal. Run `flywheel remote machines setup --help` for all options.
+For scripts, supply SSH access that does not prompt. `--clone` names the project, and `--copy-env` allows the private files. For a fresh start, use `--repository`. Run `flywheel --remote` to open a project from a paired terminal. Run `flywheel remote machines setup --help` for all options.
 
 ```bash
-flywheel remote machines setup --repository owner/repo --profile Work --no-open ssh -i ~/keys/new.pem ubuntu@203.0.113.7
+flywheel remote machines setup --clone my-app --copy-env --no-open ssh -i ~/keys/new.pem ubuntu@203.0.113.7
 ```
 
 ## CI and headless

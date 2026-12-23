@@ -233,13 +233,13 @@ const comparisonUrl = "https://github.com/wsauret/flywheel/blob/main/bench/findi
         <div class="with-spot">
           <div class="chapter-head">
             <h2>Put the team on another machine.</h2>
-            <p class="body">Run <code>flywheel remote machines setup</code> on your computer. Paste the SSH command for your workstation or server. Setup can install Flywheel, pair the machine, and prepare a repository.</p>
+            <p class="body">Run <code>flywheel remote machines setup</code> on your computer. Paste the SSH command for your workstation or server. Setup installs Flywheel, pairs the machine, and clones your local project with its chats, or starts fresh.</p>
             <p class="body">Open its projects with <code>flywheel --remote</code> from a paired terminal. From your phone, wake a known project or clone a repository using the machine's Git access.</p>
           </div>
           <Sketch name="island" alt="A small robot rows a parcel to a cottage on a tiny island, far from the harbor town" width={1200} height={800} />
         </div>
         <ul class="facts pairs">
-          <li><b>Bring what you need.</b> Copy private <code>.env</code> files only if you opt in over SSH. A transferred profile may need fresh sign-ins. If you run a source or local build, install Flywheel on the other machine first.</li>
+          <li><b>Bring what you need.</b> Setup shows everything it sends, private <code>.env</code> files by path, before you start it. Sign-in tokens stay on your computer, so the machine gets sign-ins of its own. If you run a source or local build, install Flywheel on the other machine first.</li>
           <li><b>Manage your devices.</b> List or revoke paired devices with <code>flywheel remote devices</code>. The <a href="https://github.com/wsauret/flywheel#run-flywheel-on-another-machine">remote setup guide</a> covers SSH, pairing without SSH, and scripts.</li>
         </ul>
       </div>

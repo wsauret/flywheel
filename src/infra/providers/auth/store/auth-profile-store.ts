@@ -145,7 +145,8 @@ export type AuthProfilePreRemove = (id: string) => Promise<() => void>;
 export interface AuthProfileOperation {
   list(): readonly AuthProfileDescriptor[];
   retirements(): AuthProfileRetirements;
-  /** Commit the transfer before cleanup. The destination must be stored; the source may be synthetic Default. */
+  /** Commit the transfer before cleanup. The destination must be stored. The source need not be: it can be the synthetic
+   *  Default, or an id that only another computer's chats name. */
   retire(id: string, successorId: string): void;
   /** Remove only an unpublished profile that still contains metadata alone. */
   discardUnpublished(id: string): Promise<void>;
@@ -448,9 +449,7 @@ export class AuthProfileStore {
       retire: (reference, successor) => {
         const id = requireAuthProfileId(reference);
         const successorId = requireAuthProfileId(successor);
-        const live = this.#list(auth);
-        const source = findLogicalAuthProfile(live, readAuthProfileRetirements(auth), id);
-        if (id === successorId || source === undefined || !live.some((profile) => profile.id === successorId)) throw new Error("profile transfer requires distinct live source and destination");
+        if (id === successorId || !this.#list(auth).some((profile) => profile.id === successorId)) throw new Error("profile transfer requires another live profile as its destination");
         try { retireAuthProfile(auth, id, successorId); } finally { changed(AUTH_PROFILE_RETIREMENTS_FILE); }
       },
       discardUnpublished: async (reference) => {

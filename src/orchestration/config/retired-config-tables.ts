@@ -34,8 +34,8 @@ function retiredConfigTables(source: string) {
 
 /** `source` with every auth profile named by its id: the profile tables, those of the module sections, and the project
  *  bindings. An earlier release wrote the name as the person typed it. A decode reads through this, and a commit writes
- *  it, so a setting is read from and written to one table. Text that does not parse comes back unchanged. Remove after
- *  2027-06-22. */
+ *  it, so a setting is read from and written to one table. Text that does not parse comes back unchanged.
+ *  Compatibility: last written by v0.1.7. */
 export function canonicalizeProfileIds(source: string): string {
   const parsed = parseConfig(source);
   if (parsed === undefined) return source;
@@ -58,6 +58,15 @@ function parseConfig(source: string): UnknownRecord | undefined {
   }
 }
 
+/** `source` with each retired account-wide table and setting removed, and the roles and values that they state written
+ *  to each profile of `profileIds` that states none of its own. `source` names its profiles by id. Text that states no
+ *  retired table or setting, or that does not parse, comes back unchanged. Throws for a retired setting that no profile
+ *  can take. */
+export function convertRetiredConfigTables(source: string, profileIds: readonly string[]): string {
+  const retired = retiredConfigTables(source);
+  return retired === undefined ? source : withoutRetiredTables(source, retired, profileIds);
+}
+
 /** Convert under already-held ownership. Validation precedes publication; returned text is committed, never a candidate. */
 export function retireConfigTables(ownership: ConfigOwnership, validate: (text: string) => void, location: ConfigFileLocation): ConfigReadResult {
   const read = ownership.read();
@@ -65,27 +74,9 @@ export function retireConfigTables(ownership: ConfigOwnership, validate: (text: 
   const source = canonicalizeProfileIds(read.text);
   const retired = retiredConfigTables(source);
   if (retired === undefined || (source === read.text && !statesRetired(retired))) return read;
-  const { tables, settings, parsed } = retired;
-  let next = tables.reduce((text, key) => removeSemanticSubtree(text, [key]), source);
+  const { tables, settings } = retired;
   const ids = tables.includes("roles") || settings.length ? existingProfileIds(location) : [];
-  if (tables.includes("roles")) next = moveRootRoles(parsed, next, ids);
-  for (const { section, sectionKey, key, toProfileValue } of settings) {
-    const value = toProfileValue(section[key]);
-    const profiles = section.profiles;
-    const path = [sectionKey, key];
-    // Keep the comment on a standalone assignment. An existing profiles table
-    // can be inline or explicit, so its editor must choose the insertion point.
-    const first = profiles === undefined ? ids[0] : undefined;
-    next = first === undefined
-      ? removeSemanticSubtree(next, path)
-      : rewriteSemanticAssignmentKeys(next, [{ path, replacement: `profiles.${quoteTomlKey(first)}.${quoteTomlKey(key)}` }]);
-    for (const id of ids) {
-      const profile = isRecord(profiles) ? profiles[id] : undefined;
-      if (isRecord(profile) && Object.hasOwn(profile, key)) continue;
-      if (id === first && value === section[key]) continue;
-      next = upsertSemanticAssignment(next, [sectionKey, "profiles", id, key], JSON.stringify(value));
-    }
-  }
+  const next = withoutRetiredTables(source, retired, ids);
   validate(next);
   const durability = ownership.write(next);
   if (source !== read.text) {
@@ -105,6 +96,29 @@ export function retireConfigTables(ownership: ConfigOwnership, validate: (text: 
     });
   }
   return ownership.read();
+}
+
+function withoutRetiredTables(source: string, { tables, settings, parsed }: NonNullable<ReturnType<typeof retiredConfigTables>>, ids: readonly string[]): string {
+  let next = tables.reduce((text, key) => removeSemanticSubtree(text, [key]), source);
+  if (tables.includes("roles")) next = moveRootRoles(parsed, next, ids);
+  for (const { section, sectionKey, key, toProfileValue } of settings) {
+    const value = toProfileValue(section[key]);
+    const profiles = section.profiles;
+    const path = [sectionKey, key];
+    // Keep the comment on a standalone assignment. An existing profiles table
+    // can be inline or explicit, so its editor must choose the insertion point.
+    const first = profiles === undefined ? ids[0] : undefined;
+    next = first === undefined
+      ? removeSemanticSubtree(next, path)
+      : rewriteSemanticAssignmentKeys(next, [{ path, replacement: `profiles.${quoteTomlKey(first)}.${quoteTomlKey(key)}` }]);
+    for (const id of ids) {
+      const profile = isRecord(profiles) ? profiles[id] : undefined;
+      if (isRecord(profile) && Object.hasOwn(profile, key)) continue;
+      if (id === first && value === section[key]) continue;
+      next = upsertSemanticAssignment(next, [sectionKey, "profiles", id, key], JSON.stringify(value));
+    }
+  }
+  return next;
 }
 
 const RETIRED_AUTO_DELETE_KEY = "auto_delete_session_days";

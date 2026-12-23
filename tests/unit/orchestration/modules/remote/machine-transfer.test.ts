@@ -1,0 +1,145 @@
+import { expect, test } from "bun:test"
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
+import { readExport, sealExport, stagedUnit, startExport } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-export.js"
+import { sendExport } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-transfer.js"
+import { transferProgress } from "../../../../../src/orchestration/modules/remote/cli/clone/transfer-progress.js"
+import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { loopbackHost } from "./_machine-loopback.js"
+
+/** The upload of a clone (PI-REMOTE-050), from a real export on this
+ *  computer into a real account folder of the machine. */
+
+const temporary = temporaryDirectories()
+const LARGE = Buffer.from(Array.from({ length: 5_000 }, (_, index) => index % 251))
+
+function project() {
+  const directory = join(realpathSync(temporary("fw-export-")), "export")
+  const home = realpathSync(temporary("fw-machine-"))
+  startExport(directory)
+  const tree = stagedUnit(directory, 0)
+  mkdirSync(join(tree, "src"), { recursive: true })
+  writeFileSync(join(tree, "src", "large.bin"), LARGE)
+  chmodSync(join(tree, "src", "large.bin"), 0o444)
+  writeFileSync(join(tree, "run.sh"), "#!/bin/sh\n", { mode: 0o755 })
+  writeFileSync(join(tree, "empty"), "")
+  symlinkSync("../outside", join(tree, "link"))
+  writeFileSync(stagedUnit(directory, 1), "KEY=1\n", { mode: 0o600 })
+  const target = join(home, "code", "app")
+  const sealed = sealExport(directory, [
+    { to: target, section: "Project files", project: { root: target, label: "app" } },
+    { to: join(home, ".config", "app.env"), section: "Private files" },
+  ], { partBytes: 1_000 })
+  return { directory, home, target, sealed }
+}
+
+test("files arrive with their content, modes and links, the project is listed, and no copy stays", async () => {
+  const { directory, home, target, sealed } = project()
+  const machine = loopbackHost(home)
+  const result = await sendExport(machine.host, sealed, { print: () => {} })
+  expect(result).toEqual({ placement: expect.any(String), kept: [], failed: [] })
+  expect(readFileSync(join(target, "src", "large.bin")).equals(LARGE)).toBe(true)
+  expect(statSync(join(target, "src", "large.bin")).mode & 0o777).toBe(0o444)
+  expect(statSync(join(target, "run.sh")).mode & 0o777).toBe(0o755)
+  expect(readFileSync(join(target, "empty"), "utf8")).toBe("")
+  expect(readlinkSync(join(target, "link"))).toBe("../outside")
+  expect(statSync(join(home, ".config", "app.env")).mode & 0o777).toBe(0o600)
+  const registry = createAccountProjectRegistry({ userDataRoot: join(home, ".flywheel") })
+  try { expect(await registry.list()).toMatchObject([{ projectRoot: target, label: "app" }]) } finally { await registry.dispose() }
+  expect(existsSync(directory)).toBe(false)
+  // Only what answers a run that lost this one's answers stays for a while.
+  expect(existsSync(join(home, ".flywheel", "uploads", sealed.id, "tree"))).toBe(false)
+})
+
+test("a stopped upload shows nothing at the project's place, and the next run sends only what is missing", async () => {
+  const { directory, home, target, sealed } = project()
+  const cut = loopbackHost(home, { cutAfterParts: 3 })
+  await expect(sendExport(cut.host, sealed, { print: () => {} })).rejects.toThrow("Run setup again to continue")
+  expect(existsSync(target)).toBe(false)
+  const held = Math.max(...cut.confirmed)
+  expect(held).toBeGreaterThanOrEqual(3)
+  const again = readExport(directory)
+  if (!again) throw new Error("the export is gone")
+  expect(again.id).toBe(sealed.id)
+  const next = loopbackHost(home)
+  await sendExport(next.host, again, { print: () => {} })
+  expect(next.confirmed).toEqual(Array.from({ length: sealed.parts.length - held + 1 }, (_, index) => held + index))
+  expect(readFileSync(join(target, "src", "large.bin")).equals(LARGE)).toBe(true)
+})
+
+test("a folder that is at the project's place already stays, and is not listed as the clone", async () => {
+  const { home, target, sealed } = project()
+  mkdirSync(target, { recursive: true })
+  writeFileSync(join(target, "mine"), "mine")
+  const result = await sendExport(loopbackHost(home).host, sealed, { print: () => {} })
+  expect(result).toEqual({ kept: [target], failed: [] })
+  expect(readdirSync(target)).toEqual(["mine"])
+  expect(lstatSync(join(home, ".config", "app.env")).isFile()).toBe(true)
+  const registry = createAccountProjectRegistry({ userDataRoot: join(home, ".flywheel") })
+  try { expect(await registry.list()).toEqual([]) } finally { await registry.dispose() }
+})
+
+test("a file that could not be put in its place waits for the next run, which sends no part again", async () => {
+  const { directory, home, target, sealed } = project()
+  // A file where the folder must go blocks it, also for an administrator.
+  writeFileSync(join(home, ".config"), "in the way")
+  const blocked = await sendExport(loopbackHost(home).host, sealed, { print: () => {} })
+  expect(blocked).toEqual({ placement: expect.any(String), kept: [], failed: [join(home, ".config", "app.env")] })
+  unlinkSync(join(home, ".config"))
+  const again = readExport(directory)
+  if (!again) throw new Error("the export is gone")
+  const next = loopbackHost(home)
+  expect(await sendExport(next.host, again, { print: () => {} })).toEqual({ placement: blocked.placement ?? "", kept: [], failed: [] })
+  expect(next.confirmed).toEqual([sealed.parts.length])
+  expect(readFileSync(join(home, ".config", "app.env"), "utf8")).toBe("KEY=1\n")
+  expect(existsSync(join(target, "run.sh"))).toBe(true)
+  expect(existsSync(directory)).toBe(false)
+})
+
+test.each([
+  ["the clone that it placed", false],
+  ["a folder that it found there", true],
+])("after a connection lost at the end, the next run answers for %s and sends no part again", async (_name, foreign) => {
+  const { directory, home, target, sealed } = project()
+  if (foreign) mkdirSync(target, { recursive: true })
+  await expect(sendExport(loopbackHost(home, { loseAnswersAfterParts: sealed.parts.length }).host, sealed, { print: () => {} })).rejects.toThrow("Run setup again to continue")
+  const again = readExport(directory)
+  if (!again) throw new Error("the export is gone")
+  const next = loopbackHost(home)
+  expect(await sendExport(next.host, again, { print: () => {} })).toEqual(foreign ? { kept: [target], failed: [] } : { placement: expect.any(String), kept: [], failed: [] })
+  expect(next.confirmed).toEqual([sealed.parts.length])
+})
+
+test.each([
+  ["is gone", (file: string) => { unlinkSync(file) }],
+  ["has another size", (file: string) => { chmodSync(file, 0o600); truncateSync(file, 4_500) }],
+])("a copy whose staged file %s is not continued, and a new one takes its place", (_name, damage) => {
+  const { directory } = project()
+  const folder = join(stagedUnit(directory, 0), "src")
+  damage(join(folder, "large.bin"))
+  // The staged tree keeps the modes of its source, also of a read-only folder.
+  chmodSync(folder, 0o555)
+  expect(readExport(directory)).toBeUndefined()
+  startExport(directory)
+  expect(readdirSync(join(directory, "tree"))).toEqual([])
+})
+
+test("progress shows part, percent, sizes, speed and time left, redrawn in a terminal and seldom without one", () => {
+  const MiB = 1024 * 1024
+  let now = 0
+  const drawn: string[] = []
+  const live = transferProgress({ print: () => {}, status: (text) => { drawn.push(text) }, now: () => now }, 100 * MiB, 20 * MiB)
+  now = 10_000
+  live.received("Chats", 60 * MiB)
+  expect(drawn).toEqual(["Chats  [############--------]  60%  60.0 MiB of 100.0 MiB  4.0 MiB/s  under 1 min left"])
+  now = 0
+  const lines: string[] = []
+  const plain = transferProgress({ print: (line) => { lines.push(line) }, now: () => now }, 100 * MiB, 0)
+  for (let second = 1; second <= 50; second += 1) {
+    now = second * 1000
+    plain.received("Chats", second * MiB)
+  }
+  expect(lines).toEqual(["Chats: 1%, 1.0 MiB of 100.0 MiB, 1.0 MiB/s, 2 min left", "Chats: 31%, 31.0 MiB of 100.0 MiB, 1.0 MiB/s, 2 min left"])
+})

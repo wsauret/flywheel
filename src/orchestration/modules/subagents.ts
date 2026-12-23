@@ -250,7 +250,7 @@ export const subagentsModule = {
   producesBackgroundWork: true,
   runtime: { handle: subagentsRuntime, create: createSubagentsRuntime },
   service: { handle: subagentContinuationService, create: createSubagentContinuationService },
-  facts: { prefixes: ["child_run.", "subagent."], sessionSchemas: () => SubagentRunFactSchemas },
+  facts: { prefixes: ["child_run.", "subagent."], sessionSchemas: () => SubagentRunFactSchemas, folders: [{ type: "child_run.created", path: ["executionCwd"] }] },
   sessionAdmission: {
     affectedSessions: (fact) => SUBAGENT_RUN_FACT_TYPES.some((type) => type === fact.type) ? [fact.sessionId] : [],
   },

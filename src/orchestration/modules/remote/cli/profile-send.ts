@@ -1,21 +1,24 @@
 import { Redacted } from "effect"
+import { basename, dirname } from "node:path"
 
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { isCredentialCollection, type Credential } from "../../../../infra/providers/auth/store/auth-store-types.js"
 import { loadAuthStoreWithDiagnostics } from "../../../../infra/providers/auth/store/auth-store.js"
 import { sanitizeExternalText } from "../../../../infra/substrate/output/control-characters.js"
 import { openExternalUrl } from "../../../../infra/substrate/output/notify/open-external-url.js"
 import type { AccessProviderAccountIdentity } from "../../../../infra/providers/auth/provider-account.js"
-import { loadAndMigrateProviderModelPreferences } from "../../../../infra/providers/auth/provider-models/provider-model-preference-store.js"
-import { projectPlacements } from "../../../../protocol/modules/remote/machine-picker.js"
+import { readSavedProviderModelPreferences } from "../../../../infra/providers/auth/provider-models/provider-model-preference-store.js"
+import { projectPlacements, type RemoteRuntimeSummary } from "../../../../protocol/modules/remote/machine-picker.js"
 import type { RelayClient } from "../../../../protocol/modules/remote/relay-client.js"
 import type { RemoteSelection } from "../../../../protocol/modules/remote/relay-device.js"
+import type { Placement } from "../../../../protocol/modules/remote/relay-protocol.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../protocol/runtime-liveness.js"
 import { credentialProviderDisplayName, getAuthStatusWithDiagnostics } from "../../../auth/auth-actions.js"
-import { AuthProfileManager } from "../../../auth/auth-profile-manager.js"
+import { AuthProfileManager, type AuthProfileResolution } from "../../../auth/auth-profile-manager.js"
 import { publishCustomProvidersFromConfig } from "../../../config/custom-providers.js"
-import { createRuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
+import { readConfigSnapshot } from "../../../config/loader.js"
 import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
 import type { ReleaseSide } from "../../../module-contract/terminal-remote.js"
 import { installedCredentialProviderIds, installedCredentialSlotClassifier } from "../../../module-contract/module-composition.js"
@@ -44,7 +47,7 @@ export async function runProfileSend(args: readonly string[], directories: Start
     deps.error(REMOTE_USAGE)
     return 2
   }
-  const profile = await readProfile(directories, request.profile)
+  const profile = readProfile(directories, request.profile)
   if (typeof profile === "string") {
     deps.error(profile)
     return 1
@@ -71,7 +74,7 @@ export async function runProfileSend(args: readonly string[], directories: Start
  *  that has already chosen the project. Ends `client`. Answers the exit
  *  status of `flywheel remote profile send`. */
 export async function sendNamedProfile(client: RelayClient, selection: RemoteSelection, name: string, directories: StartupDirectories, deps: ProfileSendDependencies): Promise<number> {
-  const profile = await readProfile(directories, name)
+  const profile = readProfile(directories, name)
   if (typeof profile === "string") {
     client.close()
     deps.error(profile)
@@ -80,16 +83,11 @@ export async function sendNamedProfile(client: RelayClient, selection: RemoteSel
   return await sendThrough(client, selection, profile, deps)
 }
 
-/** One of this machine's auth profiles, as a person names it: by its id or its display name. */
-export interface NamedProfile {
-  readonly id: string
-  readonly displayName: string
-}
-
-/** This machine's auth profiles. */
-export async function authProfiles(directories: StartupDirectories): Promise<readonly NamedProfile[]> {
-  const profile = await new AuthProfileManager({ userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, env: {} }).resolve()
-  return profile.availableProfiles.map(({ id, displayName }) => ({ id, displayName }))
+/** The profile that `projectRoot` uses when nothing selects another one, with
+ *  this machine's other profiles. Reads without a write or a lock. */
+export function effectiveProfile({ userDataRoot }: StartupDirectories, projectRoot: string): AuthProfileResolution {
+  const { config } = readConfigSnapshot(userDataRoot)
+  return new AuthProfileManager({ userDataRoot, projectRoot, env: {}, config: () => config }).inspect()
 }
 
 /** Attaches to the project `selection` names, waking it when it is asleep,
@@ -138,20 +136,14 @@ function parseArguments(args: readonly string[]): SendRequest | undefined {
   return { profile, ...(to === undefined ? {} : { to }), ...(project === undefined ? {} : { project }) }
 }
 
-/** Reads the profile named `selector` as `flywheel auth status` reads a
- *  profile: its stored credentials, through the providers this account's
+/** Reads the profile named `selector`, without a write or a lock: its stored credentials, through the providers this account's
  *  config publishes, and its model settings. Answers why when this machine
  *  has no such profile. */
-async function readProfile(directories: StartupDirectories, selector: string): Promise<SentProfile | string> {
-  const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, watch: false })
-  const config = runtimeConfig.snapshot().config
-  try {
-    publishCustomProvidersFromConfig(config)
-  } finally {
-    await runtimeConfig.dispose()
-  }
+export function readProfile(directories: StartupDirectories, selector: string): SentProfile | string {
+  const { config } = readConfigSnapshot(directories.userDataRoot)
+  publishCustomProvidersFromConfig(config)
   const manager = new AuthProfileManager({ userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, env: { FLYWHEEL_AUTH_PROFILE: selector }, config: () => config })
-  const profile = await manager.resolve()
+  const profile = manager.inspect()
   if (!profile.availableProfiles.some(({ id }) => id === profile.id)) {
     const names = profile.availableProfiles.map(({ displayName }) => displayName)
     return `This machine has no auth profile named ${selector}. Profiles here: ${names.length === 0 ? "none" : names.join(", ")}.`
@@ -178,16 +170,18 @@ async function readProfile(directories: StartupDirectories, selector: string): P
     if (status.accounts.length === 0) accounts.push({ kind: "singleton", providerId: status.providerId })
     for (const account of status.accounts) accounts.push({ kind: "subscription", providerId: status.providerId, instanceId: account.instanceId })
   }
-  return { displayName: profile.displayName, providers: [...keys, ...signIns], models: await readModelSettings(manager, accounts) }
+  return { displayName: profile.displayName, providers: [...keys, ...signIns], models: readModelSettings(profile.directory, accounts) }
 }
 
 /** Several saved accounts cannot name one account on the paired machine.
  *  Their shared provider default still travels. */
-async function readModelSettings(manager: AuthProfileManager, accounts: readonly AccessProviderAccountIdentity[]): Promise<ProfileModelSettings> {
-  const access = await manager.acquireAccess()
+function readModelSettings(directory: string, accounts: readonly AccessProviderAccountIdentity[]): ProfileModelSettings {
+  let profile: ReturnType<typeof openExistingContainedDirectory>
   try {
-    const preferences = await loadAndMigrateProviderModelPreferences(access, "", accounts, () => "", new Map(), "read-only")
-    if (preferences === undefined) return { kind: "unreadable", reason: "this machine could not read them" }
+    profile = openExistingContainedDirectory(dirname(directory), [basename(directory)], { noFollowBase: true })
+    // The default profile exists only in name until its first use.
+    if (profile === undefined) return { kind: "read", manualProviders: new Set(), providers: new Map() }
+    const preferences = readSavedProviderModelPreferences(profile, accounts)
     const byProvider = new Map<string, ProviderModelChoices[]>()
     for (const preference of preferences.accounts.values()) {
       const choices = { enabled: [...preference.enabled], disabled: [...preference.disabled], preferFreeRoutes: preference.preferFreeRoutes }
@@ -198,14 +192,20 @@ async function readModelSettings(manager: AuthProfileManager, accounts: readonly
   } catch (cause) {
     return { kind: "unreadable", reason: errorMessage(cause) }
   } finally {
-    access.close()
+    profile?.close()
   }
 }
 
+/** The project of `runtime` that a profile goes through when none is named:
+ *  the one that this terminal opened last there, else an open one, else the
+ *  first one. */
+export function projectToSendThrough(runtime: RemoteRuntimeSummary, selected: RemoteSelection | undefined): Placement | undefined {
+  const projects = projectPlacements(runtime)
+  return projects.find(({ id }) => selected?.runtimeId === runtime.runtimeId && selected.placementId === id) ?? projects.find(({ state }) => state === "live") ?? projects[0]
+}
+
 /** The paired machine and its project that the request names, or a sentence
- *  that says why there is none. With no `--project`, the project this
- *  terminal opened last on that machine, else its first open project, else
- *  its first one. */
+ *  that says why there is none. */
 async function chooseProject(client: RelayClient, request: SendRequest): Promise<{ readonly selection: RemoteSelection } | string> {
   if (client.snapshot().runtimes.length === 0) return "This terminal is not paired with a machine. To set one up, run `flywheel remote machines setup`."
   await presenceSettled(client)
@@ -225,7 +225,7 @@ async function chooseProject(client: RelayClient, request: SendRequest): Promise
   if (projects.length === 0) return `${runtime.label} has no project. Open or create a project on it first with \`flywheel --remote\`, then send the profile again.`
   const named = request.project
   const placement = named === undefined
-    ? projects.find(({ id }) => snapshot.selected?.runtimeId === runtime.runtimeId && snapshot.selected.placementId === id) ?? projects.find(({ state }) => state === "live") ?? projects[0]
+    ? projectToSendThrough(runtime, snapshot.selected)
     : /^\d+$/.test(named) ? projects[Number(named) - 1] : projects.find(({ projectLabel }) => projectLabel.toLowerCase() === named.toLowerCase())
   if (placement === undefined) return `${runtime.label} has no project ${named}. Its projects: ${projects.map(({ projectLabel }, index) => `${index + 1}. ${projectLabel}`).join(", ")}.`
   const selection = { runtimeId: runtime.runtimeId, placementId: placement.id }

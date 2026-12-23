@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { Redacted } from "effect"
+import { writeFileSync } from "node:fs"
 
-import { answerAskpass, type SshTerminal } from "../../../../../src/orchestration/modules/remote/terminal/ssh-run.js"
+import type { LauncherScope } from "../../../../../src/infra/process-supervisor.js"
+import type { OwnedProcess, OwnedProcessExit } from "../../../../../src/infra/supervision/launch/owned-subprocess.js"
+import { answerAskpass, runSsh, type SshTerminal } from "../../../../../src/orchestration/modules/remote/terminal/ssh-run.js"
+import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 
 /** The askpass channel of an SSH run (PI-REMOTE-037): requests that the
  *  askpass program writes to the request pipe, read here from memory. */
@@ -57,5 +61,59 @@ describe("the askpass channel", () => {
     const ended = new AbortController()
     ended.abort()
     expect(await answerAskpass(requests("\nPassword: \0"), io, async () => {}, ended.signal)).toBeUndefined()
+  })
+})
+
+/** A scope whose SSH takes its input and runs until it is ended, as a remote
+ *  command that waits for more input does. */
+function waitingSsh() {
+  const taken: string[] = []
+  const exit = Promise.withResolvers<OwnedProcessExit>()
+  const child = (overrides: Partial<OwnedProcess>): OwnedProcess => ({
+    pid: 7, token: "owned:ssh", stdin: undefined, stdout: undefined, stderr: undefined,
+    exited: Promise.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" }),
+    terminate() { return this.exited },
+    ...overrides,
+  })
+  const stdin: OwnedProcess["stdin"] = {
+    write: (chunk) => taken.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)),
+    flush: () => 0,
+    end: () => 0,
+    start: () => {},
+    ref: () => {},
+    unref: () => {},
+  }
+  const scope: LauncherScope = {
+    ...refusingLauncher,
+    async spawnOwned(command) {
+      if (command[0] === "mkfifo") {
+        // SSH asks nothing here, so an empty file stands for each pipe.
+        for (const pipe of command.slice(-2)) writeFileSync(pipe, "")
+        return child({})
+      }
+      return child({
+        stdin,
+        exited: exit.promise,
+        terminate() {
+          exit.resolve({ code: null, signal: "SIGTERM", statusOf: "payload", ownership: "surrendered" })
+          return exit.promise
+        },
+      })
+    },
+  }
+  return { scope, taken }
+}
+
+describe.skipIf(process.platform === "win32")("the input of an SSH run", () => {
+  test("ends the run with the input's own error when a later part cannot be read", async () => {
+    const ssh = waitingSsh()
+    const unreadable = new Error("a part could not be read")
+    async function* input() {
+      yield Redacted.make(encoder.encode("part 1"))
+      throw unreadable
+    }
+    const run = await runSsh(ssh.scope, { words: ["ssh", "box", "receive"], env: {}, stdin: input() }, terminal([]).io)
+    await expect(run.exited).rejects.toBe(unreadable)
+    expect(ssh.taken).toEqual(["part 1"])
   })
 })

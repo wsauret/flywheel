@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { AuthProfileIdSchema } from "../../infra/platform/auth-profile-id-schema.js"
-import { defineFact, factTypes } from "../../infra/substrate/facts/event-registry.js"
+import { defineFact, factTypes, type FactFolder } from "../../infra/substrate/facts/event-registry.js"
 import { RoleAssignmentSnapshotSchema } from "../../infra/providers/role-settings.js"
 
 /** The one aggregate that holds a workflow run's control and run facts. */
@@ -76,6 +76,10 @@ export const WorkflowRunFactSchemas = [
  * no control epoch, so they never prove or replace a control root. A run that
  * the agent-session conversion registered from a workflow written before
  * control facts existed holds only these facts. */
+export const WORKFLOW_RUN_FACT_FOLDERS: readonly FactFolder[] = [
+  { type: "workflow.run.registered", path: ["settings", "executionCwd"] },
+  { type: "workflow.run.settings.updated", path: ["settings", "executionCwd"] },
+]
 export const WORKFLOW_RUN_FACT_TYPES = factTypes(WorkflowRunFactSchemas)
 const WorkflowRunFactSchema = Schema.Union(WorkflowRunFactSchemas)
 export type WorkflowRunFact = typeof WorkflowRunFactSchema.Type

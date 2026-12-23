@@ -160,7 +160,7 @@ From the terminal of the machine that holds an auth profile, a person sends that
 
 ## PI-REMOTE-037: A person sets up another machine from their own computer
 
-From their own computer, a person sets up another machine with one command. Enter means yes at every yes or no question, and other questions say what it does. Given the SSH command, it installs this computer's release there when needed and pairs, with nothing typed there. Without SSH, it shows what to run there and asks for the link shown there. Enter keeps an existing project or, without one, skips project work. With a project, setup prepares its repository and offers to send a profile and open the project. Without one, it can send account settings over SSH.
+From their own computer, a person sets up another machine with one command. Given the SSH command, it installs this computer's release there when needed and pairs, with nothing typed there. Without SSH, it shows what to run there and asks for the link shown there. One question then decides the rest: clone the local environment or start fresh. Every question says what Enter does, and Enter always goes forward. At the end the project opens.
 
 ## PI-REMOTE-038: A profile send with no person at the terminal sends what it can
 
@@ -168,20 +168,40 @@ When nobody can answer at the terminal, a profile send still copies API keys and
 
 ## PI-REMOTE-039: Setup signs the machine in to GitHub with its own grant
 
-When the machine could not read a GitHub repository and the person gave the SSH command, setup offers to sign the machine in to GitHub. It installs GitHub's command-line program there when needed and shows the one-time code. It opens the device page in this computer's browser, sets git on the machine to use the sign-in, and clones again. The machine gets its own grant, and no token of this computer is read or sent.
+Over SSH, setup signs the machine in to GitHub before anything is copied or cloned, also when no repository follows. It installs GitHub's command-line program there when needed, shows the one-time code, and opens the device page in this computer's browser. Git on the machine then reaches private GitHub repositories, whether a remote names the web address or SSH. No token or SSH key of this computer is read or sent. The person can skip the sign-in.
 
 ## PI-REMOTE-040: An agent can run setup with no terminal
 
-With no terminal, setup asks nothing, so an agent can run it and the person can approve sign-ins in the browser. Setup runs the repository's commands over SSH. Only the private file option sends private repository files. Only the profile option sends a profile and Flywheel settings. Setup answers the other questions with their defaults. A question with no default stops setup with the option or input it needs. A question that SSH asks also stops setup. Setup never opens the project, and it says how to open it.
+With no terminal, setup asks nothing, so an agent can run it and the person can approve sign-ins in the browser. A flag names the project to clone, and setup never guesses one. Without that flag, setup starts fresh. Private files stay unless their own flag allows them. A question that SSH asks stops setup, as does a missing input, with a line that names it. Setup never opens the project, and it says how to open it.
 
-## PI-REMOTE-044: Setup prepares a new or existing repository
+## PI-REMOTE-044: Setup prepares the repository on the machine
 
-Over SSH, setup reuses an existing project for the named repository instead of cloning it again. It asks once before it runs the commands the repository declares for mise and direnv. Enter installs the tools, loads each environment, and makes the tools available to agent commands. If a tool fails, setup shows what failed and continues. Without SSH, setup shows the command to run on the machine. Setup skips this work for a project without a repository.
+Over SSH, setup runs the commands that the project declares for mise and direnv, installs its tools, loads each environment, and makes the tools available to agent commands. The person saw this before they started a clone. A fresh start reuses an existing project for the named repository instead of cloning it again. If a tool fails, setup shows what failed and continues. Without SSH, setup shows the command to run on the machine.
 
-## PI-REMOTE-045: Private repository files travel only with consent
+## PI-REMOTE-045: Private files travel only with consent
 
-From a matching local clone, setup lists the ignored environment files and the files they name for copying. Inside the clone, setup copies only ignored files outside generated directories. It shows paths, never contents. One answer permits the copy over SSH, and Enter means yes. The copies are private to the account. Paths inside the clone point into the machine's clone. Other paths under this computer's home point into the machine's home. This includes directories and paths that do not exist yet.
+Before a clone starts, setup lists each private file by path: untracked environment files and the files they name. It never shows contents. Starting the clone sends exactly those, and with no terminal only their own flag does. One that appears later stays here, and setup names it. AWS credentials always stay. The copies are private to the account. Paths inside the project point into the machine's project, and other paths under this computer's home point into the machine's home, also for files that do not exist yet.
 
-## PI-REMOTE-046: Setup offers to copy Flywheel settings
+## PI-REMOTE-046: The account travels with a clone
 
-Setup offers to send MCP settings and static keys, skills and memory over SSH. Enter sends them, including project skills and memory from a matching clone. Setup keeps existing items and fills missing keys for matching settings. It omits literal server environment values and names the variables to set on the machine. Only a server that needs authentication starts a sign-in there. The browser on this computer completes it without a paste. The person can skip a sign-in. Setup reports each result and says how to finish a missed sign-in later.
+A clone sends the Flywheel settings, tool servers, claude.ai connector choices, skills, memory, instructions, git name and email, and AWS profiles, never AWS credentials. It sends each auth profile that the project's chats use, with the same default. Existing items on the machine stay. A copied chat keeps its profile, also when the person renamed or replaced that profile here. Settings that belong to one computer never leave it. Setup omits literal server environment values and names the variables to set. Each sign-in is made again there from this computer's browser, and the person can skip one until later.
+
+## PI-REMOTE-047: A person clones their local environment to a machine
+
+A clone copies one project and the account around it, so that the person goes on there as here. Setup lists this computer's projects from any folder. Enter takes the one that holds the current folder, else the last used one. Before anything leaves, setup shows the project, its size, the profiles, and the private files, and asks once to start. No yes or no question follows. Sign-ins come before the upload. Where a paid account would replace a free-plan account on the machine, the free one stays, and setup names the command that replaces it.
+
+## PI-REMOTE-048: A cloned project arrives as it is on this computer
+
+The machine gets the project at the same place under its home: uncommitted and ignored files, branches, stashes, and all chats with their files. Folders that tools rebuild, other worktrees, system metadata, and credentials in Git settings stay behind. A chat opens and continues in the project's new folder. A folder that already exists there is never changed, and setup says so. This computer's project and chats stay as they are.
+
+## PI-REMOTE-049: Cloned work waits for the person
+
+Every chat, agent, and workflow that works or waits when the clone is made goes on here. In the clone it rests as interrupted, and nothing continues until the person resumes it. Commands that run here do not appear there.
+
+## PI-REMOTE-050: An upload shows its progress and survives a stop
+
+An upload shows the part, the percent, the sizes, the speed, and the time left, from what the machine received. A terminal redraws one line, and other output gets a plain line now and then. After a stop, the next setup continues with the same copy at the first part that is missing. It also tries again to place each item that had no place there. The project appears on the machine only when it is complete. Temporary copies go away at the end. The next setup removes one that nobody continued for three days.
+
+## PI-REMOTE-051: A fresh start sends nothing from this computer
+
+A fresh start installs Flywheel, signs the machine in to GitHub, and asks for a repository to clone there. Enter skips the repository. It then installs the repository's tools. It sends nothing from this computer unless a flag names it.

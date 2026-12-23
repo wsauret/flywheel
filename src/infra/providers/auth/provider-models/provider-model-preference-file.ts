@@ -20,7 +20,7 @@ export interface PreferenceFile {
 }
 
 /** Only absence permits an import. A refused current file must never reveal older choices. */
-export function readPreferenceFile(access: AuthProfileAccess): PreferenceFile | undefined {
+export function readPreferenceFile(access: Pick<AuthProfileAccess, "readFile">): PreferenceFile | undefined {
   for (const name of PROVIDER_MODEL_PREFERENCE_FILES) {
     try {
       const bytes = access.readFile(name, MAX_BYTES);

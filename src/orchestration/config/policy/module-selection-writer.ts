@@ -169,54 +169,68 @@ type RetiredModuleConfig = ReturnType<typeof installedRetiredModuleConfig>[numbe
 
 function retiredField(setting: RetiredModuleConfig): string { return `${setting.section}.${setting.key}`; }
 
+interface ConvertedModules {
+  readonly text: string;
+  /** One user-visible sentence when the file stated both authorities. */
+  readonly notice?: string;
+}
+
+/** `source` with every retired capability authority replaced by the module selection it states. Text that states
+ *  no retired authority comes back unchanged. Throws for a selection that cannot be used or a retired form that cannot
+ *  be removed exactly. */
+export function convertCapabilityModules(source: string): ConvertedModules {
+  const parsed: unknown = source.length > 0 ? Bun.TOML.parse(source) : {};
+  if (!isRecord(parsed)) throw new ConfigWriteError("flywheel.toml must contain a TOML table");
+  const hasRetiredSelection = Object.hasOwn(parsed, "modules") || Object.hasOwn(parsed, "capability_modules");
+  const hasDisabledSelection = Object.hasOwn(parsed, "disabled_modules");
+  const hasLegacyFeatures = Object.hasOwn(parsed, "features");
+  if (Object.hasOwn(parsed, "enabled_modules") && (hasLegacyFeatures || hasRetiredSelection)) throw new ConfigWriteError('flywheel.toml cannot state "enabled_modules" with a retired module selection');
+  if (hasDisabledSelection && hasRetiredSelection) {
+    throw new ConfigWriteError('flywheel.toml cannot state both "disabled_modules" and retired module selection');
+  }
+  if (hasDisabledSelection && hasLegacyFeatures) {
+    throw new ConfigWriteError('flywheel.toml cannot state both "disabled_modules" and legacy "features"');
+  }
+  if (hasRetiredSelection && hasLegacyFeatures) {
+    throw new ConfigWriteError('flywheel.toml cannot state both "modules" and legacy "features"');
+  }
+  const retired = installedRetiredModuleConfig().map((setting) => ({ setting, state: statedRetiredOptOut(parsed, setting) }));
+  const invalid = retired.find(({ state }) => state === "invalid");
+  if (invalid) throw new ConfigWriteError(`Invalid obsolete config value "${retiredField(invalid.setting)}": expected a Boolean`);
+  const profileSwitches = retiredProfileSwitches(parsed);
+  if (!hasRetiredSelection && !hasLegacyFeatures && !statesNonCanonicalEnabledModules(parsed) && profileSwitches.length === 0 && retired.every(({ state }) => state === "absent")) {
+    const normalized = moduleSelectionFromConfig(parsed);
+    if (!normalized.ok) throw new ConfigWriteError(normalized.error);
+    return { text: source };
+  }
+  let selection = moduleSelectionFromConfig(parsed);
+  if (!selection.ok) throw new ConfigWriteError(selection.error);
+  const optedOut = new Set(retired.flatMap(({ setting, state }) => state === "disabled" ? [setting.moduleId] : []));
+  if (optedOut.size > 0 && !hasRetiredSelection && !hasLegacyFeatures && !hasDisabledSelection) {
+    selection = normalizeModuleSelection(selection.moduleIds.filter((id) => !optedOut.has(id)));
+    if (!selection.ok) throw new ConfigWriteError(selection.error);
+  }
+  let next = patchModuleSelection(source, selection.moduleIds);
+  if (hasLegacyFeatures) next = removeRootAssignment(next, "features");
+  const notices: string[] = [];
+  for (const { setting, state } of retired) {
+    if (state === "absent") continue;
+    const field = retiredField(setting);
+    const removed = removeRetiredOptOut(next, setting);
+    if (removed === undefined || statesRetiredAuthority(removed, setting)) throw new ConfigWriteError(`flywheel.toml states the obsolete ${field} in a form Flywheel cannot remove exactly; the module selection decides ${setting.label}, so delete that field by hand.`);
+    next = removed;
+    if (hasRetiredSelection || hasDisabledSelection) notices.push(`flywheel.toml stated a module selection and the obsolete ${field}; the module selection decides ${setting.label} and the obsolete field was removed.`);
+  }
+  return notices.length === 0 ? { text: next } : { text: next, notice: notices.join(" ") };
+}
+
 /** Migrates every retired capability authority in one global-lock commit. */
 export async function migrateCapabilityModules(options: UpdateModelSelectionOptions): Promise<ModuleMigration> {
   let notice: string | undefined;
   const write = await updateConfigTextAwaited((source) => {
-    const parsed: unknown = source.length > 0 ? Bun.TOML.parse(source) : {};
-    if (!isRecord(parsed)) throw new ConfigWriteError("flywheel.toml must contain a TOML table");
-    const hasRetiredSelection = Object.hasOwn(parsed, "modules") || Object.hasOwn(parsed, "capability_modules");
-    const hasDisabledSelection = Object.hasOwn(parsed, "disabled_modules");
-    const hasLegacyFeatures = Object.hasOwn(parsed, "features");
-    if (Object.hasOwn(parsed, "enabled_modules") && (hasLegacyFeatures || hasRetiredSelection)) throw new ConfigWriteError('flywheel.toml cannot state "enabled_modules" with a retired module selection');
-    if (hasDisabledSelection && hasRetiredSelection) {
-      throw new ConfigWriteError('flywheel.toml cannot state both "disabled_modules" and retired module selection');
-    }
-    if (hasDisabledSelection && hasLegacyFeatures) {
-      throw new ConfigWriteError('flywheel.toml cannot state both "disabled_modules" and legacy "features"');
-    }
-    if (hasRetiredSelection && hasLegacyFeatures) {
-      throw new ConfigWriteError('flywheel.toml cannot state both "modules" and legacy "features"');
-    }
-    const retired = installedRetiredModuleConfig().map((setting) => ({ setting, state: statedRetiredOptOut(parsed, setting) }));
-    const invalid = retired.find(({ state }) => state === "invalid");
-    if (invalid) throw new ConfigWriteError(`Invalid obsolete config value "${retiredField(invalid.setting)}": expected a Boolean`);
-    const profileSwitches = retiredProfileSwitches(parsed);
-    if (!hasRetiredSelection && !hasLegacyFeatures && !statesNonCanonicalEnabledModules(parsed) && profileSwitches.length === 0 && retired.every(({ state }) => state === "absent")) {
-      const normalized = moduleSelectionFromConfig(parsed);
-      if (!normalized.ok) throw new ConfigWriteError(normalized.error);
-      return source;
-    }
-    let selection = moduleSelectionFromConfig(parsed);
-    if (!selection.ok) throw new ConfigWriteError(selection.error);
-    const optedOut = new Set(retired.flatMap(({ setting, state }) => state === "disabled" ? [setting.moduleId] : []));
-    if (optedOut.size > 0 && !hasRetiredSelection && !hasLegacyFeatures && !hasDisabledSelection) {
-      selection = normalizeModuleSelection(selection.moduleIds.filter((id) => !optedOut.has(id)));
-      if (!selection.ok) throw new ConfigWriteError(selection.error);
-    }
-    let next = patchModuleSelection(source, selection.moduleIds);
-    if (hasLegacyFeatures) next = removeRootAssignment(next, "features");
-    const notices: string[] = [];
-    for (const { setting, state } of retired) {
-      if (state === "absent") continue;
-      const field = retiredField(setting);
-      const removed = removeRetiredOptOut(next, setting);
-      if (removed === undefined || statesRetiredAuthority(removed, setting)) throw new ConfigWriteError(`flywheel.toml states the obsolete ${field} in a form Flywheel cannot remove exactly; the module selection decides ${setting.label}, so delete that field by hand.`);
-      next = removed;
-      if (hasRetiredSelection || hasDisabledSelection) notices.push(`flywheel.toml stated a module selection and the obsolete ${field}; the module selection decides ${setting.label} and the obsolete field was removed.`);
-    }
-    if (notices.length > 0) notice = notices.join(" ");
-    return next;
+    const converted = convertCapabilityModules(source);
+    notice = converted.notice;
+    return converted.text;
   }, options);
   return notice === undefined || !write.ok ? { write } : { write, notice };
 }

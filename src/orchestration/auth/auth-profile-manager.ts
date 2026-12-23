@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { AuthProfileStore, findLogicalAuthProfile, type AuthProfileAccess, type AuthProfileDescriptor, type AuthProfileInspection, type AuthProfileOperation, type AuthProfilePreRemove } from "../../infra/providers/auth/store/auth-profile-store.js";
+import { AUTH_STORE_FILE } from "../../infra/providers/auth/store/auth-store-types.js";
 import type { AuthProfileRetirements } from "../../infra/providers/auth/store/auth-profile-retirements.js";
 import { authProfileId } from "../../infra/platform/auth-profile-id.js";
 import { authDir, globalConfigFile, requireAuthProfileDisplayName, requireAuthProfileId } from "../../infra/platform/files/paths.js";
@@ -12,6 +13,7 @@ import { migrateRootProviderSettings, removeAuthProjectProfile, retireAuthProfil
 
 const DEFAULT_PROFILE = "default";
 const AUTH_PROFILE_ENV = "FLYWHEEL_AUTH_PROFILE";
+const MAX_AUTH_STORE_BYTES = 16 * 1024 * 1024;
 
 type AuthProfileSource = "environment" | "project" | "sticky" | "default";
 
@@ -133,6 +135,38 @@ export class AuthProfileManager {
       operation.create(id, displayName).close();
       return id;
     });
+  }
+
+  /** Makes the profile that another computer names by `id` resolve in this account, so that a chat copied from there keeps
+   *  its profile, and answers its id here. The profile with that id is the one, and it takes the sent display name while it
+   *  holds no saved account and the name is free. Else the profile that shows the name takes the id as a retired one, and
+   *  with neither, this creates the profile. Each id in `retired`, which the other computer moved to that profile, resolves
+   *  to it too, unless a profile here with a saved account has that id. */
+  async adopt({ id: reference, displayName }: AuthProfileDescriptor, retired: readonly string[]): Promise<string> {
+    const sent = requireAuthProfileId(reference);
+    requireAuthProfileDisplayName(displayName);
+    const adopted = await this.#store.withOperation((operation) => {
+      const profiles = operation.list();
+      const id = operation.retirements()[sent] ?? sent;
+      const named = profiles.find((profile) => profile.displayName.toLowerCase() === displayName.toLowerCase());
+      if (profiles.some((profile) => profile.id === id)) {
+        if (named === undefined && holdsNoAccount(operation, id)) operation.rename(id, displayName);
+        return id;
+      }
+      if (named === undefined) operation.create(sent, displayName).close();
+      else operation.retire(sent, named.id);
+      return named?.id ?? sent;
+    });
+    for (const id of retired.map(requireAuthProfileId)) {
+      const replaced = await this.#store.withOperation((operation) => {
+        if (id === adopted || operation.retirements()[id] !== undefined) return false;
+        if (operation.list().some((profile) => profile.id === id)) return holdsNoAccount(operation, id);
+        operation.retire(id, adopted);
+        return false;
+      });
+      if (replaced) await this.delete(id, undefined, adopted);
+    }
+    return adopted;
   }
 
   async select(reference: string): Promise<void> {
@@ -297,6 +331,21 @@ export function selectedAuthProfile(profiles: readonly AuthProfileDescriptor[], 
 function resolveEnvironmentProfile(selector: string, profiles: readonly AuthProfileDescriptor[], retirements: AuthProfileRetirements): AuthProfileDescriptor {
   const id = authProfileId(selector);
   return selectedAuthProfile(profiles, retirements[selector] ?? selector) ?? profiles.find((profile) => profile.id === retirements[id]) ?? { id, displayName: selector };
+}
+
+/** Whether the stored profile `id` holds no saved account. A file that cannot be read can hold one. */
+function holdsNoAccount(operation: AuthProfileOperation, id: string): boolean {
+  const access = operation.open(id);
+  if (access === undefined) return true;
+  try {
+    const bytes = access.readFile(AUTH_STORE_FILE, MAX_AUTH_STORE_BYTES);
+    const store: unknown = bytes === undefined ? {} : JSON.parse(bytes.toString("utf8"));
+    return isRecord(store) && Object.values(store).every((accounts) => Array.isArray(accounts) && accounts.length === 0);
+  } catch {
+    return false;
+  } finally {
+    access.close();
+  }
 }
 
 function displayNameOf(profiles: readonly AuthProfileDescriptor[], id: string): string {

@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { AuthProfileIdSchema } from "../../../infra/platform/auth-profile-id-schema.js"
-import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
+import { defineFact, type FactFolder } from "../../../infra/substrate/facts/event-registry.js"
 import { CanonicalDirectorySchema, RoleAssignmentEntryV1Schema, RoleAssignmentsV1Schema, RoleAssignmentEntrySchema, RoleAssignmentsSchema, HistoricalRoleAssignmentSnapshotSchema, ReplayedSessionSchema, SalvagedSessionSchema, SessionSchema, recoverRoleAssignmentSnapshot, type ReplayedSession, type RoleSettingEntry, type RoleSettings, type SalvagedSession, type Session } from "./schemas.js"
 import { normalizeRoleAssignments } from "../../config/retired-config-names.js"
 import { RoleAssignmentSnapshotSchema, RoleSettingEntrySchema } from "../../../infra/providers/role-settings.js"
@@ -237,6 +237,12 @@ const SessionRepresentationRetiredSchema = defineFact({
     recovery: Schema.Array(Schema.Struct({ kind: Schema.Literal("unreadable-control"), position: Schema.Int })),
   }),
 })
+
+export const SESSION_FACT_FOLDERS: readonly FactFolder[] = [
+  { type: "session.created", path: ["executionCwd"] },
+  { type: "session.execution_cwd.updated", path: ["executionCwd"] },
+  { type: "chat.execution_directory.moved", path: ["moves", "*", "directory"] },
+]
 
 export const SessionMetadataFactSchemas = [
   SessionCreatedV5Schema,

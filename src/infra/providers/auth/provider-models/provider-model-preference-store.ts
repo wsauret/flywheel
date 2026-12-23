@@ -36,6 +36,12 @@ export function readProviderModelPreferences(
   return decode(readPreferenceFile(access), offeringIndexes);
 }
 
+/** The saved choices for a command that only reads the profile. A legacy file
+ *  converts against `currentAccounts` in memory, with no lock and no write. */
+export function readSavedProviderModelPreferences(profile: Pick<AuthProfileAccess, "readFile">, currentAccounts: Accounts): ProviderModelPreferences {
+  return decode(readPreferenceFile(profile), new Map(), currentAccounts);
+}
+
 /** A change of authority invalidates a pending edit even if the imported bytes were identical. */
 export function providerModelPreferencesRevision(access: AuthProfileAccess): string {
   return preferenceRevision(readPreferenceFile(access));

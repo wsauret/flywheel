@@ -6,13 +6,16 @@
  *  `src/cli/`. The module borrows a shipped module id, because the account
  *  config names modules only in the shipped vocabulary. */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import type { StartupDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { canonicalDirectory, type StartupDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
+import { accountEventStoreDbFile, resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
+import { createRuntimeEventStore } from "../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createPersistentProcessManager } from "../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import type { LauncherContext } from "../../../src/infra/process-supervisor.js"
 import { isSubcommand, subcommandDispatch, SUBCOMMANDS, type SubcommandDispatch } from "../../../src/cli/subcommands.js"
+import { createAccountProjectRegistry } from "../../../src/orchestration/app-service/account/account-project-registry.js"
 import type { FirstPartyModule } from "../../../src/orchestration/module-contract/module-catalog.js"
 import type { CliCommandContext, CommandProcessResources } from "../../../src/orchestration/module-contract/cli-contribution.js"
 import { temporaryDirectories, testDirectories } from "../../helpers/directories.js"
@@ -40,13 +43,18 @@ const probeModule = {
 
 const accountHomes = temporaryDirectories()
 
-/** A project whose account config turns off the modules `disabled` names. */
-function projectDisabling(...disabled: string[]): StartupDirectories {
-  const accountHome = accountHomes("flywheel-module-noun-")
+/** A project whose account config is `config`. */
+function projectWith(config: string): StartupDirectories {
+  const accountHome = canonicalDirectory(accountHomes("flywheel-module-noun-"), "account home")
   const userDataRoot = join(accountHome, ".flywheel")
   mkdirSync(userDataRoot, { recursive: true })
-  writeFileSync(join(userDataRoot, "flywheel.toml"), `disabled_modules = [${disabled.map((id) => `"${id}"`).join(", ")}]\n`)
+  writeFileSync(join(userDataRoot, "flywheel.toml"), config)
   return { ...testDirectories("/scratch/probe-project"), accountHome, userDataRoot }
+}
+
+/** A project whose account config turns off the modules `disabled` names. */
+function projectDisabling(...disabled: string[]): StartupDirectories {
+  return projectWith(`disabled_modules = [${disabled.map((id) => `"${id}"`).join(", ")}]\n`)
 }
 
 /** The dispatcher of `flywheel probe` over the synthetic catalog. */
@@ -189,5 +197,68 @@ describe("a shipped module noun", () => {
 
     expect(errors).toEqual([`The ${module} module is off for this project.`])
     expect(process.exitCode).toBe(2)
+  })
+
+  it.each([
+    ["the retired module list", 'modules = ["skills"]\n'],
+    ["a retired opt-out", "[self_improvement]\nenabled = false\n"],
+  ])("reads the selection that %s states, and leaves the file as it is", async (_state, config) => {
+    const directories = projectWith(config)
+    const dispatch = await subcommandDispatch("memory") ?? expect.unreachable("the learning module declares the memory noun")
+    await dispatch(["show"], directories, launcher, resources)
+
+    expect(errors).toEqual(["The learning module is off for this project."])
+    expect(readFileSync(join(directories.userDataRoot, "flywheel.toml"), "utf8")).toBe(config)
+  })
+
+  it("names a selection that it cannot use before it runs a verb on the default modules", async () => {
+    await (await probeDispatch())(["ping"], projectWith('disabled_modules = ["telepathy"]\n'), launcher, resources)
+
+    expect(errors).toEqual(['flywheel.toml disabled_modules contains unknown id "telepathy". Flywheel uses the default modules until you fix it.'])
+    expect(invocations).toHaveLength(1)
+  })
+
+  // An older release can serve this computer from the same files while setup
+  // runs, so setup leaves every shape that this release would convert.
+  it.each([
+    ["root roles", '[roles.chat]\nmodel = "claude-opus-5"\n'],
+    ["a module list", 'modules = ["remote", "mcp"]\n'],
+    ["a profile name with a capital letter", '[profiles.Work.roles.chat]\nmodel = "claude-opus-5"\n'],
+    ["a retired opt-out", "[self_improvement]\nenabled = false\n"],
+  ])("sets up another machine without a change to this account's config with %s, its profiles or its stores", async (_state, config) => {
+    const directories = projectWith(config)
+    const projectRoot = join(directories.accountHome, "app")
+    const profile = join(directories.userDataRoot, "auth", "profiles", "Work")
+    mkdirSync(profile, { recursive: true, mode: 0o700 })
+    writeFileSync(join(profile, "profile.json"), '{"displayName":"Work"}')
+    const projectStore = resolveEventStoreDbFile(projectRoot)
+    mkdirSync(dirname(projectStore), { recursive: true })
+    await createRuntimeEventStore(projectStore).close()
+    const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
+    await registry.record({ projectRoot, label: "app", lastAttachedAt: 1 })
+    await registry.dispose()
+    const files = [
+      join(directories.userDataRoot, "flywheel.toml"),
+      ...[join(directories.userDataRoot, "auth"), dirname(accountEventStoreDbFile(directories.userDataRoot)), dirname(projectStore)]
+        .flatMap((folder) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name))),
+    ]
+    const contents = () => files.map((file) => [file, readFileSync(file).toString("base64")])
+    const before = contents()
+    const dispatch = await subcommandDispatch("remote") ?? expect.unreachable("the remote module declares the remote noun")
+
+    const shown: string[] = []
+    const show = (text: string | Uint8Array): boolean => shown.push(String(text)) > 0
+    const outputs = [spyOn(process.stdout, "write").mockImplementation(show), spyOn(process.stderr, "write").mockImplementation(show), spyOn(console, "log").mockImplementation(show)]
+    try {
+      await dispatch(["machines", "setup", "--help"], directories, launcher, resources)
+      expect(process.exitCode).toBe(originalExitCode)
+      await dispatch(["machines", "setup", "--clone", "app", "--profile", "work", "ssh", "box.invalid"], directories, launcher, resources)
+    } finally {
+      for (const output of outputs) output.mockRestore()
+    }
+
+    // The clone read the project and the profile here, and ended where it would start SSH.
+    expect(shown.join("")).toContain("Setup could not pair with the machine over SSH.")
+    expect(contents()).toEqual(before)
   })
 })

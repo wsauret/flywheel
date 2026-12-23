@@ -42,7 +42,7 @@ function machine(authorizeUri: string, address: string) {
     },
     start: async (command, terminal, stdin) => {
       commands.push(command)
-      const body = stdin === undefined ? "" : new TextDecoder().decode(Redacted.value(stdin))
+      const body = !Redacted.isRedacted(stdin) ? "" : new TextDecoder().decode(Redacted.value(stdin))
       inputs.push(body)
       terminal.say("raw secret diagnostic")
       if (command.includes("mcp login")) {

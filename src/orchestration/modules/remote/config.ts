@@ -8,4 +8,6 @@ const RemoteConfigSchema = Schema.Struct({
 export const remoteConfigSection = {
   key: "remote", schema: RemoteConfigSchema, owner: "Remote access",
   applications: [{ mode: "next-use", path: [] }], protocolExposure: "ui-safe",
+  // Whether a laptop stays awake says nothing about the machine that it sets up.
+  machineOnly: true,
 } as const satisfies ModuleConfigSection<typeof RemoteConfigSchema>

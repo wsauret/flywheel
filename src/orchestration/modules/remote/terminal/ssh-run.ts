@@ -13,8 +13,13 @@ export interface SshCommand {
   readonly words: readonly string[]
   readonly env: { readonly [name: string]: string }
   /** Private input to the remote command. SSH questions use the separate askpass pipes. */
-  readonly stdin?: Redacted.Redacted<Uint8Array>
+  readonly stdin?: SshInput
 }
+
+/** The whole private input, or its parts in order. SSH takes each part
+ *  before the next one is read, so an input of any size holds one part in
+ *  memory, and a part can wait for what the remote command answers. */
+type SshInput = Redacted.Redacted<Uint8Array> | AsyncIterable<Redacted.Redacted<Uint8Array>>
 
 /** What one run of the person's SSH command reaches on this computer's terminal. */
 export interface SshTerminal {
@@ -35,7 +40,8 @@ export interface SshRun {
   /** Settles with SSH's exit status once it ends: the remote command's
    *  status, or 255 when SSH itself failed. Null when a signal ended it.
    *  Rejects with the rejection of `ask` when the person refused a question,
-   *  which ends the run. Never waits for a question that is still open. */
+   *  or with the error of an input that could not be read or sent whole, and
+   *  each of them ends the run. Never waits for a question that is still open. */
   readonly exited: Promise<number | null>
   /** Ends SSH, and with it the remote command, unless it has ended. Never rejects. */
   end(): Promise<void>
@@ -102,12 +108,15 @@ export async function runSsh(scope: LauncherScope, command: SshCommand, terminal
   const streams = Promise.all([readLines(child.stdout, terminal.output), readLines(child.stderr, terminal.say), (async () => {
     if (command.stdin === undefined || child.stdin === undefined) return
     try {
-      child.stdin.write(Redacted.value(command.stdin))
+      await writeInput(child.stdin, command.stdin, child.exited)
       await child.stdin.end()
     } catch (cause) {
       // A failed SSH command can close its pipe before a large transfer drains.
       // Prefer its status, but never count an incomplete write as success.
-      if (errnoCode(cause) !== "EPIPE" || (await child.exited).code === 0) throw cause
+      if (errnoCode(cause) === "EPIPE" && (await child.exited).code !== 0) return
+      // The remote command waits for the rest of an input that failed here.
+      await child.terminate()
+      throw cause
     }
   })()])
   void streams.catch(() => {})
@@ -134,6 +143,24 @@ export async function runSsh(scope: LauncherScope, command: SshCommand, terminal
       await exited.catch(() => {})
     },
   }
+}
+
+/** Writes `input` and waits for the pipe to take each part. An input in
+ *  parts can wait for an answer that never comes once SSH has `exited`, so
+ *  that ends it. One race covers all parts: a race for each part would keep
+ *  every part in memory until SSH ends. */
+async function writeInput(pipe: Pick<Bun.FileSink, "write" | "flush">, input: SshInput, exited: Promise<unknown>): Promise<void> {
+  if (Redacted.isRedacted(input)) {
+    pipe.write(Redacted.value(input))
+    return
+  }
+  const pour = async (): Promise<void> => {
+    for await (const part of input) {
+      pipe.write(Redacted.value(part))
+      await pipe.flush()
+    }
+  }
+  await Promise.race([pour(), exited])
 }
 
 /** The askpass program. SSH runs it with the question as its argument, sets

@@ -97,6 +97,10 @@ interface ProjectStateStartup {
   readonly directories: ProjectDirectories
   readonly executionCwd: string
   readonly dbFile?: string
+  /** The store is a copy that opens in another folder next. A recovery then
+   *  repairs conversations only: file changes and usage that were not settled
+   *  stay for that open, which has the files and accounts that they name. */
+  readonly keepsOperations?: true
 }
 
 /** The state Worker's whole session composition, in the two steps its store
@@ -224,12 +228,14 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
           return { ...lease, async release() { await lease.release(); await authority.settled() } }
         },
       }
-      await recoverSessionUsageSettlements(usage, createSessionUsageSettlement(usage))
-      const pendingFiles = await loadSessionPendingFileMutations(projectionReader, sessionId)
-      errors.push(...pendingFiles.unreadableCells.map((cell) => new Error(`File mutation ${cell.key}: ${cell.reason}`)))
-      const reconcileErrors = await reconcilePendingFileMutations({ sessionId, store: projectionReader, writer, initial: pendingFiles })
-      for (const error of reconcileErrors) if (isStorageFailure(error)) throw error
-      errors.push(...reconcileErrors)
+      if (!input.keepsOperations) {
+        await recoverSessionUsageSettlements(usage, createSessionUsageSettlement(usage))
+        const pendingFiles = await loadSessionPendingFileMutations(projectionReader, sessionId)
+        errors.push(...pendingFiles.unreadableCells.map((cell) => new Error(`File mutation ${cell.key}: ${cell.reason}`)))
+        const reconcileErrors = await reconcilePendingFileMutations({ sessionId, store: projectionReader, writer, initial: pendingFiles })
+        for (const error of reconcileErrors) if (isStorageFailure(error)) throw error
+        errors.push(...reconcileErrors)
+      }
       if (!workflow) {
         const recovery = continues && !onUse && !pendingDeletion && errors.length === 0 && row ? await continuedWork(row) : undefined
         // A damaged page of a saved fold repeats the conversation repairs
