@@ -79,9 +79,15 @@ export interface WorkflowModelSettingsCache {
   pendingLabel(run: WorkflowModelSettingsRun | null | undefined, definitionId: string | undefined): string | undefined
 }
 
+/** The cache with the read that a card's first frame needs before it asks. */
+export interface WorkflowModelSettingsReader extends WorkflowModelSettingsCache {
+  /** Reads the run's settings unless they already answer for its detail. */
+  ensure(run: WorkflowModelSettingsRun): void
+}
+
 /** A cache over `client`. `track` runs on each read and `changed` after each
  *  read lands, so a client's reactive owner reads the pair again. */
-export function createWorkflowModelSettingsCache(client: Pick<RuntimeClient, "query">, signal: { readonly track: () => void; readonly changed: () => void }): WorkflowModelSettingsCache {
+export function createWorkflowModelSettingsCache(client: Pick<RuntimeClient, "query">, signal: { readonly track: () => void; readonly changed: () => void }): WorkflowModelSettingsReader {
   // Each run's newest read: the detail it answers for, and the settings of
   // the last read that landed, which stay while a newer read is out. A reply
   // to a read that a newer one replaced is dropped, and a failed read leaves
@@ -99,12 +105,16 @@ export function createWorkflowModelSettingsCache(client: Pick<RuntimeClient, "qu
       if (held.get(workflowId) === entry) entry.key = undefined
     })
   }
+  function ensure(run: WorkflowModelSettingsRun): void {
+    const key = JSON.stringify([run.roleAssignments, run.auth === null ? null : catalogRevision(run.auth)])
+    if (held.get(run.workflowId)?.key !== key) read(run.workflowId, key)
+  }
   return {
+    ensure,
     pendingLabel(run, definitionId) {
       if (!run || definitionId === undefined) return undefined
       signal.track()
-      const key = JSON.stringify([run.roleAssignments, run.auth === null ? null : catalogRevision(run.auth)])
-      if (held.get(run.workflowId)?.key !== key) read(run.workflowId, key)
+      ensure(run)
       const row = held.get(run.workflowId)?.settings?.records.get(definitionId)
       return row === undefined ? undefined : workflowModelLabel(row)
     },

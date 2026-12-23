@@ -1,11 +1,12 @@
 import type { JSX } from "solid-js"
 import type { LaunchModalRoute } from "../infra/update/distribution/launch-state.js"
 import type { AgentGroupBlock } from "../infra/substrate/events/output-blocks.js"
+import type { TranscriptChange } from "../protocol/client/chat/transcript/transcript-store.js"
 import type { RuntimeClient, SessionRow } from "../protocol/runtime/app-service-types.js"
 import type { ChildSessionViewerProps, ViewerComposerHost } from "./child-viewer/child-session-viewer.js"
 import type { ViewerContext } from "./components/modal-stack.js"
 import type { ModuleDomainIntakes } from "./hooks/state/domains/create-module-domain-intakes.js"
-import type { ShellSignals } from "./hooks/state/shell-state.js"
+import type { ShellServices, ShellSignals } from "./hooks/state/shell-state.js"
 import type { AgentGroupBlockProps } from "./transcript/output-blocks/agents/agent-group-block.js"
 import type { ChildPlaces } from "./child-viewer/create-child-viewer-opener.js"
 import type { BackgroundWorkTarget } from "../protocol/session/background-index-protocol-types.js"
@@ -14,6 +15,10 @@ import type { WorkflowModelsTarget } from "./hooks/overlays/modals/model/use-mod
 export interface TuiModuleClientHost {
   readonly domains: ModuleDomainIntakes
   readonly client: Pick<RuntimeClient, "query" | "dispatch">
+  readonly hydration: ShellServices["hydration"]
+  /** Calls `listener` with each change of a transcript that this terminal
+   *  holds, hidden ones included, until the returned release runs. */
+  readonly onTranscriptChange: (listener: (sessionId: string, change: TranscriptChange) => void) => () => void
   readonly roleView: ShellSignals["roleView"]
   readonly ensureRoleViews: ShellSignals["ensureRoleViews"]
   readonly viewerLayer: ViewerContext

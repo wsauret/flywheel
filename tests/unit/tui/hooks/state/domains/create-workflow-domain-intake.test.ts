@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test"
-import { createRoot } from "solid-js"
+import { describe, expect, spyOn, test } from "bun:test"
+import { createRenderEffect, createRoot } from "solid-js"
 import type { AttachedRuntimeClient, FrontendEvent } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { MODULE_DOMAIN_BINDINGS } from "../../../../../../src/protocol/client/modules/module-domain.js"
 import { workflowViewCursor } from "../../../../../../src/protocol/modules/workflows.js"
@@ -13,6 +13,12 @@ import { runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
 
 function view(state: LoadedWorkflowView["state"]): LoadedWorkflowView {
   return { attempts: [], attemptsStatus: "loaded", state, tree: plainAgentTree([]) }
+}
+/** Counts how often a reader of `read` runs. The reader starts in this call. */
+function countRuns(read: () => void): () => number {
+  let runs = 0
+  createRoot(() => createRenderEffect(() => { read(); runs++ }))
+  return () => runs
 }
 /** A fake runtime; `failFirst` rejects the first read with that error. */
 function runtime(failFirst?: Error) {
@@ -41,7 +47,7 @@ function runtime(failFirst?: Error) {
 }
 
 describe("workflow domain intake", () => {
-  test("holds independent aggregate cursors, repairs a gap and refreshes a released reader", async () => {
+  test("holds independent aggregate cursors, repairs a gap, and keeps a released workflow current without another read", async () => {
     await createRoot(async (dispose) => {
       try {
         const f = runtime()
@@ -58,10 +64,13 @@ describe("workflow domain intake", () => {
         expect(cache.view("a")).toEqual(view("completed"))
         expect(cache.view("b")).toEqual(view("paused"))
         a.release()
+        const reads = [...f.reads]
         f.publish("a", view("failed"))
-        cache.retain("a")
-        await Bun.sleep(0)
         expect(cache.view("a")).toEqual(view("failed"))
+        cache.retain("a")
+        expect(cache.view("a")).toEqual(view("failed"))
+        await Bun.sleep(0)
+        expect(f.reads).toEqual(reads)
       } finally { dispose() }
     })
   })
@@ -98,6 +107,111 @@ describe("workflow domain intake", () => {
         f.publish("a", view("completed"))
         await Bun.sleep(0)
         expect(cache.view("a")).toEqual(view("completed"))
+      } finally { dispose() }
+    })
+  })
+  test("a value reaches a reader that ran before the workflow was first held", async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const f = runtime()
+        f.views.set("a", view("running"))
+        const cache = createWorkflowDomainIntake(MODULE_DOMAIN_BINDINGS.workflow_view, f.client)
+        let seen: FrontendWorkflowView | undefined
+        const runs = countRuns(() => { seen = cache.view("a") })
+        expect([runs(), seen]).toEqual([1, undefined])
+        cache.retain("a")
+        await Bun.sleep(0)
+        expect([runs(), seen]).toEqual([2, view("running")])
+      } finally { dispose() }
+    })
+  })
+  test.each([3, 30])("one patch costs no read and wakes one workflow's readers with %i workflows kept", async (count) => {
+    await createRoot(async (dispose) => {
+      try {
+        const f = runtime()
+        const ids = Array.from({ length: count }, (_, index) => `w${index}`)
+        const binding = MODULE_DOMAIN_BINDINGS.workflow_view
+        using fold = spyOn(binding, "payloadView")
+        const cache = createWorkflowDomainIntake(binding, f.client)
+        for (const id of ids) { f.views.set(id, view("running")); cache.retain(id).release() }
+        await Bun.sleep(0)
+        const readers = ids.map((id) => countRuns(() => cache.view(id)))
+        const before = { reads: f.reads.length, runs: readers.map((runs) => runs()) }
+        for (const state of ["paused", "running", "completed"] as const) f.publish("w0", view(state))
+        expect(cache.view("w0")).toEqual(view("completed"))
+        expect({ folds: fold.mock.calls.length, reads: f.reads.length - before.reads, wakes: readers.map((runs, index) => runs() - before.runs[index]!) })
+          .toEqual({ folds: 3, reads: 0, wakes: ids.map((_, index) => index === 0 ? 3 : 0) })
+      } finally { dispose() }
+    })
+  })
+  test("a prepared workflow is read once and stays current until a card holds it", async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const f = runtime()
+        f.views.set("a", view("running"))
+        const cache = createWorkflowDomainIntake(MODULE_DOMAIN_BINDINGS.workflow_view, f.client)
+        cache.prepare("a")
+        cache.prepare("a")
+        await Bun.sleep(0)
+        f.publish("a", view("paused"))
+        cache.prepare("a")
+        cache.retain("a")
+        expect(cache.view("a")).toEqual(view("paused"))
+        await Bun.sleep(0)
+        expect(f.reads).toEqual(["a"])
+      } finally { dispose() }
+    })
+  })
+  // The runtime states a lost position either as a new lane or as an overflow.
+  test.each(["lane", "overflow"] as const)("after a lost position (%s) a shown workflow reads at once, a named one when it is prepared, and any other keeps its value until a card holds it", async (loss) => {
+    await createRoot(async (dispose) => {
+      try {
+        const f = runtime()
+        for (const id of ["kept", "named", "shown"]) f.views.set(id, view("running"))
+        const cache = createWorkflowDomainIntake(MODULE_DOMAIN_BINDINGS.workflow_view, f.client)
+        cache.retain("kept").release()
+        cache.prepare("named")
+        cache.retain("shown")
+        await Bun.sleep(0)
+        f.reads.length = 0
+        for (const id of ["kept", "named", "shown"]) f.publish(id, view("paused"), true)
+        if (loss === "lane") { f.emit(LANE_BREAK); f.lanes.end(); f.lanes.open() }
+        else f.emit({ type: "patch", patch: { cursor: { scope: "workspace", domain: "runtime" }, position: 100, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "overflow" } } })
+        await Bun.sleep(0)
+        expect(f.reads).toEqual(["shown"])
+        expect(["shown", "named", "kept"].map((id) => cache.view(id))).toEqual([view("paused"), view("running"), view("running")])
+        cache.prepare("named")
+        await Bun.sleep(0)
+        expect(f.reads).toEqual(["shown", "named"])
+        expect(cache.view("named")).toEqual(view("paused"))
+        // A patch over the lost position proves nothing about what it followed.
+        f.publish("kept", view("completed"))
+        expect(cache.view("kept")).toEqual(view("running"))
+        cache.retain("kept")
+        expect(cache.view("kept")).toEqual(view("running"))
+        await Bun.sleep(0)
+        expect(cache.view("kept")).toEqual(view("completed"))
+        expect(f.reads).toEqual(["shown", "named", "kept"])
+      } finally { dispose() }
+    })
+  })
+  test("drops the least recently used of more than 32 workflows that nothing shows, and never a shown one", async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const f = runtime()
+        const ids = Array.from({ length: 32 }, (_, index) => `w${index}`)
+        for (const id of ["shown", "extra", ...ids]) f.views.set(id, view("running"))
+        const cache = createWorkflowDomainIntake(MODULE_DOMAIN_BINDINGS.workflow_view, f.client)
+        const shown = cache.retain("shown")
+        for (const id of ids) cache.prepare(id)
+        await Bun.sleep(0)
+        expect([...ids, "shown"].filter((id) => cache.view(id) === undefined)).toEqual([])
+        cache.prepare("w0")
+        cache.prepare("extra")
+        await Bun.sleep(0)
+        expect([...ids, "shown", "extra"].filter((id) => cache.view(id) === undefined)).toEqual(["w1"])
+        shown.release()
+        expect([...ids, "shown", "extra"].filter((id) => cache.view(id) === undefined)).toEqual(["w1", "w2"])
       } finally { dispose() }
     })
   })

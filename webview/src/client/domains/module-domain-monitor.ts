@@ -15,16 +15,16 @@ export interface ModuleDomainMonitor<View> {
   dispose(): void
 }
 
-export interface ModuleDomainMonitorOptions<Domain extends string, Scope extends "session" | "workspace" | "workflow", Patch, View> {
+export interface ModuleDomainMonitorOptions<Domain extends string, Scope extends "session" | "workspace", Patch, View> {
   readonly binding: ModuleDomainBinding<Domain, Scope, Patch, View>
   readonly connection: Pick<RuntimeConnection, "query" | "subscribe" | "onLane">
-  /** Required for a session- or workflow-scoped domain. */
+  /** Required for a session-scoped domain. */
   readonly ownerId?: string
   /** The clock of the read backoff and the gap deadline; the global timers when absent. */
   readonly timers?: ReadTimers
 }
 
-export function createModuleDomainMonitor<Domain extends string, Scope extends "session" | "workspace" | "workflow", Patch, View>(
+export function createModuleDomainMonitor<Domain extends string, Scope extends "session" | "workspace", Patch, View>(
   options: ModuleDomainMonitorOptions<Domain, Scope, Patch, View>,
 ): ModuleDomainMonitor<View> {
   const { binding, connection } = options

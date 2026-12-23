@@ -1,21 +1,19 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, describe, expect, it, spyOn } from "bun:test"
-import { createRoot, createSignal } from "solid-js"
+import { createSignal } from "solid-js"
 import { testRender } from "../../../helpers/tui-render.js"
 import { createWorkflowCardViewerInput, WorkflowCardViewer, type WorkflowCardViewerProps } from "../../../../src/tui/modules/workflows/card-viewer.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
-import type { FrontendEvent, FrontendMutation, WorkflowDefinitionDrift, WorkflowSessionAction } from "../../../../src/protocol/runtime/app-service-types.js"
-import { createRoleCache } from "../../../../src/tui/hooks/state/sessions/create-role-cache.js"
-import { rolesCursor, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
-import { fakeLanes } from "../../../helpers/fake-lanes.js"
+import type { FrontendMutation, WorkflowDefinitionDrift, WorkflowSessionAction } from "../../../../src/protocol/runtime/app-service-types.js"
+import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { WorkflowAgentTarget } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import type { LoadedWorkflowView } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { attemptOf, stage } from "../../workflows/vm/_map-fixtures.js"
 import { drive, frontendView, items, mapBindings, mapControl, mapOutcome, startNext, wideBindings, wideControl } from "../../workflows/vm/_tree-fixtures.js"
 import { workflowDetail } from "../../../helpers/runtime-views.js"
 import { resolvedTheme, sameColor } from "./composer/frame/prompt-border-fixtures.js"
-import { runtimeDispatch, runtimeQuery } from "../../../helpers/runtime-dispatch.js"
+import { runtimeDispatch } from "../../../helpers/runtime-dispatch.js"
 
 const renders: Awaited<ReturnType<typeof testRender>>[] = []
 afterEach(() => { for (const render of renders.splice(0)) render.renderer.destroy() })
@@ -40,7 +38,7 @@ async function renderCard(view: LoadedWorkflowView, row: { readonly admittedActi
   const [shown, setView] = createSignal(view)
   const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
     <WorkflowCardViewer workflowId="child" inspectWorkflow={() => ({ detail: () => detail, view: shown, live: () => [] })} input={input} active={() => true}
-      roleView={() => undefined} ensureRoleViews={() => {}}
+      roleView={() => undefined}
       models={{ pendingLabel: () => undefined }} onOpenModels={(agentNodeId) => events.push(`models:${agentNodeId ?? ""}`)}
       appService={{ dispatch: runtimeDispatch({ "workflow.restart": async (command) => { dispatched.push(command); return { ok: true } } }) }}
       title={(id) => id === "parent" ? "Fanout-fail" : undefined}
@@ -55,52 +53,24 @@ async function renderCard(view: LoadedWorkflowView, row: { readonly admittedActi
 }
 
 describe("workflow full-size card", () => {
-  it.each([3, 30])("updates serving readings without more requests across %s card members", async (count) => {
-    let dispose = () => {}
-    const captured: string[][] = []
-    const listeners = new Set<(event: FrontendEvent) => void>()
+  it("names the model that serves each agent, and follows a changed reading", async () => {
     const role = (model: string): RoleAssignmentView => ({
       assignments: { chat: { model: "wrong-chat", effort: "low" } },
       serving: { slot: { kind: "role", roleId: "brief.work.at.worker" }, selection: { model, effort: "high" } },
     })
-    const query = runtimeQuery({
-      roleSnapshot: async (request) => {
-        captured.push([...request.sessionIds])
-        return { snapshotPosition: 0, views: request.sessionIds.map((sessionId) => ({ sessionId, view: role("shared-model") })) }
-      },
-    })
-    const cache = createRoot((cleanup) => {
-      dispose = cleanup
-      return createRoleCache({ appService: { query, onLane: fakeLanes().onLane, subscribe: (listener) => {
-        listeners.add(listener)
-        return () => { listeners.delete(listener) }
-      } } })
-    })
-    try {
-      const loaded = frontendView(drive(wideControl(count), () => ({ handoff: { summary: "done" } })), wideBindings)
-      const view = { ...loaded, attempts: loaded.attempts.map((attempt) => ({ ...attempt, sessionId: `session-${attempt.id}` })) }
-      const { render, frame, key, setView } = await renderCard(view, {}, { roleView: cache.view, ensureRoleViews: cache.ensureMany }, 200)
-      await render.flush()
-      expect(captured).toHaveLength(1)
-      expect(captured[0]?.length).toBe(view.attempts.length)
-      expect(frame()).toContain("shared-model high")
-      expect(frame()).not.toContain("wrong-chat")
-      captured.length = 0
-      const sessionId = view.attempts[0]!.sessionId
-      for (let index = 0; index < 3; index++) {
-        for (const listener of listeners) listener({ type: "patch", patch: {
-          cursor: rolesCursor(sessionId), position: index + 1, prevPosition: index,
-          payload: { kind: "roles.updated", roles: role(`edited-${index}`) },
-        } })
-        setView({ ...view, attempts: view.attempts.map((attempt) => ({ ...attempt })) })
-        await render.flush()
-      }
-      await key("home")
-      await key("right")
-      expect(frame()).toContain("edited-2 high")
-      expect(captured).toEqual([])
-    } finally { dispose() }
-    expect(listeners.size).toBe(0)
+    const loaded = frontendView(drive(wideControl(3), () => ({ handoff: { summary: "done" } })), wideBindings)
+    const view = { ...loaded, attempts: loaded.attempts.map((attempt) => ({ ...attempt, sessionId: `session-${attempt.id}` })) }
+    const edited = view.attempts[0]!.sessionId
+    const [model, setModel] = createSignal("shared-model")
+    const { render, frame, key } = await renderCard(view, {}, { roleView: (sessionId) => role(sessionId === edited ? model() : "shared-model") }, 200)
+    await key("home")
+    await key("right")
+    expect(frame()).toContain("shared-model high")
+    expect(frame()).not.toContain("wrong-chat")
+    setModel("edited-model")
+    await render.flush()
+    expect(frame()).toContain("edited-model high")
+    expect(frame()).toContain("shared-model high")
   })
 
   it("keeps each agent's model on its own line, so the last agent of a phase to start moves no column", async () => {

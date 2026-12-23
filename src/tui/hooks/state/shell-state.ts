@@ -255,6 +255,9 @@ export interface ShellServices {
   /** Whether the command catalog has arrived, for routing a slash command typed before it. */
   commandCatalogReadiness: CommandCatalogReadiness
   appService: Pick<RuntimeClient, "query" | "dispatch">
+  /** The bulkheaded client that background reads go through, so they never
+   *  take every call slot from a person's action. */
+  hydration: Pick<RuntimeClient, "query">
   createSessionSurface: (sessionId: Accessor<string | undefined>) => SessionSurface
   /** Any session's resident transcript and disclosure intent, which a
    *  terminal hands to the build that replaces it. */
@@ -264,15 +267,14 @@ export interface ShellServices {
   sessionDetails: Pick<SessionDetailCache, "retain" | "view">
   /** The settings view and writes over the runtime configuration. */
   settings: SettingsStore
-  /** Registers the one reader of the transcript cache's adoption and change
-   *  notices. The shell's chat submissions read this state, so they register
-   *  after it exists; no notice arrives before the first output read. A shell
-   *  state that no composer reads has no reader, and its notices go nowhere. */
-  observeOutput(observer: TranscriptCacheObserver): void
+  /** Registers a reader of the transcript cache's adoption and change notices
+   *  until the returned release runs. The readers use this state, so they
+   *  register after it exists; no notice arrives before the first output read. */
+  observeOutput(observer: TranscriptCacheObserver): () => void
 }
 export interface ShellState { readonly signals: ShellSignals; readonly services: ShellServices }
 
-type TranscriptCacheObserver = Required<Pick<Parameters<typeof createOutputTranscriptCache>[0], "onBlocksAdopted" | "onTranscriptChange">>
+type TranscriptCacheObserver = Pick<Parameters<typeof createOutputTranscriptCache>[0], "onBlocksAdopted" | "onTranscriptChange">
 
 const ShellStateContext = createContext<ShellState>()
 /** Gives the shell's owners the one shell state that the shell creates. */
@@ -432,7 +434,7 @@ export function createShellState(deps: {
     get diffColors() { return settings.values.diffColors },
     get compactionThreshold() { return publishedValues()?.proactiveCompactionThreshold },
   }
-  let outputObserver: TranscriptCacheObserver | undefined
+  const outputObservers = new Set<TranscriptCacheObserver>()
 
   const moduleIntakes = createModuleDomainIntakes({ appService: deps.appService, hydration })
   const sessionCatalog = createSessionCatalog({ appService: deps.appService, projectRoot: deps.projectRoot, attachedIdentity: deps.attachedIdentity })
@@ -444,8 +446,8 @@ export function createShellState(deps: {
     // a live snapshot/delta and a paged range both write the one block list it holds.
     output: createOutputTranscriptCache({
       appService: deps.appService,
-      onBlocksAdopted: (sessionId, blocks, window, via) => outputObserver?.onBlocksAdopted(sessionId, blocks, window, via),
-      onTranscriptChange: (sessionId, change) => outputObserver?.onTranscriptChange(sessionId, change),
+      onBlocksAdopted: (sessionId, blocks, window, via) => { for (const observer of outputObservers) observer.onBlocksAdopted?.(sessionId, blocks, window, via) },
+      onTranscriptChange: (sessionId, change) => { for (const observer of outputObservers) observer.onTranscriptChange?.(sessionId, change) },
       // A real millisecond clock, NOT deps.now (the 1s-ticked display clock):
       // the cache forwards `now` to the live intake's 16ms frame batching, and a
       // second-quantized clock broke its flush-when-idle fast path (and made
@@ -752,10 +754,14 @@ export function createShellState(deps: {
     commandCatalogReadiness: commandCatalog,
     startDeferredReadings: () => intake.background.start(),
     appService: deps.appService,
+    hydration,
     transcripts: transcriptCache,
     sessionDetails: intake.session_detail,
     settings,
-    observeOutput: (observer: TranscriptCacheObserver) => { outputObserver = observer },
+    observeOutput: (observer: TranscriptCacheObserver) => {
+      outputObservers.add(observer)
+      return () => { outputObservers.delete(observer) }
+    },
     createSessionSurface: (id: Accessor<string | undefined>) => createSessionSurface({ ...sessionSurfaceDeps, onTranscriptFailure: showMountedTranscriptFailure }, id),
   }
 

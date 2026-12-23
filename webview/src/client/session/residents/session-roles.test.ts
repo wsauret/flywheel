@@ -72,6 +72,38 @@ test("held child roles follow live patches and reconnect snapshots", async () =>
   held.dispose()
 })
 
+test("a kept role reading follows patches with no subscriber, and after a new lane holds its view until something asks for it", async () => {
+  const fake = fakeConnection()
+  const held = createHeldRoles({ connection: fake.connection })
+  const effort = (id: string) => held.get(id)?.serving?.selection?.effort
+  try {
+    const release = held.keep(["child-1", "child-2"])
+    held.subscribe("child-2", () => {})
+    await settle()
+    held.accept(fake.patch("child-1", roles("max")))
+    assert.equal(effort("child-1"), "max")
+    const seen: (string | undefined)[] = []
+    held.subscribe("child-1", (view) => { seen.push(view?.serving?.selection?.effort) })()
+    assert.deepEqual(seen, ["max"], "a surface shows the kept view at once")
+    assert.deepEqual(fake.reads, [["child-1", "child-2"]])
+
+    fake.snapshots.set("child-1", roles("low"))
+    held.refresh()
+    await settle()
+    assert.deepEqual(fake.reads.slice(1), [["child-2"]], "only the shown reading reads on the new lane")
+    held.accept(fake.patch("child-1", roles("medium")))
+    assert.equal(effort("child-1"), "max", "a patch past the lost position does not apply")
+    const again = held.keep(["child-1", "child-2"])
+    release()
+    await settle()
+    assert.deepEqual(fake.reads.slice(2), [["child-1"]])
+    assert.equal(effort("child-1"), "low")
+    again()
+    assert.equal(held.get("child-1"), undefined, "the last release drops the reading")
+    assert.equal(effort("child-2"), "medium")
+  } finally { held.dispose() }
+})
+
 test("obsolete role answers cannot clear a newer failure and released readings ignore late failures", async () => {
   const timers: (() => void)[] = []
   // A real handle, already cleared, stands in for each manually delivered timer.

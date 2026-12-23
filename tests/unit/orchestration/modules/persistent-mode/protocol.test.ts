@@ -52,7 +52,7 @@ test("Persistent snapshots leave concurrent commits visible on the changed chat'
       position: 1, prevPosition: 0, payload: { kind: "persistent.changed", mode: "on" },
     }])
     const payload = patches[0]?.payload
-    if (!binding.isPayload(payload)) throw new Error("The client rejected the published choice")
+    if (payload === undefined || !binding.isPayload(payload)) throw new Error("The client rejected the published choice")
     expect(binding.payloadView(payload, "off")).toBe("on")
     expect((await binding.read(client, "child")).view).toBe("auto")
     change("off", "step")

@@ -98,6 +98,10 @@ Not: Replaying every call that was in flight when a lane ended.
 
 A client that keeps several sessions resident has one shared residency, which is the only listener on the connection's lanes and hands each session its lanes. At a lane break, every resident session that no surface shows goes dormant: it reads nothing on the next lane and the client holds no runner and no detail on the runtime for it. A dormant session wakes when a surface shows it, first adopting any coordinate rebase withheld while it slept. Receivers that serve the whole client attach to lanes directly.
 
+## ARCH-PROTOCOL-081: A workflow reading outlives the card that shows it
+
+The shared client core owns the workflow readings of every client. A reading stays live after its last surface closes, and a workflow that runs in an awake resident transcript is read before a card shows it. Each patch reaches its workflow by id, so its cost does not grow with the number of kept workflows. A bounded number of readings that no surface shows is kept, and the least recently used leaves first. After a lane break, a workflow reads again when a surface shows it or an awake transcript names it as running.
+
 ## ARCH-PROTOCOL-018: The shared client core owns all client-independent behavior
 
 The protocol's shared client core owns the self-recovering connection with its lanes, health, and silence deadline. It owns the held views, cursor intake, the session reading family, and held detail. It owns the transcript store, delta application, and the fold into rows, read runs, and dividers. Every client, the terminal included, uses that core and adds only presentation bindings. Rules on transcript content and divider placement live in the fold, never in a client.

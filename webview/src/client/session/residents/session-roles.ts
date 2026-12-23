@@ -10,7 +10,13 @@ type RoleListener = (view: RoleAssignmentView | undefined) => void
 interface HeldRoleReading {
   readonly view: RoleAssignmentView | undefined
   readonly listenerCount: number
+  /** How many `keep` calls hold the reading. */
+  keepers: number
+  /** Whether a read on this lane covers the view, or will. */
+  readonly current: boolean
   beginRefresh(): number
+  /** Holds the view without its position, until the next read. */
+  lapse(): void
   owns(generation: number): boolean
   applySnapshot(generation: number, view: RoleAssignmentView | undefined, position: RuntimePosition): void
   accept(patch: RuntimeUiPatch): void
@@ -21,14 +27,19 @@ interface HeldRoleReading {
 export interface HeldRoles {
   get(sessionId: string): RoleAssignmentView | undefined
   subscribe(sessionId: string, listener: RoleListener): () => void
+  /** Reads the sessions that hold no current reading, and keeps the readings
+   *  without a subscriber until the release. */
+  keep(sessionIds: readonly string[]): () => void
   accept(patch: RuntimeUiPatch): void
+  /** Reads every subscribed reading again. A reading that is only kept holds
+   *  its last view until a subscriber or another `keep` asks for it. */
   refresh(): void
   dispose(): void
 }
 
 /** Current role assignments for child surfaces. One ordered intake belongs to
  * each observed child, while initial and reconnect snapshots batch across all
- * observed children. The final subscriber releases the reading. */
+ * observed children. The final subscriber or keeper releases the reading. */
 export function createHeldRoles(options: {
   readonly connection: RuntimeConnection
 }): HeldRoles {
@@ -42,6 +53,7 @@ export function createHeldRoles(options: {
   function createReading(sessionId: string): HeldRoleReading {
     let view: RoleAssignmentView | undefined
     let generation = 0
+    let current = false
     let retired = false
     const listeners = new Set<RoleListener>()
     const notify = (): void => {
@@ -60,7 +72,15 @@ export function createHeldRoles(options: {
     return {
       get view() { return view },
       get listenerCount() { return listeners.size },
+      keepers: 0,
+      get current() { return current },
+      lapse() {
+        current = false
+        generation += 1
+        intake.reset()
+      },
       beginRefresh() {
+        current = true
         intake.beginRead()
         return ++generation
       },
@@ -71,7 +91,7 @@ export function createHeldRoles(options: {
         intake.seed(position)
         notify()
       },
-      accept(patch) { if (!retired) intake.accept(patch) },
+      accept(patch) { if (!retired && current) intake.accept(patch) },
       subscribe(listener) {
         listeners.add(listener)
         listener(view)
@@ -84,6 +104,34 @@ export function createHeldRoles(options: {
         intake.reset()
       },
     }
+  }
+
+  /** The session's reading, which reads unless it is current. */
+  function demand(sessionId: string): HeldRoleReading {
+    let reading = readings.get(sessionId)
+    if (reading === undefined) readings.set(sessionId, reading = createReading(sessionId))
+    if (!reading.current) scheduleRefresh(sessionId)
+    return reading
+  }
+
+  function releaseUnused(sessionId: string, reading: HeldRoleReading): void {
+    if (reading.listenerCount > 0 || reading.keepers > 0 || readings.get(sessionId) !== reading) return
+    reading.dispose()
+    readings.delete(sessionId)
+    pending.delete(sessionId)
+    failed.delete(sessionId)
+    if (failed.size === 0) retry.succeeded()
+  }
+
+  function refresh(): void {
+    if (disposed) return
+    const shown: string[] = []
+    for (const [sessionId, reading] of readings) {
+      if (reading.listenerCount > 0) shown.push(sessionId)
+      // A queued read goes out after this and covers its session.
+      else if (!pending.has(sessionId)) reading.lapse()
+    }
+    void refreshBatch(shown)
   }
 
   function scheduleRefresh(sessionId: string): void {
@@ -127,21 +175,23 @@ export function createHeldRoles(options: {
     get: (sessionId) => readings.get(sessionId)?.view,
     subscribe(sessionId, listener) {
       if (disposed) return () => {}
-      let reading = readings.get(sessionId)
-      if (reading === undefined) {
-        reading = createReading(sessionId)
-        readings.set(sessionId, reading)
-        scheduleRefresh(sessionId)
-      }
+      const reading = demand(sessionId)
       const unsubscribe = reading.subscribe(listener)
       return () => {
         unsubscribe()
-        if (reading.listenerCount > 0 || readings.get(sessionId) !== reading) return
-        reading.dispose()
-        readings.delete(sessionId)
-        pending.delete(sessionId)
-        failed.delete(sessionId)
-        if (failed.size === 0) retry.succeeded()
+        releaseUnused(sessionId, reading)
+      }
+    },
+    keep(sessionIds) {
+      if (disposed) return () => {}
+      const kept = new Map(sessionIds.map((sessionId) => [sessionId, demand(sessionId)]))
+      for (const reading of kept.values()) reading.keepers += 1
+      return () => {
+        for (const [sessionId, reading] of kept) {
+          reading.keepers -= 1
+          releaseUnused(sessionId, reading)
+        }
+        kept.clear()
       }
     },
     accept(patch) {
@@ -149,15 +199,13 @@ export function createHeldRoles(options: {
       if (isGlobalRuntimeInvalidation(patch)) {
         // A lane break voids every reading; the next lane reads them.
         if (isLaneBreak(patch)) for (const reading of readings.values()) reading.accept(patch)
-        else void refreshBatch([...readings.keys()])
+        else refresh()
         return
       }
       if (patch.cursor.scope !== "session" || patch.cursor.domain !== "roles") return
       readings.get(patch.cursor.sessionId)?.accept(patch)
     },
-    refresh() {
-      if (!disposed) void refreshBatch([...readings.keys()])
-    },
+    refresh,
     dispose() {
       disposed = true
       retry.dispose()

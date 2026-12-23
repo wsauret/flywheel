@@ -1,9 +1,9 @@
-import { Schema } from "effect"
 import type { RuntimeClient } from "../../runtime/app-service-types.js"
 import { isProtocolModuleDomain, PROTOCOL_MODULE_DOMAINS, protocolDomain, protocolModuleQuery, type ProtocolModuleDomain, type ProtocolModuleDomainName, type ProtocolModuleEntry, type ProtocolModuleView } from "../../modules.js"
 import { protocolDomainTable, type AnyProtocolDomain, type DomainReader, type ProtocolDomain, type ProtocolDomainView } from "../../protocol-module.js"
-import { sessionDomainCursor, workspaceDomainCursor, type RuntimeCursorIdentity, type RuntimePosition } from "../../runtime/runtime-ui-protocol-types.js"
+import { sessionDomainCursor, workspaceDomainCursor, type RuntimeCursorIdentity, type RuntimePosition, type RuntimeUiPatchPayload } from "../../runtime/runtime-ui-protocol-types.js"
 import type { RuntimeDeliveryPolicy } from "../../rpc/runtime-delivery-policy.js"
+import { stringDiscriminatorLiterals } from "../../rpc/schema-union.js"
 
 /** A registry entry as a client consumes it: one object whose read, patch
  *  test, and view folds all carry the entry's own types, so an intake built
@@ -20,7 +20,9 @@ export interface ModuleDomainBinding<Domain extends string, Scope extends "sessi
   /** The domain's cursor; the session id is required for session scope. */
   cursor(sessionId?: string): RuntimeCursorIdentity
   read(client: Pick<RuntimeClient, "query">, sessionId?: string): Promise<ModuleDomainSnapshot<View>>
-  isPayload(payload: unknown): payload is Patch
+  /** Whether a payload is this domain's, by its kind alone: the connection
+   *  decoded each payload in full before any reader receives it. */
+  isPayload(payload: RuntimeUiPatchPayload): payload is RuntimeUiPatchPayload & Patch
   /** Folds one patch into the view the client holds. */
   payloadView(payload: Patch, current: View | undefined): View | null
 }
@@ -35,6 +37,7 @@ export type ModuleDomainBindingOf<D extends AnyProtocolDomain> = D extends Proto
  *  below restores each key's precise types. */
 function bindModuleDomain(domain: ProtocolModuleDomain): ModuleDomainBindingOf<AnyProtocolDomain> {
   const entry: AnyProtocolDomain = domain
+  const kinds = new Set(stringDiscriminatorLiterals(entry.patch, "kind"))
   return {
     domain: domain.domain,
     scope: domain.scope,
@@ -49,7 +52,7 @@ function bindModuleDomain(domain: ProtocolModuleDomain): ModuleDomainBindingOf<A
       const snapshot = await client.query(protocolModuleQuery(domain, sessionId))
       return { snapshotPosition: snapshot.snapshotPosition, view: entry.view.snapshot(snapshot) }
     },
-    isPayload: Schema.is(entry.patch),
+    isPayload: (payload): payload is typeof payload => kinds.has(payload.kind),
     payloadView: (payload, current) => entry.view.patch(payload, current),
   }
 }

@@ -1,9 +1,9 @@
 import { MODULE_DOMAIN_BINDINGS } from "../../../../src/protocol/client/modules/module-domain.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { WorkflowDetail } from "../../../../src/protocol/modules/workflows.js"
-import type { FrontendWorkflowView, WorkflowAgentLive, WorkflowLiveView } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
-import { workflowSurfaceReads, type WorkflowSurface } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
-import { createModuleDomainMonitor, type ModuleDomainMonitor } from "../../client/domains/module-domain-monitor.js"
+import type { FrontendWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
+import { createWorkflowReadings } from "../../../../src/protocol/client/work/workflow/workflow-readings.js"
+import { WORKFLOW_SURFACE_DOMAINS, workflowSurfaceReads, type WorkflowSurface } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
 
 export interface WorkflowReading {
   readonly detail: WorkflowDetail | undefined
@@ -17,72 +17,70 @@ export interface WorkflowInspectionSubscription {
   update(surface: WorkflowSurface): void
 }
 
-/** Passive, ref-counted workflow cursors never acquire session residence. */
-export function createWorkflowInspections(connection: Pick<RuntimeConnection, "query" | "subscribe" | "onLane">) {
-  function createEntry(workflowId: string) {
-    const subscribers = new Set<{ notify: (reading: WorkflowReading) => void; surface: WorkflowSurface }>()
-    const options = { connection, ownerId: workflowId }
-    let reading: WorkflowReading = { detail: undefined, view: undefined, live: [] }
-    let detail: ModuleDomainMonitor<WorkflowDetail> | undefined
-    let view: ModuleDomainMonitor<FrontendWorkflowView> | undefined
-    let live: ModuleDomainMonitor<WorkflowLiveView> | undefined
-    const publish = (domain: "detail" | "view" | "live") => {
-      reading = {
-        detail: domain === "detail" ? detail?.view ?? undefined : reading.detail,
-        view: domain === "view" ? view?.view ?? undefined : reading.view,
-        live: domain === "live" ? live?.view?.agents ?? [] : reading.live,
-      }
-      reconcile()
-      for (const subscriber of subscribers) subscriber.notify(reading)
-    }
-    function reconcile() {
-      const demand = [...subscribers].map(({ surface }) => workflowSurfaceReads(surface))
-      if (demand.some(reads => reads.detail)) {
-        if (!detail) { detail = createModuleDomainMonitor({ ...options, binding: MODULE_DOMAIN_BINDINGS.workflow_detail }); detail.onChange(() => publish("detail")) }
-      } else { detail?.dispose(); detail = undefined }
-      if (demand.some(reads => reads.view)) {
-        if (!view) { view = createModuleDomainMonitor({ ...options, binding: MODULE_DOMAIN_BINDINGS.workflow_view }); view.onChange(() => publish("view")) }
-      } else { view?.dispose(); view = undefined }
-      if (demand.some(reads => reads.live)) {
-        if (!live) { live = createModuleDomainMonitor({ ...options, binding: MODULE_DOMAIN_BINDINGS.workflow_live }); live.onChange(() => publish("live")) }
-      } else { live?.dispose(); live = undefined }
-    }
-    return {
-      subscribers,
-      read: () => reading,
-      reconcile,
-      dispose() { detail?.dispose(); view?.dispose(); live?.dispose() },
+type Domain = (typeof WORKFLOW_SURFACE_DOMAINS)[number]
+
+/** One surface's reading over the shared workflow readings. A surface follows
+ *  the domains that it demands. A domain whose demand ended keeps the value
+ *  that the surface last showed. */
+export function createWorkflowInspections(client: Pick<RuntimeConnection, "query" | "subscribe" | "onLane">) {
+  const readings = {
+    detail: createWorkflowReadings({ binding: MODULE_DOMAIN_BINDINGS.workflow_detail, client }),
+    view: createWorkflowReadings({ binding: MODULE_DOMAIN_BINDINGS.workflow_view, client }),
+    live: createWorkflowReadings({ binding: MODULE_DOMAIN_BINDINGS.workflow_live, client }),
+  }
+  const subscribers = new Map<string, Set<(domain: Domain) => void>>()
+  for (const domain of WORKFLOW_SURFACE_DOMAINS) {
+    readings[domain].onChange((workflowId) => { for (const changed of subscribers.get(workflowId) ?? []) changed(domain) })
+  }
+
+  /** `reading` with the domain's kept value, or as it is before the first answer. */
+  function withDomain(reading: WorkflowReading, workflowId: string, domain: Domain): WorkflowReading {
+    if (readings[domain].view(workflowId) === undefined) return reading
+    switch (domain) {
+      case "detail": return { ...reading, detail: readings.detail.view(workflowId) ?? undefined }
+      case "view": return { ...reading, view: readings.view.view(workflowId) ?? undefined }
+      case "live": return { ...reading, live: readings.live.view(workflowId)?.agents ?? [] }
     }
   }
-  const entries = new Map<string, ReturnType<typeof createEntry>>()
+
   return {
+    readings,
     subscribe(workflowId: string, listener: (reading: WorkflowReading) => void, surface: WorkflowSurface = { kind: "page" }): WorkflowInspectionSubscription {
-      let entry = entries.get(workflowId)
-      if (!entry) {
-        entry = createEntry(workflowId)
-        entries.set(workflowId, entry)
+      const holds = new Map<Domain, { release(): void }>()
+      let reading: WorkflowReading = { detail: undefined, view: undefined, live: [] }
+      function demand(next: WorkflowSurface): void {
+        const reads = workflowSurfaceReads(next)
+        for (const domain of WORKFLOW_SURFACE_DOMAINS) {
+          if (!reads[domain]) {
+            holds.get(domain)?.release()
+            holds.delete(domain)
+          } else if (!holds.has(domain)) {
+            holds.set(domain, readings[domain].retain(workflowId))
+            reading = withDomain(reading, workflowId, domain)
+          }
+        }
+        listener(reading)
       }
-      const subscriber = { notify: listener, surface }
-      entry.subscribers.add(subscriber)
-      entry.reconcile()
-      listener(entry.read())
+      const changed = (domain: Domain): void => {
+        if (!holds.has(domain)) return
+        reading = withDomain(reading, workflowId, domain)
+        listener(reading)
+      }
+      const watching = subscribers.get(workflowId) ?? new Set()
+      subscribers.set(workflowId, watching)
+      watching.add(changed)
+      demand(surface)
       const release = () => {
-        entry.subscribers.delete(subscriber)
-        if (entry.subscribers.size !== 0) { entry.reconcile(); return }
-        entry.dispose()
-        entries.delete(workflowId)
+        watching.delete(changed)
+        if (watching.size === 0 && subscribers.get(workflowId) === watching) subscribers.delete(workflowId)
+        for (const hold of holds.values()) hold.release()
+        holds.clear()
       }
-      return Object.assign(release, {
-        update(next: WorkflowSurface) {
-          subscriber.surface = next
-          entry.reconcile()
-          listener(entry.read())
-        },
-      })
+      return Object.assign(release, { update: demand })
     },
     dispose() {
-      for (const entry of entries.values()) entry.dispose()
-      entries.clear()
+      for (const domain of WORKFLOW_SURFACE_DOMAINS) readings[domain].dispose()
+      subscribers.clear()
     },
   }
 }

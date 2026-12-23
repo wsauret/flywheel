@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { createEffect, createRoot, createSignal, untrack, type JSX } from "solid-js"
+import { createEffect, createRoot, createSignal, onCleanup, untrack, type JSX } from "solid-js"
 import { Schema } from "effect"
 import type { TuiModule } from "../../tui-module.js"
 import type { TuiModuleClient, TuiModuleClientHost } from "../../tui-module-client.js"
@@ -12,6 +12,7 @@ import { viewerLinkNavigator } from "../../child-viewer/create-child-viewer-open
 import { createWorkflowCards, WorkflowCardsProvider } from "./cards.js"
 import { createWorkflowInspection } from "./inspection.js"
 import { createReactiveWorkflowModelSettings } from "./serving-labels.js"
+import { createWorkflowCardPreparation } from "../../../protocol/client/work/workflow/workflow-card-preparation.js"
 import { catalogRevision, workflowAgentRecord } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { WorkflowAgentViewer, type WorkflowAgentViewerTarget } from "./agent-viewer.js"
@@ -56,7 +57,15 @@ function observeRunCatalog(host: Pick<TuiModuleClientHost, "domains" | "client">
 }
 
 function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
-  const models = createReactiveWorkflowModelSettings(host.client)
+  const models = createReactiveWorkflowModelSettings(host.hydration)
+  const preparation = createWorkflowCardPreparation({
+    readings: { detail: host.domains.workflow_detail, view: host.domains.workflow_view, live: host.domains.workflow_live },
+    // The role cache keeps what it read, so there is nothing to release.
+    keepRoles(sessionIds) { host.ensureRoleViews(sessionIds); return () => {} },
+    settings: models,
+  })
+  onCleanup(host.onTranscriptChange((_sessionId, change) => preparation.observe(change)))
+  onCleanup(preparation.dispose)
   /** Opens a run's model settings, with the row of `definitionId` selected. */
   const openModels = (workflowId: string, definitionId?: string): void => {
     void host.openWorkflowModels({ workflowId, ...(definitionId === undefined ? {} : { definitionId }), observeCatalog: (published) => observeRunCatalog(host, workflowId, published) })
@@ -80,7 +89,7 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
     const [handle, setHandle] = createSignal<ViewerHandle>()
     const input = createWorkflowCardViewerInput()
     const opened = host.viewerLayer.push(() => <WorkflowCardViewer {...shared()} workflowId={workflowId}
-      roleView={host.roleView} ensureRoleViews={host.ensureRoleViews} models={models}
+      roleView={host.roleView} models={models}
       onOpenModels={(agentNodeId) => agentNodeId === undefined ? openModels(workflowId) : configure(workflowId, agentNodeId)}
       input={input} active={() => handle()?.isActive() ?? false} onClose={() => handle()?.close()} showToast={host.showToast} confirmCancel={host.confirmCancel}
       onOpenAgent={(target) => openAgent(workflowId, target, opened)} />,

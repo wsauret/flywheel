@@ -582,6 +582,10 @@ The header names the run by its launch title, or else by the workflow's name, an
 
 On every client, a workflow card states its run's current state, wherever the card sits in the transcript. No failed or interrupted display outlives a Resume.
 
+## PI-INTERACTION-236: A running workflow card stays current while its chat is out of view
+
+After the person has opened a chat on a client, its running workflow cards keep updating while the person looks at another chat. On return, each card shows its current plan, activity, models, and controls at once, and never empties first. A workflow that starts while its chat is out of view shows the same way. After a lost connection, a card shows its last state until its current state replaces it in place.
+
 ## PI-INTERACTION-175: A workflow card hides inner tool calls and flags a changed or damaged run
 
 The card shows no tool calls from inside the workflow. One notice line at the card's top says when the workflow's definition changed or its saved progress is damaged.

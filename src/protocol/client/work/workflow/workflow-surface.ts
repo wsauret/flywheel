@@ -15,6 +15,8 @@ export interface WorkflowSurfaceReads {
   readonly live: boolean
 }
 
+export const WORKFLOW_SURFACE_DOMAINS = ["detail", "view", "live"] as const satisfies readonly (keyof WorkflowSurfaceReads)[]
+
 /** Read demand is shared by terminal, browser, and phone surfaces. */
 export function workflowSurfaceReads(surface: WorkflowSurface): WorkflowSurfaceReads {
   if (surface.kind === "page") return { view: true, detail: true, live: true }

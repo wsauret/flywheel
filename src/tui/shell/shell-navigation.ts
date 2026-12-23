@@ -99,7 +99,8 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
     showToast: services.showToast,
   })
   const moduleClients = createTuiModuleClients({
-    domains: signals.modules, client: deps.appService,
+    domains: signals.modules, client: deps.appService, hydration: services.hydration,
+    onTranscriptChange: (listener) => services.observeOutput({ onTranscriptChange: listener }),
     roleView: signals.roleView, ensureRoleViews: signals.ensureRoleViews,
     viewerLayer: overlay.viewer, viewer, openChild: childPlaces.openChild,
     // The title the session's tab and list row show, which a workflow's way

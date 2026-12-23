@@ -641,6 +641,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     },
     roleAssignments: (targetSessionId) => roles.get(targetSessionId),
     subscribeRoleAssignments: (targetSessionId, listener) => roles.subscribe(targetSessionId, listener),
+    keepRoleAssignments: roles.keep,
     get sessionErrors() { return catalog.errors },
     get transcript() { return visible()?.transcript },
     get health() { return runtimeHealth(transportHealth, catalog.service, catalog.executor) },

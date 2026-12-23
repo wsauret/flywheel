@@ -22,7 +22,7 @@ The person's next action takes priority (PI-INTERACTION-217). The owner of each 
 - First message and tool use: chat runner, profile, Bash parser, provider engines, and MCP connections (ARCH-RUNTIME-012, ARCH-RUNTIME-013, ARCH-PROVIDERS-068, ARCH-SESSIONS-038, ARCH-RUNTIME-090).
 - Opening and searching chats: session totals, message index, saved projections, and recovery (ARCH-PROTOCOL-078, ARCH-PROTOCOL-074, ARCH-SUBSTRATE-016, ARCH-SUBSTRATE-020, ARCH-SUBSTRATE-032).
 - Reading and composing: terminal and phone scrolling, the background list, command menus, and attachments (ARCH-PROTOCOL-075, ARCH-PROTOCOL-080, ARCH-PROTOCOL-069, ARCH-PROTOCOL-076, ARCH-PROTOCOL-077).
-- Returning to work: session residency, model catalog refresh, and idle compaction (ARCH-PROTOCOL-017, ARCH-PROVIDERS-018, ARCH-CONTEXT-012).
+- Returning to work: session residency, workflow readings, model catalog refresh, and idle compaction (ARCH-PROTOCOL-017, ARCH-PROTOCOL-081, ARCH-PROVIDERS-018, ARCH-CONTEXT-012).
 - Opening or replacing a client: editor startup, phone file transfers, and preparation of the next client (PI-UPDATES-006, ARCH-PROTOCOL-079, ARCH-PROTOCOL-030).
 
 ## Corpus contract

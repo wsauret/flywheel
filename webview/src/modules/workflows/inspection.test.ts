@@ -2,10 +2,11 @@ import { expect, test } from "bun:test"
 import type { FrontendEvent } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { LoadedWorkflowView } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
+import { fakeLanes, LANE_BREAK } from "../../../../tests/helpers/fake-lanes.js"
 import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
 import { createWorkflowInspections, type WorkflowReading } from "./inspection.js"
 import { workflowCardControls } from "../../../../src/protocol/client/work/session-controls.js"
-import type { WorkflowDetail } from "../../../../src/protocol/modules/workflows.js"
+import { workflowLiveCursor, workflowViewCursor, type WorkflowDetail } from "../../../../src/protocol/modules/workflows.js"
 import assert from "node:assert/strict"
 import { rendered } from "../../app/transcript/blocks/blocks-render-loader-fixture.js"
 import { loadSemanticRowsFixture } from "../../test-support/semantic-rows-loader-fixture.js"
@@ -95,7 +96,7 @@ const detail: WorkflowDetail = {
   totals, policyUsage: totals, attribution: "available", durationMs: 0, streamingStartedAt: null, activeIntervals: [], totalsLoading: false,
 }
 
-test("inline workflow menus keep admitted controls and dispatch the selected action or parent-call Cancel", async () => {
+async function loadActivityFixture(): Promise<typeof import("./activity-fixture.js")> {
   const build = await Bun.build({
     entrypoints: [fileURLToPath(new URL("activity-fixture.tsx", import.meta.url))],
     target: "bun", conditions: ["browser"], format: "esm",
@@ -107,7 +108,65 @@ test("inline workflow menus keep admitted controls and dispatch the selected act
   if (!build.success) throw new Error(build.logs.map(String).join("\n"))
   const output = build.outputs.find(candidate => candidate.kind === "entry-point")
   if (!output) throw new Error("Activity fixture build produced no JavaScript")
-  const { mountWorkflowActivity }: typeof import("./activity-fixture.js") = await importBuiltModule(output)
+  return await importBuiltModule(output)
+}
+
+test("a workflow that starts and moves while its chat is hidden is complete when the chat first shows, and again on each return", async () => {
+  const { mountWorkflowChats } = await loadActivityFixture()
+  const attempts = (sessionId?: string): LoadedWorkflowView["attempts"] => [
+    { id: "scout", definitionId: "scout", briefId: "scout", name: "scout", ...(sessionId === undefined ? { status: "pending" } : { status: "running", startedAt: 1, sessionId }) },
+    { id: "report", definitionId: "report", briefId: "report", name: "report", status: "pending" },
+  ]
+  const plan = (sessionId?: string): LoadedWorkflowView => ({ attemptsStatus: "loaded", state: "running", attempts: attempts(sessionId), tree: plainAgentTree(attempts(sessionId)) })
+  const reads: string[] = []
+  const listeners = new Set<(event: FrontendEvent) => void>()
+  const connection = fakeRuntimeConnection({
+    onQuery: query => { reads.push(query.type) },
+    queries: {
+      workflowDetail: () => ({ snapshotPosition: 0, view: { ...detail, workflowState: "running", admittedActions: ["workflow.interrupt"] } }),
+      workflowViewSnapshot: () => ({ snapshotPosition: 0, view: plan() }),
+      workflowLiveSnapshot: () => ({ snapshotPosition: 0, view: { agents: [] } }),
+      "workflow.modelRecords": () => ({ records: [{ phaseId: "report", definitionId: "report", roleId: "report" }] }),
+      modelAssignments: ({ slots }) => slots.map(slot => ({ slot, label: "Report", model: "pending-model", effort: "low", modelSource: "default", matchesInheritedPair: true, configured: { kind: "absent" } })),
+    },
+  }, { subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } } })
+  let position = 0
+  const work = (activity: string) => {
+    position++
+    const agent = { attemptId: "scout", sessionId: "scout-session", operations: 1, duration: 0, revision: position, activity: { name: "Read", detail: activity } }
+    for (const listener of listeners) listener({ type: "patch", patch: { cursor: workflowLiveCursor("run"), position, prevPosition: position - 1, payload: { kind: "workflow_live.changed", agents: [agent], order: ["scout-session"] } } })
+  }
+  const card = {
+    kind: "agentGroup" as const, id: "card", toolUseId: "launch", containerKind: "workflow" as const, status: "active" as const,
+    label: "Review", description: "Review", children: [], totalToolCount: 0, timestamp: 0, linkUri: "flywheel://workflow/run",
+  }
+  const chats = mountWorkflowChats(connection, card)
+  try {
+    expect(reads).toEqual([])
+    chats.deliver({ kind: "deltas", structural: true, streamingChanged: false, replaced: [{ localIndex: 0, prior: undefined, next: card, appendedText: "" }] })
+    await settle()
+    for (const listener of listeners) listener({ type: "patch", patch: { cursor: workflowViewCursor("run"), position: 1, prevPosition: 0, payload: { kind: "workflow_view.updated", workflowView: plan("scout-session") } } })
+    work("first.ts")
+    await settle()
+    expect(chats.keptRoles()).toEqual([["scout-session"]])
+    reads.length = 0
+    for (const activity of ["second.ts", "third.ts"]) {
+      work(activity)
+      const shown = chats.show()
+      expect(shown.text).toContain(activity)
+      expect(shown.text).toContain("pending-model low")
+      expect(shown.controls).toContain("Interrupt")
+      chats.hide()
+    }
+    await settle()
+    expect(reads).toEqual([])
+  } finally { chats.dispose() }
+  expect(chats.keptRoles()).toEqual([])
+  expect(listeners.size).toBe(0)
+})
+
+test("inline workflow menus keep admitted controls and dispatch the selected action or parent-call Cancel", async () => {
+  const { mountWorkflowActivity } = await loadActivityFixture()
   const sent: string[] = []
   let publish: ((reading: WorkflowReading) => void) | undefined
   const block = {
@@ -155,7 +214,7 @@ test("inline workflow menus keep admitted controls and dispatch the selected act
   } finally { mounted.dispose() }
 })
 
-test("a resident transcript card retains detail across demand changes and releases only unneeded domains", async () => {
+test("a resident transcript card keeps its values across demand changes and new lanes, and reads only the domains it demands", async () => {
   const reads: string[] = []
   const populated = view("running")
   const agents = [{ sessionId: "agent", attemptId: "attempt", operations: 1, duration: 0, revision: 1 }]
@@ -163,6 +222,12 @@ test("a resident transcript card retains detail across demand changes and releas
   const resumed = new Map<string, (snapshotPosition: number, present: boolean) => void>()
   let defer = false
   const listeners = new Set<(event: FrontendEvent) => void>()
+  const lanes = fakeLanes()
+  const reconnect = () => {
+    for (const listener of listeners) listener(LANE_BREAK)
+    lanes.end()
+    lanes.open()
+  }
   const snapshot = <View>(type: string, held: View): { snapshotPosition: number; view: View | null } | Promise<{ snapshotPosition: number; view: View | null }> => {
     if (!defer) return { snapshotPosition: 1, view: held }
     const answer = Promise.withResolvers<{ snapshotPosition: number; view: View | null }>()
@@ -176,7 +241,7 @@ test("a resident transcript card retains detail across demand changes and releas
       workflowViewSnapshot: () => snapshot("workflowViewSnapshot", populated),
       workflowLiveSnapshot: () => snapshot("workflowLiveSnapshot", { agents }),
     },
-  }, { subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } } })
+  }, { ...lanes.client, subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } } })
   const inspections = createWorkflowInspections(connection)
   try {
     const publications: WorkflowReading[] = []
@@ -185,38 +250,47 @@ test("a resident transcript card retains detail across demand changes and releas
     expect(reads).toEqual(["workflowDetail", "workflowViewSnapshot", "workflowLiveSnapshot"])
     expect(publications.at(-1)).toEqual({ detail, view: populated, live: agents })
     const beforePause = publications.length
-    card.update({ kind: "card", status: "paused", hasChoices: false })
-    await settle()
-    expect(publications.slice(beforePause)).toEqual([{ detail, view: populated, live: agents }])
-    expect(reads).toEqual(["workflowDetail", "workflowViewSnapshot", "workflowLiveSnapshot"])
-    expect(listeners.size).toBe(1)
-    defer = true
     const held = { detail, view: populated, live: agents }
-    for (const first of ["workflowLiveSnapshot", "workflowViewSnapshot"]) {
-      const beforeResume = publications.length
-      resumed.clear()
-      card.update({ kind: "card", status: "active", hasChoices: false })
-      await settle()
-      const second = first === "workflowViewSnapshot" ? "workflowLiveSnapshot" : "workflowViewSnapshot"
-      resumed.get(first)!(2, true)
-      await settle()
-      expect(publications.slice(beforeResume)).toEqual([held, held])
-      resumed.get(second)!(2, true)
-      await settle()
-      expect(publications.slice(beforeResume + 2)).toEqual([held])
-      card.update({ kind: "card", status: "paused", hasChoices: false })
-    }
+    card.update({ kind: "card", status: "paused", hasChoices: false })
     card.update({ kind: "card", status: "active", hasChoices: false })
     await settle()
-    resumed.get("workflowViewSnapshot")?.(3, false)
+    expect(publications.slice(beforePause)).toEqual([held, held])
+    expect(reads).toEqual(["workflowDetail", "workflowViewSnapshot", "workflowLiveSnapshot"])
+    defer = true
+    /** Parks the card, reads what it still demands on a new lane, then resumes it. */
+    const resumeOnNewLane = async () => {
+      card.update({ kind: "card", status: "paused", hasChoices: false })
+      reads.length = 0
+      publications.length = 0
+      reconnect()
+      await settle()
+      expect(reads).toEqual(["workflowDetail"])
+      resumed.get("workflowDetail")!(2, true)
+      await settle()
+      card.update({ kind: "card", status: "active", hasChoices: false })
+      await settle()
+      expect(reads).toEqual(["workflowDetail", "workflowViewSnapshot", "workflowLiveSnapshot"])
+      expect(publications).toEqual([held, held])
+    }
+    for (const [first, second] of [["workflowLiveSnapshot", "workflowViewSnapshot"], ["workflowViewSnapshot", "workflowLiveSnapshot"]] as const) {
+      await resumeOnNewLane()
+      resumed.get(first)!(2, true)
+      await settle()
+      expect(publications).toEqual([held, held, held])
+      resumed.get(second)!(2, true)
+      await settle()
+      expect(publications).toEqual([held, held, held, held])
+    }
+    await resumeOnNewLane()
+    resumed.get("workflowViewSnapshot")!(3, false)
     await settle()
     expect(publications.at(-1)).toEqual({ detail, view: undefined, live: agents })
-    resumed.get("workflowLiveSnapshot")?.(3, false)
+    resumed.get("workflowLiveSnapshot")!(3, false)
     await settle()
     expect(publications.at(-1)).toEqual({ detail, view: undefined, live: [] })
     card()
-    expect(listeners.size).toBe(0)
   } finally { inspections.dispose() }
+  expect(listeners.size).toBe(0)
 })
 
 test("a cold failed transcript card reads detail and offers Resume without opening view or live", async () => {

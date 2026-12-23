@@ -1,0 +1,168 @@
+/** @jsxImportSource @opentui/solid */
+import { expect, it } from "bun:test"
+import { createRoot, createSignal, Show } from "solid-js"
+import type { AgentGroupBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
+import { createRuntimeUiPatchSequencer } from "../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
+import { rolesCursor, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
+import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { MODULE_DOMAIN_BINDINGS } from "../../../../src/protocol/client/modules/module-domain.js"
+import { workflowLiveCursor, workflowViewCursor } from "../../../../src/protocol/modules/workflows.js"
+import type { AttachedRuntimeClient, FrontendEvent, RuntimeQuery } from "../../../../src/protocol/runtime/app-service-types.js"
+import type { RuntimeCursorIdentity, RuntimeUiPatchInput } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import type { FrontendAttempt, LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
+import { createOverlayLayers } from "../../../../src/tui/components/modal-stack.js"
+import { ThemeProvider } from "../../../../src/tui/context/theme.js"
+import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
+import { RowWidthProvider } from "../../../../src/tui/context/transcript/row-width.js"
+import { createModuleDomainIntakes } from "../../../../src/tui/hooks/state/domains/create-module-domain-intakes.js"
+import { createRoleCache } from "../../../../src/tui/hooks/state/sessions/create-role-cache.js"
+import { workflowsTui } from "../../../../src/tui/modules/workflows/index.js"
+import { fakeLanes } from "../../../helpers/fake-lanes.js"
+import { recordedQuery, runtimeDispatch, runtimeQuery } from "../../../helpers/runtime-dispatch.js"
+import { workflowDetail } from "../../../helpers/runtime-views.js"
+import { testRender } from "../../../helpers/tui-render.js"
+import { plainAgentTree } from "../../../helpers/workflow-view.js"
+import { openerViewerProps, viewerComposer } from "../child-viewer/_child-session-viewer-fixtures.js"
+
+const agent = (name: string, sessionId?: string): FrontendAttempt => ({
+  id: name, definitionId: name, briefId: name, name, status: sessionId === undefined ? "pending" : "running",
+  ...(sessionId === undefined ? {} : { sessionId, startedAt: 1_000 }),
+})
+const plan = (...attempts: readonly FrontendAttempt[]): LoadedWorkflowView => ({ attempts, attemptsStatus: "loaded", state: "running", tree: plainAgentTree(attempts) })
+const reading = (attemptId: string, detail: string, revision: number): WorkflowAgentLive =>
+  ({ attemptId, sessionId: `${attemptId}-session`, operations: 1, duration: 1_000, revision, activity: { name: "Read", detail } })
+const serving = (model: string): RoleAssignmentView => ({ assignments: {}, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model, effort: "high" } } })
+const card: AgentGroupBlock = {
+  kind: "agentGroup", id: "card", toolUseId: "launch", containerKind: "workflow", status: "active", label: "Review UI", description: "Review UI",
+  children: [], totalToolCount: 0, timestamp: 0, linkUri: "flywheel://workflow/run",
+}
+
+/** A runtime with one workflow, whose state a test moves as the runtime
+ *  publishes it. It records every read that a client makes of the workflow. */
+function runtime(initial: LoadedWorkflowView) {
+  const sequencer = createRuntimeUiPatchSequencer()
+  const listeners = new Set<(event: FrontendEvent) => void>()
+  const at = (cursor: RuntimeCursorIdentity) => sequencer.snapshotPosition({ kind: "cursor", cursor })
+  const reads: RuntimeQuery[] = []
+  let view = initial
+  let live: readonly WorkflowAgentLive[] = []
+  const run = workflowDetail({ workflowId: "run", workflowState: "running", admittedActions: ["workflow.interrupt", "workflow.stop"] })
+  const answer = runtimeQuery({
+    workflowDetail: () => ({ snapshotPosition: at(MODULE_DOMAIN_BINDINGS.workflow_detail.cursor("run")), view: run }),
+    workflowViewSnapshot: () => ({ snapshotPosition: at(workflowViewCursor("run")), view }),
+    workflowLiveSnapshot: () => ({ snapshotPosition: at(workflowLiveCursor("run")), view: { agents: live } }),
+    roleSnapshot: ({ sessionIds }) => ({ snapshotPosition: 0, views: sessionIds.map((sessionId) => ({ sessionId, view: serving("serving-model") })) }),
+    "workflow.modelRecords": () => ({ records: view.attempts.map(({ definitionId }) => ({ phaseId: definitionId, definitionId, roleId: definitionId })) }),
+    modelAssignments: ({ slots }) => slots.map((slot) => ({ slot, label: "Agent", model: "pending-model", effort: "low", modelSource: "default", matchesInheritedPair: true, configured: { kind: "absent" } })),
+  })
+  const scripted = new Set<RuntimeQuery["type"]>(["workflowDetail", "workflowViewSnapshot", "workflowLiveSnapshot", "roleSnapshot", "workflow.modelRecords", "modelAssignments"])
+  const client: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane"> = {
+    // Every other module domain reads on its own; those reads never answer.
+    query: recordedQuery((query) => { if (scripted.has(query.type)) reads.push(query) }, (query) => scripted.has(query.type) ? answer(query) : new Promise<never>(() => {})),
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    onLane: fakeLanes().onLane,
+  }
+  const publish = (input: RuntimeUiPatchInput) => {
+    const patch = sequencer.publish(input)
+    for (const listener of listeners) listener({ type: "patch", patch })
+  }
+  return {
+    client, reads, publish,
+    setPlan(next: LoadedWorkflowView) { view = next; publish({ cursor: workflowViewCursor("run"), payload: { kind: "workflow_view.updated", workflowView: next } }) },
+    setLive(next: WorkflowAgentLive) { live = [next]; publish({ cursor: workflowLiveCursor("run"), payload: { kind: "workflow_live.changed", agents: [next], order: [next.sessionId] } }) },
+  }
+}
+
+/** Mounts the module's real client over real caches, with one chat that
+ *  holds the card and one that does not. */
+async function mountChats(fake: ReturnType<typeof runtime>, front: "card" | "other") {
+  const observers = new Set<(sessionId: string, change: TranscriptChange) => void>()
+  return createRoot(async (dispose) => {
+    const roles = createRoleCache({ appService: fake.client })
+    const refuse = (): never => { throw new Error("The card opened a place") }
+    const client = workflowsTui.createClient({
+      domains: createModuleDomainIntakes({ appService: fake.client, hydration: fake.client }),
+      client: { query: fake.client.query, dispatch: runtimeDispatch({}) }, hydration: fake.client,
+      onTranscriptChange: (listener) => { observers.add(listener); return () => { observers.delete(listener) } },
+      roleView: roles.view, ensureRoleViews: roles.ensureMany,
+      viewerLayer: createOverlayLayers().viewer, viewer: () => openerViewerProps(), openChild: refuse, title: () => undefined,
+      navigateUri: refuse, navigateSession: refuse, showToast: refuse, confirmCancel: refuse, dispatchCommand: refuse,
+      composer: viewerComposer(), openWorkflowModels: refuse,
+    })
+    const [tab, setTab] = createSignal(front)
+    const render = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><RowWidthProvider value={{ width: () => 100, report: () => {} }}>
+      {client.provide(() => <Show when={tab() === "card"} fallback={<text>other chat</text>}>{client.activity!.render({ block: card })}</Show>)}
+    </RowWidthProvider></ThemeProvider></TickPoolProvider>, { width: 102, height: 12 })
+    return {
+      deliver(change: TranscriptChange) { for (const observe of observers) observe("chat", change) },
+      /** Shows a chat and answers its first frame. */
+      async show(next: "card" | "other") { setTab(next); await render.renderOnce(); return render.captureCharFrame() },
+      dispose() { render.renderer.destroy(); dispose() },
+    }
+  })
+}
+
+it("a running card's first frame after another chat holds what changed meanwhile, and reads nothing", async () => {
+  const fake = runtime(plan(agent("scout", "scout-session"), agent("report")))
+  const chats = await mountChats(fake, "card")
+  try {
+    fake.setLive(reading("scout", "first.ts", 1))
+    await Bun.sleep(0)
+    const before = await chats.show("card")
+    expect(before).toContain("first.ts")
+    expect(await chats.show("other")).toContain("other chat")
+    fake.setLive(reading("scout", "second.ts", 2))
+    fake.reads.length = 0
+    const after = await chats.show("card")
+    expect(after).toMatch(/scout\s+serving-model high\s+Read second\.ts/)
+    expect(after).toMatch(/report\s+pending-model low/)
+    expect(after).toContain("interrupt")
+    await Bun.sleep(0)
+    expect(await chats.show("card")).toBe(after)
+    expect(fake.reads).toEqual([])
+  } finally { chats.dispose() }
+})
+
+it("a workflow and an agent that start while their chat is hidden are complete in the card's first frame", async () => {
+  const fake = runtime(plan(agent("scout"), agent("report")))
+  const chats = await mountChats(fake, "other")
+  try {
+    chats.deliver({ kind: "window", reason: "merge", adopted: [{ ...card, id: "done", status: "completed", linkUri: "flywheel://workflow/done" }] })
+    await Bun.sleep(0)
+    expect(fake.reads).toEqual([])
+    chats.deliver({ kind: "deltas", structural: true, streamingChanged: false, replaced: [{ localIndex: 0, prior: undefined, next: card, appendedText: "" }] })
+    await Bun.sleep(0)
+    fake.setPlan(plan(agent("scout", "scout-session"), agent("report")))
+    fake.setLive(reading("scout", "second.ts", 1))
+    await Bun.sleep(0)
+    fake.reads.length = 0
+    const first = await chats.show("card")
+    expect(first).toMatch(/scout\s+serving-model high\s+Read second\.ts/)
+    expect(first).toMatch(/report\s+pending-model low/)
+    expect(first).toContain("interrupt")
+    await Bun.sleep(0)
+    expect(await chats.show("card")).toBe(first)
+    expect(fake.reads).toEqual([])
+  } finally { chats.dispose() }
+})
+
+it.each([3, 30])("reads the roles of %i agents once, however often their plan and their models change", async (count) => {
+  const names = Array.from({ length: count }, (_, index) => `agent-${index}`)
+  const agents = () => plan(...names.map((name) => agent(name, `${name}-session`)))
+  // A long run folds its first agents, so the last one always has a line.
+  const last = `agent-${count - 1}`
+  const fake = runtime(agents())
+  const chats = await mountChats(fake, "card")
+  try {
+    await Bun.sleep(0)
+    const roleReads = () => fake.reads.flatMap((query) => query.type === "roleSnapshot" ? [query.sessionIds.length] : [])
+    expect(roleReads()).toEqual([count])
+    for (let edit = 0; edit < 3; edit++) {
+      fake.setPlan(agents())
+      fake.publish({ cursor: rolesCursor(`${last}-session`), payload: { kind: "roles.updated", roles: serving(`edited-${edit}`) } })
+    }
+    await Bun.sleep(0)
+    expect(await chats.show("card")).toMatch(new RegExp(`${last}\\s+edited-2 high`))
+    expect(roleReads()).toEqual([count])
+  } finally { chats.dispose() }
+})

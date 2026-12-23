@@ -68,9 +68,9 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   // folds the view only while it follows the run.
   const reads = () => workflowSurfaceReads({ kind: "card", status: props.block.status, hasChoices: choices() !== undefined, agentModels: workflowRunConfigurable(props.block.status) })
   const folds = () => reads().live
-  // Each hold is keyed on the workflow it reads, not on the block: a release
-  // empties the cache until a fresh read lands, so a hold renewed on every
-  // block update would blank the card's live activity and controls.
+  // The card reads only what it holds: a kept reading that nothing holds can
+  // leave, or miss what changed after a lost connection. Each hold is keyed
+  // on the workflow it reads, not on the block, so no block update renews it.
   const followedWorkflow = createMemo(() => reads().view ? workflowId() : undefined)
   createEffect(on(followedWorkflow, (id) => {
     if (id === undefined || cards === undefined) return
@@ -85,11 +85,11 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
     const held = cards.hold(id)
     onCleanup(() => held.release())
   }))
-  const workflowRow = () => { const id = workflowId(); return id === undefined ? undefined : cards?.row(id) }
-  const workflowLive = () => { const id = workflowId(); return id === undefined || cards === undefined ? [] : cards.live(id) }
+  const workflowRow = () => { const id = heldWorkflow(); return id === undefined ? undefined : cards?.row(id) }
+  const workflowView = () => { const id = followedWorkflow(); return id === undefined ? undefined : cards?.view(id) }
+  const workflowLive = () => { const id = followedWorkflow(); return id === undefined || cards === undefined ? [] : cards.live(id) }
   const outline = createMemo(() => {
-    const id = workflowId()
-    const view = id === undefined ? undefined : cards?.view(id)
+    const view = workflowView()
     return view?.attemptsStatus === "loaded" ? workflowOutline(view, workflowCardCut(props.block.status), workflowLive(), workflowRow() ?? undefined) : undefined
   })
   const workflowCardModel = createMemo(() => {
@@ -168,10 +168,8 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   // A workflow card's header holds the workflow's Interrupt or Resume, as
   // its held detail admits them, before the Cancel of its parent's call.
   const headerControls = createMemo((): readonly HeaderControl[] => {
-    const row = reads().detail && !childCardFinal(props.block.status) ? workflowRow() : undefined
-    const id = workflowId()
-    const view = id === undefined ? undefined : cards?.view(id)
-    const admitted = workflowCardControls(row, isActive(), props.block.status === "paused", view)
+    const row = childCardFinal(props.block.status) ? undefined : workflowRow()
+    const admitted = workflowCardControls(row, isActive(), props.block.status === "paused", workflowView())
     const stop = childProcessControl(props.processControls, props.block.toolUseId, props.block.label, workflowId() !== undefined, admitted.stop)
     const primary = admitted.primary === undefined || row === undefined || cards === undefined ? undefined : workflowControl(admitted.primary, () => cards[admitted.primary ?? "resume"](row))
     const resumeFailed = !admitted.resumeFailed || row === undefined || cards === undefined ? undefined : workflowControl("resume", () => cards.resume(row))

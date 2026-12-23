@@ -411,8 +411,8 @@ Agent (in the runtime worker)
 Then the wire hop -- the `RuntimeClient` protocol over the worker channel -- carries the sequenced, cursor-tagged patch to the OpenTUI client, where the client-side half picks up:
 
 ```text
-shared family intake, bound by create-ordered-patch-receiver or by the session
-  reading family (per-cursor gap tracking; holds and replays out-of-order patches;
+shared family intake, bound by create-ordered-patch-receiver, by the session
+  reading family, or by the workflow readings (per-cursor gap tracking; holds and replays out-of-order patches;
   requests a bounded resync window on a detected gap)
   -> transcript store intake / per-session caches
   -> frontend projection / shell-state derived memos
@@ -541,7 +541,7 @@ The shared web client follows the same ownership boundary. A linked child card s
 A new capability is a module unless it is kernel (`AGENTS.md` names the kernel). Each kind of code has one home; `bun run lint:module-containment` reconciles registries, canonical homes, imports, and owned vocabulary, while `bun run check:boundaries` enforces source-layer and client-host dependency direction. `bun run check:architecture` holds modules to ARCH-STRUCTURE-045: no sibling modules in a runtime circle, no fields changed from outside, and no shallow modules, against the reviewed findings in `scripts/architecture-allowlist.ts`.
 
 Module protocol domains, queries, mutations, row selectors, and header readings -> `protocol/modules/<id>.ts`, registered in `protocol/modules.ts`
-Shared client core (ARCH-PROTOCOL-018) -> `protocol/client/`, by concern: `chat/` for the transcript, the composer, submissions, questions, and find; `session/` for held detail, residency, the session reading family, session links, and in `session/header/` the kernel's header readings, the saved choice, and the composition and fit rule that every client's header shares; `work/` for workflow cards, subagent and background rows, interrupt, resume, and stop controls, and active time; `runtime/` for the connection, cursor and family intake, held views, and read retry, with the runtime's own words in `runtime/copy/`; and `auth/`, `commands/`, `host/`, `modules/`, and `providers/` for their domains
+Shared client core (ARCH-PROTOCOL-018) -> `protocol/client/`, by concern: `chat/` for the transcript, the composer, submissions, questions, and find; `session/` for held detail, residency, the session reading family, session links, and in `session/header/` the kernel's header readings, the saved choice, and the composition and fit rule that every client's header shares; `work/` for workflow cards, the workflow readings that outlive them, subagent and background rows, interrupt, resume, and stop controls, and active time; `runtime/` for the connection, cursor and family intake, held views, and read retry, with the runtime's own words in `runtime/copy/`; and `auth/`, `commands/`, `host/`, `modules/`, and `providers/` for their domains
 Module descriptor, runtime, process service, tools, projections, facts, and command handlers -> `orchestration/modules/<id>/`, registered in `orchestration/credential-provider-modules.ts` when the module claims a credential provider id, otherwise in `orchestration/modules.ts`
 Module terminal strip and surfaces -> `tui/modules/<id>/`, registered in `tui/modules.ts`
 Module web strip and surfaces -> `webview/src/modules/<id>/`, registered in `webview/src/modules.ts`

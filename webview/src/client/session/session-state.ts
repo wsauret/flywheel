@@ -76,6 +76,9 @@ export interface SessionState {
   roleAssignments(sessionId: string): RoleAssignmentView | undefined
   /** Follows one child's ordered role reading until the returned release runs. */
   subscribeRoleAssignments(sessionId: string, listener: (view: RoleAssignmentView | undefined) => void): () => void
+  /** Reads the role readings of children that no surface shows yet, and keeps
+   *  them until the returned release runs. */
+  keepRoleAssignments(sessionIds: readonly string[]): () => void
   /** Sessions whose metadata cannot be read. These remain catalog errors rather
    *  than synthetic rows because no lifecycle or kind is available. */
   readonly sessionErrors: readonly SessionCatalogError[]

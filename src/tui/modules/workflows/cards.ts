@@ -19,7 +19,7 @@ import type { WorkflowModelSettingsCache } from "../../../protocol/client/work/w
  *  chat. A transcript without a provider draws each card from its block
  *  alone. */
 export interface WorkflowCards extends WorkflowRoleReadings {
-  /** Follows a workflow's view and live state from now on. */
+  /** Shows a workflow's view and live state until the release. */
   follow(sessionId: string): { release(): void }
   view(sessionId: string): FrontendWorkflowView | undefined
   live(sessionId: string): readonly WorkflowAgentLive[]
@@ -64,7 +64,6 @@ export function createWorkflowCards(deps: {
   const [choices, setChoices] = createSignal<ReadonlyMap<string, WorkflowCardChoices>>(new Map())
   return {
     roleView: deps.roles.roleView,
-    ensureRoleViews: deps.roles.ensureRoleViews,
     follow(sessionId) {
       const holds = [deps.views.retain(sessionId), deps.live.retain(sessionId)]
       return { release() { for (const hold of holds) hold.release() } }
