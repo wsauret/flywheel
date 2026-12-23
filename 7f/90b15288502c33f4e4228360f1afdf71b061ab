@@ -1,0 +1,22 @@
+src/orchestration/modules/remote/cli/clone/clone-source.ts
+  h_4b47e9e4a8b456 144-146,183-185,187-188,190,197-201,203,219-220
+src/orchestration/modules/remote/cli/clone/machine-clone.ts
+  h_4b47e9e4a8b456 97-99,101-104,113-114
+src/orchestration/modules/remote/cli/machine-pairing.ts
+  h_4b47e9e4a8b456 50-55,207-215
+tests/unit/orchestration/modules/remote/machine-clone.test.ts
+  h_4b47e9e4a8b456 225-228,230,232-234
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 47-49,52,66-67,457,461
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7f90b15288502c33f4e4228360f1afdf71b061ab",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
