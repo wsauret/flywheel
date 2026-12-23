@@ -1,0 +1,166 @@
+README.md
+  h_4b47e9e4a8b456 88-89
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 111
+oxlint.config.ts
+  h_4b47e9e4a8b456 191-192
+package.json
+  h_4b47e9e4a8b456 37
+scripts/uat/harness.ts
+  h_4b47e9e4a8b456 5,15,29-30,53-58,67-70,102-103,106-107,241,265,267,295-325,337,342-343,370-375,377,431
+scripts/uat/tmux-driver.ts
+  h_4b47e9e4a8b456 9,15-16,24-43,62-64,160,174,180,188-207,220,222,224,233-234,236,242-243,245-247,314
+scripts/website/client.ts
+  h_4b47e9e4a8b456 1-34
+scripts/website/live-scene.ts
+  h_4b47e9e4a8b456 1-260
+scripts/website/private-texts.ts
+  h_4b47e9e4a8b456 1-32
+scripts/website/publish.ts
+  h_4b47e9e4a8b456 1-30
+scripts/website/record.ts
+  h_4b47e9e4a8b456 1-58
+scripts/website/recording.ts
+  h_4b47e9e4a8b456 1-264
+scripts/website/scripted-provider.ts
+  h_4b47e9e4a8b456 1-187
+scripts/website/shop-story.ts
+  h_4b47e9e4a8b456 1-88
+scripts/website/shop/discount-codes/src/checkout.ts
+  h_4b47e9e4a8b456 1-36
+scripts/website/shop/discount-codes/src/discounts.ts
+  h_4b47e9e4a8b456 1-25
+scripts/website/shop/discount-codes/src/export.ts
+  h_4b47e9e4a8b456 1-23
+scripts/website/shop/discount-codes/src/order-list.ts
+  h_4b47e9e4a8b456 1-35
+scripts/website/shop/discount-codes/src/refund.ts
+  h_4b47e9e4a8b456 1-33
+scripts/website/shop/discount-codes/src/totals.ts
+  h_4b47e9e4a8b456 1-29
+scripts/website/shop/discount-codes/tests/orders.test.ts
+  h_4b47e9e4a8b456 1-28
+scripts/website/shop/main/.gitignore
+  h_4b47e9e4a8b456 1-2
+scripts/website/shop/main/README.md
+  h_4b47e9e4a8b456 1-7
+scripts/website/shop/main/docs/orders.md
+  h_4b47e9e4a8b456 1-22
+scripts/website/shop/main/migrations/001_orders.sql
+  h_4b47e9e4a8b456 1-19
+scripts/website/shop/main/migrations/002_discount_codes.sql
+  h_4b47e9e4a8b456 1-11
+scripts/website/shop/main/package.json
+  h_4b47e9e4a8b456 1-6
+scripts/website/shop/main/src/checkout.ts
+  h_4b47e9e4a8b456 1-31
+scripts/website/shop/main/src/db.ts
+  h_4b47e9e4a8b456 1-12
+scripts/website/shop/main/src/export.ts
+  h_4b47e9e4a8b456 1-17
+scripts/website/shop/main/src/order-list.ts
+  h_4b47e9e4a8b456 1-25
+scripts/website/shop/main/src/payments.ts
+  h_4b47e9e4a8b456 1-7
+scripts/website/shop/main/src/refund.ts
+  h_4b47e9e4a8b456 1-25
+scripts/website/shop/main/src/totals.ts
+  h_4b47e9e4a8b456 1-20
+scripts/website/shop/main/tests/orders.test.ts
+  h_4b47e9e4a8b456 1-19
+scripts/website/staged-account.ts
+  h_4b47e9e4a8b456 1-82
+scripts/website/still-scenes.ts
+  h_4b47e9e4a8b456 1-178
+scripts/website/terminals.ts
+  h_4b47e9e4a8b456 1-21
+scripts/website/write-past-chats.ts
+  h_4b47e9e4a8b456 1-42
+src/orchestration/modules/development/definitions/skills/flywheel-uat/SKILL.md
+  h_4b47e9e4a8b456 25
+tests/integration/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 53-79
+tests/integration/scripts/uat/lifecycle.test.ts
+  h_4b47e9e4a8b456 34-35
+tests/unit/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 8,196-216
+tests/unit/scripts/website/recording.test.ts
+  h_4b47e9e4a8b456 1-131
+tsconfig.tests.json
+  h_4b47e9e4a8b456 19-21
+website/README.md
+  h_4b47e9e4a8b456 17,21-22,25-53
+website/public/recordings/model-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/model.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/profile-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/profile.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/recall-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/recall.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/return-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/sessions-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/sessions.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-flywheel-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-flywheel.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-gruvbox-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-gruvbox.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-matrix-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-matrix.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-rosepine-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-rosepine.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-solarized-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-solarized.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-system-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-system.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/usage-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/usage.json
+  h_4b47e9e4a8b456 1
+website/src/components/Details.astro
+  h_4b47e9e4a8b456 1-4
+website/src/components/Recording.astro
+  h_4b47e9e4a8b456 2-4,6-10,13-18,21-26,28-29
+website/src/components/ThemePicker.astro
+  h_4b47e9e4a8b456 1-26,28
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 2,6,10,25,41,43,54-64,66,74-85,87,93-94,96,98-100,102-109,114-122,131-134,136,148,151,154-161,166-167,171-176,182-187,189,193-216,218-230,236-237,240-241,244,266
+website/src/scripts/recordings.ts
+  h_4b47e9e4a8b456 1-145
+website/src/scripts/terminal.ts
+  h_4b47e9e4a8b456 1-41
+website/src/styles/global.css
+  h_4b47e9e4a8b456 54-62,76,175-177,179,181-182,190,196-198,201-207,209-213,220-221,239,244-245,251-254,258,261-290
+website/tests/site-output.test.ts
+  h_4b47e9e4a8b456 23,25-27,52,70-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7bd630e962d041e95a500913803ae2dc8eb53676",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
