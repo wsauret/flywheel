@@ -271,7 +271,7 @@ export function recordMigration(
 
 /** The position this pass has looked through, or 0 when it never ran here:
  *  the position of its live checked row. */
-function checkedThrough(db: Database, migrationId: string): number {
+export function checkedThrough(db: Database, migrationId: string): number {
   return db.query<{ position: number }, { $id: string }>(`
     select position from event indexed by event_aggregate_type_position_idx
     where aggregate_id = '${WORKSPACE_AGGREGATE_ID}'
@@ -282,7 +282,7 @@ function checkedThrough(db: Database, migrationId: string): number {
   `).get({ $id: migrationId })?.position ?? 0
 }
 
-function headPosition(db: Database): number {
+export function headPosition(db: Database): number {
   return db.query<{ position: number }, []>("select coalesce(max(position), 0) as position from event").get()?.position ?? 0
 }
 
@@ -290,7 +290,7 @@ function headPosition(db: Database): number {
  *  watermark by its own position, and drop the superseded one, so the family
  *  keeps one live row per pass (replace-latest-keyed). The caller holds the
  *  transaction, so nothing lands between the scan it proves and this row. */
-function recordChecked(db: Database, migrationId: string): void {
+export function recordChecked(db: Database, migrationId: string): void {
   const fact = Schema.decodeUnknownSync(WorkspaceFactsCheckedFactSchema, { onExcessProperty: "error" })({
     type: CHECKED_FACT_TYPE,
     version: 1,
@@ -408,7 +408,7 @@ export function recordFactPassSettlement(dbFile: string, passes: readonly string
   }
 }
 
-function tableExists(db: Database, name: string): boolean {
+export function tableExists(db: Database, name: string): boolean {
   return db.query<{ name: string }, { $name: string }>(
     "select name from sqlite_master where type = 'table' and name = $name",
   ).get({ $name: name }) !== null

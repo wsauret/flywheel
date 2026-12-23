@@ -17,7 +17,7 @@
   "sessionSummary.warmOpen633RowsMs": { "ceiling": 100 },
   "sessionSummary.productionFreshnessP95Ms": { "ceiling": 10 },
   "sessionSummary.unindexedTypePlans": { "ceiling": 0 },
-  "sessionSummary.migrationReadyMs": { "ceiling": 1500, "tolerancePct": 30, "toleranceFloor": 250 },
+  "sessionSummary.attachReadyMs": { "ceiling": 1500, "tolerancePct": 30, "toleranceFloor": 250 },
   "sessionSummary.totalRebuildMs": { "ceiling": 20000, "tolerancePct": 30, "toleranceFloor": 2000 },
   "modal.chromeMs": { "ceiling": 1000, "tolerancePct": 30, "toleranceFloor": 150 },
   "modal.populatedMs": { "ceiling": 2000, "tolerancePct": 30, "toleranceFloor": 150 },

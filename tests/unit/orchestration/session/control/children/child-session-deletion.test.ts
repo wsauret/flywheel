@@ -54,6 +54,37 @@ describe("recursive child session deletion", () => {
     expect((await manager.admitDeletion("parent", Date.now() + 86_400_000)).targets.map((target) => target.kind)).toEqual(["workflow", "root"])
     store.close()
   })
+  test.each(["registration", "settings"])("refuses deletion only for the current owner of a workflow with unreadable %s", async (damage) => {
+    const projectRoot = makeTmpDir()
+    const { deps, store } = makeDepsWithStore(projectRoot)
+    const manager = createSessionManager(deps)
+    for (const id of ["parent", "adopter"]) await manager.createChat({ id, conversationId: id, initialState: "inactive" })
+    const launchedFrom = { parentSessionId: "parent", conversationId: "parent", toolUseId: "launch" }
+    const run = { aggregateId: "workflow:workflow", sessionId: "workflow", actor: "flywheel", version: 1, timestamp: Date.now() }
+    if (damage === "registration") {
+      store.append({ ...run, type: "workflow.run.registered", payload: { launchedFrom } })
+    } else {
+      await publishTestWorkflow(manager, { id: "workflow", launchedFrom })
+      store.append({ ...run, type: "workflow.run.settings.updated", payload: {} })
+    }
+    store.close()
+
+    const reopened = makeDepsWithStore(projectRoot)
+    const fresh = createSessionManager(reopened.deps)
+    await expect(fresh.admitDeletion("parent")).rejects.toThrow("unreadable workflow")
+    expect(reopened.store.readInFlight("parent", "session.subagent_recursive_deletion")).toEqual([])
+    const lastUpdated = new Date().toISOString()
+    reopened.store.append({ ...run, type: "workflow.run.adopted", payload: {
+      launchedFrom: { parentSessionId: "adopter", conversationId: "adopter", toolUseId: "adopt" }, lastUpdated,
+    } })
+    expect((await fresh.admitDeletion("parent")).targets.map(({ kind }) => kind)).toEqual(["root"])
+    expect((await fresh.admitDeletion("adopter", Date.now() + 86_400_000)).targets).toEqual([])
+    reopened.store.append({ ...run, type: "workflow.run.deleted", payload: {} })
+    await expect(fresh.admitDeletion("adopter")).rejects.toThrow("unreadable workflow")
+    reopened.store.append({ ...run, type: "workflow.run.deleted", payload: { lastUpdated } })
+    expect((await fresh.admitDeletion("adopter")).targets.map(({ kind }) => kind)).toEqual(["root"])
+    reopened.store.close()
+  })
   test("deletes a zero-member workflow without deleting its chat or sibling workflow", async () => {
     const projectRoot = makeTmpDir()
     const { deps, store } = makeDepsWithStore(projectRoot)

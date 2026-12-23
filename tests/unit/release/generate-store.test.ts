@@ -13,6 +13,8 @@ import { mapRuntimeEventToSessionRuntimeFacts } from "../../../src/infra/substra
 import { collectSkillLoadStats } from "../../../src/orchestration/modules/learning/skills/skill-load-stats"
 import { createConversationTree, tryOpenConversationTree } from "../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { createWorkflowRunReader } from "../../../src/orchestration/modules/workflows/runs/run-record"
+import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state"
+import { testDirectories } from "../../helpers/directories"
 import { createSessionManager } from "../../../src/orchestration/session/manager"
 import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/session-summary-index"
 import { replayWorkflowControl } from "../../../src/workflows/vm/recovery/fact-fold"
@@ -144,6 +146,8 @@ describe("release performance fixture", () => {
     )
 
     try {
+      prepareWorkspaceState(testDirectories(workDir)).generation.release()
+      expect(store.read({ types: ["session.deleted", "workflow.run.deleted"] })).toEqual([])
       const summaries = await summaryIndex.readImmediate(["fixture-giant", "fixture-reconciliation-parent"])
       expect(summaries.status).toBe("ready")
       expect([...summaries.summaries.keys()]).toEqual(["fixture-giant", "fixture-reconciliation-parent"])

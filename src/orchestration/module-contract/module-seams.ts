@@ -78,7 +78,10 @@ export interface ModuleWorkflowRuns {
   placements(reader: AsyncEventReadSurface): WorkflowPlacements
   readonly accounting: {
     readonly factTypes: readonly string[]
-    ancestry(event: StoredFact): { readonly owner: string; readonly parent: string } | null
+    /** The workflow's aggregate and the session that launched it, or null for
+     *  a fact that names neither. It reads the parent id alone, so it answers
+     *  for every stored version of these facts. */
+    ancestry(event: Pick<StoredFact, "type" | "aggregateId" | "payload">): { readonly owner: string; readonly parent: string } | null
   }
   hosts(input: {
     readonly runtime: import("../../infra/substrate/store/event-store-effect.js").EventStoreRuntime

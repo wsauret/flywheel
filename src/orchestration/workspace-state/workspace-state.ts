@@ -5,6 +5,7 @@ import { FLYWHEEL_DIR_NAME, type ProjectDirectories } from "../../infra/platform
 import { acquireProjectStateGeneration, type ProjectStateLease } from "./project-state-lease.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
 import { requireCurrentGeneration, settleWorkspaceGeneration } from "./workspace-state-generation.js"
+import { deleteRetiredFormatChats, RETIRED_FORMAT_PASS_ID } from "./migrations/retired-format-chats.js"
 import { readFactPassSettlement, recordFactPassSettlement } from "./migrations/engine.js"
 import { excludeStateFromGit } from "./state-git-exclude.js"
 import type { StartupReached } from "../../protocol/runtime/startup-steps.js"
@@ -75,6 +76,10 @@ export function openWorkspaceState(projectRoot: string): string {
 /** Historical facts are upgraded before any reader opens the store. Each
  * migration isolates unreadable historical rows from healthy work.
  *
+ * Chats in a retired format go first, before the conversions of living sessions. That
+ * pass needs the store alone; a start beside a live peer leaves it to the next
+ * sole one, which finds its name missing from the settled row.
+ *
  * Every pass is incremental, so an open where nothing was appended since the
  * last complete run has no work: one read of the settled row decides that, and
  * the passes do not each open the store to find it out. The head is read
@@ -83,11 +88,22 @@ export function openWorkspaceState(projectRoot: string): string {
 function runMigrations(dbFile: string, directories: ProjectDirectories, otherOwnersLive: boolean, onStartupStep?: (reached: StartupReached) => void): void {
   const passes = installedWorkspaceMigrations("stored-facts", otherOwnersLive)
   const labels = passes.map(({ label }) => label)
+  if (!otherOwnersLive) labels.unshift(RETIRED_FORMAT_PASS_ID)
   const settlement = readFactPassSettlement(dbFile, labels)
   if (settlement.settled) return
-  for (const [index, pass] of passes.entries()) {
-    onStartupStep?.({ step: "stored-facts", pass: { label: pass.label, step: index + 1, total: passes.length } })
+  let through = settlement.head
+  let step = 0
+  const report = (label: string) => onStartupStep?.({ step: "stored-facts", pass: { label, step: ++step, total: labels.length } })
+  let complete = true
+  if (!otherOwnersLive) {
+    report("chats in a retired format")
+    complete = deleteRetiredFormatChats(dbFile, directories.projectRoot)
+    // No peer can append here, so include our own deletion marks in the settlement.
+    through = readFactPassSettlement(dbFile, labels).head
+  }
+  for (const pass of passes) {
+    report(pass.label)
     pass.run({ dbFile, directories })
   }
-  recordFactPassSettlement(dbFile, labels, settlement.head)
+  if (complete) recordFactPassSettlement(dbFile, labels, through)
 }

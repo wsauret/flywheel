@@ -6,14 +6,14 @@ import { createWorkflowRunReader } from "./runs/run-record.js"
 import type { WorkflowPublication } from "../../session/control/children/child-session-publication.js"
 import { parseWorkflowSessionFact, type WorkflowSessionFact } from "../../../workflows/vm/facts/session-facts.js"
 import { buildQueueDeletedFact } from "../../../workflows/view/view-facts.js"
+import { isRecord } from "../../../infra/guards/record.js"
 
 export const workflowAccounting = {
   factTypes: ["workflow.run.registered", "workflow.run.adopted"],
-  ancestry(event: StoredFact): { readonly owner: string; readonly parent: string } | null {
-    if (!this.factTypes.includes(event.type)) return null
-    const fact = parseWorkflowRunFact({ type: event.type, version: event.version, actor: event.actor, payload: event.payload })
-    if (fact.type !== "workflow.run.registered" && fact.type !== "workflow.run.adopted") return null
-    return { owner: event.aggregateId, parent: fact.payload.launchedFrom.parentSessionId }
+  ancestry({ type, aggregateId, payload }: Pick<StoredFact, "type" | "aggregateId" | "payload">): { readonly owner: string; readonly parent: string } | null {
+    if (!this.factTypes.includes(type)) return null
+    const parent = isRecord(payload.launchedFrom) ? payload.launchedFrom.parentSessionId : undefined
+    return typeof parent === "string" && parent !== "" ? { owner: aggregateId, parent } : null
   },
 }
 

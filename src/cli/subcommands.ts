@@ -87,7 +87,7 @@ const EVENT_VERBS: KernelVerbs = {
   evidence: {
     answersHelp: true,
     run: async (args, directories) => {
-      const { runEventEvidence } = await import("./events/event-evidence.js")
+      const { runEventEvidence } = await importComposing(() => import("./events/event-evidence.js"))
       await runEventEvidence(args, directories.projectRoot)
     },
   },

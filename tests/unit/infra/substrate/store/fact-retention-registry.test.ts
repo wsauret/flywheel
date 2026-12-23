@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { declaredFactRetentionTypes, declaredRetiredFactTypes, factOwner, factRetention } from "../../../../../src/infra/substrate/store/fact-retention-registry"
+import { declaredFactRetentionTypes, declaredRetiredFactTypes, factOwner, factRetention, retiredFactVersions } from "../../../../../src/infra/substrate/store/fact-retention-registry"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
+import { buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
+import { FIXTURE_EXECUTION_CWD } from "../../../../helpers/directories.js"
 import { SHIPPED_MODULES } from "../../../../../scripts/shipped-modules.js"
 import type { FirstPartyModule } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 
@@ -29,6 +31,16 @@ describe("fact retention registry ownership", () => {
   test("classifies the retired session stats cache without retaining a schema", () => {
     expect(factRetention("session.stats.snapshotted")).toEqual({ policy: "retired" })
     expect(declaredRetiredFactTypes()).toContain("session.stats.snapshotted")
+  })
+})
+
+describe("retired fact versions", () => {
+  test("each names a classified family, and none is a version that its writer still produces", () => {
+    for (const [type] of retiredFactVersions()) expect(factRetention(type), type).toBeDefined()
+    const retired = new Map(retiredFactVersions())
+    const now = new Date().toISOString()
+    const created = buildSessionCreatedFact({ kind: "chat", command: "chat", conversationId: "c", label: "Chat", lifecycleState: "inactive", lastUpdated: now, executionCwd: FIXTURE_EXECUTION_CWD })
+    expect(retired.get(created.type)).not.toContain(created.version)
   })
 })
 

@@ -1,6 +1,6 @@
 import { producerOrigin } from "../../../../infra/substrate/events/agent-loop-events.js"
 import { normalizeChatInput, type ChatInputLike } from "../../../../infra/substrate/events/chat-input.js"
-import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightPut, InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { readWorkflowControlStatuses } from "../../../../workflows/vm/recovery/control-status.js"
@@ -516,6 +516,22 @@ function returnedNoticeKey(recipientSessionId: string, group: UnreadMessagesOfSe
   return `returned:${recipientSessionId}:${group.cells[0]?.key ?? ""}`
 }
 
+/** The durable returns of a whole-tree deletion. Only peers can survive:
+ *  addressed workflow direction comes from the parent or the person. */
+export function deletionReturns(recipientSessionId: string, cells: readonly QueuedUserInputCell[]): { senderSessionId: string; hold: InFlightPut }[] {
+  return splitUnreadMessages(cells).senders.map((group) => ({
+    senderSessionId: group.senderSessionId,
+    hold: returnHold({ recipientSessionId, reason: "deleted" }, group).hold,
+  }))
+}
+
+function returnHold(input: UnreadReturn, group: UnreadMessagesOfSender) {
+  const text = returnedMessagesNotice(input.recipientSessionId, input.reason, group.cells)
+  const destination = returnDestination(group)
+  const hold = heldBackgroundNotificationPut(destination, text, returnedNoticeKey(input.recipientSessionId, group))
+  return { text, destination, hold }
+}
+
 /** Holds one notice for each sender where the sender reads it
  *  (`returnDestination`). Its key names the recipient and the first cell, so
  *  a repeat converges on one notice. A notice follows the completion-notice
@@ -529,9 +545,7 @@ async function returnUnreadMessages(
 ): Promise<HeldReturn[]> {
   const held: HeldReturn[] = []
   for (const group of senders) {
-    const text = returnedMessagesNotice(input.recipientSessionId, input.reason, group.cells)
-    const destination = returnDestination(group)
-    const hold = heldBackgroundNotificationPut(destination, text, returnedNoticeKey(input.recipientSessionId, group))
+    const { hold, destination, text } = returnHold(input, group)
     await store.writer.putInFlight(group.senderSessionId, hold.kind, hold.key, hold.payload)
     const notification = heldBackgroundNotification(destination, text, hold.key)
     if (options.retire) for (const cell of group.cells) await dropQueuedUserInput(store.writer, input.recipientSessionId, cell.key)

@@ -123,7 +123,15 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
       visited.add(parentSessionId)
       const parent = await ports.read(parentSessionId)
       if (!parent) unreadable = true
-      if (parent?.kind === "chat") for (const { workflowId } of await runs.listForParent(parentSessionId)) await visitWorkflow(workflowId)
+      if (parent?.kind === "chat") {
+        const workflows = await runs.listForDeletion(parentSessionId)
+        if (!workflows) {
+          if (!requireReadable) throw new Error(`Cannot delete chat ${parentSessionId}: it owns an unreadable workflow`)
+          unreadable = true
+          return
+        }
+        for (const workflowId of workflows) await visitWorkflow(workflowId)
+      }
       for (const childSessionId of parent?.childSessionIds ?? []) {
         const child = await ports.read(childSessionId)
         if (requireReadable && !child && await ports.isKnown(childSessionId)) unreadable = true

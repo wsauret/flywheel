@@ -59,6 +59,27 @@ describe("workflow run reader", () => {
     }
   })
 
+  it("keeps a registration that does not read inside its own workflow, until its deletion", async () => {
+    const dir = temporary("flywheel-workflow-run-unreadable-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    try {
+      const base = asAsyncEventReadSurface(store)
+      await publishWorkerAttempt({ projectRoot: dir, reader: base, writer: asAsyncEventWriter(store), workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
+      const append = (type: string, payload: { [key: string]: string }) => store.append({ aggregateId: "workflow:bad", sessionId: "bad", timestamp: 1, type, version: 1, actor: "flywheel", payload })
+      append("workflow.run.registered", {})
+      append("workflow.run.settings.updated", {})
+      const runs = createWorkflowRunReader(base)
+      expect((await runs.list()).map(({ workflowId }) => workflowId)).toEqual(["wf"])
+      expect(await createWorkflowPlacements(base).parent("wf")).toBeDefined()
+      await expect(runs.read("bad")).rejects.toThrow("workflow.run.registered")
+      append("workflow.run.deleted", { lastUpdated: "2026-01-02T00:00:00.000Z" })
+      expect(await runs.read("bad")).toBeNull()
+      expect((await runs.list()).map(({ workflowId }) => workflowId)).toEqual(["wf"])
+    } finally {
+      store.close()
+    }
+  })
+
   it("serves a workflow's parent without a durable read until a placement fact commits, and sees an adoption after skipped batches", async () => {
     const dir = temporary("flywheel-workflow-placements-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(dir))

@@ -10,7 +10,7 @@ import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
 import { deleteSessionArtifacts, deleteWorkflowArtifacts } from "./persistence/storage/session-artifacts.js"
 import { settleUnreadMessages, type ReturnedNotice } from "./control/messaging/session-input-delivery.js"
 import { buildSessionChildUnlinkedFact } from "./metadata/session-metadata-facts.js"
-import { buildSessionMetadataAppend, createSessionMetadataStore, type SessionLabelSource } from "./metadata/catalog/session-metadata-store.js"
+import { buildSessionDeletionAppends, buildSessionMetadataAppend, createSessionMetadataStore, type SessionLabelSource } from "./metadata/catalog/session-metadata-store.js"
 import type { DurableSessionCatalog } from "./metadata/catalog/session-catalog-types.js"
 import { buildDurableSessionMetadataCatalog } from "./metadata/catalog/session-catalog-read.js"
 import { readCurrentExecutionCwd, readExecutionDirectoryMoves, recordedExecutionCwd } from "./metadata/session-execution-directory.js"
@@ -513,19 +513,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
       reason: "deleted",
       ...(parentSessionId ? { parent: { sessionId: parentSessionId } } : {}),
       end: async (parentReturn) => {
-        // The tombstone rides the write that empties the session's in-flight
-        // state: a deleted session has no operation left to resume, and a cell
-        // that survived it would make the workspace recovery sweep append fresh
-        // facts to the dead aggregate forever.
-        const facts: EventStoreAppend[] = [{
-          ...buildSessionMetadataAppend(id, {
-            type: "session.deleted",
-            version: 1,
-            actor: "flywheel",
-            payload: { lastUpdated: new Date(now).toISOString() },
-          }, now),
-          inFlight: [{ op: "clear_session" }],
-        }]
+        const facts = buildSessionDeletionAppends(id, session?.kind, now)
         if (parentSessionId) {
           facts.push({
             ...buildSessionMetadataAppend(parentSessionId, buildSessionChildUnlinkedFact(id, new Date(now).toISOString()), now),

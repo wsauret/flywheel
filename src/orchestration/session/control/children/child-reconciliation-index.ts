@@ -1,4 +1,4 @@
-import { createEventProjection, parseProjectionFact, type EventProjection } from "../../../../infra/substrate/projection/event-projection.js"
+import { createEventProjection, type EventProjection } from "../../../../infra/substrate/projection/event-projection.js"
 import { CorruptEventRowError, type AsyncEventReadSurface, type AsyncEventStateReadSurface, type FactQuery, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { heldProjection, pinHeldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import { yieldToNextTask } from "../../../../infra/process/task-scheduling.js"
@@ -59,9 +59,7 @@ function workflowBindings(reader: AsyncEventReadSurface) {
       initialState: () => ({ byParent: new Map() }),
       draft: (state) => state,
       reduce: (state, fact) => {
-        // The wrap turns a parse throw of `ancestry` into the schema-mismatch
-        // violation that routes the fact to `reduceUnreadableFact`.
-        const binding = parseProjectionFact(fact, () => accounting.ancestry(fact))
+        const binding = accounting.ancestry(fact)
         if (!binding) return state
         const workflows = state.byParent.get(binding.parent) ?? new Map<string, number>()
         workflows.set(binding.owner.slice("workflow:".length), fact.position)
@@ -69,7 +67,6 @@ function workflowBindings(reader: AsyncEventReadSurface) {
         return state
       },
       reduceCorruptRow: (state) => state,
-      reduceUnreadableFact: (state) => state,
     })
   })
 }
