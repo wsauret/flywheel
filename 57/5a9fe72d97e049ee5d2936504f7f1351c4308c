@@ -1,0 +1,322 @@
+docs/architecture-intent/workflows.md
+  h_4b47e9e4a8b456 60
+docs/architecture.md
+  h_4b47e9e4a8b456 166,182
+docs/terminology.md
+  h_4b47e9e4a8b456 33,43
+scripts/aggregate-read-allowlist.ts
+  h_4b47e9e4a8b456 60
+scripts/check-terminology.ts
+  h_4b47e9e4a8b456 104-105,111,367
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 235,260-273
+src/orchestration/modules/workflows.ts
+  h_4b47e9e4a8b456 186
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/reducers.md
+  h_4b47e9e4a8b456 12
+src/orchestration/modules/workflows/history/efficiency.ts
+  h_4b47e9e4a8b456 3,19
+src/orchestration/session/control/children/child-workflow-candidate.ts
+  h_4b47e9e4a8b456 1,182-183
+src/orchestration/session/control/owed-work.ts
+  h_4b47e9e4a8b456 270,273
+src/orchestration/session/persistence/storage/event-store-maintenance.ts
+  h_4b47e9e4a8b456 53-65
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 407-408
+src/orchestration/workflow-host/execution/agent-prior-context.ts
+  h_4b47e9e4a8b456 31,37-41
+src/orchestration/workflow-host/lifecycle/controller.ts
+  h_4b47e9e4a8b456 19,550,554-555
+src/orchestration/workflow-host/lifecycle/publish.ts
+  h_4b47e9e4a8b456 126-130,135-139,184-185,190
+src/orchestration/workflow-host/recovery-commit.ts
+  h_4b47e9e4a8b456 20-21,43-44,48,69,93-94,107-108,110,143
+src/protocol/client/work/workflow/workflow-addresses.ts
+  h_4b47e9e4a8b456 83
+src/protocol/client/work/workflow/workflow-agent.ts
+  h_4b47e9e4a8b456 106,126,181
+src/protocol/client/work/workflow/workflow-drift-copy.ts
+  h_4b47e9e4a8b456 20
+src/protocol/client/work/workflow/workflow-outline.ts
+  h_4b47e9e4a8b456 99-100,103-107,126,333-334,478-479
+src/protocol/modules/workflows.ts
+  h_4b47e9e4a8b456 58,99
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 700,702-704,706
+src/protocol/session/workflow-view-protocol-types.ts
+  h_4b47e9e4a8b456 15
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 106
+src/workflows/context-bundle/attempt-artifacts.ts
+  h_4b47e9e4a8b456 2,108
+src/workflows/context-bundle/context-facts.ts
+  h_4b47e9e4a8b456 89-90,122-123,140-142,173,184,243-244,315-316,318,326-327
+src/workflows/context-bundle/context-projection.ts
+  h_4b47e9e4a8b456 15,92-93,98
+src/workflows/context-bundle/context-recovery.ts
+  h_4b47e9e4a8b456 2,25,32
+src/workflows/context-bundle/context.ts
+  h_4b47e9e4a8b456 136-137,145,200-201,206,221-223,228-233,349-350,383,386,415-421,452,463,489,528-529,533,535,603
+src/workflows/control-facts/committed-control.ts
+  h_4b47e9e4a8b456 8,49-50
+src/workflows/control-facts/definition-identity.ts
+  h_4b47e9e4a8b456 1,20-21,23,30,57-60,66,77,90,133-134,139-140,146-147,151-152,157-158,296-297,301,303,336,345,351,355,364,390-391,393,406-408,415,419-420
+src/workflows/control-facts/events.ts
+  h_4b47e9e4a8b456 2,48-49,64,194-197,200-201,230-233,236-244,247-258
+src/workflows/control-facts/family.ts
+  h_4b47e9e4a8b456 18,21-22,28,62-64,66-80,88-90,94,125-126,129,132,180-181,183,266,270,274-276
+src/workflows/control-facts/graph-types.ts
+  h_4b47e9e4a8b456 3,7-8,16-17,84-85,98-101,153,157,161,164-165,193-196,301,354,360-361,365-366,373,442
+src/workflows/control-facts/persona-identity-proofs.ts
+  h_4b47e9e4a8b456 2,4-9,12-14,16-23
+src/workflows/output-contract/facts.ts
+  h_4b47e9e4a8b456 54-55,58,60
+src/workflows/output-contract/grammar.ts
+  h_4b47e9e4a8b456 58,156-167,172
+src/workflows/provenance/definition-identity-mismatch.ts
+  h_4b47e9e4a8b456 1,13,15-17
+src/workflows/provenance/definition-provenance-facts.ts
+  h_4b47e9e4a8b456 12,32,65-66,139-140,146-151,153,157-158,165-168
+src/workflows/reducers/coverage.ts
+  h_4b47e9e4a8b456 232-234
+src/workflows/reducers/dedupe.ts
+  h_4b47e9e4a8b456 5,10
+src/workflows/reducers/list-selection.ts
+  h_4b47e9e4a8b456 8
+src/workflows/reducers/reducer.ts
+  h_4b47e9e4a8b456 17,354
+src/workflows/reducers/registry.ts
+  h_4b47e9e4a8b456 6,16
+src/workflows/run/definition-provenance-projection.ts
+  h_4b47e9e4a8b456 5-6,32,38,52,82
+src/workflows/schema/attempt-row.ts
+  h_4b47e9e4a8b456 12
+src/workflows/view/live-conversations.ts
+  h_4b47e9e4a8b456 3-4
+src/workflows/view/schemas.ts
+  h_4b47e9e4a8b456 1,3
+src/workflows/view/view-diff.ts
+  h_4b47e9e4a8b456 28
+src/workflows/view/view-facts.ts
+  h_4b47e9e4a8b456 27-28,31
+src/workflows/view/view-projection.ts
+  h_4b47e9e4a8b456 5,27-32,95-97,110,143,147,149-151,153,155,159,168,170,176,214-215,244,249
+src/workflows/view/view-store.ts
+  h_4b47e9e4a8b456 174,183
+src/workflows/vm/compile/compile.ts
+  h_4b47e9e4a8b456 49,369
+src/workflows/vm/compile/verify.ts
+  h_4b47e9e4a8b456 7,9,11,214,221,236,255,355,365,390,452-456,468,481-484
+src/workflows/vm/control/companions.ts
+  h_4b47e9e4a8b456 85
+src/workflows/vm/control/machine.ts
+  h_4b47e9e4a8b456 10,14-15,25,55,106
+src/workflows/vm/control/transition.ts
+  h_4b47e9e4a8b456 25,42-43,52,99-100,115,118,120,131,303,315
+src/workflows/vm/facts/session-facts.ts
+  h_4b47e9e4a8b456 11
+src/workflows/vm/graph/frontier.ts
+  h_4b47e9e4a8b456 205
+src/workflows/vm/graph/list-expansion.ts
+  h_4b47e9e4a8b456 81-82,85,93,104,115,120,126,196,205
+src/workflows/vm/graph/node-outputs.ts
+  h_4b47e9e4a8b456 61
+src/workflows/vm/graph/structural-admission.ts
+  h_4b47e9e4a8b456 73-75,99,125-127,192,245-248,257,269,281,283-287,291-292
+src/workflows/vm/host/attempt-runner.ts
+  h_4b47e9e4a8b456 190,193
+src/workflows/vm/host/host-commit-controller.ts
+  h_4b47e9e4a8b456 11,19,42
+src/workflows/vm/host/host-failures.ts
+  h_4b47e9e4a8b456 69
+src/workflows/vm/host/host-publication.ts
+  h_4b47e9e4a8b456 93-96
+src/workflows/vm/host/host.ts
+  h_4b47e9e4a8b456 14-15,44,49,76,103,111,153,297,385,541,557
+src/workflows/vm/host/replay.ts
+  h_4b47e9e4a8b456 3,17,45-47,81-82
+src/workflows/vm/recovery/bootstrap-validation.ts
+  h_4b47e9e4a8b456 45
+src/workflows/vm/recovery/control-activity.ts
+  h_4b47e9e4a8b456 6,9-12,48,66,151
+src/workflows/vm/recovery/fact-fold.ts
+  h_4b47e9e4a8b456 13-14,47-50,53,94,302,311-312,319,446,481
+src/workflows/vm/recovery/recovery-fold.ts
+  h_4b47e9e4a8b456 145-146
+src/workflows/vm/recovery/recovery.ts
+  h_4b47e9e4a8b456 5,42,61
+src/workflows/vm/recovery/workflow-completion.ts
+  h_4b47e9e4a8b456 6,71,80-81,109,117,125,159-160,260
+src/workflows/vm/recovery/workflow-view.ts
+  h_4b47e9e4a8b456 11-12,14-17,21-28,43,45,51-53,55-57,59,66-67,69
+src/workflows/vm/transitions/attempt-continuation.ts
+  h_4b47e9e4a8b456 2
+src/workflows/vm/transitions/attempt-transitions.ts
+  h_4b47e9e4a8b456 1-2,8,11-12,15,85-86,103,107-112,119,122,125,134,170,172,193,200,233,235-236,238-255,261,268,274,305,325,328
+src/workflows/vm/transitions/fact-drafts.ts
+  h_4b47e9e4a8b456 1,4,13,17,35-37,40,48,53-54,56-57,65-67
+src/workflows/vm/transitions/list-transitions.ts
+  h_4b47e9e4a8b456 96,131-138,205,210,217,227,239,261,283,325-328,330,335-338,342,417,425,430
+src/workflows/vm/transitions/reassessment.ts
+  h_4b47e9e4a8b456 5-6,14,16-19,23-29,32-33,45-46,65,68,70,122
+src/workflows/vm/transitions/repeat-transitions.ts
+  h_4b47e9e4a8b456 206-212,216
+src/workflows/vm/transitions/resume-transitions.ts
+  h_4b47e9e4a8b456 43,66,69-70,157,223
+src/workflows/vm/view/view-flatten.ts
+  h_4b47e9e4a8b456 8,18,46,67
+src/workflows/vm/view/view-tree.ts
+  h_4b47e9e4a8b456 6,13,32,114,121,125,162-166,168-169,171-179,219-220,252,255,273-274,276,295-296,298-306,316,339,345,359
+tests/helpers/workflow-view.ts
+  h_4b47e9e4a8b456 5,8
+tests/release/fixtures/historical-workflow-publication.ts
+  h_4b47e9e4a8b456 53
+tests/unit/orchestration/app-service/project-state/project-state-client.test.ts
+  h_4b47e9e4a8b456 393-394
+tests/unit/orchestration/app-service/project-state/project-state-commit-window.test.ts
+  h_4b47e9e4a8b456 313,316
+tests/unit/orchestration/app-service/rpc-protocol-mapping.test.ts
+  h_4b47e9e4a8b456 24,229-231
+tests/unit/orchestration/config/config-models-step-cleanup.test.ts
+  h_4b47e9e4a8b456 3
+tests/unit/orchestration/modules/development/diagnostics/_step-efficiency-fixtures.ts
+  h_4b47e9e4a8b456 12,50,53,55,68,70,309-320,322,324-331
+tests/unit/orchestration/modules/development/diagnostics/step-efficiency-projection.test.ts
+  h_4b47e9e4a8b456 8,163-166
+tests/unit/orchestration/modules/workflows/final-cards.test.ts
+  h_4b47e9e4a8b456 102
+tests/unit/orchestration/modules/workflows/tool-summary.test.ts
+  h_4b47e9e4a8b456 161,283,299,321,365,393,418,433,443-444,446,481,497,501
+tests/unit/orchestration/session/_child-session-reconciliation-fixtures.ts
+  h_4b47e9e4a8b456 13,89
+tests/unit/orchestration/session/child-workflow-stop.test.ts
+  h_4b47e9e4a8b456 8,220-221
+tests/unit/orchestration/session/control/children/child-session-reconciliation.test.ts
+  h_4b47e9e4a8b456 14-15,264-265,275-276,285,287
+tests/unit/orchestration/session/transcript-projection-child-index.test.ts
+  h_4b47e9e4a8b456 146
+tests/unit/orchestration/workflow-host/attempt/agent-persona.test.ts
+  h_4b47e9e4a8b456 133
+tests/unit/orchestration/workflow-host/lifecycle/workflow-admission.test.ts
+  h_4b47e9e4a8b456 13-15,231,234-236,238-243,247-250,253-262
+tests/unit/orchestration/workflow-host/workflow-addressing.test.ts
+  h_4b47e9e4a8b456 122,126,131-132,135-136,138-140
+tests/unit/orchestration/workflow-host/workflow-controller-launch-origins.test.ts
+  h_4b47e9e4a8b456 85
+tests/unit/orchestration/workflow-host/workflow-controller.test.ts
+  h_4b47e9e4a8b456 142
+tests/unit/orchestration/workflow-host/workflow-progress-ref-block.test.ts
+  h_4b47e9e4a8b456 2,56-57
+tests/unit/protocol/client/work/workflow/_workflow-card-fixtures.ts
+  h_4b47e9e4a8b456 110,120,128,137,146,150
+tests/unit/protocol/client/work/workflow/workflow-drift-copy.test.ts
+  h_4b47e9e4a8b456 23
+tests/unit/protocol/client/work/workflow/workflow-outline.test.ts
+  h_4b47e9e4a8b456 15-18,23-24,177-178,180,220,223-226,228
+tests/unit/webview/local-route.test.ts
+  h_4b47e9e4a8b456 172
+tests/unit/workflows/definitions/definition-provenance-store.test.ts
+  h_4b47e9e4a8b456 91
+tests/unit/workflows/queue/attempt-artifacts.test.ts
+  h_4b47e9e4a8b456 62,245,293
+tests/unit/workflows/queue/context-accumulator-boundaries.test.ts
+  h_4b47e9e4a8b456 72,76,90-93,116,123,135,138,146,150-153,184,230,238,243,288,298,307,323,363,385
+tests/unit/workflows/queue/context-accumulator-persistence.test.ts
+  h_4b47e9e4a8b456 2-3,102
+tests/unit/workflows/queue/context-store.test.ts
+  h_4b47e9e4a8b456 152
+tests/unit/workflows/queue/projection-batches.test.ts
+  h_4b47e9e4a8b456 77-78
+tests/unit/workflows/queue/queue-fact-source.test.ts
+  h_4b47e9e4a8b456 36-45,57,66-67,90,92,107-108,116,143-146,150,181,190,196,248,254-257
+tests/unit/workflows/queue/queue-projection.test.ts
+  h_4b47e9e4a8b456 14-16,82,300-305,310-312,315,318,327-329,334
+tests/unit/workflows/queue/queue-store.test.ts
+  h_4b47e9e4a8b456 180-181,378,382,442,458-462
+tests/unit/workflows/reducers/registry.test.ts
+  h_4b47e9e4a8b456 225,232,234-235,237,259,263
+tests/unit/workflows/vm/_machine-semantics-fixtures.ts
+  h_4b47e9e4a8b456 9-18,26,34
+tests/unit/workflows/vm/_sqlite-vm-driver.ts
+  h_4b47e9e4a8b456 15,169
+tests/unit/workflows/vm/attempt-runner-test-support.ts
+  h_4b47e9e4a8b456 115
+tests/unit/workflows/vm/commit-protocol.test.ts
+  h_4b47e9e4a8b456 7
+tests/unit/workflows/vm/compile/compile-votes.test.ts
+  h_4b47e9e4a8b456 3
+tests/unit/workflows/vm/compile/compile.test.ts
+  h_4b47e9e4a8b456 5,87,161
+tests/unit/workflows/vm/compile/verifier-defects.test.ts
+  h_4b47e9e4a8b456 64,70,74-75,79,89-90
+tests/unit/workflows/vm/concurrent-attempts.test.ts
+  h_4b47e9e4a8b456 141
+tests/unit/workflows/vm/continuation-domain.test.ts
+  h_4b47e9e4a8b456 36,168-169
+tests/unit/workflows/vm/facts/definition-identity.test.ts
+  h_4b47e9e4a8b456 14,31,43,205-206,242-246,259
+tests/unit/workflows/vm/golden/release-histories.json
+  h_4b47e9e4a8b456 1-717
+tests/unit/workflows/vm/graph-model.test.ts
+  h_4b47e9e4a8b456 10,32
+tests/unit/workflows/vm/graph/frontier.test.ts
+  h_4b47e9e4a8b456 32
+tests/unit/workflows/vm/host-test-support.ts
+  h_4b47e9e4a8b456 19
+tests/unit/workflows/vm/host/host.test.ts
+  h_4b47e9e4a8b456 446,449,452-453,455,457
+tests/unit/workflows/vm/host/replay.test.ts
+  h_4b47e9e4a8b456 16,20,219-222
+tests/unit/workflows/vm/loop-until-dry.test.ts
+  h_4b47e9e4a8b456 36,152
+tests/unit/workflows/vm/machine-lifecycle.test.ts
+  h_4b47e9e4a8b456 8,10,13,18,21,26,29,34
+tests/unit/workflows/vm/machine-recovery.test.ts
+  h_4b47e9e4a8b456 9,126
+tests/unit/workflows/vm/machine-semantics.test.ts
+  h_4b47e9e4a8b456 9,12-30
+tests/unit/workflows/vm/map-loop.test.ts
+  h_4b47e9e4a8b456 52
+tests/unit/workflows/vm/pipeline-ordering.test.ts
+  h_4b47e9e4a8b456 379,395,497,556,635,665
+tests/unit/workflows/vm/queue-flatten.test.ts
+  h_4b47e9e4a8b456 5,13,48,51,157,165,198
+tests/unit/workflows/vm/reassessment-contract.test.ts
+  h_4b47e9e4a8b456 3,6,9,53,109-126
+tests/unit/workflows/vm/recovery-atomicity.test.ts
+  h_4b47e9e4a8b456 10,37,39,45,55,65,73,77,84,100,107,112,116,121,123,143-146,157,162,169,180,210,226-227,230,233,236,245-246,252,272,277,281,284,299,304-305,311,313,316,318,320-321,331,333,338,350,356,358,362-363,366,368,370,374,382-384,391-392,394,399,403-409,416,421,431
+tests/unit/workflows/vm/recovery/bootstrap-validation.test.ts
+  h_4b47e9e4a8b456 12,19-23,56,87,99,145,147-148,152,154,156,160-161
+tests/unit/workflows/vm/recovery/fact-fold.test.ts
+  h_4b47e9e4a8b456 9,11,20-23,86,140,279,369,395,413-414,416-417,420,423,426,429-430,432,435,441,450
+tests/unit/workflows/vm/recovery/recovery-fold.test.ts
+  h_4b47e9e4a8b456 12,119
+tests/unit/workflows/vm/recovery/recovery.test.ts
+  h_4b47e9e4a8b456 13,112,114,126,134,136-137,140-143,145,147,150,227,234,237
+tests/unit/workflows/vm/recovery/workflow-completion.test.ts
+  h_4b47e9e4a8b456 2,9
+tests/unit/workflows/vm/rehydration.test.ts
+  h_4b47e9e4a8b456 33-34
+tests/unit/workflows/vm/release-replay.test.ts
+  h_4b47e9e4a8b456 2,4-6,8-18,20-38
+tests/unit/workflows/vm/selecting-joins.test.ts
+  h_4b47e9e4a8b456 39,90,122,165,232,319,440,444
+tests/unit/workflows/vm/session-fact-types.test.ts
+  h_4b47e9e4a8b456 8-9,17,24,44-45,47-48,51,60,94,134,136-137,140-141,144,247,252-256,307,312,316,319,323-324,327-328,331,335-336,342-344
+tests/unit/workflows/vm/step-failure.test.ts
+  h_4b47e9e4a8b456 22
+tests/unit/workflows/vm/transition-invariants.test.ts
+  h_4b47e9e4a8b456 7,41,43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "575a9fe72d97e049ee5d2936504f7f1351c4308c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
