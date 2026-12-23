@@ -74,6 +74,7 @@ export async function readOutputSequence(sessionId: string, session: ReplayedSes
       return liveIndex >= 0 ? start + liveIndex : -1
     },
     readBlock: async (index, options) => projectBlock(index < start && durable ? await durable.readBlock(index, options) : runtime.readBlock(index - start)),
+    ...(durable?.readImages ? { readImages: durable.readImages } : {}),
     async groupChildren(id) {
       return deps.transcriptCache.projectGroupChildren(await readGroupChildren(id))
     },

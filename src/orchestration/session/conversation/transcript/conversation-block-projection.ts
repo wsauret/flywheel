@@ -1,11 +1,13 @@
+import { resultImages } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { canonicalize } from "../../../../infra/providers/canonical-name.js";
-import { isAgentInFlight, isVisibleMessageBlock, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry, type WatchCommand } from "../../../../infra/substrate/events/output-blocks.js";
+import { isAgentInFlight, isVisibleMessageBlock, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry, type UserMessageImage, type WatchCommand } from "../../../../infra/substrate/events/output-blocks.js";
 import { isDeliveryConfirmationText } from "../../../../infra/substrate/output/notify/delivery-confirmation.js";
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js";
 import { personShellFields } from "../../../../infra/substrate/output/projector/structured-output-state.js";
 import { blockedStatusLine, formatAgentFailureDisplay, launderToolError, resolveAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js";
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js";
 import { agentResultSummary, LIVE_TOOL_BODY_BYTES, resultTextDigest, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
+import { imageRowFields } from "../../../../infra/substrate/output/tools/row-images.js";
 import { toFileUri } from "../../../../infra/platform/files/paths.js";
 import { contractReadRow, declaredMutationField, getToolDisplay, isHiddenFromTranscript, resolveToolRowPresentation, targetSessionField } from "../../../../infra/substrate/output/tools/tool-display-registry.js";
 import type { ConversationEntry } from "../conversation-entry-types.js";
@@ -246,6 +248,11 @@ export class TreeBlockProjection {
     };
   }
 
+  /** The image bytes of a call's result, read from its result entry. */
+  resultImages(source: ToolSource): UserMessageImage[] {
+    return resultImages(this.resultOf(source, 0)?.result.content).map(({ mediaType, data }) => ({ mediaType, data }));
+  }
+
   private entryOf(id: string): ConversationEntry {
     const entry = this.readEntry(id);
     if (!entry) throw new Error(`Transcript source entry ${id} is missing`);
@@ -424,22 +431,26 @@ function settleRow(block: ToolEntry, part: ToolUsePart, source: ToolSource, resu
   return settleToolEntry(named, result, meta, source.executionCwd, run);
 }
 
-/** A result as a row read for a range states it, when the text the row shows
- *  is over the live cap. The row shows the text as the contract of the call
- *  `toolName` names formats it, so the fold measures the formatted text while
- *  it holds the result; only a result over the cap reads that name. A secret
- *  mask can make a text longer, so only a text over the cap before it is
- *  masked is measured; a shorter one is read. */
+/** A result as a row read for a range states it, when the result holds images
+ *  or the text the row shows is over the live cap. The row shows the text as
+ *  the contract of the call `toolName` names formats it, so the fold measures
+ *  the formatted text while it holds the result; only a result with images or
+ *  over the cap reads that name. A secret mask can make a text longer, so
+ *  without images only a text over the cap before it is masked is measured; a
+ *  shorter one is read. */
 function collapseResult(message: ToolResultMessage, toolName: () => string): CollapsedResult | undefined {
   const text = resultText(message);
-  if (Buffer.byteLength(text, "utf8") <= LIVE_TOOL_BODY_BYTES) return undefined;
+  const images = resultImages(message.content).map(({ mediaType, source }) => ({ mediaType, ...(source === undefined ? {} : { source }) }));
+  const fits = (value: string) => images.length === 0 && Buffer.byteLength(value, "utf8") <= LIVE_TOOL_BODY_BYTES;
+  if (fits(text)) return undefined;
   const shown = getToolDisplay(toolName()).formatResult?.(text) ?? text;
-  if (Buffer.byteLength(shown, "utf8") <= LIVE_TOOL_BODY_BYTES) return undefined;
+  if (fits(shown)) return undefined;
   const digest = resultTextDigest(shown);
-  if (digest.bytes <= LIVE_TOOL_BODY_BYTES) return undefined;
+  if (images.length === 0 && digest.bytes <= LIVE_TOOL_BODY_BYTES) return undefined;
   const line = resultLine(message, text);
   return {
     digest,
+    ...(images.length > 0 ? { images } : {}),
     ...(message.interrupted === true ? { interrupted: true as const } : {}),
     ...(message.blocked === true ? { blocked: true as const } : {}),
     ...(message.isError === true ? { isError: true as const } : {}),
@@ -640,6 +651,7 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage | CollapsedR
     ...(meta?.contractRead ? contractReadRow(call.name) : {}),
     ...(!ok && !meta?.mutationEvidence && proposedDiff ? { proposedDiff } : {}),
     ...preserved,
+    ...imageRowFields("digest" in result ? result.images ?? [] : resultImages(result.content)),
   };
   let settled: ToolEntry;
   if (run && (run.ownsSettlement || tool.name === "subagent")) {
@@ -712,7 +724,6 @@ function personShellResult(block: ToolEntry, meta: RowResultMeta | undefined): T
 function resultText(result: ToolResultMessage): string {
   return result.content
     // The delivery receipt is turn metadata for the model, not tool output.
-    .filter((part) => !(part.type === "text" && isDeliveryConfirmationText(part.text)))
-    .map((part) => (part.type === "text" ? part.text : `[image: ${part.mediaType}]`))
+    .flatMap((part) => part.type === "text" && !isDeliveryConfirmationText(part.text) ? [part.text] : [])
     .join("\n");
 }

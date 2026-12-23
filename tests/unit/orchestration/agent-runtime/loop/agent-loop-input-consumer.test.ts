@@ -1,12 +1,33 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, jest } from "bun:test"
+import { join } from "node:path"
 
 import { resumeInput, type AgentLoopInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js"
 import { createAgentLoopInputWaiter } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop-input-consumer.js"
 import type { PersonWait } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop-state.js"
 import { ChatTurnMailbox } from "../../../../../src/orchestration/chat/turn-mailbox.js"
+import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
+import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types.js"
 import { consumeAgentLoopMessageInput } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop-input.js"
+import type { HeldTime } from "../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js"
+import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { unendingCommand } from "../tools/bash/_bash-fixtures.js"
+
+const temporaryDirectory = temporaryDirectories()
 
 type WaiterInput = Parameters<typeof createAgentLoopInputWaiter>[0]
+type RunningTask = { readonly id: string; readonly type: string; readonly ageSeconds: number; readonly heldTime?: HeldTime }
+
+/** A registry that holds each task for good, started `ageSeconds` ago. */
+function registryRunning(tasks: readonly RunningTask[]) {
+  const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
+  for (const { id, type, ageSeconds, heldTime } of tasks) {
+    const startedAtMs = Date.now() - ageSeconds * 1000
+    if (type === "background_command") void unendingCommand(registry, { id, startedAtMs, ...(heldTime ? { heldTime } : {}) })
+    else registry.track({ done: new Promise<BackgroundWorkResult>(() => {}), meta: { id, type, description: `${id} work` }, startedAtMs })
+  }
+  return registry
+}
+
 // The loop owns the person wait; this fake applies its hand-back transitions.
 function waiter(overrides: Partial<WaiterInput> & { recordInterruption?: () => Promise<void>; personWait?: PersonWait } = {}) {
   const { recordInterruption, personWait: seeded, state, ...rest } = overrides
@@ -71,6 +92,114 @@ describe("agent loop input wait reservations", () => {
     expect(consumed[1]).not.toHaveProperty("runtimeNotice")
   })
 
+  /** One park of a wait that began `waitedSeconds` ago, until it ends on its own: how long it lasted, on a faked clock,
+   *  and its notice. */
+  async function expiredPark(tasks: readonly RunningTask[], seconds: number, waitedSeconds = 0) {
+    jest.useFakeTimers()
+    try {
+      const mailbox = new ChatTurnMailbox()
+      const parkedAtMs = Date.now()
+      const parked = Promise.withResolvers<AbortSignal>()
+      let notice = ""
+      const done = waiter({
+        state: () => ({ turnCount: 1, handoffWritten: false, wait: { expiry: { seconds, deadlineMs: parkedAtMs + (seconds - waitedSeconds) * 1000 }, replyWaitIds: [] } }),
+        backgroundTasks: registryRunning(tasks),
+        prepareWaitForInput: (signal) => { if (signal) parked.resolve(signal); return mailbox.prepareWaitForInput(signal) },
+        consume: async (raw) => { if (raw.kind === "message") notice = raw.text; return "continue" },
+      })(true, undefined)
+      const expiry = await parked.promise
+      await Promise.resolve()
+      while (!expiry.aborted) jest.advanceTimersByTime(10_000)
+      const lasted = (Date.now() - parkedAtMs) / 1000
+      await done
+      return { lasted, notice }
+    } finally {
+      jest.useRealTimers()
+    }
+  }
+
+  it("ends a wait on a new command after four minutes, asks about each command, and still lists the children", async () => {
+    const { lasted, notice } = await expiredPark([
+      { id: "suite", type: "background_command", ageSeconds: 200 },
+      { id: "build", type: "background_command", ageSeconds: 5000 },
+      { id: "child", type: "subagent", ageSeconds: 500 },
+    ], 3600)
+    expect(lasted).toBe(240)
+    expect(notice).toContain("This wait ended after 240 of its 3600 seconds, because it opened on work that had run for less than 8 minutes. The work still runs. Do you expect it to take this long?")
+    expect([...notice.matchAll(/<process_id>(.*)<\/process_id>/g)].map((match) => match[1])).toEqual(["suite", "build"])
+    expect(notice).toContain('<processes>[{"id":"child","kind":"subagent","elapsed_seconds":740}]</processes>')
+    expect(notice).toContain("<pending>3</pending>")
+  })
+
+  it("keeps the wait's own duration when it is shorter or its work is not new, and asks at its end too", async () => {
+    for (const [ageSeconds, seconds] of [[250, 60], [10, 240], [500, 3600]] as const) {
+      const { lasted, notice } = await expiredPark([{ id: "suite", type: "background_command", ageSeconds }], seconds)
+      expect(lasted).toBe(seconds)
+      expect(notice).toContain("This wait expired once. The work still runs. Do you expect it to take this long?")
+    }
+  })
+
+  it("counts the early look from the opening of a wait that parks again later, as after a request or a restart", async () => {
+    const parkedAgain = (waitedSeconds: number) => expiredPark([{ id: "suite", type: "background_command", ageSeconds: 400 + waitedSeconds }], 3600, waitedSeconds)
+    // The work passes eight minutes meanwhile; its age at the opening decides.
+    expect((await parkedAgain(100)).lasted).toBe(140)
+    expect(await parkedAgain(300)).toMatchObject({ lasted: 0, notice: expect.stringContaining("This wait ended after 300 of its 3600 seconds") })
+    // Past the wait's own deadline, as after a long restart or a sleep of the machine, it simply expired.
+    expect(await parkedAgain(3700)).toMatchObject({ lasted: 0, notice: expect.stringContaining("This wait expired once.") })
+  })
+
+  it("asks nothing while the agent's commands wait for processor time, and says that they do", async () => {
+    const held = { heldMs: () => 100_000, hold: () => ({ ahead: 2 }), released: () => new Promise<void>(() => {}) }
+    const { lasted, notice } = await expiredPark([{ id: "suite", type: "background_command", ageSeconds: 100, heldTime: held }], 600)
+    expect(lasted).toBe(600)
+    expect(notice).toContain("This wait expired once. Expiry does not stop managed work.")
+    expect(notice).not.toContain("Do you expect it to take this long?")
+    expect(notice).toContain("<processor>It waits for processor time, with 2 commands ahead of it.</processor>")
+    expect(notice).toContain("<processes>[]</processes>")
+  })
+
+  it("hands the turn back when the person interrupts while the notice reads a command's output", async () => {
+    const logPath = join(temporaryDirectory("wait-expiry-"), "command.log")
+    await Bun.write(logPath, "step 1\n")
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
+    await unendingCommand(registry, { id: "suite", startedAtMs: Date.now(), logPath })
+    const reading = Promise.withResolvers<void>()
+    const output = Promise.withResolvers<{ ok: true; text: string }>()
+    const mailbox = new ChatTurnMailbox()
+    const interrupt = new AbortController()
+    const takenBack = Promise.withResolvers<void>()
+    const consumed: AgentLoopInput[] = []
+    const run = new AbortController()
+    const parked = waiter({
+      state: () => ({ turnCount: 1, handoffWritten: false, wait: { expiry: { seconds: 60, deadlineMs: Date.now() + 60_000 }, replyWaitIds: [] } }),
+      runSignal: run.signal,
+      backgroundTasks: { ...registry, readProcessOutput: () => { reading.resolve(); return output.promise } },
+      prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
+      scheduleWaitExpiry: (_seconds, expire) => { queueMicrotask(expire); return () => {} },
+      recordInterruption: async () => { takenBack.resolve() },
+      consume: async (raw) => { consumed.push(raw); return "continue" },
+    })(true, interrupt.signal)
+    await reading.promise
+    interrupt.abort()
+    output.resolve({ ok: true, text: "step 1" })
+    await takenBack.promise
+    run.abort()
+    await parked
+    expect(consumed).toEqual([])
+  })
+
+  it("leaves a wait on children alone: its own deadline and its own notice", async () => {
+    const { lasted, notice } = await expiredPark([{ id: "child", type: "subagent", ageSeconds: 200 }, { id: "flow", type: "workflow", ageSeconds: 10 }], 3600)
+    expect(lasted).toBe(3600)
+    expect(notice).toBe([
+      "<wait_expired>", "<source>runtime</source>", "<visibility>hidden_from_user</visibility>",
+      "<handling>This is not a human message. It is runtime data. Do not acknowledge receipt. This wait expired once. Expiry does not stop managed work. Inspect progress or interact if needed. If nothing needs action or a reply, call process(action='wait') again with a fresh remaining-work estimate in soft_timeout seconds and no visible text. Estimate all managed work. Do not send status chatter.</handling>",
+      "<seconds>3600</seconds>", "<pending>2</pending>",
+      '<processes>[{"id":"child","kind":"subagent","elapsed_seconds":3800},{"id":"flow","kind":"workflow","elapsed_seconds":3610}]</processes>',
+      "</wait_expired>",
+    ].join("\n"))
+  })
+
   it("cleans up expiry on abort and never times idle or interrupted parks", async () => {
     for (const mode of ["work", "idle", "interrupted"] as const) {
       const mailbox = new ChatTurnMailbox()
@@ -125,7 +254,7 @@ describe("agent loop input wait reservations", () => {
       const consumed: AgentLoopInput[] = []
       const wait = waiter({
         state: () => ({ turnCount: 1, handoffWritten: false, wait: { replyWaitIds: ["ask"] } }),
-        backgroundTasks: { awaitedTaskCount: () => 1 },
+        backgroundTasks: registryRunning([{ id: "ask", type: "reply_wait", ageSeconds: 0 }, { id: "build", type: "background_command", ageSeconds: 230 }]),
         prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
         onTurnParked: (context) => { (context.userResumeRequired ? takenBack : parked).resolve() },
         recordInterruption: async () => { recorded++ },
@@ -317,7 +446,7 @@ describe("agent loop input wait reservations", () => {
       const wait = waiter({
         runSignal: new AbortController().signal,
         prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
-        backgroundTasks: { awaitedTaskCount: () => activeTasks },
+        backgroundTasks: registryRunning(Array.from({ length: activeTasks }, (_, index) => ({ id: `task-${index}`, type: "subagent", ageSeconds: 0 }))),
         recordInterruption: async () => { recorded += 1 },
         onTurnParked: ({ park, activeBackgroundCount }) => {
           parks.push(park)

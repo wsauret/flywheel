@@ -96,6 +96,11 @@ export function isShellMutationEntry(tool: Pick<FrontendToolEntry, "declaresMuta
   return tool.declaresMutation === true
 }
 
+/** Whether a settled call changed no file. Its evidence can still name the files that it did not apply. */
+export function landedNothing(evidence: MutationEvidence | undefined): boolean {
+  return evidence === undefined || (evidence.applied === 0 && evidence.omissions === 0)
+}
+
 /** Shows settled command output when a declared mutation has no landed evidence.
  * Active foreground or managed work keeps its existing running presentation. */
 export function showsShellMutationOutput(
@@ -106,7 +111,7 @@ export function showsShellMutationOutput(
   if (!isShellMutationEntry(tool) || tool.status === "pending" || tool.status === "streaming"
     || active) return false
   const body = selectFileChangeBody(tool, undefined, hydrated)
-  return body.kind !== "actual" || (body.mutationEvidence.applied === 0 && body.mutationEvidence.omissions === 0)
+  return body.kind !== "actual" || landedNothing(body.mutationEvidence)
 }
 
 /** Whether a row renders as a file-change card, with per-file evidence leading its

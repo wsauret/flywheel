@@ -362,13 +362,13 @@ describe("model modal scopes", () => {
     })
   })
 
-  test("Model and effort deep-links to the chat model picker in the active scope, under the chat's title", async () => {
+  test("Effort deep-links to the chat model picker in the active scope, under the chat's title", async () => {
     await withModal("session-1", async ({ modals, modelModal, saves }) => {
       await modelModal.openActiveModelPicker()
 
       expect(modelModal.modelModalState().scope).toBe("session")
       expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Fix the login bug", direct: true })
-      expect(modalTitle(modelModal.modelModalState())).toBe("Model and effort: Fix the login bug")
+      expect(modalTitle(modelModal.modelModalState())).toBe("Effort: Fix the login bug")
 
       modals.input({ name: "return" })
       await settle()
@@ -385,7 +385,7 @@ describe("model modal scopes", () => {
     })
   })
 
-  test("Model and effort resolves the chat seat's inherit row to its model", async () => {
+  test("Effort resolves the chat seat's inherit row to its model", async () => {
     const chatSlot = roleSlot("chat")
     await withModal("session-1", async ({ modals, modelModal, saves }) => {
       await modelModal.openActiveModelPicker()
@@ -412,7 +412,7 @@ describe("model modal scopes", () => {
     })
   })
 
-  test("closing the modals mid-flight abandons Model and effort", async () => {
+  test("closing the modals mid-flight abandons Effort", async () => {
     await withModal("session-1", async ({ modals, modelModal }) => {
       const shortcut = modelModal.openActiveModelPicker()
       modals.clear()
@@ -423,7 +423,7 @@ describe("model modal scopes", () => {
     })
   })
 
-  test("Model and effort opens without a current option and restores manual save navigation on back", async () => {
+  test("Effort opens without a current option and restores manual save navigation on back", async () => {
     await withModal("session-1", async ({ modals, modelModal, saves, toasts }) => {
       await modelModal.openActiveModelPicker()
       expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Chat", direct: true })

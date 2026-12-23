@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, mock, spyOn } from "bun:tes
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { Effect } from "effect";
 import { Parser } from "web-tree-sitter";
 
 import { createBashDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
@@ -19,6 +20,10 @@ import { agentBrowserBinDir } from "../../../../../../src/infra/platform/native-
 import * as treeSitter from "../../../../../../src/infra/parsing/tree-sitter-parser.js";
 import { fileTemporaryDirectory, temporaryDirectories } from "../../../../../helpers/directories.js";
 import type { RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
+import type { LineRanker } from "../../../../../../src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.js";
+import { createNestedToolDispatchBatch } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
+import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
+import { eventPublisher } from "../dispatch/_nested-tool-dispatch-fixtures.js";
 import { bashExecution, commandOutputOps, dispatchTool as dispatch, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe, type OwnedExit } from "./_bash-fixtures.js";
 import { makeContext } from "../_fixtures.js";
 import { createPrivateCopyPool } from "../../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-pool.js";
@@ -284,6 +289,72 @@ describe("bash tool: execution output bounds", () => {
 
     expect(emitted.at(-1)).toBe("safetail");
     expect(emitted.at(-1)?.length).toBeLessThanOrEqual(50 * 1024);
+  });
+});
+
+describe("bash tool: lines chosen by relevance", () => {
+  const root = fileTemporaryDirectory("bash-ranked-lines-");
+  const lines = Array.from({ length: 600 }, (_, index) => `line ${index}`.padEnd(99, "."));
+  const text = `${lines.join("\n")}\n`;
+  const best = 300;
+  const NOTE = "[Lines chosen by relevance to the";
+
+  /** A bash whose command prints `text`, over a ranker that prefers line `best` or answers `scores`. */
+  function rankedBash(answer: LineRanker = async (request) => request.lines.map((_, index) => index === best ? 1 : 0)) {
+    const requests: Parameters<LineRanker>[0][] = [];
+    const tool = createBashDefinition({
+      ...bashExecution(), operations: commandOutputOps(text), postExitDrainGraceMs: 0, executionOutputThrottleMs: 0,
+      rankLines: (request) => { requests.push(request); return answer(request); },
+    });
+    return { tool, requests };
+  }
+  const context = (overrides: Parameters<typeof makeContext>[0] = {}) => makeContext({ executionCwd: root, projectRoot: root, scratchDir: root, spawnOwned: ownedSpawnProbe().spawnOwned, retrievalSessionId: "conversation", ...overrides });
+
+  it("keeps the best line of long output, says what it was scored against, and hands over the full output", async () => {
+    const { tool, requests } = rankedBash();
+    const result = await dispatch(tool, { command: "make", summary: `Find line 300 for ghp_${"a1".repeat(18)}` }, context());
+    expect(result.content).toContain(`\n${lines[best]}\n`);
+    expect(result.content).toContain(`\n${NOTE} summary of this call, beside the start, the end, and every error or warning line.]\n[exit code: 0]`);
+    expect(result.fullContent).toBe(text);
+    expect(requests).toEqual([expect.objectContaining({ command: "make", summary: "Find line 300 for [redacted secret]", lines, sessionKey: "conversation" })]);
+    const unnamed = await dispatch(tool, { command: "make" }, context());
+    expect(unnamed.content).toContain(`${NOTE} command of this call`);
+    expect(requests[1]).not.toHaveProperty("summary");
+  });
+
+  it("gives the same bytes without scores as without a ranker", async () => {
+    const plain = createBashDefinition({ ...bashExecution(), operations: commandOutputOps(text), postExitDrainGraceMs: 0, executionOutputThrottleMs: 0 });
+    const expected = await dispatch(plain, { command: "make" }, context());
+    const { tool, requests } = rankedBash(async () => undefined);
+    expect((await dispatch(tool, { command: "make" }, context())).content).toBe(expected.content);
+    expect(requests).toHaveLength(1);
+    expect(expected.content).not.toContain(NOTE);
+  });
+
+  it("ends the ranking with the turn", async () => {
+    const turn = new AbortController();
+    const { tool, requests } = rankedBash((request) => new Promise((resolve) => {
+      request.signal?.addEventListener("abort", () => resolve(undefined), { once: true });
+      turn.abort();
+    }));
+    await tool.execute({ command: "make" }, context({ signal: turn.signal }));
+    expect(requests).toHaveLength(1);
+  });
+
+  it("ranks the output that a subagent reads, and never the output that a script reads", async () => {
+    const { tool, requests } = rankedBash();
+    const subagent = context({ parentToolUseId: "dispatch" });
+    await dispatch(tool, { command: "make" }, subagent);
+    expect(requests).toHaveLength(1);
+    const batch = createNestedToolDispatchBatch({
+      executionAdmission: () => ({ ok: true }), tools: new Map([["bash", tool]]), context: subagent,
+      gate: createToolConcurrencyGate(1), parentToolUseId: "script-call", publisher: eventPublisher([]),
+    });
+    const { result } = await Effect.runPromise(batch.execute("bash", { command: "make" }));
+    await Effect.runPromise(batch.close());
+    expect(result.commandOutput?.output).toContain(" lines omitted ...]");
+    expect(result.commandOutput?.output).not.toContain(NOTE);
+    expect(requests).toHaveLength(1);
   });
 });
 

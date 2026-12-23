@@ -342,8 +342,11 @@
  *  Version 102: the catalog includes the terminal's former local commands.
  *  Older peers cannot open their surfaces or serve `fontStatus` and
  *  `font.install` on the machine running Flywheel.
+ *  Version 103: a tool row carries `imageCount`, the number of images of its
+ *  result, whose bytes `outputBlockBody` returns, and `imageText`, the lines
+ *  that name them. An older peer rejects the fields.
  */
-export const RUNTIME_PROTOCOL_VERSION = 102
+export const RUNTIME_PROTOCOL_VERSION = 103
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

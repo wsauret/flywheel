@@ -12,7 +12,7 @@ On a Mac, Flywheel asks for access to a protected folder such as Documents at mo
 
 ## PI-UPDATES-003: Updates keep saved state working
 
-Installing a newer release keeps every saved login, model selection, model preference, and saved provider catalog working without user action, and never asks the person to repair a file by hand. When Flywheel meets saved state in a shape it does not know, it keeps that state as it is and says so; it never treats that state as empty.
+Installing a newer release keeps every saved login working without user action, however old the replaced release is. An update from a release that was replaced at most one month ago also keeps every model selection, model preference, and saved provider catalog. An update never asks the person to repair a file by hand. When Flywheel meets saved state in a shape it does not know, it keeps that state as it is and says so; it never treats that state as empty.
 
 ## PI-UPDATES-031: An update keeps model preferences usable in running builds
 

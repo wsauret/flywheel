@@ -8,9 +8,9 @@ import {
   type RecallSearchQuery,
 } from "../../../infra/substrate/store/conversation-recall-search.js"
 import {
-  RECALL_PAGE_SIZE,
   RECALL_RANGE_DEFAULT_COUNT,
   RECALL_READ_DEFAULT_LIMIT,
+  recallSearchPageSize,
   type RecallPort,
   type RecallHit,
   type RecallInput,
@@ -46,11 +46,12 @@ export function createConversationRecall(deps: RecallDeps): RecallPort {
     if (operation.kind === "read") {
       return input.from === undefined
         ? expandResult(scoped, input.expand ?? [], input.offset ?? 0, input.limit ?? RECALL_READ_DEFAULT_LIMIT)
-        : rangeResult(scoped, input.from, input.count ?? RECALL_RANGE_DEFAULT_COUNT, input.limit)
+        : rangeResult(scoped, input.from, input.count ?? RECALL_RANGE_DEFAULT_COUNT, input.limit ?? RECALL_READ_DEFAULT_LIMIT)
     }
     if (operation.kind === "recent") return recentResult(scoped)
 
     const page = Math.max(1, input.page ?? 1)
+    const pageSize = recallSearchPageSize(input.limit)
     const match = buildFtsMatch(operation.query, { all: input.match === "all" })
     if (match.length === 0) return { hits: [], totalMatches: 0 }
     const db = await deps.index.through(upperPosition)
@@ -60,20 +61,11 @@ export function createConversationRecall(deps: RecallDeps): RecallPort {
       match,
       ...(scope === "lineage" ? { entryIds: new Set(scoped.indexById.keys()) } : {}),
       ...await searchRowFilter(db, deps.store, input, { match, conversationIds: new Set([deps.conversationId]), upperPosition }),
-      limit: RECALL_PAGE_SIZE + 1,
-      offset: (page - 1) * RECALL_PAGE_SIZE,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
     }
-    const hits = searchConversationRecall(db, searchQuery)
-    const rendered = hits.map((hit) => toRecallHit(hit, scoped, {
-      conversationId: deps.conversationId,
-      page,
-      limit: searchQuery.limit,
-    }))
-    // totalMatches is the TRUE in-scope match count from a scoped COUNT query,
-    // not rendered.length: the latter is capped by the per-page fetch limit and
-    // would grow each page, so the tool's "N total" / totalPages would be wrong.
     return {
-      hits: rendered.slice(0, RECALL_PAGE_SIZE),
+      hits: searchConversationRecall(db, searchQuery).map((hit) => toRecallHit(hit, scoped, { conversationId: deps.conversationId, page, limit: pageSize })),
       totalMatches: countConversationRecall(db, searchQuery),
     }
   }

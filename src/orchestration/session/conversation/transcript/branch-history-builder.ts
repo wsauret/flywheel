@@ -1,4 +1,4 @@
-import { isVisibleMessageBlock, type AnyBlock, type WatchCommandSeed } from "../../../../infra/substrate/events/output-blocks.js"
+import { isVisibleMessageBlock, type AnyBlock, type UserMessageImage, type WatchCommandSeed } from "../../../../infra/substrate/events/output-blocks.js"
 import type { IndexedGroupChildren } from "./tool-result-meta.js"
 import { blockEntryKeys, blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 
@@ -10,6 +10,9 @@ export interface IndexedBlockReader {
   /** The first block a chat entry (or tool use) produced, or -1. */
   indexOfEntry(entryId: string): number
   readBlock(index: number, options?: BlockReadOptions): AnyBlock | Promise<AnyBlock>
+  /** The bytes of the images that the tool row `blockId` counts. A row never holds them, and each call reads them from
+   *  the stored result. A reader without stored results leaves it out. */
+  readImages?(blockId: string): readonly UserMessageImage[] | Promise<readonly UserMessageImage[]>
 }
 
 export interface BlockReadOptions {

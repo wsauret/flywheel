@@ -151,7 +151,7 @@ export async function planPromptRequest(assembly: PromptAssembly, input: PlanInp
     authProfileId: "default",
     captureRuntimeConfig: () => assembly.runtimeConfig,
     awaitModelAccessSettled: async () => {},
-    inheritableRuntimeSurfaces: {},
+    inheritableRuntimeSurfaces: { accountRequests: notDispatched },
     moduleSelection: () => assembly.live,
     subagentSessions: {
       resolveRoles: notDispatched,

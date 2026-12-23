@@ -941,6 +941,45 @@
         }
       },
       {
+        "name": "generate_image",
+        "tool": "generate_image",
+        "policy": {
+          "action": "file_write",
+          "personaBaseline": false
+        },
+        "category": "opt-in",
+        "capabilities": [
+          "image-generation"
+        ],
+        "cloneInheritance": "inherit",
+        "learningReviewExecutable": false,
+        "semanticBundle": null,
+        "creation": {
+          "kind": "unusable",
+          "reason": "no image generation runtime available",
+          "tool": {
+            "name": "generate_image",
+            "action": "file_write",
+            "description": "Make one picture with an image model and save it as a PNG file. You see a smaller copy of the result. Each call spends the person's account, also when you do not keep the picture, and a detailed picture can take two minutes.\n\nUse it when the person asks for a picture or gives a task that includes pictures. When a picture would only help, ask first. Do not use it for icons, diagrams, charts, or anything that SVG or CSS draws better.\n\nThe target must not exist: a picture never replaces a file. To change a picture, pass it as a reference and save the result under a new path. The background is always opaque.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": true,
+            "isConcurrencySafe": false,
+            "hasReservedPaths": true,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": true
+          }
+        }
+      },
+      {
         "name": "papercut_log",
         "tool": "papercut_log",
         "policy": {
@@ -1531,6 +1570,7 @@
         "computer-use",
         "definition-overrides",
         "experiments",
+        "image-generation",
         "mcp",
         "papercuts",
         "persistent-mode",
@@ -1549,6 +1589,7 @@
         "provider-supergrok",
         "reclaim-storage",
         "side-question",
+        "spotlight",
         "workflows"
       ],
       "warnings": []
@@ -1582,6 +1623,7 @@
       "discovery",
       "experiments",
       "file-tools",
+      "image-generation",
       "learning",
       "mcp",
       "papercuts",
@@ -1605,6 +1647,7 @@
       "remote",
       "side-question",
       "skills",
+      "spotlight",
       "subagents",
       "subscription-usage",
       "web",

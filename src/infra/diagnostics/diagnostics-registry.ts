@@ -184,6 +184,12 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // it ran in the real project without capture. Beside the record above, it
   // gives the rate at which mutation capture fails.
   ["agent.bash.mutation.uncaptured", { tier: "info" }],
+  // One record per ranking of a long command output: its outcome (ranked,
+  // paused, aborted, or failed), line and byte counts, tokens, and duration. A
+  // slow ranking and the first failure of its kind reach the default level.
+  // Repeats of a failure become one count per 10 minutes.
+  ["spotlight.ranking.settled", { tier: "notable" }],
+  ["spotlight.ranking.failed_again", { tier: "info" }],
   // One content-free record per command refused by static write-target analysis.
   ["agent.shell.write_refused", { tier: "info" }],
   // One record per narrowing statement that a tree-hosted agent's history

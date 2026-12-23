@@ -300,6 +300,10 @@ interface FrontendToolEntryBase {
   /** UTF-8 size of a disclosed input. Inline inputs remain on the row. */
   readonly invocationBodyOmittedBytes?: number
   readonly contentOmittedLines?: number
+  /** The images of the result, whose bytes `outputBlockBody` returns. */
+  readonly imageCount?: number
+  /** One line that names each of those images, in result order, for a place that shows only text. */
+  readonly imageText?: string
 }
 
 interface FrontendQuestionAnswers {

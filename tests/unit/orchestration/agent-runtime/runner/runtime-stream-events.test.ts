@@ -6,6 +6,7 @@ import type { StreamEvent } from "../../../../../src/orchestration/agent-runtime
 import { createRuntimeStreamEvents } from "../../../../../src/orchestration/agent-runtime/runner/stream-events/runtime-stream-events.js"
 import { createTurnUsageTracker } from "../../../../../src/orchestration/agent-runtime/request/usage/turn-usage-tracker.js"
 import type { RunnableAgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js"
+import { noAccountRequests } from "../../../../helpers/account-requests.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 import { RequestToolMap, testCapabilityModules, testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js"
@@ -40,7 +41,7 @@ async function runStream(session: ReturnType<typeof sessionState>) {
     onNotice: session.onNotice,
     awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
     captureProviderConnection: () => { throw new Error("unused in this test") },
-    runtimeSurfaces: { launcher: refusingLauncher },
+    runtimeSurfaces: { accountRequests: noAccountRequests, launcher: refusingLauncher },
     moduleSelection: () => modules,
     conversation: { kind: "stateless" },
     lifecycle: { kind: "one-shot", onConnectionState: session.onConnectionState },

@@ -20,7 +20,7 @@ Not: Tolerant parsing, silent empty results, or skipped rows when reading Flywhe
 
 ## ARCH-BOUNDARIES-005: Durable user state is converted, never discarded
 
-Credentials, model preferences, saved provider catalogs, configuration keys, and model and provider identifiers belong to the user and outlive the binary. A change to one of their shapes ships one dated, idempotent conversion beside the owning store, which runs under that store's lock before any reader opens the file. A reader that meets an unknown shape warns and publishes nothing it did not read. Internal strictness never licenses treating user state as empty.
+Credentials, model preferences, saved provider catalogs, configuration keys, and model and provider identifiers belong to the user and outlive the binary. A change to one of their shapes ships one idempotent conversion beside the owning store, which runs under that store's lock before any reader opens the file. A conversion is removed one month after the first release that no longer writes the old shape. A reader that meets an unknown shape warns and publishes nothing it did not read. Internal strictness never licenses treating user state as empty.
 
 ## ARCH-BOUNDARIES-006: Rebuildable caches convert first and never publish empty state
 

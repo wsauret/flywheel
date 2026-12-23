@@ -196,6 +196,8 @@ export interface ProjectStateServicePorts {
   pruneRetiredFamilyChunk(eventType: string): number | Promise<number>
   /** Drops the indexes the schema retired; answers how many it dropped. */
   dropRetiredIndexes(): number | Promise<number>
+  /** One erase step of the named deleted sessions; answers the rows deleted. */
+  eraseDeletedSessionsStep(sessionIds: readonly string[]): number | Promise<number>
   /** One planned page of superseded rows; answers the rows deleted. */
   pruneSupersededStep(eventType: string, positions: readonly number[]): number | Promise<number>
   /** One incremental-vacuum step; answers the pages freed. */
@@ -576,6 +578,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
       // step, after readiness, so it adds nothing to this Worker's start.
       pruneRetiredFamilyChunk: async (eventType) => (await import("../../../session/persistence/storage/event-store-maintenance.js")).deleteRetiredFamilyChunk(ownedPreparation.dbFile, eventType),
       dropRetiredIndexes: async () => (await import("../../../session/persistence/storage/event-store-maintenance.js")).dropRetiredEventStoreIndexes(ownedPreparation.dbFile).length,
+      eraseDeletedSessionsStep: async (sessionIds) => (await import("../../../session/persistence/storage/deleted-session-erase.js")).eraseDeletedSessionsStep(ownedPreparation.dbFile, sessionIds),
       pruneSupersededStep: async (eventType, positions) => (await import("../../../session/persistence/storage/event-store-maintenance.js")).deleteSupersededStep(ownedPreparation.dbFile, { eventType, positions }),
       incrementalVacuumStep: async (pages) => (await import("../../../session/persistence/storage/event-store-maintenance.js")).incrementalVacuumStep(ownedPreparation.dbFile, pages),
       retireFinalizedCheckpointPage: async (plan) => ({
@@ -679,11 +682,11 @@ function pageFoldEvidence(reader: Pick<EventStoreReadSurface, "foldEvidence">, q
   return request ? { foldEvidence: reader.foldEvidence(query, request.anchorAt) } : {}
 }
 
-type UpkeepStep = Extract<ProjectStateControlOperation, { kind: "maintenance.prune-retired" | "maintenance.drop-retired-indexes" | "maintenance.prune-superseded" | "maintenance.incremental-vacuum" }>
+type UpkeepStep = Extract<ProjectStateControlOperation, { kind: "maintenance.prune-retired" | "maintenance.drop-retired-indexes" | "maintenance.erase-deleted" | "maintenance.prune-superseded" | "maintenance.incremental-vacuum" }>
 
 function isUpkeepStep(operation: { readonly kind: string }): operation is UpkeepStep {
   return operation.kind === "maintenance.prune-retired" || operation.kind === "maintenance.drop-retired-indexes"
-    || operation.kind === "maintenance.prune-superseded" || operation.kind === "maintenance.incremental-vacuum"
+    || operation.kind === "maintenance.erase-deleted" || operation.kind === "maintenance.prune-superseded" || operation.kind === "maintenance.incremental-vacuum"
 }
 
 /** One bounded step of store upkeep, which the store's writer runs for
@@ -692,6 +695,7 @@ function upkeepStep(ports: ProjectStateServicePorts, operation: UpkeepStep): num
   switch (operation.kind) {
     case "maintenance.prune-retired": return ports.pruneRetiredFamilyChunk(operation.eventType)
     case "maintenance.drop-retired-indexes": return ports.dropRetiredIndexes()
+    case "maintenance.erase-deleted": return ports.eraseDeletedSessionsStep(operation.sessionIds)
     case "maintenance.prune-superseded": return ports.pruneSupersededStep(operation.eventType, operation.positions)
     case "maintenance.incremental-vacuum": return ports.incrementalVacuumStep(operation.pages)
   }

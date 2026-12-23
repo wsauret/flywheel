@@ -206,7 +206,7 @@ export async function execute(request: typeof Request.Type, signal: AbortSignal)
   await using runtime = await createBenchmarkRuntime(root, {
     authProfile,
     // A review has a complete project snapshot. External services are outside the trial budget.
-    ...(name === reviewer ? { excludedModules: ["mcp", "web", "web-chatgpt", "web-exa"] } : {}),
+    ...(name === reviewer ? { excludedModules: ["image-generation", "mcp", "spotlight", "web", "web-chatgpt", "web-exa"] } : {}),
     ...(limits ? {
       includedChatGPT: {
         models: grading ? [model, review.judge.model] : [model],

@@ -15,6 +15,12 @@ const CONVERSATION_SNIPPET_TOKENS = 10
 const CONVERSATION_RANK_MATCH_CAP = 150_000
 /** The words of a ranked conversation's snippet before its first match. */
 const CONVERSATION_SNIPPET_LEAD = 4
+/** The characters of a recall snippet. An agent picks the entry to open from it, or answers from it: in a replay of
+ *  316 agent searches over 99 questions, the first ten hits stated the answer for 60 questions with FTS5's 32-token
+ *  snippet, 71 with its 64-token maximum, 81 with this window, and 85 with twice this window. */
+const RECALL_SNIPPET_CHARS = 1_000
+/** The most characters that a recall snippet grows at each end to keep a word whole. */
+const RECALL_SNIPPET_WORD_CHARS = 40
 
 export interface RecallSearchHit {
   entryId: string
@@ -288,17 +294,15 @@ export function searchConversationRecall(db: Database, query: RecallSearchQuery)
   const scope = buildScopePredicate(query)
   if (!scope) return []
   const sql = `
-    select entry_id, entry_kind, role,
-      snippet(${CONVERSATION_FTS_TABLE}, 0, '[', ']', '...', 32) as snippet,
-      bm25(${CONVERSATION_FTS_TABLE}) as rank
+    select rowid, entry_id, entry_kind, role, bm25(${CONVERSATION_FTS_TABLE}) as rank
     from ${CONVERSATION_FTS_TABLE}
     where ${CONVERSATION_FTS_TABLE} match $match${scope.clause} and source_position <= $upperPosition
     order by rank
     limit $limit offset $offset
   `
-  return db.query<RecallSearchSqlRow, [SqlParameters]>(sql)
+  return db.query<Omit<RecallSearchSqlRow, "snippet"> & { rowid: number }, [SqlParameters]>(sql)
     .all({ ...scope.params, $match: query.match, $upperPosition: query.upperPosition, $limit: query.limit, $offset: query.offset ?? 0 })
-    .map((r) => ({ entryId: r.entry_id, entryKind: r.entry_kind, role: r.role, snippet: r.snippet, rank: r.rank }))
+    .map((r) => ({ entryId: r.entry_id, entryKind: r.entry_kind, role: r.role, snippet: recallSnippet(db, query.match, r.rowid), rank: r.rank }))
 }
 
 // True total number of in-scope matches, independent of any page window. The
@@ -368,11 +372,34 @@ export function* rankedRecallRows(db: Database, query: RankedRecallQuery): Gener
   }
 }
 
-/** The snippet of one matched row, as recall's own searches build it. */
+/** About `RECALL_SNIPPET_CHARS` characters of one matched row, around the part that holds the most different matched
+ *  words, with each match in brackets and "..." where the text goes on. */
 export function recallSnippet(db: Database, match: string, rowid: number): string {
-  return db.query<{ snippet: string }, [SqlParameters]>(
-    `select snippet(${CONVERSATION_FTS_TABLE}, 0, '[', ']', '...', 32) as snippet from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match and rowid = $rowid`,
-  ).get({ $match: match, $rowid: rowid })?.snippet ?? ""
+  const marked = db.query<{ marked: string }, [SqlParameters]>(
+    `select highlight(${CONVERSATION_FTS_TABLE}, 0, '\uE000', '\uE001') as marked from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match and rowid = $rowid`,
+  ).get({ $match: match, $rowid: rowid })?.marked ?? ""
+  const matches = [...marked.matchAll(/\uE000([^\uE001]*)\uE001/g)].map((found) => ({ word: found[1]?.toLowerCase(), start: found.index, end: found.index + found[0].length }))
+  let densest = { words: 0, start: 0, end: 0 }
+  for (const [first, { start }] of matches.entries()) {
+    const words = new Set<string | undefined>()
+    let end = start
+    for (let next = first; next < matches.length; next++) {
+      // SAFETY: next is bounded by matches.length.
+      const found = matches[next]!
+      if (found.end - start > RECALL_SNIPPET_CHARS) break
+      words.add(found.word)
+      end = found.end
+    }
+    if (words.size > densest.words) densest = { words: words.size, start, end }
+  }
+  const centered = Math.floor((densest.start + densest.end - RECALL_SNIPPET_CHARS) / 2)
+  const from = Math.max(0, Math.min(centered, marked.length - RECALL_SNIPPET_CHARS))
+  const to = Math.min(marked.length, from + RECALL_SNIPPET_CHARS)
+  const start = from - (/\S*$/.exec(marked.slice(Math.max(0, from - RECALL_SNIPPET_WORD_CHARS), from))?.[0].length ?? 0)
+  const end = to + (/^\S*/.exec(marked.slice(to, to + RECALL_SNIPPET_WORD_CHARS))?.[0].length ?? 0)
+  // Text without spaces can still be cut inside a surrogate pair.
+  const text = marked.slice(start, end).toWellFormed().replaceAll("\uE000", "[").replaceAll("\uE001", "]")
+  return `${start > 0 ? "..." : ""}${text}${end < marked.length ? "..." : ""}`
 }
 
 /** True when the fact that wrote `rowid` also wrote a compaction before it. The rows of one fact take consecutive

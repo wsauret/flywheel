@@ -61,7 +61,7 @@ describe("bash automatic yield", () => {
     const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ pid: 8080, exited: exit.promise }));
     const def = createBashDefinition({
       ...bashExecution(registry),
-      operations: commandOutputOps(""),
+      operations: commandOutputOps("step 1\nstep 2\n"),
       totalYieldMs: 5,
     });
 
@@ -74,6 +74,7 @@ describe("bash automatic yield", () => {
 
     expect(result).toMatchObject({ details: { background: true, releaseReason: "runtime_cap" } });
     expect(result.content).toContain("reached the runtime cap");
+    expect(result.content).toMatch(/<latest_output>\nLines 1-2 of 2:\nstep 1\nstep 2\n<\/latest_output>\n<\/running_command>\nDo you expect it to take this long\? [^\n]+$/);
     expect(spawn.launches[0]).toMatchObject({ stdin: "ignore", handover: true });
     expect(registry.activeTaskCount()).toBe(1);
     // A finite command that outran its call still owes its result: a bounded

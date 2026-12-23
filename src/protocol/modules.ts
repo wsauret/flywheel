@@ -114,6 +114,11 @@ export function adoptsBlankChat(mutation: { readonly type: string }): mutation i
   return MUTATIONS_BY_TYPE.get(mutation.type)?.blankChat === "adopt"
 }
 
+/** Whether a client also sends a module mutation by itself on each new connection. */
+export function repeatsOnConnection(mutation: { readonly type: string }): boolean {
+  return MUTATIONS_BY_TYPE.get(mutation.type)?.repeats === "connection"
+}
+
 /** A refused mutation keeps the result shape its module declares. */
 export function moduleMutationRefusal(mutation: { readonly type: string }, message: string): ProtocolMutationResult<ProtocolModuleMutationDeclaration> | undefined {
   return MUTATIONS_BY_TYPE.get(mutation.type)?.refuse?.(message)

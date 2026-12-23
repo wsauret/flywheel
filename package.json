@@ -102,6 +102,7 @@
     "check:boundaries": "bun run scripts/check-boundaries.ts",
     "check:architecture": "bun run scripts/check-architecture.ts",
     "check:commits": "bun run scripts/commit-contract.ts check",
+    "check:compatibility": "bun run scripts/check-compatibility.ts",
     "check:claude-engine": "bun run scripts/claude-engine-release.ts",
     "check:antigravity-engine": "bun run scripts/antigravity-engine-release.ts",
     "check:role-models": "bun run scripts/role-model-freshness.ts",

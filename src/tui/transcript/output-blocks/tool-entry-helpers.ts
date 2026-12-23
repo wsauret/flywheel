@@ -4,9 +4,8 @@ import type { FrontendToolEntry } from "../../../protocol/runtime/app-service-ty
 export type ToolRenderEntry = FrontendToolEntry & {
   /** Native identity when a session message uses a tool disclosure. */
   disclosureId?: string
-  /** The images of that session message, once hydrated (`messageDisclosureEntry` counts them in `imageCount`). */
+  /** The images that `imageCount` counts, once hydrated. */
   images?: readonly UserMessageImage[]
-  imageCount?: number
 }
 
 type ToolContentPreview = {

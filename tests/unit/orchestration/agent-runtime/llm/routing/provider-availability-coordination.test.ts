@@ -24,7 +24,8 @@ import {
 } from "../../../../../../src/infra/providers/llm/access/availability-store.js";
 import { createProviderAvailability } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability.js";
 import type { ProviderAvailability } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability-types.js";
-import { createFailoverClient, createRoutingDecisions } from "../../../../../../src/orchestration/agent-runtime/llm/routing/failover-client.js";
+import { createFailoverClient } from "../../../../../../src/orchestration/agent-runtime/llm/routing/failover-client.js";
+import { createRoutingDecisions } from "../../../../../../src/orchestration/agent-runtime/llm/routing/routing-decisions.js";
 import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ModelClient, type ProviderStreamEvent } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { AllCandidatesExhaustedError, QuotaExhaustedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";

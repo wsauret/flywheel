@@ -142,6 +142,17 @@ export function toolCallIdentity(context: ToolContext): ToolCallIdentity {
   };
 }
 
+/** The id of the `sequence`th call that a script makes inside the call `parentToolUseId`. Provider ids hold no `#`. */
+export function nestedToolUseId(parentToolUseId: string, sequence: number): string {
+  return `${parentToolUseId}#${sequence}`;
+}
+
+/** Whether a script made this call, so the script, not an agent, reads its result. `parentToolUseId` alone does not
+ *  tell: every call of a subagent carries the dispatch that the subagent runs under. */
+export function isNestedToolCall(context: Pick<ToolContext, "toolUseId" | "parentToolUseId">): boolean {
+  return context.parentToolUseId !== undefined && context.toolUseId?.startsWith(`${context.parentToolUseId}#`) === true;
+}
+
 /**
  * Runtime contract for a tool: input schema, prompt fields, execution
  * semantics, and execute handler. Display metadata lives in
@@ -341,6 +352,10 @@ export interface ToolResult {
    *  this to carry `{ diff, filetype }`; other tools use it for their own
    *  display data (e.g. read's `{ displayContent }`). */
   details?: unknown;
+  /** For a script: the id of the nested call that made each image of `content`, in image order. Finalization keeps
+   *  the ids of the images that it keeps under `details.imageCalls`, which transcript rows read. The conversation,
+   *  and so every provider request, holds the images without them. */
+  imageCalls?: readonly string[];
   /** The canonical directory that this call moves its chat to (ARCH-DIRECTORIES-027). The conversation records it
    *  with the result, and the calls of the next message run there. */
   executionDirectory?: string;

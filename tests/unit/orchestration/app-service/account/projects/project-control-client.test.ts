@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Rpc } from "effect/rpc"
 import { createProjectControlClient } from "../../../../../../src/orchestration/app-service/account/projects/project-control-client.js"
 import { createRuntimeUiBus } from "../../../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
 import type { FrontendEvent, RuntimeQueryResult, RuntimeChatDefault } from "../../../../../../src/protocol/runtime/app-service-types.js"
@@ -571,4 +572,34 @@ describe("account project control client", () => {
     await executor.bus.clear()
   })
 
+  test("a client's requests count as actions, and what an unattended client sends again on each connection does not", async () => {
+    const f = fixture()
+    f.metadata.set("one", durableRow("one"))
+    let actions = 0
+    const client = createProjectControlClient({ ...f.options, executor: privateExecutor().client, onClientAction: () => { actions++ } })
+    try {
+      for (const connection of [new Rpc.ServerClient(1), new Rpc.ServerClient(2), new Rpc.ServerClient(3)]) {
+        void client.dispatch({ type: "session.activate", sessionId: "one" }, connection)
+        void client.dispatch({ type: "chat.presence", sessionId: "one" }, connection)
+        void client.dispatch({ type: "session.claim_composer_returns", sessionId: "one", submissionIds: ["sent"] }, connection)
+        void client.dispatch({ type: "usage.open", scope: { kind: "defaults" } }, connection)
+        await client.query({ type: "snapshot" }, { connection })
+        void client.dispatch({ type: "session.release", sessionId: "one" }, connection)
+      }
+      expect(actions).toBe(0)
+
+      const connection = new Rpc.ServerClient(4)
+      void client.dispatch({ type: "chat.presence", sessionId: "one" }, connection)
+      expect(actions).toBe(0)
+      // The person left the chat.
+      void client.dispatch({ type: "chat.presence" }, connection)
+      expect(actions).toBe(1)
+      await client.dispatch({ type: "session.rename", sessionId: "one", label: "Renamed" }, connection)
+      expect(actions).toBe(2)
+      void client.dispatch({ type: "usage.refresh", scope: { kind: "defaults" } }, connection)
+      expect(actions).toBe(3)
+    } finally {
+      await client.close()
+    }
+  })
 })
