@@ -162,7 +162,10 @@ def stage_failure(code: int, message: str) -> TrialFailure:
 
 @contextmanager
 def progress(
-    suite: Literal["coding", "guidance"], stage: Literal["task", "staging", "verification"], *, enabled: bool = True
+    suite: Literal["coding", "guidance"],
+    stage: Literal["task", "staging", "verification", "verifier_rerun", "supplementary_check"],
+    *,
+    enabled: bool = True,
 ) -> Generator[None]:
     """Send one start and result to the worker log without waiting for the log sink."""
     if not enabled:

@@ -2,9 +2,12 @@
 
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from runpy import run_path
 
@@ -19,12 +22,37 @@ from paired_evals.execute import RECORD, read_trials
 from paired_evals.planning import build_plan, create_run, load_suite
 
 SUITE = Path(__file__).parents[1] / "suites" / "coding.py"
-CASES = {"scc-bounded-memory-spilling", "dasel-html-document-format", "textual-kitty-key-phases"}
+CATALOG = json.loads((SUITE.parents[1] / "coding_cases.json").read_bytes())
+CASES = {
+    "dasel-html-document-format",
+    "kombu-virtual-queue-dead-lettering",
+    "koota-entity-snapshot-rollback",
+    "koota-pair-relation-tracking",
+    "pebble-durability-wait-apis",
+    "scc-bounded-memory-spilling",
+    "textual-kitty-key-phases",
+}
+KOMBU = "kombu-virtual-queue-dead-lettering"
+FLAKY = CATALOG[KOMBU]["flaky_tests"]
+DISPUTED = CATALOG[KOMBU]["disputed_tests"]
+# A fixed pin. Resolving a real one hashes the whole controller tree.
+PIN = Treatment(
+    "HEAD",
+    {},
+    {
+        "revision": "a" * 40,
+        "controller": "c" * 64,
+        "auth_profile": "test",
+        "model": "gpt-6-luna",
+        "effort": "medium",
+        "provider": "chatgpt",
+    },
+)
 pytest_plugins = ("test_fargate",)
 
 
 @pytest.mark.parametrize("provider", ["chatgpt", "opencode_go"])
-def test_plan_pins_three_coding_cases_without_credentials(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
+def test_plan_pins_every_coding_case_without_credentials(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
     """A dry plan only resolves source and package inputs, not credentials or an image."""
     monkeypatch.delenv("FLYWHEEL_AUTH_SNAPSHOT", raising=False)
     settings = {"model": "synthetic-model", "effort": "medium", "auth_profile": "test", "provider": provider}
@@ -133,12 +161,13 @@ def test_coding_resume_refuses_changed_controller_input(tmp_path: Path, monkeypa
 
 
 def test_verifier_exports_only_bounded_verdict_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The verifier's reports and unexpected fields never leave the worker."""
+    """Only the counts and the ids of failed pinned tests leave the worker, never a report, message or unknown name."""
     worker = run_path(str(SUITE.with_name("coding_worker.py")))
     export = worker["_copy_reports"]
     report = tmp_path / "raw"
     report.mkdir()
-    (report / "ctrf.json").write_text('{"tests":[{"name":"hidden case"}]}')
+    ctrf = {"results": {"tests": [{"name": "[f2p] hidden case", "status": "failed", "message": "hidden diagnostics"}]}}
+    (report / "ctrf.json").write_text(json.dumps(ctrf))
     (report / "run.log").write_text("hidden diagnostics")
     tests = tmp_path / "tests"
     tests.mkdir()
@@ -147,17 +176,297 @@ def test_verifier_exports_only_bounded_verdict_evidence(tmp_path: Path, monkeypa
     output.mkdir()
     monkeypatch.setitem(export.__globals__, "_TESTS", tests)
     monkeypatch.setitem(export.__globals__, "_REPORTS", report)
-    verdict = {"reward": 0, "f2p_passed": 0, "f2p_total": 1, "p2p_passed": 0, "p2p_total": 0, "apply_failed": 1}
-    (report / "reward.json").write_text(json.dumps({**verdict, "details": "hidden case"}))
+    verdict = {"reward": 0, "f2p_passed": 0, "f2p_total": 1, "p2p_passed": 0, "p2p_total": 0}
+    (report / "reward.json").write_text(json.dumps({**verdict, "details": "hidden diagnostics"}))
 
     export(output)
 
-    assert sorted(path.name for path in output.iterdir()) == ["reward.json"]
+    assert sorted(path.name for path in output.iterdir()) == ["failed-tests.json", "reward.json"]
     assert json.loads((output / "reward.json").read_bytes()) == verdict
-    (output / "reward.json").unlink()
+    assert json.loads((output / "failed-tests.json").read_bytes()) == {"f2p": ["hidden case"], "p2p": []}
+    for path in output.iterdir():
+        path.unlink()
     (report / "reward.json").write_text(json.dumps({**verdict, "f2p_total": 2}))
     export(output)
     assert not list(output.iterdir())
+    # A patch that does not apply runs no test, so its verdict stands without a test report.
+    (report / "reward.json").write_text(json.dumps({**verdict, "apply_failed": 1}))
+    (report / "ctrf.json").unlink()
+    export(output)
+    assert json.loads((output / "reward.json").read_bytes()) == {**verdict, "apply_failed": 1}
+    assert json.loads((output / "failed-tests.json").read_bytes()) == {"f2p": [], "p2p": []}
+    for path in output.iterdir():
+        path.unlink()
+    ctrf["results"]["tests"][0]["name"] = "[f2p] unknown name"
+    (report / "ctrf.json").write_text(json.dumps(ctrf))
+    (report / "reward.json").write_text(json.dumps(verdict))
+    export(output)
+    assert not list(output.iterdir())
+
+
+Verify = Callable[..., tuple[Path, dict, list[list[str]]]]
+
+
+@pytest.fixture
+def verify_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Verify:
+    """Run the real verify phase. Only the privileged staging and the verifier processes are replaced."""
+
+    def run(
+        slug: str, originals: Sequence[Sequence[str]], check: Callable[[Path], int | None]
+    ) -> tuple[Path, dict, list[list[str]]]:
+        verify = run_path(str(SUITE.with_name("coding_worker.py")))["verify"]
+        scope = verify.__globals__
+        root = tmp_path / "worker"
+        for name in ("APP", "CASES", "CHECK", "LOGS", "TESTS", "VERIFIER_TOOLCHAIN"):
+            monkeypatch.setitem(scope, f"_{name}", root / name.lower())
+        reports = root / "logs/verifier"
+        monkeypatch.setitem(scope, "_REPORTS", reports)
+        case = CATALOG[slug]
+        known = [*case["flaky_tests"], *case["disputed_tests"], "other.test"]
+        for name in case["files"]:
+            path = root / "cases" / slug / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"f2p_node_ids": known, "p2p_node_ids": ["kept.test"]}))
+        pending = list(originals)
+        launched: list[list[str]] = []
+
+        async def launch(command: list[str], _home: str, timeout: int, *, network_filter: bool) -> int | None:
+            launched.append(command)
+            assert network_filter
+            if command != ["/bin/bash", "/tests/test.sh"]:
+                assert command == case["check"]["command"] and timeout == case["check"]["timeout_s"]
+                assert not list(reports.iterdir()), "the check must not find the original verifier's reports"
+                assert sorted(p.name for p in (root / "check").iterdir()) == sorted(case["check"]["files"])
+                return check(reports)
+            assert not (root / "check").exists(), "submitted code must not see the check while the verifier runs"
+            failed = pending.pop(0)
+            tests = [{"name": f"[f2p] {t}", "status": "failed" if t in failed else "passed"} for t in known]
+            (reports / "ctrf.json").write_text(json.dumps({"results": {"tests": tests}}))
+            counts = {"f2p_passed": len(known) - len(failed), "f2p_total": len(known), "p2p_passed": 1, "p2p_total": 1}
+            (reports / "reward.json").write_text(json.dumps({"reward": int(not failed), **counts}))
+            return 0
+
+        monkeypatch.setitem(scope, "_stage", lambda *_: (root / "app").mkdir())
+        monkeypatch.setitem(scope, "_launch", launch)
+        monkeypatch.setattr("os.chown", lambda *_: None)
+        output = tmp_path / "trials" / slug / "candidate" / "1" / "attempt-1"
+        output.mkdir(parents=True)
+        suite = load_suite(SUITE.resolve())
+        planned = next(item for item in suite.cases if item.id == slug)
+        trial = Trial(planned, "candidate", PIN, 1, output)
+        request = sys.modules[suite.resolve.__module__]._request(trial)
+        _record_subject(request, output)
+        anyio.run(partial(verify, request, output, case, network_filter=True))
+        assert not pending
+        return output, request, launched
+
+    return run
+
+
+def _kombu_pass(reports: Path) -> int:
+    (reports / "check.json").write_text('{"pass": true, "failed": [], "cases": {"ttl_source": "pass"}}')
+    return 0
+
+
+def _measure(output: Path, request: dict) -> dict[str, float | None]:
+    suite = load_suite(SUITE.resolve())
+    observation = sys.modules[suite.resolve.__module__]._observe(output, request)
+    case = next(case for case in suite.cases if case.id == request["case"])
+    return dict(suite.grader.grade(case, observation.data, output))
+
+
+@pytest.mark.parametrize(
+    ("originals", "reruns", "passed"),
+    [
+        ([[]], 0, 1),
+        ([FLAKY[:1], []], 1, 1),
+        ([FLAKY, FLAKY[:1]], 1, 0),
+        ([FLAKY[:1], ["other.test"]], 1, 0),
+        ([[FLAKY[0], "other.test"]], 0, 0),
+        ([["other.test"]], 0, 0),
+    ],
+)
+def test_verifier_reruns_once_when_only_known_flaky_tests_fail(
+    verify_phase: Verify, originals: list[list[str]], reruns: int, passed: int
+) -> None:
+    """The second verdict decides, the first stays as evidence, and any other failure never earns a rerun."""
+    output, request, launched = verify_phase(KOMBU, originals, _kombu_pass)
+
+    assert launched == [["/bin/bash", "/tests/test.sh"]] * len(originals) + [CATALOG[KOMBU]["check"]["command"]]
+    metrics = _measure(output, request)
+    assert (metrics["verifier_reruns"], metrics["passed"]) == (reruns, passed)
+    assert metrics["feature_failures"] == len(originals[-1])
+    if reruns:
+        first = json.loads((output / "verifier/first-run/failed-tests.json").read_bytes())
+        assert set(first["f2p"]) == set(originals[0])
+
+
+@pytest.mark.parametrize(("failed", "passed"), [(DISPUTED, 1), ([*DISPUTED, "other.test"], 0)])
+def test_disputed_test_is_excluded_from_the_strict_pass(verify_phase: Verify, failed: list[str], passed: int) -> None:
+    """A failure on the disputed unit alone keeps the raw reward at 0 and is counted, but does not decide the pass."""
+    output, request, _ = verify_phase(KOMBU, [failed], _kombu_pass)
+
+    metrics = _measure(output, request)
+    assert (metrics["passed"], metrics["disputed_failures"], metrics["original_reward"]) == (passed, 1, 0)
+    assert metrics["supplementary_passed"] == 1
+
+
+def _writes(name: str, content: str, code: int | None) -> Callable[[Path], int | None]:
+    def check(reports: Path) -> int | None:
+        (reports / name).write_text(content)
+        return code
+
+    return check
+
+
+GO_LOG = (
+    "=== RUN   TestA\n--- PASS: TestA (0.1s)\n--- FAIL: TestB (0.1s)\n    --- FAIL: TestB/listener=true (0.1s)\nFAIL\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("slug", "check", "assertions"),
+    [
+        (KOMBU, _writes("check.json", '{"pass": false, "cases": {"a": "pass", "b": "AssertionError: x"}}', 1), {"a": True, "b": False}),
+        (
+            "koota-pair-relation-tracking",
+            _writes("probe.json", '{"result": "fail", "cases": {"L3 a": "ok", "L5 b": "Error: x"}, "disputed": {"d": "x"}}', 0),
+            {"L3 a": True, "L5 b": False},
+        ),
+        (
+            "koota-entity-snapshot-rollback",
+            _writes("probe.json", '{"result": "fail", "cases": {"L12 a": "Error: x"}}', 0),
+            {"L12 a": False},
+        ),
+        ("textual-kitty-key-phases", _writes("check.json", '{"pass": false, "groups": {"L1": true, "L5": false}}', 1), {"L1": True, "L5": False}),
+        ("scc-bounded-memory-spilling", _writes("check.json", '{"supplementary": "fail", "failed": ["L13 bounded: csv"], "passed": 22}', 1), {"L13 bounded: csv": False}),
+        (
+            "dasel-html-document-format",
+            _writes("check.json", '{"cli_reads_html": "ok", "nested_dl": {"got": 1, "want": 2}, "disputed_li": {"got": 1}}', 1),
+            {"cli_reads_html": True, "nested_dl": False},
+        ),
+        ("pebble-durability-wait-apis", _writes("check.log", GO_LOG, 1), {"TestA": True, "TestB": False, "TestB/listener=true": False}),
+    ],
+)  # fmt: skip
+def test_check_failure_names_its_assertions_and_fails_the_trial(
+    verify_phase: Verify, slug: str, check: Callable[[Path], int], assertions: dict[str, bool]
+) -> None:
+    """Every check reports in its own form. Only names and results leave the worker, and unscored cases do not count."""
+    output, request, _ = verify_phase(slug, [[]], check)
+
+    evidence = json.loads((output / "verifier/supplementary.json").read_bytes())
+    assert evidence.pop("seconds") >= 0
+    assert evidence == {
+        "files": CATALOG[slug]["check"]["files"],
+        "exit": evidence["exit"],
+        "pass": False,
+        "assertions": assertions,
+    }
+    metrics = _measure(output, request)
+    assert (metrics["original_reward"], metrics["supplementary_passed"], metrics["passed"]) == (1, 0, 0)
+
+
+# What the Go toolchain prints to stderr. Its stdout is the same for all of these.
+COMPILE_ERROR = "# example/pkg\ninternal/a.go:46:21: undefined: pebble.BatchDurableInfo\n"
+MISSING_PACKAGE = (
+    "zzcheck/main.go:23:2: no required module provides package example/html; to add it:\n\tgo get example/html\n"
+)
+IMPORT_CYCLE = (
+    "package example\n\timports example/html from main.go\n\timports example from html.go: import cycle not allowed\n"
+)
+TEST_ONLY_HTML = "github.com/tomwright/dasel/v3/parsing/html: no non-test Go files in /app/parsing/html\n"
+DISK_FULL = "# example/pkg\n/usr/lib/go/pkg/tool/link: writing output: write /tmp/a.out: no space left on device\n"
+
+
+@pytest.mark.parametrize(
+    ("slug", "diagnostic", "passed"),
+    [
+        *(
+            pytest.param(slug, diagnostic, passed, id=f"{slug}-{name}")
+            for slug in ("dasel-html-document-format", "pebble-durability-wait-apis")
+            for name, diagnostic, passed in (
+                ("compile-error", COMPILE_ERROR, False),
+                ("missing-package", MISSING_PACKAGE, False),
+                ("import-cycle", IMPORT_CYCLE, False),
+                ("disk-full", DISK_FULL, None),
+            )
+        ),
+        pytest.param("dasel-html-document-format", TEST_ONLY_HTML, False, id="dasel-test-only-html"),
+    ],
+)
+def test_go_check_fails_a_tree_that_does_not_compile(
+    verify_phase: Verify, tmp_path: Path, slug: str, diagnostic: str, passed: bool | None
+) -> None:
+    """The pinned command tells a compile error in the submission from a build that the worker could not finish."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "stderr").write_text(diagnostic)
+    go = tools / "go"
+    go.write_text(
+        f'#!/bin/bash\ncat "{tools}/stderr" >&2\nprintf "FAIL\\texample/pkg [build failed]\\nFAIL\\n"\nexit 1\n'
+    )
+    go.chmod(0o700)
+
+    def check(reports: Path) -> int:
+        root = reports.parents[1]
+        command = [
+            part.replace("/check/", f"{root}/check/").replace("/logs/verifier", str(reports))
+            for part in CATALOG[slug]["check"]["command"]
+        ]
+        env = {"PATH": f"{tools}:/usr/bin:/bin", "TMPDIR": str(tools)}
+        return subprocess.run(command, cwd=root / "app", env=env, check=False).returncode
+
+    output, _, _ = verify_phase(slug, [[]], check)
+    evidence = json.loads((output / "verifier/supplementary.json").read_bytes())
+    assert (evidence["exit"], evidence["pass"]) == (1, passed)
+    assert evidence["assertions"] == ({} if passed is None else {"builds": False})
+
+
+def _silent(code: int | None) -> Callable[[Path], int | None]:
+    return lambda _: code
+
+
+@pytest.mark.parametrize(
+    ("slug", "check", "original"),
+    [
+        *((slug, _silent(code), []) for slug in sorted(CASES) for code in (0, 1)),
+        (KOMBU, _silent(2), []),
+        (KOMBU, _silent(2), ["other.test"]),
+        (KOMBU, _silent(2), DISPUTED),
+        (KOMBU, _silent(None), ["other.test"]),
+        (KOMBU, _silent(-9), ["other.test"]),
+        (KOMBU, _writes("check.json", '{"pass": false, "cases": {"a": "pa', 1), []),
+        (KOMBU, _writes("check.json", '{"pass": true, "cases": null}', 0), []),
+        (KOMBU, _writes("check.json", '{"cases": {"a": "pass"}}', 0), []),
+        ("textual-kitty-key-phases", _writes("check.json", "null", 1), []),
+        ("textual-kitty-key-phases", _writes("check.json", "[]", 0), []),
+        ("scc-bounded-memory-spilling", _writes("check.json", '{"supplementary": "fail", "failed": [{}]}', 1), []),
+        ("scc-bounded-memory-spilling", _writes("check.json", '{"supplementary": "error", "detail": {}}', 2), []),
+        ("dasel-html-document-format", _writes("check.json", '{"cli_reads_html": "ok"', 1), []),
+        ("dasel-html-document-format", _writes("check.json", '{"disputed_li": "ok"}', 0), []),
+        ("dasel-html-document-format", _writes("check.json", '{"cli_reads_html": "ok"}', 1), []),
+        (
+            "dasel-html-document-format",
+            _writes("check.json", '{"cli_reads_html": "go build: write /tmp/b001: no space left on device"}', 1),
+            [],
+        ),
+        ("pebble-durability-wait-apis", _writes("check.log", "--- PASS: TestA (0.1s)\n", 1), []),
+        ("koota-pair-relation-tracking", _writes("probe.json", '{"result": "error", "cases": {}}', 0), ["other.test"]),
+        ("koota-pair-relation-tracking", _writes("probe.json", '{"result": "pass", "cases": {}}', 1), []),
+    ],
+)
+def test_check_without_a_verdict_is_an_unscored_gap(
+    verify_phase: Verify, slug: str, check: Callable[[Path], int | None], original: list[str]
+) -> None:
+    """Without a complete report the check measured nothing, whatever its exit code or the original verdict."""
+    output, request, _ = verify_phase(slug, [original], check)
+
+    suite = load_suite(SUITE.resolve())
+    observation = sys.modules[suite.resolve.__module__]._observe(output, request)
+    assert suite.observation_gap and suite.observation_gap(observation) == "supplementary_unavailable"
+    metrics = _measure(output, request)
+    assert (metrics["passed"], metrics["supplementary_passed"]) == (None, None)
+    assert (metrics["original_reward"], metrics["feature_failures"]) == (float(not original), len(original))
 
 
 def _record_subject(request: dict, output: Path, *, status: str = "completed") -> None:
@@ -183,6 +492,15 @@ def _record_subject(request: dict, output: Path, *, status: str = "completed") -
     )
 
 
+def _record_verdict(output: Path) -> None:
+    verifier = output / "verifier"
+    verifier.mkdir()
+    (verifier / "process.json").write_text('{"exit":0}')
+    (verifier / "reward.json").write_text('{"reward":1,"f2p_passed":2,"f2p_total":2,"p2p_passed":5,"p2p_total":5}')
+    (verifier / "failed-tests.json").write_text('{"f2p":[],"p2p":[]}')
+    (verifier / "supplementary.json").write_text('{"exit":0,"pass":true,"assertions":{}}')
+
+
 @pytest.mark.parametrize(
     ("status", "exit_code", "expected"),
     [
@@ -203,16 +521,13 @@ def test_local_trial_grades_or_withholds_original_verdict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Use distinct Docker phases and keep original scores separate from timeout and integrity policy."""
-    load_suite.cache_clear()
     suite = load_suite(SUITE.resolve())
-    settings = {"model": "gpt-6-luna", "effort": "medium", "auth_profile": "test"}
-    treatment = Treatment("HEAD", settings, suite.resolve("HEAD", settings))
     output = tmp_path / "trials" / suite.cases[0].id / "candidate" / "1" / "attempt-1"
     output.mkdir(parents=True)
-    trial = Trial(suite.cases[0], "candidate", treatment, 1, output)
+    trial = Trial(suite.cases[0], "candidate", PIN, 1, output)
     module = sys.modules[suite.resolve.__module__]
     snapshot = b'{"profile":"benchmark","credentials":{"chatgpt":[{"credential":{"type":"oauth","access":"dummy"}}]}}'
-    monkeypatch.setattr(module._coding, "image", "local:coding")
+    monkeypatch.setattr(module._coding, "images", {trial.case.id: "local:coding"})
     monkeypatch.setattr(module._coding, "profile", "test")
     launched: list[str] = []
 
@@ -248,13 +563,11 @@ def test_local_trial_grades_or_withholds_original_verdict(
             assert args[args.index("--network") + 1] == "none"
             if exit_code == 125:
                 return subprocess.CompletedProcess(args, 125)
-            verifier = output / "verifier"
-            verifier.mkdir()
-            (verifier / "process.json").write_text(json.dumps({"exit": exit_code}))
             if exit_code == 0:
-                (verifier / "reward.json").write_text(
-                    '{"reward":1,"f2p_passed":2,"f2p_total":2,"p2p_passed":5,"p2p_total":5}'
-                )
+                _record_verdict(output)
+            else:
+                (output / "verifier").mkdir()
+                (output / "verifier/process.json").write_text(json.dumps({"exit": exit_code}))
         return subprocess.CompletedProcess(args, 0)
 
     monkeypatch.setattr(anyio, "run_process", docker)
@@ -361,19 +674,22 @@ def coding_cloud(
             trial = json.loads(trial_path.read_bytes())
             trial["promptEvidence"] = {"path": proof.name, "sha256": hashlib.sha256(proof.read_bytes()).hexdigest()}
             trial_path.write_text(json.dumps(trial))
-        if failure == "timeout-no-verifier":
-            failures[request["arm"], request["repeat"]] = "verifier-setup"
+        if failure in ("timeout-no-verifier", "no-check-verdict"):
+            failures[request["arm"], request["repeat"]] = failure
         return 68 if failure == "runner" else 0
 
     async def verify(request: dict, output: Path, *, network_filter: bool) -> None:
         assert network_filter
         assert (output / "model.patch").is_file()
-        if failures.pop((request["arm"], request["repeat"]), "") == "verifier-setup":
+        failure = failures.pop((request["arm"], request["repeat"]), "")
+        if failure == "timeout-no-verifier":
             raise OSError("offline verifier staging refusal")
-        verifier = output / "verifier"
-        verifier.mkdir()
-        (verifier / "process.json").write_text('{"exit":0}')
-        (verifier / "reward.json").write_text('{"reward":1,"f2p_passed":2,"f2p_total":2,"p2p_passed":5,"p2p_total":5}')
+        _record_verdict(output)
+        if failure == "no-check-verdict":
+            counts = {"reward": 0, "f2p_passed": 1, "f2p_total": 2, "p2p_passed": 5, "p2p_total": 5}
+            (output / "verifier/reward.json").write_text(json.dumps(counts))
+            (output / "verifier/failed-tests.json").write_text('{"f2p":["other.test"],"p2p":[]}')
+            (output / "verifier/supplementary.json").write_text('{"exit":null,"pass":null,"assertions":{}}')
 
     monkeypatch.setitem(scope, "_subject", subject)
     monkeypatch.setitem(scope, "_verify", verify)
@@ -390,7 +706,8 @@ def coding_cloud(
 
     aws.container = container
     cloud = tmp_path / "cloud.json"
-    cloud.write_text(CONFIG.to_json())
+    workers = {case: f"evals-{case}:1" for case in CASES}
+    cloud.write_text(replace(CONFIG, case_task_definitions=workers).to_json())
     args = [
         "run", str(SUITE), "--baseline", source, "--candidate", source, "--set", "model=gpt-6-luna", "--set",
         "effort=medium", "--set", "auth_profile=test", "--cloud", str(cloud), "--concurrency", "1", *options,
@@ -415,6 +732,103 @@ def test_coding_worker_refuses_stale_controller_before_subject(
     assert not calls
 
 
+def test_coding_cloud_plan_refuses_an_unmapped_case_before_any_trial(
+    coding_cloud: tuple[list[str], list[dict], Callable[..., None]],
+    tmp_path: Path,
+    aws: FakeAws,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The shared task definition holds no case image, so it never stands in for a missing entry."""
+    args, calls, _ = coding_cloud
+    cloud = tmp_path / "cloud.json"
+    config = json.loads(cloud.read_text())
+    del config["case_task_definitions"][KOMBU]
+    cloud.write_text(json.dumps(config))
+    run = tmp_path / "unmapped"
+    assert main([*args, "--run-dir", str(run), "--execute"]) == 1
+    assert KOMBU in capsys.readouterr().err
+    assert not run.exists() and not aws.calls and not calls
+
+
+def test_grade_of_an_earlier_grader_version_stays_readable(
+    coding_cloud: tuple[list[str], list[dict], Callable[..., None]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A regrade under version 2 leaves a stored version 1 grade unchanged and selectable."""
+    args, _, _ = coding_cloud
+    run = tmp_path / "versions"
+    assert main([*args, "--run-dir", str(run), "--cases", KOMBU, "--execute"]) == 0
+    [current] = (run / "grades").glob("*.json")
+    stored = json.loads(current.read_bytes())
+    stored["grader"]["version"] = "1-0123456789ab"
+    stored["graded_at"] = "2026-12-21T00:00:00+00:00"
+    old = current.with_name(f"{'0' * 12}-{stored['observations'][:12]}-{'0' * 12}.json")
+    old.write_text(json.dumps(stored))
+    before = old.read_bytes()
+    assert main(["grade", str(run)]) == 0
+    versions = {}
+    for name, selector in (("default", []), ("old", ["--grader", "1-0123456789ab"])):
+        capsys.readouterr()
+        assert main(["compare", str(run), *selector, "--json"]) == 0
+        versions[name] = json.loads(capsys.readouterr().out)["grader"]["version"]
+    assert versions["old"] == "1-0123456789ab" and versions["default"].startswith("2-")
+    assert old.read_bytes() == before
+
+
+def test_grader_version_covers_the_check_files(tmp_path: Path) -> None:
+    """An edited check never grades under the version of the earlier check."""
+    evals = tmp_path / "bench/evals"
+    shutil.copytree(SUITE.parents[1], evals, ignore=shutil.ignore_patterns(".*", "results", "tests", "__pycache__"))
+    path = evals / "suites/coding.py"
+    before = run_path(str(path))["suite"].grader.version
+    assert before.startswith("2-")
+    check = evals / "coding_checks" / KOMBU / "supplementary-check.py"
+    check.write_text(check.read_text() + "\n")
+    after = run_path(str(path))["suite"].grader.version
+    assert after.startswith("2-") and after != before
+
+
+def test_agent_report_names_what_failed_in_each_trial(
+    coding_cloud: tuple[list[str], list[dict], Callable[..., None]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The next agent sees the failed assertions and tests of a miss. A disputed test alone is not a cause."""
+    args, _, _ = coding_cloud
+    suite = sys.modules["paired_evals.remote"].load_suite(SUITE)
+    verdicts = {
+        "baseline": (["other.test"], {"L9 absolute": True, "L19 reject": False}),
+        "candidate": (DISPUTED, {"L9 absolute": True, "L19 reject": True}),
+    }
+
+    async def verify(request: dict, output: Path, *, network_filter: bool) -> None:
+        failed, assertions = verdicts[request["arm"]]
+        _record_verdict(output)
+        counts = {"reward": 0, "f2p_passed": 1, "f2p_total": 2, "p2p_passed": 5, "p2p_total": 5}
+        (output / "verifier/reward.json").write_text(json.dumps(counts))
+        (output / "verifier/failed-tests.json").write_text(json.dumps({"f2p": failed, "p2p": []}))
+        check = {"exit": 0, "pass": all(assertions.values()), "assertions": assertions}
+        (output / "verifier/supplementary.json").write_text(json.dumps(check))
+
+    monkeypatch.setitem(suite.run.__func__.__globals__, "_verify", verify)
+    assert main([*args, "--run-dir", str(tmp_path / "misses"), "--cases", KOMBU, "--execute"]) == 0
+    index = Path(capsys.readouterr().out.split("Agent report: ")[1].splitlines()[0])
+    trials = json.loads((index.parent / f"cases/{KOMBU}.json").read_bytes())["trials"]
+    missed, passed = (next(trial for trial in trials if f":{arm}:" in trial["key"]) for arm in verdicts)
+    assert missed["status"] == "missed"
+    assert missed["causes"] == ["supplementary_failures", "feature_failures"]
+    assert missed["failures"] == {
+        "original_tests": {"f2p": ["other.test"], "p2p": []},
+        "supplementary_assertions": ["L19 reject"],
+    }
+    assert passed["status"] == "passed" and passed["causes"] == []
+    assert passed["metrics"]["patch"]["disputed_failures"] == 1
+    assert passed["failures"] == {"original_tests": {"f2p": DISPUTED, "p2p": []}, "supplementary_assertions": []}
+
+
+@pytest.mark.integration
 def test_coding_panel_balances_pairs_and_regrades_review(
     coding_cloud: tuple[list[str], list[dict], Callable[..., None]],
     tmp_path: Path,
@@ -424,7 +838,9 @@ def test_coding_panel_balances_pairs_and_regrades_review(
     """The normal CLI launches balanced pairs, refuses duplicate or drifted rows, and regrades offline."""
     args, calls, _ = coding_cloud
     run = tmp_path / "panel"
-    args = [*args, "--run-dir", str(run), "--repeats", "3"]
+    dasel, scc, textual = "dasel-html-document-format", "scc-bounded-memory-spilling", "textual-kitty-key-phases"
+    panel = {dasel, scc, textual}
+    args = [*args, "--run-dir", str(run), "--repeats", "3", "--cases", ",".join(sorted(panel))]
     assert main(args) == 0
     assert "18 trials" in capsys.readouterr().out
     assert not run.exists() and not aws.calls
@@ -437,15 +853,16 @@ def test_coding_panel_balances_pairs_and_regrades_review(
         )
     )
     agent_index = json.loads(report_path.read_bytes())
-    assert {case["case"] for case in agent_index["cases"]} == CASES
+    assert {case["case"] for case in agent_index["cases"]} == panel
     detail = json.loads((report_path.parent / agent_index["cases"][0]["detail"]).read_bytes())
     assert len(detail["trials"]) == 6 and detail["trials"][0]["metrics"]["patch"]["original_reward"] == 1
     assert len(aws.operations("RunTask")) == 18
+    assert {launch["taskDefinition"] for launch in aws.operations("RunTask")} == {f"evals-{case}:1" for case in panel}
     pairs = list(zip(calls[::2], calls[1::2], strict=True))
     assert all((first["case"], first["repeat"]) == (second["case"], second["repeat"]) for first, second in pairs)
     assert all(first["arm"] != second["arm"] for first, second in pairs)
     assert sum(first["arm"] == "baseline" for first, _ in pairs) in (4, 5)
-    for case in CASES:
+    for case in panel:
         arms = [first["arm"] for first, _ in pairs if first["case"] == case]
         assert len(arms) == 3 and arms[0] == arms[2] != arms[1]
 
@@ -457,12 +874,11 @@ def test_coding_panel_balances_pairs_and_regrades_review(
     tied = report()
     assert "root Chat only" in tied["suite"]["interpretation"]
     assert "Child routing" in tied["suite"]["interpretation"]
-    assert tied["verdict"] == "unchanged" and set(tied["primary"]["ties"]) == CASES
+    assert tied["verdict"] == "unchanged" and set(tied["primary"]["ties"]) == panel
     assert tied["cost"]["equivalent_usd"]["baseline"]["total"] == 4.5
     assert tied["cost"]["billed_usd"]["baseline"]["total"] is None
     assert next(m for m in tied["metrics"] if m["name"] == "child_sessions")["baseline"] == 1
     review = run / "coding-reviews.json"
-    dasel, scc = "dasel-html-document-format", "scc-bounded-memory-spilling"
     slots = [(dasel, "baseline", 1), (dasel, "baseline", 2), (dasel, "candidate", 1), (scc, "candidate", 1)]
     review.write_text(
         json.dumps(
@@ -479,7 +895,7 @@ def test_coding_panel_balances_pairs_and_regrades_review(
     exact_tie = report()
     assert exact_tie["verdict"] == "unchanged" and exact_tie["primary"]["gain"] == 0
     assert exact_tie["primary"]["wins"] == [dasel] and exact_tie["primary"]["losses"] == [scc]
-    assert exact_tie["primary"]["ties"] == ["textual-kitty-key-phases"]
+    assert exact_tie["primary"]["ties"] == [textual]
 
     trial = next(run.glob("trials/*/candidate/1/attempt-1/trial.json"))
     original = trial.read_bytes()
@@ -567,6 +983,43 @@ def test_coding_resume_retries_only_measurement_gaps(
     assert result["cost"]["equivalent_usd"]["candidate"] == {"total": None, "known": 1, "of": 2, "subtotal": 0.5}
     assert result["measured_cost"]["equivalent_usd"]["candidate"] == {"total": 1.0, "known": 2, "of": 2}
     assert result["measured_cost"]["wall_s"]["candidate"]["total"] == 20.0
+
+
+def test_coding_resume_settles_a_check_gap_and_keeps_its_evidence(
+    coding_cloud: tuple[list[str], list[dict], Callable[..., None]],
+    tmp_path: Path,
+    aws: FakeAws,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A paid trial whose check gave no verdict stays unscored with its patch, verdict and cost until one new task."""
+    args, calls, fail = coding_cloud
+    run = tmp_path / "check-gap"
+    key = f"{KOMBU}:candidate:1"
+    fail("candidate", 1, "no-check-verdict")
+    assert main([*args, "--run-dir", str(run), "--cases", KOMBU, "--execute"]) == 2
+    assert len(aws.operations("RunTask")) == 2
+    index = Path(capsys.readouterr().out.split("Agent report: ")[1].splitlines()[0])
+    trials = json.loads((index.parent / f"cases/{KOMBU}.json").read_bytes())["trials"]
+    gap = next(trial for trial in trials if trial["key"] == key)
+    assert gap["status"] == "unsettled" and "supplementary_unavailable" in gap["causes"]
+    assert gap["failures"]["original_tests"] == {"f2p": ["other.test"], "p2p": []}
+    assert gap["measured_accounting"]["equivalent_usd"] == 0.5
+    attempt = run / gap["trace"]["attempt_directory"]
+    assert (attempt / "model.patch").is_file() and (attempt / "verifier/reward.json").is_file()
+
+    assert main(["compare", str(run), "--json"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["coverage"]["unsettled"] == {key: "supplementary_unavailable"}
+    assert next(m for m in report["metrics"] if m["name"] == "passed")["per_case"][KOMBU]["candidate"] == [None]
+    assert main(["resume", str(run)]) == 0
+    assert f"1 of 2 trials would run: {key}" in capsys.readouterr().out
+    assert main(["resume", str(run), "--execute"]) == 0
+    assert len(aws.operations("RunTask")) == 3
+    assert (calls[-1]["arm"], calls[-1]["repeat"]) == ("candidate", 1)
+    capsys.readouterr()
+    assert main(["compare", str(run), "--json"]) == 0
+    assert not json.loads(capsys.readouterr().out)["coverage"].get("unsettled")
+    assert (attempt / "model.patch").is_file()
 
 
 def test_cloud_exit_keeps_only_kind_and_code_in_history(

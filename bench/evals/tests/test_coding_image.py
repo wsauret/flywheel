@@ -56,7 +56,7 @@ def context_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pat
     monkeypatch.syspath_prepend(str(repo / "bench/evals"))
 
     task_dir = tmp_path / "tasks"
-    catalog = {}
+    catalog: dict[str, dict] = {}
     for index, slug in enumerate(SLUGS, 1):
         package = str(index) * 64
         package_dir = task_dir / slug / package
@@ -79,6 +79,8 @@ def context_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pat
             "verifier_s": 1800,
             "files": {name: hashlib.sha256(content.encode()).hexdigest() for name, content in files.items()},
         }
+        write(f"bench/evals/coding_checks/{slug}/check.py", f"Check for {slug}")
+        catalog[slug]["check"] = {"files": {"check.py": hashlib.sha256(f"Check for {slug}".encode()).hexdigest()}}
     write("bench/evals/coding_cases.json", json.dumps(catalog))
     return repo / "bench/evals/coding_image.py", task_dir, baseline, candidate
 
@@ -89,9 +91,10 @@ def test_coding_build(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Pass Docker only sealed task files, immutable sources, and the digest-pinned image arguments."""
+    """Pass Docker only one case's sealed task files, immutable sources, and its digest-pinned task image."""
     builder, task_dir, baseline, candidate = context_inputs
-    args = [str(builder), "--task-dir", str(task_dir), "--revision", candidate, "--revision", baseline]
+    slug, package = SLUGS[1], task_dir / SLUGS[1] / ("2" * 64)
+    args = [str(builder), "--case", slug, "--task-dir", str(task_dir), "--revision", candidate, "--revision", baseline]
     context = tmp_path / "context"
     original = subprocess.run
     builds = []
@@ -107,7 +110,7 @@ def test_coding_build(
     monkeypatch.setattr(sys, "argv", [*args, "--print-tag"])
     runpy.run_path(str(builder), run_name="__main__")
     tag = capsys.readouterr().out.strip()
-    assert tag.startswith("flywheel-coding:")
+    assert tag.startswith(f"flywheel-coding:{slug}-")
     assert not builds
 
     monkeypatch.setattr(sys, "argv", args)
@@ -115,8 +118,10 @@ def test_coding_build(
     assert capsys.readouterr().out.strip() == tag
     assert len(builds) == 1
     assert builds[0][:4] == ["docker", "build", "--platform", "linux/amd64"]
-    for index, arg in enumerate(("DASEL_IMAGE", "SCC_IMAGE", "TEXTUAL_IMAGE"), 1):
-        assert f"{arg}=public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:{str(index) * 64}" in builds[0]
+    assert [value for flag, value in zip(builds[0], builds[0][1:], strict=False) if flag == "--build-arg"] == [
+        f"CASE={slug}",
+        f"TASK_IMAGE=public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:{'2' * 64}",
+    ]
 
     controller = context / "controller"
     assert json.loads((controller / "revisions.json").read_bytes()) == sorted([baseline, candidate])
@@ -129,25 +134,24 @@ def test_coding_build(
     for revision, expected in [(baseline, "baseline"), (candidate, "candidate")]:
         assert (context / "treatments" / revision / "src/subject.ts").read_text() == expected
         assert (context / "packages/treatments" / revision / "bun.lock").is_file()
-    for index, slug in enumerate(SLUGS, 1):
-        fixture = context / "cases" / slug
-        package = task_dir / slug / (str(index) * 64)
-        assert {p.relative_to(fixture).as_posix() for p in fixture.rglob("*") if p.is_file()} == {
-            "instruction.md",
-            "tests/test.sh",
-            "tests/test.patch",
-        }
-        for name in ("instruction.md", "tests/test.sh", "tests/test.patch"):
-            assert (fixture / name).read_bytes() == (package / name).read_bytes()
+    names = {"instruction.md", "tests/test.sh", "tests/test.patch"}
+    fixtures = context / "cases"
+    assert {p.relative_to(fixtures).as_posix() for p in fixtures.rglob("*") if p.is_file()} == {
+        f"{slug}/{name}" for name in names
+    }
+    for name in names:
+        assert (fixtures / slug / name).read_bytes() == (package / name).read_bytes()
     assert not (controller / "bench/chat-ab/tasks").exists()
     sources = runpy.run_path(str(builder))
     assert sources["controller_identity"]() == controller_stamp
     (builder.parents[2] / "bench/chat-ab/campaign-policy.ts").write_text("changed execution policy")
     assert sources["controller_identity"]() != controller_stamp
-    assert sources["_prepare"](sorted([baseline, candidate]), task_dir, None)[0] != tag
+    revisions = sorted([baseline, candidate])
+    tags = {sources["_prepare"](case, revisions, task_dir, None)[0] for case in SLUGS}
+    assert len(tags) == len(SLUGS) and tag not in tags
 
 
-@pytest.mark.parametrize("mutation", ["replace", "link"])
+@pytest.mark.parametrize("mutation", ["replace", "link", "check"])
 def test_coding_build_refuses_bad_inputs(
     context_inputs: tuple[Path, Path, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str
 ) -> None:
@@ -157,11 +161,18 @@ def test_coding_build_refuses_bad_inputs(
     if mutation == "replace":
         path.write_text("unexpected bytes")
         error = "hash mismatch.*tests/test.sh"
+    elif mutation == "check":
+        (builder.parent / "coding_checks" / SLUGS[0] / "check.py").write_text("unexpected bytes")
+        error = "hash mismatch.*check.py"
     else:
         outside = tmp_path / "outside.sh"
         path.replace(outside)
         path.symlink_to(outside)
         error = "regular file.*tests/test.sh"
-    monkeypatch.setattr(sys, "argv", [str(builder), "--task-dir", str(task_dir), "--revision", baseline, "--print-tag"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(builder), "--case", SLUGS[0], "--task-dir", str(task_dir), "--revision", baseline, "--print-tag"],
+    )
     with pytest.raises(ValueError, match=error):
         runpy.run_path(str(builder), run_name="__main__")

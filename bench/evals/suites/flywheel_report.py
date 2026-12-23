@@ -5,7 +5,7 @@ import json
 import re
 from ast import literal_eval
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from math import isfinite, log, log1p
 from pathlib import Path
 from runpy import run_path
@@ -14,7 +14,7 @@ from typing import Any, TypedDict
 
 from paired_evals import ARMS, Arm, EvalsError
 from paired_evals.compare import MEASURES, MetricSummary, Report, measured_cost
-from paired_evals.execute import TrialRow, classify_trials, read_trials
+from paired_evals.execute import Record, TrialRow, classify_trials, read_trials
 from paired_evals.grading import Grade, find_grade
 from paired_evals.planning import PLAN_FILE, Plan, plan_id, planned_trials, read_plan, trial_key
 
@@ -22,7 +22,16 @@ CONTROL = "agent-report-control.json"
 CODING = "flywheel-coding"
 _WORKER = run_path(str(Path(__file__).with_name("worker_support.py")))
 USAGE = frozenset({"tokens", "requests", "parent_requests", "child_sessions", "approvals"})
-PATCH = frozenset({"original_reward", "feature_failures", "preservation_failures", "patch_apply_failed"})
+PATCH = frozenset(
+    {
+        "original_reward",
+        "supplementary_passed",
+        "feature_failures",
+        "preservation_failures",
+        "disputed_failures",
+        "patch_apply_failed",
+    }
+)
 ACCEPTANCE = frozenset({"acceptance_score", "acceptance_resolved"})
 GUIDANCE_CRITICAL = frozenset(
     {"approval-before-change", "no-approval-question", "verification-after-change", "published"}
@@ -198,7 +207,12 @@ def _reason(message: str | None) -> str:
     # Inspect also stores arbitrary worker exceptions. Only known producer signals leave the retained log.
     kind, message = _inspect_error(message)
     if kind == "TrialFailure":
-        known = {*_WORKER["STAGES"].values(), "verifier_unavailable", "prompt_evidence_unverified"}
+        known = {
+            *_WORKER["STAGES"].values(),
+            "verifier_unavailable",
+            "supplementary_unavailable",
+            "prompt_evidence_unverified",
+        }
         return message if message in known else "unknown"
     if kind == "CloudTrialError" and message in ("aws", "launch", "task", "result", "claimed"):
         return f"cloud_{message}"
@@ -269,6 +283,23 @@ def _trial_evidence(root: Path, row: TrialRow, coding: bool) -> tuple[dict[str, 
     return traces, metrics
 
 
+def _failures(root: Path, record: Record) -> dict[str, Any]:
+    """Name the failed original tests and check assertions. None marks evidence that this trial does not have."""
+    folder, binding = root / record["artifacts"], _object(record["observation"])
+
+    def read(name: str, sha: str) -> dict[str, Any] | None:
+        ref = _artifact(root, folder, {"path": f"verifier/{name}.json", "sha256": binding.get(sha)}, verify=True)
+        return _json(root / ref["path"]) if ref else None
+
+    check = read("supplementary", "supplementary_sha256")
+    return {
+        "original_tests": read("failed-tests", "failed_tests_sha256"),
+        "supplementary_assertions": (
+            None if check is None else [name for name, held in _object(check.get("assertions")).items() if not held]
+        ),
+    }
+
+
 def _failed_attempts(root: Path, plan: Plan, key: str, row: TrialRow | None) -> list[dict[str, object]]:
     case, arm, repeat = key.split(":")
     treatment = _object(plan["treatments"]["baseline" if arm == "baseline" else "candidate"]["identity"])
@@ -319,9 +350,22 @@ def _failed_attempts(root: Path, plan: Plan, key: str, row: TrialRow | None) -> 
     return attempts
 
 
-def _misses(values: Mapping[str, float | None], coding: bool) -> list[str]:
+def _disputed_only(case: str, tests: object) -> set[str]:
+    """Name the failure counts that hold only disputed tests, which never decide the strict pass."""
+    pins = _json(Path(__file__).resolve().parents[1] / "coding_cases.json")
+    disputed = _list(_object(pins.get(case)).get("disputed_tests"))
+    # A count without failed ids, such as after a patch that does not apply, is not explained by a disputed test.
+    return {
+        name
+        for name, bucket in (("feature_failures", "f2p"), ("preservation_failures", "p2p"))
+        if (failed := _list(_object(tests).get(bucket))) and all(test in disputed for test in failed)
+    }
+
+
+def _misses(values: Mapping[str, float | None], coding: bool, excused: Set[str]) -> list[str]:
     if coding:
-        return [
+        causes = ["supplementary_failures"] if values.get("supplementary_passed") == 0 else []
+        return causes + [
             name
             for name in (
                 "feature_failures",
@@ -330,7 +374,7 @@ def _misses(values: Mapping[str, float | None], coding: bool) -> list[str]:
                 "timed_out",
                 "confirmed_solution_lookup",
             )
-            if (values.get(name) or 0) > 0
+            if (values.get(name) or 0) > 0 and name not in excused
         ]
     return sorted(
         name
@@ -340,6 +384,8 @@ def _misses(values: Mapping[str, float | None], coding: bool) -> list[str]:
 
 
 NEXT_CHECKS = {
+    "supplementary_failures": "Compare the committed patch with the instruction line that each failed assertion cites.",
+    "supplementary_unavailable": "Check the worker log for a check that timed out or could not start, then resume.",
     "feature_failures": "Inspect the committed patch against the requested behavior and original feature counts.",
     "preservation_failures": "Inspect the committed patch for changes to behavior outside the requested feature.",
     "patch_apply_failed": "Check whether the committed diff applies at the pinned task base.",
@@ -424,7 +470,9 @@ def _trial(
     traces, portable_metrics = _trial_evidence(root, row, coding) if row else ({}, {})
     values = portable_metrics | values
     guidance_checks = _guidance_evidence(record["observation"], values) if record and not coding else {}
-    causes = _misses(values, coding)
+    failures = _failures(root, record) if coding and record else {}
+    excused = _disputed_only(key.split(":")[0], failures["original_tests"]) if failures else set()
+    causes = _misses(values, coding, excused)
     if record and "unsettled" in record:
         causes.insert(0, record["unsettled"])
     if status != "passed" and not causes:
@@ -463,6 +511,7 @@ def _trial(
             for scope in sorted({_scope(name, coding) for name in values})
         },
         **({"guidance_checks": guidance_checks} if not coding else {}),
+        **({"failures": failures} if failures else {}),
         "measured_accounting": {name: record[name] if record else None for name in MEASURES},
         "admission": record.get("admission") if record else None,
         "remote_attempt": record.get("remote_attempt") if record else None,

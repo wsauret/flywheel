@@ -17,11 +17,14 @@ dev = ["pytest", "ruff==0.15.9", "ty==1.2.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["integration: takes more than 5 seconds. `bun run check:evals:integration` runs these."]
 
 [tool.ruff]
 line-length = 120
 indent-width = 4
 target-version = "py311"
+# Pinned byte for byte in coding_cases.json.
+extend-exclude = ["coding_checks"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "W", "F", "I", "D", "N", "ANN", "UP", "PTH", "B", "T20", "C4", "AIR"]
@@ -46,7 +49,7 @@ line-ending = "auto"
 python-version = "3.11"
 
 [tool.ty.src]
-exclude = [".venv", "venv", "site-packages"]
+exclude = [".venv", "venv", "site-packages", "coding_checks"]
 
 [tool.ty.rules]
 import-not-found = "ignore"

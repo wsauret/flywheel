@@ -57,6 +57,9 @@ def _admit(plan: Plan, suite: Suite, requested: int | None) -> int:
         if suite.local_only:
             raise EvalsError(f"{suite.name} requires local execution")
         config = CloudConfig.from_json(json.dumps(plan["cloud"]))
+        mapped = config.case_task_definitions or {}
+        if suite.case_workers and (missing := [case["id"] for case in plan["cases"] if case["id"] not in mapped]):
+            raise EvalsError(f"case_task_definitions names no task definition for: {', '.join(missing)}")
         cap = min(config.max_tasks, cap or config.max_tasks)
         default = len(planned_trials(plan))
     if requested is not None and requested < 1:
@@ -74,8 +77,10 @@ def _admit(plan: Plan, suite: Suite, requested: int | None) -> int:
 def _describe_plan(plan: Plan, suite: Suite, concurrency: int) -> None:
     where = "local only" if suite.local_only else "local"
     if "cloud" in plan:
-        config = plan["cloud"]
-        where = f"Fargate {config['region']} {config['cluster']} {config['task_definition']}"
+        config = CloudConfig.from_json(json.dumps(plan["cloud"]))
+        mapped = config.case_task_definitions or {}
+        definitions = dict.fromkeys(mapped.get(case["id"], config.task_definition) for case in plan["cases"])
+        where = f"Fargate {config.region} {config.cluster} {' '.join(definitions)}"
     _write(f"Suite {plan['suite']['name']} {plan['suite']['version']} ({plan['suite']['path']})")
     for arm in ARMS:
         entry = plan["treatments"][arm]
@@ -305,7 +310,8 @@ def _parser(legacy_gate: ComparisonGate | None) -> argparse.ArgumentParser:
         description="Plan two treatments of the same cases. No trials run without --execute.",
         epilog=(
             "Cloud JSON fields: region, cluster, task_definition (family:revision), container, subnets, "
-            "security_groups, assign_public_ip, bucket, prefix; optional max_tasks, max_task_seconds and poll_seconds. "
+            "security_groups, assign_public_ip, bucket, prefix; optional max_tasks, max_task_seconds, poll_seconds "
+            "and case_task_definitions (case id to family:revision). "
             'Bake the suite into the worker image with ENTRYPOINT ["evals"] and PAIRED_EVALS_SUITE set to '
             "its path. Use a private S3 prefix. Settings and references are recorded; never pass secrets."
         ),

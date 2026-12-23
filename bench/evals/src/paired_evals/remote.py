@@ -57,6 +57,7 @@ class RemoteRunner:
             auth=partial(export, trial) if export else None,
             after_attempt=after_attempt,
             selected_attempt=attempts.append,
+            case=trial.case.id,
         )
         # The transport decoded a JSON object. Observation validates the numeric fields, including explicit nulls.
         return Observation(

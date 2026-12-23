@@ -62,6 +62,7 @@ def test_prompt_plan(
     assert "does not match prompt_delta" in capsys.readouterr().err
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("target", "source"),
     [

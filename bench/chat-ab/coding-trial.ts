@@ -102,7 +102,9 @@ async function executeTrial(
       }, () => clearTimeout(timer));
     });
     const subject = await workerSubjectContext(isolated, workspace, PROJECT, directory, {
-      GOPATH: "/opt/subject-go",
+      GOPATH: "/opt/subject-toolchain/go",
+      // The task pins a pnpm version. pnpm looks for it here before it downloads one.
+      PNPM_HOME: "/opt/subject-toolchain/pnpm",
       ...(selection?.nativeProject ? { FLYWHEEL_EVAL_PROJECT_ROOT: PROJECT } : {}),
     });
     const run = ownedCommandRunner(isolated);

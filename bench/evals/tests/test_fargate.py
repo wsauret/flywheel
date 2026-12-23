@@ -882,11 +882,22 @@ def test_worker_checks_the_request_before_claiming(aws: FakeAws) -> None:
     assert "paired/runs/run-1/a1b2/claim.json" not in aws.objects
 
 
+def test_mapped_case_launches_its_own_task_definition(aws: FakeAws, tmp_path: Path) -> None:
+    """A case with an entry runs its own pinned worker, and every other case keeps the shared one."""
+    controller = Fargate(replace(CONFIG, case_task_definitions={"c1": "evals-c1:3"}))
+    for case in ("c1", "c2"):
+        asyncio.run(controller.run("run-1", case, {"case": case}, tmp_path / case, case=case))
+    assert [launch["taskDefinition"] for launch in aws.operations("RunTask")] == ["evals-c1:3", "evals-worker:7"]
+
+
 @pytest.mark.parametrize(
     "change",
     [
         {"task_definition": "evals-worker"},
         {"task_definition": "evals-worker:latest"},
+        {"case_task_definitions": {"c1": "evals-c1"}},
+        {"case_task_definitions": {"": "evals-c1:1"}},
+        {"case_task_definitions": ["evals-c1:1"]},
         {"assign_public_ip": "ENABLED"},
         {"subnets": ()},
         {"security_groups": "sg-1"},
@@ -906,5 +917,8 @@ def test_worker_checks_the_request_before_claiming(aws: FakeAws) -> None:
 def test_config_rejects_unsafe_settings_and_round_trips_json(change: dict[str, object]) -> None:
     """The config is plain JSON, and settings that could launch an unpinned or ambiguous task are refused."""
     assert CloudConfig.from_json(CONFIG.to_json()) == CONFIG
+    assert "case_task_definitions" not in json.loads(CONFIG.to_json())
+    mapped = replace(CONFIG, case_task_definitions={"c1": "evals-c1:3"})
+    assert CloudConfig.from_json(mapped.to_json()) == mapped
     with pytest.raises(ValueError):
         CloudConfig.from_json(json.dumps(json.loads(CONFIG.to_json()) | change))

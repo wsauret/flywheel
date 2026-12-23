@@ -1,4 +1,4 @@
-"""Compare Flywheel revisions on pinned coding tasks with their original verifiers."""
+"""Compare Flywheel revisions on pinned coding tasks with their original verifiers and a supplementary check."""
 
 import hashlib
 import json
@@ -26,6 +26,7 @@ _PHASES = _HERE / "coding_worker.py"
 _WORKER = run_path(str(_SUPPORT))
 _REPORT = run_path(str(_HERE / "flywheel_report.py"))
 _NATIVE = run_path(str(_PHASES))
+_CHECKS = _NATIVE["CHECKS"]
 _IMAGE = run_path(str(_HERE.parent / "coding_image.py"))
 _CASES = json.loads((_HERE.parent / "coding_cases.json").read_bytes())
 _SETTINGS = ("auth_profile", "model", "effort", "provider", *_WORKER["PROMPT_SETTINGS"])
@@ -197,10 +198,26 @@ def _reward(output: Path) -> dict | None:
     return reward
 
 
+def _failed_tests(output: Path, reward: dict) -> list[str]:
+    """Return the ids behind the failure counts, so that a disputed test can be told from a miss."""
+    failed = _read_object(output / "verifier/failed-tests.json")
+    if not reward.get("apply_failed"):
+        for prefix in ("f2p", "p2p"):
+            if len(failed[prefix]) != reward[f"{prefix}_total"] - reward[f"{prefix}_passed"]:
+                raise EvalsError("coding verifier counts do not match its failed tests")
+    return [*failed["f2p"], *failed["p2p"]]
+
+
+def _supplementary(output: Path) -> bool | None:
+    path = output / "verifier/supplementary.json"
+    passed = _read_object(path).get("pass") if path.is_file() else None
+    return passed if isinstance(passed, bool) else None
+
+
 def _observe(output: Path, request: dict) -> Observation:
     trial = _native_trial(output, request)
     reward = _reward(output)
-    if reward is None and trial["status"] == "completed":
+    if trial["status"] == "completed" and reward is None:
         raise TrialFailure("verifier_unavailable", "coding verifier did not produce a verdict")
     return Observation(
         data=_binding(output, request, trial, reward),
@@ -215,8 +232,22 @@ def _binding(output: Path, request: dict, trial: dict, reward: dict | None) -> d
         "request": request,
         "trial_sha256": _sha(output / "trial.json"),
         "reward_sha256": _sha(output / "verifier/reward.json") if reward is not None else None,
+        **{
+            f"{name}_sha256": _sha(path) if (path := output / f"verifier/{file}.json").is_file() else None
+            for name, file in (("failed_tests", "failed-tests"), ("supplementary", "supplementary"))
+        },
+        # The trial keeps its patch, original verdict and cost, but has no score until a resume repeats it.
+        **(
+            {"gap": "supplementary_unavailable"}
+            if trial["status"] == "completed" and reward is not None and _supplementary(output) is None
+            else {}
+        ),
         **_WORKER["prompt_evidence_binding"](output, trial, request),
     }
+
+
+def _observation_gap(observation: Observation) -> str | None:
+    return _WORKER["observation_gap"](observation) or _object(observation.data).get("gap")
 
 
 def _lookup_review(output: Path, trial_hash: str, trial: dict) -> bool | None:
@@ -238,7 +269,7 @@ def _lookup_review(output: Path, trial_hash: str, trial: dict) -> bool | None:
 
 
 def _grade(case: Case, observation: JSON, output: Path) -> dict[str, float | None]:
-    """Read immutable original verdicts without starting the subject, verifier or provider."""
+    """Read immutable verdicts without starting the subject, verifier, check or provider."""
     data = _object(observation)
     request = data["request"]
     case_data = _object(case.input)
@@ -254,18 +285,25 @@ def _grade(case: Case, observation: JSON, output: Path) -> dict[str, float | Non
         raise EvalsError("coding artifacts or case identity changed")
     confirmed = _lookup_review(output, data["trial_sha256"], trial)
     completed = trial["status"] == "completed"
-    if reward is None and completed:
+    supplementary = _supplementary(output)
+    if completed and reward is None:
         raise EvalsError("coding verifier did not produce a verdict")
+    failed = [] if reward is None else _failed_tests(output, reward)
+    disputed = [test for test in failed if test in case_data["disputed_tests"]]
+    original = reward is not None and (reward["reward"] == 1 or (bool(failed) and disputed == failed))
     return {
         "passed": (
             None
-            if data.get("promptVerified") is False
-            else float(completed and not confirmed and reward is not None and reward["reward"] == 1)
+            if data.get("promptVerified") is False or "gap" in data
+            else float(completed and not confirmed and original and supplementary is True)
         ),
         "original_reward": None if reward is None else float(reward["reward"]),
+        "supplementary_passed": None if supplementary is None else float(supplementary),
         "feature_failures": None if reward is None else float(reward["f2p_total"] - reward["f2p_passed"]),
         "preservation_failures": None if reward is None else float(reward["p2p_total"] - reward["p2p_passed"]),
+        "disputed_failures": None if reward is None else float(len(disputed)),
         "patch_apply_failed": None if reward is None else float(reward.get("apply_failed") == 1),
+        "verifier_reruns": None if reward is None else float((output / "verifier/first-run").is_dir()),
         "timed_out": float(not completed),
         "confirmed_solution_lookup": None if confirmed is None else float(confirmed),
         "child_sessions": trial["childSessions"],
@@ -306,8 +344,11 @@ async def _verify(request: dict, output: Path, *, network_filter: bool) -> None:
     pins = {name for name in case["files"] if name.startswith("tests/")}
     if any(_sha(tests / name) != case["files"][name] for name in pins):
         raise EvalsError("coding worker tests do not match the package pin")
+    checks = _CHECKS / request["case"]
+    if any(_sha(checks / name) != expected for name, expected in case["check"]["files"].items()):
+        raise EvalsError("coding worker check does not match its pin")
     with _WORKER["progress"]("coding", "verification"):
-        await _NATIVE["verify"](request, output, case["verifier_s"], sorted(pins), network_filter=network_filter)
+        await _NATIVE["verify"](request, output, case, network_filter=network_filter)
 
 
 def _export_snapshot(trial: Trial, profile: str, handoff_s: int = 0) -> bytes:
@@ -323,19 +364,19 @@ def _cloud_auth(trial: Trial) -> bytes:
 
 class _Coding:
     def __init__(self) -> None:
-        self.image: str | None = None
+        self.images: dict[str, str] = {}
         self.profile: str | None = None
 
     def setup(
         self,
         _run_dir: Path,
-        _cases: Sequence[Case],
+        cases: Sequence[Case],
         treatments: Mapping[Arm, Treatment],
         _repeats: int,
         cloud: bool,
         _pending: frozenset[Arm],
     ) -> None:
-        """Only local execution prepares a Docker image and resolves the selected account."""
+        """Only local execution prepares the Docker images and resolves the selected account."""
         if cloud:
             return
         identities = [_object(treatment.identity) for treatment in treatments.values()]
@@ -343,24 +384,27 @@ class _Coding:
         task_dir = os.environ.get("CODING_TASK_DIR") or str(Path.home() / ".cache/harbor/tasks/packages/datacurve")
         revisions = {identity["revision"] for identity in identities}
         options = _WORKER["prompt_image_options"](selected)
-        image = _WORKER["image"](_REPO, "coding", revisions, "--task-dir", task_dir, *options)
-        if image != _IMAGE["coding_image_tag"](
-            sorted(revisions), selected["controller"], options[-1] if options else None
-        ):
-            raise EvalsError("the coding image does not match the planned controller")
+        images = {}
+        for case in cases:
+            image = _WORKER["image"](_REPO, "coding", revisions, "--case", case.id, "--task-dir", task_dir, *options)
+            if image != _IMAGE["coding_image_tag"](
+                case.id, sorted(revisions), selected["controller"], options[-1] if options else None
+            ):
+                raise EvalsError("the coding image does not match the planned controller")
+            images[case.id] = image
         self.profile = _WORKER["auth"](_REPO, "--resolve-profile", selected["auth_profile"]).decode().strip()
-        self.image = image
+        self.images = images
 
     async def run(self, trial: Trial) -> Observation:
         """Run one measured cell, distinguishing product timeouts and measurement gaps."""
         request = _request(trial)
         provider = _object(trial.treatment.identity)["provider"]
         output = trial.artifacts.resolve()
-        with _WORKER["progress"]("coding", "task", enabled=self.image is None), TemporaryDirectory() as staging:
+        image = self.images.get(trial.case.id)
+        with _WORKER["progress"]("coding", "task", enabled=image is None), TemporaryDirectory() as staging:
             path = Path(staging) / "request.json"
             path.write_text(json.dumps(request))
             path.chmod(0o600)
-            image = self.image
             if image is not None and self.profile is not None:
                 snapshot = await anyio.to_thread.run_sync(_export_snapshot, trial, self.profile)
                 code = await self._local("subject", path, output, snapshot, image)
@@ -397,20 +441,29 @@ class _Coding:
 
 
 _coding = _Coding()
+_GRADING = (
+    Path(__file__),
+    _SUPPORT,
+    _PHASES,
+    *(_CHECKS / case_id / name for case_id, pin in _CASES.items() for name in pin["check"]["files"]),
+)
 suite = Suite(
     name="flywheel-coding",
-    version="1",
+    version="2",
     cases=[Case(case_id, pin["package"], pin) for case_id, pin in _CASES.items()],
     run=_coding.run,
     grader=Grader(
-        version=f"1-{digest([_sha(path) for path in (Path(__file__), _SUPPORT)])[:12]}",
+        version=f"2-{digest([_sha(path) for path in _GRADING])[:12]}",
         primary="passed",
         metrics=[
             Metric("passed", "higher", binary=True),
             Metric("original_reward", "descriptive"),
+            Metric("supplementary_passed", "higher", binary=True),
             Metric("feature_failures", "lower"),
             Metric("preservation_failures", "lower"),
+            Metric("disputed_failures", "descriptive"),
             Metric("patch_apply_failed", "lower"),
+            Metric("verifier_reruns", "descriptive"),
             Metric("timed_out", "lower"),
             Metric("confirmed_solution_lookup", "descriptive"),
             Metric("child_sessions", "descriptive"),
@@ -424,10 +477,11 @@ suite = Suite(
     cloud_auth=_cloud_auth,
     report=_REPORT["write_report"],
     needs_admission=_WORKER["needs_admission"],
-    observation_gap=_WORKER["observation_gap"],
+    observation_gap=_observation_gap,
     comparison_gate=_REPORT["comparison_gate"],
     balance_pair_order=True,
     separate_measured_cost=True,
+    case_workers=True,
     interpretation=(
         "Model and effort are matched for root Chat only. Child routing follows each tested revision. "
         "Native evidence lists observed child requests; reported total cost includes children when measured. "

@@ -240,7 +240,7 @@ async def _measure_trial(
         runner = suite.run
         remote_attempt = None
         floor_path = admission_dir / "rejected-remote-attempt.json"
-        if policy is not None and invocation is not None and isinstance(runner, RemoteRunner):
+        if isinstance(runner, RemoteRunner):
             try:
                 floor = json.loads(floor_path.read_bytes())
             except FileNotFoundError:

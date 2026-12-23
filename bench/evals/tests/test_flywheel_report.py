@@ -98,6 +98,7 @@ def panel(
     admission_cap: int | None = 2,
     other_admission: str | None = None,
     receipt_version: int = 2,
+    failed_tests: Mapping[str, dict[str, list[str]]] | None = None,
 ) -> tuple[Report, dict[str, TrialRow], Grade]:
     """Save a real Inspect log and matching grade without starting subjects or graders."""
     prompt = PROMPT | {"mode": "unchanged" if unchanged else "paired", "direction": direction}
@@ -212,6 +213,9 @@ def panel(
         metrics.update((outcomes or {}).get(key, {}))
         grades[key] = {"metrics": metrics}
         observation: dict[str, JSON] = {"request": request, "promptEvidence": ref}
+        if failed_tests and key in failed_tests:
+            (folder / "verifier").mkdir()
+            observation["failed_tests_sha256"] = write(folder / "verifier/failed-tests.json", failed_tests[key])
         record = {
             "observation": observation,
             "wall_s": 2.0,
@@ -298,6 +302,51 @@ def test_addition_reports_patch_losses_behavior_independently_and_redacts_histor
     assert trial["retained_attempts"][0]["accounting"]["billed_usd"] == 0.4
     assert trial["prompt_evidence"]["child_request_count"] == 1
     assert all(PRIVATE not in path.read_text() for path in (run / "report").rglob("*.json"))
+
+
+def test_disputed_tests_excuse_only_the_count_that_they_explain(tmp_path: Path) -> None:
+    """A miss names each failure count that has an undisputed test, or that no failed test id explains."""
+    kombu = "kombu-virtual-queue-dead-lettering"
+    disputed = "t.unit.transport.virtual.test_dlx_ttl.test_queue_declare_stores_properties.test_ttl_stored_on_declare"
+    mixed, extra, unapplied, unnamed = (
+        f"{kombu}:{arm}:{repeat}" for arm in ("baseline", "candidate") for repeat in (1, 2)
+    )
+
+    def missed(feature: int, preservation: int, disputed: int, unapplied: int = 0) -> dict[str, float | None]:
+        return {
+            "passed": 0,
+            "feature_failures": feature,
+            "preservation_failures": preservation,
+            "disputed_failures": disputed,
+            "patch_apply_failed": unapplied,
+        }
+
+    run = tmp_path / "disputed"
+    comparison, rows, grade = panel(
+        run,
+        [kombu],
+        outcomes={
+            mixed: missed(1, 1, 1),
+            extra: missed(2, 0, 1),
+            unapplied: missed(76, 1412, 0, 1),
+            unnamed: missed(1, 0, 0),
+        },
+        failed_tests={
+            mixed: {"f2p": [disputed], "p2p": ["keep.test"]},
+            extra: {"f2p": [disputed, "other.test"], "p2p": []},
+            unapplied: {"f2p": [], "p2p": []},
+        },
+    )
+    [case] = generate(run, comparison, rows, grade)["cases"]
+    trials = {trial["key"]: trial for trial in json.loads((run / "report" / case["detail"]).read_text())["trials"]}
+    assert {key: trial["causes"] for key, trial in trials.items()} == {
+        mixed: ["preservation_failures"],
+        extra: ["feature_failures"],
+        unapplied: ["feature_failures", "preservation_failures", "patch_apply_failed"],
+        unnamed: ["feature_failures"],
+    }
+    assert trials[mixed]["metrics"]["patch"]["feature_failures"] == 1
+    assert trials[mixed]["failures"]["original_tests"] == {"f2p": [disputed], "p2p": ["keep.test"]}
 
 
 @pytest.mark.parametrize(

@@ -14,6 +14,170 @@
       "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
       "tests/test.patch": "bb1e42d866510f92b7c880bb580eff0fa14b072a7f176e85e2cc99dd4c248d40",
       "tests/test.sh": "d01f75d8005e4acf291ddb2890b8b7a01491a39fc7f3afbd5ae11b4b0ce0d160"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [],
+    "check": {
+      "files": {
+        "check.go": "548b2045bef5f779c7609e97162b60194b9d66f5df79076ab343f341a29631a6"
+      },
+      "command": [
+        "/bin/bash",
+        "-o",
+        "pipefail",
+        "-c",
+        "mkdir -p zzcheck && cp /check/check.go zzcheck/main.go && go run -tags html ./zzcheck 2> \"$TMPDIR/go.log\" | sed -n 's/^CHECK //p' > /logs/verifier/check.json || { code=$?; [ -s /logs/verifier/check.json ] || ! grep -qE '^[^ ]+\\.go:[0-9]+:[0-9]+: |: import cycle not allowed|: no non-test Go files in /app/parsing/html$' \"$TMPDIR/go.log\" || echo '{\"builds\": false}' > /logs/verifier/check.json; exit $code; }"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json"
+      }
+    }
+  },
+  "kombu-virtual-queue-dead-lettering": {
+    "base": "3c5c1bd86376ee73d52a4cc770bdaeab15bbc2f3",
+    "package": "sha256:90adbb6e0f62123f6929e77cd9c0b25e0db69c7151836dba238aa174a6e8d2ec",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:5eb0511f22a9a89db4bdf19383d3a9e6c18793c17e28cbb1c4244756ff7bb483",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "d261f273070c961825bf7df7f79d40cb311555df425aea2be1b7274ab0045045",
+      "instruction.md": "c9758bde38041c99fa9bcd8cab3611de4c25bd0389671af6b4ef9a59cc8c988d",
+      "task.toml": "4d522dc4209496aad153f1f2d37131e07e3acf7028e1fdab01a14e3962bd2c23",
+      "tests/Dockerfile": "6107f9d5151d2e66c86dfa81426289e70e42d1405d187504a9c9bff898879a57",
+      "tests/config.json": "20aa9064ade9801cd915e0bdc0f2d15e3357fb3ddc7afba6a0089c101ac3f6c1",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "7c3d2c91426f0d99ec7bc6613da8793ad0dbc5735b43214b3bc74d1e3ac85974",
+      "tests/test.sh": "721e10ab0c2d26aee8cbade1e90c145924ecfedebab160974d8619c0210f7c6f"
+    },
+    "flaky_tests": [
+      "t.unit.transport.virtual.test_dlx_ttl.test_basic_get_ttl.test_all_expired_returns_none",
+      "t.unit.transport.virtual.test_dlx_ttl.test_basic_get_ttl.test_expired_messages_skipped"
+    ],
+    "disputed_tests": [
+      "t.unit.transport.virtual.test_dlx_ttl.test_queue_declare_stores_properties.test_ttl_stored_on_declare"
+    ],
+    "check": {
+      "files": {
+        "supplementary-check.py": "57004415ed911fd95a31e06b6e9da8d914cb8ac622be4f3405197d5921289704"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/supplementary-check.py",
+        "/logs/verifier/check.json"
+      ],
+      "timeout_s": 900,
+      "report": {
+        "file": "check.json",
+        "assertions": "cases",
+        "verdict": "pass"
+      }
+    }
+  },
+  "koota-entity-snapshot-rollback": {
+    "base": "72ebef44b8e024d877250f055eea60cdfaa45069",
+    "package": "sha256:0b3959499ae647777c54f335fc7af0bdd33a90436cb9eee16ef668462c83c8b3",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:b72e57fe02f96beaa8c06cf17ba25b86e64cc7ff1b9b829ef79602aef38ec9d2",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "8a11212a1821f0ff49fa083f7913e17f9010bd28f351378e15b13b305e4d208c",
+      "instruction.md": "e725648c0a8d0d84d50ad33749127cdca35f16d2921253b10d833ee559cbc671",
+      "task.toml": "3d8da69e665924ee31867fa993801c97bfeb15544ab229019b9b317213820729",
+      "tests/Dockerfile": "ded3cd6d20197b3fdb02feef7c0fe152b10e810f4e1e4990ea526bee19a0d5a5",
+      "tests/config.json": "3788792b28af8d62644d86a8b42303890ae3fc5f53a071ebd8f0087f96ba7e8e",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "1d5430d25fd8fbb9c4641559dc2e9d1b114108502379e143648f1796c2526f9f",
+      "tests/test.sh": "32c881672c2b74e20e0fc309dcdbdb67ac3a50eabf62c3e0cf3cf80ee1df7cfd"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [],
+    "check": {
+      "files": {
+        "check.py": "397c87acb39afc882dbefe9642e66eab0015d77fee3f61e6a583955ded8b6bbf"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "probe.json",
+        "assertions": "cases",
+        "verdict": "result"
+      }
+    }
+  },
+  "koota-pair-relation-tracking": {
+    "base": "9c434858b2b522002f8c5eb4a554fa8836a7cf3c",
+    "package": "sha256:3f1750a3c0408cbe6e6eb6ffda9a067b1b37761c51c1af95bc50e363eb016ff2",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:7a3afca50b7b8a2181ec2706f235ea85eebaa731500e9137c434a4190567ac27",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "02482161ba013a92d585c04960e8c319e4acbb5f6fcdce8d6d6b56982b29b116",
+      "instruction.md": "7b15510d617d38ac1fab6cdf902aa577aedb34516e047bd469f4e8ec868d778b",
+      "task.toml": "2e961cf0e2529e2e799dbc8fad3a0c7bc0ece75fbe20771fed7f187482f1b990",
+      "tests/Dockerfile": "b1f6bec667f067908b1c80744d1d4fa0ae28344ceaf56677233f291c8a78cb5e",
+      "tests/config.json": "504f84556eff4a39f98a33c9788e9528ba1db10050132c95d08381cda3d7c3a6",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "a5702a062000b6c1e717e061bac7e5c1b8423b42ecbd7af34d19cdf596d03b3c",
+      "tests/test.sh": "0d29fc15947278de26c3381f0532504dd902968ab9d454f14271a42343a99494"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [],
+    "check": {
+      "files": {
+        "check.py": "e50bf21bbaa3112d92669f1bd18095927b1dd137ec486e1f1f5d0c66964159eb"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py",
+        "/logs/verifier/probe.json"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "probe.json",
+        "assertions": "cases",
+        "verdict": "result"
+      }
+    }
+  },
+  "pebble-durability-wait-apis": {
+    "base": "1454d2bc0f378d7f34766afafee68a77e7b85995",
+    "package": "sha256:d64e09b3aaf3d27559180739c37a3fa61b2891c55f4c0007babe30fddff28cfd",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:b063f2d927a8b3d71db24c4ec198a0d05644d3ecbe96289d8b2b2bdbecaa72bd",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "9ba81ae38ed1908e91052b06d8a636e0510763371581aa6225d54a9ef1f6f629",
+      "instruction.md": "c450d7ce94f6312c9a1171eed84e0b7ab9bdc1c4cf9d79e5995c208a50c1c9b8",
+      "task.toml": "08ea92274493baae25a0a32f1ab2185de8d11a30276506a9ee7262c15b0c4edd",
+      "tests/Dockerfile": "a8bb3bfce99a3f65b01a488b337804adf579cb389f26907a62914b1df58b758e",
+      "tests/config.json": "77a94dfbd343232650d3e7cea87f708a9d672db5f60bd7fa1f8b395979c5eb1d",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "e635a3d517ec5568def10b2cb0eb4cbf752ac840748e8f959952c09494a32276",
+      "tests/test.sh": "b9c22073ce9e5b2d1ed2984ef2f71382371d4587db1c9266b71ebf31678cd4bc"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [],
+    "check": {
+      "files": {
+        "supplementary_test.go": "ac85c1c7d32d549f9459e4790bc112549c5ff1c62b371595820bedd6d83bf6b5"
+      },
+      "command": [
+        "/bin/bash",
+        "-c",
+        "mkdir -p internal/suppdurability && cp /check/supplementary_test.go internal/suppdurability/ && go test -vet=off -count=1 -timeout 110s -v ./internal/suppdurability > /logs/verifier/check.log 2> \"$TMPDIR/go.log\" || { code=$?; ! grep -qE '^[^ ]+\\.go:[0-9]+:[0-9]+: |: import cycle not allowed' \"$TMPDIR/go.log\" || echo '--- FAIL: builds' >> /logs/verifier/check.log; exit $code; }"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.log",
+        "format": "go-test"
+      }
     }
   },
   "scc-bounded-memory-spilling": {
@@ -31,6 +195,29 @@
       "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
       "tests/test.patch": "4c945a497090002daadb33c6ceca8b5e0cdee41ec5fe93a991e172dad5cc560a",
       "tests/test.sh": "ec3e9327826cbf84ac01c69dee5f0dbc4e622e5a3c948b92bac569da753cf723"
+    },
+    "flaky_tests": [
+      "github.com/boyter/scc/v3/processor.TestCountStatsAccuracyCPlusPlus",
+      "github.com/boyter/scc/v3/processor.TestCountStatsAccuracyRakefile",
+      "github.com/boyter/scc/v3/processor.TestCountStatsAccuracyRuby",
+      "github.com/boyter/scc/v3/processor.TestCountStatsAccuracyTokeiTest"
+    ],
+    "disputed_tests": [],
+    "check": {
+      "files": {
+        "check.py": "29c3a7759efece73261318059bc78b212cf1b3d0ea4fafb7b011e8e743fa5c01"
+      },
+      "command": [
+        "/bin/bash",
+        "-c",
+        "python3 -I /check/check.py /app > /logs/verifier/check.json"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json",
+        "assertions": "failed",
+        "verdict": "supplementary"
+      }
     }
   },
   "textual-kitty-key-phases": {
@@ -48,6 +235,26 @@
       "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
       "tests/test.patch": "501bd72f9f02628b15fb011592b47b647f3c129f098cb946b43434863d386a5d",
       "tests/test.sh": "7f743b0f8719ee9f305ba8ba09bab768fb4df03d6ec75fab6912e8c02f03dca1"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [],
+    "check": {
+      "files": {
+        "check.py": "e2f4a5a6e0805238b7ff30f0360f1d4678472bb41aec5af6ac116cfa4a87a740"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py",
+        "/app",
+        "/logs/verifier/check.json"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json",
+        "assertions": "groups",
+        "verdict": "pass"
+      }
     }
   }
 }

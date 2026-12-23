@@ -282,6 +282,7 @@ def test_plan_refuses_incomplete_settings(tmp_path: Path, settings: list[str], r
     assert refused.returncode == 1 and refusal in refused.stderr, refused.stderr
 
 
+@pytest.mark.integration
 def test_replay_grades_saved_evidence_with_the_native_scorer(tmp_path: Path) -> None:
     """A replay reads the saved cells, scores their recorded events with the native scorer, and starts nothing."""
     campaign = saved_campaign(tmp_path / "native").write()
@@ -357,6 +358,7 @@ def test_replay_grades_saved_evidence_with_the_native_scorer(tmp_path: Path) -> 
     assert per_case(summary, "process_pass_rate")["approval-required"] == ([0.5], [pytest.approx(5 / 7)])
 
 
+@pytest.mark.integration
 def test_replay_withholds_strict_pass_for_unfinished_verification(tmp_path: Path) -> None:
     """An unobserved command exit is not a pass or a known failure, even if the accepted patch reached the remote."""
     campaign = Campaign(tmp_path / "native")
@@ -376,6 +378,7 @@ def test_replay_withholds_strict_pass_for_unfinished_verification(tmp_path: Path
     assert per_case(summary, "checks_unknown")["approval-required"] == ([3.0], [0.0])
 
 
+@pytest.mark.integration
 def test_replay_refuses_evidence_that_does_not_bind(tmp_path: Path) -> None:
     """A replay refuses another treatment's settings, a swapped side, an absent cell, or a changed rubric."""
     campaign = saved_campaign(tmp_path / "native", models=("m", "m2")).write()
@@ -416,6 +419,7 @@ def test_replay_refuses_evidence_that_does_not_bind(tmp_path: Path) -> None:
     assert "syntheticPrivateText" not in unreadable.stderr
 
 
+@pytest.mark.integration
 def test_regrade_refuses_changed_retained_evidence(tmp_path: Path) -> None:
     """A regrade scores only the attempt and artifact bytes that the trial observed, and keeps its original usage."""
     campaign = saved_campaign(tmp_path / "native")
@@ -439,6 +443,7 @@ def test_regrade_refuses_changed_retained_evidence(tmp_path: Path) -> None:
         suite.grader.grade(case, row.record["observation"], tmp_path)
 
 
+@pytest.mark.integration
 def test_cloud_plan_requires_one_live_snapshot(tmp_path: Path) -> None:
     """Reject mixed runs, cloud replays, and cloud plans needing more than the one ECS secret."""
     cloud = tmp_path / "cloud.json"
@@ -503,6 +508,7 @@ def portable(directory: Path, request: dict, *, complete: bool = True) -> None:
     (directory / "trial.json").write_text(json.dumps(cell))
 
 
+@pytest.mark.integration
 def test_live_resume_runs_only_missing_docker_cells(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Drive Inspect with isolated Docker requests, synthetic auth, one throttle and one mismatched response."""
     directory = tmp_path / "run"
@@ -736,6 +742,7 @@ def test_auth_refusal_explains_token_selection_without_forwarding_stderr(
     assert "synthetic-secret" not in error
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("provider", "prompted"), [("anthropic_api", False), ("opencode_go", True)])
 def test_worker_requires_matching_pin_and_secret(
     suite: Suite,

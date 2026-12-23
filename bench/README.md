@@ -50,7 +50,7 @@ bun run evals run bench/evals/suites/guidance.py \
   --run-dir bench/evals/results/prompt-guidance
 ```
 
-Use `bench/evals/suites/coding.py` with coding case IDs to test the same delta on real coding work. Local execution prepares the matching image. For Fargate, give the corresponding image builder `--revision "$revision" --prompt-delta "$prompt_delta"`. The coding builder also needs `--task-dir`. The default image tag binds the controller, revision, and delta. Pin the built image digest in the private task definition before using `--cloud`. Keep the JSON and image private; the image contains the experimental text. The plan records only its identity. Keep the exact file for a resume.
+Use `bench/evals/suites/coding.py` with coding case IDs to test the same delta on real coding work. Local execution prepares the matching image. For Fargate, give the corresponding image builder `--revision "$revision" --prompt-delta "$prompt_delta"`. The coding builder also needs `--task-dir`. The default image tag binds the controller, revision, and delta. The coding builder also takes `--case` and builds one image per case. Pin each built image digest in its private task definition before using `--cloud`. Keep the JSON and image private; the image contains the experimental text. The plan records only its identity. Keep the exact file for a resume.
 
 Pass the same effective `--concurrency` to the original run, its resumes, and any unchanged control. The controller records the admission policy and invocation of each attempt. A balanced plan alone does not prove how the trials ran. Run, resume, and compare retain descriptive measurements but withhold a verdict when the saved policies differ, a prompt receipt does not verify, or the paired root tool surfaces differ. Use `bun run evals compare` for historical Flywheel runs. Older receipts and missing admission evidence cannot establish a matched comparison. Current receipts check native skill load and resource content, including content stored by reference. An unverified new prompt measurement remains pending without deleting its attempt. Dry resume lists those gaps without dispatching a trial.
 
@@ -86,6 +86,8 @@ Use `--cloud CONFIG.json` for a suite that can run in a Linux image. The image s
 }
 ```
 
+If a case needs its own worker image, add `"case_task_definitions": {"case-id": "evals-case:1"}`. A case without an entry uses `task_definition`. The run refuses to start when a suite declares `case_workers` and a planned case has no entry.
+
 Replace the examples with your resources. Use a private S3 prefix with restricted access and a retention policy. The [transport contract](evals/src/paired_evals/fargate.py) lists permissions and recovery rules. Planning uses no AWS credentials. Executing can incur compute, storage, and model charges. Keep the controller running. It requests a stop if a task exceeds `max_task_seconds`, which defaults to 24 hours. That leaves a measurement gap, not a product score.
 
 #### Automatic model access
@@ -110,9 +112,26 @@ The coding and guidance workers report trial stages and tool activity from the m
 
 ### Coding diagnostic panel
 
-The `flywheel-coding` suite uses three pinned DeepSWE 1.1 tasks: Dasel HTML document format, SCC bounded-memory spilling, and Textual Kitty key phases. Each trial starts the selected Flywheel revision on a fresh task checkout. It grades only `git diff --binary BASE HEAD` on a second fresh checkout with the original verifier. Staged or uncommitted work does not count.
+The `flywheel-coding` suite uses seven pinned DeepSWE 1.1 tasks that Flywheel still fails often enough to improve on:
 
-Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 18 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
+| Case | Language | Extra behavior that the supplementary check covers |
+|---|---|---|
+| `dasel-html-document-format` | Go | nested lists and tables, entities, orphan content, command line use |
+| `kombu-virtual-queue-dead-lettering` | Python | absolute expiry, dead-letter routing, cycles, redeclared queues |
+| `koota-entity-snapshot-rollback` | TypeScript | exact IDs after a rollback, deep copies |
+| `koota-pair-relation-tracking` | TypeScript | observation windows, combined constraints |
+| `pebble-durability-wait-apis` | Go | every key of a batch, error precedence, sync time |
+| `scc-bounded-memory-spilling` | Go | measured live memory, sort order, spill directory exclusion |
+| `textual-kitty-key-phases` | Python | shifted text, aliases, legacy key names |
+
+Each trial starts the selected Flywheel revision on a fresh task checkout. It grades only `git diff --binary BASE HEAD` on a second fresh checkout. Staged or uncommitted work does not count.
+
+Two graders decide a strict pass, and both must accept the patch. The original verifier runs first, unchanged. Then the supplementary check runs in the same container, on the same tree and build caches. The check tests only behavior that the instruction states. The files are in [`evals/coding_checks`](evals/coding_checks/), and the [catalog](evals/coding_cases.json) pins their hashes, the command, and the timeout. The catalog also holds two lists of original tests for each case:
+
+- `flaky_tests`: when every failed test is in this list, the original verifier runs once more. The second verdict decides, and `verifier/first-run/` keeps the first one. `verifier_reruns` counts it.
+- `disputed_tests`: these tests assert something that the instruction does not state. They do not affect the strict pass. `original_reward` still shows the raw verdict, and `disputed_failures` counts them.
+
+Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 42 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
 
 ```bash
 baseline=$(git rev-parse HEAD)
@@ -126,18 +145,18 @@ bun run evals run bench/evals/suites/coding.py \
 
 Replace one commit for A/B. Keep the same root Chat model, effort, provider, and profile. Child routing follows the tested revision. This is not a controlled single-model test of descendant requests. `--cases ID` selects a case for a diagnostic probe. Planning does not build an image, use AWS credentials, or write results.
 
-Supply the original task inputs under `TASK_DIR/<case>/<package SHA without sha256:>/`, using the [catalog](evals/coding_cases.json) for case IDs and file hashes. Build the Linux amd64 worker with the same revisions:
+Supply the original task inputs under `TASK_DIR/<case>/<package SHA without sha256:>/`, using the [catalog](evals/coding_cases.json) for case IDs and file hashes. Each case has its own Linux amd64 worker, because the task images install their dependencies in the same system paths. Build one with the same revisions:
 
 ```bash
 uv run --locked --project bench/evals python bench/evals/coding_image.py \
-  --task-dir "$TASK_DIR" --revision "$baseline" --revision "$candidate"
+  --case dasel-html-document-format --task-dir "$TASK_DIR" --revision "$baseline" --revision "$candidate"
 ```
 
-Add `--print-tag` to validate the files and compute the tag without Docker. Use the [preconfigured Fargate path](#portable-suites-on-fargate) for a live panel. Pin the Linux amd64 worker image digest in the task definition. The controller must run as root with writable checkout, temporary, and evidence paths. The original subject and verifier each specify 2 CPUs, 8,192 MB of memory, and 20,480 MB of storage. Measure storage headroom for the combined image, writable staging, and retained evidence before launching the panel.
+Add `--print-tag` to validate the files and compute the tag without Docker. Use the [preconfigured Fargate path](#portable-suites-on-fargate) for a live panel. Pin the image digest of each case in its own task definition, and map every planned case in `case_task_definitions`. The controller must run as root with writable checkout, temporary, and evidence paths. The original subject and verifier each specify 2 CPUs, 8,192 MB of memory, and 20,480 MB of storage. Measure storage headroom for the image, writable staging, and retained evidence before launching the panel. The Kombu verifier has tests with a 1 ms expiry that fail more often on a busy machine. A Fargate task runs one trial, which satisfies this. For local runs of that case, use `--concurrency 1`.
 
 Configure [automatic model access](#automatic-model-access) once. For example, to use a subscription key, set `--set provider=opencode_go` and select a model and effort that account serves. Add `--execute` only to start the live run.
 
-For local Docker, omit `--cloud` and set `CODING_TASK_DIR` to the task input root. Each admitted subject gets a fresh access-only snapshot. Local execution verifies in a second container with `--network none`. Fargate verifies in the same worker after the subject settles. Its verifier runs as a separate user and blocks non-Unix socket creation, including TCP loopback. None of the three original verifiers requires TCP loopback. Hidden tests are not available to the subject. Only the original binary reward, aggregate counts, supported integrity flags, and process status leave the verifier. The submitted code and the original verifier share a verifier user during grading, so the reports do not establish adversarial tamper resistance.
+For local Docker, omit `--cloud` and set `CODING_TASK_DIR` to the task input root. Each admitted subject gets a fresh access-only snapshot. Local execution verifies in a second container with `--network none`. Fargate verifies in the same worker after the subject settles. Its verifier runs as a separate user and blocks non-Unix socket creation, including TCP loopback. No original verifier or check requires TCP loopback. Hidden tests and checks are not available to the subject. The check becomes readable to the verifier user only after the original verifier has settled. The original binary reward, aggregate counts, ids of failed tests, results of named check assertions, supported integrity flags, and process status leave the verifier. Test output and messages do not. The submitted code and the original verifier share a verifier user during grading, so the reports do not establish adversarial tamper resistance.
 
 ```bash
 bun run evals resume bench/evals/results/coding --concurrency 1
@@ -145,9 +164,9 @@ bun run evals grade bench/evals/results/coding
 bun run evals compare bench/evals/results/coding --json
 ```
 
-Add `--execute` to `resume` to run only the missing or unmeasured slots. Keep `--concurrency 1` to preserve serial dispatch because resume recalculates concurrency. A native agent timeout is a scored failure even when the original verifier reward is unavailable. Patch collection has a separate 300-second deadline. Provider refusals and missed collection or verifier results for completed subjects are gaps. `compare` withholds a verdict for missing, duplicate, mismatched, or ungraded slots.
+Add `--execute` to `resume` to run only the missing or unmeasured slots. Keep `--concurrency 1` to preserve serial dispatch because resume recalculates concurrency. A native agent timeout is a scored failure even when the original verifier reward is unavailable. Patch collection has a separate 300-second deadline. Provider refusals and missed collection, verifier, or check results for completed subjects are gaps. A check scores a trial only from a complete report that states a verdict. Any other result is a gap, also when the original verifier rejects the patch: the slot keeps its patch, original verdict, and cost, has no score, and runs again on `resume`. A patch that does not compile with a Go check fails that check, and the report names the assertion `builds`. `compare` withholds a verdict for missing, duplicate, mismatched, or ungraded slots.
 
-Read strict pass rate separately from feature, preservation, patch application, and integrity results. `compare --json` shows results per case and arm, including missing values. The report averages repeats per case before weighting cases equally. Its verdict describes observed movement in this panel, not a demonstrated improvement or regression. Use A/A to measure noise. Confirm changes on fresh tasks before drawing broader conclusions.
+Read strict pass rate separately from feature, preservation, supplementary, patch application, and integrity results. In the agent report, `failures` in each trial of a case file lists the failed original tests and the failed check assertions. `compare --json` shows results per case and arm, including missing values. The report averages repeats per case before weighting cases equally. Its verdict describes observed movement in this panel, not a demonstrated improvement or regression. Use A/A to measure noise. Confirm changes on fresh tasks before drawing broader conclusions.
 
 Keep each run private. Evidence is under `trials/<case>/<arm>/<repeat>/attempt-*/`. For blinded review, give the reviewer the pinned instruction and neutral copies of `model.patch`, with the mapping held elsewhere. Hide the arm, revision, score, and cost until review ends. Record blockers, test adequacy, design fit, and clarity separately; do not turn them into a quality score.
 
@@ -564,7 +583,7 @@ A challenge that loses still gets recorded in the findings document, so the next
 
 ## Validation
 
-TypeScript harnesses and their unit tests type-check under a strict tsc gate that runs as part of `bun run lint`. The Python package has a separate uv command for Ruff formatting, lint, ty, and pytest. Validate without provider spend:
+TypeScript harnesses and their unit tests type-check under a strict tsc gate that runs as part of `bun run lint`. The Python package has a separate uv command for Ruff formatting, lint, ty, and its fast tests. A test that takes more than 5 seconds has the `integration` mark, and `check:evals:integration` runs those. Run it after a change to the runner, the guidance suite, or the prompt treatment. Validate without provider spend:
 
 ```bash
 bun run lint:bench
@@ -572,6 +591,7 @@ bun run lint:bench-tables
 bun run lint:doc-coherence
 bun run lint:doc-src-paths
 bun run check:evals
+bun run check:evals:integration
 ```
 
 Harness unit tests live in `tests/unit/bench/` and run with the main suite.

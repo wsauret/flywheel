@@ -60,7 +60,7 @@ import secrets
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Literal, Self
@@ -153,6 +153,8 @@ class CloudConfig:
         max_task_seconds: The longest time that a task may run before the controller stops it as an infrastructure
             failure. The default suits long agent jobs.
         auth_parameter_prefix: Optional absolute SSM path for short-lived, attempt-specific auth snapshots.
+        case_task_definitions: Optional task definition of each case id that needs its own worker, pinned like
+            `task_definition`. Every other case uses `task_definition`.
     """
 
     region: str
@@ -168,6 +170,7 @@ class CloudConfig:
     poll_seconds: float = 10.0
     max_task_seconds: float = 24 * 60 * 60
     auth_parameter_prefix: str | None = None
+    case_task_definitions: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
         """Refuse settings that could launch an unpinned task or write outside the prefix.
@@ -180,6 +183,14 @@ class CloudConfig:
                 raise ValueError(f"{name} must be a non-empty string")
         if not isinstance(self.task_definition, str) or not _PINNED.fullmatch(self.task_definition):
             raise ValueError("task_definition must be pinned as family:revision or its ARN")
+        if self.case_task_definitions is not None and (
+            not isinstance(self.case_task_definitions, dict)
+            or not all(
+                isinstance(case, str) and case and isinstance(pin, str) and _PINNED.fullmatch(pin)
+                for case, pin in self.case_task_definitions.items()
+            )
+        ):
+            raise ValueError("case_task_definitions must map case ids to pinned task definitions")
         for name in ("subnets", "security_groups"):
             value = getattr(self, name)
             if not isinstance(value, tuple) or not value or not all(isinstance(item, str) and item for item in value):
@@ -204,8 +215,10 @@ class CloudConfig:
             A JSON object with sorted keys.
         """
         data = asdict(self)
-        if self.auth_parameter_prefix is None:
-            del data["auth_parameter_prefix"]
+        # An absent option keeps the config, and so the identity of a plan, that an earlier version wrote.
+        for name in ("auth_parameter_prefix", "case_task_definitions"):
+            if data[name] is None:
+                del data[name]
         return json.dumps(data, sort_keys=True)
 
     @classmethod
@@ -345,6 +358,7 @@ class Fargate:
         auth: Callable[[], bytes] | None = None,
         after_attempt: int = 0,
         selected_attempt: Callable[[int], None] | None = None,
+        case: str | None = None,
     ) -> dict[str, object]:
         """Execute one trial in its own task, or recover it from an earlier controller of the same run.
 
@@ -358,6 +372,7 @@ class Fargate:
             auth: Export the planned snapshot only on a new attempt when the config enables SSM auth.
             after_attempt: Skip through a completed result that the controller already found unmeasurable.
             selected_attempt: Receive the exact namespace number after its result and artifacts are fetched.
+            case: The case id that selects an entry of `case_task_definitions`.
 
         Returns:
             The result that the worker's `execute` returned.
@@ -376,8 +391,9 @@ class Fargate:
         if self._config.auth_parameter_prefix is not None:
             request = request | {cloud_auth.AUTH_REQUEST: True}
         body = _encode(request)
+        task_definition = (self._config.case_task_definitions or {}).get(case or "", self._config.task_definition)
         async with self._admission:
-            attempt, record = await self._start(root, body, auth, after_attempt)
+            attempt, record = await self._start(root, body, auth, after_attempt, task_definition)
             if not record.stopped:
                 record = await self._wait(attempt, record)
             failure = record.failure()
@@ -389,10 +405,12 @@ class Fargate:
             return result
 
     async def _start(
-        self, root: str, body: bytes, auth: Callable[[], bytes] | None, after_attempt: int
+        self, root: str, body: bytes, auth: Callable[[], bytes] | None, after_attempt: int, task_definition: str
     ) -> tuple[_Trial, _Launch]:
         # The launch runs as its own task, so neither an asyncio nor an AnyIO cancellation loses the task it starts.
-        launch = asyncio.ensure_future(anyio.to_thread.run_sync(self._attempt, root, body, auth, after_attempt))
+        launch = asyncio.ensure_future(
+            anyio.to_thread.run_sync(self._attempt, root, body, auth, after_attempt, task_definition)
+        )
         try:
             return await asyncio.shield(launch)
         except asyncio.CancelledError:
@@ -403,7 +421,7 @@ class Fargate:
             raise
 
     def _attempt(
-        self, root: str, body: bytes, auth: Callable[[], bytes] | None, after_attempt: int
+        self, root: str, body: bytes, auth: Callable[[], bytes] | None, after_attempt: int, task_definition: str
     ) -> tuple[_Trial, _Launch]:
         number = after_attempt + 1
         with _aws_errors():
@@ -419,11 +437,11 @@ class Fargate:
                 if not matches:
                     raise ValueError(f"{attempt.request} holds a different request; start a new run")
                 if record is None or not record.stopped or _exists(self._s3, attempt.bucket, attempt.result):
-                    return attempt, record or self._launch(attempt, auth)
+                    return attempt, record or self._launch(attempt, auth, task_definition)
                 LOGGER.debug("Attempt %s stopped without a result", attempt.root)
                 number += 1
 
-    def _launch(self, attempt: _Trial, auth: Callable[[], bytes] | None) -> _Launch:
+    def _launch(self, attempt: _Trial, auth: Callable[[], bytes] | None, task_definition: str) -> _Launch:
         if self._halted is not None:
             raise CloudTrialError("aws", self._halted)
         config = self._config
@@ -437,7 +455,7 @@ class Fargate:
             with _aws_errors():
                 response = self._ecs.run_task(
                     cluster=config.cluster,
-                    taskDefinition=config.task_definition,
+                    taskDefinition=task_definition,
                     count=1,
                     launchType="FARGATE",
                     clientToken=attempt.token,

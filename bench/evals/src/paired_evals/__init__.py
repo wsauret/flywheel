@@ -276,6 +276,8 @@ class Suite:
             with the grade so read-only compare never needs to import the suite named by a run.
         historical_cases: Exact previously planned case inputs the current grader can still read. Only
             regrading accepts them; choosing case inputs for new runs and resuming always use current cases.
+        case_workers: Every case has its own worker image. A cloud plan must name the task definition of each
+            planned case in ``case_task_definitions``, or it is refused before any trial starts.
     """
 
     name: str
@@ -300,6 +302,7 @@ class Suite:
     observation_gap: Callable[[Observation], str | None] | None = None
     comparison_gate: ComparisonGate | None = None
     historical_cases: Sequence[Case] = ()
+    case_workers: bool = False
 
     def __post_init__(self) -> None:
         """Refuse repeated case ids and a concurrency cap below one.

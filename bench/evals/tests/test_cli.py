@@ -80,6 +80,7 @@ def metric(report: dict, name: str) -> dict:
     return next(summary for summary in report["metrics"] if summary["name"] == name)
 
 
+@pytest.mark.integration
 def test_dry_run_is_deterministic_and_spends_nothing(project: Project) -> None:
     """A run without --execute prints the same plan every time and runs and writes nothing."""
     project.configure(report_mode="write")
@@ -101,6 +102,7 @@ def test_dry_run_is_deterministic_and_spends_nothing(project: Project) -> None:
     assert not project.run_dir.exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("hold", [{"retry_after_s": None, "quota": True}, {"retry_after_s": 86400}])
 def test_account_hold_leaves_gaps_until_resume(project: Project, hold: dict) -> None:
     """An exhausted account skips queued work across arms until the person resumes."""
@@ -159,6 +161,7 @@ def test_setup_instance_is_local_to_each_invocation(project: Project, monkeypatc
             assert all(b"private-fixture-" not in log.read(name) for name in log.namelist())
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("remove_log", [False, True])
 def test_resume_recovers_a_measured_failure_missing_from_inspect(project: Project, remove_log: bool) -> None:
     """Recover the controller's first outcome, not the partial evidence of the failed launch."""
@@ -196,6 +199,7 @@ def test_resume_recovers_a_measured_failure_missing_from_inspect(project: Projec
         assert (project.run_dir / "pending.log").read_text().splitlines() == ["baseline,candidate", "candidate"]
 
 
+@pytest.mark.integration
 def test_resume_refuses_a_completion_bound_to_other_evidence(project: Project) -> None:
     """An intact completion for another trial or changed artifacts cannot settle a missing row."""
     assert project.run("--cases", "a", "--repeats", "1", "--execute").returncode == 0
@@ -243,6 +247,7 @@ def test_serial_suite_caps_concurrency(project: Project) -> None:
     assert refused.returncode == 1 and "at most 1 concurrent trials" in refused.stderr
 
 
+@pytest.mark.integration
 def test_complete_run_compares_both_sides(project: Project) -> None:
     """A complete run grades every trial, keeps measured zeros and unknown values apart, and has a verdict."""
     result = project.run("--execute")
@@ -292,6 +297,7 @@ def test_lower_primary_reports_regressed_and_tied_cases(project: Project) -> Non
     assert project.report()["primary"]["losses"] == ["a", "c"]
 
 
+@pytest.mark.integration
 def test_failed_trials_block_the_verdict_and_resume_runs_only_them(project: Project) -> None:
     """Failed trials leave the comparison without a verdict; a resume reruns only them and keeps the evidence."""
     failing = ["b:candidate:2", "c:baseline:1", "c:baseline:2"]
@@ -331,6 +337,7 @@ def test_failed_trials_block_the_verdict_and_resume_runs_only_them(project: Proj
     assert len(project.logs()) == 3
 
 
+@pytest.mark.integration
 def test_changed_inputs_are_refused_without_running(project: Project) -> None:
     """A resume or a grade refuses changed case content, and a resume refuses a changed suite version."""
     project.suite.write_text(
@@ -360,6 +367,7 @@ def test_changed_inputs_are_refused_without_running(project: Project) -> None:
     assert len(project.calls()) == TRIALS and len(project.logs()) == 1
 
 
+@pytest.mark.integration
 def test_regrade_writes_a_new_grade_without_running(project: Project) -> None:
     """A changed grader grades the saved observations into a new file and leaves the earlier grade intact."""
 
@@ -390,6 +398,7 @@ def test_regrade_writes_a_new_grade_without_running(project: Project) -> None:
     assert "Grader g1," in resumed.stdout and len(project.calls()) == TRIALS
 
 
+@pytest.mark.integration
 def test_missing_grades_block_the_verdict(project: Project) -> None:
     """A grader error or an erased grade file leaves the comparison without a verdict."""
     assert project.run("--execute").returncode == 0
@@ -419,6 +428,7 @@ def agent_index(result: subprocess.CompletedProcess[str]) -> Path:
     return Path(path)
 
 
+@pytest.mark.integration
 def test_agent_report_follows_the_exact_grade_through_recovery(project: Project) -> None:
     """Publish partial and settled evidence, never attaching an earlier failure detail to the new result."""
     failed = "a:candidate:1"
@@ -475,6 +485,7 @@ def test_agent_report_follows_the_exact_grade_through_recovery(project: Project)
     assert len(project.calls()) == 4
 
 
+@pytest.mark.integration
 def test_agent_report_failure_keeps_grade_and_exit_status(project: Project) -> None:
     """Discard the partial publication, with no raw reporter error or lost grade."""
     project.configure(report_mode="fail")

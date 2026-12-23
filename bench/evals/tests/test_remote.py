@@ -13,6 +13,7 @@ from test_fargate import AUTH_MARKER, AUTH_PREFIX, AUTH_SECRET, CONFIG, FakeAws
 from paired_evals import Case, EvalsError, Grader, Metric, Observation, Suite, Treatment, Trial, immutable_reference
 from paired_evals.cli import main
 from paired_evals.compare import compare_run
+from paired_evals.planning import load_suite
 from paired_evals.remote import execute_request, trial_request
 
 pytest_plugins = ("test_fargate",)
@@ -143,10 +144,14 @@ def test_cloud_plan_is_offline_and_honors_suite_isolation(tmp_path: Path, capsys
     """Plan a full fan-out without credentials and reject cloud dispatch for a local suite."""
     suite = tmp_path / "portable.py"
     suite.write_text(
+        "from dataclasses import replace\n"
         "from paired_evals import Case, Grader, Metric, Suite, immutable_reference\n"
         "async def run(trial): raise AssertionError('unexpected execution')\n"
+        # Existing suites can pass historical_cases as the last positional argument.
         "suite = Suite('portable', '1', [Case('a', '1')], run, "
-        "Grader('1', [Metric('m','higher')], 'm', lambda *_: {'m': 1}), resolve=immutable_reference)\n"
+        "Grader('1', [Metric('m','higher')], 'm', lambda *_: {'m': 1}), immutable_reference, "
+        "False, None, None, None, None, None, None, False, None, False, None, None, None, None, None, "
+        "[Case('a', '0')])\n"
     )
     config = tmp_path / "cloud.json"
     config.write_text(
@@ -178,10 +183,18 @@ def test_cloud_plan_is_offline_and_honors_suite_isolation(tmp_path: Path, capsys
         "30",
     ]
     assert main(["run", str(suite), *args]) == 0
+    assert load_suite(suite).historical_cases == [Case("a", "0")]
     output = capsys.readouterr().out
     assert "60 trials" in output and "concurrency 60" in output and "worker:3" in output
+    own_workers = tmp_path / "own_workers.py"
+    own_workers.write_text(suite.read_text() + "suite = replace(suite, case_workers=True)\n")
+    assert main(["run", str(own_workers), *args, "--execute"]) == 1
+    assert "no task definition for: a" in capsys.readouterr().err
+    config.write_text(json.dumps(json.loads(config.read_text()) | {"case_task_definitions": {"a": "worker-a:4"}}))
+    assert main(["run", str(own_workers), *args]) == 0
+    assert "worker-a:4" in capsys.readouterr().out
     local = tmp_path / "local.py"
-    local.write_text(suite.read_text().rstrip()[:-1] + ", local_only=True)\n")
+    local.write_text(suite.read_text() + "suite = replace(suite, local_only=True)\n")
     assert main(["run", str(local), *args, "--execute"]) == 1
     assert "local" in capsys.readouterr().err
     assert not run_dir.exists()

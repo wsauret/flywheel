@@ -1,4 +1,4 @@
-"""Build a coding worker from pinned treatments and local task inputs."""
+"""Build the coding worker of one case from pinned treatments and local task inputs."""
 
 import argparse
 import hashlib
@@ -22,19 +22,20 @@ HARNESS_CODE = (
     "bench/evals/suites/worker_support.py",
     "bench/evals/coding_image.py",
     "bench/evals/coding_cases.json",
+    ":(glob)bench/evals/coding_checks/*/*",
     "bench/evals/Dockerfile.coding",
 )
-IMAGE_ARGS = {
-    "DASEL_IMAGE": "dasel-html-document-format",
-    "SCC_IMAGE": "scc-bounded-memory-spilling",
-    "TEXTUAL_IMAGE": "textual-kitty-key-phases",
-}
+
+
+class _CheckPin(TypedDict):
+    files: dict[str, str]
 
 
 class _CasePin(TypedDict):
     package: str
     image: str
     files: dict[str, str]
+    check: _CheckPin
 
 
 def controller_identity() -> str:
@@ -47,9 +48,19 @@ def prompt_identity(revision: str, sha256: str) -> dict:
     return _IMAGE["prompt_identity"](revision, sha256)
 
 
-def coding_image_tag(revisions: list[str], controller: str, prompt_delta: str | None = None) -> str:
-    """Return the default tag from the inputs already pinned by a coding plan."""
-    return f"flywheel-coding:{_IMAGE['worker_image_digest'](revisions, controller, prompt_delta)}"
+def coding_image_tag(slug: str, revisions: list[str], controller: str, prompt_delta: str | None = None) -> str:
+    """Return the default tag of one case image from the inputs already pinned by a coding plan."""
+    return f"flywheel-coding:{slug}-{_IMAGE['worker_image_digest'](revisions, controller, prompt_delta)}"
+
+
+def _read_pinned(slug: str, root: Path, name: str, expected: str) -> bytes:
+    path = root / name
+    if not path.is_relative_to(root) or path.resolve() != path or not path.is_file():
+        raise ValueError(f"{slug}: expected a regular file at {name} in {root}")
+    content = path.read_bytes()
+    if hashlib.sha256(content).hexdigest() != expected:
+        raise ValueError(f"{slug}: hash mismatch for {name}")
+    return content
 
 
 def _stage_case(slug: str, pin: _CasePin, task_dir: Path, context: Path | None) -> None:
@@ -58,40 +69,36 @@ def _stage_case(slug: str, pin: _CasePin, task_dir: Path, context: Path | None) 
         raise ValueError(f"{slug}: invalid package pin")
     package = task_dir / slug / package_id.removeprefix("sha256:")
     for name, expected in pin["files"].items():
-        path = package / name
-        if not path.is_relative_to(package) or path.resolve() != path or not path.is_file():
-            raise ValueError(f"{slug}: expected a regular file at {name} in {package}")
-        content = path.read_bytes()
-        if hashlib.sha256(content).hexdigest() != expected:
-            raise ValueError(f"{slug}: hash mismatch for {name}")
+        content = _read_pinned(slug, package, name, expected)
         if context and (name == "instruction.md" or name.startswith("tests/")):
             target = context / "cases" / slug / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
+    # The controller sources already carry the checks. Refuse a wrong one here, before a subject costs money.
+    for name, expected in pin["check"]["files"].items():
+        _read_pinned(slug, HERE / "coding_checks" / slug, name, expected)
 
 
 def _prepare(
-    revisions: list[str], task_dir: Path, context: Path | None, prompt_delta: str | None = None
+    slug: str, revisions: list[str], task_dir: Path, context: Path | None, prompt_delta: str | None = None
 ) -> tuple[str, list[str]]:
     digest = _IMAGE["prepare_worker_sources"](revisions, context, HARNESS_CODE, _IMAGE["WORKER_DATA"], prompt_delta)
     recipe = context / "controller/bench/evals" if context else HERE
     cases: dict[str, _CasePin] = json.loads((recipe / "coding_cases.json").read_bytes())
-    build_args = []
-    for arg, slug in IMAGE_ARGS.items():
-        pin = cases[slug]
-        image = pin["image"]
-        if not re.fullmatch(r"public\.ecr\.aws/d3j8x8q7/swe-bench-202605@sha256:[0-9a-f]{64}", image):
-            raise ValueError(f"{slug}: expected a digest-pinned task image")
-        _stage_case(slug, pin, task_dir, context)
-        build_args.extend(["--build-arg", f"{arg}={image}"])
+    image = cases[slug]["image"]
+    if not re.fullmatch(r"public\.ecr\.aws/d3j8x8q7/swe-bench-202605@sha256:[0-9a-f]{64}", image):
+        raise ValueError(f"{slug}: expected a digest-pinned task image")
+    _stage_case(slug, cases[slug], task_dir, context)
     if context:
         shutil.copyfile(recipe / "Dockerfile.coding", context / "Dockerfile")
-    return f"flywheel-coding:{digest}", build_args
+    build_args = ["--build-arg", f"CASE={slug}", "--build-arg", f"TASK_IMAGE={image}"]
+    return f"flywheel-coding:{slug}-{digest}", build_args
 
 
 def main() -> None:
     """Build a Linux amd64 image, or validate its inputs and print its tag without Docker."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", choices=json.loads((HERE / "coding_cases.json").read_bytes()), required=True)
     parser.add_argument("--revision", action="append", type=_IMAGE["pinned_revision"], required=True)
     parser.add_argument("--task-dir", type=Path, required=True, help="root containing <case>/<package SHA>/")
     parser.add_argument("--tag")
@@ -104,11 +111,11 @@ def main() -> None:
     task_dir = args.task_dir.resolve()
     try:
         if args.print_tag:
-            default, _ = _prepare(revisions, task_dir, None, args.prompt_delta)
+            default, _ = _prepare(args.case, revisions, task_dir, None, args.prompt_delta)
             tag = args.tag or default
         else:
             with TemporaryDirectory() as temp:
-                default, build_args = _prepare(revisions, task_dir, Path(temp), args.prompt_delta)
+                default, build_args = _prepare(args.case, revisions, task_dir, Path(temp), args.prompt_delta)
                 tag = args.tag or default
                 subprocess.run(
                     ["docker", "build", "--platform", "linux/amd64", *build_args, "--tag", tag, temp],
