@@ -75,13 +75,9 @@ export interface ProjectStateClientTransport {
   close(): void | Promise<void>
 }
 
-/** The store upkeep startup maintenance and idle reclaim ask of the sole
- *  writer (ARCH-SUBSTRATE-018, ARCH-SUBSTRATE-026), one bounded step per call. */
+/** The store upkeep idle reclaim and startup maintenance ask of the sole
+ *  writer (ARCH-SUBSTRATE-018), one bounded step per call. */
 interface ProjectStateUpkeep {
-  /** Deletes one chunk of one retired family; answers the rows deleted. */
-  pruneRetiredFamilyChunk(eventType: string): Promise<number>
-  /** Drops the indexes the schema retired; answers how many it dropped. */
-  dropRetiredIndexes(): Promise<number>
   /** Erases rows of the named deleted sessions for one step; answers the
    *  rows deleted, 0 when they hold nothing more to erase. */
   eraseDeletedSessionsStep(sessionIds: readonly string[]): Promise<number>
@@ -89,8 +85,6 @@ interface ProjectStateUpkeep {
   pruneSupersededStep(eventType: string, positions: readonly number[]): Promise<number>
   /** Gives at most `pages` free pages back; answers the pages freed. */
   incrementalVacuumStep(pages: number): Promise<number>
-  /** Rechecks and retires one page of fully recorded finalized results. */
-  retireFinalizedCheckpointPage(plan: Omit<Extract<ProjectStateControlOperation, { kind: "maintenance.finalized-checkpoints" }>, "kind">): Promise<Extract<ProjectStateResult, { kind: "checkpoint-maintenance" }>>
   /** Makes one conversation read corrected; answers what the owner decided. */
   correctHistory(conversationId: string, sessionId: string): Promise<HistoryCorrectionOutcome>
 }
@@ -525,16 +519,9 @@ export function createProjectStateClient(
     sessions,
     writer,
     upkeep: {
-      pruneRetiredFamilyChunk: (eventType) => maintenance({ kind: "maintenance.prune-retired", eventType }),
-      dropRetiredIndexes: () => maintenance({ kind: "maintenance.drop-retired-indexes" }),
       eraseDeletedSessionsStep: (sessionIds) => maintenance({ kind: "maintenance.erase-deleted", sessionIds }),
       pruneSupersededStep: (eventType, positions) => maintenance({ kind: "maintenance.prune-superseded", eventType, positions }),
       incrementalVacuumStep: (pages) => maintenance({ kind: "maintenance.incremental-vacuum", pages }),
-      async retireFinalizedCheckpointPage(plan) {
-        const result = await request("control", { kind: "maintenance.finalized-checkpoints", ...plan })
-        if (result.kind !== "checkpoint-maintenance") throw stateReadError(result)
-        return result
-      },
       correctHistory,
     },
     onStored(listener) {

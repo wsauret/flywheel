@@ -241,10 +241,6 @@ export interface ModuleMaintenanceInput {
   readonly writer: AsyncEventWriter
   readonly signal: AbortSignal
 }
-export interface ModuleMaintenance {
-  readonly phase: "before-store" | "after-store"
-  run(input: ModuleMaintenanceInput): Promise<void>
-}
 
 /** A module constructs its own projections when one chat generation begins. */
 export interface ModuleChatObserverContext {

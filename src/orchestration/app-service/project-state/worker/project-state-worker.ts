@@ -192,17 +192,12 @@ export interface ProjectStateServicePorts {
   appendWriteItem(item: EventStoreWriteItem): Promise<GuardedAppendResult>
   pruneSupersededEvents(aggregateId: string, eventType: string): number | Promise<number>
   pruneSupersededKeyedEvents(aggregateId: string, eventType: string, payloadKey: string): number | Promise<number>
-  /** One bounded chunk of one retired family; answers the rows deleted. */
-  pruneRetiredFamilyChunk(eventType: string): number | Promise<number>
-  /** Drops the indexes the schema retired; answers how many it dropped. */
-  dropRetiredIndexes(): number | Promise<number>
   /** One erase step of the named deleted sessions; answers the rows deleted. */
   eraseDeletedSessionsStep(sessionIds: readonly string[]): number | Promise<number>
   /** One planned page of superseded rows; answers the rows deleted. */
   pruneSupersededStep(eventType: string, positions: readonly number[]): number | Promise<number>
   /** One incremental-vacuum step; answers the pages freed. */
   incrementalVacuumStep(pages: number): number | Promise<number>
-  retireFinalizedCheckpointPage(plan: Omit<Extract<ProjectStateControlOperation, { kind: "maintenance.finalized-checkpoints" }>, "kind">): Promise<Extract<ProjectStateResult, { kind: "checkpoint-maintenance" }>> | Extract<ProjectStateResult, { kind: "checkpoint-maintenance" }>
   readonly sessions: ProjectStateSessionsService
   /** The one owner of this store's conversation corrections (ARCH-SUBSTRATE-048). */
   readonly historyCorrection: HistoryCorrection
@@ -397,8 +392,6 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
           return { kind: "maintenance", affected: await ports.pruneSupersededEvents(operation.aggregateId, operation.eventType) }
         case "maintenance.prune-keyed":
           return { kind: "maintenance", affected: await ports.pruneSupersededKeyedEvents(operation.aggregateId, operation.eventType, operation.payloadKey) }
-        case "maintenance.finalized-checkpoints":
-          return ports.retireFinalizedCheckpointPage(operation)
         case "generation.admit": {
           const current = generations.get(operation.projectId)
           if (current !== undefined && current !== operation.generation) return { kind: "refused", reason: "stale-generation" }
@@ -567,15 +560,9 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
       // time here and the writer lane commits synchronously, so the handle
       // never waits on this Worker's own writes. The module loads on the first
       // step, after readiness, so it adds nothing to this Worker's start.
-      pruneRetiredFamilyChunk: async (eventType) => (await import("../../../session/persistence/storage/event-store-maintenance.js")).deleteRetiredFamilyChunk(ownedPreparation.dbFile, eventType),
-      dropRetiredIndexes: async () => (await import("../../../session/persistence/storage/event-store-maintenance.js")).dropRetiredEventStoreIndexes(ownedPreparation.dbFile).length,
       eraseDeletedSessionsStep: async (sessionIds) => (await import("../../../session/persistence/storage/deleted-session-erase.js")).eraseDeletedSessionsStep(ownedPreparation.dbFile, sessionIds),
       pruneSupersededStep: async (eventType, positions) => (await import("../../../session/persistence/storage/event-store-maintenance.js")).deleteSupersededStep(ownedPreparation.dbFile, { eventType, positions }),
       incrementalVacuumStep: async (pages) => (await import("../../../session/persistence/storage/event-store-maintenance.js")).incrementalVacuumStep(ownedPreparation.dbFile, pages),
-      retireFinalizedCheckpointPage: async (plan) => ({
-        kind: "checkpoint-maintenance",
-        ...(await import("../../../workspace-state/migrations/finalized-tool-result-checkpoints.js")).retireRecordedFinalizedToolResultCheckpointPage(ownedPreparation.dbFile, plan.afterRowid, plan),
-      }),
       sessions: owners.sessions,
       historyCorrection,
       onStored: store.onStored,
@@ -673,19 +660,16 @@ function pageFoldEvidence(reader: Pick<EventStoreReadSurface, "foldEvidence">, q
   return request ? { foldEvidence: reader.foldEvidence(query, request.anchorAt) } : {}
 }
 
-type UpkeepStep = Extract<ProjectStateControlOperation, { kind: "maintenance.prune-retired" | "maintenance.drop-retired-indexes" | "maintenance.erase-deleted" | "maintenance.prune-superseded" | "maintenance.incremental-vacuum" }>
+type UpkeepStep = Extract<ProjectStateControlOperation, { kind: "maintenance.erase-deleted" | "maintenance.prune-superseded" | "maintenance.incremental-vacuum" }>
 
 function isUpkeepStep(operation: { readonly kind: string }): operation is UpkeepStep {
-  return operation.kind === "maintenance.prune-retired" || operation.kind === "maintenance.drop-retired-indexes"
-    || operation.kind === "maintenance.erase-deleted" || operation.kind === "maintenance.prune-superseded" || operation.kind === "maintenance.incremental-vacuum"
+  return operation.kind === "maintenance.erase-deleted" || operation.kind === "maintenance.prune-superseded" || operation.kind === "maintenance.incremental-vacuum"
 }
 
-/** One bounded step of store upkeep, which the store's writer runs for
- *  startup maintenance and idle reclaim. */
+/** One bounded step of store upkeep, which the store's writer runs for idle
+ *  reclaim. */
 function upkeepStep(ports: ProjectStateServicePorts, operation: UpkeepStep): number | Promise<number> {
   switch (operation.kind) {
-    case "maintenance.prune-retired": return ports.pruneRetiredFamilyChunk(operation.eventType)
-    case "maintenance.drop-retired-indexes": return ports.dropRetiredIndexes()
     case "maintenance.erase-deleted": return ports.eraseDeletedSessionsStep(operation.sessionIds)
     case "maintenance.prune-superseded": return ports.pruneSupersededStep(operation.eventType, operation.positions)
     case "maintenance.incremental-vacuum": return ports.incrementalVacuumStep(operation.pages)

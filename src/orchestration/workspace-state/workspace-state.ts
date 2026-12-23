@@ -4,9 +4,7 @@ import { openContainedDirectory, openExistingContainedDirectory } from "../../in
 import { FLYWHEEL_DIR_NAME, type ProjectDirectories } from "../../infra/platform/files/directory-authorities.js"
 import { acquireProjectStateGeneration, type ProjectStateLease } from "./project-state-lease.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
-import { buildMissingSessionTypeIndex } from "../../infra/substrate/store/sqlite-event-store-core.js"
 import { settleWorkspaceGeneration, readGenerationEpoch, WORKSPACE_STATE_EPOCH } from "./workspace-state-retirement.js"
-import { migrateAgentInputAnswers } from "./migrations/agent-input-answer.js"
 import { readFactPassSettlement, recordFactPassSettlement } from "./migrations/engine.js"
 import { excludeStateFromGit } from "./state-git-exclude.js"
 import type { StartupReached } from "../../protocol/runtime/startup-steps.js"
@@ -56,9 +54,6 @@ export function prepareWorkspaceState(directories: ProjectDirectories, onStartup
     for (const migration of installedWorkspaceMigrations("definition-overlays", generation.otherOwnersLive)) {
       migration.run({ dbFile, directories })
     }
-    // A peer owner's writes would wait on the build's lock for its whole
-    // length, so a shared start leaves the build to the next sole one.
-    if (!generation.otherOwnersLive) buildMissingSessionTypeIndex(dbFile, () => onStartupStep?.({ step: "event-index" }))
     if (outcome.migrate) runMigrations(dbFile, directories, generation.otherOwnersLive, onStartupStep)
     for (const recovery of installedWorkspaceMigrations("startup-recovery", generation.otherOwnersLive)) {
       recovery.run({ dbFile, directories })
@@ -103,16 +98,13 @@ export function openWorkspaceState(projectRoot: string): string {
  * before the first pass, so a fact another owner appends while the passes run
  * lies above the recorded `through` and the next open looks again. */
 function runMigrations(dbFile: string, directories: ProjectDirectories, otherOwnersLive: boolean, onStartupStep?: (reached: StartupReached) => void): void {
-  const passes: ReadonlyArray<readonly [string, () => void]> = [
-    ["agent input contracts", () => { migrateAgentInputAnswers(dbFile) }],
-    ...installedWorkspaceMigrations("stored-facts", otherOwnersLive).map((migration) => [migration.label, () => migration.run({ dbFile, directories })] as const),
-  ]
-  const labels = passes.map(([label]) => label)
+  const passes = installedWorkspaceMigrations("stored-facts", otherOwnersLive)
+  const labels = passes.map(({ label }) => label)
   const settlement = readFactPassSettlement(dbFile, labels)
   if (settlement.settled) return
-  for (const [index, [label, run]] of passes.entries()) {
-    onStartupStep?.({ step: "stored-facts", pass: { label, step: index + 1, total: passes.length } })
-    run()
+  for (const [index, pass] of passes.entries()) {
+    onStartupStep?.({ step: "stored-facts", pass: { label: pass.label, step: index + 1, total: passes.length } })
+    pass.run({ dbFile, directories })
   }
   recordFactPassSettlement(dbFile, labels, settlement.head)
 }

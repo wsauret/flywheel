@@ -334,32 +334,6 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
   return { insertEventRows, writeInFlight, stageSessionContentNodes }
 }
 
-/** The index for one session's facts of one type. SQLite chooses it without
- *  a hint, so the sqlite3 CLI and agent scripts, which cannot pin an index,
- *  seek those facts instead of walking every fact of that type in the store. */
-const CREATE_SESSION_TYPE_INDEX = "create index if not exists event_session_type_position_idx on event(session_id, type, position)"
-
-/** Builds the session-type index on a store that a release before 2026-10-27
- *  wrote, and calls `onBuild` first. The build reads every fact and holds the
- *  write lock until it ends, which is minutes on a large store, so only a
- *  start that owns the store alone calls this, in its own startup step. A
- *  store that has the index, or has no event table, builds nothing.
- *  Remove after 2027-04-27, when every store opened since has the index. */
-export function buildMissingSessionTypeIndex(dbFile: string, onBuild: () => void): void {
-  if (!existsSync(dbFile)) return
-  admitPrivateDatabaseFiles(dbFile)
-  const db = new Database(dbFile)
-  try {
-    applySqliteBusyTimeout(db, 5000)
-    const present = (name: string) => db.query("select 1 from sqlite_schema where name = ?").get(name) !== null
-    if (!present("event") || present("event_session_type_position_idx")) return
-    onBuild()
-    db.exec(CREATE_SESSION_TYPE_INDEX)
-  } finally {
-    db.close()
-  }
-}
-
 /** The request id of a fact, as the request-id index keys it. A reader's
  *  query repeats this text byte for byte, because SQLite uses an expression
  *  index only for the identical expression. A payload that is not JSON reads
@@ -436,10 +410,14 @@ function initializeSqliteEventStore(db: Database): void {
   db.exec("create index if not exists event_type_idx on event(type, position)")
   db.exec("create index if not exists event_aggregate_position_idx on event(aggregate_id, position)")
   db.exec("create index if not exists event_aggregate_type_position_idx on event(aggregate_id, type, position)")
-  // A store with facts builds the session-type index only in its start's own
-  // step, and the request-id index only in `buildRequestIndex`.
+  // An index build over a store with facts reads every fact under the write
+  // lock, so an open creates these two only while the store is empty. The
+  // request-id index of a store with facts is built in `buildRequestIndex`.
   if (db.query("select 1 from event limit 1").get() === null) {
-    db.exec(CREATE_SESSION_TYPE_INDEX)
+    // The index for one session's facts of one type. SQLite chooses it without
+    // a hint, so the sqlite3 CLI and agent scripts, which cannot pin an index,
+    // seek those facts instead of walking every fact of that type in the store.
+    db.exec("create index if not exists event_session_type_position_idx on event(session_id, type, position)")
     db.exec(CREATE_REQUEST_INDEX)
   }
   createEventRewriteGeneration(db)
@@ -546,7 +524,8 @@ function createInFlightTable(db: Database): void {
  *  chat entries store a reference; these rows hold the bytes, once per
  *  (session, sha256). Session scoping lets deletion drop a session's content
  *  exactly like its facts, with no reference counting. Exported so the
- *  one-time dedup migration can convert a store that predates this table. */
+ *  superseded prune can add the node column that a store of an earlier
+ *  release lacks before it reads that column. */
 export function createToolContentTable(db: Database): void {
   db.exec(`
     create table if not exists tool_content (

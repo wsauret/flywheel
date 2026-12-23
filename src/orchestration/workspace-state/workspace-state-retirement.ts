@@ -7,21 +7,18 @@
  *
  *  Deleting bytes is only ever safe for state this release has declared, so the
  *  epoch table below is the whole decision: an epoch with no declared transition
- *  and no declared cleanup is refused before anything on disk is touched, and a
- *  generation whose epoch cannot be read at all is refused too. Epoch 0 is the
- *  absence of a stamp rather than a generation this release has ever described,
- *  so it is declared nowhere and refused like any other unknown epoch.
+ *  is refused before anything on disk is touched, and a generation whose epoch
+ *  cannot be read at all is refused too. Epoch 0 is the absence of a stamp
+ *  rather than a generation this release has ever described, so it is declared
+ *  nowhere and refused like any other unknown epoch.
  *
  *  Every durable step of the sequence is recorded in one manifest before the
  *  next step begins, and every step is written so that repeating it is
  *  harmless. A start that dies anywhere therefore resumes exactly where it
  *  stopped, and the manifest is the last thing removed.
  *
- *  The manifest is also the only licence to delete. Bytes an older release left
- *  behind are adopted into one before the first of them is unlinked, so a
- *  half-finished deletion is owed work rather than an unclassifiable directory,
- *  and a staging directory no manifest owns refuses the start instead of being
- *  swept as scratch. */
+ *  The manifest is also the only licence to delete: a staging directory no
+ *  manifest owns refuses the start instead of being swept as scratch. */
 
 import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
@@ -57,25 +54,15 @@ const MANIFEST_MAX_BYTES = 64 * 1024
  *  module ever reads one back. */
 const REASON_MAX_CHARS = 500
 
-/** What one state epoch requires of a start that finds it.
- *
- *  `transition` is what a live generation stamped with this epoch needs.
- *  `cleanup` is what a copy of this epoch staged by an older release needs once
- *  the live generation is settled. An epoch that has no entry has neither
- *  disposition declared, and a start refuses it instead of guessing. */
-interface EpochDisposition {
-  readonly transition: "current" | "retire"
-  readonly cleanup: "delete" | "keep"
-}
-
-/** Every epoch this release has an opinion about. An epoch that is absent from
- *  this table, including epoch 0, has neither disposition declared and is
- *  refused. Raising `WORKSPACE_STATE_EPOCH` therefore obliges its author to
- *  declare the edge the bump creates: the guard test over this table fails
- *  while any epoch below the current one is missing. */
-const EPOCH_DISPOSITIONS: ReadonlyMap<number, EpochDisposition> = new Map<number, EpochDisposition>([
-  [1, { transition: "retire", cleanup: "delete" }],
-  [WORKSPACE_STATE_EPOCH, { transition: "current", cleanup: "keep" }],
+/** What a live generation of each epoch this release has an opinion about needs
+ *  from a start that finds it. An epoch that is absent from this table,
+ *  including epoch 0, has no declared transition, and a start refuses it
+ *  instead of guessing. Raising `WORKSPACE_STATE_EPOCH` therefore obliges its
+ *  author to declare the edge the bump creates: the guard test over this table
+ *  fails while any epoch below the current one is missing. */
+const EPOCH_TRANSITIONS: ReadonlyMap<number, "current" | "retire"> = new Map<number, "current" | "retire">([
+  [1, "retire"],
+  [WORKSPACE_STATE_EPOCH, "current"],
 ])
 
 /** The durable phases of one operation, in the order they are written.
@@ -102,14 +89,6 @@ function phaseIndex(phase: RetirementPhase): number {
   return RETIREMENT_PHASES.indexOf(phase)
 }
 
-/** Where the members this operation owes deletion for are staged: under the
- *  operation's own staging directory, or where an older release left a
- *  quarantine target this start adopted. */
-const OperationLocationSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("staging") }),
-  Schema.Struct({ kind: Schema.Literal("legacy"), name: Schema.String }),
-])
-
 const RetirementManifestSchema = Schema.Struct({
   version: Schema.Literal(3),
   id: Schema.String,
@@ -120,7 +99,8 @@ const RetirementManifestSchema = Schema.Struct({
   targetEpoch: Schema.Int,
   reason: Schema.String,
   phase: Schema.Literals(RETIREMENT_PHASES),
-  location: OperationLocationSchema,
+  /** Where the members are staged: always the operation's own directory. */
+  location: Schema.Struct({ kind: Schema.Literal("staging") }),
   members: Schema.Array(Schema.String),
 })
 
@@ -153,7 +133,6 @@ export function settleWorkspaceGeneration(
   // whole start here, where the refusal has still changed nothing.
   const pending = recoverPendingOperation(flywheel)
   const outcome = advanceGeneration(flywheel, flywheelDir, otherOwnersLive, pending)
-  cleanLegacyTargets(flywheel, flywheelDir)
   sweepSettledStaging(flywheel)
   return outcome
 }
@@ -201,15 +180,11 @@ function advanceGeneration(
   otherOwnersLive: boolean,
   pending: RetirementManifest | undefined,
 ): WorkspaceGenerationOutcome {
-  if (pending?.location.kind === "staging") {
+  if (pending) {
     requireSoleOwner(otherOwnersLive, "interrupted retirement")
     runOperation(flywheel, flywheelDir, pending)
     return { migrate: false }
   }
-  // An adopted legacy target holds no member of the live generation, so
-  // finishing its deletion decides nothing about the generation this start has
-  // still to classify.
-  if (pending) runOperation(flywheel, flywheelDir, pending)
   const classified = classifyGeneration(flywheel, flywheelDir)
   switch (classified.kind) {
     case "refuse":
@@ -257,20 +232,20 @@ function classifyGeneration(flywheel: ContainedDirectory, flywheelDir: string): 
   } catch (err) {
     return { kind: "refuse", reason: `event store could not be opened: ${errorMessage(err)}` }
   }
-  const disposition = EPOCH_DISPOSITIONS.get(epoch)
+  const transition = EPOCH_TRANSITIONS.get(epoch)
   // Only a later release stamps an epoch above this one, and only updating
   // Flywheel opens its state; resetting the service never does.
-  if (!disposition && epoch > WORKSPACE_STATE_EPOCH) {
+  if (!transition && epoch > WORKSPACE_STATE_EPOCH) {
     return {
       kind: "refuse",
       reason: `a newer release wrote workspace state epoch ${epoch}; this release reads epoch ${WORKSPACE_STATE_EPOCH}`,
       refusal: { kind: "state-from-newer-release", stateEpoch: epoch, readableEpoch: WORKSPACE_STATE_EPOCH },
     }
   }
-  if (!disposition) {
+  if (!transition) {
     return { kind: "refuse", reason: `workspace state epoch ${epoch} has no declared transition to epoch ${WORKSPACE_STATE_EPOCH}` }
   }
-  if (disposition.transition === "current") return { kind: "current" }
+  if (transition === "current") return { kind: "current" }
   return { kind: "retire", epoch, reason: `workspace state epoch ${epoch}, current epoch ${WORKSPACE_STATE_EPOCH}` }
 }
 
@@ -299,8 +274,8 @@ function createStampedDatabase(flywheel: ContainedDirectory, flywheelDir: string
 interface RetirementOperation {
   readonly flywheel: ContainedDirectory
   readonly flywheelDir: string
-  /** The operation's own directory, which holds the manifest and, for a
-   *  retirement this release staged, the staged generation. */
+  /** The operation's own directory, which holds the manifest and the staged
+   *  generation. */
   readonly retiring: ContainedDirectory
   readonly manifest: RetirementManifest
 }
@@ -378,10 +353,7 @@ function runOperation(flywheel: ContainedDirectory, flywheelDir: string, initial
   } finally {
     retiring.close()
   }
-  log.warn(initial.location.kind === "staging" ? "workspace state retired" : "legacy workspace state discarded", {
-    epoch: initial.sourceEpoch,
-    reason: initial.reason,
-  })
+  log.warn("workspace state retired", { epoch: initial.sourceEpoch, reason: initial.reason })
 }
 
 /** Write the manifest at `next`, unless it already reads that way. The phase is
@@ -408,7 +380,6 @@ function pendingSteps(phase: RetirementPhase): readonly RetirementStep[] {
  *  guessing which copy is the generation. */
 function requireResumeState(operation: RetirementOperation): void {
   const { manifest } = operation
-  if (manifest.location.kind === "legacy") return
   const at = phaseIndex(manifest.phase)
   if (at < phaseIndex("stamping") && operation.flywheel.hasEntry(temporaryDatabaseName(manifest.id))) {
     throw new Error("workspace retirement found a replacement database it had not begun to stamp")
@@ -424,7 +395,7 @@ function requireResumeState(operation: RetirementOperation): void {
     }
   }
   if (at >= phaseIndex("staged") && at < phaseIndex("discarding")) {
-    const target = openStagedTarget(operation)
+    const target = operation.retiring.openExistingChild(manifest.id)
     try {
       const missing = manifest.members.filter((name) => target?.hasEntry(name) !== true)
       if (missing.length > 0) throw new Error(`workspace retirement cannot prove the location of ${missing.join(", ")}`)
@@ -446,25 +417,6 @@ function requirePublishedReplacement(operation: RetirementOperation): void {
   if (epoch !== operation.manifest.targetEpoch) {
     throw new Error(`workspace retirement found epoch ${epoch} published, not the target epoch ${operation.manifest.targetEpoch}`)
   }
-}
-
-/** Hold the directory this operation's members are staged in, or report that it
- *  is gone. */
-function openStagedTarget(operation: RetirementOperation): ContainedDirectory | undefined {
-  const { location } = operation.manifest
-  if (location.kind === "staging") return operation.retiring.openExistingChild(operation.manifest.id)
-  return withLegacyStateDirectory(operation.flywheel, (state) => state?.openExistingChild(location.name))
-}
-
-/** Where the members this operation owes deletion for are staged, as a path. A
- *  path-taking library, which is what reads a database epoch, cannot be handed a
- *  descriptor, so the identity of the directory is proven against the held
- *  descriptor before the path is used. */
-function stagedTargetPath(operation: RetirementOperation): string {
-  const { location } = operation.manifest
-  return location.kind === "staging"
-    ? path.join(operation.flywheelDir, RETIRING_DIR, operation.manifest.id)
-    : path.join(operation.flywheelDir, LEGACY_QUARANTINE_DIR, LEGACY_STATE_DIR, location.name)
 }
 
 /** Refuse unless the database of `directory` still carries `expected`.
@@ -500,11 +452,7 @@ function requireStampedEpoch(
  *  one empty directory, so an entry that appeared after the discard proved the
  *  target empty refuses the operation instead of being deleted with it. */
 function removeEmptiedTarget(operation: RetirementOperation): void {
-  const { location } = operation.manifest
-  const removed = location.kind === "staging"
-    ? operation.retiring.removeEmptyChild(operation.manifest.id)
-    : withLegacyStateDirectory(operation.flywheel, (state) => state?.removeEmptyChild(location.name) !== false)
-  if (!removed) throw new Error("workspace retirement refuses to remove a target that is no longer empty")
+  if (!operation.retiring.removeEmptyChild(operation.manifest.id)) throw new Error("workspace retirement refuses to remove a target that is no longer empty")
 }
 
 /** Move every member the manifest names into the staging target. A member is in
@@ -579,7 +527,7 @@ function publishReplacement(operation: RetirementOperation): void {
  *  every member, so the next start finishes the same list instead of meeting a
  *  target it can no longer prove. */
 function discardStagedMembers(operation: RetirementOperation): void {
-  const target = openStagedTarget(operation)
+  const target = operation.retiring.openExistingChild(operation.manifest.id)
   if (target) {
     try {
       // The last read before bytes go: the staged copy must still be the
@@ -587,16 +535,16 @@ function discardStagedMembers(operation: RetirementOperation): void {
       // discarded is not there to read, and its epoch was proven before that
       // deletion began.
       if (target.hasEntry(EVENT_STORE_MEMBER)) {
-        requireStampedEpoch(target, stagedTargetPath(operation), operation.manifest.sourceEpoch, "staged")
+        requireStampedEpoch(target, path.join(operation.flywheelDir, RETIRING_DIR, operation.manifest.id), operation.manifest.sourceEpoch, "staged")
       }
       for (const name of operation.manifest.members) {
         if (!target.hasEntry(name)) continue
         target.removeTree(name)
       }
-      // The epoch probes above and at adoption can have recreated the database
-      // sidecars (see readUserVersion). Every manifest licenses the database
-      // member itself, so bytes only SQLite recovery puts beside it are this
-      // operation's residue, never user data, and go with it.
+      // The epoch probe above can have recreated the database sidecars (see
+      // readUserVersion). Every manifest licenses the database member itself,
+      // so bytes only SQLite recovery puts beside it are this operation's
+      // residue, never user data, and go with it.
       for (const name of DATABASE_SIDECARS) {
         if (target.hasEntry(name)) target.removeTree(name)
       }
@@ -651,7 +599,7 @@ function recoverPendingOperation(flywheel: ContainedDirectory): RetirementManife
     const owned = new Set([
       RETIREMENT_MANIFEST,
       ...(pending ? [RETIREMENT_MANIFEST_PENDING] : []),
-      ...(manifest.location.kind === "staging" ? [manifest.id] : []),
+      manifest.id,
     ])
     const foreign = entries.filter((entry) => !owned.has(entry))
     if (foreign.length > 0) {
@@ -699,196 +647,25 @@ function sweepSettledStaging(flywheel: ContainedDirectory): void {
 }
 
 /** The invariants the writer above always holds, which the schema itself cannot
- *  state: one safe path component for every name, the epoch edge this release
- *  declares, and a member set drawn from what the location may hold, without
- *  repeats and never without the event store. */
+ *  state: an id that is one safe path component, the epoch edge this release
+ *  declares, and a set of generation members without repeats and never without
+ *  the event store. */
 function requireManifestContract(manifest: RetirementManifest): RetirementManifest {
-  const allowed: readonly string[] = manifest.location.kind === "staging"
-    ? GENERATION_MEMBERS
-    : [...LEGACY_DELETABLE_ENTRIES]
+  const allowed: readonly string[] = GENERATION_MEMBERS
   const wellFormed = isSafeComponent(manifest.id)
-    && (manifest.location.kind === "staging" || isSafeComponent(manifest.location.name))
     && manifest.targetEpoch === WORKSPACE_STATE_EPOCH
-    && declaresDeletableSource(manifest)
+    && EPOCH_TRANSITIONS.get(manifest.sourceEpoch) === "retire"
     && new Set(manifest.members).size === manifest.members.length
     && manifest.members.includes(EVENT_STORE_MEMBER)
     && manifest.members.every((name) => allowed.includes(name))
-    // An adopted legacy target owes deletion and nothing else: its replacement
-    // generation was published by the release that staged it.
-    && (manifest.location.kind === "staging" || phaseIndex(manifest.phase) >= phaseIndex("discarding"))
   if (!wellFormed) throw new Error("workspace retirement manifest violates its writer contract")
   return manifest
-}
-
-function declaresDeletableSource(manifest: RetirementManifest): boolean {
-  const disposition = EPOCH_DISPOSITIONS.get(manifest.sourceEpoch)
-  if (!disposition) return false
-  return manifest.location.kind === "staging" ? disposition.transition === "retire" : disposition.cleanup === "delete"
 }
 
 /** One name this module may hand a descriptor operation. `..` is the one that
  *  matters: it names the parent of the tree the operation is contained in. */
 function isSafeComponent(name: string): boolean {
   return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\0")
-}
-
-const LEGACY_QUARANTINE_DIR = "quarantine"
-const LEGACY_STATE_DIR = "workspace-state"
-const LEGACY_MANIFEST = "quarantine.json"
-
-/** The whole vocabulary the legacy writer used, mapped to the entry it left in
- *  the target for each name it declared. A sidecar was preserved beside the
- *  database under a suffixed name; the session tree kept its own name. A
- *  manifest that does not declare exactly these four names, once each, was not
- *  written by that release, so the target it belongs to is never proven. */
-const LEGACY_MEMBER_ENTRIES: ReadonlyMap<string, string> = new Map([
-  [EVENT_STORE_MEMBER, EVENT_STORE_MEMBER],
-  ["flywheel.sqlite-wal", "flywheel.sqlite-wal.preserved"],
-  ["flywheel.sqlite-shm", "flywheel.sqlite-shm.preserved"],
-  ["sessions", "sessions"],
-])
-
-/** Every entry a proven legacy target may hold: the entries of the members it
- *  moved, and its own manifest. */
-const LEGACY_DELETABLE_ENTRIES: ReadonlySet<string> = new Set([LEGACY_MANIFEST, ...LEGACY_MEMBER_ENTRIES.values()])
-
-const QuarantineManifestV1Schema = Schema.Struct({
-  version: Schema.Literal(1),
-  id: Schema.String,
-  reason: Schema.String,
-  members: Schema.Array(Schema.Struct({
-    name: Schema.String,
-    existed: Schema.Boolean,
-    moved: Schema.Boolean,
-  })),
-})
-
-/** What one legacy target is proven to be. Nothing here is read from the legacy
- *  manifest's prose: the epoch comes from the database's own stamp and the
- *  members from the entries the target actually holds. */
-interface ProvenLegacyTarget {
-  readonly epoch: number
-  readonly members: readonly string[]
-}
-
-/** Adopt and delete the completed quarantine targets an older release left
- *  behind. Remove this conversion after 2026-12-18, when no store still carries
- *  a `quarantine/workspace-state` target. Only the ones this release can prove: one finalized target whose
- *  manifest accounts for every entry it holds, and whose database carries an
- *  epoch this release retires. Anything else keeps its exact layout.
- *
- *  A proven target is adopted into this release's own operation manifest before
- *  the first of its entries is unlinked, so a deletion interrupted half way
- *  through is owed work the next start finishes rather than a target it can no
- *  longer prove. */
-function cleanLegacyTargets(flywheel: ContainedDirectory, flywheelDir: string): void {
-  const stateDir = path.join(flywheelDir, LEGACY_QUARANTINE_DIR, LEGACY_STATE_DIR)
-  const names = withLegacyStateDirectory(flywheel, (state) => (state ? [...state.entryNames()].sort() : []))
-  for (const name of names) {
-    const proven = withLegacyStateDirectory(
-      flywheel,
-      (state) => state && proveLegacyTarget(state, name, path.join(stateDir, name)),
-    )
-    if (!proven) continue
-    const manifest: RetirementManifest = {
-      version: 3,
-      id: randomUUID(),
-      sourceEpoch: proven.epoch,
-      targetEpoch: WORKSPACE_STATE_EPOCH,
-      reason: redactReason(`legacy quarantine of workspace state epoch ${proven.epoch}`),
-      phase: "discarding",
-      location: { kind: "legacy", name },
-      members: proven.members,
-    }
-    publishManifest(flywheel, manifest)
-    runOperation(flywheel, flywheelDir, manifest)
-  }
-  removeEmptiedLegacyTree(flywheel)
-}
-
-/** Hold the legacy state directory for the length of `use`, or hand it
- *  `undefined` when this project has none. */
-function withLegacyStateDirectory<T>(flywheel: ContainedDirectory, use: (state: ContainedDirectory | undefined) => T): T {
-  const quarantine = flywheel.openExistingChild(LEGACY_QUARANTINE_DIR)
-  if (!quarantine) return use(undefined)
-  try {
-    const state = quarantine.openExistingChild(LEGACY_STATE_DIR)
-    try {
-      return use(state)
-    } finally {
-      state?.close()
-    }
-  } finally {
-    quarantine.close()
-  }
-}
-
-/** Remove the legacy tree once nothing is left in it. Each level is removed as
- *  one empty directory, so nothing a user could want back is ever discarded, and
- *  a level something else wrote into keeps what it holds. */
-function removeEmptiedLegacyTree(flywheel: ContainedDirectory): void {
-  const quarantine = flywheel.openExistingChild(LEGACY_QUARANTINE_DIR)
-  if (!quarantine) return
-  try {
-    if (!quarantine.removeEmptyChild(LEGACY_STATE_DIR)) return
-  } finally {
-    quarantine.close()
-  }
-  flywheel.removeEmptyChild(LEGACY_QUARANTINE_DIR)
-}
-
-/** Whether one entry of the legacy state directory is a target this release may
- *  adopt, and what it is proven to hold. Every failure to prove it, including an
- *  entry that is not a directory at all and a manifest that does not decode, is
- *  "leave it alone". */
-function proveLegacyTarget(state: ContainedDirectory, name: string, targetDir: string): ProvenLegacyTarget | undefined {
-  try {
-    const target = state.openExistingChild(name)
-    if (!target) return undefined
-    try {
-      const moved = provenLegacyMembers(target, name)
-      if (!moved) return undefined
-      const epoch = stampedEpoch(target, targetDir, EVENT_STORE_MEMBER)
-      if (EPOCH_DISPOSITIONS.get(epoch)?.cleanup !== "delete") return undefined
-      return { epoch, members: [...moved, LEGACY_MANIFEST] }
-    } finally {
-      target.close()
-    }
-  } catch {
-    return undefined
-  }
-}
-
-/** The entries a finalized legacy target is proven to hold beside its own
- *  manifest, or undefined when the target is not proven at all.
- *
- *  The manifest is read as a claim and checked against the disk it describes: it
- *  must name itself, declare the legacy writer's whole vocabulary once each,
- *  declare the database as one that existed and was moved, and declare of every
- *  other member exactly what the target holds. The target may then hold nothing
- *  but the entries of the members it says it moved, and its own manifest. A
- *  target that fails any of that is a user's own directory this release cannot
- *  read, and it keeps its exact layout. */
-function provenLegacyMembers(target: ContainedDirectory, name: string): readonly string[] | undefined {
-  const bytes = target.readFile(LEGACY_MANIFEST, MANIFEST_MAX_BYTES)
-  if (bytes === undefined) return undefined
-  const manifest = Schema.decodeUnknownSync(QuarantineManifestV1Schema)(JSON.parse(bytes.toString("utf8")))
-  if (manifest.id !== name) return undefined
-  const declared = new Map(manifest.members.map((member) => [member.name, member]))
-  if (declared.size !== manifest.members.length || declared.size !== LEGACY_MEMBER_ENTRIES.size) return undefined
-  const moved: string[] = []
-  for (const [declaredName, entry] of LEGACY_MEMBER_ENTRIES) {
-    const member = declared.get(declaredName)
-    if (!member) return undefined
-    const present = target.hasEntry(entry)
-    if (member.existed !== present || member.moved !== present) return undefined
-    if (present) moved.push(entry)
-  }
-  if (!moved.includes(EVENT_STORE_MEMBER)) return undefined
-  const entries = target.entryNames()
-  if (entries.length !== moved.length + 1) return undefined
-  const owned = new Set([...moved, LEGACY_MANIFEST])
-  return entries.every((entry) => owned.has(entry)) ? moved : undefined
 }
 
 /** The epoch a database entry of `directory` carries, or -1 when it will not

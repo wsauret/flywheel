@@ -105,35 +105,6 @@ describe("excludeStateFromGit", () => {
     expect(excludeText(path.join(wildcard, ".git")).split("\n")).toContain("/.flywheel/")
   })
 
-  it("removes only its own earlier rules that another rule now covers", () => {
-    const root = makeRepository()
-    fs.mkdirSync(path.join(root, ".git", "info"), { recursive: true })
-    const header = "# Added by Flywheel. Its state directory holds the full text of every session,\n# and belongs to this checkout rather than to the project."
-    fs.writeFileSync(path.join(root, ".git", "info", "exclude"), [
-      "/.flywheel/sessions/own/.flywheel/",
-      header,
-      "/.flywheel/",
-      header,
-      "/.flywheel/",
-      header,
-      "/.flywheel/sessions/abc/scratch/p/.flywheel/",
-      header,
-      "/services/api/.flywheel/",
-      "",
-    ].join("\n"))
-
-    excludeStateFromGit(root)
-
-    const lines = excludeText(path.join(root, ".git")).split("\n")
-    // A line the user wrote stays, even though it is covered.
-    expect(lines).toContain("/.flywheel/sessions/own/.flywheel/")
-    // One copy of a duplicated rule stays, because each copy covered the other.
-    expect(lines.filter((line) => line === "/.flywheel/")).toHaveLength(1)
-    expect(lines).not.toContain("/.flywheel/sessions/abc/scratch/p/.flywheel/")
-    expect(lines).toContain("/services/api/.flywheel/")
-    expect(lines.filter((line) => line.startsWith("# Added by Flywheel"))).toHaveLength(2)
-  })
-
   it("does nothing at all outside a checkout", () => {
     const plain = makeDir()
     excludeStateFromGit(plain)

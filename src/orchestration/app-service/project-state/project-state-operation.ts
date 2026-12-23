@@ -53,17 +53,12 @@ export type ProjectStateControlOperation =
   | { readonly kind: "append.batch"; readonly items: readonly EventStoreWriteItem[] }
   | { readonly kind: "maintenance.prune"; readonly aggregateId: string; readonly eventType: string }
   | { readonly kind: "maintenance.prune-keyed"; readonly aggregateId: string; readonly eventType: string; readonly payloadKey: string }
-  /** Startup maintenance's store upkeep, which the sole writer runs in
-   *  bounded steps: one chunk of one retired family, or the retired indexes. */
-  | { readonly kind: "maintenance.prune-retired"; readonly eventType: string }
-  | { readonly kind: "maintenance.drop-retired-indexes" }
-  /** Idle reclaim's store upkeep, in the same bounded steps: rows of the
-   *  named deleted sessions, one page of superseded rows of one family, or
-   *  one incremental-vacuum step. */
+  /** Idle reclaim's store upkeep, which the sole writer runs in bounded
+   *  steps: rows of the named deleted sessions, one page of superseded rows of
+   *  one family, or one incremental-vacuum step. */
   | { readonly kind: "maintenance.erase-deleted"; readonly sessionIds: readonly string[] }
   | { readonly kind: "maintenance.prune-superseded"; readonly eventType: string; readonly positions: readonly number[] }
   | { readonly kind: "maintenance.incremental-vacuum"; readonly pages: number }
-  | { readonly kind: "maintenance.finalized-checkpoints"; readonly afterRowid: number; readonly throughRowid: number; readonly evidencePositions: readonly number[] }
   | { readonly kind: "session.control"; readonly command: ProjectStateSessionCommand }
   /** Makes one conversation read corrected before its reader reads it
    *  (ARCH-SUBSTRATE-048); startup maintenance asks it of each candidate. */

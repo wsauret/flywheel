@@ -1,7 +1,6 @@
 /** Fixture vocabulary shared by the workspace-state retirement suites: a fresh
  *  workspace per case, the manifest a start of this release could have written,
- *  the staging target it owns, and the completed quarantine an older release
- *  left behind. */
+ *  and the staging target it owns. */
 
 import { expect } from "bun:test"
 import { Database } from "bun:sqlite"
@@ -16,10 +15,6 @@ import type { ProjectDirectories } from "../../src/infra/platform/files/director
 
 export interface JsonObject {
   readonly [key: string]: unknown
-}
-
-interface LegacyEntries {
-  readonly [member: string]: string
 }
 
 /** The primary store and its sidecars first, then every derived database. */
@@ -133,60 +128,6 @@ export function stagedMember(baseDir: string, name: string): string {
  *  with: every refusal must leave those bytes exactly as they were. */
 export function expectStagedDatabase(baseDir: string, epoch: number): void {
   expect(readEpoch(stagedMember(baseDir, "flywheel.sqlite"))).toBe(epoch)
-}
-
-/** The entry the legacy writer left in a target for each member name it
- *  declared: a sidecar was preserved under a suffixed name, and the session tree
- *  kept its own. */
-const LEGACY_ENTRIES: Readonly<LegacyEntries> = {
-  "flywheel.sqlite": "flywheel.sqlite",
-  "flywheel.sqlite-wal": "flywheel.sqlite-wal.preserved",
-  "flywheel.sqlite-shm": "flywheel.sqlite-shm.preserved",
-  sessions: "sessions",
-}
-
-export interface CompletedQuarantine {
-  readonly epoch: number
-  /** Written as the target's directory name unless the case names another. */
-  readonly id?: string
-  readonly finalized?: boolean
-  /** The member names the legacy manifest declares. */
-  readonly declared?: readonly string[]
-  /** The declared members it says were there to move. */
-  readonly existing?: readonly string[]
-  /** The declared members it says it moved, when that is not what it says
-   *  existed. */
-  readonly moved?: readonly string[]
-  /** The members whose entries the target actually holds, when that is not what
-   *  the manifest declares existed. */
-  readonly present?: readonly string[]
-}
-
-/** One completed quarantine target of the previous protocol: a database of the
- *  named epoch, the entries of every other member that release moved, and the
- *  manifest it wrote to account for them. */
-export function stageCompletedQuarantine(baseDir: string, staged: CompletedQuarantine): string {
-  const id = crypto.randomUUID()
-  const target = path.join(flywheelDir(baseDir), "quarantine", "workspace-state", id)
-  fs.mkdirSync(target, { recursive: true })
-  stampEpoch(path.join(target, "flywheel.sqlite"), staged.epoch)
-  if (staged.finalized === false) return target
-  const declared = staged.declared ?? Object.keys(LEGACY_ENTRIES)
-  const existing = staged.existing ?? ["flywheel.sqlite"]
-  const moved = staged.moved ?? existing
-  for (const name of staged.present ?? existing) {
-    if (name === "flywheel.sqlite") continue
-    const entry = LEGACY_ENTRIES[name] ?? name
-    if (name === "sessions") writeUnder(path.join(target, entry), "notes.txt", "old session bytes")
-    else fs.writeFileSync(path.join(target, entry), "preserved bytes")
-  }
-  fs.writeFileSync(path.join(target, "quarantine.json"), JSON.stringify({
-    version: 1,
-    id: staged.id ?? id,
-    reason: "legacy quarantine",
-    members: declared.map((name) => ({ name, existed: existing.includes(name), moved: moved.includes(name) })),
-  }))
-  return target
 }
 
 /** Stamp one database, creating it when it is not there yet. */

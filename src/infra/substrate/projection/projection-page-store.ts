@@ -5,7 +5,7 @@ import { runInTaskTurn, yieldToNextTask } from "../../process/task-scheduling.js
 
 /** Drops the page tables, for a cache file of another format. */
 export function resetPageStore(db: Database): void {
-  db.exec("drop table if exists page_block; drop table if exists page_root; drop table if exists page_bytes; drop table if exists page_holder")
+  db.exec("drop table if exists page_block; drop table if exists page_root; drop table if exists page_bytes")
 }
 
 /** The page tables of the fold cache file. Blocks are immutable and named by
@@ -17,12 +17,9 @@ export function resetPageStore(db: Database): void {
  *  collected, so a lazy read finds the block that its root named also after
  *  another process published or evicted that slot's head.
  *
- *  A pin names its process by the `pid` of its row and, when that process
- *  could read its own identity, by the `page_holder` row of its owner, in the
- *  version 1 holder fields of `process-holder.ts` (ARCH-SUBSTRATE-040). The
- *  identity has a table of its own because earlier builds insert root rows by
- *  position, so a new column of `page_root` would fail every write of theirs.
- *  An earlier build reads no `page_holder` and reaps a pin by its pid alone. */
+ *  A pin names its process by its `pid` and, when that process could read its
+ *  own identity, by the version 1 holder fields of `process-holder.ts` in `v`,
+ *  `start`, and `boot` (ARCH-SUBSTRATE-040). */
 export function preparePageStore(db: Database): void {
   // Keep the bodies in an ordinary table. In a WITHOUT ROWID index, SQLite
   // spills even modest bodies to overflow pages that each lookup must read.
@@ -33,12 +30,10 @@ export function preparePageStore(db: Database): void {
     create index if not exists page_unlinked on page_block(refs) where refs = 0;
     create table if not exists page_root (
       owner text not null, slot text not null, pid integer not null, hash text not null,
-      cursor integer not null, written integer not null, primary key (owner, slot)
+      cursor integer not null, written integer not null,
+      v integer, start text, boot text, primary key (owner, slot)
     ) without rowid;
     create index if not exists page_head_age on page_root(written) where owner = '';
-    create table if not exists page_holder (
-      owner text primary key, v integer not null, start text not null, boot text
-    ) without rowid;
     create table if not exists page_bytes (id integer primary key, bytes integer not null);
     insert or ignore into page_bytes values (1, 0);
     create trigger if not exists page_block_added after insert on page_block begin
@@ -56,19 +51,14 @@ export function preparePageStore(db: Database): void {
       update page_block set refs = refs - 1 where hash = old.hash;
     end;
   `)
-  // An earlier build reaps the pins of a gone process and leaves its holder.
-  db.exec("delete from page_holder where owner not in (select owner from page_root where owner <> '')")
   // A process that exited without closing its cache leaves its pins. Only a
   // holder proven gone frees them: a pid that another process now holds
   // frees them only when the owner recorded an identity.
-  const owners = db.query<{ owner: string; pid: number; v: number | null; start: string | null; boot: string | null }, []>(`
-    select pins.owner, pins.pid, holder.v, holder.start, holder.boot
-    from (select distinct owner, pid from page_root where owner <> '') pins left join page_holder holder using (owner)`).all()
+  const owners = db.query<{ owner: string; pid: number; v: number | null; start: string | null; boot: string | null }, []>(
+    "select distinct owner, pid, v, start, boot from page_root where owner <> ''").all()
   for (const { owner, pid, v, start, boot } of owners) {
     const holder = decodeHolderFields(pid, { v: v ?? undefined, start: start ?? undefined, boot: boot ?? undefined })
-    if (processHolders.state(holder).kind !== "gone") continue
-    db.query("delete from page_root where owner = ?").run(owner)
-    db.query("delete from page_holder where owner = ?").run(owner)
+    if (processHolders.state(holder).kind === "gone") db.query("delete from page_root where owner = ?").run(owner)
   }
 }
 
@@ -150,12 +140,10 @@ export function createPageStore(options: PageStoreOptions) {
     let pending: (() => Promise<void>) | undefined
     let running = false
 
-    // The holder row comes with each pin in one transaction, so a reap of
-    // holders without pins never leaves a pin of this cache unnamed.
     const pin = (db: Database, name: string, hash: string): void => {
       const holder = processHolders.own()
-      if (holder) db.query("insert or ignore into page_holder values (?, ?, ?, ?)").run(owner, holder.v, holder.start, holder.boot ?? null)
-      db.query("insert or ignore into page_root values (?, ?, ?, ?, 0, 0)").run(owner, name, process.pid, hash)
+      db.query("insert or ignore into page_root values (?, ?, ?, ?, 0, 0, ?, ?, ?)")
+        .run(owner, name, process.pid, hash, holder?.v ?? null, holder?.start ?? null, holder?.boot ?? null)
     }
 
     function block<T>(hash: string): T {
@@ -261,7 +249,7 @@ export function createPageStore(options: PageStoreOptions) {
         committed = db.transaction(() => {
           if (db.query("select 1 from page_root where owner = '' and slot = ? and cursor > ?").get(identity, cursor)) return false
           db.query("delete from page_root where (owner = '' and slot = ?) or (owner = ? and slot = ?)").run(identity, owner, `${pins}:saved`)
-          db.query("insert into page_root values ('', ?, 0, ?, ?, ?)").run(identity, root, cursor, Date.now())
+          db.query("insert into page_root values ('', ?, 0, ?, ?, ?, null, null, null)").run(identity, root, cursor, Date.now())
           // The next save links the blocks of this one, which must outlive
           // the head that another process may replace or evict.
           pin(db, `${pins}:saved`, root)
@@ -327,7 +315,6 @@ export function createPageStore(options: PageStoreOptions) {
     close(db: Database): void {
       try {
         db.query("delete from page_root where owner = ?").run(owner)
-        db.query("delete from page_holder where owner = ?").run(owner)
       } catch (error) { failure("close pages", error) }
     },
   }

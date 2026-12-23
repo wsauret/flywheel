@@ -182,10 +182,7 @@ export const learningModule = {
   // Memory, skill, and improvement families, defined in `src/workflows/`.
   facts: { prefixes: ["memory.", "skill.", "improvement."], sessionSchemas: () => [...ImprovementFactSchemas, ...MemoryFactSchemas, ...SkillFactSchemas] as const },
   definitionReconciliation: { prepare: async (input) => (await import("./learning/definition-reconciliation.js")).prepareLearningDefinitionReconciliation(input) },
-  maintenance: [
-    { phase: "before-store", run: async (input) => { await (await import("./learning/maintenance/maintenance.js")).maintainSkillLifecycleIfAdmitted(input) } },
-    { phase: "after-store", run: async (input) => { await (await import("./learning/maintenance/maintenance.js")).maintainSkillCorpus(input) } },
-  ],
+  maintenance: async (input) => (await import("./learning/maintenance/maintenance.js")).maintainLearning(input),
   retiredConfig: [{ section: "self_improvement", key: "enabled", label: "Learning" }],
   workspaceMigrations: [
     // The label keys the settlement of the passes, so it names the newest

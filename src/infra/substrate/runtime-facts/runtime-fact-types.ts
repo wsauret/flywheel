@@ -399,15 +399,6 @@ export const TOOL_CONTENT_REFERENCE_FACT_DEFINITIONS = [
   ToolExecutionOutputRecordedV4,
 ] as const;
 
-/** Version-1 inline counterparts of the reference-capable definitions. The
- *  one-time dedup migration decodes stored version-1 rows with these payload
- *  schemas before applying the same extraction the producer path applies at
- *  record(), so the rewrite reuses one field-walking authority. */
-export const TOOL_CONTENT_INLINE_FACT_DEFINITIONS = [
-  ToolResultRecorded,
-  ToolExecutionOutputRecorded,
-] as const;
-
 type ToolContentReferenceFactDefinition = typeof TOOL_CONTENT_REFERENCE_FACT_DEFINITIONS[number];
 
 /** Writer-facing type of the reference-capable stored versions. Producers

@@ -163,9 +163,9 @@ Not: Storing in-flight progress as fact revisions with a later terminal fact tha
 
 Every durable fact family declares in one registry whether it is history or replace-only, and whether its facts outlive the deletion of their session. Read surfaces consult a history family's settled rows. They consult only a replace-only family's newest row, and its superseded rows are pruned as loss-free dead weight. A terminal fact that enriches the record is history. One that only makes earlier rows unreachable marks an in-flight hold, which does not belong in the log. An undeclared family is a defect, so no family accumulates by omission.
 
-## ARCH-SUBSTRATE-026: Retired-data deletion is bounded and never compacts beside a live project
+## ARCH-SUBSTRATE-026: Pruning whole retired families and compacting the whole store need an exclusive owner
 
-Deletion of retired fact families runs in bounded state operations that each delete one chunk of one family, with pauses between them, so the state Worker serves other work in between. No path beside a live project compacts the whole store; reclaiming space belongs to an exclusive store owner or an explicit maintenance command.
+Only an exclusive store owner prunes whole retired fact families or compacts the whole store: the Reclaim storage run or an explicit maintenance command. No path beside a live project does either. The erase of a deleted session still removes that session's retired rows beside a live project.
 
 ## ARCH-SUBSTRATE-027: Historical rewrites validate first and isolate failure
 

@@ -13,7 +13,6 @@ const EVERY_STEP = {
   "project-module-preparation": true,
   "state-worker": true,
   "workspace-state": true,
-  "event-index": true,
   "stored-facts": true,
   "event-store": true,
   "sessions": true,

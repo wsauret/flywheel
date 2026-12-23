@@ -17,7 +17,6 @@ import { win32ContainedDirectoryBackend } from "../../src/infra/platform/files/d
 /** One durable point of the sequence, named by what is on disk once it is reached. */
 export type RetirementCheckpoint =
   | "manifest-published"
-  | "legacy-adopted"
   | `member-staged:${string}`
   | `member-discarded:${string}`
   | `phase-recorded:${string}`
@@ -25,19 +24,15 @@ export type RetirementCheckpoint =
 /** The fields of a written retirement manifest that name its checkpoint. */
 const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({
   phase: Schema.String,
-  location: Schema.Struct({ kind: Schema.String }),
   members: Schema.Array(Schema.String),
 }))
 
 const RETIRING_DIR = "retiring"
 const RETIREMENT_MANIFEST = "retirement.json"
 
-/** A staging target holds the members of one operation: `retiring/<id>`, or a
- *  quarantine target `quarantine/workspace-state/<name>` that an older release completed. */
+/** A staging target holds the members of one operation: `retiring/<id>`. */
 function isStagingTarget(directoryPath: string): boolean {
-  const parent = dirname(directoryPath)
-  return basename(parent) === RETIRING_DIR
-    || (basename(parent) === "workspace-state" && basename(dirname(parent)) === "quarantine")
+  return basename(dirname(directoryPath)) === RETIRING_DIR
 }
 
 function observingBackend(platform: ContainedDirectoryBackend, observe: (checkpoint: RetirementCheckpoint) => void): ContainedDirectoryBackend {
@@ -52,7 +47,7 @@ function observingBackend(platform: ContainedDirectoryBackend, observe: (checkpo
       openLinkedChild: (name) => wrapOptional(directory.openLinkedChild(name)),
       renameInto: (name, target, targetName) => {
         directory.renameInto(name, unwrapped.get(target) ?? target, targetName)
-        if (basename(dirname(target.canonicalPath())) === RETIRING_DIR) observe(`member-staged:${name}`)
+        if (isStagingTarget(target.canonicalPath())) observe(`member-staged:${name}`)
       },
       removeTree: (name) => {
         directory.removeTree(name)
@@ -66,7 +61,7 @@ function observingBackend(platform: ContainedDirectoryBackend, observe: (checkpo
         const record = decodeManifest(JSON.parse(content))
         members = new Set(record.members)
         if (published) observe(`phase-recorded:${record.phase}`)
-        else observe(record.location.kind === "legacy" ? "legacy-adopted" : "manifest-published")
+        else observe("manifest-published")
         return failure
       },
     }

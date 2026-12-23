@@ -18,9 +18,9 @@ import { readGitMetadata } from "../../infra/platform/git-metadata.js"
  *  places were possible and are worse. The project's `.gitignore` is a tracked
  *  file its authors write, and a tool that edits it makes a commit out of
  *  someone else's decision. A `.gitignore` inside the state directory would be
- *  an entry the retirement manifests do not account for, and quarantine refuses
- *  to discard a target holding anything unaccounted, so a courtesy to git would
- *  have wedged generation cleanup.
+ *  an entry the retirement manifests do not account for, and a retirement
+ *  refuses to discard a target holding anything unaccounted, so a courtesy to
+ *  git would have wedged generation cleanup.
  *
  *  `info/exclude` is also the honest match in scope: Flywheel's state is local
  *  to one checkout, and so is the rule that hides it. Nothing is added to the
@@ -52,18 +52,17 @@ interface GitRepository {
  *  it, if one does.
  *
  *  Idempotent: the rule is written once, and not at all when a rule the
- *  checkout already has ignores the state directory. The same pass removes the
- *  blocks an earlier Flywheel wrote that another rule now covers. Best effort:
- *  a project outside git, a checkout that refuses the write, or a `.git` this
- *  cannot read all leave the workspace working and unmarked, which is a better
- *  outcome than failing a start over an ignore rule. */
+ *  checkout already has ignores the state directory. Best effort: a project
+ *  outside git, a checkout that refuses the write, or a `.git` this cannot read
+ *  all leave the workspace working and unmarked, which is a better outcome than
+ *  failing a start over an ignore rule. */
 export function excludeStateFromGit(projectRoot: string): void {
   try {
     const repository = findRepository(projectRoot)
     if (!repository) return
     const rule = stateDirectoryRule(repository.workTree, projectRoot)
     if (rule === undefined) return
-    reconcileRule(repository, rule)
+    writeUncoveredRule(repository, rule)
   } catch (error) {
     log.warn("state directory not excluded from git", { projectRoot, detail: String(error) })
   }
@@ -160,55 +159,21 @@ function readText(file: string): string {
   }
 }
 
-/** Write the rule unless a rule the checkout already has covers it, and remove
- *  the blocks Flywheel wrote earlier that another rule now covers.
+/** Write the rule unless a rule the checkout already has covers it.
  *
  *  The rules read are `info/exclude` and the work tree's root `.gitignore`,
  *  both relative to the work tree. A path counts as covered only when a
- *  literal line excludes it or an ancestor and no negation can bring it back.
- *  Blocks are pruned in file order against the rules that remain, so of two
- *  identical blocks the second keeps the first's place. A line the user wrote
- *  is never removed. */
-function reconcileRule(repository: GitRepository, rule: string): void {
+ *  literal line excludes it or an ancestor and no negation can bring it back. */
+function writeUncoveredRule(repository: GitRepository, rule: string): void {
   const infoDir = path.join(repository.excludeRoot, "info")
   const excludeFile = path.join(infoDir, "exclude")
   const existing = readText(excludeFile)
-  const lines = existing.split("\n")
-  const headerLines = EXCLUDE_HEADER.split("\n")
-  const gitignore = readText(path.join(repository.workTree, ".gitignore")).split("\n").flatMap((line) => parseIgnoreLine(line) ?? [])
-  const exclude = lines.map(parseIgnoreLine)
-  const live = new Set(exclude.flatMap((line, index) => line ? [index] : []))
-
-  const covered = (target: string, except?: number): boolean => {
-    const rules = [...gitignore, ...[...live].flatMap((index) => {
-      const line = exclude[index]
-      return index === except || !line ? [] : [line]
-    })]
-    if (rules.some((line) => mayReinclude(line, target))) return false
-    return rules.some((line) => line.kind === "literal" && !line.negated && namesPathOrAncestor(line, target))
-  }
-
-  const dropped = new Set<number>()
-  for (const index of live) {
-    const line = exclude[index]
-    const written = index >= headerLines.length && headerLines.every((header, offset) => lines[index - headerLines.length + offset] === header)
-    if (!written || line?.kind !== "literal" || line.negated || !covered(line.path, index)) continue
-    live.delete(index)
-    for (let offset = headerLines.length; offset >= 0; offset--) dropped.add(index - offset)
-  }
-
-  const kept = dropped.size === 0 ? existing : lines.filter((_, index) => !dropped.has(index)).join("\n")
-  if (dropped.size > 0) {
-    // Written aside and renamed, so git never reads a half-written file.
-    const staging = `${excludeFile}.flywheel-${process.pid}`
-    fs.writeFileSync(staging, kept)
-    fs.renameSync(staging, excludeFile)
-    log.debug("covered state directory rules removed from git exclude", { excludeFile, removed: dropped.size / (headerLines.length + 1) })
-  }
-  if (!covered(rule.replace(/^\/+|\/+$/g, ""))) appendRule(infoDir, excludeFile, kept, rule)
-}
-
-function appendRule(infoDir: string, excludeFile: string, existing: string, rule: string): void {
+  const rules = [readText(path.join(repository.workTree, ".gitignore")), existing]
+    .flatMap((text) => text.split("\n").flatMap((line) => parseIgnoreLine(line) ?? []))
+  const target = rule.replace(/^\/+|\/+$/g, "")
+  const covered = !rules.some((line) => mayReinclude(line, target))
+    && rules.some((line) => line.kind === "literal" && !line.negated && namesPathOrAncestor(line, target))
+  if (covered) return
   fs.mkdirSync(infoDir, { recursive: true })
   const separator = existing.length === 0 || existing.endsWith("\n") ? "" : "\n"
   fs.appendFileSync(excludeFile, `${separator}${EXCLUDE_HEADER}\n${rule}\n`)

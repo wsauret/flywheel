@@ -10,7 +10,6 @@ import { createSqliteEventStore } from "../src/infra/substrate/store/sqlite-even
 import { factRowsChanged } from "../src/infra/substrate/store/sqlite-event-store-core.js"
 import { resolveEventStoreDbFile } from "../src/infra/platform/files/paths.js"
 import { installedWorkspaceMigrations } from "../src/orchestration/module-contract/module-catalog.js"
-import { migrateAgentInputAnswers } from "../src/orchestration/workspace-state/migrations/agent-input-answer.js"
 import { createSessionDetailProjection } from "../src/orchestration/app-service/projections/session-detail-projection.js"
 import { createTranscriptProjectionCache } from "../src/orchestration/app-service/projections/output/transcript-projection-cache.js"
 import { createOutputProjection } from "../src/orchestration/app-service/projections/output/output-projection.js"
@@ -92,11 +91,11 @@ export async function refreshOutputSeamCorpus(corpus: OutputSeamCorpus, manifest
   return { version: corpus.version, generatedAt: "deterministic", cases }
 }
 
-/** The case's facts after the stored-facts conversions and the agent input
- *  conversion, which a store runs in this order when it opens. Inline cases
- *  keep their facts: each one is a deliberate historical or malformed shape.
- *  A case keeps only its own rows, each converted in place. A pass adds its
- *  own markers after them, and those are not the case's facts. */
+/** The case's facts after the stored-facts conversions, which a store runs
+ *  when it opens. Inline cases keep their facts: each one is a deliberate
+ *  historical or malformed shape. A case keeps only its own rows, each
+ *  converted in place. A pass adds its own markers after them, and those are
+ *  not the case's facts. */
 function convertedCorpusFacts(corpusCase: CorpusCase, root: string): EventStoreAppend[] {
   const projectRoot = join(root, "project")
   const accountHome = join(root, "home")
@@ -107,7 +106,6 @@ function convertedCorpusFacts(corpusCase: CorpusCase, root: string): EventStoreA
   const writer = createSqliteEventStore(dbFile)
   try { writer.appendBatch(corpusCase.facts) } finally { writer.close() }
   for (const migration of installedWorkspaceMigrations("stored-facts")) migration.run({ dbFile, directories })
-  migrateAgentInputAnswers(dbFile)
   const reader = createSqliteEventStore(dbFile)
   try {
     const converted = reader.read().filter((fact) => fact.position <= corpusCase.facts.length)

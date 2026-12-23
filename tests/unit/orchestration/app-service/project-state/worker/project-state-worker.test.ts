@@ -4,8 +4,7 @@ import { Database } from "bun:sqlite"
 import { pack } from "msgpackr"
 import { encodeProjectStateRequest, encodeProjectStateResponse, PROJECT_STATE_MAX_BYTES } from "../../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import type { ProjectStateContentReference, ProjectStateControlOperation } from "../../../../../../src/orchestration/app-service/project-state/project-state-operation.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter, InFlightSwapConflictError, type EventStoreAppend } from "../../../../../../src/infra/substrate/store/event-store-types.js"
-import { createConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
+import { InFlightSwapConflictError, type EventStoreAppend } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { extractContent } from "../../../../../../src/infra/substrate/runtime-facts/tool-content.js"
 import type { SessionMetadataChange } from "../../../../../../src/orchestration/session/manager.js"
 import { createFrontendProjection } from "../../../../../../src/orchestration/app-service/projections/frontend-projection.js"
@@ -416,45 +415,6 @@ describe("project state read and write boundary", () => {
 
     expect(await client.writer.pruneSupersededEvents("session:s", "queue.state.changed")).toBe(0)
     expect(await client.writer.pruneSupersededKeyedEvents("session:s", "step.resume_revert.recorded", "$.attemptId")).toBe(0)
-  })
-
-  test("store upkeep runs one bounded step per request and never deletes a live family", async () => {
-    const { store, client, path } = await fixture()
-    store.append({ ...fact(), type: "file.read" })
-    store.append({ ...fact(), type: "file.read" })
-    const live = store.append(fact())
-    const db = new Database(path)
-    db.exec("create index event_parent_tool_fact_idx on event(aggregate_id, type, position)")
-    db.close()
-
-    expect(await client.upkeep.pruneRetiredFamilyChunk("file.read")).toBe(2)
-    expect(await client.upkeep.pruneRetiredFamilyChunk("file.read")).toBe(0)
-    await expect(client.upkeep.pruneRetiredFamilyChunk("test.fact")).rejects.toThrow("test.fact is not a retired fact family")
-    expect(await client.upkeep.dropRetiredIndexes()).toBe(1)
-    expect(await client.upkeep.dropRetiredIndexes()).toBe(0)
-    expect(store.read({}).map((event) => event.position)).toEqual([live.position])
-    const checkpoint = {
-      version: 2, conversationId: "c", toolUseId: "nested", parentToolUseId: "parent", toolName: "read",
-      budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",
-    }
-    store.putInFlight("s", "finalized-tool-result", "c:nested", checkpoint)
-    store.append({ ...fact(), actor: "flywheel", type: "tool.result.recorded", payload: { toolUseId: "nested", outcome: "ok" } })
-    const childTree = await createConversationTree({
-      conversationId: "c", sessionId: "s", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
-    })
-    try {
-      await childTree.appendMessage({ kind: "user", content: "read" })
-      await childTree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "nested", name: "read", input: {} }] })
-      await childTree.appendMessage({ kind: "toolResult", toolUseId: "nested", content: [{ type: "text", text: "output" }] })
-    } finally {
-      childTree.dispose()
-    }
-    const { planFinalizedToolResultCheckpointPage } = await import("../../../../../../src/orchestration/workspace-state/migrations/finalized-tool-result-checkpoints")
-    const plan = planFinalizedToolResultCheckpointPage(path, 0)
-    expect(await client.upkeep.retireFinalizedCheckpointPage({ afterRowid: 0, ...plan })).toMatchObject({
-      kind: "checkpoint-maintenance", retired: 1, examined: 1, complete: true,
-    })
-    expect(store.readInFlight("s", "finalized-tool-result")).toEqual([])
   })
 
   test("pages progress within byte and row limits and stop at the captured ceiling", async () => {

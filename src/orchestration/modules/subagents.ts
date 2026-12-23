@@ -3,7 +3,6 @@ import { renderSubagentRoster } from "./subagents/execution/prompts.js"
 import { scopedAgentRegistry } from "./subagents/execution/dispatch/dispatch-configuration.js"
 import { readChildExecutionMetrics } from "./subagents/history/efficiency.js"
 import { SubagentRunFactSchemas } from "./subagents/facts.js"
-import { migrateSubagentPromptTaskInstructions } from "./subagents/migrations/subagent-prompt.js"
 import { createSubagentToolSummaryReader } from "./subagents/history/tool-summary.js"
 import { holdSubagentParentRuns, readSubagentParentReconciliationRuns } from "./subagents/history/subagent-history.js"
 // oxlint-disable-next-line import/no-cycle -- retained history recovery is installed with the module descriptor.
@@ -254,9 +253,6 @@ export const subagentsModule = {
   sessionAdmission: {
     affectedSessions: (fact) => SUBAGENT_RUN_FACT_TYPES.some((type) => type === fact.type) ? [fact.sessionId] : [],
   },
-  workspaceMigrations: [
-    { phase: "stored-facts", order: 90, label: "subagent prompts", run: ({ dbFile }) => { migrateSubagentPromptTaskInstructions(dbFile) } },
-  ],
   sessionHistory: {
     createToolSummaryReader: createSubagentToolSummaryReader,
     recover: async (input) => { await recoverStaleSubagentRuns(input) },

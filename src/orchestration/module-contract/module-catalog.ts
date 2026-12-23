@@ -31,7 +31,7 @@ import type { ModuleProcessServices, ModuleServiceInstance, PortableModuleServic
 import type { AccountModuleService, AccountModuleServiceInputs, AccountModuleServiceOptions, AccountProjectModuleServices, ControlModuleServices } from "../app-service/account/projects/account-module-services.js"
 import type { ModuleConfigSection } from "../config/schema/config-section.js"
 import type { AuthProviderStatus } from "../../protocol/auth/auth-status-protocol-types.js"
-import type { DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenance, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleRetainedOperationContribution, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, SupersededFactInvalidationResult, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
+import type { DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleRetainedOperationContribution, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, SupersededFactInvalidationResult, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
 import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ToolExecutionGate } from "../agent-runtime/tools/dispatch/tool-dispatch.js"
@@ -494,7 +494,8 @@ export type FirstPartyModule = ModuleDescriptor<FirstPartyContributionMap, First
   readonly runtime?: ModuleRuntimeDeclaration<unknown>
   readonly workspaceMigrations?: readonly WorkspaceMigration[]
   readonly definitionReconciliation?: ModuleDefinitionReconciliation
-  readonly maintenance?: readonly ModuleMaintenance[]
+  /** The module's upkeep in the project's startup maintenance job. A module with several passes owns their order and failure isolation. */
+  readonly maintenance?: (input: ModuleMaintenanceInput) => Promise<void>
   readonly sessionHistory?: ModuleSessionHistory
   /** Installed child-session semantics stay available for durable history even when dispatch is disabled. */
   readonly childSessionHistory?: ModuleChildSessionHistory
@@ -756,10 +757,10 @@ export async function prepareDefinitionReconciliation(input: DefinitionReconcili
   }
 }
 
-export async function runModuleMaintenance(phase: ModuleMaintenance["phase"], input: ModuleMaintenanceInput, modules: readonly FirstPartyModule[] = installedModules()): Promise<void> {
-  const results = await Promise.allSettled(modules.flatMap((module) => (module.maintenance ?? []).filter((entry) => entry.phase === phase)).map(async (entry) => {
+export async function runModuleMaintenance(input: ModuleMaintenanceInput, modules: readonly FirstPartyModule[] = installedModules()): Promise<void> {
+  const results = await Promise.allSettled(modules.flatMap((module) => module.maintenance ?? []).map(async (maintain) => {
     input.signal.throwIfAborted()
-    await entry.run(input)
+    await maintain(input)
   }))
   const errors = results.flatMap((result) => result.status === "rejected" ? [result.reason] : [])
   if (errors.length) throw new AggregateError(errors, "Module maintenance failed")

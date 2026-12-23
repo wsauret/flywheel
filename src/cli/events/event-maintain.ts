@@ -16,7 +16,6 @@ import {
   type SupersededFactPruneResult,
   type VacuumResult,
 } from "../../orchestration/session/persistence/storage/event-store-maintenance.js"
-import { dedupToolContent, type ToolContentDedupResult } from "../../orchestration/workspace-state/migrations/tool-content-dedup.js"
 import { CliArgsError, type CliArgsResult, parseArgsResult } from "../../infra/parsing/cli-args.js"
 import { buildRequestIndex, type RequestIndexBuild } from "../../infra/substrate/store/sqlite-event-store-core.js"
 import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
@@ -29,7 +28,6 @@ interface MaintainOptions {
   prune: boolean
   pruneSuperseded: boolean
   invalidateQueues: boolean
-  dedupToolContent: boolean
   vacuum: boolean
   buildRequestIndex: boolean
   full: boolean
@@ -77,7 +75,7 @@ export async function runMaintain(argv: readonly string[], projectRoot: string):
     }
 
     const output: MaintenanceOutput = { dbPath }
-    const writes = options.invalidateQueues || options.prune || options.pruneSuperseded || options.dedupToolContent || options.vacuum || options.buildRequestIndex || options.full
+    const writes = options.invalidateQueues || options.prune || options.pruneSuperseded || options.vacuum || options.buildRequestIndex || options.full
     // A write holds the project's state generation exclusively for the whole
     // run, the same window a runtime start takes, so no runtime can have the
     // store open while rows are deleted or rewritten under it. A live runtime
@@ -130,7 +128,7 @@ async function maintain(dbPath: string, stats: EventStoreMaintenanceStats, optio
     if (!options.json) console.log(formatQueueInvalidation(result))
   }
   if (options.prune || options.full) {
-    const result = await pruneRetiredFactFamilies(dbPath)
+    const result = pruneRetiredFactFamilies(dbPath)
     output.prune = result
     if (!options.json) console.log(formatPrune(result))
   }
@@ -139,22 +137,12 @@ async function maintain(dbPath: string, stats: EventStoreMaintenanceStats, optio
     output.pruneSuperseded = result
     if (!options.json) console.log(formatSupersededPrune(result))
   }
-  let dedupRewroteFacts = false
-  if (options.dedupToolContent) {
-    const result = dedupToolContent(dbPath)
-    dedupRewroteFacts = result.factsRewritten > 0
-    output.dedupToolContent = result
-    if (!options.json) console.log(formatDedup(result))
-  }
   // The vacuum is the CLI's to run and no other caller's: this command is the
   // one entry point that can be invoked with no session open, which a
   // whole-file rebuild requires. Pruning always offers it, so freed pages are
-  // reclaimed in the same run instead of needing a second command. A dedup
-  // run that rewrote facts forces it: in-place payload rewrites leave
-  // interior page slack the freelist threshold cannot see, so the threshold
-  // under-reports exactly when this action reclaims the most.
-  if (options.vacuum || options.full || options.prune || options.pruneSuperseded || options.dedupToolContent) {
-    const result = vacuumEventStore(dbPath, { force: options.force || dedupRewroteFacts })
+  // reclaimed in the same run instead of needing a second command.
+  if (options.vacuum || options.full || options.prune || options.pruneSuperseded) {
+    const result = vacuumEventStore(dbPath, { force: options.force })
     output.vacuum = result
     if (!options.json) console.log(formatVacuum(result))
   }
@@ -178,7 +166,6 @@ function parseArgsOrThrow(args: string[]): MaintainOptions {
     prune: false,
     pruneSuperseded: false,
     invalidateQueues: false,
-    dedupToolContent: false,
     vacuum: false,
     buildRequestIndex: false,
     full: false,
@@ -209,9 +196,6 @@ function parseArgsOrThrow(args: string[]): MaintainOptions {
       case "--invalidate-superseded-queues":
         options.invalidateQueues = true
         break
-      case "--dedup-tool-content":
-        options.dedupToolContent = true
-        break
       case "--vacuum":
         options.vacuum = true
         break
@@ -232,7 +216,7 @@ function parseArgsOrThrow(args: string[]): MaintainOptions {
     }
   }
 
-  if (!options.stats && !options.dryRun && !options.prune && !options.pruneSuperseded && !options.invalidateQueues && !options.dedupToolContent && !options.vacuum && !options.buildRequestIndex && !options.full) options.stats = true
+  if (!options.stats && !options.dryRun && !options.prune && !options.pruneSuperseded && !options.invalidateQueues && !options.vacuum && !options.buildRequestIndex && !options.full) options.stats = true
   return options
 }
 
@@ -296,21 +280,6 @@ function formatQueueInvalidation(result: SupersededFactInvalidationResult): stri
   ].join("\n")
 }
 
-function formatDedup(result: ToolContentDedupResult): string {
-  const lines = ["Dedup tool content:"]
-  if (result.sessions.length === 0 && result.skipped.length === 0) {
-    lines.push("  no sessions hold inline tool text over the threshold")
-  }
-  for (const session of result.sessions) {
-    lines.push(`  ${session.sessionId}: rewrote ${session.factsRewritten} fact(s), wrote ${session.contentRowsWritten} content row(s), moved ${formatBytes(session.payloadBytesMoved)} out of payloads`)
-  }
-  for (const session of result.skipped) {
-    lines.push(`  ${session.sessionId}: skipped, left inline (${session.reason})`)
-  }
-  lines.push(`  total: ${result.sessions.length} session(s) converted, ${result.factsRewritten} fact(s) rewritten, ${result.contentRowsWritten} content row(s), ${formatBytes(result.payloadBytesMoved)} moved out of payloads`)
-  return lines.join("\n")
-}
-
 function formatVacuum(result: VacuumResult): string {
   if (!result.storeFound) return `No Flywheel SQLite event store found at ${result.dbPath}`
   if (result.skippedReason) return `Vacuum skipped: ${result.skippedReason}; reclaimable ${formatBytes(result.before.reclaimableBytes)}`
@@ -352,7 +321,6 @@ function usage(): string {
     "      --prune-retired               Delete all rows of retired fact families, then run thresholded vacuum.",
     "      --prune-superseded            Delete rows a newer row of the same live value replaced, as the retention registry declares, and the tool content no remaining fact references, then run thresholded vacuum.",
     "      --invalidate-superseded-queues  Delete workflow-queue facts whose schema versions are no longer registered.",
-    "      --dedup-tool-content          One-time conversion of existing sessions' inline tool text to shared content rows, then a vacuum (forced when facts were rewritten). Safe to re-run (a converted session is a no-op).",
     "      --vacuum                      Run thresholded WAL checkpoint + VACUUM + checkpoint.",
     "      --build-request-index         Build the request-id index that stores created before it lack. Safe to re-run.",
     "      --full                        Run stats, queue invalidation, both prunes, thresholded vacuum, then the request-id index build.",

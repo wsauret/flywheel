@@ -6,8 +6,7 @@
  *  The rewrite is representation only. The semantic authority is the typed
  *  `workspace.facts.migrated` fact the pass appends inside the same
  *  transaction (ARCH-SUBSTRATE-027): it states which pass adopted which fact types over
- *  how many rows, and it is the evidence a racing second start reads to
- *  recognize a pass another process already completed. A pass runs in pages
+ *  how many rows. A pass runs in pages
  *  of bounded size, each one transaction under the write lock that plans,
  *  rewrites, and proves its rows together; a store larger than one page runs
  *  as many pages as it needs instead of refusing to open. A page committed
@@ -28,9 +27,7 @@
  *  watermark and nothing else appended since writes nothing.
  *
  *  This module is the one migration engine. Passes that rewrite versioned
- *  facts call `migrateFactVersions`; a pass with its own repair shape (the
- *  tool-content dedup) composes the exported helpers instead of copying
- *  them. */
+ *  facts call `migrateFactVersions`. */
 
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
@@ -160,7 +157,6 @@ export function migrateFactVersions(dbFile: string, migrationId: string, upgrade
   try {
     db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     if (!tableExists(db, "event")) return { repaired: 0 }
-    retireMigrationLedger(db)
     // Nothing appended since the pass last looked: no scan, no write lock.
     // This is the usual open, so it stays a single read.
     if (headPosition(db) <= checkedThrough(db, migrationId)) return { repaired: 0 }
@@ -268,23 +264,6 @@ function applyRepairs(db: Database, planned: readonly PlannedRepair[]): void {
   }
 }
 
-/** Refuse the pass when the preflight plan and the rows the write lock sees
- *  disagree in count, order, or content. Exported for passes with their own
- *  repair shape; each supplies the row comparison its scope needs. */
-export function requirePlannedScope<Planned, Observed>(
-  planned: readonly Planned[],
-  observed: readonly Observed[],
-  matches: (planned: Planned, observed: Observed) => boolean,
-): void {
-  const sameScope = planned.length === observed.length && planned.every((plan, index) => {
-    const candidate = observed[index]
-    return candidate !== undefined && matches(plan, candidate)
-  })
-  if (!sameScope) {
-    throw new Error(`workspace staged ${observed.length} historical fact(s); the pass planned ${planned.length}`)
-  }
-}
-
 /** Append the typed statement of one completed pass. The caller holds the
  *  pass's transaction, so the statement commits with the rewrites it proves
  *  or not at all. */
@@ -311,9 +290,8 @@ export function recordMigration(
 }
 
 /** The position this pass has looked through, or 0 when it never ran here:
- *  the position of its live checked row. Exported for passes with their own
- *  candidate shape, which record it with `recordChecked`. */
-export function checkedThrough(db: Database, migrationId: string): number {
+ *  the position of its live checked row. */
+function checkedThrough(db: Database, migrationId: string): number {
   return db.query<{ position: number }, { $id: string }>(`
     select position from event indexed by event_aggregate_type_position_idx
     where aggregate_id = '${WORKSPACE_AGGREGATE_ID}'
@@ -332,7 +310,7 @@ function headPosition(db: Database): number {
  *  watermark by its own position, and drop the superseded one, so the family
  *  keeps one live row per pass (replace-latest-keyed). The caller holds the
  *  transaction, so nothing lands between the scan it proves and this row. */
-export function recordChecked(db: Database, migrationId: string): void {
+function recordChecked(db: Database, migrationId: string): void {
   const fact = Schema.decodeUnknownSync(WorkspaceFactsCheckedFactSchema, { onExcessProperty: "error" })({
     type: CHECKED_FACT_TYPE,
     version: 1,
@@ -358,19 +336,6 @@ export function recordChecked(db: Database, migrationId: string): void {
       and position < $position
   `).run({ $id: migrationId, $position: stored.position })
 }
-
-/** Has any run of this pass already committed? A racing second start reads
- *  this after re-selecting zero candidates under the write lock, to tell a
- *  completed pass from rows that changed for an unknown reason. */
-export function migrationRecorded(db: Database, migrationId: string): boolean {
-  return db.query<{ found: number }, { $id: string }>(`
-    select 1 as found from event
-    where type = '${MIGRATED_FACT_TYPE}'
-      and json_extract(payload, '$.migrationId') = $id
-    limit 1
-  `).get({ $id: migrationId }) !== null
-}
-
 
 /** Whether the stored-fact phase has work at this open, and the head it saw. */
 export interface FactPassSettlement {
@@ -463,11 +428,7 @@ export function recordFactPassSettlement(dbFile: string, passes: readonly string
   }
 }
 
-function retireMigrationLedger(db: Database): void {
-  if (tableExists(db, "workspace_migration")) db.exec("drop table if exists workspace_migration")
-}
-
-export function tableExists(db: Database, name: string): boolean {
+function tableExists(db: Database, name: string): boolean {
   return db.query<{ name: string }, { $name: string }>(
     "select name from sqlite_master where type = 'table' and name = $name",
   ).get({ $name: name }) !== null

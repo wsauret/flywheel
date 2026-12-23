@@ -1,4 +1,4 @@
-import type { Database, Statement } from "bun:sqlite"
+import type { Database } from "bun:sqlite"
 
 import { rowToStoredFact, rowToStoredFactTolerant, type EventRow } from "./event-row.js"
 import type { CorruptEventRowError, EventStoreReadSurface, FactQuery, FoldAnchor, FoldScope, InFlightRecord, StoredFact } from "./event-store-types.js"
@@ -184,15 +184,11 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
     "select * from event indexed by event_aggregate_type_position_idx where aggregate_id = $aggregateId and type = $type order by position desc limit 1",
   )
 
-  // Prepared on first resolve, not at surface creation: a read-only connection
-  // to a store no current build has opened writable yet has no tool_content
-  // table, and such a store cannot hold a reference to resolve either.
-  let selectToolContent: Statement<{ content: string } | null, [{ $sessionId: string; $sha256: string }]> | null = null
+  const selectToolContent = db.query<{ content: string }, { $sessionId: string; $sha256: string }>(
+    "select content from tool_content where session_id = $sessionId and sha256 = $sha256",
+  )
 
   function resolveToolContent(sessionId: string, sha256: string): string | null {
-    selectToolContent ??= db.query<{ content: string } | null, { $sessionId: string; $sha256: string }>(
-      "select content from tool_content where session_id = $sessionId and sha256 = $sha256",
-    )
     return selectToolContent.get({ $sessionId: sessionId, $sha256: sha256 })?.content ?? null
   }
 
