@@ -1,0 +1,163 @@
+bench/chat-ab/workflow-authorship/LEDGER.md
+  s_87a060f01c97fa::t_01b6bf7ba44427 51,75
+bench/chat-ab/workflow-authorship/ledger.json
+  s_87a060f01c97fa::t_e25a392037fdec 105,120
+docs/architecture-intent/workflows.md
+  s_87a060f01c97fa::t_915add0549a82c 60
+docs/architecture.md
+  s_87a060f01c97fa::t_24cada5c786111 179-180
+docs/product-intent/agent-methods.md
+  s_87a060f01c97fa::t_97e70f6c93463f 455
+scripts/architecture-allowlist.ts
+  s_87a060f01c97fa::t_d39970e2fd476a 32
+scripts/build-manifest.ts
+  s_87a060f01c97fa::t_51053cf365ca99 5-6,137
+scripts/check-terminology.ts
+  s_87a060f01c97fa::t_4c5799730100a6 63-64
+src/infra/definitions/workflow/workflow-types.ts
+  s_87a060f01c97fa::t_26559c4c5ccdc9 1,46-49,57
+src/infra/parsing/yaml/workflow-yaml.ts
+  s_87a060f01c97fa::t_1de518afe096b0 27,36-40,52-98,109-111,139-146
+src/orchestration/modules/development/benchmark/implement-task/implement-task.ts
+  s_87a060f01c97fa::t_046b18eb2fa743 12
+src/orchestration/modules/workflows/cli/verify.ts
+  s_87a060f01c97fa::t_b7b63de74b3c93 96
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  s_87a060f01c97fa::t_b8aa6b768476aa 301
+src/orchestration/workflow-host/lifecycle/definition-source.ts
+  s_87a060f01c97fa::t_45239a98b4c57a 16-18,29
+src/orchestration/workflow-host/lifecycle/path-workflow.ts
+  s_87a060f01c97fa::t_50c980f4060637 11-12,191,197,201,210-211,224,243,279
+src/workflows/agents/registry.ts
+  s_87a060f01c97fa::t_9b359e3b49abe1 50,55,58,125,150
+src/workflows/context-bundle/context.ts
+  s_87a060f01c97fa::t_039538d408e6ad 578,581,584-585
+src/workflows/control-facts/definition-identity.ts
+  s_87a060f01c97fa::t_1d35f58b0fe9e8 64,127,251-254,258-259,263-264,268-269,273-274,278-279,283-284,289-290,469-470,478,540,550
+src/workflows/control-facts/persona-identity-proofs.ts
+  s_87a060f01c97fa::t_2d95e16a907514 44,279-280
+src/workflows/control-facts/skill-identity-proofs.ts
+  s_87a060f01c97fa::t_b28a96d08bf852 18
+src/workflows/definitions/agent-resolution.ts
+  s_87a060f01c97fa::t_22e97319dbe6fa 76,87
+src/workflows/definitions/authored-repairs.ts
+  s_87a060f01c97fa::t_6255c73b2d816f 1-4,17,45,47,51,56-58,74,76,89-90,94-95,99-100,105-106,108,111,114,128-129,145-146,152-154,156,161,165-168,170-178
+src/workflows/definitions/brief.ts
+  s_87a060f01c97fa::t_58dd5801df19db 2,5,9-10,53,56,107,110-115,123-124,127,131-133,136,141-142,164,166,171,174-189,192-193,203,216,226,231,233,358-362,364,368,371,392
+src/workflows/definitions/definition-assets.ts
+  s_87a060f01c97fa::t_ea2721d75e5633 3-4,6,21-25,27-28,30,33-35
+src/workflows/definitions/definition-provenance-fact-writers.ts
+  s_87a060f01c97fa::t_d6b4038a888bc6 59,126
+src/workflows/definitions/loader.ts
+  s_87a060f01c97fa::t_a1a8bc3262ad5a 4,11-13,19-20,30-31,37-42
+src/workflows/output-contract/grammar.ts
+  s_87a060f01c97fa::t_24eee5699a4109 250,253-264,276-280,284,287,289-299
+src/workflows/provenance/definition-loaded-v8.ts
+  s_87a060f01c97fa::t_c274cf4458e1d0 128
+src/workflows/provenance/definition-provenance-facts.ts
+  s_87a060f01c97fa::t_0cd59a6380e587 48,81-84
+src/workflows/run/declared-agent-records.ts
+  s_87a060f01c97fa::t_70ee44a20a8c1b 25
+src/workflows/schema/definition-records.ts
+  s_87a060f01c97fa::t_dda66074bc5cf2 73
+src/workflows/schema/workflow-schema.ts
+  s_87a060f01c97fa::t_097a2f2a79dd1d 247,558,572,580
+src/workflows/vm/admission/definition-validation.ts
+  s_87a060f01c97fa::t_fa30f1e095cb71 25,47,98,120-126,132,144,168
+src/workflows/vm/admission/workflow-file.ts
+  s_87a060f01c97fa::t_ffeb2c30ea2915 4,6-11,25,27,105,116,132-135,151,214,217-219,243-247,249,255-269,291,293-316,319,322-338,341-342
+src/workflows/vm/host/attempt-runner.ts
+  s_87a060f01c97fa::t_86ece09ab6737f 26,33,211,219,221,244-245,253,257,369,373-374
+src/workflows/vm/host/replay.ts
+  s_87a060f01c97fa::t_046ad55958a570 33,63,119,128,130
+src/workflows/vm/transitions/attempt-continuation.ts
+  s_87a060f01c97fa::t_6c9d894f4a1393 49-50
+src/workflows/vm/transitions/reassessment.ts
+  s_87a060f01c97fa::t_fabbaefa57b017 8,348-350,353-354,411-414,421-422
+tests/fixtures/authored-workflows/phase-grammar/described-review.workflow.yaml
+  s_87a060f01c97fa::t_7be5c57232f92e 1
+tests/fixtures/authored-workflows/phase-grammar/fix-and-review.workflow.yaml
+  s_87a060f01c97fa::t_433be352c395ab 1-2
+tests/helpers/implementation-plan.ts
+  s_87a060f01c97fa::t_b358af171633a5 2
+tests/helpers/project-definitions.ts
+  s_87a060f01c97fa::t_a5875434602fd9 113-114,116,119
+tests/helpers/skill-fixtures.ts
+  s_87a060f01c97fa::t_f60b43df491435 8,15-16,125
+tests/helpers/workflow-files.ts
+  s_87a060f01c97fa::t_4f58aa280ab262 6,13,18,26,33,37,39-40
+tests/unit/bench/harbor-answer-key-workflow.test.ts
+  s_87a060f01c97fa::t_82dcbb92616a0d 13
+tests/unit/bench/workflow-authorship-fixtures.test.ts
+  s_87a060f01c97fa::t_1e6a2689e6b7b0 61
+tests/unit/cli/workflow-verify.test.ts
+  s_87a060f01c97fa::t_431802854a2985 168-196
+tests/unit/orchestration/agent-runtime/agent-loader.test.ts
+  s_87a060f01c97fa::t_0e5259a698fd19 70,72,74,76-77
+tests/unit/orchestration/agent-runtime/tools/definitions/workflow-tool.test.ts
+  s_87a060f01c97fa::t_2d1a1bb89a0b18 220,224
+tests/unit/orchestration/agent-runtime/tools/sessions/tools-handoff.test.ts
+  s_87a060f01c97fa::t_cff41ff3ed33d6 17
+tests/unit/orchestration/workflow-host/lifecycle/path-workflow.test.ts
+  s_87a060f01c97fa::t_b8514fedf98c42 124,126,263,283,302-304,306-315,318,320-344,388-392,467,469,472
+tests/unit/orchestration/workflow-host/lifecycle/workflow-admission.test.ts
+  s_87a060f01c97fa::t_426056ad40607f 254,257,259
+tests/unit/orchestration/workflow-host/path-workflow-map-lists.test.ts
+  s_87a060f01c97fa::t_b7a9cbbdf10db5 101
+tests/unit/orchestration/workflow-host/workflow-controller-path-launch.test.ts
+  s_87a060f01c97fa::t_d15fa3af13fa9d 109,111-112,114,117,119
+tests/unit/orchestration/workflow-host/workflow-controller.test.ts
+  s_87a060f01c97fa::t_945be08f1ce860 2,213
+tests/unit/orchestration/workflow-host/workflow-launch-required-skills.test.ts
+  s_87a060f01c97fa::t_61ad55ae5aa4fc 71
+tests/unit/workflows/definitions/definition-assets.test.ts
+  s_87a060f01c97fa::t_280c08b9ed82b4 1,3-4,7-8,10-11,14-16,22-25,27-28,34-43,45-46,48-52,55-57
+tests/unit/workflows/definitions/definition-loader.test.ts
+  s_87a060f01c97fa::t_46482f4212614c 194,234-239,243-244,260-265,268,279,282,285
+tests/unit/workflows/definitions/definition-provenance-store.test.ts
+  s_87a060f01c97fa::t_d2e8444b874898 15,119,152-184,343-344
+tests/unit/workflows/queue/pipeline-audit.test.ts
+  s_87a060f01c97fa::t_9152d25f5da1bb 116
+tests/unit/workflows/vm/attempt-runner-test-support.ts
+  s_87a060f01c97fa::t_4dd5d484d916d6 88-94,96-98,103-104,107-112,118-121
+tests/unit/workflows/vm/compile/compile.test.ts
+  s_87a060f01c97fa::t_443b78b3b34a0b 48-57
+tests/unit/workflows/vm/compile/verifier-authored.test.ts
+  s_87a060f01c97fa::t_35bae4a740ee3b 249
+tests/unit/workflows/vm/facts/definition-identity.test.ts
+  s_87a060f01c97fa::t_123e3f2a378ea9 306-313
+tests/unit/workflows/vm/historical-replay.test.ts
+  s_87a060f01c97fa::t_f3773dc85e3faa 16-17,32-41,319-335,338,340-346,348,350-362,408,452-453
+tests/unit/workflows/vm/host/attempt-runner.test.ts
+  s_87a060f01c97fa::t_8f5a84deb868cd 18,25-26,29-30,44,93,96,102-105,114-115,120,125-127,135,153,155,157,159,166,168,216-217,226,230
+tests/unit/workflows/vm/host/replay.test.ts
+  s_87a060f01c97fa::t_4fee5c432eecc7 22,230-232,234,237-238
+tests/unit/workflows/vm/launch-atomicity.test.ts
+  s_87a060f01c97fa::t_dfcaf28b0d9843 57,203,239
+tests/unit/workflows/vm/machine-recovery.test.ts
+  s_87a060f01c97fa::t_1e8116571b0dc6 33
+tests/unit/workflows/vm/reassessment-contract.test.ts
+  s_87a060f01c97fa::t_877192468c2739 4-5,72-73,85,90-95,99
+tests/unit/workflows/vm/recovery-atomicity.test.ts
+  s_87a060f01c97fa::t_138689194d82a3 189,502,516,538
+tests/unit/workflows/vm/recovery/workflow-completion.test.ts
+  s_87a060f01c97fa::t_040c951dbcab2c 229
+tests/unit/workflows/vm/rehydration.test.ts
+  s_87a060f01c97fa::t_cca074809e80a6 347-348,352-358,376
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a571249e48b5e1d182f39f672aa6aeff0b9dea57",
+  "prompts": {},
+  "sessions": {
+    "s_87a060f01c97fa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b3aae68a-2a75-4d19-8405-c16469cb4179",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
