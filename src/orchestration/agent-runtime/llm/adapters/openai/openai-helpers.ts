@@ -3,6 +3,7 @@ import type {
   ResponseCreateParamsStreaming,
   ResponseStreamEvent,
 } from "openai/resources/responses/responses.js";
+import type { ServedTier } from "../../../../../infra/providers/llm/models/llm-helpers.js";
 import type { ReasoningEffort as OpenAIReasoningEffort } from "openai/resources/shared.js";
 import type { AccessProviderId } from "../../../../../infra/providers/llm/access/access-provider.js";
 import type { ModelInfo, ReasoningEffort } from "../../../../../infra/providers/llm/models/models.js";
@@ -13,7 +14,7 @@ import { ChatGptAdapterTransportError } from "./chatgpt-adapter/types.js";
 import { classifyQuotaError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, OutputLengthExceededError, ProviderRequestValidationError, QUOTA_CODES, QuotaCoordinationError, QuotaExhaustedError } from "../../errors.js";
 import type { CompletedStopReason } from "../../../../../infra/providers/llm/conversation/messages.js";
 import { clampReasoningEffort, openAIReasoningEffort, type ReasoningEffortTier, supportsAdaptiveEffort, supportsReasoningOff } from "../../../../../infra/providers/llm/models/model-compat.js";
-import { applyOpenAIResponsesOptions, openAIReasoningSummary } from "./openai-options.js";
+import { applyOpenAIResponsesOptions, openAIReasoningSummary, openAIRequestServiceTier } from "./openai-options.js";
 import { clampOpenAIPromptCacheKey } from "./openai-prompt-cache.js";
 import { cacheWriteTokens } from "./openai-usage-normalization.js";
 import { getRetryAfterMs, isTransientNetworkError, normalizeProviderAttemptFailure } from "../../stream/provider-failure.js";
@@ -251,6 +252,7 @@ export function buildOpenAIParams(
     hasTools: (tools?.length ?? 0) > 0,
     isChatGPT,
     providerOptions: options.providerOptions,
+    serviceTier: openAIRequestServiceTier(options, info, isChatGPT),
   });
   return params;
 }
@@ -269,8 +271,11 @@ export async function createOpenAIStream(
 
 type OpenAIResponseWithUsage = Extract<ResponseStreamEvent, { type: "response.completed" | "response.incomplete" }>["response"];
 
+/** Maps the tier that a response reports to the tier that OpenAI billed (`openAIServedTier`). */
+type ServedTierReader = (reported: string | undefined) => ServedTier | undefined;
+
 // `prompt_cache_options` is read as unknown: the SDK does not declare it on responses.
-export function* handleOpenAIUsage(response: Pick<OpenAIResponseWithUsage, "usage"> & { prompt_cache_options?: unknown }): Generator<ProviderStreamEvent> {
+export function* handleOpenAIUsage(response: Pick<OpenAIResponseWithUsage, "usage" | "service_tier"> & { prompt_cache_options?: unknown }, servedTierOf: ServedTierReader): Generator<ProviderStreamEvent> {
   if (!response.usage) return;
   // A gateway that omits the cache detail did not report cache reads; that is unknown, not zero.
   const cachedTokens = response.usage.input_tokens_details?.cached_tokens ?? null;
@@ -278,6 +283,7 @@ export function* handleOpenAIUsage(response: Pick<OpenAIResponseWithUsage, "usag
   // OpenAI and gateways can report cache writes on this extension field.
   const cacheWrite = cacheWriteTokens(response.usage.input_tokens_details);
   const cacheCreateTokens = typeof cacheWrite === "number" ? cacheWrite : 0;
+  const servedTier = servedTierOf(response.service_tier ?? undefined);
   yield {
     kind: "usage",
     // Every caller passes a terminal response: completed, incomplete, or failed.
@@ -288,6 +294,7 @@ export function* handleOpenAIUsage(response: Pick<OpenAIResponseWithUsage, "usag
     cacheCreateTokens,
     reasoningTokens,
     cacheRetentionMs: promptCacheTtlMs(response.prompt_cache_options),
+    ...(servedTier === undefined ? {} : { servedTier }),
   } as const;
 }
 
@@ -333,15 +340,10 @@ export function* handleOpenAICompleted(
   event: Extract<ResponseStreamEvent, { type: "response.completed" | "response.incomplete" }>,
   yieldReasoningItem: (item: { type?: string }, outputIndex: number) => Generator<ProviderStreamEvent>,
   model: string,
-  /** Callback to capture the response's actual service tier for cost accounting.
-   *  OpenAI may serve a lower tier than requested, and pricing reflects the
-   *  served tier, not the requested one. */
-  onServiceTier?: (tier: string | undefined) => void,
+  servedTierOf: ServedTierReader,
 ): Generator<ProviderStreamEvent> {
   const response = event.response;
-  const tier = response?.service_tier;
-  onServiceTier?.(typeof tier === "string" ? tier : undefined);
-  yield* handleOpenAIUsage(response);
+  yield* handleOpenAIUsage(response, servedTierOf);
   recordInputTransformations(response, model);
 
   for (const [outputIndex, item] of (response?.output ?? []).entries()) yield* yieldReasoningItem(item, outputIndex);

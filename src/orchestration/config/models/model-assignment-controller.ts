@@ -10,11 +10,14 @@ import type {
   ModelAssignmentRow,
   ModelOptionRow,
   ModelSelectionSlot,
+  RuntimeSaveModelEffortMutation,
 } from "../../../protocol/auth/model-assignment-protocol-types.js";
 import type { ModelConfigDeps, ModelPickerConfigDeps } from "./model-assignment-types.js";
 import type { FlywheelConfig } from "../schema/schema.js";
 import {
+  authoredSlotSetting,
   coerceEffort,
+  inheritsAssignment,
   listEffortOptionsForSlot,
   listModelAssignments,
   listModelOptionsForSlot,
@@ -23,8 +26,7 @@ import {
   resolveModelAssignment,
 } from "./model-assignments.js";
 import { saveModelAssignment } from "./model-selection.js";
-import { isBriefSlot, roleSlot, slotLabel, type AgentPersonaRoles } from "./role-selection.js";
-import { parentRoleId } from "../roles.js";
+import { roleSlot, slotLabel, type AgentPersonaRoles } from "./role-selection.js";
 import type { RoleSettingEntry as RoleAssignmentEntry, RoleSettings, RoleAssignments, RoleAssignmentSnapshot } from "../../session/metadata/schemas.js";
 import { ensureSessionRoleSnapshot, captureRoleAssignments, withInheritedRoles } from "./session-role-resolver.js";
 import { briefRoleId, isProfileModelRole, parseBriefRoleId } from "../../../protocol/auth/brief-role-id.js";
@@ -80,17 +82,31 @@ interface SaveEffortResult {
   label: string;
 }
 
-interface ModelAssignmentController {
+type SpeedChoice = NonNullable<RuntimeSaveModelEffortMutation["speed"]>;
+
+const speedField = (speed: SpeedChoice | undefined) => speed === "fast" ? { speed } : {};
+
+export interface ModelAssignmentController {
   loadAssignments(slots: readonly ModelSelectionSlot[]): Promise<readonly ModelAssignmentRow[]>;
   listModelOptions(slot: ModelSelectionSlot): Promise<readonly ModelOptionRow[]>;
   listEffortOptions(slot: ModelSelectionSlot, model: string | null): Promise<readonly EffortOptionRow[]>;
-  /** A save that writes the profile config refuses an `expected` entry that the file no longer holds. */
-  saveEffort(slot: ModelSelectionSlot, model: string | null, effort: ModelAssignmentPatch["effort"], expected: ModelAssignmentExpected): Promise<SaveEffortResult>;
+  /** A save that writes the profile config refuses an `expected` entry that the file no longer holds. An absent
+   *  `speed` keeps the seat's speed (PI-MODEL-106), and a seat that returns to what it inherits keeps none. */
+  saveEffort(slot: ModelSelectionSlot, model: string | null, effort: ModelAssignmentPatch["effort"], expected: ModelAssignmentExpected, speed?: SpeedChoice): Promise<SaveEffortResult>;
+  /** Saves the seat's speed alone. The seat keeps the model and effort that were authored for it, so a seat that nobody
+   *  set one for keeps following what it inherits. A write of the profile config refuses a stale `expected` entry. */
+  saveSpeed(slot: ModelSelectionSlot, speed: SpeedChoice, expected: ModelAssignmentExpected): Promise<SaveEffortResult>;
   /** Resets roles to their detected defaults and answers for `slots`. A reset of the profile config clears only the
    *  roles of `slots` that `resets` names, and refuses it when one of them no longer holds its `expected` entry (a
    *  role that `expected` does not name is expected to hold none). A reset of a session snapshot clears every role
    *  that `resets` names and compares nothing. A role that `resets` does not name keeps its saved value. */
   resetDefaults(slots: readonly ModelSelectionSlot[], resets: (roleId: string) => boolean, expected: { readonly [roleId: string]: ModelAssignmentExpected }): Promise<readonly ModelAssignmentRow[]>;
+}
+
+/** A controller of one session's own seats, which can also switch a seat's speed. */
+export interface SessionModelAssignmentController extends ModelAssignmentController {
+  /** Turns Fast on for the seat, or off when it is on, as `saveSpeed` does, and answers the new choice. */
+  toggleSpeed(slot: ModelSelectionSlot): Promise<SpeedChoice>;
 }
 
 export function createModelAssignmentController(
@@ -99,6 +115,11 @@ export function createModelAssignmentController(
   const scope = deps.scope ?? { kind: "defaults" };
   if (scope.kind === "defaults") return createDefaultsController(deps);
   if (scope.kind === "workflow") return createWorkflowRunController(scope, deps);
+  return createSessionModelAssignmentController({ ...deps, scope });
+}
+
+export function createSessionModelAssignmentController(deps: ModelAssignmentControllerDeps & { readonly scope: Extract<AssignmentScope, { kind: "session" | "workflow-agent" }> }): SessionModelAssignmentController {
+  const { scope } = deps;
   return createSessionController(scope.sessionId, scope.roleCaptureStore, deps, scope.kind === "workflow-agent" ? scope : undefined);
 }
 
@@ -121,6 +142,14 @@ function createDefaultsController(deps: ModelAssignmentControllerDeps): ModelAss
     return rows.map((row, index) => ({ ...row, slot: slots[index] ?? row.slot }));
   }
 
+  const refuseBriefDefault = (slot: ModelSelectionSlot): void => {
+    if (slot.roleId.startsWith("brief.")) {
+      throw new PerBriefDefaultsRetiredError({
+        message: "Per-brief defaults are retired. Set the Workflow Agent default, or set this agent's model in its workflow session.",
+      });
+    }
+  };
+
   return {
     loadAssignments,
     async listModelOptions(slot) {
@@ -129,16 +158,13 @@ function createDefaultsController(deps: ModelAssignmentControllerDeps): ModelAss
     async listEffortOptions(slot, model) {
       return (await listEffortOptionsForSlot(seatOf(slot), model, configDeps)).map((row) => ({ ...row, slot }));
     },
-    async saveEffort(requested, model, effort, expected) {
-      if (requested.roleId.startsWith("brief.")) {
-        throw new PerBriefDefaultsRetiredError({
-          message: "Per-brief defaults are retired. Set the Workflow Agent default, or set this agent's model in its workflow session.",
-        });
-      }
-      const slot = seatOf(requested);
-      await saveModelAssignment(slot, normalizeAssignmentPatch({ model, effort }), expected, configDeps);
-      await deps.afterGlobalConfigWrite?.();
-      return { label: slotLabel(slot) };
+    async saveEffort(slot, model, effort, expected, speed) {
+      refuseBriefDefault(slot);
+      return writeProfileRole(slot, profilePatch(slot, model, effort, speed, expected, configDeps), expected, deps);
+    },
+    async saveSpeed(slot, speed, expected) {
+      refuseBriefDefault(slot);
+      return writeProfileRole(slot, speedPatch(speed), expected, deps);
     },
     async resetDefaults(slots, resets, expected) {
       await resetRoleAssignmentsToDetectedDefaults(configDeps, slots.filter((slot) => resets(slot.roleId)), expected);
@@ -148,12 +174,30 @@ function createDefaultsController(deps: ModelAssignmentControllerDeps): ModelAss
   };
 }
 
+/** Writes one role of the profile config and publishes the change. */
+async function writeProfileRole(slot: ModelSelectionSlot, patch: ModelAssignmentPatch, expected: ModelAssignmentExpected, { configDeps, afterGlobalConfigWrite }: ModelAssignmentControllerDeps): Promise<SaveEffortResult> {
+  await saveModelAssignment(slot, patch, expected, configDeps);
+  await afterGlobalConfigWrite?.();
+  return { label: slotLabel(slot) };
+}
+
+const speedPatch = (speed: SpeedChoice): ModelAssignmentPatch => ({ speed: speed === "fast" ? speed : null });
+
+/** One save of the profile config as the fields it changes. An entry that exists keeps its speed untouched. A new entry
+ *  masks what the seat inherited, so it takes that speed with it. */
+function profilePatch(slot: ModelSelectionSlot, model: string | null, effort: ModelAssignmentPatch["effort"], speed: SpeedChoice | undefined, expected: ModelAssignmentExpected, configDeps: ModelConfigDeps): ModelAssignmentPatch {
+  const patch = normalizeAssignmentPatch({ model, effort });
+  if (model === null && effort == null && inheritsAssignment(slot)) return { ...patch, speed: null };
+  if (speed !== undefined) return { ...patch, ...speedPatch(speed) };
+  return expected.kind === "absent" ? { ...patch, ...speedField(authoredSlotSetting(slot, configDeps).speed) } : patch;
+}
+
 function createSessionController(
   sessionId: string,
   roleCaptureStore: RoleCaptureStore,
   deps: ModelAssignmentControllerDeps,
   run?: { readonly inheritedRoles?: RoleAssignmentSnapshot; readonly personas: AgentPersonaRoles },
-): ModelAssignmentController {
+): SessionModelAssignmentController {
   const { configDeps } = deps;
   const inheritedRoles = run?.inheritedRoles;
   // One auth snapshot for this controller's life, resolved on first use: every
@@ -163,14 +207,18 @@ function createSessionController(
   const auth = configDeps.auth
     ? Promise.resolve(configDeps.auth)
     : resolveAuthContext({ authDir: authDirectory, resolveKey: configDeps.resolveKey, credentialProviderIds: installedCredentialProviderIds(), credentialSlotClassifier: credentialSlotClassifier(configDeps.moduleSelection()) });
-  const readSnapshot = async (): Promise<RoleAssignmentSnapshot> => {
+  const readOwn = async (): Promise<RoleAssignmentSnapshot> => {
     const transient = await ensureSessionRoleSnapshot({
       manager: roleCaptureStore,
       sessionId,
     });
-    const snapshot = (await roleCaptureStore.read(sessionId))?.roleAssignments ?? { defaults: {}, overrides: transient };
-    return inheritedRoles ? withInheritedRoles(inheritedRoles, snapshot) : snapshot;
+    return (await roleCaptureStore.read(sessionId))?.roleAssignments ?? { defaults: {}, overrides: transient };
   };
+  /** The session's settings over those of its run. */
+  const overRun = (own: RoleAssignmentSnapshot): RoleAssignmentSnapshot => inheritedRoles ? withInheritedRoles(inheritedRoles, own) : own;
+  const readSnapshot = async (): Promise<RoleAssignmentSnapshot> => overRun(await readOwn());
+  /** A session holds no entry of its own for a profile model role, so its saves write the profile config. */
+  const savesToProfile = (slot: ModelSelectionSlot): boolean => isProfileModelRole(slot.roleId) && !inheritedRoles;
 
   async function snapshotConfigDeps(
     roleAssignments: RoleAssignmentSnapshot,
@@ -191,24 +239,42 @@ function createSessionController(
     return listModelAssignments(await snapshotConfigDeps(snapshot, slots));
   }
 
+  const authoredSpeed = async (slot: ModelSelectionSlot, own: RoleAssignmentSnapshot) => authoredSlotSetting(slot, await snapshotConfigDeps(overRun(own))).speed;
+
+  /** Sets the speed in the session's own entry of the seat, and copies nothing that the seat inherits into it. */
+  async function setSpeed(slot: ModelSelectionSlot, speed: SpeedChoice): Promise<void> {
+    const own = await readOwn();
+    const { [slot.roleId]: entry, ...others } = own.overrides;
+    const { speed: _replaced, ...kept } = entry ?? {};
+    // An entry that held Fast alone goes, unless an empty one must hide an inherited Fast.
+    if (speed === "standard" && Object.keys(kept).length === 0 && await authoredSpeed(slot, { ...own, overrides: others }) === undefined) {
+      await roleCaptureStore.removeRoleAssignment(sessionId, slot.roleId);
+    } else await roleCaptureStore.updateRoleAssignment(sessionId, slot.roleId, { ...kept, ...speedField(speed) });
+  }
+
   return {
     loadAssignments,
+    async toggleSpeed(slot) {
+      const speed = await authoredSpeed(slot, await readOwn()) === undefined ? "fast" : "standard";
+      await setSpeed(slot, speed);
+      return speed;
+    },
+    async saveSpeed(slot, speed, expected) {
+      if (savesToProfile(slot)) return writeProfileRole(slot, speedPatch(speed), expected, deps);
+      await setSpeed(slot, speed);
+      return { label: slotLabel(slot) };
+    },
     async listModelOptions(slot) {
       return listModelOptionsForSlot(slot, await snapshotConfigDeps(await readSnapshot()));
     },
     async listEffortOptions(slot, model) {
       return listEffortOptionsForSlot(slot, model, await snapshotConfigDeps(await readSnapshot()));
     },
-    async saveEffort(requested, model, effort, expected) {
+    async saveEffort(slot, model, effort, expected, speed) {
       const snapshot = await readSnapshot();
-      if (isProfileModelRole(requested.roleId) && !inheritedRoles) {
-        await saveModelAssignment(requested, normalizeAssignmentPatch({ model, effort }), expected, configDeps);
-        await deps.afterGlobalConfigWrite?.();
-        return { label: slotLabel(requested) };
-      }
-      const slot = requested;
+      if (savesToProfile(slot)) return writeProfileRole(slot, profilePatch(slot, model, effort, speed, expected, configDeps), expected, deps);
       if (model === null) {
-        if (inheritedRoles || isBriefSlot(slot) || parentRoleId(slot.roleId)) {
+        if (inheritedRoles || inheritsAssignment(slot)) {
           await roleCaptureStore.removeRoleAssignment(sessionId, slot.roleId);
           return { label: slotLabel(slot) };
         }
@@ -218,15 +284,16 @@ function createSessionController(
       // Effort-only change (same model): keep the existing provider request
       // options; the user configured them for this model, and an effort edit
       // is not a request to drop them. A model change starts clean.
+      const scoped = await snapshotConfigDeps(snapshot);
       const saved = snapshot.overrides[slot.roleId] ?? snapshot.defaults[slot.roleId];
-      const existing = saved?.model === model ? saved : await resolveModelAssignment(slot, await snapshotConfigDeps(snapshot));
+      const existing = saved?.model === model ? saved : await resolveModelAssignment(slot, scoped);
       const carried = existing?.model === model && existing.providerOptions
         ? { providerOptions: existing.providerOptions }
         : {};
       await roleCaptureStore.updateRoleAssignment(
         sessionId,
         slot.roleId,
-        { model, effort, ...carried },
+        { model, effort, ...speedField(speed ?? authoredSlotSetting(slot, scoped).speed), ...carried },
       );
       return { label: slotLabel(slot) };
     },
@@ -265,7 +332,7 @@ function createWorkflowRunController(
       const chosen = overrides[slot.roleId];
       if (row !== undefined) return [{ ...row, label: recordLabel(slot), modelSource: chosen === undefined ? "default" : "explicit" }];
       return chosen?.model === undefined ? [] : [{
-        slot, label: recordLabel(slot), model: chosen.model, effort: coerceEffort(chosen.effort),
+        slot, label: recordLabel(slot), model: chosen.model, effort: coerceEffort(chosen.effort), ...speedField(chosen.speed),
         modelSource: "explicit", matchesInheritedPair: false, configured: { kind: "absent" },
       }];
     });
@@ -273,8 +340,12 @@ function createWorkflowRunController(
   return {
     ...seats,
     loadAssignments,
-    async saveEffort(slot, model, effort, expected) {
-      await seats.saveEffort(slot, model, effort, expected);
+    async saveEffort(slot, model, effort, expected, speed) {
+      await seats.saveEffort(slot, model, effort, expected, speed);
+      return { label: recordLabel(slot) };
+    },
+    async saveSpeed(slot, speed, expected) {
+      await seats.saveSpeed(slot, speed, expected);
       return { label: recordLabel(slot) };
     },
     async resetDefaults(slots, resets) {

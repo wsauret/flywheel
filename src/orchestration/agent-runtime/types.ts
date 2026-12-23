@@ -7,6 +7,7 @@ import type { ModelFamily } from "../../infra/providers/llm/models/model-family.
 import type { ProviderErrorCopy, ProviderRecovery, RequestFault } from "../../infra/providers/llm/errors/provider-error-copy.js";
 import type { UnservedModel } from "./llm/errors.js";
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js";
+import type { ModelSpeed } from "../../infra/providers/llm/models/model-speed.js";
 import type { UsageEntry } from "../../infra/providers/llm/usage/usage-entry.js";
 import type { RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js";
 import type { ConnectionState } from "../../infra/substrate/events/output-blocks.js";
@@ -66,6 +67,7 @@ export interface RequestRoleSelection {
   readonly model?: string;
   readonly effort?: string;
   readonly providerOptions?: ProviderRequestOptions;
+  readonly speed?: ModelSpeed;
   readonly setting?: RoleSettingEntry & { readonly defaultEffort?: string };
   /** The job already chose its pair. Only providers of this model can serve it. */
   readonly fixedModel?: boolean;
@@ -286,6 +288,8 @@ interface AgentBaseOptions {
    *  its runs. Absent: each run holds its own. */
   roleHold?: RoleHold;
   providerOptions?: ProviderRequestOptions;
+  /** The speed of a call without live roles. */
+  speed?: ModelSpeed;
   /** The recorded brief of an unattended agent, which every reset opening restates. */
   standingBrief?: () => Promise<import("../session/conversation/tree/brief-entry.js").StandingBrief | undefined>;
   /** Token cap for proactive compaction before ratio-based context pressure.

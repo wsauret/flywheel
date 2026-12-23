@@ -105,7 +105,7 @@ export type RequestInputsUse =
 export type RequestInputs = Pick<AgentLoopOptions,
   | "client" | "initialPlannedAttempt" | "initialInteractionProfile" | "tools" | "systemPrompt" | "turnReminders" | "onContextReset"
   | "initialRequestContext" | "executionCwd" | "currentExecutionCwd" | "seed" | "persistence" | "reasoningEffort"
-  | "providerOptions" | "cacheRetention" | "providerSessionKey" | "promptCacheKey" | "sessionId" | "conversationId"
+  | "providerOptions" | "speed" | "cacheRetention" | "providerSessionKey" | "promptCacheKey" | "sessionId" | "conversationId"
   | "sessionEventStore" | "sessionEventReader" | "artifactScopeId">;
 
 interface AssembledRequestInputs {
@@ -468,6 +468,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
     const selected = options.requestSelection ? await options.requestSelection(roles) : {
       model: options.model,
       effort: typeof options.effort === "function" ? await options.effort() : options.effort,
+      speed: options.speed,
       providerOptions: options.providerOptions,
     };
     return { ...selected, effort: mapEffort(selected.effort), capture: { runtime, connection } };
@@ -491,8 +492,8 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
     const held = picks ? await heldPick(pickSetting) : undefined;
     const resolved = capture && options.requestSelection
       ? await resolveCapturedRole(roleId, held === undefined
-        ? { model: setting.model, effort: setting.effort, provider_options: setting.providerOptions, defaultEffort: authored.setting?.defaultEffort, fixedModel: authored.fixedModel }
-        : { model: held.model, effort: held.effort, provider_options: setting.providerOptions, fixedModel: true },
+        ? { model: setting.model, effort: setting.effort, speed: setting.speed, provider_options: setting.providerOptions, defaultEffort: authored.setting?.defaultEffort, fixedModel: authored.fixedModel }
+        : { model: held.model, effort: held.effort, speed: setting.speed, provider_options: setting.providerOptions, fixedModel: true },
       { selection: capture.providers.selection, connection: capture.connection, eligibility: capture.eligibility, allowTrainingRoutes: runtimeConfig.allowTrainingRoutes }, options.userDataRoot)
       : undefined;
     if (resolved && (resolved.kind === "access-pending" || resolved.kind === "no-selection")) throw new ModelUnavailable({
@@ -506,7 +507,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
     }
     if (resolved?.kind === "unserved") throw notOfferedFailure(options, resolved.role.model, resolved.listed, authored.fixedModel);
     const selection = resolved?.kind === "selected" ? { ...resolved.role, effort: mapEffort(resolved.role.effort) } : authored;
-    const { model, providerOptions } = selection;
+    const { model, providerOptions, speed } = selection;
     if (!model) throw new ModelUnavailable({ missing: "provider", message: "The active profile has no reachable model." });
     const capturedCreateLLMClient = resolved?.kind === "selected" && capture
       ? capture.admit(new Map([[model, resolved.plan]])).createLLMClient
@@ -525,7 +526,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
     // built on, so this request admits on its own capture of each, the one that its role selection read.
     const admittedRequest = await client.admitRequest(capture === undefined ? undefined : { eligibility: capture.eligibility, allowTrainingRoutes: runtimeConfig.allowTrainingRoutes, requestAdmission: capture.requestAdmission });
     const plannedAttempt = await admittedRequest.plannedAttempt(providerOptions);
-    const mainRoute = modelRequestRoute(client, providerOptions);
+    const mainRoute = modelRequestRoute(client, providerOptions, speed);
     return {
       mainRoute,
       plannedAttempt,
@@ -622,6 +623,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
               model: requestClient.model,
               modelFamily: requestClient.modelFamily,
               ...(providerRuntime?.role?.effort ? { effort: providerRuntime.role.effort } : {}),
+              ...(providerRuntime?.mainRoute.speed ? { speed: providerRuntime.mainRoute.speed } : {}),
               ...(providerRuntime?.mainRoute.providerOptions ? { providerOptions: providerRuntime.mainRoute.providerOptions } : {}),
               ...(requestPlan.availableModels ? { availableModels: requestPlan.availableModels } : {}),
             },
@@ -745,6 +747,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
           persistence,
           reasoningEffort: async () => mapEffort(typeof options.effort === "function" ? await options.effort() : options.effort),
           providerOptions: options.providerOptions,
+          speed: options.speed,
           cacheRetention: defaultCacheRetention(options.purpose),
           providerSessionKey: conversation.providerSessionKey,
           artifactScopeId: conversation.artifactScopeId,

@@ -166,13 +166,18 @@ function roleTables(config: UnknownObject): Array<{ readonly path: readonly stri
 }
 
 function hasConfigPath(parsed: ParsedToml, path: readonly string[]): boolean {
+  const field = path.at(-1);
+  const table = configTable(parsed, path.slice(0, -1));
+  return field !== undefined && table !== undefined && field in table;
+}
+
+function configTable(parsed: ParsedToml, path: readonly string[]): UnknownObject | undefined {
   let node: unknown = parsed;
-  for (const segment of path.slice(0, -1)) {
-    if (!isRecord(node)) return false;
+  for (const segment of path) {
+    if (!isRecord(node)) return undefined;
     node = node[segment];
   }
-  const field = path.at(-1);
-  return field !== undefined && isRecord(node) && field in node;
+  return isRecord(node) ? node : undefined;
 }
 
 function configValueAtPath(config: ParsedToml, path: readonly string[]): TomlValue | undefined {
@@ -208,7 +213,7 @@ export function updateModelAssignments(
   }, options));
 }
 
-/** The role's model and effort in one profile of a decoded config. A row that a
+/** The role's model, effort, and speed in one profile of a decoded config. A row that a
  *  client shows carries this value of the published config, and a write of the
  *  role compares it with this value of the fresh bytes, so both sides read the
  *  one decode. */
@@ -216,12 +221,14 @@ export function configuredRoleAssignment(config: FlywheelConfig, profileId: stri
   const role = config.profiles[profileId]?.roles[roleId];
   const model = role?.model ?? null;
   const effort = role?.effort ?? null;
-  return model === null && effort === null ? { kind: "absent" } : { kind: "value", value: { model, effort } };
+  const speed = role?.speed;
+  return model === null && effort === null && speed === undefined ? { kind: "absent" }
+    : { kind: "value", value: { model, effort, ...(speed === undefined ? {} : { speed }) } };
 }
 
 function sameExpectation(actual: ModelAssignmentExpected, expected: ModelAssignmentExpected): boolean {
   if (actual.kind === "absent" || expected.kind === "absent") return actual.kind === expected.kind;
-  return actual.value.model === expected.value.model && actual.value.effort === expected.value.effort;
+  return actual.value.model === expected.value.model && actual.value.effort === expected.value.effort && actual.value.speed === expected.value.speed;
 }
 
 /** Commits one persisted setting, named by its definition id, at the path its
@@ -308,6 +315,10 @@ function resolveConfigRoot(): string {
 
 
 
+/** The role fields that an assignment owns. A patch that clears the model removes the whole role, its provider options
+ *  included, unless one of these fields stays. Any other patch removes the role only when it leaves it empty. */
+const ASSIGNMENT_FIELDS = ["model", "effort", "speed"] as const;
+
 function patchModelAssignment(source: string, slot: ModelSelectionSlot, patch: ModelAssignmentPatch, profileId: string): string {
   const path = ["profiles", profileId, "roles", slot.roleId];
   if (!hasConfigPath(Bun.TOML.parse(source), path)) {
@@ -323,18 +334,16 @@ function patchModelAssignment(source: string, slot: ModelSelectionSlot, patch: M
   // A role can be authored as dotted assignments without a role header.
   // Update semantic paths so a save does not redefine their TOML table.
   let next = source;
-  for (const field of ["model", "effort"] as const) {
+  for (const field of ASSIGNMENT_FIELDS) {
     const value = patch[field];
     if (value === undefined) continue;
     next = value === null
       ? removeSemanticSubtree(next, [...path, field])
       : upsertSemanticAssignment(next, [...path, field], `"${escapeTomlString(value)}"`);
   }
-  const parsed = Bun.TOML.parse(next);
-  if (!hasConfigPath(parsed, [...path, "model"]) && !hasConfigPath(parsed, [...path, "effort"])) {
-    next = removeSemanticSubtree(next, path);
-  }
-  return next;
+  const role = configTable(Bun.TOML.parse(next), path) ?? {};
+  const kept = patch.model === null ? ASSIGNMENT_FIELDS.filter((field) => field in role) : Object.keys(role);
+  return kept.length === 0 ? removeSemanticSubtree(next, path) : next;
 }
 
 function patchPrunedConfig(source: string, validity: ConfigValidity, profileId: string): string {
@@ -534,10 +543,10 @@ function tomlLiteral(value: TomlValue): string {
 }
 
 function assignmentFieldLines(patch: ModelAssignmentPatch): string[] {
-  const lines: string[] = [];
-  if (patch.model !== undefined && patch.model !== null) lines.push(`model = "${escapeTomlString(patch.model)}"`);
-  if (patch.effort !== undefined && patch.effort !== null) lines.push(`effort = "${escapeTomlString(patch.effort)}"`);
-  return lines;
+  return ASSIGNMENT_FIELDS.flatMap((field) => {
+    const value = patch[field];
+    return value === undefined || value === null ? [] : [`${field} = "${escapeTomlString(value)}"`];
+  });
 }
 
 function isRecord(value: unknown): value is UnknownObject {

@@ -459,6 +459,7 @@ export function createWorkerCallback(
       return {
         purpose: { kind: "workflow-agent", briefScope: { briefId: attempt.briefId }, workflowAttemptId: attempt.id, ...(inheritedIntent === undefined ? {} : { inheritedIntent }) },
         model: selectedModel?.model,
+        speed: selectedModel?.speed,
         providerOptions: selectedModel?.providerOptions,
         proactiveCompactionThreshold: opts.proactiveCompactionThreshold,
         auth,

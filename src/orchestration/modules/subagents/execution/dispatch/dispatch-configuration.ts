@@ -7,12 +7,13 @@ import type { AgentOptions } from "../../../../agent-runtime/types.js";
 interface DispatchModelDependencies {
   parentModel: string;
   parentEffort?: AgentOptions["effort"];
+  parentSpeed?: AgentOptions["speed"];
   parentProviderOptions?: ProviderRequestOptions;
   resolveRoles: RoleResolver;
   briefScope?: BriefScope;
 }
 
-export type ResolvedDispatchModel = { model?: string; effort?: string; providerOptions?: ProviderRequestOptions };
+export type ResolvedDispatchModel = { model?: string; effort?: string; speed?: AgentOptions["speed"]; providerOptions?: ProviderRequestOptions };
 
 export function scopedAgentRegistry(
   agentRegistry: ReadonlyMap<string, AgentDefinition>,
@@ -36,6 +37,7 @@ export async function resolveDispatchModel(
     return {
       model: deps.parentModel,
       effort: typeof deps.parentEffort === "function" ? await deps.parentEffort() : deps.parentEffort,
+      speed: deps.parentSpeed,
       providerOptions: deps.parentProviderOptions,
     };
   }

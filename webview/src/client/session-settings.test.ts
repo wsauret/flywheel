@@ -54,6 +54,26 @@ test("a seat hidden before its read fails stays stale without a background notic
   } finally { seat.dispose() }
 })
 
+test("the seat of a new chat says fast only while its route offers Fast, and keeps the saved speed", async () => {
+  for (const runsFast of [true, undefined]) {
+    const seat = createSeatReading({
+      connection: { query: runtimeQuery({
+        effortOptions: async () => [],
+        modelAssignments: async ({ slots }) => slots.map((slot) => ({
+          slot, label: "Chat", model: "gpt-6", effort: "high" as const, speed: "fast" as const, ...(runsFast ? { runsFast } : {}),
+          modelSource: "explicit" as const, matchesInheritedPair: false, configured: { kind: "absent" as const },
+        })),
+      }) },
+      sessionId: undefined, slot: () => ({ kind: "role", roleId: "chat" }), changed() {},
+    })
+    try {
+      await seat.refresh()
+      assert.equal(seat.seat.seatSpeed, "fast")
+      assert.deepEqual(seat.activeModel, { model: "gpt-6", effort: "high", ...(runsFast ? { runsFast } : {}) })
+    } finally { seat.dispose() }
+  }
+})
+
 test("the shown agent seat follows published selection, keeps its model's effort stops through a re-read, and keeps its session-local picker target", async () => {
   let view: RoleAssignmentView = {
     assignments: { chat: { model: "wrong-chat", effort: "low" } },
@@ -99,6 +119,14 @@ test("the shown agent seat follows published selection, keeps its model's effort
     reads.at(-1)?.answer.resolve(stops("high"))
     await settle()
     assert.deepEqual(seat.seat.seatEfforts.map((entry) => entry.current), [false, true])
+
+    view = { ...view, serving: { ...view.serving!, selection: { model: "edited-model", effort: "high", speed: "fast", runsFast: true } } }
+    notify?.(view)
+    assert.equal(seat.seat.seatSpeed, "fast")
+    reads.at(-1)?.answer.resolve(stops("high"))
+    await settle()
+    assert.equal(seat.seat.seatSpeed, "fast")
+    assert.equal(seat.activeModel?.runsFast, true, "the read of the effort stops keeps the seat's speed")
 
     seat.show(false)
     const count = reads.length

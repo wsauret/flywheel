@@ -12,7 +12,9 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { AsyncEventWriter, AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
 import {
   createModelAssignmentController,
+  createSessionModelAssignmentController,
   loadGlobalDefaultRoles,
+  type ModelAssignmentController,
   type RoleCaptureStore,
   type RunSettingsStore,
 } from "../../../config/models/model-assignment-controller.js"
@@ -48,6 +50,8 @@ export interface RuntimeModelAssignmentService {
   listModelOptions(query: RuntimeModelOptionsQuery): Promise<readonly ModelOptionRow[]>
   listEffortOptions(query: RuntimeEffortOptionsQuery): Promise<readonly EffortOptionRow[]>
   saveEffort(command: RuntimeSaveModelEffortMutation): Promise<RuntimeSaveModelEffortResult>
+  /** Switches Fast for one seat of a session alone, and answers the new choice. */
+  toggleSpeed(sessionId: string, slot: ModelSelectionSlot): Promise<"fast" | "standard">
   resetDefaults(command: RuntimeResetModelAssignmentsMutation): Promise<RuntimeResetModelAssignmentsResult>
   globalDefaultRoles(): Promise<RuntimeGlobalDefaultRolesResult>
   /** Every currently listed model role, with the metadata a client needs to
@@ -161,13 +165,18 @@ export function createRuntimeModelAssignmentService(deps: RuntimeModelAssignment
         afterGlobalConfigWrite: deps.refreshConfig,
       })
     }
+    if (scope.kind === "session") return sessionController(scope)
+    await prepareModelEligibility()
+    return createModelAssignmentController({ scope, configDeps: configDeps(scope), afterGlobalConfigWrite: deps.refreshConfig })
+  }
+  const sessionController = async (scope: Extract<RuntimeModelAssignmentScope, { kind: "session" }>) => {
     await prepareModelEligibility()
     await ensureSessionScopeBacked(scope, deps)
     const manager: Pick<SessionManager, "read"> = deps.roleCaptureStore
-    const session = scope.kind === "session" ? await manager.read(scope.sessionId) : null
+    const session = await manager.read(scope.sessionId)
     const run = session?.kind === "workflow-agent" ? await runSeats(session.workflowMembership.workflowId) : null
-    return createModelAssignmentController({
-      scope: scope.kind === "defaults" ? scope : run
+    return createSessionModelAssignmentController({
+      scope: run
         ? { kind: "workflow-agent", sessionId: scope.sessionId, roleCaptureStore: deps.roleCaptureStore, ...run }
         : { kind: "session", sessionId: scope.sessionId, roleCaptureStore: deps.roleCaptureStore },
       configDeps: configDeps(scope),
@@ -204,28 +213,33 @@ export function createRuntimeModelAssignmentService(deps: RuntimeModelAssignment
       return (await controller(query.scope, [query.slot])).listEffortOptions(query.slot, query.model)
     },
     async saveEffort(command) {
-      const { slot, model, effort, expected } = command
+      const { slot, model, effort } = command
       refuseTurnedOff(slot)
+      const save = seatSave(command)
       if (command.scope.kind === "defaults-and-session" && (await deps.roleCaptureStore.read(command.scope.sessionId))?.kind === "workflow-agent") {
-        return (await controller({ kind: "session", sessionId: command.scope.sessionId })).saveEffort(slot, model, effort, expected)
+        return save(await controller({ kind: "session", sessionId: command.scope.sessionId }))
       }
       if (command.scope.kind === "defaults-and-session" && isProfileModelRole(slot.roleId)) {
-        return (await controller({ kind: "session", sessionId: command.scope.sessionId })).saveEffort(slot, model, effort, expected)
+        return save(await controller({ kind: "session", sessionId: command.scope.sessionId }))
       }
       if (command.scope.kind !== "defaults-and-session") {
-        return (await controller(command.scope, [slot])).saveEffort(slot, model, effort, expected)
+        return save(await controller(command.scope, [slot]))
       }
-      const defaults = await (await compoundDefaults()).saveEffort(slot, model, effort, expected)
+      const defaults = await save(await compoundDefaults())
       // Effort-inherit on a concrete model has no session-snapshot
       // representation, so the defaults write intentionally stands alone and
       // the open tab keeps its current assignment.
-      if (model !== null && effort == null) return defaults
+      if (model != null && effort == null) return defaults
       try {
-        await (await controller({ kind: "session", sessionId: command.scope.sessionId })).saveEffort(slot, model, effort, expected)
+        await save(await controller({ kind: "session", sessionId: command.scope.sessionId }))
         return { label: defaults.label, mirrored: true }
       } catch (err) {
         return { label: defaults.label, warning: `Default saved, but this tab was not updated: ${errorMessage(err)}`, mirrored: false }
       }
+    },
+    async toggleSpeed(sessionId, slot) {
+      refuseTurnedOff(slot)
+      return (await sessionController({ kind: "session", sessionId })).toggleSpeed(slot)
     },
     async resetDefaults(command) {
       // A reset changes only the roles that the settings offer: an off role keeps its saved value.
@@ -252,6 +266,13 @@ export function createRuntimeModelAssignmentService(deps: RuntimeModelAssignment
       return runtimeGlobalDefaultRoles(await materializeDefaults())
     },
   }
+}
+
+/** The one write that a save asks of each controller in its scope: a model with its effort, or the speed alone. */
+function seatSave({ slot, model, effort, speed, expected }: RuntimeSaveModelEffortMutation): (seats: ModelAssignmentController) => Promise<RuntimeSaveModelEffortResult> {
+  if (model !== undefined) return (seats) => seats.saveEffort(slot, model, effort, expected, speed)
+  if (speed === undefined || effort !== undefined) throw new Error("A model save names a model with its effort, a speed, or both.")
+  return (seats) => seats.saveSpeed(slot, speed, expected)
 }
 
 async function ensureSessionScopeBacked(
@@ -341,6 +362,6 @@ function defaultRoleInputs(scoped: ModelPickerConfigDeps): string {
 
 function runtimeGlobalDefaultRoles(roles: RoleAssignments): RuntimeGlobalDefaultRolesResult {
   if (!roles.chat) return {}
-  const { model, effort } = roles.chat
-  return { chat: { model, effort: Schema.decodeUnknownSync(EffortSchema)(effort) } }
+  const { model, effort, speed } = roles.chat
+  return { chat: { model, effort: Schema.decodeUnknownSync(EffortSchema)(effort), ...(speed === undefined ? {} : { speed }) } }
 }

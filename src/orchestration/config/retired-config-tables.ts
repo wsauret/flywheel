@@ -6,6 +6,7 @@ import { AuthProfileStore, findLogicalAuthProfile } from "../../infra/providers/
 import { Log } from "../../infra/diagnostics/log.js";
 import { configLines, findFieldIndex, keyPattern, patchSemanticAssignment, quoteTomlKey, removeAssignment, removeSemanticSubtree, renameSemanticTable, rewriteSemanticAssignmentKeys, rootEndIndex, upsertSemanticAssignment } from "./config-assignment.js";
 import { installedConfigSections, profileModuleSectionKeys } from "./schema/config-section.js";
+import { retiredSpeedFamilies } from "./retired-config-names.js";
 import type { ConfigFileLocation, ConfigOwnership, ConfigReadResult } from "./config-file.js";
 
 const log = Log.create({ service: "config" });
@@ -89,7 +90,7 @@ function retiredAccountSettings(parsed: UnknownRecord) {
 const RENAMED_THEME_IDS: ReadonlyMap<unknown, string> = new Map([["amp", "azure"], ["codex", "twilight"], ["cursor", "charcoal"], ["opencode", "peach"]]);
 
 /** `source` with every value that has another spelling now: an auth profile that an earlier release named as the person
- *  typed it, which is now its lowercase id, a renamed theme id, the module id `benchmark`, which is now `development`, and
+ *  typed it, which is now its lowercase id, the speed of a role that its provider options held, a renamed theme id, the module id `benchmark`, which is now `development`, and
  *  `false` for a provider setting that is off, which is now 0. Every other byte stays. The releases that stopped saving
  *  these values kept reading them in place, so a file can hold them after any of those releases. A command that only reads
  *  the file uses this in memory. A value that the file states more than once stays as it is, and the decoder judges it.
@@ -98,10 +99,28 @@ export function withCurrentValues(source: string): string {
   let text = source;
   try {
     text = withProfileIds(source);
+    text = withRoleSpeeds(text);
     return respelledValues(parseTable(text) ?? {}).reduce((next, { path, literal }) => patchSemanticAssignment(next, path, literal) ?? next, text);
   } catch {
     return text;
   }
+}
+
+/** Moves each role's `provider_options.openai.speed` and `provider_options.anthropic.speed` to the role's own `speed`
+ *  (PI-MODEL-106). The first release that no longer reads the options converts them; a value other than "fast" stays,
+ *  and the decoder reports it. */
+function withRoleSpeeds(source: string): string {
+  let next = source;
+  for (const [profileId, profile] of tables(parseTable(source)?.profiles)) {
+    for (const [roleId, role] of tables(profile.roles)) {
+      const path = ["profiles", profileId, "roles", roleId];
+      const retired = retiredSpeedFamilies(role, "provider_options");
+      if (retired.length === 0) continue;
+      if (!Object.hasOwn(role, "speed")) next = upsertSemanticAssignment(next, [...path, "speed"], '"fast"');
+      for (const family of retired) next = removeSemanticSubtree(next, [...path, "provider_options", family, "speed"]);
+    }
+  }
+  return next;
 }
 
 interface RespelledValue {

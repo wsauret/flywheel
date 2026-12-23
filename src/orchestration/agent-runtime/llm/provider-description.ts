@@ -1,5 +1,5 @@
 import type { AccessProviderId } from "../../../infra/providers/llm/access/access-provider.js";
-import { computeUsagePrice } from "../../../infra/providers/llm/models/llm-helpers.js";
+import { computeUsagePrice, servedPricing, type ServedTier } from "../../../infra/providers/llm/models/llm-helpers.js";
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import type { ModelInfo } from "../../../infra/providers/llm/models/models.js";
 import { FUNCTION_TOOL_PRESENTATION, type ServingAttempt, type ToolDef, type ToolPresentation } from "./types.js";
@@ -69,6 +69,6 @@ export async function describeProvider(model: string, options: ProviderDescripti
     ...(info.totalContextLimit === undefined ? {} : { totalContextLimit: info.totalContextLimit }),
     outputLimit: Math.min(info.outputLimit, options.providerOutputCap ?? Number.POSITIVE_INFINITY),
     supportsReasoning: info.reasoning,
-    priceFor: (tokens: Parameters<ServingAttempt["priceFor"]>[0]) => computeUsagePrice(tokens, info.pricing, PROTOCOL_FAMILIES[protocol].cacheRates),
+    priceFor: (tokens: Parameters<ServingAttempt["priceFor"]>[0], servedTier?: ServedTier) => computeUsagePrice(tokens, servedPricing(info, servedTier), PROTOCOL_FAMILIES[protocol].cacheRates),
   });
 }

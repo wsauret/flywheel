@@ -48,6 +48,7 @@ async function dispatchSubagent(
     access,
     model: modelString,
     effort: effortForRunner,
+    speed: speedForRunner,
     providerOptions: providerOptionsForRunner,
   } = preparation;
   const childRunId = continuation?.attempt.kind === "same_run" ? continuation.childRunId : deps.subagentSessions.allocateId();
@@ -92,6 +93,7 @@ async function dispatchSubagent(
   let initialRoles: RoleSettings = agent.kind === "general" && modelString !== undefined
     ? { chat: roleAssignmentEntryFromSelection({
       model: modelString, effort: typeof effortForRunner === "string" ? effortForRunner : roleModelDefault("chat").preferences[0].effort,
+      speed: speedForRunner,
       providerOptions: providerOptionsForRunner,
     }) }
     : {}
@@ -101,7 +103,7 @@ async function dispatchSubagent(
     if (selected?.settingScope === "session" && setting) {
       initialRoles = {
         [agent.role]: roleAssignmentEntryFromSelection({
-          model: setting.model, effort: setting.effort, providerOptions: setting.providerOptions,
+          model: setting.model, effort: setting.effort, speed: setting.speed, providerOptions: setting.providerOptions,
         }),
       }
     }

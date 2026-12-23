@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { createModelAssignmentController } from "../../../../src/orchestration/config/models/model-assignment-controller.js"
+import { createModelAssignmentController, createSessionModelAssignmentController } from "../../../../src/orchestration/config/models/model-assignment-controller.js"
 import { ConfigStaleWriteError } from "../../../../src/orchestration/config/writer.js"
 import type { ModelPickerConfigDeps } from "../../../../src/orchestration/config/models/model-assignment-types.js"
 import { createSessionManager, type SessionManager } from "../../../../src/orchestration/session/manager.js"
@@ -55,13 +55,20 @@ function controller(manager: SessionManager, sessionId: string | undefined, conf
     providerModelEligibility: () => new Map(available.map((model) => [model, { explicitlyEnabled: true, transport: model.startsWith("claude") ? "anthropic-messages" as const : "openai-responses" as const }])),
     ...catalog,
   }
-  return createModelAssignmentController({
-    scope: sessionId === undefined ? { kind: "defaults" } : inheritedRoles ? { kind: "workflow-agent", sessionId, roleCaptureStore: manager, inheritedRoles, personas } : { kind: "session", sessionId, roleCaptureStore: manager }, configDeps,
+  const deps = {
+    configDeps,
     afterGlobalConfigWrite: async () => {
       config = parseSchema(installedConfigSchema(), Bun.TOML.parse(readFileSync(configPath, "utf8")))
       return config
     },
+  }
+  const session = () => createSessionModelAssignmentController({
+    ...deps, scope: inheritedRoles ? { kind: "workflow-agent", sessionId: sessionId ?? "", roleCaptureStore: manager, inheritedRoles, personas } : { kind: "session", sessionId: sessionId ?? "", roleCaptureStore: manager },
   })
+  return {
+    ...sessionId === undefined ? createModelAssignmentController({ ...deps, scope: { kind: "defaults" } }) : session(),
+    toggleSpeed: (seat: ReturnType<typeof roleSlot>) => session().toggleSpeed(seat),
+  }
 }
 
 describe("session assignment settings", () => {
@@ -327,6 +334,184 @@ describe("session assignment settings", () => {
     expect(await api.loadAssignments([roleSlot("chat")])).toEqual([])
     expect((await controller(manager, id, configPath).loadAssignments([roleSlot("chat")]))[0]).toMatchObject({ model: "gpt-6-luna", effort: "high" })
     expect(readFileSync(configPath, "utf8")).toBe("")
+  })
+})
+
+// Speed is one value of a seat beside its model and effort, so an edit of one never changes the others (PI-MODEL-106).
+describe("a seat's speed", () => {
+  const chat = roleSlot("chat")
+  const FAST = "fast" as const
+
+  it("stays through a model or effort save in a session, changes when the save names it, and alone when it is switched", async () => {
+    const { manager, configPath } = setup()
+    const options = { openai: { text_verbosity: "low" } } as const
+    const id = await manager.createChat({ name: "chat", initialRoles: { chat: { model: "gpt-6-luna", effort: "low", speed: "fast", providerOptions: options } } })
+    const api = controller(manager, id, configPath)
+    const saved = async () => (await manager.read(id))?.roleAssignments?.overrides.chat
+    await api.saveEffort(chat, "gpt-6-luna", "high", ABSENT)
+    expect(await saved()).toEqual({ model: "gpt-6-luna", effort: "high", speed: "fast", providerOptions: options })
+    expect(await api.toggleSpeed(chat)).toBe("standard")
+    expect(await saved()).toEqual({ model: "gpt-6-luna", effort: "high", providerOptions: options })
+    await api.saveEffort(chat, "gpt-6-luna", "high", ABSENT, "fast")
+    await api.saveEffort(chat, "claude-opus-5.5", "high", ABSENT)
+    expect(await saved()).toEqual({ model: "claude-opus-5.5", effort: "high", speed: "fast" })
+    expect((await api.loadAssignments([chat]))[0]).toMatchObject({ model: "claude-opus-5.5", effort: "high", speed: "fast" })
+    expect((await api.listModelOptions(chat)).filter((row) => row.speed !== "fast")).toEqual([])
+    await api.saveEffort(chat, "claude-opus-5.5", "high", ABSENT, "standard")
+    expect(await saved()).toEqual({ model: "claude-opus-5.5", effort: "high" })
+  })
+
+  it.each(["/fast", "a speed save"] as const)("changed by %s leaves a chat on the default model, also when the default changes later, and leaves no entry when it is off again", async (route) => {
+    const { manager, configPath } = setup()
+    const id = await manager.createChat({ name: "floating" })
+    const overrides = async () => (await manager.read(id))?.roleAssignments?.overrides
+    const options = { openai: { text_verbosity: "low" } } as const
+    const luna = controller(manager, id, configPath, { chat: { model: "gpt-6-luna", effort: "low", provider_options: options } })
+    const sol = controller(manager, id, configPath, { chat: { model: "gpt-6.1-sol", effort: "high" } })
+    const change = (speed: "fast" | "standard") => route === "/fast" ? luna.toggleSpeed(chat) : luna.saveSpeed(chat, speed, ABSENT)
+    await change("fast")
+    expect(await overrides()).toEqual({ chat: { speed: "fast" } })
+    expect((await luna.loadAssignments([chat]))[0]).toMatchObject({ model: "gpt-6-luna", effort: "low", speed: "fast" })
+    expect((await sol.loadAssignments([chat]))[0]).toMatchObject({ model: "gpt-6.1-sol", effort: "high", speed: "fast" })
+    await luna.saveEffort(chat, "gpt-6-luna", "high", ABSENT)
+    expect(await overrides()).toEqual({ chat: { model: "gpt-6-luna", effort: "high", speed: "fast", providerOptions: options } })
+    await manager.updateRoleAssignment(id, "chat", { speed: "fast" })
+    await change("standard")
+    expect(await overrides()).toEqual({})
+  })
+
+  it("hides a profile's Fast from a chat that switches it off, which still follows the profile's model", async () => {
+    const { manager, configPath } = setup()
+    const id = await manager.createChat({ name: "from profile" })
+    const api = controller(manager, id, configPath, { chat: { model: "gpt-6-astra", effort: "low", speed: "fast" } })
+    expect((await api.loadAssignments([chat]))[0]).toMatchObject({ model: "gpt-6-astra", effort: "low", speed: "fast" })
+    expect(await api.toggleSpeed(chat)).toBe("standard")
+    expect((await manager.read(id))?.roleAssignments?.overrides).toEqual({ chat: {} })
+    const [masked] = await controller(manager, id, configPath, { chat: { model: "gpt-6-luna", effort: "high", speed: "fast" } }).loadAssignments([chat])
+    expect(masked).toMatchObject({ model: "gpt-6-luna", effort: "high" })
+    expect(masked?.speed).toBeUndefined()
+    // A profile that states Fast alone still loses to the chat's own standard speed.
+    const alone = await manager.createChat({ name: "speed alone" })
+    const other = controller(manager, alone, configPath, { chat: { speed: "fast" } })
+    expect(await other.toggleSpeed(chat)).toBe("standard")
+    expect((await other.loadAssignments([chat]))[0]?.speed).toBeUndefined()
+    expect(await other.toggleSpeed(chat)).toBe("fast")
+    expect(readFileSync(configPath, "utf8")).toBe("")
+  })
+
+  it("keeps an inherited Fast when a workflow agent gets a model of its own, and returns to it on inherit", async () => {
+    const { manager, store, configPath } = setup()
+    const { id, inheritedRoles } = await publishMember(manager, store, { name: "speed", workflowDefinitionId: "plan", initialRoles: { "brief.plan.at.worker": { model: "gpt-6-astra", effort: "high", speed: "fast" } } })
+    const seat = roleSlot("brief.plan.at.worker")
+    const api = controller(manager, id, configPath, {}, models, {}, inheritedRoles)
+    const overrides = async () => (await manager.read(id))?.roleAssignments?.overrides
+    await api.saveEffort(seat, "gpt-6-luna", "low", ABSENT)
+    expect(await overrides()).toEqual({ [seat.roleId]: { model: "gpt-6-luna", effort: "low", speed: "fast" } })
+    await api.saveEffort(seat, null, null, ABSENT)
+    expect((await api.loadAssignments([seat]))[0]).toMatchObject({ model: "gpt-6-astra", effort: "high", speed: "fast" })
+    expect(await api.toggleSpeed(seat)).toBe("standard")
+    expect((await api.loadAssignments([seat]))[0]).toMatchObject({ model: "gpt-6-astra", effort: "high", matchesInheritedPair: true })
+    expect((await api.loadAssignments([seat]))[0]?.speed).toBeUndefined()
+  })
+
+  it("switches for one agent alone, which keeps the model that its run chose", async () => {
+    const { manager, store, configPath } = setup()
+    const { id } = await publishMember(manager, store, { name: "run choice", workflowDefinitionId: "plan" })
+    const seat = roleSlot("brief.plan.at.worker")
+    const chosen = (model: string) => controller(manager, id, configPath, {}, models, {}, { defaults: {}, overrides: { [seat.roleId]: { model, effort: "low" } } })
+    expect(await chosen("gpt-6-luna").toggleSpeed(seat)).toBe("fast")
+    expect((await manager.read(id))?.roleAssignments?.overrides).toEqual({ [seat.roleId]: { speed: "fast" } })
+    expect((await chosen("gpt-6-luna").loadAssignments([seat]))[0]).toMatchObject({ model: "gpt-6-luna", effort: "low", speed: "fast" })
+    expect((await chosen("gpt-6-astra").loadAssignments([seat]))[0]).toMatchObject({ model: "gpt-6-astra", effort: "low", speed: "fast" })
+  })
+
+  it("switches for an agent that runs as a persona without moving it to the Workflow Agent's model", async () => {
+    const { manager, store, configPath } = setup()
+    const { id, inheritedRoles } = await publishMember(manager, store, { name: "persona", workflowDefinitionId: "plan" })
+    const seat = roleSlot("brief.plan.at.worker")
+    const profile = { "workflow-agent": { model: "gpt-6-astra", effort: "high" }, explorer: { model: "gpt-6-luna", effort: "low" } } as const
+    const api = controller(manager, id, configPath, profile, models, {}, inheritedRoles, new Map([["worker", { roles: ["explorer"] }]]))
+    expect(await api.toggleSpeed(seat)).toBe("fast")
+    expect((await api.loadAssignments([seat]))[0]).toMatchObject({ model: "gpt-6-luna", effort: "low", speed: "fast" })
+  })
+
+  it("switches off an inherited Fast on an agent whose workflow sets only an effort, and keeps that effort", async () => {
+    const { manager, store, configPath } = setup()
+    const { id, inheritedRoles } = await publishMember(manager, store, { name: "effort only", workflowDefinitionId: "plan", initialRoles: { "brief.plan.at.worker.effort": { effort: "high" } } })
+    const seat = roleSlot("brief.plan.at.worker")
+    const low = modelInfo("openai", "custom-low", "fixture", 2, 8, "2026-10-01", { reasoningEfforts: ["low"] })
+    const api = controller(manager, id, configPath, { "workflow-agent": { model: "custom-low", speed: FAST } }, [...models, "custom-low"], {
+      modelInfos: new Map([...metadata.modelInfos, ["custom-low", low]]),
+    }, inheritedRoles)
+    // The workflow's effort stays the one that every other model is offered at, although this model cannot take it.
+    const offered = async () => (await api.listModelOptions(seat)).find((row) => row.model === "gpt-6-luna")?.effort
+    expect(await offered()).toBe("high")
+    for (const speed of ["standard", "fast", "standard"] as const) {
+      expect(await api.toggleSpeed(seat)).toBe(speed)
+      const [row] = await api.loadAssignments([seat])
+      expect(row).toMatchObject({ model: "custom-low", effort: "low" })
+      expect(row?.speed).toBe(speed === "fast" ? speed : undefined)
+      expect(await offered()).toBe("high")
+    }
+    // An effort that the person saved states standard speed too.
+    await manager.updateRoleAssignment(id, seat.roleId, { effort: "low" })
+    expect((await api.loadAssignments([seat]))[0]?.speed).toBeUndefined()
+  })
+
+  it("saved alone in the profile keeps the tier of the entry, and refuses a stale entry", async () => {
+    const { manager, configPath } = setup()
+    const tier = '[profiles.default.roles.chat]\nmodel = "powerful"\n'
+    writeFileSync(configPath, tier)
+    const api = controller(manager, undefined, configPath, { chat: { model: "powerful" } })
+    const configured = async () => (await api.loadAssignments([chat]))[0]!.configured
+    const shown = await configured()
+    await api.saveSpeed(chat, "fast", shown)
+    expect(Bun.TOML.parse(readFileSync(configPath, "utf8"))).toEqual({ profiles: { default: { roles: { chat: { model: "powerful", speed: "fast" } } } } })
+    await expect(api.saveSpeed(chat, "standard", shown)).rejects.toBeInstanceOf(ConfigStaleWriteError)
+    await api.saveSpeed(chat, "standard", await configured())
+    expect(readFileSync(configPath, "utf8")).toBe(tier)
+    await expect(api.saveSpeed(roleSlot("brief.plan"), "fast", ABSENT)).rejects.toThrow("Per-brief defaults are retired")
+  })
+
+  it.each([
+    ["the fast price of an inherited Fast", FAST, { input: 4, output: 16 }, { input: 4, output: 16 }],
+    ["no price when no catalog states the fast one", FAST, undefined, undefined],
+    ["the standard price at standard speed", undefined, { input: 4, output: 16 }, { input: 2, output: 8 }],
+    ["the standard price on a route without Fast", FAST, "no offer", { input: 2, output: 8 }],
+  ] as const)("shows on an Inherit row %s", async (_name, speed, rates, cost) => {
+    const { manager, configPath } = setup()
+    const model = "gpt-6-astra"
+    const route = {
+      wireModelId: model, providerHint: "openai", dataUse: "standard" as const, providers: [], metadata: metadata.modelInfos.get(model)!,
+      ...(rates === "no offer" ? {} : { fast: rates === undefined ? {} : { pricing: { status: "available" as const, rateCard: rates, provenance: { source: "provider-docs" as const, provider: "openai", model } } } }),
+    }
+    const api = controller(manager, undefined, configPath, { reviewer: { model, effort: "high", ...(speed === undefined ? {} : { speed }) } }, [model], { selectedModelRoutes: new Map([[model, route]]) })
+    const inherit = (await api.listModelOptions(roleSlot("reviewer-design"))).find((row) => row.inherit)
+    expect(inherit).toMatchObject({ current: true, inheritModel: model })
+    expect(inherit?.cost).toEqual(cost)
+  })
+
+  it("stays through a profile save, follows a child role out of its parent, and leaves with a reset", async () => {
+    const { manager, configPath } = setup()
+    writeFileSync(configPath, '[profiles.default.roles.reviewer]\nmodel = "gpt-6-astra"\neffort = "high"\nspeed = "fast"\n')
+    const roles = { reviewer: { model: "gpt-6-astra", effort: "high", speed: FAST } } as const
+    const api = controller(manager, undefined, configPath, roles)
+    const reviewer = roleSlot("reviewer")
+    const design = roleSlot("reviewer-design")
+    const text = () => Bun.TOML.parse(readFileSync(configPath, "utf8"))
+    const [row] = await api.loadAssignments([reviewer])
+    expect(row?.configured).toEqual({ kind: "value", value: { model: "gpt-6-astra", effort: "high", speed: "fast" } })
+    await expect(api.saveEffort(reviewer, "gpt-6-luna", "low", { kind: "value", value: { model: "gpt-6-astra", effort: "high" } })).rejects.toBeInstanceOf(ConfigStaleWriteError)
+    await api.saveEffort(reviewer, "gpt-6-luna", "low", row!.configured)
+    expect(text()).toEqual({ profiles: { default: { roles: { reviewer: { model: "gpt-6-luna", effort: "low", speed: "fast" } } } } })
+    await api.saveEffort(design, "gpt-6-astra", "high", ABSENT)
+    expect(text()).toMatchObject({ profiles: { default: { roles: { "reviewer-design": { model: "gpt-6-astra", effort: "high", speed: "fast" } } } } })
+    const [own] = await api.loadAssignments([design])
+    await api.saveEffort(design, null, null, own!.configured)
+    expect(text()).toEqual({ profiles: { default: { roles: { reviewer: { model: "gpt-6-luna", effort: "low", speed: "fast" } } } } })
+    const [current] = await api.loadAssignments([reviewer])
+    await api.resetDefaults([reviewer], () => true, { reviewer: current!.configured })
+    expect(readFileSync(configPath, "utf8")).not.toContain("reviewer")
   })
 })
 

@@ -1423,12 +1423,12 @@ allow_training_routes = true
 [profiles.work.roles."review role"]
 model = "example"
 effort = "low"
+speed = "fast"
 
 [profiles.work.roles."review role".provider_options.openai]
 parallel_tool_calls = true
 text_verbosity = "low"
 reasoning_summary = "auto"
-speed = "fast"
 service_tier = "example"
 
 [profiles.work.roles."review role".provider_options.openai.extra_body]
@@ -1437,7 +1437,6 @@ example = "value"
 [profiles.work.roles."review role".provider_options.anthropic]
 thinking_display = "updates"
 user_id = "example"
-speed = "fast"
 
 [profiles.work.roles."review role".provider_options.anthropic.extra_body]
 example = "value"
@@ -1494,12 +1493,12 @@ git_ai_attribution = true
 [profiles.work.roles."review role"]
 model = "example"
 effort = "low"
+speed = "fast"
 
 [profiles.work.roles."review role".provider_options.openai]
 parallel_tool_calls = true
 text_verbosity = "low"
 reasoning_summary = "auto"
-speed = "fast"
 service_tier = "example"
 
 [profiles.work.roles."review role".provider_options.openai.extra_body]
@@ -1508,7 +1507,6 @@ example = "value"
 [profiles.work.roles."review role".provider_options.anthropic]
 thinking_display = "updates"
 user_id = "example"
-speed = "fast"
 
 [profiles.work.roles."review role".provider_options.anthropic.extra_body]
 example = "value"
@@ -1566,12 +1564,12 @@ allow_training_routes = false
 [profiles.work.roles."review role"]
 model = "example"
 effort = "low"
+speed = "fast"
 
 [profiles.work.roles."review role".provider_options.openai]
 parallel_tool_calls = true
 text_verbosity = "low"
 reasoning_summary = "auto"
-speed = "fast"
 service_tier = "example"
 
 [profiles.work.roles."review role".provider_options.openai.extra_body]
@@ -1580,7 +1578,6 @@ example = "value"
 [profiles.work.roles."review role".provider_options.anthropic]
 thinking_display = "updates"
 user_id = "example"
-speed = "fast"
 
 [profiles.work.roles."review role".provider_options.anthropic.extra_body]
 example = "value"
@@ -1681,27 +1678,6 @@ example = 0
 
 [profiles.work.roles."review role".provider_options.anthropic.extra_body]
 example = "value"
-```
-
-### `profiles."*".roles."*".provider_options.anthropic.speed`
-
-- Type: `string`
-- Allowed values: `"fast"`
-- Default: unset
-- Application: `next-request`. Applies when the next provider request captures configuration.
-
-Use the provider fast request mode.
-
-```toml
-[profiles.work]
-git_ai_attribution = false
-allow_training_routes = false
-
-[profiles.work.providers."provider id"]
-example = 0
-
-[profiles.work.roles."review role".provider_options.anthropic]
-speed = "fast"
 ```
 
 ### `profiles."*".roles."*".provider_options.anthropic.thinking_display`
@@ -1932,27 +1908,6 @@ example = 0
 
 [profiles.work.roles."review role".provider_options.openai]
 service_tier = "example"
-```
-
-### `profiles."*".roles."*".provider_options.openai.speed`
-
-- Type: `string`
-- Allowed values: `"fast"`
-- Default: unset
-- Application: `next-request`. Applies when the next provider request captures configuration.
-
-Use the provider fast request mode.
-
-```toml
-[profiles.work]
-git_ai_attribution = false
-allow_training_routes = false
-
-[profiles.work.providers."provider id"]
-example = 0
-
-[profiles.work.roles."review role".provider_options.openai]
-speed = "fast"
 ```
 
 ### `profiles."*".roles."*".provider_options.openai.text_verbosity`
@@ -2327,6 +2282,27 @@ example = 0
 
 [profiles.work.roles."review role".provider_options.openrouter]
 zdr = true
+```
+
+### `profiles."*".roles."*".speed`
+
+- Type: `string`
+- Allowed values: `"fast"`
+- Default: unset
+- Application: `next-request`. Applies when the next provider request captures configuration.
+
+Ask for the provider's fast service (fast). Every route that does not offer it for the model answers at standard speed. Fast never changes which route or account serves a request.
+
+```toml
+[profiles.work]
+git_ai_attribution = false
+allow_training_routes = false
+
+[profiles.work.providers."provider id"]
+example = 0
+
+[profiles.work.roles."review role"]
+speed = "fast"
 ```
 
 ## `projects`

@@ -75,6 +75,7 @@ const modelHelpRows: AuthoredCopy[] = [52, MODAL_FRAME_WIDTHS.model].flatMap((wi
   modelState({ kind: "assignments" }),
   modelState({ kind: "assignments" }, { confirmReset: true, scope: "defaults" }),
   modelState({ kind: "models" }),
+  modelState({ kind: "models" }, { modelOptions: [{ slot: { kind: "role", roleId: "chat" }, model: "gpt-x", label: "gpt-x", selectable: true, efforts: ["low"], effort: "low", providers: [], fast: {} }] }),
 ].flatMap((state) => modalHelpRows(state, width).map((text) => ["model", text, width] as const)))
 
 const usageRows: AuthoredCopy[] = (["accounts", "history", "spend"] as const).flatMap((view) =>

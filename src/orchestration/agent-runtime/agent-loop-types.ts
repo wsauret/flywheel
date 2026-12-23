@@ -3,6 +3,7 @@ import type { ChatInput } from "../../infra/substrate/events/chat-input.js";
 import type { NotificationEpisodeInput } from "../../infra/substrate/events/notification-episode.js";
 import type { SessionNoticeOperation } from "../../infra/substrate/events/session-notice.js";
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js";
+import type { ModelSpeed } from "../../infra/providers/llm/models/model-speed.js";
 import type { ReasoningEffort } from "../../infra/providers/llm/models/models.js";
 import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js";
 import type { SessionFactWriter } from "../session/persistence/session-fact-writer.js";
@@ -260,6 +261,8 @@ export interface AgentLoopOptions {
   /** The run's own prompt-cache lifetime (`defaultCacheRetention`), before a provider policy replaces it. */
   cacheRetention?: CacheRetention;
   providerOptions?: ProviderRequestOptions;
+  /** The speed of a fixed-selection call. A request role states its own. */
+  speed?: ModelSpeed;
   maxLLMCalls?: number;
   /** The budget that replaces `maxLLMCalls` while the run is parked. */
   turnBudgetOverride?: () => TurnBudgetOverride | undefined;

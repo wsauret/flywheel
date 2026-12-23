@@ -24,19 +24,15 @@ import type { RoleCaptureStore } from "../../../config/models/model-assignment-c
 import type { RuntimeChatDefault } from "../../../../protocol/runtime/app-service-types.js"
 import type { AuthProfileManager } from "../../../auth/auth-profile-manager.js"
 import type { EligibilityPreparation } from "./eligibility-preparation.js"
-import { candidateCredentialLineage, captureAccountConnection } from "../../../agent-runtime/llm/routing/client-factory.js"
+import { captureAccountConnection } from "../../../agent-runtime/llm/routing/client-factory.js"
 import type { CaptureSubscriptionAdmission, ProviderConnectionCapture } from "../../../agent-runtime/request/model-runtime-capture.js"
 import type { AuthContext } from "../../../../infra/providers/auth/auth-context.js"
-import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCandidate, type AccessProviderId, type AdmittedFailoverPlan, type FailoverPlan } from "../../../../infra/providers/llm/access/access-provider.js"
+import { candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type FailoverPlan } from "../../../../infra/providers/llm/access/access-provider.js"
 import type { ProviderAvailabilityOwner, RequestAdmission } from "../../../agent-runtime/llm/routing/provider-availability-types.js"
-import { getSharedProviderAvailability } from "../../../agent-runtime/llm/routing/shared-provider-availability.js"
-import { candidateReadiness } from "../../../agent-runtime/llm/routing/failover-client.js"
 import { requestAdmissionFromCaptures } from "../../../agent-runtime/llm/routing/request-admission.js"
-import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { Log } from "../../../../infra/diagnostics/log.js"
+import type { ModelSpeed } from "../../../../infra/providers/llm/models/model-speed.js"
+import { servingCandidates, withRunsFast } from "../../../agent-runtime/llm/routing/serving-candidates.js"
 import type { CapacityServingCheck, CapacityWaitLedger } from "../../../session/control/capacity-wait.js"
-
-const log = Log.create({ service: "model-assignment-admission" })
 
 interface ModelAssignmentAdmissionDeps {
   readonly userDataRoot: string
@@ -142,7 +138,7 @@ export function createChatDefaultRefreshOwner(options: {
         const result = await options.resolve()
         if (closed || dirty) continue
         const next: RuntimeChatDefault = result.chat && !isModelTierReference(result.chat.model)
-          ? { kind: "model", model: result.chat.model, effort: result.chat.effort }
+          ? { kind: "model", ...result.chat }
           : { kind: "none" }
         if (!sameChatDefault(value, next)) {
           value = next
@@ -282,7 +278,7 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
     admissionStorage.run(await admit(scope), operation)
 
   /** Runs `operation` under one read admission. With `serving`, every model's route also states which provider
-   *  would serve it now, read once from live state when the operation starts. */
+   *  would serve it now, read once from live state when the operation starts, and the Fast service of that provider. */
   const withReadAdmission = async <T>(scope: RuntimeModelAssignmentScope, operation: (admission: ModelAssignmentReadAdmission) => Promise<T>, serving = false): Promise<T> => {
     const admission = await deps.readAdmission(scope)
     const { capture, modelAssignmentEligibility: state } = admission
@@ -295,13 +291,13 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
     const planFor = (model: string): FailoverPlan => {
       const existing = plans.get(model)
       if (existing) return existing
-      const plan = capture.providers.selection.plan(model, capture.connection, capture.eligibility, capture.allowTrainingRoutes)
+      const plan = planIn(capture)(model)
       plans.set(model, plan)
       return plan
     }
-    const servingProviders = serving
-      ? await servingProvidersNow(admission, [...canonicalModels].map(planFor).filter((plan) => plan.kind === "admitted"))
-      : new Map<string, AccessProviderId>()
+    const servingNow = serving
+      ? await servingCandidates(capture, [...canonicalModels].map(planFor).filter((plan) => plan.kind === "admitted"), deps.providerAvailability)
+      : new Map<string, AccessProviderCandidateAttribution>()
     const routes = new Map<string, SelectedModelRoute>()
     const selectedModelRoutes = {
       keys: () => canonicalModels.keys(),
@@ -313,6 +309,8 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
         if (plan.kind === "admitted") {
           const selected = plan.candidateAttributions[0]
           if (selected !== undefined) {
+            const now = servingNow.get(plan.model)
+            const { fast } = (now ?? selected).resolvedModelMetadata ?? {}
             const providerHint = capture.providers.selection.catalogId(selected.candidate.providerId) ?? plan.family
             routes.set(model, Object.freeze({
               wireModelId: selected.wireModelId,
@@ -322,9 +320,10 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
               providers: [...new Set(plan.candidates.map((candidate) => candidate.providerId))].map((providerId) => ({
                 name: capture.providers.selection.displayName(providerId),
                 shortName: capture.providers.selection.shortName(providerId),
-                serving: servingProviders.get(plan.model) === providerId,
+                serving: now !== undefined && candidateProviderId(now.candidate) === providerId,
               })),
               ...(selected.resolvedModelMetadata === undefined ? {} : { metadata: selected.resolvedModelMetadata }),
+              ...(fast === undefined ? {} : { fast }),
             }))
           }
           return routes.get(model)
@@ -344,49 +343,10 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
     }, () => operation(admission))
   }
 
-  /** The provider that would serve each plan's model now, by the readiness rule a request walk applies: the first
-   *  ready candidate, else the first that waits on a recheck. The availability binding is new, so it reads the shared
-   *  authority once, now, for every plan: the accounts' rows and each plan model's own rows on them. A model that no
-   *  candidate can serve has no entry. */
-  const servingProvidersNow = async (admission: ModelAssignmentReadAdmission, plans: readonly AdmittedFailoverPlan[]): Promise<ReadonlyMap<string, AccessProviderId>> => {
-    const serving = new Map<string, AccessProviderId>()
-    const candidates = [...new Map(plans.flatMap((plan) => plan.candidates).map((candidate) => [accessProviderCandidateKey(candidate), candidate])).values()]
-    const modelsByCandidate = new Map<string, string[]>()
-    for (const plan of plans) {
-      for (const candidate of plan.candidates) {
-        const key = accessProviderCandidateKey(candidate)
-        const models = modelsByCandidate.get(key) ?? []
-        if (!models.includes(plan.model)) models.push(plan.model)
-        modelsByCandidate.set(key, models)
-      }
-    }
-    if (candidates.length === 0) return serving
-    const { connection } = admission.capture
-    try {
-      const requestAdmission = await admission.capture.requestAdmission(candidates)
-      const availability = (deps.providerAvailability ?? getSharedProviderAvailability()).forCandidates(admission.profile.effectiveId, candidates, (candidate) => modelsByCandidate.get(accessProviderCandidateKey(candidate)) ?? [])
-      availability.refreshProjection()
-      for (const plan of plans) {
-        const inputs = {
-          availability,
-          model: plan.model,
-          family: plan.family,
-          conditions: connection.auth.conditions ?? [],
-          credentialLineage: (candidate: AccessProviderCandidate) => candidateCredentialLineage(connection, candidate),
-          subscriptionSpendAuthorizationFor: requestAdmission.subscriptionSpendAuthorizationFor,
-          ...(requestAdmission.subscriptionAllowanceFor === undefined ? {} : { subscriptionAllowanceFor: requestAdmission.subscriptionAllowanceFor }),
-        }
-        const readiness = plan.candidateAttributions.map(({ candidate }) => ({ candidate, readiness: candidateReadiness(candidate, inputs) }))
-        const chosen = readiness.find((entry) => entry.readiness.kind === "ready") ?? readiness.find((entry) => entry.readiness.kind === "pending")
-        if (chosen !== undefined) serving.set(plan.model, candidateProviderId(chosen.candidate))
-      }
-    } catch (error) {
-      // A request on these accounts would refuse for the same reason; the picker still lists the models and marks none.
-      log.warn("model picker could not read which providers serve now", { profileId: admission.profile.effectiveId, error: errorMessage(error) })
-      serving.clear()
-    }
-    return serving
-  }
+  const planIn = (capture: ModelAssignmentReadAdmission["capture"]) => (model: string): FailoverPlan =>
+    capture.providers.selection.plan(model, capture.connection, capture.eligibility, capture.allowTrainingRoutes)
+  const marked = <Seat extends { readonly model: string; readonly speed?: ModelSpeed }>(seats: readonly Seat[], { capture }: ModelAssignmentReadAdmission) =>
+    withRunsFast(seats, { ...capture, plan: planIn(capture) }, deps.providerAvailability)
 
   const writeScope = (scope: RuntimeModelAssignmentWriteScope): RuntimeModelAssignmentScope =>
     scope.kind === "defaults-and-session" ? { kind: "session", sessionId: scope.sessionId } : scope
@@ -394,10 +354,11 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
   return {
     async loadSessionModelPlan(query) {
       const scope = { kind: "session", sessionId: query.sessionId } as const
-      return withReadAdmission(scope, async ({ profile, capture }) => {
-        const assignments = await service.loadAssignments({ scope, slots: query.slots })
+      return withReadAdmission(scope, async (admission) => {
+        const { profile, capture } = admission
+        const assignments = await marked(await service.loadAssignments({ scope, slots: query.slots }), admission)
         const plans = [...new Set(assignments.map((row) => canonicalModelId(row.model)))].map((model): RuntimeSessionModelPlanResult["plans"][number] => {
-          const plan = capture.providers.selection.plan(model, capture.connection, capture.eligibility, capture.allowTrainingRoutes)
+          const plan = planIn(capture)(model)
           if (plan.kind === "unavailable") return { kind: "unavailable", model, reason: plan.reason, missing: plan.missing }
           return {
             kind: "available", model,
@@ -409,7 +370,7 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
         return { sessionId: query.sessionId, profile, assignments: assignments.map(({ configured: _configured, ...row }) => row), plans }
       })
     },
-    loadAssignments: (query) => withReadAdmission(query.scope, () => service.loadAssignments(query)),
+    loadAssignments: (query) => withReadAdmission(query.scope, async (admission) => marked(await service.loadAssignments(query), admission)),
     listModelOptions: (query) => withReadAdmission(query.scope, () => service.listModelOptions(query), true),
     listEffortOptions: (query) => withReadAdmission(query.scope, () => service.listEffortOptions(query)),
     // A saved choice is kept even when it cannot serve, so the result says
@@ -421,23 +382,28 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
       deps.capacityWaits.recheck()
       const serving = await withReadAdmission(scope, async ({ capture }) => {
         const [row] = await service.loadAssignments({ scope, slots: [command.slot] })
-        return servingWarning(saved.label, row ?? command.model, (model) => capture.providers.selection.plan(model, capture.connection, capture.eligibility, capture.allowTrainingRoutes).kind !== "unavailable")
+        return servingWarning(saved.label, row ?? command.model ?? null, (model) => planIn(capture)(model).kind !== "unavailable")
       })
       const warning = [saved.warning, serving].filter((text) => text !== undefined).join(" ")
       return warning === "" ? saved : { ...saved, warning }
     },
     async resetDefaults(command) {
-      const reset = await withAdmission(writeScope(command.scope), () => service.resetDefaults(command))
+      const scope = writeScope(command.scope)
+      const reset = await withAdmission(scope, () => service.resetDefaults(command))
       deps.capacityWaits.recheck()
-      return reset
+      return { ...reset, rows: await withReadAdmission(scope, (admission) => marked(reset.rows, admission)) }
     },
+    toggleSpeed: (sessionId, slot) => withAdmission({ kind: "session", sessionId }, () => service.toggleSpeed(sessionId, slot)),
     async servesNow(sessionId, model) {
       const admission = await deps.readAdmission({ kind: "session", sessionId })
-      const { capture } = admission
-      const plan = capture.providers.selection.plan(model, capture.connection, capture.eligibility, capture.allowTrainingRoutes)
-      return plan.kind !== "unavailable" && (await servingProvidersNow(admission, [plan])).has(model)
+      const plan = planIn(admission.capture)(model)
+      return plan.kind !== "unavailable" && (await servingCandidates(admission.capture, [plan], deps.providerAvailability)).has(model)
     },
-    globalDefaultRoles: () => withReadAdmission({ kind: "defaults" }, () => service.globalDefaultRoles()),
+    globalDefaultRoles: () => withReadAdmission({ kind: "defaults" }, async (admission) => {
+      const { chat } = await service.globalDefaultRoles()
+      const [marking] = await marked(chat === undefined ? [] : [chat], admission)
+      return marking === undefined ? {} : { chat: marking }
+    }),
     modelRoles: () => service.modelRoles(),
   }
 }
@@ -455,7 +421,7 @@ function servingWarning(label: string, seat: ModelAssignmentRow | string | null,
 
 function sameChatDefault(left: RuntimeChatDefault, right: RuntimeChatDefault): boolean {
   return left.kind === right.kind
-    && (left.kind !== "model" || (right.kind === "model" && left.model === right.model && left.effort === right.effort))
+    && (left.kind !== "model" || (right.kind === "model" && left.model === right.model && left.effort === right.effort && left.speed === right.speed && left.runsFast === right.runsFast))
 }
 
 function hasOnlyContributorRoutes(state: RuntimeProviderModelEligibilityState, model: string): boolean {

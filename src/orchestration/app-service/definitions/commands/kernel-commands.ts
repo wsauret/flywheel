@@ -3,8 +3,9 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { KERNEL_COMMAND_NAMES, SETTINGS_COMMAND_ALIASES, STARTUP_COMMANDS } from "../../../../protocol/commands/command-names.js"
 import { NO_COMPACTION_CONTEXT } from "../../../../protocol/runtime/app-service-types.js"
 import type { ModuleHealthCheck } from "./module-health.js"
-import type { ModuleCommandMetadata, ModuleCommandIdentity, FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
+import type { ModuleCommandMetadata, ModuleCommandIdentity, TranscriptCommand, FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
 import type { CommandHost } from "./command-host.js"
+import { fastCommand } from "./fast-command.js"
 
 type KernelCommand = ModuleCommandIdentity & {
   /** The modules that give this command something to act on; it runs while
@@ -12,7 +13,8 @@ type KernelCommand = ModuleCommandIdentity & {
   readonly providers?: (modules: FirstPartyModuleComposition) => readonly string[]
 } & (
   /** Runs against the composition that published the command. */
-  | { readonly execute: (host: CommandHost, argument: string | undefined, modules: FirstPartyModuleComposition) => Promise<CommandOutcome> }
+  | { readonly target?: never; readonly execute: (host: CommandHost, argument: string | undefined, modules: FirstPartyModuleComposition) => Promise<CommandOutcome> }
+  | Pick<TranscriptCommand, "target" | "execute">
   | { readonly opens: KernelSurface; readonly target?: CommandSurfaceTarget }
 )
 
@@ -45,6 +47,7 @@ const chat = (rank: number) => ({ group: "chat", rank }) as const
  *  their own commands. */
 const KERNEL_COMMANDS: readonly KernelCommand[] = [
   { id: "effort", title: KERNEL_COMMAND_NAMES.effort, description: "Choose the model and effort of the conversation in view", aliases: [], menu: top(20), opens: "models", target: { kind: "transcript-in-view" } },
+  fastCommand,
   { id: "model", title: KERNEL_COMMAND_NAMES.model, description: "Choose each role's model and effort", aliases: [], menu: top(30), opens: "models" },
   { id: "available", title: KERNEL_COMMAND_NAMES.available, description: "Choose which models Flywheel can use from a provider account", aliases: [], opens: "provider-models" },
   { id: "auth", title: KERNEL_COMMAND_NAMES.auth, description: "Sign in to a model provider, add an API key, or review paid use", aliases: SETTINGS_COMMAND_ALIASES.auth, menu: top(40), opens: "settings", target: { kind: "place", place: "authentication" } },
@@ -116,7 +119,7 @@ function isOn(command: KernelCommand, modules: FirstPartyModuleComposition): boo
  *  executes from exactly the composition that published it. */
 export function builtInCommandDeclarations(modules: FirstPartyModuleComposition): readonly ModuleCommandMetadata[] {
   const kernel = KERNEL_COMMANDS.filter((command) => isOn(command, modules)).map(({ providers: _providers, ...command }): ModuleCommandMetadata => {
-    if ("opens" in command) return command
+    if ("opens" in command || command.target !== undefined) return command
     const { execute, ...identity } = command
     return { ...identity, execute: (host, argument) => execute(host, argument, modules) }
   })

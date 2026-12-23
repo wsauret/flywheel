@@ -144,7 +144,7 @@ export type RequestModelSelection = RequestRoleSelection & {
 };
 
 export function requestModelSelectionKey(selection: RequestModelSelection): string {
-  return JSON.stringify({ roleId: selection.roleId, model: selection.model, effort: selection.effort, providerOptions: selection.providerOptions, setting: selection.setting, fixedModel: selection.fixedModel });
+  return JSON.stringify({ roleId: selection.roleId, model: selection.model, effort: selection.effort, speed: selection.speed, providerOptions: selection.providerOptions, setting: selection.setting, fixedModel: selection.fixedModel });
 }
 
 export interface RequestProviderRuntime {

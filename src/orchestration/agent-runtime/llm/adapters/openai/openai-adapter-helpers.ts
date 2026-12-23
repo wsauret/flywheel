@@ -10,37 +10,6 @@ import type { StreamOptions, ToolPresentation } from "../../types.js";
 import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { ProviderHistoryTarget } from "../../history/provider-history.js";
 
-interface ServiceTierTracker {
-  setRequested(tier: string | undefined): void;
-  setObserved(tier: string | undefined): void;
-  multiplier(model: string): number;
-}
-
-/** `substituteDefaultTier` is a ChatGPT-backend quirk: it reports
- *  `service_tier: "default"` for requests it billed at the requested tier, so
- *  the requested tier wins there. On the API-key path a "default" response
- *  means OpenAI actually served (and bills) the standard tier - a flex request
- *  that fell back must not be priced at the flex discount. */
-export function createServiceTierTracker(substituteDefaultTier = false): ServiceTierTracker {
-  let observed: string | undefined;
-  let requested: string | undefined;
-  return {
-    setRequested(tier) {
-      requested = tier;
-    },
-    setObserved(tier) {
-      observed = tier;
-    },
-    multiplier(model) {
-      const effective = substituteDefaultTier && observed === "default" && requested ? requested : observed;
-      if (effective === "flex") return 0.5;
-      // "fast" is OpenAI's rename of priority processing; same pricing.
-      if (effective === "priority" || effective === "fast") return model === "gpt-5.5" ? 2.5 : 2; // provider-model-literal-allow: payload -- OpenAI service-tier billing response compatibility
-      return 1;
-    },
-  };
-}
-
 export function createOpenAITools(
   tools: StreamOptions["tools"],
   presentation: ToolPresentation = OPENAI_RESPONSES_TOOL_PRESENTATION,

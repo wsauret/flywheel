@@ -149,7 +149,7 @@ export function createAgentJudge(options: AgentJudgeOptions): JudgeModel {
                 }
                 return roles;
               },
-              requestSelection: () => ({ roleId: "benchmark-judge", model, effort: fixed?.effort ?? options.effort, providerOptions: fixed?.providerOptions, fixedModel: true }),
+              requestSelection: () => ({ roleId: "benchmark-judge", model, effort: fixed?.effort ?? options.effort, speed: fixed?.speed, providerOptions: fixed?.providerOptions, fixedModel: true }),
             } : {}),
             purpose: {
               kind: "headless-task",

@@ -3,6 +3,8 @@ import type { CapabilityCheck } from "../../../infra/definitions/capability-text
 import type { AccessProviderCandidate, AccessProviderCandidateAttribution, AccessProviderCatalogProvenance, AccessProviderId, AccessProviderModelEligibility } from "../../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import type { CacheRetentionPolicy, ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js";
+import type { ServedTier } from "../../../infra/providers/llm/models/llm-helpers.js";
+import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js";
 import type { CompletedStopReason, LlmApi, LlmStopReason } from "../../../infra/providers/llm/conversation/messages.js";
 import type { ConversationMessage, UnknownFields } from "../../../infra/providers/llm/conversation/conversation-message.js";
 import type { LlmToolOutputPart } from "../../../infra/providers/llm/tool-output-part-schema.js";
@@ -203,7 +205,10 @@ export type ProviderStreamEvent =
   // (ARCH-PROVIDERS-077). `contextInputTokens` is the request's prompt total, cache
   // included, when it differs from the billed one: a Google long decode bills the
   // prompt again on each continuation hop, but its context holds it once.
-  | { kind: "usage"; final: boolean; inputTokens: number; outputTokens: number; cacheReadTokens: number | null; cacheCreateTokens: number; cacheCreate1hTokens?: number; cacheRetentionMs?: number | null; reasoningTokens: number; contextInputTokens?: number; reportedChargeUsd?: number; accessProvider?: AccessProviderId; accessProviderCandidate?: AccessProviderCandidate }
+  // `servedTier` is the tier that the provider billed, absent for standard
+  // service. A route whose response never states the tier reports the tier that
+  // its request asked for.
+  | { kind: "usage"; final: boolean; inputTokens: number; outputTokens: number; cacheReadTokens: number | null; cacheCreateTokens: number; cacheCreate1hTokens?: number; cacheRetentionMs?: number | null; reasoningTokens: number; contextInputTokens?: number; reportedChargeUsd?: number; servedTier?: ServedTier; accessProvider?: AccessProviderId; accessProviderCandidate?: AccessProviderCandidate }
   // Provider-reported context size, emitted by adapters when they see the
   // request's prompt token total (Anthropic/Google emit on message_start).
   // The agent loop also synthesizes this between turns from its own token
@@ -350,6 +355,9 @@ export interface StreamOptions {
   outputTokenLimit?: number;
   stopSequences?: readonly string[];
   providerOptions?: ProviderRequestOptions;
+  /** The speed that the request's captured selection asks for. An adapter sends Fast only when its route offers it for
+   *  the model (`ModelInfo.fast`), and otherwise sends the request at standard speed (PI-MODEL-107). */
+  speed?: ModelSpeed;
   /** Request-scoped debug telemetry for provider-wire activity, watchdog
    *  liveness, and normalized stream milestones. Not model context. */
   telemetry?: StreamTelemetrySink;
@@ -534,8 +542,9 @@ export interface ServingAttempt {
    *  the request prepared again needs none. */
   requestEntries?(request: StreamOptions): readonly SystemOriginMessage[];
 
-  /** Prices token counts from the immutable models.dev rate card cached for this adapter. */
-  priceFor(tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h?: number; reasoning: number; promptTokens?: number }): import("../../../infra/providers/llm/models/llm-helpers.js").UsagePriceResult;
+  /** Prices token counts from this route's immutable rates for the tier that the provider served (the `usage` event's
+   *  `servedTier`); without one, at the standard rates. */
+  priceFor(tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h?: number; reasoning: number; promptTokens?: number }, servedTier?: ServedTier): import("../../../infra/providers/llm/models/llm-helpers.js").UsagePriceResult;
 }
 
 /** Exact outbound revision evaluated before adapter construction and consumed unchanged by execution. */
@@ -752,10 +761,12 @@ export interface ModelClient<Kind extends RequestKind = ModelRequestKind> {
 }
 
 /** One model client together with the request options that make its provider
- *  route eligible. Selecting or falling back switches this value as a unit. */
+ *  route eligible. Selecting or falling back switches this value as a unit.
+ *  `speed` is a preference: it never decides which candidate serves. */
 export interface ModelRequestRoute {
   readonly client: ModelClient;
   readonly providerOptions?: ProviderRequestOptions;
+  readonly speed?: ModelSpeed;
 }
 
 /** The model client held by the agent loop. */

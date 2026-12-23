@@ -5,7 +5,7 @@ import type { ModelSelectionSlot } from "../../../src/protocol/auth/model-assign
 import type { ModuleConfigBooleanControl, ModuleConfigNumberListControl, ModuleProtocolRow, RuntimeModulesView } from "../../../src/protocol/runtime/module-protocol-types.js"
 import { capabilityPreset, type CapabilityPresetReading } from "../../../src/protocol/client/capabilities.js"
 import type { WriteSyntaxThemeId } from "../../../src/protocol/settings/write-syntax-theme.js"
-import type { RuntimeServingSeat } from "../../../src/protocol/auth/role-protocol-types.js"
+import type { RuntimeRoleAssignmentEntry, RuntimeServingSeat } from "../../../src/protocol/auth/role-protocol-types.js"
 import type { RuntimeAuthProfileView } from "../../../src/protocol/auth/auth-status-protocol-types.js"
 
 /** The modules a person can turn on or off here: installed, with a control. */
@@ -113,6 +113,10 @@ export interface PanelSeat {
   readonly seatModel?: string
   /** The seat's current effort, beside its model. */
   readonly seatEffort?: string
+  /** The speed the seat asks for, which stays while its model does not offer Fast. Absent is standard speed. */
+  readonly seatSpeed?: RuntimeRoleAssignmentEntry["speed"]
+  /** The seat runs fast now, as the runtime derives it. */
+  readonly seatRunsFast?: true
   /** Effort stops the seat offers on its current model. Empty when the model
    *  has no effort choice. */
   readonly seatEfforts: readonly PanelEffortOption[]
@@ -127,6 +131,16 @@ export type PanelSettings = WorkspaceSettings & ProfileSettings & PanelSeat
 
 const DEFAULTS = { kind: "defaults" } as const
 
+/** The fields of a seat reading that its serving selection decides. */
+export function seatSelection(seat: RuntimeRoleAssignmentEntry | undefined): Pick<PanelSeat, "seatModel" | "seatEffort" | "seatSpeed" | "seatRunsFast"> {
+  if (seat === undefined) return {}
+  return {
+    seatModel: seat.model, seatEffort: seat.effort,
+    ...(seat.speed === undefined ? {} : { seatSpeed: seat.speed }),
+    ...(seat.runsFast === undefined ? {} : { seatRunsFast: seat.runsFast }),
+  }
+}
+
 /** The seat in use and its effort stops, scoped to `sessionId` when there is
  *  one: the panel's inline rows steer this conversation, and only the Models
  *  browser edits the defaults every new session inherits. Empty rather than
@@ -139,8 +153,7 @@ export async function readSeat(connection: Pick<RuntimeConnection, "query">, ses
   const efforts = await connection.query({ type: "effortOptions", scope, slot, model: seat.model })
   return {
     ...scoped,
-    seatModel: seat.model,
-    seatEffort: seat.effort,
+    ...seatSelection(seat),
     seatEfforts: efforts.map((entry) => ({ effort: entry.effort, label: entry.label, current: entry.current === true, selectable: entry.selectable })),
   }
 }

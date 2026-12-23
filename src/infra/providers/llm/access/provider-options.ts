@@ -36,16 +36,10 @@ const AnthropicThinkingDisplaySchema = Schema.Union([
 // provider keys.
 const ExtraBodySchema = Schema.Record(Schema.String, Schema.Unknown);
 
-// Uniform Flywheel-facing fast-mode knob. Each adapter translates it to the
-// provider's own wire mechanism: OpenAI `service_tier: "fast"`, Anthropic
-// `speed: "fast"` plus the `fast-mode-2026-02-01` beta.
-const ProviderSpeedSchema = Schema.Literal("fast");
-
 const OpenAIProviderOptionsSchema = Schema.Struct({
   parallel_tool_calls: Schema.optionalKey(described(Schema.Boolean, "Allow parallel tool calls.")),
   text_verbosity: Schema.optionalKey(described(OpenAITextVerbositySchema, "Set response text verbosity.")),
   reasoning_summary: Schema.optionalKey(described(OpenAIReasoningSummarySchema, "Set reasoning summary detail.")),
-  speed: Schema.optionalKey(described(ProviderSpeedSchema, "Use the provider fast request mode.")),
   service_tier: Schema.optionalKey(described(Schema.NonEmptyString, "Set the OpenAI service tier.")),
   extra_body: Schema.optionalKey(described(ExtraBodySchema, "Add arbitrary provider request body fields.")),
 }).pipe(Schema.annotate({ description: "OpenAI request options." }));
@@ -53,7 +47,6 @@ const OpenAIProviderOptionsSchema = Schema.Struct({
 const AnthropicProviderOptionsSchema = Schema.Struct({
   thinking_display: Schema.optionalKey(described(AnthropicThinkingDisplaySchema, "Set how thinking content is displayed.")),
   user_id: Schema.optionalKey(described(Schema.NonEmptyString, "Set the stable end-user abuse-tracking identifier.")),
-  speed: Schema.optionalKey(described(ProviderSpeedSchema, "Use the provider fast request mode.")),
   extra_body: Schema.optionalKey(described(ExtraBodySchema, "Add arbitrary provider request body fields.")),
 }).pipe(Schema.annotate({ description: "Anthropic request options." }));
 
@@ -214,34 +207,20 @@ export function applyProviderExtraBody(
   }
 }
 
-/** Effective OpenAI service tier: an explicit `service_tier` passthrough wins;
- *  otherwise the uniform `speed: "fast"` knob maps to OpenAI's renamed fast
- *  tier (formerly priority processing). Single source for the request param,
- *  the cost tracker's requested tier, and access-provider admission. */
-export function resolveOpenAIServiceTier(
-  providerOptions: ProviderRequestOptions | undefined,
-): string | undefined {
-  const options = providerOptions?.openai;
-  return options?.service_tier ?? (options?.speed === "fast" ? "fast" : undefined);
-}
-
 /** Why `provider` cannot honor a request carrying these options, or undefined
- *  when it can. Service tiers and fast mode are direct-API request parameters:
- *  subscription and aggregator paths ignore or reject them, so a request that
- *  names one must route to the family's metered API even when a subscription
- *  is available. `family` is the wire of the chain's first route, so a chain
- *  that opens on Chat Completions can still hold the OpenAI API route. */
+ *  when it can. An explicit service tier is a strict direct-API request
+ *  parameter: subscription and aggregator paths ignore or reject it, so a
+ *  request that names one must route to the metered API even when a
+ *  subscription is available. The role's speed is a preference and never a
+ *  reason (PI-MODEL-107). `family` is the wire of the chain's first route, so a
+ *  chain that opens on Chat Completions can still hold the OpenAI API route. */
 export function providerOptionsUnservableReason(
   provider: AccessProviderId,
   family: ModelFamily,
   options: ProviderRequestOptions | undefined,
 ): string | undefined {
-  if ((family === "openai" || family === "chat-completions") && provider !== "openai_api") {
-    const tier = resolveOpenAIServiceTier(options);
-    if (tier !== undefined) return `service tier "${tier}" is served by the OpenAI API only`;
-  }
-  if (family === "anthropic" && provider !== "anthropic_api" && options?.anthropic?.speed === "fast") {
-    return "fast mode is served by the Anthropic API only";
-  }
-  return undefined;
+  const tier = options?.openai?.service_tier;
+  return tier !== undefined && (family === "openai" || family === "chat-completions") && provider !== "openai_api"
+    ? `service tier "${tier}" is served by the OpenAI API only`
+    : undefined;
 }

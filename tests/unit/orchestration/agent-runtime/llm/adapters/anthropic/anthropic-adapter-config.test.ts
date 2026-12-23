@@ -416,33 +416,61 @@ describe("Anthropic adapter request configuration", () => {
     });
   });
 
-  it("sends speed and the fast-mode beta when providerOptions request fast mode", async () => {
-    const client = await createTestAnthropicAdapter("[redacted secret]", "claude-opus-4-6", {
-      ...MODEL_INFO,
-      id: "claude-opus-4-6",
-      reasoning: true,
+  it.each([
+    { name: "with the beta that the catalog requires", fast: { headers: { "anthropic-beta": "fast-mode-2026-02-01" } }, speed: "fast", beta: true },
+    { name: "without a beta when the catalog names none", fast: {}, speed: "fast", beta: false },
+    { name: "at standard speed for a model without Fast", fast: undefined, speed: undefined, beta: false },
+  ])("sends a fast request $name", async ({ fast, speed, beta }) => {
+    const client = await createTestAnthropicAdapter("test-key", "claude-opus-4-6", {
+      ...MODEL_INFO, id: "claude-opus-4-6", reasoning: true, ...(fast === undefined ? {} : { fast }),
     });
 
-    await collect(client, { providerOptions: { anthropic: { speed: "fast" } } });
+    await collect(client, { speed: "fast" });
 
-    expect(lastCreateParams?.speed).toBe("fast");
-    const beta = new Headers(lastCreateOptions?.headers).get("anthropic-beta") ?? "";
-    expect(beta).toContain("fast-mode-2026-02-01");
+    expect(lastCreateParams?.speed).toBe(speed);
+    expect((new Headers(lastCreateOptions?.headers).get("anthropic-beta") ?? "").includes("fast-mode-2026-02-01")).toBe(beta);
   });
 
-  it("preserves Copilot's advertised model and omits fast mode on its wire", async () => {
-    const client = await createTestAnthropicAdapter("copilot", "claude-sonnet-4-6", {
-      ...MODEL_INFO,
-      id: "claude-sonnet-4-6",
-    }, { accessProvider: "github_copilot" });
+  // Anthropic meters Fast on a limit of its own, so a refused fast request says nothing about the standard limit.
+  it("sends a fast request that the fast limit refused once more at standard speed, and tries Fast again on the next request", async () => {
+    const sent: (string | undefined)[] = [];
+    let refused: "fast" | "all" = "fast";
+    const operations = operationsFromAnthropicClient(new Anthropic({
+      apiKey: "test-key", maxRetries: 0,
+      fetch: async (input, init) => {
+        const { speed } = z.object({ speed: z.string().optional() }).parse(await new Request(input, init).json());
+        sent.push(speed);
+        if (refused === "all" || (refused === "fast" && speed === "fast" && sent.length === 1)) {
+          return Response.json({ type: "error", error: { type: "rate_limit_error", message: "rate limited" } }, { status: 429, headers: { "retry-after": "30" } });
+        }
+        return wireResponse([
+          { type: "message_start", message: { id: "msg_test", usage: { input_tokens: 1, output_tokens: 0, speed: speed ?? "standard" } } },
+          { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+          { type: "message_stop" },
+        ]);
+      },
+    }));
+    const client = await createAnthropicAdapter(Redacted.make("test-key"), "claude-opus-4-6", { ...MODEL_INFO, id: "claude-opus-4-6", fast: {} }, { operations });
+    let dispatches = 0;
+    const run = async () => {
+      const served: (string | undefined)[] = [];
+      for await (const event of client.streamWithTools({
+        messages: [{ kind: "user", content: "hi" }], systemPrompt: stableSystemPrompt("system"), tools: [], reasoningEffort: "off", speed: "fast",
+        onDispatch: async () => { dispatches += 1; },
+      })) if (event.kind === "usage" && event.final) served.push(event.servedTier);
+      return served;
+    };
 
-    await collect(client, { providerOptions: { anthropic: { speed: "fast" } } });
+    expect(await run()).toEqual([undefined]);
+    expect(sent).toEqual(["fast", undefined]);
+    expect(await run()).toEqual(["fast"]);
+    expect(sent).toEqual(["fast", undefined, "fast"]);
+    expect(dispatches).toBe(2);
 
-    expect(client.model).toBe("claude-sonnet-4-6");
-    expect(lastCreateParams?.model).toBe("claude-sonnet-4-6");
-    expect(lastCreateParams?.speed).toBeUndefined();
-    const beta = new Headers(lastCreateOptions?.headers).get("anthropic-beta") ?? "";
-    expect(beta).not.toContain("fast-mode-2026-02-01");
+    // The standard request's own refusal follows the ordinary rules: no third request goes out.
+    refused = "all";
+    await expect(run()).rejects.toThrow();
+    expect(sent.slice(3)).toEqual(["fast", undefined]);
   });
 
   it("accepts extra_body sampling parameters under the compatible API version but strips reserved speed", async () => {

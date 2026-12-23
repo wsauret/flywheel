@@ -3,7 +3,7 @@ import { Redacted } from "effect";
 import type { ResponseStreamEvent } from "openai/resources/responses/responses.js";
 import type { OpenAIAuth } from "../../../../../infra/providers/auth/openai/openai-auth-types.js";
 import type { AccessProviderCandidate, AccessProviderId } from "../../../../../infra/providers/llm/access/access-provider.js";
-import { computeUsagePrice } from "../../../../../infra/providers/llm/models/llm-helpers.js";
+import { computeUsagePrice, servedPricing } from "../../../../../infra/providers/llm/models/llm-helpers.js";
 import type { ModelInfo } from "../../../../../infra/providers/llm/models/models.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { LlmStreamError } from "../../errors.js";
@@ -11,14 +11,14 @@ import { parseToolArguments } from "../../../../../infra/providers/llm/json-pars
 import { throwIfLivenessFailure, withStreamAttempt } from "../../stream/stream-attempt.js";
 import { mapChatGptAdapterEvents } from "./chatgpt-adapter/sse.js";
 import { tryChatGptAdapterTransport } from "./chatgpt-adapter/transport.js";
-import { createServiceTierTracker, openAIResponsesTarget } from "./openai-adapter-helpers.js";
+import { openAIResponsesTarget } from "./openai-adapter-helpers.js";
 import { OPENAI_CACHE_RATES, OPENAI_RESPONSES_TOOL_PRESENTATION } from "../../provider-description.js";
 import { createChatGPTClient } from "./chatgpt-client.js";
 import { createChatGPTTokenAccessor, logRejectedChatGptRequest, type ChatGPTTokenAccessor } from "./openai-chatgpt.js";
 import { classifyOpenAIStreamError, classifyResponseFailed, createOpenAIStream, handleOpenAICompleted, handleOpenAIUsage } from "./openai-helpers.js";
 import { openAISessionAffinityHeaders } from "./openai-prompt-cache.js";
 import { prepareOpenAIResponsesRequest } from "./openai-responses.js";
-import { resolveOpenAIServiceTier } from "../../../../../infra/providers/llm/access/provider-options.js";
+import { openAIServedTier } from "./openai-options.js";
 import { providerRequestHeaders } from "../../../../../infra/providers/llm/provider-request-identity.js";
 import { observeChatGptQuotaFrame } from "../../routing/provider-availability.js";
 import type { ProviderAvailability } from "../../routing/provider-availability-types.js";
@@ -71,7 +71,6 @@ export async function createOpenAIAdapter(
     : new OpenAI({ apiKey: Redacted.value(auth.apiKey), maxRetries: 0 }));
   const accessProvider = overrides.accessProvider ?? (isChatGPT ? "chatgpt" : "openai_api");
   const extraHeaders = overrides.extraHeaders;
-  const serviceTier = createServiceTierTracker(isChatGPT);
 
   const availableModels = isChatGPT ? overrides.availableModels ?? undefined : undefined;
 
@@ -89,42 +88,20 @@ export async function createOpenAIAdapter(
       outputLimit: info.outputLimit,
       supportsReasoning: info.reasoning,
 
-      priceFor(tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number; promptTokens?: number }) {
-        const result = computeUsagePrice(tokens, info.pricing, OPENAI_CACHE_RATES);
-        const multiplier = serviceTier.multiplier(defaultModel);
-        if (result.status === "unavailable" || multiplier === 1) return result;
-        const scale = (tier: typeof result.rateCard.standard) => Object.freeze({
-          input: tier.input * multiplier,
-          output: tier.output * multiplier,
-          cacheRead: tier.cacheRead * multiplier,
-          cacheWrite: tier.cacheWrite * multiplier,
-          cacheWrite1h: tier.cacheWrite1h * multiplier,
-          reasoning: tier.reasoning * multiplier,
-        });
-        return Object.freeze({
-          ...result,
-          amountUsd: result.amountUsd * multiplier,
-          rateCard: Object.freeze({
-            standard: scale(result.rateCard.standard),
-            ...(result.rateCard.highContext ? { highContext: scale(result.rateCard.highContext) } : {}),
-          }),
-        });
-      },
+      priceFor: (tokens, servedTier) => computeUsagePrice(tokens, servedPricing(info, servedTier), OPENAI_CACHE_RATES),
 
       historyTarget: (options: StreamOptions) => openAIResponsesTarget(accessProvider, options.model ?? defaultModel),
 
       async *streamWithTools(options: StreamOptions): AsyncGenerator<ProviderStreamEvent> {
         const model = options.model ?? defaultModel;
         const requestedReasoning = options.reasoningEffort ?? "medium";
-        // Track the tier the caller asked for, so cost accounting can fall
-        // back to it when the server's response.service_tier is "default".
-        serviceTier.setRequested(resolveOpenAIServiceTier(options.providerOptions));
 
         if (requestedReasoning !== "off" && !info.reasoning) {
           log.warn(`Model ${model} does not support reasoning - proceeding without reasoning`);
         }
 
         const descriptor = prepareOpenAIResponsesRequest({ accessProvider, model, wireModel: overrides.wireModelId, info, isChatGPT, options });
+        const servedTierOf = (reported: string | undefined) => openAIServedTier(descriptor.params.service_tier ?? undefined, reported, isChatGPT);
         if (chatGPTTokenAccessor) {
           await chatGPTTokenAccessor.fresh({ signal: options.signal, caller: "model request" });
         }
@@ -431,9 +408,7 @@ export async function createOpenAIAdapter(
                     if (filtered && ((item?.type === "function_call" && item.status !== "completed") || item?.type === "custom_tool_call")) continue;
                     if (item) yield* finishOutputItem(item, outputIndex);
                   }
-                  yield* handleOpenAICompleted(event, yieldReasoningItem, model, (tier) => {
-                    serviceTier.setObserved(tier);
-                  });
+                  yield* handleOpenAICompleted(event, yieldReasoningItem, model, servedTierOf);
                   // Backend WebSocket delta continuation: hand the response's output items + responseId to
                   // the next turn so it rides the connection with previous_response_id + delta input.
                   if (wsCommitContinuation && !filtered) {
@@ -448,7 +423,7 @@ export async function createOpenAIAdapter(
                 }
 
                 case "response.failed": {
-                  if (event.response?.usage) yield* handleOpenAIUsage(event.response);
+                  if (event.response?.usage) yield* handleOpenAIUsage(event.response, servedTierOf);
                   const error = event.response?.error;
                   const reason = event.response?.incomplete_details?.reason;
                   return failProviderAttempt(classifyResponseFailed(

@@ -2,6 +2,7 @@ import type { CatalogModelOffering } from "../../catalog-model-offering.js";
 import { routeModelFamily, type ModelFamily } from "../models/model-family.js";
 import {
   MAX_MODEL_OUTPUT_TOKENS,
+  type ModelFast,
   type ModelInfo,
   type ModelPricing,
   type ProviderModelInfoField,
@@ -28,6 +29,8 @@ export interface ProviderModelInfoInput {
   readonly outputLimit?: number;
   readonly pricing?: ModelPricing;
   readonly modalities?: { readonly input: readonly string[]; readonly output: readonly string[] };
+  /** The Fast service that the provider's own listing states for the model. */
+  readonly fast?: ModelFast;
 }
 
 /** Completes provider-owned facts with runtime-safe defaults. Missing commercial
@@ -80,6 +83,7 @@ export function providerModelInfo(input: ProviderModelInfoInput): ModelInfo {
       output: Object.freeze([...(input.modalities?.output ?? ["text"])]),
     }),
     providerFields: Object.freeze(providerFields),
+    ...(input.fast === undefined ? {} : { fast: Object.freeze({ ...input.fast }) }),
   });
 }
 
@@ -202,7 +206,8 @@ export function enrichProviderModelInfo(
  *  filled, else from the first route's default. */
 function mergeRouteModelInfos(routes: readonly [ModelInfo, ...ModelInfo[]]): ModelInfo {
   const [first] = routes;
-  const result: MutableModelInfo = { ...first };
+  // Fast belongs to one route, so the shared record states none.
+  const { fast: _routeOnly, ...result }: MutableModelInfo = first;
   const providerFields: ProviderModelInfoField[] = [];
   const catalogFields: ProviderModelInfoField[] = [];
   for (const field of MODEL_INFO_FIELDS) {

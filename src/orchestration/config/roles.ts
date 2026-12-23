@@ -1,6 +1,7 @@
 import { familyRole } from "../../infra/definitions/agent-definition.js";
 import { parseBriefRoleId } from "../../protocol/auth/brief-role-id.js";
 import { REMOVED_ROLE_IDS } from "./retired-config-names.js";
+import type { ModelSpeed } from "../../infra/providers/llm/models/model-speed.js";
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js";
 import { discoverAgentRoles } from "../../workflows/agents/agent-roles.js";
 import type { ProviderConnectionCapture } from "../agent-runtime/request/model-runtime-capture.js";
@@ -38,6 +39,8 @@ export interface ResolvedRole {
   roleId: RoleId;
   model: string;
   effort: string;
+  /** The authored speed. Whether a request runs fast also depends on its route (`ModelInfo.fast`). */
+  speed?: ModelSpeed;
   providerOptions?: ProviderRequestOptions;
   /** Authored policy, retained separately from this transient preview. */
   setting?: RoleSettingEntry & { readonly defaultEffort?: string };

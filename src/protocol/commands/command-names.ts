@@ -7,6 +7,7 @@ import type { BuiltInCommandDescriptor, KernelSurface } from "./command-catalog-
  *  sits beside its id in the module's protocol file. */
 export const KERNEL_COMMAND_NAMES = {
   effort: "Effort",
+  fast: "Fast mode",
   model: "Models",
   available: "Available models",
   auth: "Authentication",

@@ -45,6 +45,7 @@ const definition = {
     ...catalog,
     canonicalize: canonicalizeOpenAiRow,
     modelsDevCatalogIds: ["openai"],
+    fastSource: "models-dev",
     fetch: async ({ credential, signal }) => {
       if (credential.type !== "api_key") return { discovery: { kind: "not-attempted" }, credential };
       // Provider-call adapter: the key is unwrapped only into the header.

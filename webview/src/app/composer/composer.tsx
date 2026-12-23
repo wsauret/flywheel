@@ -29,6 +29,7 @@ import { publishPaneHeight } from "../transcript/transcript-scroll.js"
 import { createSessionReading } from "../transcript/blocks/agents/session-reading.js"
 import { sessionServingSelection, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { ActiveModel } from "../../client/session/residents/active-model.js"
+import { ModelButton } from "../sheets/models/model-button.js"
 import type { SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import "../../styles/composer.css"
 import { ComposerCheckpointSchema, type ComposerCheckpointSource } from "../../client/input/input-reload-checkpoint.js"
@@ -644,18 +645,7 @@ export function Composer(props: {
           </button>
           </Show>
           <Show when={editable() && !shell.active()}>{autocorrect.button()}</Show>
-          {/* The seat in use, always in view the way the terminal's prompt
-              frame shows it: the running agent's model during a workflow, the
-              chat's otherwise. Tapping it opens the model sheet. */}
-          <Show when={displayedModel()}>
-            {(model) => (
-              <button data-input-focus={focusKey("model")} class="composer-model" title={`${model().model} at ${model().effort} effort. Change the model.`} aria-haspopup="dialog" aria-label={`Model: ${model().model}, ${model().effort} effort`} onClick={() => client.openSheet("model")}>
-                <span class="composer-model-name">{model().model}</span>
-                <span class="composer-model-effort">{model().effort}</span>
-                <Icon path={ICONS.chevronDown} size={12} />
-              </button>
-            )}
-          </Show>
+          <ModelButton model={displayedModel()} focusKey={focusKey("model")} />
           {/* One slot, the TUI's rule: Send whenever there is something to send,
               which during a turn queues it for the next tool boundary, and
               Interrupt only while the box is empty during a turn. Interrupting

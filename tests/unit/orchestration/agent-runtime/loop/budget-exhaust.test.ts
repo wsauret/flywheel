@@ -80,7 +80,7 @@ describe("budget exhaust turn under failover", () => {
         captures++;
         return {
           client: fixture.client, request: await fixture.client.admitRequest(), interactionProfile,
-          providerOptions: undefined, executionAdmission: admitEveryTool, tools, appendEntries: async () => {}, materializeCandidatePolicy: () => {},
+          providerOptions: undefined, speed: undefined, executionAdmission: admitEveryTool, tools, appendEntries: async () => {}, materializeCandidatePolicy: () => {},
           prepareOutgoing: () => ({
             messages: [], prepared: { systemPrompt: stableSystemPrompt("test"), tools: [], auditTools: [], attemptStaticTokens: 0, interactionProfileId: interactionProfile.id, omittedTools: [] },
             toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 0,
@@ -119,7 +119,7 @@ describe("budget exhaust turn under failover", () => {
             lifecycle.interrupt();
             return {
               client, request: await client.admitRequest(), interactionProfile,
-              providerOptions: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(), appendEntries: async () => {}, materializeCandidatePolicy: () => {},
+              providerOptions: undefined, speed: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(), appendEntries: async () => {}, materializeCandidatePolicy: () => {},
               prepareOutgoing: () => ({
                 messages: [], prepared: { systemPrompt: stableSystemPrompt("test"), tools: [], auditTools: [], attemptStaticTokens: 0, interactionProfileId: interactionProfile.id, omittedTools: [] },
                 toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 0,
@@ -161,7 +161,7 @@ describe("budget exhaust turn under failover", () => {
       handoffTracker: createHandoffTracker(),
       captureRequest: async () => ({
         client, request: await client.admitRequest(),
-        providerOptions: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(),
+        providerOptions: undefined, speed: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(),
         cacheRetentionPolicies: { anthropic_api: "5m" },
         interactionProfile,
         appendEntries: async () => {}, materializeCandidatePolicy: () => {},
@@ -227,7 +227,7 @@ describe("budget exhaust turn under failover", () => {
       handoffTracker: createHandoffTracker(),
       captureRequest: async () => ({
         client, request: await client.admitRequest(), interactionProfile,
-        providerOptions: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(),
+        providerOptions: undefined, speed: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(),
         appendEntries: async () => {}, materializeCandidatePolicy: () => {},
         prepareOutgoing: () => ({ messages: [...messages], prepared: { systemPrompt: stableSystemPrompt("sys"), tools: [], auditTools: [], attemptStaticTokens: 1, interactionProfileId: interactionProfile.id, omittedTools: [] }, toolHistoryProjection: undefined, messageCount: messages.length, estimatedContextTokens: 1 }),
       }),
@@ -281,7 +281,7 @@ describe("budget exhaust turn under failover", () => {
       handoffTracker: createHandoffTracker({ onStarted: () => { fenced = true; } }),
       captureRequest: async () => ({
         client, request: await client.admitRequest(), interactionProfile, appendEntries: async () => {}, materializeCandidatePolicy: () => {},
-        providerOptions: undefined, executionAdmission: admitEveryTool, tools,
+        providerOptions: undefined, speed: undefined, executionAdmission: admitEveryTool, tools,
         cacheRetentionPolicies: { anthropic_api: "5m" },
         prepareOutgoing: (servingAttempt) => {
           const selected = [...tools.values()];
@@ -350,7 +350,7 @@ describe("budget exhaust turn under failover", () => {
       handoffTracker: createHandoffTracker({ onStarted: () => { fenced = true; } }),
       captureRequest: async () => ({
         client, request: await client.admitRequest(), interactionProfile, appendEntries: async () => {}, materializeCandidatePolicy: () => {},
-        providerOptions: undefined, executionAdmission: admitEveryTool, tools,
+        providerOptions: undefined, speed: undefined, executionAdmission: admitEveryTool, tools,
         prepareOutgoing: () => {
           const definitions = [...tools.values()].map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema }));
           return {
@@ -427,7 +427,7 @@ describe("budget exhaust turn under failover", () => {
       handoffTracker: createHandoffTracker(),
       captureRequest: async () => ({
         client, request: await client.admitRequest(), interactionProfile,
-        providerOptions: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(),
+        providerOptions: undefined, speed: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(),
         appendEntries: async () => {}, materializeCandidatePolicy: (attempt) => {
           policy = tokenCountingPolicy(attempt.model, attempt.modelFamily, attempt.tokenizerIdentity);
           materializedPolicies.push(policy.identity);
@@ -476,7 +476,7 @@ describe("budget exhaust turn under failover", () => {
           handoffTracker: createHandoffTracker(),
           captureRequest: async () => ({
             client, request: await client.admitRequest(), interactionProfile,
-            providerOptions: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(), appendEntries: async () => {}, materializeCandidatePolicy: () => {},
+            providerOptions: undefined, speed: undefined, executionAdmission: admitEveryTool, tools: new RequestToolMap(), appendEntries: async () => {}, materializeCandidatePolicy: () => {},
             prepareOutgoing: () => ({
               messages: [], prepared: { systemPrompt: stableSystemPrompt("test"), tools: [], auditTools: [], attemptStaticTokens: 0, interactionProfileId: interactionProfile.id, omittedTools: [] },
               toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 0,
@@ -517,7 +517,7 @@ describe("budget exhaust turn under failover", () => {
       handoffTracker: createHandoffTracker(),
       captureRequest: async () => ({
         client, request: await client.admitRequest(), interactionProfile, appendEntries: async () => {}, materializeCandidatePolicy: () => {},
-        providerOptions: undefined, executionAdmission: admitEveryTool, tools,
+        providerOptions: undefined, speed: undefined, executionAdmission: admitEveryTool, tools,
         prepareOutgoing: () => {
           const definitions = [...tools.values()].map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema }));
           return {

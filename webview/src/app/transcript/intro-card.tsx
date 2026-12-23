@@ -120,13 +120,13 @@ function IntroFacts() {
       <dl class="intro-facts">
         {/* The seat in use, read the same way the composer chip reads it, so
             the card names the model and its effort the way the terminal card
-            does: "model effort". */}
+            does: "model effort", then "fast" while the seat runs fast. */}
         <Show when={client.state().activeModel}>
           {(model) => (
             <>
               <dt>model</dt>
               <dd>
-                <span>{model().model} <span class="intro-effort">{model().effort}</span></span>
+                <span>{model().model} <span class="intro-effort">{model().effort}{model().runsFast ? " fast" : ""}</span></span>
                 <CommandHint command="/model" verb="to change" onClick={() => client.openSheet("model")} />
               </dd>
             </>

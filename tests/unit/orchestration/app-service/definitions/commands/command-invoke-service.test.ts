@@ -123,6 +123,7 @@ function service(overrides: Partial<CommandInvokeDeps> = {}) {
     eventWriter: ctx.runtime.runSync(EventStoreWriterService),
     directories: testDirectories(ctx.baseDir),
     authDirectory: () => ctx.baseDir,
+    switchFast: async () => { throw new Error("this command switches no speed") },
     ...overrides,
   }
   return { invoke: createCommandInvokeService(deps).invoke, calls: double.calls, sent: double.sent }

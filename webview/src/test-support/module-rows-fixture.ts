@@ -7,15 +7,16 @@ import { moduleRows } from "../../../src/protocol/modules.js"
 import { pageDomainReader, type ModuleDomainViews } from "../client/domains/module-domain-views.js"
 import { ClientContext } from "../app/client-context.js"
 import { fakeClient, fakeClientActions, fakePanelSettings, fakeViewState } from "../app/client-context-fixture.js"
+import type { ActiveModel } from "../client/session/residents/active-model.js"
 import { IntroCard } from "../app/transcript/intro-card.js"
 import { ModuleRowView } from "../app/sheets/sheet.js"
 
 /** The intro card over a frame that carries only module views, so what it
  *  renders beyond the kernel rows comes from the registry's selectors. */
-export function renderIntroCard(modules: ModuleDomainViews, backend: { readonly runtimeVersion?: string; readonly runtimeBuildId?: string | null; readonly showBuild?: boolean } = {}) {
+export function renderIntroCard(modules: ModuleDomainViews, backend: { readonly runtimeVersion?: string; readonly runtimeBuildId?: string | null; readonly showBuild?: boolean; readonly activeModel?: ActiveModel } = {}) {
   const invoked: string[] = []
   const view = fakeViewState({
-    runtimeVersion: backend.runtimeVersion, runtimeBuildId: backend.runtimeBuildId, modules,
+    runtimeVersion: backend.runtimeVersion, runtimeBuildId: backend.runtimeBuildId, modules, activeModel: backend.activeModel,
     settings: fakePanelSettings({ moduleIds: MODULE_IDS, showBuild: backend.showBuild ?? false, profile: { displayName: "", count: 1 } }),
   })
   const client = fakeClient({ state: () => view, actions: fakeClientActions({ invokeCommand: (id: string) => { invoked.push(id) } }) })

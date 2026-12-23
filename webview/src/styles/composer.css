@@ -187,6 +187,8 @@
 }
 .composer-model-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .composer-model-effort { flex: 0 1 auto; overflow: hidden; opacity: 0.7; }
+/* Fast can cost more, so the word stays whole where the name and the effort give way. */
+.composer-model-fast { flex: 0 0 auto; }
 .composer-model > .icon { flex: 0 0 auto; }
 .composer-model:hover { background: var(--fw-bg-raised); color: var(--fw-fg); }
 .composer-actions button:active, .composer-actions button[aria-expanded="true"] { background: var(--fw-press); }

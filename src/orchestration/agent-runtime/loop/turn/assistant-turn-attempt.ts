@@ -4,6 +4,7 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { mergeAbortSignals } from "../../../../infra/timing/abort.js";
 import type { ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
+import type { ModelSpeed } from "../../../../infra/providers/llm/models/model-speed.js";
 import type { MeasuredUsageEntry, UsageEntry } from "../../../../infra/providers/llm/usage/usage-entry.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import type { ReasoningEffort } from "../../../../infra/providers/llm/models/models.js";
@@ -22,7 +23,7 @@ import { ContextLengthExceededError, StreamIdleTimeoutError, ThinkingPrefixMisma
 import { renderSystemPrompt, type SystemPromptTiers } from "../../llm/system-prompt-tiers.js";
 import type { ProviderRequestAuditHandle, ProviderRequestAuditWriter } from "../../llm/provider-request-audit.js";
 import type { ModelInteractionProfile } from "../../request/prompt/model-interaction-profile.js";
-import type { PromptHistoryLowering } from "../../../session/runtime-facts/provider-request-audit-types.js";
+import type { PromptHistoryLowering, ProviderRequestServedSpeed } from "../../../session/runtime-facts/provider-request-audit-types.js";
 import { applyHistoryLowering, imageLimitCut, planHistoryLowering, type ProviderHistoryTarget } from "../../llm/history/provider-history.js";
 import { auditToolDefinition, type PreparedRequestAttempt } from "../../request/request-tool-surface.js";
 import { type AssistantTurnResult, createResponseEvidence, handleStreamEvent, settledTextOf, type TurnOutcome } from "./assistant-turn-result.js";
@@ -53,6 +54,8 @@ export interface AssistantAttemptInput {
   /** The request's prompt-cache group (`StreamOptions.promptCacheKey`). */
   promptCacheKey: string | undefined;
   providerOptions: ProviderRequestOptions | undefined;
+  /** The speed of the request's captured selection (`StreamOptions.speed`). */
+  speed?: ModelSpeed | undefined;
   /** Request audit writer for the exact provider call. The agent loop owns
    *  the counters; the stream owns the recording. */
   requestAudit: ProviderRequestAuditWriter | undefined;
@@ -148,6 +151,7 @@ export function attemptRequest(candidate: Readonly<{ attempt: ServingAttempt; pr
     estimatedContextTokens: input.estimatedContextTokens,
     ...(outputTokenLimit < candidate.attempt.outputLimit ? { outputTokenLimit } : {}),
     providerOptions: candidate.prepared.providerOptions,
+    ...(input.speed === undefined ? {} : { speed: input.speed }),
     ...(candidate.repetitionGuard === undefined ? {} : { repetitionGuard: candidate.repetitionGuard }),
     ...input.toolOutputs,
   };
@@ -194,7 +198,7 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
   const close = (): Promise<void> => {
     closure ??= (async () => {
       try {
-        await recordAuditResponse(input, auditHandle, result, diagnostic);
+        await recordAuditResponse(input, auditHandle, result, diagnostic, input.speed === undefined ? undefined : evidence.servedSpeed);
       } catch (error) {
         localFailure ??= { error };
       }
@@ -441,6 +445,7 @@ function recordAuditRequest(
     cacheRetention: input.cacheRetention,
     cacheKey: input.cacheRetention === "none" ? undefined : input.promptCacheKey,
     providerOptions: input.providerOptions,
+    speed: input.speed,
     toolHistoryProjection: input.toolHistoryProjection,
     ...(historyLowering === undefined ? {} : { historyLowering }),
     ...(input.treeLeafEntryId === undefined ? {} : { treeLeafEntryId: input.treeLeafEntryId }),
@@ -452,6 +457,7 @@ async function recordAuditResponse(
   handle: ProviderRequestAuditHandle | undefined,
   result: AssistantTurnResult,
   diagnostic?: ProviderErrorDiagnostic,
+  servedSpeed?: ProviderRequestServedSpeed,
   override?: Parameters<ProviderRequestAuditWriter["recordResponse"]>[1],
 ): Promise<void> {
   if (!handle || !input.requestAudit) return;
@@ -461,6 +467,7 @@ async function recordAuditResponse(
       ...(result.assistantMetadata?.stopReason ? { stopReason: result.assistantMetadata.stopReason } : {}),
       ...(result.assistantMetadata?.responseId ? { responseId: result.assistantMetadata.responseId } : {}),
       ...(result.transportContext ? { transportContext: result.transportContext } : {}),
+      ...(servedSpeed === undefined ? {} : { servedSpeed }),
       ...("error" in result.outcome
         ? { error: { tag: result.outcome.error._tag, message: diagnostic?.message ?? errorMessage(result.outcome.error), ...(diagnostic ? { diagnostic } : {}) } }
         : {}),
@@ -571,7 +578,7 @@ function measuredEntry(attempt: Extract<UsageEntry, { coverage: "unmeasured" }>,
       price: { kind: "priced", estimatedUsd: event.reportedChargeUsd, rateCard: {}, provenance: JSON.stringify({ source: "provider-response", provider: serving.accessProvider, model: serving.model }) },
     };
   }
-  const priced = serving.priceFor({ ...tokens, cacheRead: tokens.cacheRead ?? 0 });
+  const priced = serving.priceFor({ ...tokens, cacheRead: tokens.cacheRead ?? 0 }, event.servedTier);
   return {
     ...measured,
     price: priced.status === "unavailable"

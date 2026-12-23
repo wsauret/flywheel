@@ -9,6 +9,9 @@ import type { AccessProviderCatalogFetchInput, AccessProviderDefinition } from "
 import { normalizeResolvedCatalogRows, resolveModelCatalog, type CatalogSourceRow } from "../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
 import { testProviderSelection } from "../../../helpers/provider-authority.js";
 import { OPENCODE_GO_API_BASE } from "../../../../src/orchestration/modules/provider-opencode-go/wire.js";
+import { catalogRowsToModelMap, modelsDevBaseline } from "../../../../src/infra/providers/llm/access/model-listing-rows.js";
+import { createModelsClient } from "../../../../src/infra/providers/llm/models/models.js";
+import { combinedModelsDevProviders, modelsDevDocument } from "../../../helpers/model-catalog-fixtures.js";
 import { openAiPricingFromMetadata, refreshOpenAiStandardPricing } from "../../../../src/infra/providers/llm/models/openai-pricing.js";
 
 const originalFetch = globalThis.fetch;
@@ -407,6 +410,43 @@ describe("first-party provider model catalog contracts", () => {
     });
     expect(contribution.canonicalize(result.discovery.kind === "rows" ? result.discovery.rows[1] : undefined)?.resolvedMetadata?.providerFields).not.toContain("modalities");
     expect(contribution.canonicalize(result.discovery.kind === "rows" ? result.discovery.rows[1] : undefined)?.resolvedMetadata?.providerFields).not.toContain("reasoning");
+  });
+
+  // models.dev states a fast mode on the rows of several providers, but only these routes take a Fast request (PI-MODEL-107).
+  test("only the ChatGPT, OpenAI API, and Anthropic API routes offer Fast, and ChatGPT only for a model that its own list marks", async () => {
+    const document = modelsDevDocument();
+    const model = (id: string) => ({ id, canonical_model_id: `openai/${id}`, cost: { input: 2, output: 8 }, experimental: { modes: { fast: { cost: { input: 4, output: 16 }, provider: { body: { service_tier: "priority" } } } } } });
+    const definitions = testProviderSelection().definitions;
+    for (const id of new Set(definitions.flatMap((definition) => definition.dynamicCatalog?.modelsDevCatalogIds ?? []))) {
+      document[id] = { name: id, models: { "gpt-6.1-sol": model("gpt-6.1-sol"), "gpt-6-luna": model("gpt-6-luna") } };
+    }
+    const snapshot = join(temporaryDirectory("flywheel-fast-routes-"), "models.json");
+    writeFileSync(snapshot, JSON.stringify(combinedModelsDevProviders(document)));
+    const client = createModelsClient(snapshot);
+    installFetch(async () => Response.json({ models: [
+      { slug: "gpt-6.1-sol", service_tiers: [{ id: "ultrafast", name: "Ultrafast", description: "5x speed" }, { id: "priority", name: "Fast", description: "2x speed, increased usage" }] },
+      { slug: "gpt-6-luna", service_tiers: [{ id: "ultrafast", name: "Ultrafast", description: "5x speed" }] },
+    ] }));
+    const chatGpt = catalog("chatgpt");
+    const { discovery } = await chatGpt.fetch(chatGptInput());
+    if (discovery.kind !== "rows") throw new Error(`chatgpt returned ${discovery.kind}`);
+    const listed = normalizeResolvedCatalogRows(discovery.rows.flatMap((row) => chatGpt.canonicalize(row) ?? []), chatGpt.limits);
+    if (listed.kind !== "valid") throw new Error("the ChatGPT rows must be a catalog");
+
+    const offers = definitions.flatMap(({ id, dynamicCatalog: contribution, defaultChatTransport }) => {
+      if (contribution === undefined) return [];
+      const { rows, canonicalRows } = modelsDevBaseline(contribution, client);
+      const models = catalogRowsToModelMap(id === "chatgpt" ? listed.rows : canonicalRows, defaultChatTransport, { contribution, rows });
+      return [...models].flatMap(([name, offerings]) => offerings.flatMap(({ resolvedMetadata }) => resolvedMetadata?.fast === undefined ? [] : [[id, name, resolvedMetadata.fast.description ?? null, resolvedMetadata.fast.pricing?.status === "available" ? resolvedMetadata.fast.pricing.rateCard.input : null]]));
+    });
+
+    expect(offers.toSorted()).toEqual([
+      ["anthropic_api", "gpt-6-luna", null, 4],
+      ["anthropic_api", "gpt-6.1-sol", null, 4],
+      ["chatgpt", "gpt-6.1-sol", "2x speed, increased usage", 4],
+      ["openai_api", "gpt-6-luna", null, 4],
+      ["openai_api", "gpt-6.1-sol", null, 4],
+    ]);
   });
 
   test("ChatGPT preserves listing failure classifications", async () => {

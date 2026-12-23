@@ -179,8 +179,8 @@ describe("held global default roles", () => {
     expect((await service.globalDefaultRoles()).chat?.model).toBe("gpt-5-mini")
     expect(reads).toBeGreaterThan(afterFirst)
 
-    config = { ...CONFIG_DEFAULTS, profiles: { default: { roles: { chat: { model: "gpt-5.5", effort: "high" } }, git_ai_attribution: false, allow_training_routes: false, providers: {} } } }
-    expect((await service.globalDefaultRoles()).chat).toMatchObject({ model: "gpt-5.5", effort: "high" })
+    config = { ...CONFIG_DEFAULTS, profiles: { default: { roles: { chat: { model: "gpt-5.5", effort: "high", speed: "fast" } }, git_ai_attribution: false, allow_training_routes: false, providers: {} } } }
+    expect((await service.globalDefaultRoles()).chat).toEqual({ model: "gpt-5.5", effort: "high", speed: "fast" })
     const afterConfigChange = reads
     expect(afterConfigChange).toBeGreaterThan(afterFirst)
 
@@ -337,6 +337,36 @@ describe("defaults-and-session write scope", () => {
       else expect(rows.find((row) => row.model === "gpt-5.5")).toBeUndefined()
       // A saved model that cannot serve stays the seat, so every other model takes its effort (PI-MODEL-087).
       expect(rows.find((row) => row.model === "gpt-5-mini")?.effort).toBe(effort)
+    }
+  })
+
+  test("a compound save with a speed writes it to the default and the open session, and a later save without one keeps both", async () => {
+    const manager = managerDouble()
+    manager.seed("chat-new", DEFAULT_ROLES)
+    const { service, configPath } = await compoundService(manager)
+    const scope = { kind: "defaults-and-session", sessionId: "chat-new" } as const
+    const slot = roleSlot("chat")
+    const configured = async () => (await service.loadAssignments({ scope: { kind: "defaults" }, slots: [slot] }))[0]!.configured
+    const saved = async () => [Bun.TOML.parse(readFileSync(configPath, "utf8")), (await manager.read("chat-new"))?.roleAssignments?.overrides.chat]
+    await service.saveEffort({ scope, slot, model: "gpt-5-mini", effort: "low", speed: "fast", expected: await configured() })
+    await service.saveEffort({ scope, slot, model: "gpt-5.5", effort: "high", expected: await configured() })
+    const kept = { model: "gpt-5.5", effort: "high", speed: "fast" }
+    expect(await saved()).toMatchObject([{ profiles: { default: { roles: { chat: kept } } } }, kept])
+    // A save of the speed alone changes nothing else in either place.
+    expect(await service.saveEffort({ scope, slot, speed: "standard", expected: await configured() })).toEqual({ label: "Chat", mirrored: true })
+    const [config, override] = await saved()
+    expect(config).toMatchObject({ profiles: { default: { roles: { chat: { model: "gpt-5.5", effort: "high" } } } } })
+    expect(JSON.stringify(config)).not.toContain("speed")
+    expect(override).toEqual({ model: "gpt-5.5", effort: "high" })
+  })
+
+  test("refuses a save that names neither a model nor a speed, or an effort without its model", async () => {
+    const manager = managerDouble()
+    manager.seed("chat-new", DEFAULT_ROLES)
+    const { service } = await compoundService(manager)
+    const seat = { scope: { kind: "session", sessionId: "chat-new" }, slot: roleSlot("chat"), expected: ABSENT } as const
+    for (const named of [{}, { effort: "low" }, { effort: "low", speed: "fast" }] as const) {
+      await expect(service.saveEffort({ ...seat, ...named })).rejects.toThrow("A model save names a model with its effort, a speed, or both.")
     }
   })
 

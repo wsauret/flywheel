@@ -1,4 +1,5 @@
 import type { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js"
+import type { ModelSpeed } from "../../infra/providers/llm/models/model-speed.js"
 import type { AccessProviderCandidate, ModelUnavailableMissing } from "../../infra/providers/llm/access/access-provider.js"
 import type { RuntimeConfigExpected } from "../settings/runtime-config-protocol-types.js"
 
@@ -27,10 +28,11 @@ export interface RuntimeSessionModelPlanResult {
 export type ModelSelectionEffort = typeof EffortSchema.Type
 
 /** One role's entry in the active profile's config file, as it is written
- *  there: a model id or tier, an effort, or both. */
+ *  there: a model id or tier, an effort, a speed, or any of them together. */
 interface ModelAssignmentEntry {
   readonly model: string | null
   readonly effort: ModelSelectionEffort | null
+  readonly speed?: ModelSpeed
 }
 
 /** The profile-config entry that a model-assignment write expects for its
@@ -41,6 +43,8 @@ export type ModelAssignmentExpected = RuntimeConfigExpected<ModelAssignmentEntry
 export interface ModelAssignmentPatch {
   model?: string | null
   effort?: ModelSelectionEffort | null
+  /** Null removes the saved speed, which is standard speed. */
+  speed?: ModelSpeed | null
 }
 
 /** Capability rank of a model within its family. `default` means the role
@@ -52,6 +56,10 @@ export interface ModelAssignmentRow {
   label: string
   model: string
   effort: ModelSelectionEffort
+  /** The speed that the seat asks for. Absent is standard speed (PI-MODEL-106). */
+  speed?: ModelSpeed
+  /** The seat asks for Fast and the route that would serve it now offers it. Every label that says fast reads this. */
+  runsFast?: true
   modelSource: "explicit" | "default" | "inherited"
   matchesInheritedPair: boolean
   /** Authored model skipped by resolution. It is context, never a picker choice. */
@@ -71,6 +79,11 @@ export interface ModelOptionRow {
   inherit?: boolean
   efforts: readonly ModelSelectionEffort[]
   effort: ModelSelectionEffort
+  /** The speed that the seat keeps when this row is saved without a speed. */
+  speed?: ModelSpeed
+  /** Present only when the route that would serve this model offers Fast, so a client shows its Fast switch for these
+   *  rows alone. An inherit row has no switch: it takes the inherited speed. */
+  fast?: ModelFastOffer
   /** Effective model selected by an inherit row. Display labels are presentation only. */
   inheritModel?: string
   /** This model is the role default for the slot; selecting it at the default
@@ -79,12 +92,23 @@ export interface ModelOptionRow {
   reason?: string
   /** Each provider that can serve the model once, in first-appearance resolution order for this query's profile. */
   providers: readonly ModelOptionProvider[]
-  cost?: {
-    input: number
-    output: number
-    cacheRead?: number
-  }
+  cost?: ModelOptionCost
   catalogProvenance?: "first-party" | "first-party-cached" | "models-dev-live" | "models-dev-archive" | "models-dev-bundled" | "static"
+}
+
+/** Dollars per million tokens. */
+interface ModelOptionCost {
+  input: number
+  output: number
+  cacheRead?: number
+}
+
+/** What a person reads about Fast before choosing it (PI-MODEL-106). */
+interface ModelFastOffer {
+  /** The provider's own words on speed and usage, such as "2x speed, increased usage". */
+  readonly description?: string
+  /** The price with Fast on. Absent when no catalog states it. */
+  readonly cost?: ModelOptionCost
 }
 
 /** One provider in a model's resolution order. */
@@ -141,11 +165,17 @@ export interface RuntimeEffortOptionsQuery {
   readonly model: string | null
 }
 
+/** One save of a seat: a model with its effort, a speed, or both. The runtime
+ *  refuses a save that names neither, or an effort without its model. */
 export interface RuntimeSaveModelEffortMutation {
   readonly scope: RuntimeModelAssignmentWriteScope
   readonly slot: ModelSelectionSlot
-  readonly model: string | null
-  readonly effort: ModelAssignmentPatch["effort"]
+  /** Null returns the seat to what it inherits. Absent saves the speed alone, and
+   *  the seat keeps the model and effort that it has or inherits. */
+  readonly model?: string | null
+  readonly effort?: ModelAssignmentPatch["effort"]
+  /** Absent keeps the seat's speed. A save that returns a seat to what it inherits takes the inherited speed. */
+  readonly speed?: ModelSpeed | "standard"
   /** The `configured` value of the row that the client showed. A save that
    *  changes the config file refuses a stale one. */
   readonly expected: ModelAssignmentExpected
@@ -180,5 +210,7 @@ export interface RuntimeGlobalDefaultRolesResult {
   readonly chat?: {
     readonly model: string
     readonly effort: ModelSelectionEffort
+    readonly speed?: ModelSpeed
+    readonly runsFast?: true
   }
 }

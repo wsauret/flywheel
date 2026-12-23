@@ -278,7 +278,7 @@ export function createModalModals(deps: ModalsDeps) {
       modal: treeModal,
       workflowAgent: () => signals.sessionKind() === "workflow-agent",
       openAvailableModels: defaults => { void auth.open((controller) => controller.openAvailableModels(true, defaults), stillOnParent()) },
-      renderModal: () => <LazyModelModal state={modelModal.modelModalState()} onClose={modelModal.closeModelModal} onSelect={modelModal.selectModelItem} />,
+      renderModal: () => <LazyModelModal state={modelModal.modelModalState()} onClose={modelModal.closeModelModal} onSelect={modelModal.selectModelItem} onToggleFast={modelModal.toggleFast} />,
       showToast: services.showToast,
       appService: deps.appService,
       foregroundSessionId: signals.foregroundId,

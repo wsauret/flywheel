@@ -36,6 +36,7 @@ export interface SubagentDispatchDeps {
   modelsClient?: ModelsClient
   parentModel: string
   parentEffort?: AgentOptions["effort"]
+  parentSpeed?: AgentOptions["speed"]
   parentProviderOptions?: ProviderRequestOptions
   parentPromptKind: PromptKind
   resolveRoles: RoleResolver

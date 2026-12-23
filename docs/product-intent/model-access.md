@@ -152,7 +152,7 @@ The model picker names each model's eligible providers once each, in resolution 
 
 ## PI-MODEL-044: Model picker shows effort and price in place
 
-The model picker shows each eligible model with its supported effort levels and the effort that will apply, which the user can adjust before confirming both. Each option shows the selected role's effort adjusted to the model's levels, and changing one role never changes another role's effort. The picker shows the highlighted model's input, cached input, and output prices per million tokens. A model offered through several providers shows one price and one effort set, each value taken from the first provider in selection order that states it, else from models.dev.
+The model picker shows each eligible model with its supported effort levels and the effort that will apply, which the user can adjust before confirming both. Each option shows the selected role's effort adjusted to the model's levels, and changing one role never changes another role's effort. The picker shows the highlighted model's input, cached input, and output prices per million tokens. With Fast on, the prices are the fast prices. A model offered through several providers shows one price and one effort set, each value taken from the first provider in selection order that states it, else from models.dev.
 
 ## PI-MODEL-103: The price bar compares a model with every enabled model
 
@@ -165,6 +165,14 @@ The terminal model picker marks the role's default model and the current model w
 ## PI-MODEL-099: Adaptive effort is opt-in
 
 Adaptive is an experimental effort choice for OpenAI models on routes that support it. The model picker lists it last, simply as Adaptive. The terminal shows it as the last block in the effort meter. Flywheel never chooses it as a shipped default or ranks it on the fixed effort scale. When a route cannot serve Adaptive, it uses the closest supported effort to High without changing the saved choice. Adaptive does not turn on Persistent mode.
+
+## PI-MODEL-106: Fast mode is a choice beside effort
+
+Each chat and each model role has a Fast switch beside its effort, and it is off until the person turns it on. The Fast command switches it for the conversation in view. The model controls on every client show the switch with the provider's own words on speed and usage. The model label says fast while the model in use serves it. The choice applies from the next request and stays when the model changes.
+
+## PI-MODEL-107: Fast mode never changes where a request goes
+
+Fast applies on each route that offers it for the model. Every other route answers at standard speed, and so does a request that reaches only the provider's fast limit. Fast never makes Flywheel leave an included subscription for a paid route. Usage and cost count the speed that the provider served.
 
 ## PI-MODEL-045: Confirming a model that cannot serve now keeps the choice
 
@@ -216,7 +224,7 @@ Child viewers and linked subagent cards with room beside the goal show the child
 
 ## PI-MODEL-021: Model selection applies at each request
 
-An agent uses the current effective model, reasoning effort, and provider options at each request boundary, and keeps that selection for the request and its tool calls. A selection change applies to the next request without replacing the runner, losing conversation state, or interrupting background work. General agents inherit the selection of the parent request that starts them.
+An agent uses the current effective model, reasoning effort, speed, and provider options at each request boundary, and keeps that selection for the request and its tool calls. A selection change applies to the next request without replacing the runner, losing conversation state, or interrupting background work. General agents inherit the selection of the parent request that starts them.
 
 ## PI-MODEL-062: A switch across providers continues the conversation
 

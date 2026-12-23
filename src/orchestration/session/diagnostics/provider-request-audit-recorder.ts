@@ -112,6 +112,7 @@ function buildProviderRequestFacts(
     ...(input.cacheRetention ? { cacheRetention: input.cacheRetention } : {}),
     ...(input.cacheKey ? { cacheKey: input.cacheKey } : {}),
     ...(input.providerOptions !== undefined ? { providerOptions: input.providerOptions } : {}),
+    ...(input.speed === undefined ? {} : { speed: input.speed }),
   };
   facts.push({
     type: "model.requested",
@@ -186,6 +187,7 @@ export async function recordProviderResponse(
       ...(input.responseId ? { responseId: input.responseId } : {}),
       ...(input.error ? { error: input.error } : {}),
       ...(input.transportContext ? { transportContext: input.transportContext } : {}),
+      ...(input.servedSpeed === undefined ? {} : { servedSpeed: input.servedSpeed }),
     },
   })
 }

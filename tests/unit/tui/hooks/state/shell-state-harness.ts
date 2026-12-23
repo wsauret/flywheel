@@ -236,7 +236,7 @@ export function buildAppService(sessionStore: ReturnType<typeof createSessionSto
     roleProjection: composeRoleProtocolProjection(createRuntimeOwnership(() => {}), {
       manager, publish: bus.publish, bus, reader, userDataRoot: "/scratch",
       capture: async () => roleCapture(["gpt-5.5", "gpt-6"]), definitions: { personas: () => new Map() },
-      onStored: () => () => {}, onProfilesChanged: () => async () => {},
+      onStored: () => () => {}, onProfilesChanged: () => async () => {}, onAvailabilityMoved: () => () => {},
     }),
     authStatusProjection: createAuthStatusProjection({
       initialProfile: {

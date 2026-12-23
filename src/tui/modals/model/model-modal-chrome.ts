@@ -58,7 +58,9 @@ function effortCacheWarning(model: string | null): string {
   return "An effort change invalidates the Anthropic prompt cache."
 }
 
-export function modalHelpRows(state: ModelModalState, modalWidth: number): readonly string[] {
+/** The hint rows of the view. `offersFast` says whether they name the key of the Fast switch, by default while the
+ *  highlighted model has the switch. */
+export function modalHelpRows(state: ModelModalState, modalWidth: number, offersFast = state.modelOptions[state.cursor]?.fast !== undefined): readonly string[] {
   const compactForWidth = modalWidth <= 64
   // A workflow run's reset clears only the person's choices for the run.
   const resetWhat = state.scope === "workflow" ? "clear your choices" : `reset ${scopeBreadcrumbRoot(state.scope)}`
@@ -69,7 +71,7 @@ export function modalHelpRows(state: ModelModalState, modalWidth: number): reado
     return actionHelpRows(state, selected?.kind === "available" ? "open" : "edit", resetLabel, confirmResetLabel, reviewerExpansionHelp(selected))
   }
   if (state.view.kind === "models") return [
-    compactForWidth ? "↑↓ move  ←→ effort  enter confirm" : "↑↓ select · ←→ effort · enter confirm",
+    [compactForWidth ? "↑↓ move" : "↑↓ select", "←→ effort", offersFast ? "ctrl+f fast" : "", "enter confirm"].filter(Boolean).join(compactForWidth ? "  " : " · "),
     compactForWidth ? "home/end ends  pgup/pgdn page" : "home/end first/last · pgup/pgdn page",
     [state.query ? "bksp edit" : "bksp back", state.scopeToggleAvailable ? "ctrl+g scope" : "", "esc close"].filter(Boolean).join(compactForWidth ? "  " : " · "),
   ]

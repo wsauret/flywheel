@@ -3,7 +3,7 @@ import type { FirstPartyModuleSnapshot } from "../../module-contract/module-cata
 import type { KeyResolver } from "../../../infra/providers/auth/resolve-key.js";
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import type { ModelListingClient } from "../../../infra/providers/llm/access/model-listing.js";
-import type { ModelInfo, ModelsClient } from "../../../infra/providers/llm/models/models.js";
+import type { ModelFast, ModelInfo, ModelsClient } from "../../../infra/providers/llm/models/models.js";
 import type { ResolvedProviderModels } from "../../../infra/providers/auth/provider-models/provider-model-preferences.js";
 import type { AccessProviderId } from "../../../infra/providers/llm/access/access-provider.js";
 import type { PickerModelEligibility } from "./provider-model-eligibility.js";
@@ -23,6 +23,8 @@ export type SelectedModelRoute =
       readonly dataUse: CatalogDataUse;
       readonly providers: readonly ModelOptionProvider[];
       readonly metadata?: ModelInfo;
+      /** The Fast service of the candidate that would serve now, else of the selected one. */
+      readonly fast?: ModelFast;
       readonly reason?: never;
     }
   | {

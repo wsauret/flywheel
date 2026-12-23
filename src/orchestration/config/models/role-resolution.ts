@@ -52,7 +52,7 @@ function configuredRole(
     ?? (parentId ? configuredRoles[parentId] : undefined);
 }
 
-export type RoleSetting = { readonly model?: string; readonly effort?: string; readonly defaultEffort?: string; readonly provider_options?: ResolvedRole["providerOptions"]; readonly fixedModel?: boolean };
+export type RoleSetting = { readonly model?: string; readonly effort?: string; readonly defaultEffort?: string; readonly speed?: ResolvedRole["speed"]; readonly provider_options?: ResolvedRole["providerOptions"]; readonly fixedModel?: boolean };
 
 export type CapturedRoleSelection =
   | { readonly kind: "selected"; readonly role: ResolvedRole; readonly plan: AdmittedFailoverPlan }
@@ -256,7 +256,7 @@ function finalizedRole(roleId: RoleId, configured: RoleSetting, selected: RolePr
     canonicalEffort === "adaptive" && options.supportsAdaptive?.(selected.model) === true,
   );
   const providerOptions = mergeProviderOptions(configured.provider_options);
-  return { roleId, model: selected.model, effort, ...(providerOptions ? { providerOptions } : {}) };
+  return { roleId, model: selected.model, effort, ...(configured.speed === undefined ? {} : { speed: configured.speed }), ...(providerOptions ? { providerOptions } : {}) };
 }
 
 /** Resolves one authored setting against admitted models; returns undefined for empty availability. */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AccessProviderCandidate, AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
+import { candidateProviderId, type AccessProviderCandidate, type AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import { AllCandidatesExhaustedError, ContentRefusedError, QuotaExhaustedError, LlmStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { classifyProviderFailure, isFailoverFailure, normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { candidateReadiness } from "../../../../../../src/orchestration/agent-runtime/llm/routing/failover-client.js";
@@ -93,7 +93,7 @@ describe("automatic provider chain resolution", () => {
     expect(events).toEqual([textDelta("openai_api")]);
   });
 
-  test("a fast-mode request rejects when only the subscription is configured", async () => {
+  test("an explicit service tier rejects when only the subscription is configured", async () => {
     const client = chain({
       candidates: [subscriptionCandidate("chatgpt")],
       availability: fakeAvailability({}).availability,
@@ -101,32 +101,44 @@ describe("automatic provider chain resolution", () => {
 
     const request = requestEvents(client, {
       ...streamOptions,
-      providerOptions: { openai: { speed: "fast" } },
+      providerOptions: { openai: { service_tier: "flex" } },
     });
     await expect(request).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
     await expect(request).rejects.toThrow("OpenAI API only");
   });
 
-  test("an Anthropic fast-mode request routes past Copilot to the API", async () => {
-    const client = chain({
-      model: "claude-opus-4-6",
-      family: "anthropic",
-      candidates: [subscriptionCandidate("github_copilot"), singletonCandidate("anthropic_api")],
-      availability: fakeAvailability({}).availability,
-      subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }),
-    });
+  // Speed is a preference: it never decides which route serves (PI-MODEL-107).
+  test.each([
+    { name: "a subscription before the API", model: "gpt-5.4", family: "openai", candidates: [subscriptionCandidate("chatgpt"), singletonCandidate("openai_api")] },
+    { name: "a subscription without Fast before the API", model: "claude-opus-4-6", family: "anthropic", candidates: [subscriptionCandidate("github_copilot"), singletonCandidate("anthropic_api")] },
+    { name: "the API before an aggregator", model: "gpt-5.4", family: "openai", candidates: [singletonCandidate("openai_api"), singletonCandidate("openrouter")] },
+  ] as const)("a fast request walks $name in the same order as a standard one", async ({ model, family, candidates }) => {
+    const walk = async (speed: "fast" | undefined) => {
+      const requested: { readonly provider: AccessProviderId; readonly speed: string | undefined }[] = [];
+      const client = chain({
+        model, family, candidates,
+        availability: fakeAvailability({}).availability,
+        subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }),
+        build: async (provider) => {
+          const last = provider === candidateProviderId(candidates[1]);
+          return fakeClient(provider, async function* (options) {
+            requested.push({ provider, speed: options.speed });
+            yield* (last ? textStream(provider) : throwingStream(new QuotaExhaustedError("You exceeded your current quota.")))();
+          });
+        },
+      });
+      expect(await requestEvents(client, { ...streamOptions, ...(speed === undefined ? {} : { speed }) })).toEqual([textDelta(candidateProviderId(candidates[1]))]);
+      return requested;
+    };
 
-    const events = await requestEvents(client, {
-      ...streamOptions,
-      providerOptions: { anthropic: { speed: "fast" } },
-    });
-
-    expect(events).toEqual([textDelta("anthropic_api")]);
+    const standard = await walk(undefined);
+    expect(standard.map(({ provider }) => provider)).toEqual(candidates.map(candidateProviderId));
+    expect(await walk("fast")).toEqual(standard.map(({ provider }) => ({ provider, speed: "fast" })));
   });
 
   test("a filtered subscription candidate is never quota-checked and never probes", async () => {
-    // ChatGPT sits at probe_due (suppression expired); a fast-mode request
-    // must skip it before any quota read, so no probe lease is ever claimed.
+    // ChatGPT sits at probe_due (suppression expired); a request with an
+    // explicit tier must skip it before any quota read, so no probe lease is ever claimed.
     const availability = fakeAvailability({
       chatGpt: { exhaustedAtMs: Date.now() - SAFE_RECHECK_MS - 1, resetsAtMs: Date.now() - 1, hold: { kind: "usage_limit", stated: true } },
     });
@@ -134,7 +146,7 @@ describe("automatic provider chain resolution", () => {
 
     const events = await requestEvents(client, {
       ...streamOptions,
-      providerOptions: { openai: { speed: "fast" } },
+      providerOptions: { openai: { service_tier: "flex" } },
     });
 
     expect(events).toEqual([textDelta("openai_api")]);
@@ -144,7 +156,7 @@ describe("automatic provider chain resolution", () => {
     expect(availability.livePublishes).toEqual([]);
   });
 
-  test("failover after a direct-API quota failure re-applies the fast-mode filter", async () => {
+  test("failover after a direct-API quota failure re-applies the service tier filter", async () => {
     const built: AccessProviderId[] = [];
     const client = chain({
       candidates: [singletonCandidate("openai_api"), singletonCandidate("openrouter")],
@@ -159,7 +171,7 @@ describe("automatic provider chain resolution", () => {
 
     const request = requestEvents(client, {
       ...streamOptions,
-      providerOptions: { openai: { speed: "fast" } },
+      providerOptions: { openai: { service_tier: "flex" } },
     });
     const failure = await request.catch((error) => error);
     expect(failure).toBeInstanceOf(AllCandidatesExhaustedError);

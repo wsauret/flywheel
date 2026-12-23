@@ -35,7 +35,8 @@ function generalDeps(overrides?: Partial<SubagentDispatchDeps>): SubagentDispatc
   return makeDeps({
     agentRegistry: registryWithGeneral(),
     parentEffort: "high",
-    parentProviderOptions: { anthropic: { speed: "fast" } },
+    parentSpeed: "fast",
+    parentProviderOptions: { anthropic: { thinking_display: "omitted" } },
     parentPromptKind: "chat",
     ...overrides,
   });
@@ -48,7 +49,7 @@ function tempSessionDir(): string {
 describe("subagent tool — general agent dispatch", () => {
   afterEach(settleDispatchedWork);
 
-  it("inherits the parent's model, effort, prompt inputs, and tool set", async () => {
+  it("inherits the parent's model, effort, speed, prompt inputs, and tool set", async () => {
     const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
     const sessionDir = tempSessionDir();
     const deps = generalDeps({ sessionDir, createRunner: factory });
@@ -68,7 +69,8 @@ describe("subagent tool — general agent dispatch", () => {
     const opts = calls[0]!.options;
     expect(opts.model).toBe("claude-opus-4.7");
     expect(await runnerEffort(opts)).toBe("high");
-    expect(opts.providerOptions).toEqual({ anthropic: { speed: "fast" } });
+    expect(opts.speed).toBe("fast");
+    expect(opts.providerOptions).toEqual({ anthropic: { thinking_display: "omitted" } });
     expect(opts.purpose.kind).toBe("subagent");
     if (opts.purpose.kind !== "subagent") throw new Error("Expected subagent purpose");
     expect(opts.purpose.renderAs).toBe("chat");

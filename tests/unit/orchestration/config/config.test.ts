@@ -56,35 +56,11 @@ describe("installed config schema", () => {
     expect(safeParse(installedConfigSchema(), { web_search: { provider: "google" } }).success).toBe(false);
   });
 
-  it("role schema accepts the uniform speed option for both providers", () => {
-    const result = safeParse(installedConfigSchema(), {
-      profiles: { personal: { roles: {
-        chat: {
-          model: "claude-opus-4-6",
-          provider_options: {
-            openai: { speed: "fast" },
-            anthropic: { speed: "fast" },
-          },
-        },
-      } } },
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.profiles.personal?.roles.chat?.provider_options?.anthropic?.speed).toBe("fast");
-      expect(result.data.profiles.personal?.roles.chat?.provider_options?.openai?.speed).toBe("fast");
-    }
-  });
-
-  it("role schema rejects a speed value other than fast", () => {
-    const result = safeParse(installedConfigSchema(), {
-      profiles: { personal: { roles: {
-        chat: {
-          model: "gpt-5.1",
-          provider_options: { openai: { speed: "priority" } },
-        },
-      } } },
-    });
-    expect(result.success).toBe(false);
+  it("a role states its speed beside its model, and only as fast", () => {
+    const role = (speed: string) => safeParse(installedConfigSchema(), { profiles: { personal: { roles: { chat: { model: "claude-opus-4-6", speed } } } } });
+    const fast = role("fast");
+    expect(fast.success && fast.data.profiles.personal?.roles.chat?.speed).toBe("fast");
+    expect(role("priority").success).toBe(false);
   });
 
   it("accepts the complete strict OpenRouter routing shape", () => {

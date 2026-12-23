@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show, type Accessor } from "solid-js"
+import { createMemo, createSignal, Show, untrack, type Accessor } from "solid-js"
 import { keyedRows } from "../../controls/keyed-rows.js"
 
 import type { BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"
@@ -6,6 +6,7 @@ import {
   backgroundIndexEntries,
   backgroundRowDetail,
   canStopBackgroundRow,
+  servedBackgroundRow,
   stopBackgroundRow,
   type BackgroundIndexFilter,
   type BackgroundIndexEntry,
@@ -13,6 +14,7 @@ import {
 import { actionKey } from "../../../client/action-key.js"
 import { useClient } from "../../client-context.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
+import { createSessionReading } from "../../transcript/blocks/agents/session-reading.js"
 import { SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { WorkspaceSurface } from "./workspace-surface.js"
 import { useClientExtensions } from "../../client-extensions.js"
@@ -123,9 +125,11 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
     if (rows().length === 0) return "No background work in this chat."
     return filter() === "agents" ? "No active agents. Choose All to see work that is not running." : "No active background work. Choose All to see work that is not running."
   }
-  const renderEntry = (entry: Accessor<BackgroundIndexEntry>) => (
-    <div class="background-row" classList={{ "background-row-done": entry().dimmed }} style={{ "--background-depth": entry().depth }}>
-      <SheetRow label={entry().row.title} detail={backgroundRowDetail(entry().row)} onClick={() => select(entry().row)} onEnter={entry().row.target === undefined ? undefined : () => open(entry().row)}>
+  const roleReadings = untrack(() => ({ get: state().roleAssignments, subscribe: state().subscribeRoleAssignments }))
+  const renderEntry = (entry: Accessor<BackgroundIndexEntry>) => {
+    const roles = createSessionReading(() => entry().row.roleSessionId, roleReadings)
+    return <div class="background-row" classList={{ "background-row-done": entry().dimmed }} style={{ "--background-depth": entry().depth }}>
+      <SheetRow label={entry().row.title} detail={backgroundRowDetail(servedBackgroundRow(entry().row, roles()))} onClick={() => select(entry().row)} onEnter={entry().row.target === undefined ? undefined : () => open(entry().row)}>
         <Show when={runningCommand(entry().row)}>
           <button class="tool-action" aria-expanded={expanded().has(entry().row.id)}
             aria-label={`${expanded().has(entry().row.id) ? "Hide" : "Show"} output for ${entry().row.title}`}
@@ -144,7 +148,7 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
         <pre class="background-tail">{tailOf(state().streamingToolText[entry().row.id]?.content)}</pre>
       </Show>
     </div>
-  )
+  }
   return (
     <WorkspaceSurface title={KERNEL_COMMAND_NAMES.bg} docked={props.docked} onClose={props.onClose ?? client.closeSheet} tools={
       <div class="background-filter" role="group" aria-label="Show">

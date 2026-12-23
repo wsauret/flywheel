@@ -329,6 +329,7 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
               return {
                 model,
                 effort,
+                speed: persistedChat?.speed,
                 providerOptions: persistedChat?.providerOptions,
                 roleHold,
                 requestSelection: (currentRoles) => {

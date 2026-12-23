@@ -5,6 +5,7 @@
 
 import type { FrontendActivity } from "../runtime/app-service-types.js"
 import type { RuntimeAuthProfileWriteScope } from "../auth/auth-profile-selection-protocol-types.js"
+import type { ModelOptionRow } from "../auth/model-assignment-protocol-types.js"
 import type { SettingScope } from "../settings/setting-catalog.js"
 
 const CHAT_SCOPE_LABELS = {
@@ -125,6 +126,20 @@ function formatWholeSeconds(seconds: number): string {
 export function formatCost(usd: number): string {
   if (usd <= 0) return ""
   return `$${usd.toFixed(2)}`
+}
+
+/** A price per million tokens, which can be a fraction of a cent. */
+export function formatTokenPrice(usd: number): string {
+  return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(usd < 0.01 ? 4 : 2)}`
+}
+
+/** What Fast does for a model that offers it: the provider's own words, or the fast price against the standard price
+ *  when the provider gives none (PI-MODEL-106). */
+export function fastOfferText({ fast, cost }: { readonly fast: NonNullable<ModelOptionRow["fast"]>; readonly cost?: ModelOptionRow["cost"] }): string {
+  if (fast.description !== undefined) return fast.description
+  if (fast.cost === undefined) return "faster replies at a price that no catalog states"
+  const standard = cost === undefined ? "" : `, instead of ${formatTokenPrice(cost.input)} and ${formatTokenPrice(cost.output)}`
+  return `faster replies at ${formatTokenPrice(fast.cost.input)} in and ${formatTokenPrice(fast.cost.output)} out per million tokens${standard}`
 }
 
 /** Cost figure split by billing: real API-key spend first in plain form,

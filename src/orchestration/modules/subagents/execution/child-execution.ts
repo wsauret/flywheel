@@ -89,7 +89,7 @@ export function createChildExecution(options: {
   readonly acquireSlot: SubagentDispatchDeps["childSlots"]["acquire"];
 }): Promise<ReturnType<SubagentDispatchDeps["childSlots"]["acquire"]>> {
   const { context, deps, continuation, published, childRunId, childSessionId, childConversationId, parentConversationId, toolUseId, descriptionText, acquireSlot } = options;
-  const { executionCwd, agentType, prompt, agent, access, model: modelString, effort: effortForRunner, providerOptions: providerOptionsForRunner } = options.preparation;
+  const { executionCwd, agentType, prompt, agent, access, model: modelString, effort: effortForRunner, speed: speedForRunner, providerOptions: providerOptionsForRunner } = options.preparation;
   const { toolNames, withheldTools, promptKind: promptKindForRunner, task: subagentTask, maxTurns, grantedTypes } = options.tools;
   const modelRequestId = context.modelRequestId;
   const capabilityAccess = continuation ? withCapabilityGrant(access, continuation.capabilityGrant) : access;
@@ -464,6 +464,7 @@ export function createChildExecution(options: {
           ...(intent === undefined ? {} : { purpose: { ...runnerOptions.purpose, inheritedIntent: intent } }),
           lifecycle: { ...runnerOptions.lifecycle, ...(restoredWait ? { restoredWait } : {}), ...(continuedWait ? { continuedWait } : {}) },
           model: selectedModel?.model ?? (modelString === undefined ? undefined : canonicalModelId(modelString)),
+          speed: selectedModel === undefined ? speedForRunner : selectedModel.speed,
           providerOptions: selectedModel?.providerOptions ?? providerOptionsForRunner,
           standingBrief: async () => {
             const tree = await childConversation.getState();

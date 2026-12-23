@@ -117,7 +117,14 @@ function isModelInfo(value: unknown): value is ModelInfo {
   for (const fields of [value.providerFields, value.catalogFields]) {
     if (fields !== undefined && (!Array.isArray(fields) || fields.some((field) => typeof field !== "string"))) return false;
   }
-  return true;
+  return value.fast === undefined || isModelFast(value.fast);
+}
+
+function isModelFast(value: unknown): boolean {
+  return isObject(value)
+    && (value.description === undefined || typeof value.description === "string")
+    && (value.pricing === undefined || isPricing(value.pricing))
+    && (value.headers === undefined || isObject(value.headers) && Object.values(value.headers).every((header) => typeof header === "string"));
 }
 
 function isPricing(value: unknown): boolean {

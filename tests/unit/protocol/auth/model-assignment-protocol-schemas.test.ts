@@ -9,18 +9,21 @@ import { FrontendMutationSchema } from "../../../../src/protocol/rpc/runtime-pro
 const slot = { kind: "role" as const, roleId: "reviewer" };
 
 describe("model assignment protocol schemas", () => {
-  it("preserves role-scoped effort across the wire boundary", () => {
+  it("preserves role-scoped effort and speed across the wire boundary", () => {
     const mutation = {
       type: "model.save_effort" as const,
       scope: { kind: "defaults" as const },
       slot,
       model: "gpt-6-luna",
       effort: "high" as const,
-      expected: { kind: "value" as const, value: { model: "gpt-6-astra", effort: null } },
+      speed: "standard" as const,
+      expected: { kind: "value" as const, value: { model: "gpt-6-astra", effort: null, speed: "fast" as const } },
     };
 
     const decode = Schema.decodeUnknownSync(FrontendMutationSchema);
     expect(decode(Schema.encodeUnknownSync(FrontendMutationSchema)(mutation))).toEqual(mutation);
+    const { model: _model, effort: _effort, ...speedAlone } = mutation;
+    expect(decode(JSON.parse(JSON.stringify(speedAlone)))).toEqual(speedAlone);
     expect(() => decode({ ...mutation, type: "model.remember_effort" })).toThrow();
   });
 
@@ -30,6 +33,8 @@ describe("model assignment protocol schemas", () => {
       label: "Reviewer",
       model: "gpt-6-luna",
       effort: "xhigh" as const,
+      speed: "fast" as const,
+      runsFast: true as const,
       modelSource: "explicit" as const,
       matchesInheritedPair: false,
       savedModel: "lost-model",
@@ -42,6 +47,8 @@ describe("model assignment protocol schemas", () => {
       selectable: true,
       efforts: ["low", "medium", "high"] as const,
       effort: "high" as const,
+      speed: "fast" as const,
+      fast: { description: "2x speed, increased usage", cost: { input: 4, output: 20, cacheRead: 0.4 } },
       cost: { input: 2, output: 10, cacheRead: 0.2 },
       roleDefault: true,
       providers: [{ name: "ChatGPT Subscription", shortName: "ChatGPT", serving: false }, { name: "OpenAI API Key", shortName: "OpenAI", serving: true }],

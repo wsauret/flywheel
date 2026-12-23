@@ -227,6 +227,13 @@
 .setting-row { align-items: center; }
 .setting-row:has(.sheet-picker) { align-items: flex-start; }
 .setting-control { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: flex-end; min-width: 0; max-width: 50%; }
+/* The offer of a Fast row spans the row under its name and switch, so the longest one fits two lines on a narrow phone.
+   A model with a shorter offer, or with none, keeps both lines, and the rows below stay in place. */
+.fast-row .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 1px; }
+.fast-row .sheet-row-main { display: contents; }
+.fast-row .setting-control { grid-area: 1 / 2; max-width: none; min-height: 1.4rem; }
+.fast-row .sheet-row-detail { grid-column: 1 / -1; min-height: 2lh; }
+.fast-row .sheet-row-detail::first-letter { text-transform: uppercase; }
 .sheet-row-problem { color: var(--fw-warning); font-size: var(--fw-text-xs); overflow-wrap: anywhere; }
 
 .sheet-switch {

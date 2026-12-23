@@ -96,7 +96,7 @@ export interface SessionEngines {
 
 /** One selection of a role: what decides the request that the role's runs send. */
 function roleSelection(role: ResolvedRole): string {
-  return JSON.stringify([role.model, role.effort, role.providerOptions ?? null])
+  return JSON.stringify([role.model, role.effort, role.speed ?? null, role.providerOptions ?? null])
 }
 
 /** The provider runtime of one distinct selection of the session's host calls, and the claim of its newest plan. */

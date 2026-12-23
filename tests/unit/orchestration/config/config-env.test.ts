@@ -114,10 +114,19 @@ describe("FLYWHEEL_ROLES", () => {
     expect(readFileSync(path, "utf8")).toBe(before);
   });
 
+  it("reads a speed that v0.1.7 took among the provider options as the role's own", () => {
+    const env = { FLYWHEEL_ROLES: JSON.stringify({
+      chat: { model: "gpt-6-luna", provider_options: { openai: { speed: "fast", text_verbosity: "low" } } },
+    }) };
+    expect(profileRoleSettings({}, env)).toEqual({
+      chat: { model: "gpt-6-luna", speed: "fast", provider_options: { openai: { text_verbosity: "low" } } },
+    });
+  });
+
   it.each([
     ["not JSON", "FLYWHEEL_ROLES must be a JSON object"],
-    [JSON.stringify({ chat: { model: "claude-sonnet-5-5", temperature: 1 } }), "FLYWHEEL_ROLES must map role ids to objects with only model, effort, and provider_options"],
-    [JSON.stringify({ chat: { effort: "extreme" } }), "FLYWHEEL_ROLES must map role ids to objects with only model, effort, and provider_options"],
+    [JSON.stringify({ chat: { model: "claude-sonnet-5-5", temperature: 1 } }), "FLYWHEEL_ROLES must map role ids to objects with only model, effort, speed, and provider_options"],
+    [JSON.stringify({ chat: { effort: "extreme" } }), "FLYWHEEL_ROLES must map role ids to objects with only model, effort, speed, and provider_options"],
     [JSON.stringify({ "no-such-role": {} }), "FLYWHEEL_ROLES names unknown role id(s): no-such-role"],
   ])("refuses %s with the variable named", (value, message) => {
     expect(applyEnvOverrides({ FLYWHEEL_ROLES: value }).errors).toEqual([message]);

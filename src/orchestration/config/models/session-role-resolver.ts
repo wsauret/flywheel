@@ -6,6 +6,7 @@ import type { FlywheelConfig } from "../schema/schema.js"
 import { offeringTransportFamily, type ModelFamily } from "../../../infra/providers/llm/models/model-family.js"
 import type { ModelInfo, ModelsClient } from "../../../infra/providers/llm/models/models.js"
 import type { PickerModelEligibility } from "./provider-model-eligibility.js"
+import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js"
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js"
 import type { RoleAssignmentEntry, RoleAssignments, RoleAssignmentSnapshot, RoleSettingEntry, RoleSettings } from "../../session/metadata/schemas.js"
 import { registeredRoleIds, resolveRoleFromModels, type RoleResolutionOptions, type RoleSetting } from "./role-resolution.js"
@@ -31,11 +32,13 @@ type MaterializeRoleSnapshotDeps = {
 type EffectiveRoleSetting = RoleSettingEntry & { readonly defaultEffort?: string }
 
 /** The one ranking of a session's authored settings, which requests and the
- * model picker both read. For each agent record with a workflow default (refer
- * to `briefDefaultRoleId`), the narrowest setting that a person saved for the
- * agent or its workflow wins as a whole: its record, its persona under its
- * brief, its persona, its brief, then the Workflow Agent. A person's setting
- * that names only an effort keeps the default model. Then the workflow's
+ * model picker both read. An entry that states a speed alone changes only the
+ * speed (refer to `layeredSetting`). For each agent record with a workflow
+ * default (refer to `briefDefaultRoleId`), the narrowest setting that a person
+ * saved for the agent or its workflow wins as a whole: its record, its persona
+ * under its brief, its persona, its brief, then the Workflow Agent. A person's
+ * setting that names only an effort keeps the default model, and its speed is
+ * the person's, so an absent one is standard speed. Then the workflow's
  * default, whose unset fields follow the profile's persona or Workflow Agent
  * setting. `personas` names each record's persona roles, by record id. Profile
  * settings stay live. */
@@ -47,49 +50,74 @@ export function effectiveRoleAssignments(snapshot: RoleAssignmentSnapshot, profi
   const ids = new Set([...Object.keys(profile), ...Object.keys(overrides)])
   for (const id of ids) {
     if (REMOVED_ROLE_IDS.has(id)) continue
-    settings[id] = applicableSetting(id, overrides) ?? applicableSetting(id, profile) ?? {}
+    const seats = settingSeats(id, personas)
+    settings[id] = layeredSetting([...heldSettings(seats, overrides), ...heldSettings(seats, profile)]) ?? {}
   }
   for (const [id, authored] of Object.entries(defaults)) {
     const selector = parseBriefRoleId(id)
     if (selector?.definitionId === undefined) continue
     const recordSeat = briefAtRoleId(selector.briefId, selector.definitionId)
     const personaRoles = personas?.get(selector.definitionId)?.roles ?? []
-    const person = firstSetting([recordSeat, ...personaRoles.map((role) => briefPersonaRoleId(selector.briefId, role)), ...personaRoles, briefRoleId(selector.briefId), "workflow-agent"], overrides)
-    const workflowDefault = { ...firstSetting([...personaRoles, "workflow-agent"], profile), ...authored }
-    settings[recordSeat] = person?.model !== undefined ? person
-      : person !== undefined ? { ...workflowDefault, ...person }
-      : { ...workflowDefault, ...(selector.defaultFields === "effort" ? { defaultEffort: authored.effort } : {}) }
+    const person = layeredSetting(heldSettings([recordSeat, ...personaRoles.map((role) => briefPersonaRoleId(selector.briefId, role)), ...personaRoles, briefRoleId(selector.briefId), "workflow-agent"], overrides))
+    const { speed: defaultSpeed, ...workflowDefault } = { ...layeredSetting(heldSettings([...personaRoles, "workflow-agent"], profile)), ...authored }
+    settings[recordSeat] = person?.model !== undefined ? person : {
+      ...workflowDefault,
+      ...(person ?? (defaultSpeed === undefined ? {} : { speed: defaultSpeed })),
+      ...(person?.effort === undefined && selector.defaultFields === "effort" ? { defaultEffort: authored.effort } : {}),
+    }
   }
   return settings
 }
 
 /** A workflow agent's settings: its run's, under its own session's. */
 export function withInheritedRoles(inherited: RoleAssignmentSnapshot, own: RoleAssignmentSnapshot): RoleAssignmentSnapshot {
-  return { defaults: { ...inherited.defaults, ...own.defaults }, overrides: { ...inherited.overrides, ...own.overrides } }
+  const layered = Object.entries(own.overrides).map(([id, entry]) => [id, layeredSetting([entry, ...heldSettings([id], inherited.overrides)]) ?? entry])
+  return { defaults: { ...inherited.defaults, ...own.defaults }, overrides: { ...inherited.overrides, ...Object.fromEntries(layered) } }
 }
 
-function applicableSetting<Setting>(roleId: string, settings: { readonly [roleId: string]: Setting }): Setting | undefined {
+export function applicableSetting<Setting>(roleId: string, settings: { readonly [roleId: string]: Setting }): Setting | undefined {
+  return heldSettings(settingSeats(roleId), settings)[0]
+}
+
+/** The seats whose settings `roleId` reads, nearest first. The record seat of an agent that runs as a persona reads
+ *  that persona's seats, which serve the agent while its record holds nothing (refer to `activeServingSeat`). */
+function settingSeats(roleId: string, personas?: AgentPersonaRoles): readonly string[] {
   const selector = parseBriefRoleId(roleId)
   const role = selector?.personaRole ?? roleId
   const parent = parentRoleId(role)
-  return firstSetting(selector?.personaRole
-    ? [roleId, ...(parent ? [briefPersonaRoleId(selector.briefId, parent)] : []), role, ...(parent ? [parent] : [])]
-    : selector ? [roleId, briefRoleId(selector.briefId), "workflow-agent"] : [roleId, ...(parent ? [parent] : [])], settings)
+  if (selector?.personaRole) return [roleId, ...(parent ? [briefPersonaRoleId(selector.briefId, parent)] : []), role, ...(parent ? [parent] : [])]
+  if (!selector) return [roleId, ...(parent ? [parent] : [])]
+  const personaRoles = selector.definitionId === undefined ? [] : personas?.get(selector.definitionId)?.roles ?? []
+  return personaRoles.length > 0
+    ? [roleId, ...personaRoles.map((persona) => briefPersonaRoleId(selector.briefId, persona)), ...personaRoles]
+    : [roleId, briefRoleId(selector.briefId), "workflow-agent"]
 }
 
-function firstSetting<Setting>(roleIds: readonly string[], settings: { readonly [roleId: string]: Setting }): Setting | undefined {
-  return roleIds.map((id) => settings[id]).find((setting) => setting !== undefined)
+/** The entries that `settings` holds for `roleIds`, in their order. */
+function heldSettings<Setting>(roleIds: readonly string[], settings: { readonly [roleId: string]: Setting }): readonly Setting[] {
+  return roleIds.map((id) => settings[id]).filter((setting) => setting !== undefined)
+}
+
+/** What a seat reads of its entries, nearest first. The nearest entry wins as a whole, except that one with no model,
+ *  effort, or provider options is a choice of the speed alone: the rest comes from the next entry that states any of
+ *  them, so a switch of Fast never fixes a model (PI-MODEL-106). An empty entry chooses standard speed. */
+function layeredSetting(entries: readonly RoleSettingEntry[]): RoleSettingEntry | undefined {
+  const [nearest] = entries
+  if (nearest === undefined) return undefined
+  const { speed: _replaced, ...selection } = entries.find((entry) => entry.model !== undefined || entry.effort !== undefined || entry.providerOptions !== undefined) ?? {}
+  return { ...selection, ...(nearest.speed === undefined ? {} : { speed: nearest.speed }) }
 }
 
 /** Builds authored role policy, leaving absent fields to inherit from the profile. */
 export function roleAssignmentEntryFromSelection(
-  input: { model: string; effort: string; providerOptions?: ProviderRequestOptions },
+  input: { model: string; effort: string; speed?: ModelSpeed; providerOptions?: ProviderRequestOptions },
 ): RoleAssignmentEntry
 export function roleAssignmentEntryFromSelection(input: RoleSettingEntry): RoleSettingEntry
 export function roleAssignmentEntryFromSelection(input: RoleSettingEntry): RoleSettingEntry {
   return {
     ...(input.model !== undefined ? { model: input.model } : {}),
     ...(input.effort !== undefined ? { effort: input.effort } : {}),
+    ...(input.speed !== undefined ? { speed: input.speed } : {}),
     ...(input.providerOptions !== undefined ? { providerOptions: input.providerOptions } : {}),
   }
 }
@@ -145,7 +173,7 @@ export function previewSessionRoles(snapshot: RoleAssignmentSnapshot, profileRol
 
 export async function resolveSessionSettings(snapshot: RoleAssignmentSnapshot, profileRoles: FlywheelConfig["profiles"][string]["roles"], resolve: (roleId: string, setting: RoleSetting) => Promise<ResolvedRole | undefined>, additionalRoleIds: Iterable<string>, onlyRoleIds?: ReadonlySet<string>, inherited?: RoleAssignmentSnapshot, personas?: AgentPersonaRoles): Promise<ResolvedRoles> {
   const profile = Object.fromEntries(Object.entries(profileRoles).filter(([id]) => parseBriefRoleId(id) === undefined).map(([id, role]) => [id, {
-    model: role.model, effort: role.effort, providerOptions: role.provider_options,
+    model: role.model, effort: role.effort, speed: role.speed, providerOptions: role.provider_options,
   }]))
   const settings = effectiveRoleAssignments(inherited ? withInheritedRoles(inherited, snapshot) : snapshot, profile, personas)
   const ids = new Set([...registeredRoleIds(additionalRoleIds), ...Object.keys(settings)])
@@ -156,7 +184,7 @@ export async function resolveSessionSettings(snapshot: RoleAssignmentSnapshot, p
     // A record's agents run as its persona, so its coded preferences are the persona's.
     const selector = parseBriefRoleId(roleId)
     const codedRole = selector?.personaRole ?? (selector?.definitionId === undefined ? undefined : personas?.get(selector.definitionId)?.roles[0]) ?? roleId
-    const role = await resolve(codedRole, { model: setting.model, effort: setting.effort, defaultEffort: setting.defaultEffort, provider_options: setting.providerOptions })
+    const role = await resolve(codedRole, { model: setting.model, effort: setting.effort, defaultEffort: setting.defaultEffort, speed: setting.speed, provider_options: setting.providerOptions })
     if (role) roles.set(roleId, {
       ...role,
       roleId,

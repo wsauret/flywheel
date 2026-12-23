@@ -34,7 +34,7 @@ describe("app-service role protocol", () => {
     const roleProjection = composeRoleProtocolProjection(createRuntimeOwnership(() => {}), {
       manager, publish: bus.publish, bus, reader: asAsyncEventReadSurface(inMemoryEventReader([])), userDataRoot: "/scratch",
       capture: async () => roleCapture(["gpt-5", "gpt-6"]), definitions: { personas: () => new Map() },
-      onStored: () => () => {}, onProfilesChanged: () => async () => {},
+      onStored: () => () => {}, onProfilesChanged: () => async () => {}, onAvailabilityMoved: () => () => {},
     })
     const projections = fakeProjections()
     const service = createFlywheelAppService({

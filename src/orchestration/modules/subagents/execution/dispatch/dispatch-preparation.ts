@@ -38,6 +38,7 @@ interface PreparedDispatch {
   readonly access: CapabilityAccess
   readonly model?: string
   readonly effort?: AgentOptions["effort"]
+  readonly speed?: AgentOptions["speed"]
   readonly providerOptions?: ProviderRequestOptions
 }
 
@@ -231,6 +232,7 @@ export async function prepareSubagentDispatch(
     access: admittedAccess,
     model: resolvedModel.model,
     ...(resolvedModel.effort ? { effort: resolvedModel.effort } : {}),
+    ...(resolvedModel.speed ? { speed: resolvedModel.speed } : {}),
     ...(resolvedModel.providerOptions ? { providerOptions: resolvedModel.providerOptions } : {}),
   }
 }

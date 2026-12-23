@@ -42,6 +42,7 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
       effort: selectedModel?.effort,
       requestSelection: (currentRoles: Awaited<ReturnType<typeof deps.resolveRoles>>) => ({ roleId: "chat", ...currentRoles.get("chat") }),
       roleHold,
+      speed: selectedModel?.speed,
       providerOptions: selectedModel?.providerOptions,
       proactiveCompactionThreshold: deps.proactiveCompactionThreshold,
       availableModels: deps.availableModels,
@@ -124,6 +125,7 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
       return {
         model: role.model,
         effort: role.effort,
+        speed: role.speed,
         providerOptions: role.providerOptions,
         resolveRoles: deps.resolveRoles,
         requestSelection: (currentRoles) => ({ roleId: role.roleId, ...currentRoles.get(role.roleId) }),

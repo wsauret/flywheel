@@ -20,6 +20,7 @@
 import { Effect, Exit, Scope } from "effect";
 import type { PersistenceWriteRefused } from "../../../infra/substrate/store/event-store-types.js";
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js";
+import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js";
 import type { ReasoningEffort } from "../../../infra/providers/llm/models/models.js";
 import { Log } from "../../../infra/diagnostics/log.js";
 import { fixedTurnOutputBound } from "../compaction/compaction-policy.js";
@@ -78,6 +79,7 @@ interface BudgetRequestCapture {
   /** Appends the route's request entries to the loop's canonical history (`ServingAttempt.requestEntries`). */
   appendEntries(entries: readonly ConversationMessage[]): Promise<void>;
   providerOptions: ProviderRequestOptions | undefined;
+  speed: ModelSpeed | undefined;
   cacheRetentionPolicies?: StreamOptions["cacheRetentionPolicies"];
   tools: ReadonlyMap<string, RuntimeTool>;
   executionAdmission: import("../tools/dispatch/tool-dispatch.js").ExecutionAdmission;
@@ -245,6 +247,7 @@ async function attemptExhaustionTurn(input: ExhaustionStreamInput & BudgetReques
         providerSessionKey: input.providerSessionKey,
         promptCacheKey: input.promptCacheKey,
         providerOptions: input.providerOptions,
+        speed: input.speed,
         requestAudit: input.requestAudit,
         usageSettlement: input.usageSettlement,
         toolHistoryProjection: outgoing.toolHistoryProjection,

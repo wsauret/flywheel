@@ -44,6 +44,7 @@ import {
   RuntimeResetModelAssignmentsMutationSchema,
   RuntimeRoleAssignmentEntrySchema,
   RuntimeSaveModelEffortMutationSchema,
+  seatSpeedFields,
 } from "../auth/model-assignment-protocol-schemas.js"
 import { FrontendOutputBlockSchema, QuestionBlockSchema, HydratedOutputGroupChildrenBatchSchema, HydratedOutputRangeSchema, HydratedOutputBlockBodySchema, OutputGroupChildrenRequestSchema, OutputRangeRequestSchema, OutputBlockBodyRequestSchema, TranscriptSearchRequestSchema, TranscriptSearchResultSchema, TranscriptFindRequestSchema, TranscriptFindResultSchema, ChatSearchRequestSchema, ChatSearchResultSchema, ProjectFilesRequestSchema, ProjectFilesResultSchema } from "../transcript/transcript-protocol-schemas.js"
 import { ProviderModelViewSchema, RuntimeDeselectAllProviderModelsMutationSchema, RuntimeProviderModelsQuerySchema, RuntimeRecheckProviderModelsMutationSchema, RuntimeSetProviderAutoEnableNewModelsMutationSchema, RuntimeSetProviderFreeRoutesMutationSchema, RuntimeSetProviderModelMutationSchema } from "../auth/provider-model-preference-protocol-schemas.js"
@@ -77,7 +78,7 @@ const ProtocolChatInputSchema = Schema.Union([Schema.String, ChatInputObjectSche
 export const RuntimeChatDefaultSchema: Schema.Codec<RuntimeChatDefault> = Schema.Union([
   exactStruct(Schema.Struct({ kind: Schema.Literal("pending") })),
   exactStruct(Schema.Struct({ kind: Schema.Literal("none") })),
-  exactStruct(Schema.Struct({ kind: Schema.Literal("model"), model: Schema.NonEmptyString, effort: EffortSchema })),
+  exactStruct(Schema.Struct({ kind: Schema.Literal("model"), model: Schema.NonEmptyString, effort: EffortSchema, ...seatSpeedFields })),
 ])
 const RuntimeFaultReportOutcomeSchema: Schema.Codec<RuntimeFaultReportOutcome> = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("sent"), reportId: Schema.String }),

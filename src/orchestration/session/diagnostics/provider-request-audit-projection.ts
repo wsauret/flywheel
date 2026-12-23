@@ -156,6 +156,7 @@ function reduceProviderRequestAuditEvent(
           cacheRetention: fact.payload.cacheRetention,
           cacheKey: fact.payload.cacheKey,
           providerOptions: fact.payload.providerOptions,
+          ...(fact.payload.speed === undefined ? {} : { speed: fact.payload.speed }),
         }
       })
     case "model.image.requested":
@@ -196,6 +197,7 @@ function reduceProviderRequestAuditEvent(
           responseId: fact.payload.responseId,
           error: fact.payload.error ? { ...fact.payload.error } : undefined,
           ...(fact.payload.transportContext ? { transportContext: fact.payload.transportContext } : {}),
+          ...(fact.payload.servedSpeed === undefined ? {} : { servedSpeed: fact.payload.servedSpeed }),
         }
       })
     case "model.usage.recorded": {

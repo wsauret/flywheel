@@ -18,6 +18,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/effort` |  |  | Choose the model and effort of the conversation in view |
 | `/exit` | `/quit` |  | Exit Flywheel |
 | `/experiment` |  |  | Run an experiment loop: design `<goal>`, start, off, clear, finalize, override, or dashboard |
+| `/fast` |  |  | Switch faster replies on or off for the conversation in view |
 | `/find` | `/search` | `ctrl+f` | Find words in chat transcripts, starting with any words that follow the command |
 | `/font` |  |  | Check or install the recommended terminal font: status, install, dismiss, or reset |
 | `/fork` |  |  | Fork the active conversation into a new chat |

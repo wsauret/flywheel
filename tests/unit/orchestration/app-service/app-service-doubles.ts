@@ -144,6 +144,7 @@ export function fakeProjections() {
       listModelOptions: unused("Model assignments"),
       listEffortOptions: unused("Model assignments"),
       saveEffort: unused("Model assignments"),
+      toggleSpeed: unused("Model assignments"),
       resetDefaults: unused("Model assignments"),
       globalDefaultRoles: unused("Model assignments"),
       modelRoles: unused("Model assignments"),

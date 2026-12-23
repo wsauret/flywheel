@@ -1,3 +1,4 @@
+import { isRecord, type UnknownRecord } from "../../infra/guards/record.js";
 import { canonicalModelId } from "../../infra/providers/model-id.js";
 import type { RoleSettings } from "../session/metadata/schemas.js";
 
@@ -35,8 +36,34 @@ export function normalizeRoleAssignments(roles: RoleSettings): RoleSettings {
     normalized[roleId] = {
       ...(assignment.model === undefined ? {} : { model: canonicalModelId(assignment.model) }),
       ...(assignment.effort === undefined ? {} : { effort: assignment.effort }),
+      ...(assignment.speed === undefined ? {} : { speed: assignment.speed }),
       ...(assignment.providerOptions === undefined ? {} : { providerOptions: assignment.providerOptions }),
     };
   }
   return normalized;
+}
+
+/** The provider options that held a role's speed before the role had one of its own. */
+const RETIRED_SPEED_FAMILIES = ["openai", "anthropic"] as const;
+
+/** The option families of `role` that hold a retired `speed = "fast"`. `optionsKey` is the role's own key for its
+ *  provider options, which the config file and the stored facts spell differently. */
+export function retiredSpeedFamilies(role: UnknownRecord, optionsKey: "provider_options" | "providerOptions"): readonly string[] {
+  const options = role[optionsKey];
+  return isRecord(options) ? RETIRED_SPEED_FAMILIES.filter((family) => { const held = options[family]; return isRecord(held) && held.speed === "fast"; }) : [];
+}
+
+/** `role` with the speed that its provider options held as the role's own, or undefined when they held none. A speed
+ *  that the role already states wins. Compatibility: last written by v0.1.7. */
+export function withRoleSpeed(role: UnknownRecord, optionsKey: "provider_options" | "providerOptions"): UnknownRecord | undefined {
+  const families = retiredSpeedFamilies(role, optionsKey);
+  const options = role[optionsKey];
+  if (families.length === 0 || !isRecord(options)) return undefined;
+  const kept = Object.fromEntries(Object.entries(options).flatMap(([family, held]) => {
+    if (!families.includes(family) || !isRecord(held)) return [[family, held]];
+    const { speed: _moved, ...rest } = held;
+    return Object.keys(rest).length === 0 ? [] : [[family, rest]];
+  }));
+  const { [optionsKey]: _options, ...rest } = role;
+  return { speed: "fast", ...rest, ...(Object.keys(kept).length === 0 ? {} : { [optionsKey]: kept }) };
 }

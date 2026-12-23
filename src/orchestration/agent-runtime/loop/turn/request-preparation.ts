@@ -124,7 +124,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
   };
   /** Plans the provider variant of a request on `surface`; its planned attempt becomes `planned`. */
   const prepareVariant = (surface: ResolvedSurface, signal: AbortSignal | undefined) => prepareActiveRequestVariant({
-    surface, client, providerOptions: inputs.providerOptions, signal, initialInteractionProfile: preparation.initialInteractionProfile,
+    surface, client, providerOptions: inputs.providerOptions, speed: inputs.speed, signal, initialInteractionProfile: preparation.initialInteractionProfile,
     prepareCurrentPrompt: async (profile, attempt) => {
       preparation.planned = attempt;
       await prepareRequestPrompt(inputs, profile, attempt, preparation.messages);
@@ -226,7 +226,7 @@ async function prepareRequest(inputs: RequestInputs, preparation: RequestPrepara
   const prepareInput = draft.attemptInput({
     interactionProfile: cycle.interactionProfile, reasoningEffort: cycle.turnEffort, signal,
     cacheRetention: inputs.cacheRetention, providerSessionKey: inputs.providerSessionKey, promptCacheKey: inputs.promptCacheKey,
-    cacheRetentionPolicies: surface.runtimeConfig.cacheRetentionPolicies, providerOptions: cycle.requestRoute.providerOptions,
+    cacheRetentionPolicies: surface.runtimeConfig.cacheRetentionPolicies, providerOptions: cycle.requestRoute.providerOptions, speed: cycle.requestRoute.speed,
     requestAudit: undefined, onEvent: () => {}, turn: 1,
   });
   const prepared = await prepareAssistantTurn({

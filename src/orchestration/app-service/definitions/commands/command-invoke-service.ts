@@ -14,6 +14,7 @@ import { readChildSessionRunEvidence, subagentSessionActions, workflowMemberActi
 import type { Session } from "../../../session/metadata/schemas.js"
 import type { CommandSession } from "./command-host.js"
 import type { DefinitionAvailabilityOwner } from "../../../config/policy/definition-availability.js"
+import type { FastSwitch } from "./fast-command.js"
 import { skillMethod } from "./skill-method.js"
 import { offCommandRefusal } from "../../../../protocol/client/commands/off-command.js"
 import { builtInCommandDeclarations, offCommandDescriptors } from "./kernel-commands.js"
@@ -35,6 +36,7 @@ export interface CommandInvokeDeps {
   readonly directories: ProjectDirectories
   readonly authDirectory: () => string
   readonly runOwnedCommand?: OwnedCommandRunner
+  readonly switchFast: (sessionId: string) => Promise<FastSwitch>
 }
 
 export interface CommandInvokeService {
@@ -125,7 +127,7 @@ export function createCommandInvokeService(deps: CommandInvokeDeps): CommandInvo
       }
       if ("execute" in command && command.target) {
         if (!transcript || !durable || !await editable(transcript.id, durable)) return { kind: "unavailable", message: `"/${id}" needs an editable chat or agent.` }
-        return await command.execute({ session: transcript, projectionReader: deps.projectionReader }, argument)
+        return await command.execute({ session: { ...transcript, switchFast: () => deps.switchFast(transcript.id) }, projectionReader: deps.projectionReader }, argument)
       }
       if (transcript && durable?.kind !== "chat") return { kind: "unavailable", message: `"/${id}" needs a chat session, and ${sessionId} is not one` }
       // Older clients invoke commands that now open a surface locally.

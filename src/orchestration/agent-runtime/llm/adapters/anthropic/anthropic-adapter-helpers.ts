@@ -59,7 +59,8 @@ export interface AnthropicBetaRequest {
   readonly hasTools: boolean;
   /** The request's context window. Undefined when no catalog states one. */
   readonly contextLimit: number | undefined;
-  readonly speed?: "fast" | undefined;
+  /** The betas that the catalog requires on a fast request of the model, as a header value. */
+  readonly fastBetas?: string | undefined;
   readonly thinkingDisplay?: string | undefined;
   readonly thinkingBinding?: boolean;
 }
@@ -95,8 +96,6 @@ const ANTHROPIC_BETAS: ReadonlyArray<{ readonly beta: string; readonly when: (fa
   { beta: "thinking-token-count-2026-05-13", when: ({ copilot }) => !copilot },
   { beta: "effort-2025-11-24", when: ({ copilot }) => !copilot },
   { beta: "fine-grained-tool-streaming-2025-05-14", when: ({ eagerInputStreaming, request }) => request.hasTools && !eagerInputStreaming },
-  // Fast mode is first-party API only, as in the Claude engine, so the Copilot path never sends it.
-  { beta: "fast-mode-2026-02-01", when: ({ copilot, request }) => request.speed === "fast" && !copilot },
   { beta: "thinking-display-updates-2026-08-18", when: ({ request }) => request.thinkingDisplay === "updates" },
   { beta: "thinking-binding-controls-2026-08-01", when: ({ request }) => request.thinkingBinding === true },
 ];
@@ -175,7 +174,7 @@ export function buildBetaHeaders(request: AnthropicBetaRequest): string {
     eagerInputStreaming: streamsToolInputEagerly(request.accessProvider, request.model),
     request,
   };
-  return ANTHROPIC_BETAS.filter(({ when }) => when(facts)).map(({ beta }) => beta).join(",");
+  return [...ANTHROPIC_BETAS.filter(({ when }) => when(facts)).map(({ beta }) => beta), ...(request.fastBetas ? [request.fastBetas] : [])].join(",");
 }
 
 /** The replay identity that an Anthropic adapter stamps on its turns and lowers history for. */

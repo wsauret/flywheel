@@ -4,18 +4,19 @@ import { isProfileModelRole } from "../../../../../src/protocol/auth/brief-role-
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import { summaryOf } from "../../../client/session/view-state.js"
 
-import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
+import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { useClient } from "../../client-context.js"
 import { createModelCatalog } from "./model-catalog.js"
-import { settingKeys, settingRowKey } from "../../../client/settings-actions.js"
+import { settingKeys, type InlineSettingAction } from "../../../client/settings-actions.js"
 import { SettingRow, SheetSegment } from "../controls.js"
-import { EffortOptionList, ModelOptionList } from "./model-option-list.js"
+import { EffortOptionList, FastRow, ModelOptionList, offersEffortPage } from "./model-option-list.js"
 import { Sheet, SheetEmpty, SheetLoading } from "../sheet.js"
 
 /** Effort: which model answers the transcript in view, a chat,
- *  a subagent, or a workflow agent, and how hard it tries (PI-INTERACTION-019).
+ *  a subagent, or a workflow agent, how hard it tries (PI-INTERACTION-019),
+ *  and whether it asks for Fast (PI-MODEL-106).
  *
  *  Flywheel assigns models per role, and the full seat list lives behind a
  *  registry this client cannot load. This manages the one seat the protocol
@@ -47,7 +48,7 @@ export function ModelSheet() {
   }
   // The effort stops of the model in force, which the seat reading carries.
   const effortStops = () => (client.state().settings?.seatEfforts ?? []).flatMap((entry) => (entry.selectable && entry.effort !== null ? [{ value: entry.effort, label: entry.label, current: entry.current }] : []))
-  const setEffort = (effort: string) => { void client.actions.applySetting({ kind: "set-effort", effort }) }
+  const fast = () => client.state().settings?.seatSpeed === "fast"
   const { profile, revision } = createModelCatalog(scope)
   const destination = () => {
     const profileOwned = isProfileModelRole(slot().roleId) && inView()?.kind !== "workflow-agent"
@@ -73,6 +74,14 @@ export function ModelSheet() {
     }
   })
   const visible = () => seat.error === undefined && seat.latest?.owner === owner() ? seat.latest : undefined
+  // An inline change moves the profile entry that a later save of this sheet expects.
+  const changeSeat = (action: InlineSettingAction) => { void client.actions.applySetting(action).then(() => rereadSeat()) }
+  const seatKey = () => actionKey("model-seat", slot().roleId)
+  /** The option row of the model in force, which says whether its route offers Fast. */
+  const modelInForce = () => {
+    const model = client.state().settings?.seatModel ?? visible()?.assignment?.model
+    return visible()?.options.find((option) => option.model === model)
+  }
   /** The model picked, while its effort is being chosen. */
   const [pending, setPending] = createSignal<{ readonly option: ModelOptionRow; readonly efforts: readonly EffortOptionRow[] } | undefined>(undefined)
   let generation = 0
@@ -95,12 +104,12 @@ export function ModelSheet() {
   // and the runtime refuses it as stale if an earlier save changed the entry.
   // A failed save reads the seat again, so a retry expects the entry the file
   // holds now.
-  const save = (option: ModelOptionRow, effort: EffortOptionRow["effort"]): Promise<boolean> => {
+  const save = (option: ModelOptionRow, effort: EffortOptionRow["effort"], speed?: RuntimeSaveModelEffortMutation["speed"]): Promise<boolean> => {
     const target = { scope: scope(), slot: slot(), expected: visible()?.assignment?.configured ?? { kind: "absent" } as const }
     const seatName = inView()?.title ?? "Defaults"
-    return client.actions.runInOrder(actionKey("model-seat", target.slot.roleId), effortKey(option, effort), () => {
+    return client.actions.runInOrder(seatKey(), effortKey(option, effort), () => {
       const read = ++generation
-      return client.connection.dispatch({ type: "model.save_effort", ...target, model: option.model, effort })
+      return client.connection.dispatch({ type: "model.save_effort", ...target, model: option.model, effort, ...(speed === undefined ? {} : { speed }) })
         .then((result) => {
           if (read !== generation) return
           if (result.warning) client.report("warning", result.warning)
@@ -121,7 +130,7 @@ export function ModelSheet() {
         .then(async (efforts) => {
           if (read !== generation) return
           const selectable = efforts.filter((entry) => entry.selectable)
-          if (selectable.length > 1) {
+          if (offersEffortPage(option, selectable)) {
             setPending({ option, efforts: selectable })
             return
           }
@@ -147,19 +156,20 @@ export function ModelSheet() {
                 <Show when={effortStops().length > 1}>
                   <SettingRow label="Effort" detail={agentSession() ? "How hard this agent's model tries" : "How hard this chat's model tries"}>
                     <SheetSegment label="Effort" value={effortStops().find((entry) => entry.current)?.value ?? ""} options={effortStops()}
-                      working={client.actions.working(settingRowKey("effort"))}
+                      working={client.actions.working(seatKey())}
                       writing={(effort) => client.actions.working(settingKeys({ kind: "set-effort", effort }, client.state().settings).write)}
-                      onChange={setEffort} />
+                      onChange={(effort) => changeSeat({ kind: "set-effort", effort })} />
                   </SettingRow>
                 </Show>
+                <FastRow option={modelInForce()} on={fast()} working={client.actions.working(seatKey())} onChange={(next) => changeSeat({ kind: "set-fast", on: next })} />
                 <Show when={visible()?.assignment?.savedModel}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
-                <ModelOptionList options={visible()?.options ?? []} working={(option) => client.actions.working(modelKey(option))} onChoose={choose} />
+                <ModelOptionList options={visible()?.options ?? []} fast={fast()} working={(option) => client.actions.working(modelKey(option))} onChoose={choose} />
               </Show>
             }
           >
             {(chosen) => (<>
               <div class="sheet-section">{destination()}</div>
-              <EffortOptionList efforts={chosen().efforts} working={(effort) => client.actions.working(effortKey(chosen().option, effort.effort))} onChoose={(effort) => { void save(chosen().option, effort.effort) }} />
+              <EffortOptionList option={chosen().option} efforts={chosen().efforts} fast={fast()} working={(effort) => client.actions.working(effortKey(chosen().option, effort.effort))} onChoose={(effort, speed) => { void save(chosen().option, effort.effort, speed) }} />
             </>)}
           </Show>
         </Show>

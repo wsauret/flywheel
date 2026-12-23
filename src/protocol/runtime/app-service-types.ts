@@ -32,6 +32,7 @@ import type { ToolResultAction } from "../../infra/substrate/events/tool-result-
 import type { PersonShell } from "../../infra/substrate/person-shell.js"
 import type { ToolAction } from "../../infra/definitions/workflow/workflow-types.js"
 import type { AgentFailureDisplay, ContainerKind, DegradedBlock, MessageSender, ProvisionalDiff, PausedBy, SystemWatch, ToolPresentation, WatchCommand, WorkflowCard } from "../../infra/substrate/events/output-blocks.js"
+import type { ModelSpeed } from "../../infra/providers/llm/models/model-speed.js"
 import type {
   EffortOptionRow,
   ModelAssignmentRow,
@@ -66,7 +67,7 @@ export type Unsubscribe = () => void
 export type RuntimeChatDefault =
   | { readonly kind: "pending" }
   | { readonly kind: "none" }
-  | { readonly kind: "model"; readonly model: string; readonly effort: ModelSelectionEffort }
+  | { readonly kind: "model"; readonly model: string; readonly effort: ModelSelectionEffort; readonly speed?: ModelSpeed; readonly runsFast?: true }
 
 /** The account service refused an attach with a cause a person can read. */
 export class AccountAttachFailedError extends Error {

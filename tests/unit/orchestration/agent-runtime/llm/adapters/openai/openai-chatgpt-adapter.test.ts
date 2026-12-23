@@ -441,13 +441,13 @@ describe("createOpenAIAdapter", () => {
       cacheRetention: "24h",
       reasoningEffort: "high",
       tools: [{ name: "read", description: "Read a file", input_schema: { type: "object" } }],
+      speed: "fast",
       providerOptions: {
         openai: {
           parallel_tool_calls: true,
           text_verbosity: "medium",
           reasoning_summary: "concise",
-          speed: "fast",
-          service_tier: "priority",
+          service_tier: "flex",
           extra_body: { metadata: { source: "test" }, store: true },
         },
       },
@@ -458,7 +458,7 @@ describe("createOpenAIAdapter", () => {
       parallel_tool_calls: true,
       text: { verbosity: "medium" },
       reasoning: { effort: "high", summary: "concise" },
-      service_tier: "priority",
+      service_tier: "flex",
       metadata: { source: "test" },
       store: false,
     });
@@ -467,40 +467,45 @@ describe("createOpenAIAdapter", () => {
     expect(Array.isArray(input) ? input[0] : undefined).toEqual({ role: "developer", content: [{ type: "input_text", text: "Follow Flywheel QA instructions." }] });
   });
 
-  it("prices an observed fast service tier at the priority multiplier", async () => {
-    setMockResponseUsage({ serviceTier: "fast" });
-    const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
-    const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
+  const CHATGPT_AUTH: OpenAIAuth = {
+    kind: "chatgpt",
+    accessToken: Redacted.make("test-access"),
+    refreshToken: Redacted.make("test-refresh"),
+    expiresAtMs: Date.now() + 3_600_000,
+  };
+  const FAST_INFO = { ...COST_INFO, fast: { pricing: { status: "available", rateCard: { input: 6, output: 40 }, provenance: { source: "models.dev", catalog: "live", provider: "openai", model: "gpt-5.4" } } } } as const;
 
-    await collectStreamEvents(client);
-    const cost = client.priceFor({ input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 });
+  // The API reports the tier that it billed. The ChatGPT backend reports "default" for every request, so its requested
+  // tier counts.
+  it.each([
+    { route: "the OpenAI API", auth: { kind: "apiKey", apiKey: Redacted.make("test-openai-key") }, sent: "fast", reported: "fast", served: "fast" },
+    { route: "the OpenAI API under the tier's former name", auth: { kind: "apiKey", apiKey: Redacted.make("test-openai-key") }, sent: "fast", reported: "priority", served: "fast" },
+    { route: "the OpenAI API that fell back to standard", auth: { kind: "apiKey", apiKey: Redacted.make("test-openai-key") }, sent: "fast", reported: "default", served: undefined },
+    { route: "ChatGPT", auth: CHATGPT_AUTH, sent: "priority", reported: "default", served: "fast" },
+  ] as const)("a fast request on $route sends the route's tier and is priced at the served one", async ({ auth, sent, reported, served }) => {
+    setMockResponseUsage({ serviceTier: reported });
+    const client = await createOpenAIAdapter(auth, "gpt-5.4", FAST_INFO);
 
-    expect(cost.status).toBe("priced");
-    if (cost.status === "priced") {
-      expect(cost.amountUsd).toBeCloseTo(2 * (1000 * 2.5 + 200 * 15) / 1_000_000, 10);
-      expect(cost.rateCard.standard.input).toBe(5);
-      expect(Object.isFrozen(cost.rateCard.standard)).toBe(true);
-    }
+    const events = await collectStreamEvents(client, { speed: "fast" });
+
+    expect(state.lastResponsesCreateParams).toMatchObject({ service_tier: sent });
+    const usage = events.find((event) => event.kind === "usage");
+    expect(usage?.servedTier).toBe(served);
+    const cost = client.priceFor({ input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, usage?.servedTier);
+    expect(cost.status === "priced" && cost.amountUsd).toBeCloseTo((served === "fast" ? 1000 * 6 + 200 * 40 : 1000 * 2.5 + 200 * 15) / 1_000_000, 10);
   });
 
-  it("prices the requested fast tier when ChatGPT reports the default tier", async () => {
+  it.each([
+    { route: "the OpenAI API", auth: { kind: "apiKey", apiKey: Redacted.make("test-openai-key") } },
+    { route: "ChatGPT", auth: CHATGPT_AUTH },
+  ] as const)("a model without Fast on $route gets a standard request", async ({ auth }) => {
     setMockResponseUsage({ serviceTier: "default" });
-    const auth: OpenAIAuth = {
-      kind: "chatgpt",
-      accessToken: Redacted.make("test-access"),
-      refreshToken: Redacted.make("test-refresh"),
-      expiresAtMs: Date.now() + 3_600_000,
-    };
     const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
 
-    await collectStreamEvents(client, {
-      providerOptions: { openai: { speed: "fast" } },
-    });
-    expect(state.lastResponsesCreateParams).toMatchObject({ service_tier: "fast" });
-    const cost = client.priceFor({ input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 });
+    const events = await collectStreamEvents(client, { speed: "fast" });
 
-    expect(cost.status).toBe("priced");
-    if (cost.status === "priced") expect(cost.amountUsd).toBeCloseTo(2 * (1000 * 2.5 + 200 * 15) / 1_000_000, 10);
+    expect(state.lastResponsesCreateParams).not.toHaveProperty("service_tier");
+    expect(events.find((event) => event.kind === "usage")).not.toHaveProperty("servedTier");
   });
 
   it("omits unspecified verbosity and disabled reasoning summaries", async () => {

@@ -4,6 +4,7 @@ import { backgroundCursor, type BackgroundPatchPayload, type BackgroundWorkRow, 
 import { backgroundIndexState, createBackgroundIndexReadings, type HeldBackgroundIndex } from "../../../../../src/protocol/client/work/background-index.js"
 import { ClientExtensionsProvider } from "../../client-extensions.js"
 import type { WebModuleClient } from "../../../web-module-client.js"
+import type { RoleAssignmentView, RuntimeRoleAssignmentEntry } from "../../../../../src/protocol/auth/role-protocol-types.js"
 
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { BackgroundSheet } from "./background-sheet.js"
@@ -38,7 +39,11 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
   })
   let held: HeldBackgroundIndex | undefined
   const streamingToolText: { [id: string]: { content: string } } = {}
-  const viewState = () => fakeViewState({ sessionId: "chat", backgroundIndex: backgroundIndexState(held), streamingToolText: { ...streamingToolText } })
+  const roleListeners = new Map<string, (view: RoleAssignmentView | undefined) => void>()
+  const viewState = () => fakeViewState({
+    roleAssignments: () => undefined,
+    subscribeRoleAssignments: (id, listener) => { roleListeners.set(id, listener); return () => { roleListeners.delete(id) } },
+    sessionId: "chat", backgroundIndex: backgroundIndexState(held), streamingToolText: { ...streamingToolText } })
   const [state, setState] = createSignal(viewState())
   const readings = createBackgroundIndexReadings({
     client: connection,
@@ -112,6 +117,10 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
         setState(viewState())
       },
       elements: () => nodes(root),
+      /** Publishes the model that serves a child's session now. */
+      serve(sessionId: string, selection: RuntimeRoleAssignmentEntry): void {
+        roleListeners.get(sessionId)?.({ assignments: {}, serving: { slot: { kind: "role", roleId: "chat" }, selection } })
+      },
       /** Publishes one row patch of the chat's index. */
       patch(payload: BackgroundPatchPayload): void {
         position += 1

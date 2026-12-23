@@ -3,6 +3,7 @@ import type { AttemptRow } from "../../../workflows/view/types.js";
 import { AGENT_ROLE_IDS, AUX_ROLE_IDS, DEFAULT_ROLES, parentRoleId, type ResolvedRole, type ResolvedRoles, type RoleId, TOP_LEVEL_ROLE_IDS } from "../roles.js";
 import { parseBriefRoleId, briefPersonaRoleId } from "../../../protocol/auth/brief-role-id.js";
 import { activeServingSeat } from "../../../protocol/auth/active-serving-seat.js";
+import type { RoleSettingEntry } from "../../session/metadata/schemas.js";
 import type { ModelSelectionSlot } from "../../../protocol/auth/model-assignment-protocol-types.js";
 
 /** The model selection slot one role occupies. */
@@ -29,7 +30,12 @@ export function defaultRoleSlots(): readonly ModelSelectionSlot[] {
   return MODEL_SELECTION_ROLE_IDS.map(roleSlot);
 }
 
-function requireResolvedRole(roles: ResolvedRoles, roleId: RoleId): ResolvedRole {
+/** The seats of one kind of role value, by role id. */
+interface RoleSeats<Role> {
+  get(roleId: RoleId): Role | undefined;
+}
+
+function requireResolvedRole<Role>(roles: RoleSeats<Role>, roleId: RoleId): Role {
   const role = roles.get(roleId);
   if (!role) throw new Error(`Resolved role missing: ${roleId}`);
   return role;
@@ -75,7 +81,7 @@ export function childServingSeat(roleId: string, roles: ResolvedRoles, briefScop
 /** The selection one seat serves. A record seat reads its record's persona
  *  seats before its brief seat, as its agent's runner does; `personas` names
  *  each record's persona roles, by record id. */
-export function resolveSlotRole(slot: ModelSelectionSlot, roles: ResolvedRoles, personas?: AgentPersonaRoles): ResolvedRole {
+export function resolveSlotRole<Role extends RoleSettingEntry>(slot: ModelSelectionSlot, roles: RoleSeats<Role>, personas?: AgentPersonaRoles): Role {
   const selector = parseBriefRoleId(slot.roleId);
   const agentRole = selector?.personaRole;
   if (agentRole !== undefined) {

@@ -1,10 +1,12 @@
 import {
   applyProviderExtraBody,
   OPENAI_RESPONSES_RESERVED_BODY_KEYS,
-  resolveOpenAIServiceTier,
   type OpenAIReasoningSummary,
   type ProviderRequestOptions,
 } from "../../../../../infra/providers/llm/access/provider-options.js";
+import type { ServedTier } from "../../../../../infra/providers/llm/models/llm-helpers.js";
+import type { ModelInfo } from "../../../../../infra/providers/llm/models/models.js";
+import type { StreamOptions } from "../../types.js";
 import { supportsParallelToolCalls } from "../../../../../infra/providers/llm/models/model-compat.js";
 
 export interface UnknownFields { [key: string]: unknown }
@@ -20,6 +22,28 @@ export function openAIReasoningSummary(
   return summary === "off" ? undefined : summary;
 }
 
+/** The service tier that a request asks for. An explicit `service_tier` wins over the role's speed. Fast asks for the
+ *  fast tier only on a route that offers it for the model: the ChatGPT backend takes the tier id of its own catalog,
+ *  and the OpenAI API takes the tier's current name. */
+export function openAIRequestServiceTier(
+  options: Pick<StreamOptions, "providerOptions" | "speed">,
+  info: Pick<ModelInfo, "fast">,
+  isChatGPT: boolean,
+): string | undefined {
+  const explicit = options.providerOptions?.openai?.service_tier;
+  if (explicit !== undefined) return explicit;
+  return options.speed === "fast" && info.fast !== undefined ? (isChatGPT ? "priority" : "fast") : undefined;
+}
+
+/** The tier that OpenAI billed. The API reports the tier that it served, so a request that fell back to standard
+ *  service reports "default". The ChatGPT backend reports "default" for every request and never confirms the tier, so
+ *  there the requested tier counts. */
+export function openAIServedTier(requested: string | undefined, reported: string | undefined, isChatGPT: boolean): ServedTier | undefined {
+  const tier = isChatGPT ? requested ?? reported : reported;
+  if (tier === "flex") return "flex";
+  // "fast" is OpenAI's current name of priority processing, and older models still report the former one.
+  return tier === "fast" || tier === "priority" ? "fast" : undefined;
+}
 
 export function applyOpenAIResponsesOptions(
   params: UnknownFields,
@@ -28,6 +52,7 @@ export function applyOpenAIResponsesOptions(
     hasTools: boolean;
     isChatGPT?: boolean;
     providerOptions: ProviderRequestOptions | undefined;
+    serviceTier: string | undefined;
   },
 ): void {
   const options = input.providerOptions?.openai;
@@ -52,10 +77,7 @@ export function applyOpenAIResponsesOptions(
     params.text = { ...(isRecord(params.text) ? params.text : {}), verbosity };
   }
 
-  const serviceTier = resolveOpenAIServiceTier(input.providerOptions);
-  if (serviceTier !== undefined) {
-    params.service_tier = serviceTier;
-  }
+  if (input.serviceTier !== undefined) params.service_tier = input.serviceTier;
 
   applyProviderExtraBody(params, options?.extra_body, OPENAI_RESPONSES_RESERVED_BODY_KEYS);
 }

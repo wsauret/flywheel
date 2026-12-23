@@ -62,6 +62,7 @@ import { createChatRunnerLoader } from "../../supervisor/chat-runner-loader.js"
 import type { ChatRunner } from "../../../chat/runner-types.js"
 import { createIdleCompactionPolicy } from "../../../chat/idle-compaction.js"
 import type { RuntimeRunnerCapabilities, RuntimeSupervisor } from "../../supervisor/runtime-supervisor-types.js"
+import { createFastSwitch } from "../../definitions/commands/fast-command.js"
 import { createCommandInvokeService } from "../../definitions/commands/command-invoke-service.js"
 import { createRuntimeBackgroundLane } from "../../background/runtime-background-lane.js"
 import { runRuntimeShutdownBarrier, type RuntimeShutdownOwner, type RuntimeShutdownRequest, type RuntimeShutdownResult } from "../../runtime/runtime-shutdown.js"
@@ -74,7 +75,7 @@ import { loadBundledDefaultCatalog } from "../../../../workflows/definitions/bun
 import { deriveDefinitionStalenessReport } from "../../../../workflows/definitions/override-staleness.js"
 import { createDefinitionOverrideService } from "../../definitions/definition-overrides/override-service.js"
 import { createDefinitionOverrideBaselineOwner } from "../../../../workflows/definitions/override-baselines.js"
-import { acquireSharedProviderAvailability, disposeSharedProviderAvailability } from "../../../agent-runtime/llm/routing/shared-provider-availability.js"
+import { acquireSharedProviderAvailability, disposeSharedProviderAvailability, getSharedProviderAvailability } from "../../../agent-runtime/llm/routing/shared-provider-availability.js"
 import { composeSubscriptionNotifications } from "./subscription-notification-composition.js"
 import { composeModuleProcessServices, createNotifySeam } from "./module-service-host.js"
 import { containNotifyFailures } from "./contained-notify.js"
@@ -544,10 +545,12 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     clientsHold: () => clientsHold,
   }), (supervisor) => supervisor.disposeAll())
   startupTrace("runtime supervisor created")
+  const roleProjection = composeRoleProtocolProjection(scope, { manager, bus, onProfilesChanged: (onChange) => runtimeConfig.subscribe("profiles", onChange), onAvailabilityMoved: (onMove) => getSharedProviderAvailability().subscribeRevision(onMove), onStored: eventStore.onStored, publish: bus.publish, reader: projectionReader, userDataRoot, capture: async (sessionId) => (await authRuntime.sessionAuthAdmission.admit(sessionId)).workflowDeps.captureProviderConnection(), definitions: runtimeDefinitions })
   const commandInvoke = createCommandInvokeService({
     catalog: commandCatalog, availability, moduleSelection, manager, sessionStore,
     supervisor: runtimeSupervisor, projectionReader, eventWriter, directories, authDirectory: () => authRuntime.activeProfile().directory,
     runOwnedCommand: ownedCommandRunner(options.launcher),
+    switchFast: createFastSwitch({ roles: roleProjection, assignments: authRuntime.modelAssignments }),
   })
 
   const moduleProtocol = scope.own("module-protocol-runtimes", composeModuleProtocolRuntimes(installedModules(), {
@@ -572,7 +575,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const endServices = beginStage("services")
   const deps = {
     ...projections,
-    roleProjection: composeRoleProtocolProjection(scope, { manager, bus, onProfilesChanged: (onChange) => runtimeConfig.subscribe("profiles", onChange), onStored: eventStore.onStored, publish: bus.publish, reader: projectionReader, userDataRoot, capture: async (sessionId) => (await authRuntime.sessionAuthAdmission.admit(sessionId)).workflowDeps.captureProviderConnection(), definitions: runtimeDefinitions }),
+    roleProjection,
     projectionReader,
     moduleProtocol,
     projectRoot,

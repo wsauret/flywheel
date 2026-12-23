@@ -76,13 +76,13 @@ describe("roles config parsing and resolution", () => {
     expect(roles.get("reviewer-security")).toMatchObject({ model: "gpt-5-mini", effort: "low" });
   });
 
-  it("selects model, effort and provider options only from the active profile", async () => {
+  it("selects model, effort, speed and provider options only from the active profile", async () => {
     const config = parseSchema(installedConfigSchema(), {
       profiles: {
         personal: {
           roles: {
             chat: { model: "gpt-5-mini", effort: "low", provider_options: { openai: { text_verbosity: "high" } } },
-            advisor: { model: "claude-opus-4.6", effort: "medium", provider_options: { anthropic: { speed: "fast" } } },
+            advisor: { model: "claude-opus-4.6", effort: "medium", speed: "fast", provider_options: { anthropic: { thinking_display: "omitted" } } },
           },
         },
         work: {
@@ -105,10 +105,12 @@ describe("roles config parsing and resolution", () => {
     expect(shared.get("advisor")).toMatchObject({
       model: "claude-opus-4.6",
       effort: "medium",
-      providerOptions: { anthropic: { speed: "fast" } },
+      speed: "fast",
+      providerOptions: { anthropic: { thinking_display: "omitted" } },
     });
     expect(overlaid.get("chat")).toMatchObject({ model: "gpt-5.4", effort: "high" });
     expect(overlaid.get("advisor")).toMatchObject({ model: "gpt-5-mini", effort: "low" });
+    expect(overlaid.get("advisor")?.speed).toBeUndefined();
   });
 
   it("applies environment role overrides after the active profile overlay", async () => {

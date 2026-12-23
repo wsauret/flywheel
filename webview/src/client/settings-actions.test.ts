@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
+import type { ModelAssignmentRow } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
 import type { FrontendMutation, MutationResult } from "../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { RuntimeConfigMutationResult } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
 import type { HostCapabilities } from "../host.js"
+import { actionKey } from "./action-key.js"
 import { createClientActions } from "./actions.js"
 import { fakeConnection } from "../test-support/session-connection-fixture.js"
 import { fakeRuntimeSession } from "../app/client-context-fixture.js"
@@ -102,6 +104,56 @@ test("an effort that disappears before the write reports why nothing changed", a
   const outcome = await applyInlineSetting(connection, { kind: "set-effort", effort: "high" }, { ...nordSettings, seatModel: "one" }, undefined)
   assert.equal(outcome.kind, "notice")
   assert.match(outcome.message, /effort.*no longer available/i)
+})
+
+test("a Fast switch saves the speed alone, expects the entry in force, and waits for each earlier write to the same seat", async () => {
+  const slot = nordSettings.seatSlot
+  let entry: Pick<ModelAssignmentRow, "model" | "effort" | "speed"> = { model: "one", effort: "low" }
+  const running = Promise.withResolvers<void>()
+  const saves: FrontendMutation[] = []
+  const connection: RuntimeConnection = {
+    ...fakeConnection([]),
+    query: runtimeQuery({
+      effortOptions: async () => [{ slot, effort: "high", label: "High", selectable: true }],
+      modelAssignments: async () => [{ slot, label: "Chat", ...entry, modelSource: "explicit", matchesInheritedPair: false, configured: { kind: "value", value: entry } }],
+    }),
+    dispatch: runtimeDispatch({ "model.save_effort": async (request) => {
+      saves.push(request)
+      if (saves.length === 1) await running.promise
+      entry = { model: "one", effort: "high", ...(request.speed === "fast" ? { speed: "fast" } : {}) }
+      return { label: "Chat" }
+    } }),
+  }
+  const seat = { ...nordSettings, seatModel: "one", seatSessionId: "chat" }
+  const actions = createClientActions({
+    connection, session: fakeRuntimeSession({ settings: seat, refreshSettings: async () => {} }),
+    capabilities: {} satisfies HostCapabilities, report: () => {}, captureSurfaceOpener: () => () => {},
+  })
+  const effort = actions.applySetting({ kind: "set-effort", effort: "high" })
+  const on = actions.applySetting({ kind: "set-fast", on: true })
+  for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+  assert.equal(saves.length, 1, "the Fast write waits, so it expects the entry that the effort save left")
+  running.resolve()
+  await Promise.all([effort, on])
+  await actions.applySetting({ kind: "set-fast", on: false })
+  // A model save of a sheet runs under the seat's own queue. A Fast write behind it expects the entry that save left.
+  const picked = Promise.withResolvers<void>()
+  const model = actions.runInOrder(actionKey("model-seat", slot.roleId), "pick", async () => {
+    await picked.promise
+    entry = { model: "two", effort: "low" }
+  })
+  const behind = actions.applySetting({ kind: "set-fast", on: true })
+  for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+  assert.equal(saves.length, 3, "the Fast write waits for the model save")
+  picked.resolve()
+  await Promise.all([model, behind])
+  const scope = { kind: "session", sessionId: "chat" }
+  assert.deepEqual(saves, [
+    { type: "model.save_effort", scope, slot, model: "one", effort: "high", expected: { kind: "value", value: { model: "one", effort: "low" } } },
+    { type: "model.save_effort", scope, slot, speed: "fast", expected: { kind: "value", value: { model: "one", effort: "high" } } },
+    { type: "model.save_effort", scope, slot, speed: "standard", expected: { kind: "value", value: { model: "one", effort: "high", speed: "fast" } } },
+    { type: "model.save_effort", scope, slot, speed: "fast", expected: { kind: "value", value: { model: "two", effort: "low" } } },
+  ])
 })
 
 test("an overridden runtime policy still writes its stored setting and says the change waits for the next run", async () => {

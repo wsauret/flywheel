@@ -359,8 +359,15 @@
  *  Version 106: a tool row carries `noMatch` for a search command that ran
  *  correctly and found no match, which no tool group counts as failed. An
  *  older peer rejects the field.
+ *  Version 107: `speed` is saved beside a role's model and effort. The save
+ *  mutation takes it, also alone without a model and an effort, and the
+ *  expected entry, the assignment rows, the option rows, the role views, and
+ *  the chat default carry it. `runsFast` marks a seat whose serving route
+ *  offers Fast, and an option row's `fast` holds the provider's words and
+ *  price. The `fast` command switches the transcript in view. An older peer
+ *  drops the choice on a save or rejects the fields.
  */
-export const RUNTIME_PROTOCOL_VERSION = 106
+export const RUNTIME_PROTOCOL_VERSION = 107
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

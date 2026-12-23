@@ -36,6 +36,7 @@ import { awaitWithAbortSignal } from "../../../timing/abort.js";
 import {
   admitModelsDocument,
   contextPriceSteps,
+  fastModeOf,
   MAX_MODELS_DOCUMENT_BYTES,
   type AdmittedModelsDocument,
   type ModelsDevCatalogProvenance,
@@ -90,6 +91,16 @@ export type ModelPricing =
   | { readonly status: "available"; readonly rateCard: ModelCost; readonly provenance: ModelPricingProvenance }
   | { readonly status: "unavailable"; readonly reason: "missing-rate-card" };
 
+/** The Fast service that one exact route offers for a model (PI-MODEL-107). */
+export interface ModelFast {
+  /** The provider's own words on speed and usage. */
+  readonly description?: string;
+  /** The price of a request that the provider serves fast. Absent when no catalog states it. */
+  readonly pricing?: ModelPricing;
+  /** The headers that the provider requires on a fast request. */
+  readonly headers?: { readonly [name: string]: string };
+}
+
 export const REASONING_EFFORTS = ["off", ...SELECTABLE_EFFORTS] as const;
 
 /** Runtime vocabulary. Provider adapters map each choice to their wire unions. */
@@ -127,6 +138,9 @@ export interface ModelInfo {
   readonly cost: ModelCost;
   readonly pricing: ModelPricing;
   readonly modalities: { readonly input: readonly string[]; readonly output: readonly string[] };
+  /** Present only when this exact route offers Fast for the model. It belongs to the route alone, so no shared
+   *  metadata carries it to another route (`ModelCatalogContribution.fastSource`). */
+  readonly fast?: ModelFast;
   /** Fields established by the exact provider route. Absent on shared-catalog
    * metadata, where every field belongs to that source. */
   readonly providerFields?: readonly ProviderModelInfoField[];
@@ -191,6 +205,9 @@ interface ModelsProviderCatalogRow {
   /** The Flywheel identity of models.dev's `canonical_model_id`: the dated snapshot this wire serves now. */
   readonly snapshotModelId?: string;
   readonly transport: { readonly npm: string } | null;
+  /** The fast mode that models.dev states for this provider's model. It stays apart from `metadata`, which can
+   *  describe the model on other routes. */
+  readonly fast?: ModelFast;
 }
 
 export interface ModelsClient {
@@ -366,6 +383,19 @@ export function createModelsClient(
     });
   }
 
+  function normalizeFast(provider: string, raw: RawModel, catalog: ModelsDevCatalogProvenance): ModelFast | undefined {
+    const mode = fastModeOf(raw);
+    if (mode === undefined) return undefined;
+    const rates = mode.cost?.input === undefined || mode.cost.output === undefined ? undefined : normalizeCost(mode.cost);
+    const rateCard = rates === undefined || !mode.serviceTier ? rates : withLongContextStep(rates, normalizeCost(raw.cost));
+    return Object.freeze({
+      ...(rateCard === undefined ? {} : {
+        pricing: Object.freeze({ status: "available", rateCard: Object.freeze(rateCard), provenance: Object.freeze({ source: "models.dev", catalog, provider, model: raw.id }) }),
+      }),
+      ...(mode.headers === undefined ? {} : { headers: Object.freeze({ ...mode.headers }) }),
+    });
+  }
+
   function normalizeReasoningEfforts(raw: RawModel): readonly ProviderReasoningEffort[] | undefined {
     const values = raw.reasoning_options?.find((option) => option.type === "effort")?.values;
     if (!values) return undefined;
@@ -461,6 +491,7 @@ export function createModelsClient(
         const canonical = resolveModelMapRelationship(indexes.modelMap, provider.id ?? providerKey, raw.id);
         if (canonical !== null) dataUse = sourceIdentity.dataUse;
         const npm = raw.provider?.npm ?? provider.npm;
+        const fast = normalizeFast(providerKey, raw, provenance);
         cached.rows.push(Object.freeze({
           providerId: provider.id ?? providerKey,
           providerName: provider.name,
@@ -474,6 +505,7 @@ export function createModelsClient(
             snapshotModelId: canonicalCatalogModelId(raw.canonical_model_id.slice(raw.canonical_model_id.indexOf("/") + 1)).modelId,
           }),
           transport: npm ? Object.freeze({ npm }) : null,
+          ...(fast === undefined ? {} : { fast }),
         }));
     }
     return Object.freeze(cached.rows.slice(0, decisionBoundary));
@@ -512,6 +544,26 @@ export function createModelsClient(
     },
   };
 
+}
+
+/** `rates` with the model's long-context step. models.dev states the step only for the standard rates, and the provider
+ *  raises each rate of a service tier in the same proportion. */
+function withLongContextStep(rates: ModelCost, standard: ModelCost): ModelCost {
+  const step = standard.highContext;
+  if (rates.highContext !== undefined || step === undefined) return rates;
+  const raised = (rate: number | undefined, base: number | undefined, high: number | undefined) =>
+    rate === undefined || base === undefined || base === 0 || high === undefined ? rate : rate * high / base;
+  return {
+    ...rates,
+    highContext: Object.freeze({
+      threshold: step.threshold,
+      input: raised(rates.input, standard.input, step.input) ?? rates.input,
+      output: raised(rates.output, standard.output, step.output) ?? rates.output,
+      cacheRead: raised(rates.cacheRead, standard.cacheRead, step.cacheRead),
+      cacheWrite: raised(rates.cacheWrite, standard.cacheWrite, step.cacheWrite),
+      reasoning: raised(rates.reasoning, standard.reasoning, step.reasoning),
+    }),
+  };
 }
 
 function* validModels(models: RawApi[string]["models"]): Generator<RawModel> {

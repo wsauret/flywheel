@@ -1,7 +1,7 @@
 
 import { DebugLog } from "../../../diagnostics/debug-log.js";
 import { canonicalCatalogModelId, canonicalModelId, preferredWireModelId, type CatalogDataUse } from "../../model-id.js";
-import type { ModelInfo } from "../models/models.js";
+import type { ModelFast, ModelInfo } from "../models/models.js";
 import { capContextWindow, enrichProviderModelInfo, providerModelInfo } from "./provider-model-info.js";
 import type { CatalogJsonValue, CatalogModelOffering, OfferingTransport } from "../../catalog-model-offering.js";
 import { isCatalogJsonValue, normalizeCatalogMetadata, requireCatalogLimits, validateCanonicalRows, type CatalogCanonicalRow, type CatalogLimits, type NormalizedCatalog } from "../../model-catalog-rows.js";
@@ -30,6 +30,8 @@ export interface CatalogSourceRow {
   readonly metadata: CatalogJsonValue;
   readonly resolvedMetadata?: ModelInfo;
   readonly transport?: OfferingTransport;
+  /** The fast mode of a models.dev row (`ModelCatalogContribution.fastSource`). */
+  readonly fast?: ModelFast;
 }
 export interface CatalogWireIdentity {
   readonly modelId: string;
@@ -141,6 +143,10 @@ export interface ModelCatalogContribution {
   /** Uses stated models.dev capacities instead of advertised provider capacities.
    * Missing catalog capacities leave provider metadata unchanged. */
   readonly modelsDevMetadataFields?: readonly ("contextLimit" | "totalContextLimit")[];
+  /** What says that this route offers Fast for a model. `models-dev`: the fast mode that models.dev states for the
+   *  model at this provider. `listing`: the provider's own listing, whose decoder sets `resolvedMetadata.fast`, and
+   *  models.dev adds only the rates. Absent, the route never offers Fast, whatever a catalog that it shares states. */
+  readonly fastSource?: "models-dev" | "listing";
   /** What names a model. `wire`, the default, derives the identity from the provider's wire id. `models-dev-snapshot`
    *  is for a provider whose wire ids move between model snapshots: the snapshot that models.dev records as a wire's
    *  `canonical_model_id` names the model, and a wire with no recorded snapshot keeps its wire identity. Requests

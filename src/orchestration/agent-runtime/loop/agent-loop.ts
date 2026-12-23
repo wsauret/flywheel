@@ -403,7 +403,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             if (summaryAttempt > 1) requestContext.select(capturedSurface, preparation.planned);
             return {
               client: captured.requestClient, request: captured.providerRequest, interactionProfile: captured.interactionProfile,
-              providerOptions: captured.requestRoute.providerOptions,
+              providerOptions: captured.requestRoute.providerOptions, speed: captured.requestRoute.speed,
               cacheRetentionPolicies: capturedSurface.runtimeConfig.cacheRetentionPolicies,
               tools: capturedSurface.tools, executionAdmission: capturedSurface.executionAdmission,
               ...(captured.toolExecutionGate ? { toolExecutionGate: captured.toolExecutionGate } : {}),
@@ -477,7 +477,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         interactionProfile, reasoningEffort: turnEffort, signal: requestSignal,
         cacheRetention: options.cacheRetention, providerSessionKey: options.providerSessionKey, promptCacheKey: options.promptCacheKey,
         cacheRetentionPolicies: requestSurface.runtimeConfig.cacheRetentionPolicies,
-        providerOptions: requestRoute.providerOptions,
+        providerOptions: requestRoute.providerOptions, speed: requestRoute.speed,
         requestAudit: options.requestAudit, usageSettlement: options.usageSettlement,
         onEvent, waitForEventCapacity: options.waitForEventCapacity,
         reserveMessageId: persistence.history.reserveId, releaseMessageId: persistence.history.releaseId,

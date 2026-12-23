@@ -43,6 +43,7 @@ const definition = {
     extractRows: CHATGPT_CATALOG.extractRows,
     canonicalize: canonicalizeChatGptRow,
     modelsDevCatalogIds: ["openai"],
+    fastSource: "listing",
     fetch: async ({ credential, instance, authDir, classifySlot, oauthPersistence, signal }) => {
       if (credential.type !== "oauth" || instance === undefined) return { discovery: { kind: "not-attempted" }, credential };
       try {

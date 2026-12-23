@@ -35,12 +35,14 @@ function chat(model: string): Session {
 afterEach(cleanupTmpRoot)
 
 /** The role projection as the runtime composes it, over `manager`, with no
- *  workflow history, auth publication, or profile edit. */
+ *  workflow history, auth publication, profile edit, or, by default,
+ *  availability move. */
 function composedProjection(deps: {
   readonly manager: Pick<SessionManager, "subscribe" | "read">
   readonly publish: (input: RuntimeUiPatchInput) => RuntimeUiPatch
   readonly capture?: ProviderConnectionCapture
   readonly reader?: Parameters<typeof composeRoleProtocolProjection>[1]["reader"]
+  readonly onAvailabilityMoved?: Parameters<typeof composeRoleProtocolProjection>[1]["onAvailabilityMoved"]
 }) {
   const capture = deps.capture ?? roleCapture(["gpt-5", "gpt-6", "chat-model"])
   return composeRoleProtocolProjection(createRuntimeOwnership(() => {}), {
@@ -53,10 +55,78 @@ function composedProjection(deps: {
     bus: { addListener: () => {}, removeListener: () => {} },
     onStored: () => () => {},
     onProfilesChanged: () => async () => {},
+    onAvailabilityMoved: deps.onAvailabilityMoved ?? (() => () => {}),
   })
 }
 
+/** Chats over one route whose Fast offer the test switches, with the availability moves that announce the switch. */
+function availabilityFixture() {
+  const offered = new Set<string>()
+  const asking = new Set<string>()
+  const watchers = new Set<() => void>()
+  let onChange: ((change: SessionMetadataChange) => void) | undefined
+  let reads: string[] = []
+  let published: [sessionId: string, label: string | undefined][] = []
+  let drained = Promise.withResolvers<void>()
+  const projection = composedProjection({
+    manager: {
+      subscribe: (listener) => { onChange = listener; return () => {} },
+      read: async (sessionId) => {
+        reads.push(sessionId)
+        return { ...chat("gpt-6"), roleAssignments: { defaults: {}, overrides: { chat: { model: "gpt-6", effort: "medium", ...(asking.has(sessionId) ? { speed: "fast" } : {}) } } } }
+      },
+    },
+    publish: (input) => {
+      if (input.cursor.domain === "roles") {
+        if (input.cursor.sessionId === "sentinel") drained.resolve()
+        else published.push([input.cursor.sessionId, input.payload.kind === "roles.updated" ? sessionServingLabel(input.payload.roles) : undefined])
+      }
+      return { ...input, position: 1, prevPosition: 0 }
+    },
+    capture: roleCapture(["gpt-6"], {}, false, offered),
+    onAvailabilityMoved: (onMove) => { watchers.add(onMove); return () => { watchers.delete(onMove) } },
+  })
+  // A deletion queues behind every refresh on the same lane, so its patch
+  // marks the point after which no refresh push remains.
+  const after = async (trigger: () => void) => {
+    reads = []
+    published = []
+    drained = Promise.withResolvers<void>()
+    trigger()
+    onChange?.({ kind: "deleted", sessionId: "sentinel" })
+    await drained.promise
+    return { reads, published }
+  }
+  return {
+    projection, offered, asking, watchers,
+    move: () => after(() => { for (const watcher of watchers) watcher() }),
+    change: (change: SessionMetadataChange) => after(() => onChange?.(change)),
+  }
+}
+
 describe("role protocol projection", () => {
+  test("the label says fast only while the model in use offers it, and the saved choice stays through a model that does not", async () => {
+    let model = "gpt-6"
+    const projection = composedProjection({
+      manager: {
+        subscribe: () => () => {},
+        read: async () => ({ ...chat(model), roleAssignments: { defaults: {}, overrides: { chat: { model, effort: "medium", speed: "fast" } } } }),
+      },
+      publish: (input) => ({ ...input, position: 1, prevPosition: 0 }),
+      capture: roleCapture(["gpt-5", "gpt-6"], {}, false, new Set(["gpt-6"])),
+    })
+    const labels: (string | undefined)[] = []
+    for (const next of ["gpt-6", "gpt-5", "gpt-6"]) {
+      model = next
+      const view = await projection.snapshot("chat-1") ?? undefined
+      expect(view?.assignments.chat).toEqual(view?.serving?.selection)
+      expect(view?.serving?.selection?.speed).toBe("fast")
+      labels.push(sessionServingLabel(view))
+    }
+    expect(labels).toEqual(["gpt-6 medium fast", "gpt-5 medium", "gpt-6 medium fast"])
+    await projection.dispose()
+  })
+
   test("does not publish a delayed read after disposal", async () => {
     const read = Promise.withResolvers<Session | null>()
     const started = Promise.withResolvers<void>()
@@ -207,6 +277,7 @@ describe("role protocol projection", () => {
         bus: { addListener: () => {}, removeListener: () => {} },
         onStored: (listener) => store.onStored(listener),
         onProfilesChanged: () => async () => {},
+        onAvailabilityMoved: () => () => {},
       })
       for (const id of ids) await projection.snapshot(id)
       requests.take()
@@ -242,6 +313,7 @@ describe("role protocol projection", () => {
       bus: { addListener: (listener) => { onPatch = listener }, removeListener: () => {} },
       onStored: () => () => {},
       onProfilesChanged: (changed) => { profiles = changed; return async () => {} },
+      onAvailabilityMoved: () => () => {},
     })
     // A deletion queues behind every refresh on the same lane, so its patch
     // marks the point after which no refresh push remains.
@@ -261,6 +333,48 @@ describe("role protocol projection", () => {
         onPatch?.({ type: "patch", patch: { cursor: authStatusCursor(scope), position: 1, prevPosition: 0, payload: { kind: "roles.removed" } } })
       }
     })).toEqual(ids)
+    await projection.dispose()
+  })
+  test.each([3, 30])("an availability move reads only the held session that asks for Fast among %s, and pushes only a changed label", async (members) => {
+    const { projection, offered, asking, move } = availabilityFixture()
+    asking.add("chat-0")
+    for (let index = 0; index < members; index++) await projection.snapshot(`chat-${index}`)
+    expect(await move()).toEqual({ reads: ["chat-0"], published: [] })
+    offered.add("gpt-6")
+    expect(await move()).toEqual({ reads: ["chat-0"], published: [["chat-0", "gpt-6 medium fast"]] })
+    expect(await move()).toEqual({ reads: ["chat-0"], published: [] })
+    offered.clear()
+    expect(await move()).toEqual({ reads: ["chat-0"], published: [["chat-0", "gpt-6 medium"]] })
+    await projection.dispose()
+  })
+  test("availability is watched only while a held session asks for Fast", async () => {
+    const { projection, asking, watchers, change } = availabilityFixture()
+    await projection.snapshot("chat-1")
+    expect(watchers.size).toBe(0)
+    asking.add("chat-1").add("chat-2")
+    await change({ kind: "changed", sessionIds: ["chat-1"] })
+    await projection.snapshot("chat-2")
+    expect(watchers.size).toBe(1)
+    asking.delete("chat-1")
+    await change({ kind: "changed", sessionIds: ["chat-1"] })
+    expect(watchers.size).toBe(1)
+    await change({ kind: "deleted", sessionId: "chat-2" })
+    expect(watchers.size).toBe(0)
+    await projection.snapshot("chat-2")
+    expect(watchers.size).toBe(1)
+    await projection.dispose()
+    expect(watchers.size).toBe(0)
+    await projection.snapshot("chat-2")
+    expect(watchers.size).toBe(0)
+  })
+  test("a move still corrects one client's label after another client read the newer one", async () => {
+    const { projection, offered, asking, move } = availabilityFixture()
+    asking.add("chat-1")
+    expect(sessionServingLabel(await projection.snapshot("chat-1") ?? undefined)).toBe("gpt-6 medium")
+    offered.add("gpt-6")
+    expect(sessionServingLabel(await projection.snapshot("chat-1") ?? undefined)).toBe("gpt-6 medium fast")
+    expect((await move()).published).toEqual([["chat-1", "gpt-6 medium fast"]])
+    expect((await move()).published).toEqual([])
     await projection.dispose()
   })
   test.each([3, 30])("a local edit reads only the changed session among %s card rows", async (members) => {

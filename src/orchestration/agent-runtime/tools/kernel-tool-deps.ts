@@ -7,6 +7,7 @@
 import type { AgentDefinition } from "../../../infra/definitions/agent-definition.js";
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js";
+import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js";
 import type { SkillRegistryRevision, SkillDefinition } from "../../../workflows/skills/skill-schema.js";
 import type { AskUserController } from "./sessions/ask-user-controller.js";
 import type { HandoffToolSchema } from "./sessions/handoff-tool-schema.js";
@@ -33,6 +34,7 @@ export interface ServingModel {
   readonly modelFamily: ModelFamily;
   readonly availableModels?: ReadonlySet<string>;
   readonly effort?: string;
+  readonly speed?: ModelSpeed;
   readonly providerOptions?: ProviderRequestOptions;
 }
 

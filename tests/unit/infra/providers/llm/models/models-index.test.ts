@@ -70,6 +70,37 @@ test("document admission retains consumed metadata and discards unrelated upstre
   });
 });
 
+test("fast modes keep their own price and headers, an OpenAI tier keeps the long-context step, and no unknown shape fails the document", () => {
+  const document = modelsDevDocument();
+  const fastTier = { cost: { input: 4, output: 16, cache_read: 0.5 }, provider: { body: { service_tier: "priority" } } };
+  document.openai = { name: "OpenAI", models: {
+    tiered: { id: "tiered", cost: { input: 2, output: 8, cache_read: 0.25, context_over_200k: { input: 4, output: 12, cache_read: 0.5 } }, experimental: { modes: { fast: fastTier, ultrafast: fastTier } } },
+    "other-modes": { id: "other-modes", cost: { input: 2, output: 8 }, experimental: { modes: { flex: { provider: { body: { service_tier: "flex" } } }, fast: { provider: { body: { service_tier: "flex" } } } } } },
+    unfamiliar: { id: "unfamiliar", cost: { input: 2, output: 8 }, experimental: { modes: ["fast"] } },
+    flag: { id: "flag", cost: { input: 2, output: 8 }, experimental: true },
+    "bad-header": { id: "bad-header", cost: { input: 2, output: 8 }, experimental: { modes: { fast: { provider: { body: { speed: "fast" }, headers: { "anthropic-beta": 7 } } } } } },
+  } };
+  document.anthropic = { name: "Anthropic", models: {
+    flat: { id: "flat", cost: { input: 5, output: 25, context_over_200k: { input: 10, output: 37.5 } }, experimental: { modes: { fast: {
+      cost: { input: 10, output: 50 }, provider: { body: { speed: "fast" }, headers: { "anthropic-beta": "fast-mode-2026-02-01" } },
+    } } } },
+    unpriced: { id: "unpriced", cost: { input: 5, output: 25 }, experimental: { modes: { fast: { provider: { body: { speed: "fast" } } } } } },
+  } };
+  const client = archivedClient(document);
+  const fastOf = (provider: string) => Object.fromEntries(client.getProviderCatalog([provider], 10).map((row) => [row.wireModelId, row.fast]));
+
+  const openai = fastOf("openai");
+  // models.dev states no long-context price for the tier, so its step scales as the standard price does.
+  expect(openai.tiered?.pricing).toMatchObject({ status: "available", rateCard: { input: 4, output: 16, cacheRead: 0.5, highContext: { threshold: 200_000, input: 8, output: 24, cacheRead: 1 } } });
+  expect(openai).toMatchObject({ "other-modes": undefined, unfamiliar: undefined, flag: undefined, "bad-header": undefined });
+  const anthropic = fastOf("anthropic");
+  expect(anthropic.flat).toMatchObject({ headers: { "anthropic-beta": "fast-mode-2026-02-01" }, pricing: { rateCard: { input: 10, output: 50 } } });
+  expect(anthropic.flat?.pricing?.status === "available" && anthropic.flat.pricing.rateCard).not.toHaveProperty("highContext");
+  expect(anthropic.unpriced).toEqual({});
+  // The shared metadata can describe the model on another route, so it never holds the mode.
+  expect(client.getProviderCatalog(["anthropic"], 10).every(({ metadata }) => metadata.fast === undefined)).toBe(true);
+});
+
 test("provider catalog preserves wire identity and resolves transport and canonical relationships", async () => {
   const document = modelsDevDocument();
   document.xai = {

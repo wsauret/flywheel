@@ -30,7 +30,7 @@ test("catalog publication keeps model renderables and the top visible model afte
   const selections: number[] = [];
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
-    get children() { return createComponent(ModelModal, { get state() { return state(); }, onClose() {}, onSelect(index) { selections.push(index); } }); },
+    get children() { return createComponent(ModelModal, { get state() { return state(); }, onClose() {}, onToggleFast() {}, onSelect(index) { selections.push(index); } }); },
   }), { width: 90, height: 28 });
   const nodes = (): Renderable[] => {
     const all: Renderable[] = [result.renderer.root];
@@ -186,7 +186,7 @@ test("the picker says it is loading, then opens with the current row in view", a
   });
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
-    get children() { return createComponent(ModelModal, { get state() { return state(); }, onClose() {}, onSelect() {} }); },
+    get children() { return createComponent(ModelModal, { get state() { return state(); }, onClose() {}, onToggleFast() {}, onSelect() {} }); },
   }), { width: 100, height: 30 });
   try {
     await result.renderOnce();
@@ -198,6 +198,85 @@ test("the picker says it is loading, then opens with the current row in view", a
     await result.renderOnce();
     expect(result.captureCharFrame()).toMatch(/> model-50\s/);
     expect(result.captureCharFrame()).not.toContain("model-159");
+  } finally { result.renderer.destroy(); }
+});
+test.each([100, 60, 40])("the Fast switch shows only for a model that offers Fast and keeps the layout at %d columns", async (width) => {
+  const [{ testRender }, { createComponent }, { ThemeProvider }, { ModelModal }] = await Promise.all([
+    import("../../../../helpers/tui-render.js"), import("solid-js/web"),
+    import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modals/model/model-modal.js"),
+  ]);
+  const option = { slot: roleSlot("chat"), selectable: true, efforts: ["low", "high"], effort: "high", providers: [], cost: { input: 4, output: 25 } } as const;
+  const options: ModelOptionRow[] = [
+    { ...option, model: "plain", label: "plain" },
+    { ...option, model: "described", label: "described", fast: { description: "2x speed, increased usage", cost: { input: 8, cacheRead: 0.8, output: 50 } } },
+    { ...option, model: "priced", label: "priced", fast: { cost: { input: 8, output: 50 } } },
+  ];
+  const [state, setState] = createSignal<ModelModalState>({
+    view: { kind: "models", displayLabel: "build", direct: true }, scope: "session", scopeToggleAvailable: false,
+    assignmentItems: [], modelOptions: options, highestInputPrice: 8, query: "", pendingEfforts: new Map(), cursor: 0, loading: false, confirmReset: false,
+  });
+  let toggles = 0;
+  const result = await testRender(() => createComponent(ThemeProvider, {
+    mode: "dark",
+    get children() { return createComponent(ModelModal, { get state() { return state(); }, onClose() {}, onSelect() {}, onToggleFast() { toggles += 1; } }); },
+  }), { width, height: 40 });
+  const text = (part: string): TextRenderable => {
+    const all: Renderable[] = [result.renderer.root];
+    for (let i = 0; i < all.length; i++) all.push(...all[i]!.getChildren());
+    return all.find((node): node is TextRenderable => node instanceof TextRenderable && node.plainText.includes(part))!;
+  };
+  const frame = async (change: Partial<ModelModalState>): Promise<string> => {
+    setState((previous) => ({ ...previous, ...change }));
+    await result.renderOnce();
+    return result.captureCharFrame();
+  };
+  // Where the prices, the providers, and the key hints start, and the whole height.
+  const places = (content: string) => ["Cached input", "Providers:", "↑↓", "╰"].map((part) => content.split("\n").findIndex((line) => line.includes(part)));
+  const words = (content: string) => content.replaceAll("│", " ").replace(/\s+/g, " ");
+  try {
+    await result.renderOnce();
+    const plain = await frame({ cursor: 0 });
+    expect(plain).not.toContain("Fast");
+    expect(plain).not.toContain("ctrl+f");
+    expect(plain).toContain("$4 / 1M");
+
+    const off = await frame({ cursor: 1 });
+    expect(off).toContain("[ ] Fast");
+    expect(words(off)).toContain("2x speed, increased usage");
+    expect(off).toContain("ctrl+f fast");
+    expect(off).toContain("$4 / 1M");
+    expect(text("2x speed").fg).toEqual(text("esc close").fg);
+    expect(text("[ ] Fast").fg).not.toEqual(text("esc close").fg);
+    expect(places(off)).toEqual(places(plain));
+    const line = off.split("\n").findIndex((row) => row.includes("[ ] Fast"));
+    await result.mockMouse.click(off.split("\n")[line]!.indexOf("Fast"), line);
+    expect(toggles).toBe(1);
+
+    const on = await frame({ pendingSpeed: "fast" });
+    expect(on).toContain("[x] Fast");
+    expect(text("$8 / 1M").plainText).toMatch(/^\$8 \/ 1M +\$0\.80 \/ 1M +\$50 \/ 1M/);
+    expect(on).not.toContain("$4 / 1M");
+    expect(places(on)).toEqual(places(plain));
+
+    // Without words from the provider, the switch states the fast price against the standard price.
+    const priced = await frame({ cursor: 2 });
+    expect(priced).toContain("[x] Fast");
+    expect(text("faster").plainText.replaceAll("\n", " ")).toBe("faster replies at $8 in and $50 out per million tokens, instead of $4 and $25");
+    expect(places(priced)).toEqual(places(plain));
+
+    // The saved speed alone turns the switch on, and a model without Fast keeps its own price and no switch.
+    expect(await frame({ cursor: 1, pendingSpeed: undefined, modelOptions: options.map((row) => ({ ...row, speed: "fast" as const })) })).toContain("[x] Fast");
+    const without = await frame({ cursor: 0 });
+    expect(without).not.toContain("Fast");
+    expect(without).toContain("$4 / 1M");
+
+    // On a short terminal the list and the Fast text give up lines, never the heading, the scope, the prices, or a hint.
+    result.resize(width, 24);
+    const many = Array.from({ length: 20 }, (_, index) => ({ ...options[2]!, model: `priced-${index}`, label: `priced-${index}` }));
+    await frame({ modelOptions: many, cursor: 0, scopeToggleAvailable: true });
+    const short = await frame({});
+    for (const shown of ["Effort: build", "This chat only.", "> priced-0", "[ ] Fast", "$4 / 1M", "Providers:", "ctrl+f fast", "ctrl+g scope", "esc close", "╰──"]) expect(short).toContain(shown);
+    if (width === 100) expect(short).toContain("instead of $4 and $25");
   } finally { result.renderer.destroy(); }
 });
 describe("model modal rendering structure", () => {
@@ -224,6 +303,16 @@ describe("model modal rendering structure", () => {
     expect(content).toContain("gpt-6.1-sol Low ↳");
     expect(content).not.toContain("inherited");
     expect(displayWidth(content)).toBeLessThanOrEqual(32);
+  });
+
+  test("an assignment says fast after its effort only while the serving route runs fast", () => {
+    const row = { ...fakeRow("chat", "Chat"), model: "gpt-6.3-astra", effort: "medium", speed: "fast" } as const;
+    const text = modelAssignmentText({ ...row, runsFast: true }, false, theme, 12, 52);
+    expect(styledTextContent(text)).toEndWith("gpt-6.3-astra Medium fast");
+    expect(text.chunks.find((chunk) => chunk.text.includes("fast"))?.fg).toEqual(theme.textSubtle);
+    expect(styledTextContent(modelAssignmentText(row, false, theme, 12, 52))).toEndWith("gpt-6.3-astra Medium");
+    // The label yields space, so the speed is never cut.
+    expect(styledTextContent(modelAssignmentText({ ...row, runsFast: true }, false, theme, 12, 30))).toEndWith("gpt-6.3-astra Medium fast");
   });
 
   test("assignments show no indicator when either value differs", () => {

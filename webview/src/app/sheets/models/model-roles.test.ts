@@ -8,8 +8,8 @@ import { roleGroups } from "./model-roles.js"
  *  rule the product states: the inheritance mark appears only when both the
  *  model and the effort match the inherited pair (PI-MODEL-008). */
 
-const assignment = (roleId: string, model: string, matchesInheritedPair = false): ModelAssignmentRow =>
-  ({ slot: { kind: "role", roleId }, label: roleId, model, effort: "medium", modelSource: "explicit", matchesInheritedPair, configured: { kind: "absent" } })
+const assignment = (roleId: string, model: string, matchesInheritedPair = false, speed: Pick<ModelAssignmentRow, "speed" | "runsFast"> = {}): ModelAssignmentRow =>
+  ({ ...speed, slot: { kind: "role", roleId }, label: roleId, model, effort: "medium", modelSource: "explicit", matchesInheritedPair, configured: { kind: "absent" } })
 
 describe("roleGroups", () => {
   test("groups roles in runtime order and distinguishes inherited, explicit and unassigned seats", () => {
@@ -27,6 +27,9 @@ describe("roleGroups", () => {
       ["Background", ["not assigned"]],
       ["misc", ["not assigned"]],
     ])
+    // Only a seat that runs fast now says so: a saved Fast that its route does not offer stays unsaid.
+    const speeds = roleGroups(roles.slice(0, 2), [assignment("chat", "gpt-5", true, { speed: "fast", runsFast: true }), assignment("workflow-agent", "gpt-5", false, { speed: "fast" })])
+    assert.deepEqual(speeds.flatMap((group) => group.rows.map((row) => row.value)), ["gpt-5 · medium fast ↳", "gpt-5 · medium"])
     assert.equal(groups[0]?.rows[0]?.detail, "Answers you")
     assert.deepEqual(groups.filter(({ title }) => title === "Agents").map(({ rows }) => rows.map(({ label }) => label)), [
       ["Workflow", "Reviewer"],

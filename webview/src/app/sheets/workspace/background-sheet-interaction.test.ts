@@ -90,6 +90,20 @@ test("a child opens from its Open control and from Enter, with the chat as the p
   }
 })
 
+test("a running child's row follows the model that serves it, fast included, in the same row", async () => {
+  const mounted = await mountBackgroundSheet([{ ...ROWS[1]!, model: "launch-model", effort: "low", roleSessionId: "reviewer" }])
+  try {
+    await mounted.ready()
+    const row = mounted.row("Reviewer")
+    assert.match(mounted.text(), /Running · launch-model · low/)
+    mounted.serve("reviewer", { model: "gpt-6", effort: "high", speed: "fast", runsFast: true })
+    assert.match(mounted.text(), /Running · gpt-6 · high fast/)
+    assert.equal(mounted.row("Reviewer"), row)
+  } finally {
+    mounted.dispose()
+  }
+})
+
 test("a workflow delegates its typed card target to its module, while an agent command opens the actual member session", async () => {
   const mounted = await mountBackgroundSheet([
     { id: "workflow", kind: "workflow", title: "Implement", startedAtMs: 100, cardToolUseId: "toolu_workflow", target: { kind: "workflow", workflowId: "workflow" }, status: "running", stop: { sessionId: "chat", toolUseId: "toolu_workflow" } },

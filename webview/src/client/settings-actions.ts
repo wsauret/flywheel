@@ -2,6 +2,7 @@ import type { RuntimeConnection } from "../../../src/protocol/client/runtime/con
 import type { RuntimeAuthProfileWriteScope } from "../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
 import type { RuntimeConfigMutation, RuntimeConfigMutationResult } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
 import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "./session-settings.js"
+import type { RuntimeModelAssignmentScope, RuntimeSaveModelEffortResult } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
 import type { WriteSyntaxThemeId } from "../../../src/protocol/settings/write-syntax-theme.js"
 import type { UpdateAutoInstall } from "../../../src/protocol/runtime/update-protocol-types.js"
 import type { BinaryModule } from "../../../src/protocol/runtime/module-protocol-types.js"
@@ -29,6 +30,7 @@ export type InlineSettingAction =
   | { readonly kind: "cycle-web-search" }
   | { readonly kind: "set-profile"; readonly profileId: string; readonly scope: RuntimeAuthProfileWriteScope }
   | { readonly kind: "set-effort"; readonly effort: string }
+  | { readonly kind: "set-fast"; readonly on: boolean }
   | { readonly kind: "set-compaction-threshold"; readonly tokens: number }
   | { readonly kind: "set-auto-delete-session-days"; readonly days: number }
   | { readonly kind: "set-idle-compaction"; readonly on: boolean }
@@ -95,7 +97,8 @@ export function settingTarget(action: InlineSettingAction): SettingId {
     case "cycle-web-search":
     case "set-web-search": return "web-search"
     case "set-profile": return "profile"
-    case "set-effort": return "effort"
+    case "set-effort":
+    case "set-fast": return "effort"
     case "set-compaction-threshold": return "compaction"
     case "set-auto-delete-session-days": return "auto-delete-session-days"
     case "set-idle-compaction": return "idle-compaction"
@@ -143,8 +146,12 @@ export function settingKeys(action: InlineSettingAction, settings?: PanelSetting
     case "set-git-ai-attribution":
     case "set-allow-training-routes":
       return { row, write: actionKey("setting", target, settings?.profileId, value) }
+    // Each write of a seat states its whole entry, so these share the queue of the model sheets' saves. An effort
+    // belongs to the model it was offered for; Fast applies to whichever model the seat holds when its write runs.
     case "set-effort":
-      return { row, write: actionKey("setting", target, settings?.seatSessionId, settings?.profileId, settings?.seatSlot.roleId, settings?.seatModel, value) }
+      return { row: actionKey("model-seat", settings?.seatSlot.roleId), write: actionKey("setting", target, settings?.seatSessionId, settings?.profileId, settings?.seatSlot.roleId, settings?.seatModel, value) }
+    case "set-fast":
+      return { row: actionKey("model-seat", settings?.seatSlot.roleId), write: actionKey("setting", target, settings?.seatSessionId, settings?.profileId, settings?.seatSlot.roleId, value) }
     default:
       return { row, write: value === undefined ? row : actionKey("setting", target, value) }
   }
@@ -161,6 +168,7 @@ function settingValue(action: InlineSettingAction): string | undefined {
     case "set-profile":
     case "reset-defaults": return undefined
     case "set-effort": return action.effort
+    case "set-fast": return `fast:${action.on}`
     case "set-compaction-threshold": return String(action.tokens)
     case "set-auto-delete-session-days": return String(action.days)
     case "set-idle-compaction":
@@ -343,7 +351,8 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
         desired: action.tokens,
       })
     case "set-effort":
-      return saveSeatEffort(connection, current, action.effort)
+    case "set-fast":
+      return saveSeat(connection, current, action)
   }
 }
 
@@ -368,15 +377,24 @@ async function writeHeader(connection: RuntimeConnection, { header, headerTabs }
   return writeSetting(connection, { id: "header", expected: { kind: "value", value: header }, desired })
 }
 
+/** Saves one inline change of the snapshot's seat. The seat is the session's
+ *  the snapshot was read for: the inline rows steer this conversation, not
+ *  the defaults every new session inherits. */
+async function saveSeat(connection: RuntimeConnection, current: PanelSettings, action: Extract<InlineSettingAction, { readonly kind: "set-effort" | "set-fast" }>): Promise<SettingOutcome> {
+  const scope: RuntimeModelAssignmentScope = current.seatSessionId === undefined ? { kind: "defaults" } : { kind: "session", sessionId: current.seatSessionId }
+  const result = action.kind === "set-effort"
+    ? await saveSeatEffort(connection, current, scope, action.effort)
+    : await saveSeatSpeed(connection, current, scope, action.on ? "fast" : "standard")
+  if (typeof result === "string") return { kind: "notice", severity: "warning", message: result }
+  return result.warning === undefined ? { kind: "applied" } : { kind: "notice", severity: "warning", message: result.warning }
+}
+
 /** Saves the effort stop that the inline slider names for the model of the
- *  snapshot's seat. */
-async function saveSeatEffort(connection: RuntimeConnection, current: PanelSettings, effort: string): Promise<SettingOutcome> {
+ *  snapshot's seat, or answers why it cannot. */
+async function saveSeatEffort(connection: RuntimeConnection, current: PanelSettings, scope: RuntimeModelAssignmentScope, effort: string): Promise<RuntimeSaveModelEffortResult | string> {
   const model = current.seatModel
-  const unavailable = { kind: "notice", severity: "warning", message: "That effort is no longer available. Check the selected model and choose again." } as const
+  const unavailable = "That effort is no longer available. Check the selected model and choose again."
   if (model === undefined) return unavailable
-  // Scoped to the session the snapshot was read for: the inline slider
-  // steers this conversation, not the defaults every new session inherits.
-  const scope = current.seatSessionId === undefined ? { kind: "defaults" } as const : { kind: "session", sessionId: current.seatSessionId } as const
   // Re-read rather than trusting the snapshot: the row names a stop by its
   // string form, and the typed effort value the mutation wants comes from
   // the runtime's own current list. The seat's profile entry is read with
@@ -389,8 +407,16 @@ async function saveSeatEffort(connection: RuntimeConnection, current: PanelSetti
   const picked = efforts.find((entry) => entry.selectable && String(entry.effort) === effort)
   if (!picked) return unavailable
   const expected = assignments[0]?.configured ?? { kind: "absent" } as const
-  const result = await connection.dispatch({ type: "model.save_effort", scope, slot, model, effort: picked.effort, expected })
-  return result.warning === undefined ? { kind: "applied" } : { kind: "notice", severity: "warning", message: result.warning }
+  return connection.dispatch({ type: "model.save_effort", scope, slot, model, effort: picked.effort, expected })
+}
+
+/** Saves the speed of the snapshot's seat alone, so a seat that follows a tier
+ *  or a default still does, or answers why it cannot. */
+async function saveSeatSpeed(connection: RuntimeConnection, current: PanelSettings, scope: RuntimeModelAssignmentScope, speed: "fast" | "standard"): Promise<RuntimeSaveModelEffortResult | string> {
+  const slot = current.seatSlot
+  const [seat] = await connection.query({ type: "modelAssignments", scope, slots: [slot] })
+  if (seat === undefined) return "Fast did not change: no model serves this chat now."
+  return connection.dispatch({ type: "model.save_effort", scope, slot, speed, expected: seat.configured })
 }
 
 /** The module setting as `current` holds it, so a write states the value in

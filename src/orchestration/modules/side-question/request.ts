@@ -25,6 +25,7 @@ export function createChatSideQuestions(input: ChatModuleHostInput) {
         createContextOptions: () => ({
           model: role?.model,
           effort: role?.effort,
+          speed: role?.speed,
           providerOptions: role?.providerOptions,
           requestSelection: (roles) => ({ roleId: "chat", ...roles.get("chat") }),
           projectRoot: deps.projectRoot,

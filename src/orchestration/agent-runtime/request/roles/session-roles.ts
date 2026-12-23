@@ -26,7 +26,7 @@ function resolvedRolesFromAssignments(roles: RoleSettings): ResolvedRoles {
   const resolved = new Map<RoleId, ResolvedRole>()
   for (const [roleId, assignment] of Object.entries(roles)) {
     if (assignment.model === undefined || assignment.effort === undefined) continue
-    resolved.set(roleId, { roleId, model: assignment.model, effort: assignment.effort, providerOptions: assignment.providerOptions, setting: assignment, settingScope: "session" })
+    resolved.set(roleId, { roleId, model: assignment.model, effort: assignment.effort, speed: assignment.speed, providerOptions: assignment.providerOptions, setting: assignment, settingScope: "session" })
   }
   return resolved
 }

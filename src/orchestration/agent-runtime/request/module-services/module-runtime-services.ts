@@ -61,6 +61,7 @@ export interface ModuleRuntimeServices {
   readonly purpose: AgentPurpose;
   readonly promptKind: PromptKind;
   readonly effort?: AgentOptions["effort"];
+  readonly speed?: AgentOptions["speed"];
   readonly providerOptions?: ProviderRequestOptions;
   /** The model the runner was assembled around, as the kernel serves it to tools. Absent for a capability plan
    *  (`planRunCapabilities`), which plans the run's tools with no model route and runs nothing. */
@@ -179,6 +180,7 @@ export function createModuleRuntimeServices(input: ModuleRuntimeServicesInput): 
     purpose: options.purpose,
     promptKind,
     ...(options.effort !== undefined ? { effort: options.effort } : {}),
+    ...(options.speed === undefined ? {} : { speed: options.speed }),
     ...(options.providerOptions ? { providerOptions: options.providerOptions } : {}),
     ...(servingModel ? { servingModel } : {}),
     ...(options.availableModels ? { availableModels: options.availableModels } : {}),

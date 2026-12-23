@@ -82,6 +82,36 @@ test("workflow Models confirms a run-only reset, reports a refusal and refreshes
   } finally { mounted.dispose() }
 })
 
+test("workflow Models saves Fast with the effort of the record it opened, and names it after the effort", async () => {
+  const slot = { kind: "role", roleId: "brief:build" } as const
+  const writes: unknown[] = []
+  let fast = false
+  const mounted = fixture.mountRunModels({
+    queries: {
+      "workflow.modelRecords": () => ({ records: [{ phaseId: "phase", definitionId: "build", roleId: slot.roleId }] }),
+      modelAssignments: () => [{ slot, label: "build", model: "gpt-6", effort: "low", ...(fast ? { speed: "fast", runsFast: true } : {}), modelSource: "explicit", matchesInheritedPair: false, configured: { kind: "absent" } }],
+      modelOptions: () => [{ slot, model: "gpt-6", label: "gpt-6", tier: "mid", selectable: true, efforts: ["low"], effort: "low", providers: [], fast: { description: "2x speed, increased usage" } }],
+      effortOptions: () => [{ slot, effort: "low", label: "Low", selectable: true, current: true }],
+    },
+    mutations: { "model.save_effort": request => { writes.push(request); fast = true; return { label: "build" } } },
+  })
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+  const tap = (label: string) => { const click = mounted.button(label)?.properties.onClick; assert.ok(typeof click === "function", `missing ${label}`); click() }
+  try {
+    await settle()
+    tap("build")
+    await settle()
+    tap("gpt-6")
+    await settle()
+    mounted.flipFast()
+    assert.deepEqual(writes, [])
+    tap("Low")
+    await settle()
+    assert.deepEqual(writes, [{ type: "model.save_effort", scope: { kind: "workflow", workflowId: "run-42" }, slot, model: "gpt-6", effort: "low", speed: "fast", expected: { kind: "absent" } }])
+    assert.match(mounted.text(), /gpt-6 low fast/)
+  } finally { mounted.dispose() }
+})
+
 /** The agent of item `a` (1) or `b` (2) in the draft (first) or review
  *  (second) phase of a stream, after a plan phase of one agent. */
 function agent(definitionId: "draft" | "review", ordinal: number, disposition: "pending" | "running" | "completed") {

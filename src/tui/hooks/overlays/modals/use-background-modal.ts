@@ -7,12 +7,12 @@ import {
   backgroundIndexEntries,
   backgroundRowDetail,
   canStopBackgroundRow,
+  servedBackgroundRow,
   stopBackgroundRow as dispatchStop,
   type BackgroundIndexEntry,
   type BackgroundIndexFilter,
   type BackgroundIndexState,
 } from "../../../../protocol/client/work/background-index.js"
-import { sessionServingSelection } from "../../../../protocol/auth/role-protocol-types.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
 import { flattenWithCategories } from "../../../components/modal/select/modal-select-helpers.js"
 import type { ModalSelectOption, FilteredResult } from "../../../components/modal/select/modal-select-types.js"
@@ -96,8 +96,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
 
   const result = createMemo<FilteredResult<BackgroundIndexEntry>>(() => {
     const options: ModalSelectOption<BackgroundIndexEntry>[] = backgroundIndexEntries(allRows(), filter()).map((entry) => {
-      const role = entry.row.roleSessionId === undefined ? undefined : sessionServingSelection(deps.signals.roleView(entry.row.roleSessionId))
-      const row = role === undefined ? entry.row : { ...entry.row, model: role.model, ...(role.effort === undefined ? {} : { effort: role.effort }) }
+      const row = servedBackgroundRow(entry.row, entry.row.roleSessionId === undefined ? undefined : deps.signals.roleView(entry.row.roleSessionId))
       return { id: row.id, title: row.title, rightDetail: backgroundRowDetail(row), value: { ...entry, row } }
     })
     return flattenWithCategories(options, false)

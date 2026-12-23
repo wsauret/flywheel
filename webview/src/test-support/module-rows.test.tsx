@@ -5,6 +5,7 @@ import { importBuiltModule } from "./import-built-module.js"
 import { loadSolidFixture } from "./solid-transform.js"
 
 import type { McpStatusRow } from "../../../src/protocol/modules/mcp.js"
+import type { ActiveModel } from "../client/session/residents/active-model.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("module-rows-fixture.ts", import.meta.url))],
@@ -49,6 +50,13 @@ describe("web row hosts", () => {
     assert.match(renderIntroCard(empty, { runtimeVersion: "0.0.10", runtimeBuildId: "3029f1abdeadbeef" }).html, /\(v0\.0\.10\)/)
     assert.match(renderIntroCard(empty, { runtimeVersion: "0.0.10", runtimeBuildId: "3029f1abdeadbeef", showBuild: true }).html, /\(v0\.0\.10 build 3029f1ab\)/)
     assert.match(renderIntroCard(empty, { runtimeVersion: "0.0.10", runtimeBuildId: null, showBuild: true }).html, /\(v0\.0\.10 build unavailable\)/)
+  })
+
+  test("the intro card says fast after the effort only while the seat runs fast", () => {
+    const seat = { model: "gpt-6", effort: "high" }
+    const words = (activeModel: ActiveModel) => renderIntroCard(FRAME, { activeModel }).html.replace(/<[^>]*>/g, "")
+    assert.match(words({ ...seat, runsFast: true }), /gpt-6 high fast\/model/)
+    assert.match(words(seat), /gpt-6 high\/model/)
   })
 
   test("both hosts render one row description with the same labels, values, and actions", () => {

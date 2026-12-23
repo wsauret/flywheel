@@ -12,12 +12,14 @@ export interface AnthropicUsageCounters {
   cacheCreate1h: number | null;
   cacheCreate5m: number | null;
   reasoning: number;
+  /** The API served the request at fast speed, which `message_start` states. */
+  fast: boolean;
   /** True once `message_delta` carried usage, the provider's terminal report; `message_start` counts are lower bounds. */
   final: boolean;
 }
 
 export function emptyAnthropicUsage(): AnthropicUsageCounters {
-  return { input: 0, output: 0, cacheRead: 0, cacheCreate: 0, cacheCreate1h: 0, cacheCreate5m: 0, reasoning: 0, final: false };
+  return { input: 0, output: 0, cacheRead: 0, cacheCreate: 0, cacheCreate1h: 0, cacheCreate5m: 0, reasoning: 0, fast: false, final: false };
 }
 
 /** The usage event of an attempt's counters so far. The cache-write split names the retention that the attempt's
@@ -34,6 +36,7 @@ export function anthropicUsageEvent(usage: AnthropicUsageCounters): Extract<Prov
     cacheCreate1hTokens: usage.cacheCreate1h ?? 0,
     ...(retention === undefined ? {} : { cacheRetentionMs: retention }),
     reasoningTokens: usage.reasoning,
+    ...(usage.fast ? { servedTier: "fast" as const } : {}),
   };
 }
 
@@ -50,6 +53,8 @@ export function foldAnthropicMessageStartUsage(u: Anthropic.Message["usage"], c:
   c.output = u.output_tokens ?? 0;
   c.cacheRead = u.cache_read_input_tokens ?? 0;
   c.cacheCreate = u.cache_creation_input_tokens ?? 0;
+  // The SDK's usage type does not declare the served speed.
+  c.fast = "speed" in u && u.speed === "fast";
   foldAnthropicCacheCreation(u.cache_creation, c);
 }
 

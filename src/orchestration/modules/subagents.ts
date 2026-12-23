@@ -157,6 +157,7 @@ function createSubagentsRuntime(services: ModuleRuntimeServices): SubagentsRunti
       availableModels: services.availableModels?.get(serving.modelFamily) ?? serving.availableModels,
       parentModel: serving.model,
       parentEffort: serving.effort,
+      parentSpeed: serving.speed,
       parentProviderOptions: serving.providerOptions,
       parentPromptKind: services.promptKind,
       resolveRoles: services.resolveRoles ?? EMPTY_ROLE_RESOLVER,

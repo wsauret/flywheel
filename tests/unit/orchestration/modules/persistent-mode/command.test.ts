@@ -34,6 +34,7 @@ function commands(eventWriter = ctx.runtime.runSync(EventStoreWriterService)) {
     eventWriter,
     directories: testDirectories(ctx.baseDir),
     authDirectory: () => ctx.baseDir,
+    switchFast: async () => { throw new Error("/persistent switches no speed") },
   })
   return {
     invoke,

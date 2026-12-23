@@ -54,6 +54,7 @@ async function learnWith(published: readonly ModuleId[], held: readonly ModuleId
     eventWriter: ctx.runtime.runSync(EventStoreWriterService),
     directories: testDirectories(ctx.baseDir),
     authDirectory: () => ctx.baseDir,
+    switchFast: async () => { throw new Error("this command switches no speed") },
   })
   const outcome = await invoke({ type: "command.invoke", id: "learn", revision: 1, sessionId })
   await supervisor.disposeAll()

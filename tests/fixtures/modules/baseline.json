@@ -1121,6 +1121,13 @@
         "keybinding": null
       },
       {
+        "id": "fast",
+        "title": "Fast mode",
+        "description": "Switch faster replies on or off for the conversation in view",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
         "id": "model",
         "title": "Models",
         "description": "Choose each role's model and effort",
@@ -1400,6 +1407,13 @@
         "id": "effort",
         "title": "Effort",
         "description": "Choose the model and effort of the conversation in view",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "fast",
+        "title": "Fast mode",
+        "description": "Switch faster replies on or off for the conversation in view",
         "aliases": [],
         "keybinding": null
       },

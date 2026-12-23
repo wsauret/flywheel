@@ -26,6 +26,7 @@ import {
   type ModelInteractionProfileId,
 } from "../../session/runtime-facts/provider-request-audit-types.js";
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js";
+import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js";
 import type { ReasoningEffort } from "../../../infra/providers/llm/models/models.js";
 import type { CacheRetention, ProviderRequestAttribution } from "./types.js";
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
@@ -63,6 +64,7 @@ export interface ProviderRequestAuditWriter {
     cacheRetention: CacheRetention | undefined;
     cacheKey: string | undefined;
     providerOptions: ProviderRequestOptions | undefined;
+    speed?: ModelSpeed | undefined;
     toolHistoryProjection?: PromptToolHistoryProjection;
     historyLowering?: PromptHistoryLowering;
     /** The durable conversation-tree leaf that `messages` were assembled from (`captureTreeLeaf`). Absent for a
@@ -81,6 +83,7 @@ export interface ProviderRequestAuditWriter {
     responseId?: string;
     error?: ProviderRequestAuditResponseInput["error"];
     transportContext?: ProviderRequestAuditResponseInput["transportContext"];
+    servedSpeed?: ProviderRequestAuditResponseInput["servedSpeed"];
   }): void | Promise<void>;
   recordStreamStarted(handle: ProviderRequestAuditHandle): void | Promise<void>;
   recordStreamEvent(
@@ -165,6 +168,7 @@ export function createProviderRequestAuditWriter(
       ...(input.cacheRetention ? { cacheRetention: input.cacheRetention } : {}),
       ...(input.cacheKey ? { cacheKey: input.cacheKey } : {}),
       ...(auditOptions !== undefined ? { providerOptions: auditOptions } : {}),
+      ...(input.speed === undefined ? {} : { speed: input.speed }),
       ...(input.toolHistoryProjection ? { toolHistoryProjection: input.toolHistoryProjection } : {}),
       ...(input.historyLowering ? { historyLowering: input.historyLowering } : {}),
       ...(input.treeLeafEntryId === undefined ? {} : { treeLeafEntryId: input.treeLeafEntryId }),
@@ -205,6 +209,7 @@ export function createProviderRequestAuditWriter(
       ...(input.responseId ? { responseId: input.responseId } : {}),
       ...(input.error ? { error: input.error } : {}),
       ...(input.transportContext ? { transportContext: input.transportContext } : {}),
+      ...(input.servedSpeed ? { servedSpeed: input.servedSpeed } : {}),
     });
   }
 

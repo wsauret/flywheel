@@ -92,4 +92,40 @@ describe("saveModelAssignment", () => {
     });
   });
 
+  const optionsOnly = { profiles: { work: { roles: { chat: { provider_options: { openai: { text_verbosity: "low" } } } } } } };
+  test.each([
+    ["a table", '[profiles.work.roles.chat.provider_options.openai]\ntext_verbosity = "low"\n'],
+    ["an inline table", '[profiles.work.roles]\nchat = { provider_options = { openai = { text_verbosity = "low" } } }\n'],
+    ["dotted keys", '[profiles.work]\nroles.chat.provider_options.openai.text_verbosity = "low"\n'],
+  ])("switching Fast on and off keeps provider options written as %s, and a cleared model removes them", async (_syntax, authored) => {
+    await withTempDir(async (dir) => {
+      const configPath = join(dir, "flywheel.toml");
+      const options = saveDeps(configPath, "work");
+      const read = async () => Bun.TOML.parse(await readFile(configPath, "utf8"));
+      await writeFile(configPath, authored);
+
+      await saveModelAssignment(roleSlot("chat"), { speed: "fast" }, { kind: "absent" }, options);
+      expect(await read()).toMatchObject({ profiles: { work: { roles: { chat: { speed: "fast", ...optionsOnly.profiles.work.roles.chat } } } } });
+
+      await saveModelAssignment(roleSlot("chat"), { speed: null }, { kind: "value", value: { model: null, effort: null, speed: "fast" } }, options);
+      expect(await read()).toEqual(optionsOnly);
+
+      await saveModelAssignment(roleSlot("chat"), { model: null, effort: null, speed: null }, { kind: "absent" }, options);
+      expect(await readFile(configPath, "utf8")).not.toContain("text_verbosity");
+    });
+  });
+
+  test("switching Fast off leaves no entry for a role that held only a speed", async () => {
+    await withTempDir(async (dir) => {
+      const configPath = join(dir, "flywheel.toml");
+      const options = saveDeps(configPath, "work");
+      await writeFile(configPath, "");
+
+      await saveModelAssignment(roleSlot("chat"), { speed: "fast" }, { kind: "absent" }, options);
+      expect(await readFile(configPath, "utf8")).toContain('speed = "fast"');
+
+      await saveModelAssignment(roleSlot("chat"), { speed: null }, { kind: "value", value: { model: null, effort: null, speed: "fast" } }, options);
+      expect(await readFile(configPath, "utf8")).not.toContain("roles.chat");
+    });
+  });
 });

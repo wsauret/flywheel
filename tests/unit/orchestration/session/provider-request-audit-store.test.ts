@@ -278,7 +278,7 @@ describe("provider request audit recorder", () => {
       cacheKey: undefined,
       providerOptions: {
         openai: { parallel_tool_calls: false, text_verbosity: "low", extra_body: { access_token: "tok-private-openai", customer_email: "person@example.com" } },
-        anthropic: { thinking_display: "summarized", speed: "fast", user_id: "private-user-123", extra_body: { api_key: "sk-private-anthropic", patient_name: "Alice Example" } },
+        anthropic: { thinking_display: "summarized", user_id: "private-user-123", extra_body: { api_key: "sk-private-anthropic", patient_name: "Alice Example" } },
         google: { temperature: 0.4, thinking_budgets: { low: 128 }, extra_body: { bearer: "private-google-token", address: "1 Private Lane" } },
       },
     })
@@ -295,7 +295,7 @@ describe("provider request audit recorder", () => {
     expect(requested?.payload).toMatchObject({
       providerOptions: {
         openai: { parallel_tool_calls: false, text_verbosity: "low" },
-        anthropic: { thinking_display: "summarized", speed: "fast" },
+        anthropic: { thinking_display: "summarized" },
         google: { temperature: 0.4, thinking_budgets: { low: 128 } },
       },
     })

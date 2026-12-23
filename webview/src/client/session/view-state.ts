@@ -23,6 +23,7 @@ import type { DesktopPermission } from "../notifications/desktop-notifier.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { ProviderSummary } from "../../../../src/protocol/client/providers/provider-summary.js"
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
+import type { ActiveModel } from "./residents/active-model.js"
 import type { SessionNoticeSummary, SessionState } from "./session-state.js"
 
 /** One frame of everything the client renders.
@@ -167,9 +168,9 @@ export interface ClientViewState {
   readonly branch?: string
   /** Account-global slash-command use counts, ranked by the runtime. */
   readonly commandUsage: readonly CommandUse[]
-  /** The model and effort the composer names: the running agent's in a workflow, or
+  /** The model, effort, and speed the composer names: the running agent's in a workflow, or
    *  the chat's. Absent until the runtime has resolved a seat. */
-  readonly activeModel?: { readonly model: string; readonly effort: string }
+  readonly activeModel?: ActiveModel
 }
 
 interface PaneOpening {

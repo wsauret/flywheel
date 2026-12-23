@@ -1,5 +1,6 @@
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { CANCELED_LABEL, PARENT_CANCELED_LABEL, PARTIAL_LABEL, STOPPED_LABEL, SUBAGENT_INTERRUPTED_LABEL } from "../../../infra/substrate/output/run-labels.js"
+import { sessionServingSelection, type RoleAssignmentView, type RuntimeRoleAssignmentEntry } from "../../auth/role-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../runtime/app-service-types.js"
 import {
   backgroundCursor,
@@ -125,20 +126,30 @@ function workflowProgressParts(progress: BackgroundWorkProgress, active: boolean
   return [workflowProgressCount({ ...progress, lists: [] }), ...(names === "" ? [] : [names])]
 }
 
+/** A row that can also say that its child runs fast now (PI-MODEL-106). */
+export type ServedBackgroundRow = BackgroundWorkRow & Pick<RuntimeRoleAssignmentEntry, "runsFast">
+
+/** The row with the model that serves its child now. It keeps the model that the child was launched with until the
+ *  child's role reading, under the row's `roleSessionId`, names a serving selection. */
+export function servedBackgroundRow(row: BackgroundWorkRow, roles: RoleAssignmentView | undefined): ServedBackgroundRow {
+  const serving = sessionServingSelection(roles)
+  return serving === undefined ? row : { ...row, model: serving.model, effort: serving.effort, ...(serving.runsFast ? { runsFast: true } : {}) }
+}
+
 /** What a row states beside its title: its status, the mark of a watch,
  *  the exit code of a command that ended by itself, the duration of a finished command or
  *  subagent, the model of a running child, and a workflow's progress. A
  *  stopped or canceled command shows no exit code: the code is the
  *  command's reaction to the stop, such as 143 from a trapped SIGTERM or the
  *  1 that Windows job termination sets, not its outcome. */
-export function backgroundRowDetail(row: BackgroundWorkRow): string {
+export function backgroundRowDetail(row: ServedBackgroundRow): string {
   const endedByStop = row.status === "stopped" || row.status === "cancelled"
   return [
     backgroundStatusLabel(row),
     row.watch ? "watch" : undefined,
     row.exitCode === undefined || endedByStop ? undefined : `exit ${row.exitCode}`,
     row.durationMs === undefined ? undefined : formatDuration(row.durationMs),
-    row.model === undefined ? undefined : row.effort === undefined ? row.model : `${row.model} · ${row.effort}`,
+    row.model === undefined ? undefined : row.effort === undefined ? row.model : `${row.model} · ${row.effort}${row.runsFast ? " fast" : ""}`,
     ...(row.progress === undefined ? [] : workflowProgressParts(row.progress, isActiveBackgroundRow(row))),
   ].filter((part) => part !== undefined).join(" · ")
 }

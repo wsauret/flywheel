@@ -9,7 +9,7 @@ import { Log } from "../../../../infra/diagnostics/log.js";
 import { toolUseBlock } from "./agent-state.js";
 import type { AgentRuntimeError, ContextOverflow, OutputOverflow } from "../../llm/routing/runtime-errors.js";
 import { assertNever } from "../../../../infra/guards/assert-never.js";
-import type { ProviderTransportContext } from "../../../session/runtime-facts/provider-request-audit-types.js";
+import type { ProviderRequestServedSpeed, ProviderTransportContext } from "../../../session/runtime-facts/provider-request-audit-types.js";
 import type { AssistantMetadata, ProviderStreamEvent, ToolCall, AssistantOutputIdentity } from "../../llm/types.js";
 import type { CompletedStopReason } from "../../../../infra/providers/llm/conversation/messages.js";
 import type { ContentBlock } from "../../../../infra/providers/llm/conversation/conversation-message.js";
@@ -63,8 +63,11 @@ export type TurnOutcome =
 /** Tracks generated output that need not reach a canonical block, and which tool drafts are still open. */
 export function createResponseEvidence() {
   let generatedOutput = false;
+  let servedSpeed: ProviderRequestServedSpeed | undefined;
   const drafts = new Map<string, string>();
   return {
+    /** The speed that the provider billed, once it reported usage. */
+    get servedSpeed() { return servedSpeed; },
     get generatedOutput() { return generatedOutput; },
     get interruptedToolName() { return [...drafts.values()].at(-1); },
     observe(event: ProviderStreamEvent): void {
@@ -93,6 +96,9 @@ export function createResponseEvidence() {
         case "tool_use":
           generatedOutput = true;
           drafts.delete(event.toolCall.id);
+          break;
+        case "usage":
+          servedSpeed = event.servedTier === "fast" ? "fast" : "standard";
           break;
         case "stream_retry":
           generatedOutput = false;

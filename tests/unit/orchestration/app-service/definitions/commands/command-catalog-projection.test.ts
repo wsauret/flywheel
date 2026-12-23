@@ -23,9 +23,9 @@ async function publishedBuiltIns(modules: FirstPartyModuleComposition) {
 }
 
 describe("built-in command availability", () => {
-  test("only Persistent can execute on the transcript in view", async () => {
+  test("only Fast mode and Persistent can execute on the transcript in view", async () => {
     const commands = await publishedBuiltIns(composeModules(repoModules, { disabledModuleIds: [] }))
-    expect(commands.filter(({ opens, target }) => opens === undefined && target?.kind === "transcript-in-view").map(({ id }) => id)).toEqual(["persistent"])
+    expect(commands.filter(({ opens, target }) => opens === undefined && target?.kind === "transcript-in-view").map(({ id }) => id)).toEqual(["fast", "persistent"])
   })
 
   test("client commands, aliases, the model catalog and fork remain unique with or without optional modules", async () => {

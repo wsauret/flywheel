@@ -2,6 +2,7 @@ import { Effect, Fiber } from "effect"
 import type { AuthContext } from "../../infra/providers/auth/auth-context.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js"
+import type { ModelSpeed } from "../../infra/providers/llm/models/model-speed.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { messageInput } from "../../infra/substrate/events/agent-loop-events.js"
 import type { Agent, AgentFactory, AgentPurpose } from "./types.js"
@@ -59,6 +60,7 @@ interface TitleGeneratorDeps {
   accountHome: string
   model?: string
   effort?: string
+  speed?: ModelSpeed
   providerOptions?: ProviderRequestOptions
   resolveRoles?: RoleResolver
 }
@@ -152,6 +154,7 @@ async function generateViaLLM(message: string, deps: TitleGeneratorDeps, signal:
   return generateViaLLMWithModel(message, deps, {
     model: deps.model,
     effort: deps.effort,
+    speed: deps.speed,
     providerOptions: deps.providerOptions,
   }, signal)
 }
@@ -208,7 +211,7 @@ function createTitleValidationObservers(chunks: string[], onRetryScheduled: () =
 async function generateViaLLMWithModel(
   message: string,
   deps: TitleGeneratorDeps,
-  candidate: { model: string; effort: string | undefined; providerOptions: ProviderRequestOptions | undefined },
+  candidate: { model: string; effort: string | undefined; speed: ModelSpeed | undefined; providerOptions: ProviderRequestOptions | undefined },
   signal: AbortSignal,
 ): Promise<TitleGenerationAttempt> {
   const model = candidate.model
@@ -239,6 +242,7 @@ async function generateViaLLMWithModel(
         model,
         purpose: SESSION_TITLE_PURPOSE,
         effort: candidate.effort,
+        speed: candidate.speed,
         providerOptions: candidate.providerOptions,
         resolveRoles: deps.resolveRoles,
         ...(deps.resolveRoles ? { requestSelection: (roles: Awaited<ReturnType<RoleResolver>>) => ({ roleId: TITLE_GENERATION_ROLE_ID, ...roles.get(TITLE_GENERATION_ROLE_ID) }) } : {}),

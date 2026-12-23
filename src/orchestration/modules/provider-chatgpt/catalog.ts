@@ -3,6 +3,7 @@ import { CHATGPT_BACKEND_API_BASE } from "../../../infra/providers/auth/openai/o
 import type { CatalogDiscovery, ModelCatalogContribution } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
 import type { CatalogJsonValue } from "../../../infra/providers/catalog-model-offering.js";
 import { fetchCatalog } from "../../../infra/providers/llm/access/model-listing.js";
+import { modelIdHasTerminalControl } from "../../../infra/providers/model-catalog-rows.js";
 import type { ProviderReasoningEffort } from "../../../infra/providers/llm/models/models.js";
 import { requestableReasoningEfforts } from "../../../infra/providers/llm/models/model-compat.js";
 import { providerModelInfo } from "../../../infra/providers/llm/catalog/provider-model-info.js";
@@ -12,6 +13,9 @@ const MODELS_URL = `${CHATGPT_BACKEND_API_BASE}/models`;
 const CLIENT_VERSION = "1.0.0";
 const MAX_INPUT_MODALITIES = 16;
 const MAX_INPUT_MODALITY_LENGTH = 64;
+/** The service tier that the backend names "Fast". Its other tiers, such as `ultrafast`, are not Fast. */
+const FAST_TIER_ID = "priority";
+const MAX_TIER_DESCRIPTION_LENGTH = 200;
 
 interface ChatGptCatalogRow {
   readonly slug: string;
@@ -21,6 +25,7 @@ interface ChatGptCatalogRow {
   readonly input_modalities?: readonly string[];
   readonly supported_reasoning_levels?: readonly { readonly effort: ProviderReasoningEffort }[];
   readonly tool_mode?: string;
+  readonly fast_tier?: { readonly description?: string };
   readonly standard_pricing?: CatalogJsonValue;
 }
 
@@ -58,8 +63,18 @@ function extractChatGptRows(body: unknown): readonly ChatGptCatalogRow[] {
       ...(modalities === undefined ? {} : { input_modalities: modalities }),
       ...(levels === undefined ? {} : { supported_reasoning_levels: levels }),
       ...(typeof model.tool_mode === "string" && model.tool_mode.length > 0 ? { tool_mode: model.tool_mode } : {}),
+      ...fastTierRow(model.service_tiers),
     };
   });
+}
+
+/** The Fast tier of a listed model, with the backend's words for a person when they are safe to show. */
+function fastTierRow(tiers: unknown): Pick<ChatGptCatalogRow, "fast_tier"> {
+  const tier: unknown = Array.isArray(tiers) ? tiers.find((entry) => isChatGptCatalogBoundary(entry) && entry.id === FAST_TIER_ID) : undefined;
+  if (!isChatGptCatalogBoundary(tier)) return {};
+  const description = typeof tier.description === "string" ? tier.description.trim() : "";
+  const shown = description.length > 0 && description.length <= MAX_TIER_DESCRIPTION_LENGTH && !modelIdHasTerminalControl(description);
+  return { fast_tier: shown ? { description } : {} };
 }
 
 function positiveInteger(value: unknown): number | undefined {
@@ -108,6 +123,7 @@ export function canonicalizeChatGptRow(row: unknown): { modelId: string; wireMod
   const contextWindow = positiveInteger(row.context_window);
   const maxContextWindow = positiveInteger(row.max_context_window);
   const pricing = openAiPricingFromMetadata(row.standard_pricing, row.slug);
+  const fastTier = isChatGptCatalogBoundary(row.fast_tier) ? row.fast_tier : undefined;
   const metadata = {
     ...(typeof row.display_name === "string" ? { display_name: row.display_name } : {}),
     ...(contextWindow === undefined ? {} : { context_window: contextWindow }),
@@ -130,6 +146,7 @@ export function canonicalizeChatGptRow(row: unknown): { modelId: string; wireMod
       ...(maxContextWindow === undefined ? {} : { contextLimit: maxContextWindow }),
       ...(pricing === undefined ? {} : { pricing }),
       ...(modalities === undefined ? {} : { modalities: { input: modalities, output: ["text"] } }),
+      ...(fastTier === undefined ? {} : { fast: typeof fastTier.description === "string" ? { description: fastTier.description } : {} }),
     }),
   }
 }

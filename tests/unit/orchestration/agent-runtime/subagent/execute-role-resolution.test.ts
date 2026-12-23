@@ -59,7 +59,7 @@ describe("subagent tool — execute role resolution", () => {
       const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
       const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
       const roles = new Map<string, ResolvedRole>([
-        ["explorer", { roleId: "explorer", model: "claude-sonnet-4-6", effort: "high", providerOptions: { anthropic: { speed: "fast" } } }],
+        ["explorer", { roleId: "explorer", model: "claude-sonnet-4-6", effort: "high", speed: "fast", providerOptions: { anthropic: { thinking_display: "omitted" } } }],
       ]);
       const deps = makeDeps({
         sessionDir,
@@ -72,13 +72,15 @@ describe("subagent tool — execute role resolution", () => {
       await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, makeContext());
       expect(calls[0]?.options.model).toBe("claude-sonnet-4-6");
       expect(await runnerEffort(calls[0]?.options)).toBe("high");
-      expect(calls[0]?.options.providerOptions).toEqual({ anthropic: { speed: "fast" } });
+      expect(calls[0]?.options.speed).toBe("fast");
+      expect(calls[0]?.options.providerOptions).toEqual({ anthropic: { thinking_display: "omitted" } });
 
       roles.set("explorer", { roleId: "explorer", model: "claude-haiku-4-5", effort: "low" });
       await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find newer stuff" }, makeContext());
 
       expect(calls[1]?.options.model).toBe("claude-haiku-4-5");
       expect(await runnerEffort(calls[1]?.options)).toBe("low");
+      expect(calls[1]?.options.speed).toBeUndefined();
 
       rmSync(sessionDir, { recursive: true, force: true });
     });

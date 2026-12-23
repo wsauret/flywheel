@@ -15,7 +15,7 @@ export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, 
   const unresolved = isModelTierReference(row.model)
   const sourceLabel = unresolved || !row.matchesInheritedPair ? "" : " ↳"
   const model = unresolved ? unresolvedAssignmentLabel(auth) : row.model
-  const effortSuffix = unresolved ? "" : ` ${effortDisplayLabel(row.effort)}`
+  const effortSuffix = unresolved ? "" : ` ${effortDisplayLabel(row.effort)}${row.runsFast ? " fast" : ""}`
   // Exact model identity affects capability and cost, so the assignment label yields space first.
   const fixedWidth = (headingLabel ? 2 : 3) /* cursor and field separators */ + displayWidth(effortSuffix) + displayWidth(sourceLabel)
   const fieldsWidth = Math.max(0, width - fixedWidth)

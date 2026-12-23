@@ -3,6 +3,7 @@ import { createStore } from "solid-js/store"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type {
   ModelOptionRow,
+  ModelSelectionEffort,
   ModelSelectionSlot,
   RuntimeModelAssignmentScope,
   RuntimeModelAssignmentWriteScope,
@@ -14,6 +15,7 @@ import { defaultRoleSlots, sameSlot, roleSlot } from "../../../../../orchestrati
 import { isProfileModelRole } from "../../../../../protocol/auth/brief-role-id.js"
 import { buildModelModalItems, buildWorkflowModelItems, isSelectableItem } from "../../../../modals/model/model-modal-helpers.js"
 import type { ModelAssignmentItem, ModelModalState, ModelModalStore, ModelModalView } from "../../../../modals/model/model-modal-types.js"
+import { fastSwitchOn, shownPrice } from "../../../../modals/model/model-modal-cost.js"
 import { createModalDisclosureState, modalDisclosureAction } from "../../../../components/modal/modal-disclosure.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
@@ -78,7 +80,12 @@ export interface ModelModalHook {
   openWorkflowModels: (target: WorkflowModelsTarget) => Promise<void>
   closeModelModal: () => void
   selectModelItem: (index: number) => void
+  /** Flips the Fast switch of the highlighted model. A confirm saves it with the model and the effort. */
+  toggleFast: () => void
 }
+
+/** The picker's edits before a confirm saves them. */
+const noEdits = () => ({ pendingEfforts: new Map<string, ModelSelectionEffort>(), pendingSpeed: undefined })
 
 export function useModelModal(deps: ModelModalDeps): ModelModalHook {
   const [state, setState] = createStore<ModelModalStore>({
@@ -91,7 +98,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     assignments: [],
     modelOptions: [],
     query: "",
-    pendingEfforts: new Map(),
+    ...noEdits(),
     activeSlot: undefined,
     operation: { kind: "idle" },
     confirmReset: false,
@@ -153,7 +160,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     return [{ kind: "available", depth: 0, target }, ...roles]
   })
   const filteredModelOptions = createMemo(() => filterModelOptions(state.modelOptions))
-  const highestInputPrice = createMemo(() => Math.max(0, ...state.modelOptions.map((option) => option.cost?.input ?? 0)))
+  const highestInputPrice = createMemo(() => Math.max(0, ...state.modelOptions.map((option) => shownPrice(option, state.pendingSpeed)?.input ?? 0)))
 
   function filterModelOptions(options: readonly ModelOptionRow[], query = state.query): readonly ModelOptionRow[] {
     const needle = query.trim().toLowerCase()
@@ -185,6 +192,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     highestInputPrice: highestInputPrice(),
     query: state.query,
     pendingEfforts: state.pendingEfforts,
+    pendingSpeed: state.pendingSpeed,
     cursor: state.cursor,
     loading: state.operation.kind !== "idle"
       && !(state.operation.kind === "loading_assignments" && state.assignments.length > 0)
@@ -284,7 +292,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       ...(sameScope ? {} : { assignments: [], modelOptions: [] }),
       view: { kind: "assignments" },
       query: "",
-      pendingEfforts: new Map(),
+      ...noEdits(),
       cursor: !target && deps.openAvailableModels ? 1 : 0,
       confirmReset: false,
     })
@@ -294,7 +302,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       onClose: () => {
         invalidateOperation()
         catalog.dispose()
-        setState({ query: "", pendingEfforts: new Map() })
+        setState({ query: "", ...noEdits() })
       },
     })
     entry = handle
@@ -322,7 +330,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       modelOptions: [],
       view: { kind: "assignments" },
       query: "",
-      pendingEfforts: new Map(),
+      ...noEdits(),
       cursor: 0,
       confirmReset: false,
     })
@@ -332,7 +340,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       onClose: () => {
         invalidateOperation()
         catalog.dispose()
-        setState({ query: "", pendingEfforts: new Map() })
+        setState({ query: "", ...noEdits() })
       },
     })
     entry = handle
@@ -396,7 +404,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       activeSlot: slot,
       modelOptions: [],
       query: "",
-      pendingEfforts: new Map(),
+      ...noEdits(),
       cursor: 0,
       view: { kind: "models", displayLabel, ...(direct ? { direct: true } : {}) },
       confirmReset: false,
@@ -438,21 +446,28 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     setState("pendingEfforts", pendingEfforts)
   }
 
+  function toggleFast(): void {
+    const option = filteredModelOptions()[state.cursor]
+    if (option?.fast === undefined) return
+    setState("pendingSpeed", fastSwitchOn(option, state.pendingSpeed) ? "standard" : "fast")
+  }
+
   async function saveModel(option: ModelOptionRow): Promise<void> {
     if (!option.selectable) return
     const slot = state.activeSlot
     if (!slot) return
     const model = option.inherit ? null : option.model
     const effort = option.inherit || model === null ? null : state.pendingEfforts.get(model) ?? option.effort
-    // eslint-disable-next-line solid/reactivity -- snapshot the scope for the save that starts below; later store changes must not alter this operation
-    const { scope } = state
+    // eslint-disable-next-line solid/reactivity -- snapshot the scope and speed for the save that starts below; later store changes must not alter this operation
+    const { scope, pendingSpeed } = state
+    const speed = option.inherit || pendingSpeed === undefined ? {} : { speed: pendingSpeed }
     const view = state.view.kind === "models" ? state.view : undefined
     const displayLabel = view?.displayLabel
     const op = beginOperation("saving")
     try {
       // The save expects the profile entry of the row this modal shows; a row it never read expects none.
       const expected = state.assignments.find((row) => sameSlot(row.slot, slot))?.configured ?? { kind: "absent" } as const
-      const result = await deps.appService.dispatch({ type: "model.save_effort", scope: writeScope(), slot, model, effort, expected })
+      const result = await deps.appService.dispatch({ type: "model.save_effort", scope: writeScope(), slot, model, effort, ...speed, expected })
       const mirrored = result.mirrored ?? false
       deps.onModelSaved?.()
       if (!settleOperation(op)) return
@@ -469,7 +484,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
         closeModelModal()
         return
       }
-      setState({ view: { kind: "assignments" }, cursor: indexOfSlot(slot), query: "", pendingEfforts: new Map() })
+      setState({ view: { kind: "assignments" }, cursor: indexOfSlot(slot), query: "", ...noEdits() })
       await reloadAssignments()
     } catch (err) {
       if (!settleOperation(op)) return
@@ -577,7 +592,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       view: { kind: "assignments" },
       cursor: slot ? indexOfSlot(slot) : 0,
       query: "",
-      pendingEfforts: new Map(),
+      ...noEdits(),
     })
   }
 
@@ -588,7 +603,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       assignments: [],
       modelOptions: [],
       query: "",
-      pendingEfforts: new Map(),
+      ...noEdits(),
       view: { kind: "assignments" },
       cursor: deps.openAvailableModels ? 1 : 0,
       confirmReset: false,
@@ -629,6 +644,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
         return true
       }
       if (state.view.kind === "models") {
+        if (evt.ctrl && evt.name === "f") { evt.preventDefault?.(); toggleFast(); return true }
         if (evt.name === "left") { evt.preventDefault?.(); adjustEffort(-1); return true }
         if (evt.name === "right") { evt.preventDefault?.(); adjustEffort(1); return true }
         if (["home", "end", "pageup", "pagedown"].includes(evt.name)) {
@@ -678,5 +694,6 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     openWorkflowModels,
     closeModelModal,
     selectModelItem,
+    toggleFast,
   }
 }

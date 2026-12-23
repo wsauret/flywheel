@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import { rolesCursor, type RoleAssignmentView } from "../../../../protocol/auth/role-protocol-types.js"
 import type { RuntimeUiPatch, RuntimeUiPatchInput } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { SessionManager } from "../../../session/manager.js"
@@ -21,47 +22,97 @@ export interface RoleProtocolProjection {
   dispose(): Promise<void>
 }
 
+/** The last reading of a session that asks for Fast. */
+interface FastReading {
+  readonly roles: RoleAssignmentView
+  /** Every client of the session holds this reading. False once a snapshot gave one client a newer reading than the
+   *  others hold; the next push settles it. */
+  readonly shared: boolean
+}
+
+function asksForFast(roles: RoleAssignmentView): boolean {
+  return roles.serving?.selection?.speed !== undefined || Object.values(roles.assignments).some(({ speed }) => speed !== undefined)
+}
+
 function createRoleProtocolProjection(deps: {
   readonly manager: Pick<SessionManager, "subscribe">
   readonly readRoles: (sessionId: string) => Promise<RoleAssignmentView | null>
   readonly publish: (input: RuntimeUiPatchInput) => RuntimeUiPatch
   readonly subscribeRefresh: (refresh: (sessionId?: string) => void) => () => Promise<void>
+  readonly onAvailabilityMoved: (onMove: () => void) => () => void
 }): RoleProtocolProjection {
   let disposed = false
   const lane = createBackgroundLane(log, "role-protocol")
   const known = new Set<string>()
-  const snapshot = (sessionId: string) => { known.add(sessionId); return deps.readRoles(sessionId) }
-  const push = async (sessionId: string) => {
+  // Which route serves decides only the word fast (PI-MODEL-106), so an
+  // availability move concerns only these sessions. The watch polls the shared
+  // authority, so it runs only while there is one.
+  const fastReadings = new Map<string, FastReading>()
+  let unwatch: (() => void) | undefined
+  const settleWatch = () => {
+    if (fastReadings.size > 0 && !disposed) unwatch ??= deps.onAvailabilityMoved(() => { availabilityMoved = true; queueDrain() })
+    else {
+      unwatch?.()
+      unwatch = undefined
+    }
+  }
+  const isHeldByAll = (sessionId: string, roles: RoleAssignmentView | null) => {
+    const last = fastReadings.get(sessionId)
+    return last !== undefined && last.shared && isDeepStrictEqual(last.roles, roles)
+  }
+  const hold = (sessionId: string, roles: RoleAssignmentView | null, shared: boolean) => {
+    if (roles !== null && known.has(sessionId) && asksForFast(roles)) fastReadings.set(sessionId, { roles, shared })
+    else fastReadings.delete(sessionId)
+    settleWatch()
+  }
+  const snapshot = async (sessionId: string) => {
+    known.add(sessionId)
+    const roles = await deps.readRoles(sessionId)
+    hold(sessionId, roles, !fastReadings.has(sessionId) || isHeldByAll(sessionId, roles))
+    return roles
+  }
+  const push = async (sessionId: string, onlyChanged = false) => {
     if (disposed) return
     const roles = await deps.readRoles(sessionId)
-    if (disposed) return
+    if (disposed || (onlyChanged && isHeldByAll(sessionId, roles))) return
     deps.publish({ cursor: rolesCursor(sessionId), payload: roles ? { kind: "roles.updated", roles } : { kind: "roles.removed" } })
+    hold(sessionId, roles, true)
   }
   // Refresh requests coalesce into one pending set that one lane task drains,
   // so a burst of policy publications pushes each held reading once. A
   // profile-wide change covers every held reading; a local edit reaches only
-  // its session, independent of the workflow's member count.
+  // its session, independent of the workflow's member count. An availability
+  // move reads the sessions that ask for Fast and pushes the changed readings.
   let refreshAll = false
+  let availabilityMoved = false
   const refreshing = new Set<string>()
   let drainQueued = false
-  const unsubscribeRefresh = deps.subscribeRefresh((sessionId) => {
-    if (sessionId === undefined) refreshAll = true
-    else refreshing.add(sessionId)
+  const queueDrain = () => {
     if (drainQueued) return
     drainQueued = true
     lane.runInBackground("serving policy push", async () => {
       drainQueued = false
-      const ids = refreshAll ? [...known] : [...refreshing].filter((id) => known.has(id))
+      const ids = new Set(refreshAll ? known : [...refreshing].filter((id) => known.has(id)))
+      const moved = availabilityMoved ? [...fastReadings.keys()].filter((id) => !ids.has(id)) : []
       refreshAll = false
+      availabilityMoved = false
       refreshing.clear()
       for (const id of ids) await push(id)
+      for (const id of moved) await push(id, true)
     })
+  }
+  const unsubscribeRefresh = deps.subscribeRefresh((sessionId) => {
+    if (sessionId === undefined) refreshAll = true
+    else refreshing.add(sessionId)
+    queueDrain()
   })
   const unsubscribe = deps.manager.subscribe((change) => {
     lane.runInBackground("roles push", async () => {
       if (disposed) return
       if (change.kind === "deleted") {
         known.delete(change.sessionId)
+        fastReadings.delete(change.sessionId)
+        settleWatch()
         deps.publish({ cursor: rolesCursor(change.sessionId), payload: { kind: "roles.removed" } })
         return
       }
@@ -72,7 +123,7 @@ function createRoleProtocolProjection(deps: {
       }
     })
   })
-  return { snapshot, dispose: async () => { disposed = true; unsubscribe(); await unsubscribeRefresh(); await lane.settled() } }
+  return { snapshot, dispose: async () => { disposed = true; settleWatch(); unsubscribe(); await unsubscribeRefresh(); await lane.settled() } }
 }
 
 /** Owns the role projection in the runtime scope. Workflow roles resolve the
@@ -88,6 +139,9 @@ export function composeRoleProtocolProjection(scope: RuntimeOwnership, deps: {
   readonly onStored: (listener: (facts: readonly StoredFact[]) => void) => () => void
   /** Runs `onChange` after each publication that changed the profiles setting. */
   readonly onProfilesChanged: (onChange: () => void) => () => Promise<void>
+  /** Runs `onMove` after each move of the shared provider availability, which can change the route that serves a
+   *  model, until the returned stop runs. Called only while a session that some client read asks for Fast. */
+  readonly onAvailabilityMoved: (onMove: () => void) => () => void
 }): RoleProtocolProjection {
   const runs = workflowRunReader(deps.reader)
   const records = new Map<string, ReturnType<typeof loadRecords>>()
@@ -174,7 +228,7 @@ export function composeRoleProtocolProjection(scope: RuntimeOwnership, deps: {
     capture: deps.capture,
   })
   return scope.own("role-projection", createRoleProtocolProjection({
-    manager: deps.manager, publish: deps.publish, readRoles,
+    manager: deps.manager, publish: deps.publish, readRoles, onAvailabilityMoved: deps.onAvailabilityMoved,
     subscribeRefresh: (refresh) => {
       const listener: Parameters<RuntimeUiBus["addListener"]>[0] = (event) => {
         if (event.type !== "patch") return

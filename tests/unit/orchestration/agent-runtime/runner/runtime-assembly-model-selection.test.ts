@@ -22,6 +22,7 @@ import { attemptHistoryTarget } from "../_model-client.js"
 import { createAdmittedClient, type AccessProviderBuild } from "../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js"
 import { FUNCTION_TOOL_PRESENTATION, type AdapterAdmission, type LLMClient, type ServingAttempt } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import { resolveSessionRoles } from "../../../../../src/orchestration/agent-runtime/request/roles/session-roles.js"
+import type { RoleSettingEntry } from "../../../../../src/orchestration/session/metadata/schemas.js"
 import type { RoleHold } from "../../../../../src/orchestration/agent-runtime/types.js"
 import { capabilityAccessHolding } from "../tools/_fixtures.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types.js"
@@ -42,7 +43,7 @@ function freshBenchmarkCacheRoot(): string {
 
 test("captures each model that a person saves next, and keeps tool calls on their request selection", async () => {
   const providers = accessProviderRegistry(testCapabilityModules())
-  const outgoing: Array<{ model: string; wire: string; effort?: string }> = []
+  const outgoing: Array<{ model: string; wire: string; effort?: string; speed?: string }> = []
   /** Each request's attempt on a provider adapter that records the wire of the attribution that the request's own
    *  admission staged: the real client plans the request from the capture that the runtime passed it. */
   const recordingAdapter = async (build: AccessProviderBuild) => ({
@@ -55,7 +56,7 @@ test("captures each model that a person saves next, and keeps tool calls on thei
       const client: LLMClient = {
         ...attempt, historyTarget: () => attemptHistoryTarget(attempt),
         async *streamWithTools(options) {
-          outgoing.push({ model: build.model, wire: attribution.wireModelId, effort: options.reasoningEffort })
+          outgoing.push({ model: build.model, wire: attribution.wireModelId, effort: options.reasoningEffort, speed: options.speed })
           if (outgoing.length === 1) {
             eligibility = access("claude-haiku-4.5", "anthropic")
             saved = { model: "claude-haiku-4.5", effort: "high" }
@@ -99,7 +100,7 @@ test("captures each model that a person saves next, and keeps tool calls on thei
     }).worker
   }
   let eligibility = access("gpt-6-luna", "openai")
-  let saved = { model: "gpt-6-luna", effort: "high" }
+  let saved: RoleSettingEntry = { model: "gpt-6-luna", effort: "high", speed: "fast" }
   const toolModels: string[] = []
   const plans: string[] = []
   const signal = new AbortController().signal
@@ -161,8 +162,8 @@ test("captures each model that a person saves next, and keeps tool calls on thei
   eligibility = access("gpt-6-luna", "openai", "gpt-6-luna-updated-wire")
   await runAgentLoop(assembled)
   expect(outgoing).toEqual([
-    { model: "gpt-6-luna", wire: "gpt-6-luna-updated-wire", effort: "high" },
-    { model: "claude-haiku-4.5", wire: "claude-haiku-4.5-wire", effort: "high" },
+    { model: "gpt-6-luna", wire: "gpt-6-luna-updated-wire", effort: "high", speed: "fast" },
+    { model: "claude-haiku-4.5", wire: "claude-haiku-4.5-wire", effort: "high", speed: undefined },
   ])
   // A new wire of the same selection keeps the client; a new selected model builds one.
   expect(plans).toEqual(["gpt-6-luna", "claude-haiku-4.5"])

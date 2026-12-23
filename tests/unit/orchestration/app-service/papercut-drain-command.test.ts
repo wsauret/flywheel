@@ -24,6 +24,7 @@ function papercutsCommand(ctx: SupervisorTestContext, supervisor: RuntimeSupervi
     eventWriter: ctx.runtime.runSync(EventStoreWriterService),
     directories: testDirectories(ctx.baseDir),
     authDirectory: () => ctx.baseDir,
+    switchFast: async () => { throw new Error("this command switches no speed") },
   })
   return invoke({ type: "command.invoke", id: "papercuts", revision: 1, sessionId, ...(argument === undefined ? {} : { argument }) })
 }

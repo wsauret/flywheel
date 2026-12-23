@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { computeUsagePrice } from "../../../../../../src/infra/providers/llm/models/llm-helpers.js";
+import { computeUsagePrice, servedPricing } from "../../../../../../src/infra/providers/llm/models/llm-helpers.js";
 import type { ModelPricing } from "../../../../../../src/infra/providers/llm/models/models.js";
 
 const PRICING: ModelPricing = {
@@ -33,6 +33,22 @@ describe("usage pricing", () => {
     expect(Object.isFrozen(result.rateCard)).toBe(true);
     expect(Object.isFrozen(result.rateCard.standard)).toBe(true);
     expect(Object.isFrozen(result.provenance)).toBe(true);
+  });
+
+  it("prices the tier that served: fast at its own rates and step, flex at half, and a fast request without a rate at no price", () => {
+    const fast: ModelPricing = { ...PRICING, rateCard: { input: 20, output: 100, cacheRead: 2, highContext: { threshold: 272_000, input: 40, output: 140, cacheRead: 4 } } };
+    const tokens = { input: 100_000, output: 10_000, cacheRead: 20_000, cacheWrite: 0, reasoning: 0 };
+    const amount = (tier: "fast" | "flex" | undefined, info: Parameters<typeof servedPricing>[0], promptTokens = 120_000) => {
+      const price = computeUsagePrice({ ...tokens, promptTokens }, servedPricing(info, tier));
+      return price.status === "priced" ? price.amountUsd : price.reason;
+    };
+    const info = { pricing: PRICING, fast: { pricing: fast } };
+    expect(amount(undefined, info)).toBeCloseTo(1.52, 10);
+    expect(amount("fast", info)).toBeCloseTo(3.04, 10);
+    expect(amount("fast", info, 300_000)).toBeCloseTo(5.48, 10);
+    expect(amount("flex", info)).toBeCloseTo(0.76, 10);
+    expect(amount("flex", info, 300_000)).toBeCloseTo(1.37, 10);
+    expect(amount("fast", { pricing: PRICING, fast: {} })).toBe("missing-rate-card");
   });
 
   it("charges reasoning tokens once, as a part of output, at the output rate when the model states no reasoning rate", () => {

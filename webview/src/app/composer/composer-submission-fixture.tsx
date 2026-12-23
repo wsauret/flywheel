@@ -7,6 +7,7 @@ import { DraftKeptRefusal } from "../../client/session/session-input.js"
 import { createCommandRoster } from "../../client/commands/command-choices.js"
 import type { RuntimeCommandCatalog } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { InlineSettingAction } from "../../client/settings-actions.js"
+import type { ActiveModel } from "../../client/session/residents/active-model.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
@@ -34,7 +35,7 @@ const settle = async () => {
  *  With `activeModel`, the open session reports that model as the one it resolved.
  *  With `touch`, the page's primary pointer is coarse, as on a phone. With
  *  `storage`, the page's local storage reads and writes that map. */
-export function mountComposerSubmission(options: { readonly inputScope?: string; readonly stale?: boolean; readonly catalogLater?: boolean; readonly catalog?: RuntimeCommandCatalog; readonly question?: FrontendQuestionBlock; readonly attentionAtMount?: boolean; readonly caret?: "end"; readonly activeModel?: { readonly model: string; readonly effort: string }; readonly touch?: boolean; readonly storage?: Map<string, string> } = {}) {
+export function mountComposerSubmission(options: { readonly inputScope?: string; readonly stale?: boolean; readonly catalogLater?: boolean; readonly catalog?: RuntimeCommandCatalog; readonly question?: FrontendQuestionBlock; readonly attentionAtMount?: boolean; readonly caret?: "end"; readonly activeModel?: ActiveModel; readonly touch?: boolean; readonly storage?: Map<string, string> } = {}) {
   const sent: { text: string; attachments: readonly ProtocolChatAttachment[] | undefined }[] = []
   const reports: string[] = []
   const commands: { name: string; args: string | undefined }[] = []
@@ -253,6 +254,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   if (storage) Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value) }, removeItem: (key: string) => { storage.delete(key) } } })
   return createRoot((dispose) => {
     const root = createElement("root")
+    const modelButton = () => nodes(root).find((node) => node.properties.class === "composer-model")
     let handle: ComposerHandle | undefined
     insert(root, createComponent(ClientContext.Provider, {
       value: client,
@@ -401,7 +403,10 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       openWorkflow: (running: boolean) => setWorkflow({ running }),
       closeWorkflow: () => setWorkflow(undefined),
       /** The composer's model reading, by its accessible name. */
-      model: () => nodes(root).find((node) => node.properties.class === "composer-model")?.properties["aria-label"],
+      model: () => modelButton()?.properties["aria-label"],
+      modelButton,
+      modelText: () => { const button = modelButton(); return button === undefined ? "" : textContent(button) },
+      setActiveModel: (activeModel: ActiveModel) => setState((current) => ({ ...current, activeModel })),
       /** Opens another listed chat in the pane. */
       openChat: (sessionId: string) => setState((current) => ({ ...current, sessionId })),
       /** The runtime answers the new chat's first message with its chat. */

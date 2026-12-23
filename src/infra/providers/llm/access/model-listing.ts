@@ -456,9 +456,7 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
     const account = accessProviderAccountIdentity(candidate);
     if (mode === "cached-first" || mode === "audit") {
       const fallback = baselineForListing(contribution);
-      const metadataPreference = contribution.modelsDevMetadataFields === undefined
-        ? undefined
-        : { fields: contribution.modelsDevMetadataFields, rows: fallback.rows };
+      const projection = { contribution, rows: fallback.rows };
       const reconciledSaved = savedRows === undefined
         ? undefined
         : reconcileSavedCatalogRows(
@@ -478,7 +476,7 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
       // A provider with no first-party listing takes its whole catalog from
       // models.dev, so the document the process holds is its saved evidence.
       if (outcome.kind === "catalog" && (outcome.provenance === "first-party-cached" || contribution.fetch === undefined)) {
-        const models = catalogRowsToModelMap(outcome.rows, definition.defaultChatTransport, metadataPreference);
+        const models = catalogRowsToModelMap(outcome.rows, definition.defaultChatTransport, projection);
         return {
           models,
           visibleModels: models,
@@ -487,16 +485,14 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
       }
       return {
         models: null,
-        visibleModels: catalogRowsToModelMap(preferredCatalog(undefined, reconciledSaved?.rows, membershipFallback(contribution, fallback.canonicalRows)), definition.defaultChatTransport, metadataPreference),
+        visibleModels: catalogRowsToModelMap(preferredCatalog(undefined, reconciledSaved?.rows, membershipFallback(contribution, fallback.canonicalRows)), definition.defaultChatTransport, projection),
         outcome: { kind: "unavailable", reason: "discovery-pending" },
       };
     }
     const fetched = await fetchSettled(definition, auth, instance, credential, signal, pass.launcher);
     const decodedDiscovery = decodeDiscoveryRows(fetched?.discovery ?? { kind: "not-attempted" }, contribution);
     const fallback = baselineForListing(contribution);
-    const metadataPreference = contribution.modelsDevMetadataFields === undefined
-      ? undefined
-      : { fields: contribution.modelsDevMetadataFields, rows: fallback.rows };
+    const projection = { contribution, rows: fallback.rows };
     const joinedDiscovery = decodedDiscovery === undefined ? undefined : joinCatalogRows(decodedDiscovery, fallback, contribution);
     const eligibleDiscovery: CatalogDiscovery = joinedDiscovery === undefined
       ? fetched?.discovery ?? { kind: "not-attempted" }
@@ -548,7 +544,7 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
     if (outcome.kind !== "catalog") {
       return {
         models: null,
-        visibleModels: catalogRowsToModelMap(preferredCatalog(discoveryCatalog, reconciledSaved?.rows, membershipFallback(contribution, fallback.canonicalRows)), definition.defaultChatTransport, metadataPreference),
+        visibleModels: catalogRowsToModelMap(preferredCatalog(discoveryCatalog, reconciledSaved?.rows, membershipFallback(contribution, fallback.canonicalRows)), definition.defaultChatTransport, projection),
         outcome,
         ...(joinedDiscovery === undefined ? {} : {
           diagnostics: {
@@ -559,7 +555,7 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
         }),
       };
     }
-    const models = catalogRowsToModelMap(outcome.rows, definition.defaultChatTransport, metadataPreference);
+    const models = catalogRowsToModelMap(outcome.rows, definition.defaultChatTransport, projection);
     return Object.freeze({
       models,
       visibleModels: models,

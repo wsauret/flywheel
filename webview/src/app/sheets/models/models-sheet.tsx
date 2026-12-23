@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import type { EffortOptionRow, ModelOptionRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
+import type { EffortOptionRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { chatScopeChoices, modelScopeRestriction } from "../../../../../src/protocol/client/format.js"
 import { summaryOf } from "../../../client/session/view-state.js"
 import { actionKey } from "../../../client/action-key.js"
@@ -11,7 +11,7 @@ import { roleGroups, type ModelScope, type SeatGroup, type SeatRow } from "./mod
 import { useClient } from "../../client-context.js"
 import { createModelCatalog } from "./model-catalog.js"
 import { ModelOptionDetail } from "./model-option-detail.js"
-import { EffortOptionList } from "./model-option-list.js"
+import { EffortOptionList, offersEffortPage } from "./model-option-list.js"
 import { SettingRow, SheetSegment } from "../controls.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
@@ -146,7 +146,7 @@ export function ModelsSheet() {
   // second tap queued behind a save to the same seat is refused that way.
   // Either answer returns to the roles and reads them again, so a retry
   // starts from a row that shows the entry the file holds.
-  const save = (source: ScopedPage, seat: SeatRow, option: ModelOptionRow, effort: EffortOptionRow["effort"]): Promise<boolean> => {
+  const save = (source: ScopedPage, seat: SeatRow, option: ModelOptionRow, effort: EffortOptionRow["effort"], speed?: RuntimeSaveModelEffortMutation["speed"]): Promise<boolean> => {
     const destination = target(seat)
     return client.actions.runInOrder(actionKey("model-seat", seat.roleId), effortKey(seat, option, effort), () => {
       if (!isCurrent(source.owner)) {
@@ -158,7 +158,7 @@ export function ModelsSheet() {
         if (isCurrent(source.owner) && read === navigation) setPage({ kind: "roles" })
         reread()
       }
-      return client.connection.dispatch({ type: "model.save_effort", scope: source.owner.write, slot: { kind: "role", roleId: seat.roleId }, model: option.model, effort, expected: seat.configured ?? { kind: "absent" } })
+      return client.connection.dispatch({ type: "model.save_effort", scope: source.owner.write, slot: { kind: "role", roleId: seat.roleId }, model: option.model, effort, ...(speed === undefined ? {} : { speed }), expected: seat.configured ?? { kind: "absent" } })
         .then((result) => {
           if (result.warning) client.report("warning", result.warning)
           else client.report("info", `${destination} · ${seat.label}: ${result.label}`)
@@ -187,7 +187,7 @@ export function ModelsSheet() {
             client.report("warning", `No effort is available for ${option.label}.`)
             return
           }
-          if (selectable.length > 1) {
+          if (offersEffortPage(option, selectable)) {
             setPage({ kind: "effort", seat, option, efforts: selectable, owner: source.owner })
             return
           }
@@ -346,9 +346,11 @@ export function ModelsSheet() {
               <>
                 <div class="sheet-section">{target(current().seat)}</div>
                 <EffortOptionList
+                  option={current().option}
                   efforts={current().efforts}
+                  fast={current().option.speed === "fast"}
                   working={(effort) => client.actions.working(effortKey(current().seat, current().option, effort.effort))}
-                  onChoose={(effort) => { void save(current(), current().seat, current().option, effort.effort) }}
+                  onChoose={(effort, speed) => { void save(current(), current().seat, current().option, effort.effort, speed) }}
                 />
               </>
             )}

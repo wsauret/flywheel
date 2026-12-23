@@ -228,7 +228,7 @@ describe("useBackgroundModal", () => {
     })
   })
 
-  it("hydrates linked child roles in one batch and reacts to their current model and effort", async () => {
+  it("hydrates linked child roles in one batch and reacts to their current model, effort, and speed", async () => {
     const rows = [
       row({ id: "review", kind: "subagent", status: "running", startedAtMs: 1, target: { kind: "session", sessionId: "review" }, model: "gpt-6.1-sol", effort: "low", roleSessionId: "child-review" }),
       row({ id: "analyze", kind: "subagent", status: "running", startedAtMs: 2, target: { kind: "session", sessionId: "analyze" }, model: "claude-haiku-4-5", effort: "low", roleSessionId: "child-analyze" }),
@@ -244,8 +244,8 @@ describe("useBackgroundModal", () => {
     expect(fixture.modal.backgroundModalResult().rows[0]).toMatchObject({ kind: "option", option: { rightDetail: "Running · gpt-6.1-sol · low" } })
     expect(fixture.modal.backgroundModalResult().rows[2]).toMatchObject({ kind: "option", option: { rightDetail: "Running · watch" } })
 
-    fixture.setRoles({ "child-review": { assignments: { chat: { model: "wrong", effort: "low" } }, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "claude-opus-4-6", effort: "high" } } } })
-    expect(fixture.modal.backgroundModalResult().rows[0]).toMatchObject({ kind: "option", option: { rightDetail: "Running · claude-opus-4-6 · high" } })
+    fixture.setRoles({ "child-review": { assignments: { chat: { model: "wrong", effort: "low" } }, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "claude-opus-4-6", effort: "high", speed: "fast", runsFast: true } } } })
+    expect(fixture.modal.backgroundModalResult().rows[0]).toMatchObject({ kind: "option", option: { rightDetail: "Running · claude-opus-4-6 · high fast" } })
     expect(fixture.modal.backgroundModalResult().rows[1]).toMatchObject({ kind: "option", option: { rightDetail: "Running · claude-haiku-4-5 · low" } })
     fixture.dispose()
   })

@@ -7,6 +7,7 @@
  */
 
 import type { ModelAssignmentRow } from "../../../auth/model-assignment-protocol-types.js"
+import { modelSeatLabel } from "../../../auth/role-protocol-types.js"
 import type { RuntimeAuthView } from "../../../auth/auth-status-protocol-types.js"
 import type { RuntimeClient } from "../../../runtime/app-service-types.js"
 import type { WorkflowTree } from "../../../session/workflow-view-protocol-types.js"
@@ -116,7 +117,7 @@ export function createWorkflowModelSettingsCache(client: Pick<RuntimeClient, "qu
       signal.track()
       ensure(run)
       const row = held.get(run.workflowId)?.settings?.records.get(definitionId)
-      return row === undefined ? undefined : workflowModelLabel(row)
+      return row === undefined ? undefined : modelSeatLabel(row)
     },
   }
 }
@@ -125,10 +126,4 @@ export function createWorkflowModelSettingsCache(client: Pick<RuntimeClient, "qu
 export function workflowAgentRecord(tree: Pick<WorkflowTree, "nodes"> | undefined, agentNodeId: string): string | undefined {
   const node = tree?.nodes.find((candidate) => candidate.id === agentNodeId)
   return node?.kind === "agent" ? node.definitionId : undefined
-}
-
-/** The words a card line names a record's pair with, as it names the pair
- *  that serves a started agent. */
-export function workflowModelLabel(row: Pick<ModelAssignmentRow, "model" | "effort">): string {
-  return `${row.model} ${row.effort}`
 }

@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 
 export const MAX_MODELS_DOCUMENT_BYTES = 8 * 1024 * 1024;
 export type ModelsDevCatalogProvenance = "live" | "last-known-good" | "bundled";
@@ -42,6 +42,8 @@ const RawModelSchema = Schema.Struct({
   // models.dev writes `true` or `{ field }`; normalization reads only the
   // object form, so an unfamiliar shape never fails document admission.
   interleaved: Schema.optionalKey(Schema.Unknown),
+  // Request modes such as `modes.fast`. They stay unknown for the same reason, and `fastModeOf` reads the one it knows.
+  experimental: Schema.optionalKey(Schema.Unknown),
   reasoning_options: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -105,6 +107,37 @@ export function contextPriceSteps(cost: RawModelCost): readonly { readonly size:
   return cost.context_over_200k === undefined ? [] : [{ size: 200_000, price: cost.context_over_200k }];
 }
 export type RawModel = typeof RawModelSchema.Type;
+
+/** The fast mode that models.dev states for one provider's model. */
+export interface RawFastMode {
+  readonly cost?: RawModelCost;
+  readonly headers?: { readonly [name: string]: string };
+  /** The mode is a service tier, which keeps the model's long-context price step. A mode that sets the request's speed
+   *  has one rate over the whole context window. */
+  readonly serviceTier: boolean;
+}
+
+const decodeRawModelCost = Schema.decodeUnknownOption(RawModelCostSchema);
+const decodeHeaders = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.String));
+
+/** Reads `experimental.modes.fast`. A shape that Flywheel does not know offers no fast mode, and never fails the document. */
+export function fastModeOf(model: RawModel): RawFastMode | undefined {
+  const modes = isUnknownRecord(model.experimental) ? model.experimental.modes : undefined;
+  const fast = isUnknownRecord(modes) ? modes.fast : undefined;
+  const request = isUnknownRecord(fast) ? fast.provider : undefined;
+  if (!isUnknownRecord(fast) || !isUnknownRecord(request) || !isUnknownRecord(request.body)) return undefined;
+  const serviceTier = request.body.service_tier === "priority" || request.body.service_tier === "fast";
+  if (!serviceTier && request.body.speed !== "fast") return undefined;
+  const headers = request.headers === undefined ? Option.some(undefined) : decodeHeaders(request.headers);
+  // The provider refuses a request without its header, so a header that cannot be read leaves no usable mode.
+  if (Option.isNone(headers)) return undefined;
+  const cost = Option.getOrUndefined(decodeRawModelCost(fast.cost));
+  return {
+    serviceTier,
+    ...(cost !== undefined && validCost(cost) ? { cost } : {}),
+    ...(headers.value === undefined ? {} : { headers: headers.value }),
+  };
+}
 export type RawApi = typeof RawApiSchema.Type;
 type RawModelMap = typeof RawModelMapSchema.Type;
 

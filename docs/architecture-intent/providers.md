@@ -222,7 +222,7 @@ Not: Candidate-list admission diagnostics standing in for the identity that actu
 
 ## ARCH-PROVIDERS-024: Model selection is captured per request
 
-Each model request owns the selection that PI-MODEL-021 fixes for it: it captures its effective model, reasoning effort, and provider options together against one captured profile connection. The request, its tool calls, and every general child that it dispatches read that capture, never the runner's initial selection or a later settings read.
+Each model request owns the selection that PI-MODEL-021 fixes for it: it captures its effective model, reasoning effort, speed, and provider options together against one captured profile connection. The request, its tool calls, and every general child that it dispatches read that capture, never the runner's initial selection or a later settings read.
 
 ## ARCH-PROVIDERS-025: The runtime owns each session's serving model seat
 

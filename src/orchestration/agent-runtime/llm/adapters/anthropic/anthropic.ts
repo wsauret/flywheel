@@ -18,7 +18,7 @@ import { isAbortError } from "../../../../../infra/timing/abort.js";
 import { errorDetail, errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import type { AccessProviderCandidate, AccessProviderId } from "../../../../../infra/providers/llm/access/access-provider.js";
 import { dashedModelId } from "../../../../../infra/providers/model-id.js";
-import { computeUsagePrice } from "../../../../../infra/providers/llm/models/llm-helpers.js";
+import { computeUsagePrice, servedPricing } from "../../../../../infra/providers/llm/models/llm-helpers.js";
 import { providerRequestHeaders } from "../../../../../infra/providers/llm/provider-request-identity.js";
 import type { ModelInfo, ReasoningEffort } from "../../../../../infra/providers/llm/models/models.js";
 import { ANTHROPIC_RESERVED_BODY_KEYS, applyProviderExtraBody, type AnthropicThinkingDisplay } from "../../../../../infra/providers/llm/access/provider-options.js";
@@ -57,6 +57,8 @@ import { parseAnthropicToolInput } from "./anthropic-tool-input.js";
 import { anthropicUsageEvent, emptyAnthropicUsage, foldAnthropicMessageDeltaUsage, foldAnthropicMessageStartUsage } from "./anthropic-usage.js";
 import { definitionText, definitionValue } from "../../tool-definition-text.js";
 import type { ProviderHistoryTarget } from "../../history/provider-history.js";
+import { withinFastLimit } from "./anthropic-fast-limit.js";
+import { resolveAnthropicStopReason } from "./anthropic-stop-reason.js";
 import { FUNCTION_TOOL_PRESENTATION, immutablePreparedRequest, presentToolHistory, resolveCacheRetention, type Claim, type ConnectedClient, type LLMClient, type PreparedProviderRequest, type ProviderStreamEvent, type StreamOptions, type ToolChoice, type ToolPresentation, type TransportContextFrame } from "../../types.js";
 import { trailingRuntimeNotices } from "../../../../../infra/providers/llm/conversation/conversation-message.js";
 const log = Log.create({ service: "llm-anthropic" });
@@ -91,6 +93,8 @@ interface RequestTelemetryMetadata {
 export type PreparedAnthropicRequest = PreparedProviderRequest<"anthropic-messages", MutableRequestBody> & {
   readonly telemetryMetadata: RequestTelemetryMetadata;
   readonly betaHeader: string;
+  /** The headers beside the betas that the catalog requires on a fast request. Empty for a standard request. */
+  readonly fastHeaders: Readonly<StringHeaders>;
   /** Each canonical tool call id and the id that `params` sends for it, which the content-refusal locator reads. */
   readonly wireIds: ReadonlyMap<string, string>;
   /** The history target that `params.messages` were lowered for (`lowerProviderHistory`). */
@@ -205,10 +209,12 @@ export function prepareAnthropicRequest(input: AnthropicRequestInput & {
   const userId = options.providerOptions?.anthropic?.user_id;
   if (userId) params.metadata = { user_id: userId };
   applyProviderExtraBody(params, options.providerOptions?.anthropic?.extra_body, ANTHROPIC_RESERVED_BODY_KEYS);
-  const speed = accessProvider === "github_copilot" ? undefined : options.providerOptions?.anthropic?.speed;
-  if (speed) params.speed = speed;
+  // The API refuses the whole request when the model has no fast mode, so only a route that offers it sends the field.
+  const fast = options.speed === "fast" ? info.fast : undefined;
+  if (fast !== undefined) params.speed = "fast";
+  const { "anthropic-beta": fastBetas, ...fastHeaders } = fast?.headers ?? {};
   const betaHeader = buildBetaHeaders({
-    model, accessProvider, info, hasTools: options.tools.length > 0, contextLimit: input.contextLimit, speed,
+    model, accessProvider, info, hasTools: options.tools.length > 0, contextLimit: input.contextLimit, fastBetas,
     thinkingDisplay: thinking?.display ?? undefined, thinkingBinding: thinking?.block_binding !== undefined,
   });
   return immutablePreparedRequest({
@@ -223,6 +229,7 @@ export function prepareAnthropicRequest(input: AnthropicRequestInput & {
     outputCap,
     telemetryMetadata: buildRequestTelemetryMetadata(params, betaHeader, [], anthropicTools.length),
     betaHeader,
+    fastHeaders,
     wireIds: anthropicRequest.wireIds,
     historyTarget,
     origins,
@@ -337,9 +344,7 @@ export async function createAnthropicAdapter(
       outputLimit: info.outputLimit,
       supportsReasoning: info.reasoning,
 
-      priceFor(tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h?: number; reasoning: number; promptTokens?: number }) {
-        return computeUsagePrice(tokens, info.pricing, ANTHROPIC_CACHE_RATES);
-      },
+      priceFor: (tokens, servedTier) => computeUsagePrice(tokens, servedPricing(info, servedTier), ANTHROPIC_CACHE_RATES),
 
       historyTarget(options: StreamOptions) {
         return anthropicRequestThinking({ accessProvider, model: options.model ?? defaultModel, info, options, hosted: overrides?.hosted }).historyTarget;
@@ -349,7 +354,9 @@ export async function createAnthropicAdapter(
         const turnStart = performance.now();
         const coldAdapter = requestCount === 0;
         requestCount += 1;
-        const { model, descriptor } = await describeRequest(options);
+        const described = await describeRequest(options);
+        const { model } = described;
+        let { descriptor } = described;
         if ((options.reasoningEffort ?? "medium") !== "off" && !info.reasoning) {
           log.warn(`Model ${model} does not support reasoning - proceeding without extended thinking`);
         }
@@ -393,18 +400,17 @@ export async function createAnthropicAdapter(
           };
           try {
             const params = descriptor.params;
-            const requestHeaders = {
-              ...(accessProvider === "github_copilot" ? {} : await providerRequestHeaders()),
-              "anthropic-beta": descriptor.betaHeader,
-              ...(extraHeaders ? await extraHeaders(options) : {}),
-            };
+            const identityHeaders = accessProvider === "github_copilot" ? {} : await providerRequestHeaders();
+            const routeHeaders = extraHeaders ? await extraHeaders(options) : {};
+            const headersOf = (request: PreparedAnthropicRequest) => ({ ...identityHeaders, ...request.fastHeaders, "anthropic-beta": request.betaHeader, ...routeHeaders });
             // Resolved wire shape (betas + body params) for diffing against a real
             // Anthropic request: `request`/`params` fact, query `--request`.
-            options.telemetry?.observe({
+            const observeRequest = (request: PreparedAnthropicRequest) => options.telemetry?.observe({
               source: "request",
               kind: "params",
-              metadata: { ...descriptor.telemetryMetadata, extraHeaderNames: Object.keys(requestHeaders).filter((header) => header !== "anthropic-beta") },
+              metadata: { ...request.telemetryMetadata, extraHeaderNames: Object.keys(headersOf(request)).filter((header) => header !== "anthropic-beta") },
             });
+            observeRequest(descriptor);
             // Arm the pre-stream deadline before the request goes out (OpenAI
             // adapter convention): the watchdog is inert until its first reset,
             // which used to happen only after headers arrived.
@@ -412,10 +418,18 @@ export async function createAnthropicAdapter(
             // Instrumented send: in-flight, fetch connect/header timing, loop lag.
             await options.onDispatch?.();
             const runtimeNotices = trailingRuntimeNotices(options.messages);
+            const send = (request: PreparedAnthropicRequest) =>
+              operations.createStream(request.params, { signal: attempt.signal, headers: headersOf(request), origins: request.origins, sharedHost: request.historyTarget.sharedHost, onProgress: () => { streamLiveness.frame(); }, ...(runtimeNotices.length === 0 ? {} : { runtimeNotices }) });
+            const sendStandard = async () => {
+              const { speed: _refused, ...standard } = options;
+              ({ descriptor } = await describeRequest(standard));
+              observeRequest(descriptor);
+              return send(descriptor);
+            };
             const sent = await sendStreamingRequest(
               async () => {
                 try {
-                  return await operations.createStream(params, { signal: attempt.signal, headers: requestHeaders, origins: descriptor.origins, sharedHost: descriptor.historyTarget.sharedHost, onProgress: () => { streamLiveness.frame(); }, ...(runtimeNotices.length === 0 ? {} : { runtimeNotices }) });
+                  return await (params.speed === "fast" ? withinFastLimit({ accessProvider, model }, () => send(descriptor), sendStandard) : send(descriptor));
                 } catch (error) {
                   throw thrownFailure(error);
                 }
@@ -674,30 +688,6 @@ function buildRequestTelemetryMetadata(
     ...(effort != null ? { effort } : {}),
     ...(params.tool_choice ? { toolChoiceType: params.tool_choice.type } : {}),
   };
-}
-
-type AnthropicStopResolution =
-  | { readonly truncated: true }
-  | { readonly truncated?: undefined; readonly stopReason: CompletedStopReason };
-
-/** Maps a raw Anthropic stop_reason wire value to the canonical completed
- *  stop reason plus the reactions the stream loop owes it: `truncated` throws
- *  the typed length-recovery error. */
-function resolveAnthropicStopReason(raw: string): AnthropicStopResolution {
-  // `model_context_window_exceeded` is truncation by the context ceiling
-  // rather than by max_tokens; both get length semantics.
-  if (raw === "max_tokens" || raw === "model_context_window_exceeded") return { truncated: true };
-  // `pause_turn` (Anthropic paused; client should resubmit unchanged) maps to
-  // `end_turn` so the agent loop treats it as a normal stop.
-  if (raw === "pause_turn") return { stopReason: "end_turn" };
-  // `refusal` / `sensitive` surface as `content_filter` so the loop doesn't
-  // silently treat them like a successful end_turn.
-  if (raw === "refusal" || raw === "sensitive") return { stopReason: "content_filter" };
-  if (raw === "end_turn" || raw === "stop_sequence" || raw === "tool_use") return { stopReason: raw };
-  // A wire value this adapter does not know stays "unknown" instead of leaking
-  // into the LlmStopReason union as a raw string.
-  log.warn("Anthropic stream: unknown stop_reason", { stopReason: raw });
-  return { stopReason: "unknown" };
 }
 
 function* handleAnthropicDelta(

@@ -192,7 +192,7 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
     // The turn budget was judged when the plan was admitted; the surface resolved again.
     if (!checkpointUsable()) return;
     const runtime = surface.providerRuntime;
-    const route = runtime?.mainRoute ?? modelRequestRoute(input.options.client, input.options.providerOptions);
+    const route = runtime?.mainRoute ?? modelRequestRoute(input.options.client, input.options.providerOptions, input.options.speed);
     const request = runtime?.admittedRequest ?? await surface.admitProviderRequest(route.client, signal);
     const attempt = runtime?.plannedAttempt ?? await request.plannedAttempt(route.providerOptions);
     input.selectAttempt(attempt);

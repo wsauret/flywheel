@@ -1,6 +1,9 @@
 import { RGBA, StyledText, fg as stFg, type TextChunk } from "@opentui/core"
+import { formatTokenPrice } from "../../../protocol/client/format.js"
 import { blendToward } from "../../context/theme/color-contrast.js"
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
+import type { ModelOptionRow } from "../../../protocol/auth/model-assignment-protocol-types.js"
+import type { ModelModalState } from "./model-modal-types.js"
 
 const MODEL_MODAL_COST_COLUMN_WIDTH = 17
 const COST_MARKER = "●"
@@ -10,6 +13,16 @@ export interface ModelPrice {
   readonly input: number
   readonly output: number
   readonly cacheRead?: number
+}
+
+/** Whether the Fast switch of a model is on. A model that does not offer Fast has no switch. */
+export function fastSwitchOn(option: ModelOptionRow, pendingSpeed: ModelModalState["pendingSpeed"]): boolean {
+  return option.fast !== undefined && (pendingSpeed ?? option.speed) === "fast"
+}
+
+/** The price that the picker shows for a model: its fast price while its Fast switch is on (PI-MODEL-044). */
+export function shownPrice(option: ModelOptionRow, pendingSpeed: ModelModalState["pendingSpeed"]): ModelPrice | undefined {
+  return fastSwitchOn(option, pendingSpeed) ? option.fast?.cost : option.cost
 }
 
 export function modelModalContentWidth(modalWidth: number): number {
@@ -54,8 +67,7 @@ export function priceValueText(cost: ModelPrice | undefined, theme: TuiTheme): S
 }
 
 function perMillion(value: number): string {
-  const dollars = value === 0 || Number.isInteger(value) ? `$${value}` : `$${value.toFixed(value < 0.01 ? 4 : 2)}`
-  return `${dollars} / 1M`
+  return `${formatTokenPrice(value)} / 1M`
 }
 
 function styledColumns(values: readonly string[], color: RGBA): StyledText {

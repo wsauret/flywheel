@@ -24,6 +24,7 @@ export function mountRunModels(script: FakeConnectionScript) {
     insert(root, <WorkflowModelsSheet host={host} workflowId="run-42" inspect={() => () => {}} onClose={() => {}} />)
     return {
       confirmations, reports, dispose, text: () => textContent(root),
+      flipFast() { const flip = nodes(root).find(node => node.properties.role === "switch")?.properties.onClick; if (typeof flip !== "function") throw new Error("No Fast switch"); flip() },
       button: (label: string) => nodes(root).find(node => node.tag === "button" && textContent(node).includes(label)),
     }
   })

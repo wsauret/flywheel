@@ -1,12 +1,13 @@
 import { createMemo, createResource, createSignal, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
-import { catalogRevision, readWorkflowModelSettings, workflowModelLabel, workflowModelSettingsEmptyText } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
+import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
+import { modelSeatLabel } from "../../../../../src/protocol/auth/role-protocol-types.js"
+import { catalogRevision, readWorkflowModelSettings, workflowModelSettingsEmptyText } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
 import type { WorkflowSurface } from "../../../../../src/protocol/client/work/workflow/workflow-surface.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
-import { EffortOptionList, ModelOptionList } from "../../../app/sheets/models/model-option-list.js"
+import { EffortOptionList, ModelOptionList, offersEffortPage } from "../../../app/sheets/models/model-option-list.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../../app/sheets/sheet.js"
 import type { WebModuleClientHost } from "../../../web-module-client.js"
 import type { WorkflowReading } from "../inspection.js"
@@ -17,11 +18,11 @@ type Page =
   | { readonly kind: "effort"; readonly row: ModelAssignmentRow; readonly options: readonly ModelOptionRow[]; readonly option: ModelOptionRow; readonly efforts: readonly EffortOptionRow[] }
 
 /** The model settings of one workflow run (PI-MODEL-042): each agent record
- *  that the run declares, under its phase, with the pair it starts with and
+ *  that the run declares, under its phase, with the model it starts with and
  *  whether the person or the workflow set it. Picking a record lists the
  *  models that its seat can use as every picker lists them, with Inherit,
  *  which clears the person's choice; picking a model asks for an effort when
- *  the model offers a choice. The row of `definitionId` takes the focus when
+ *  the model offers a choice or Fast. The row of `definitionId` takes the focus when
  *  the sheet opens. */
 export function WorkflowModelsSheet(props: {
   readonly host: Pick<WebModuleClientHost, "connection" | "actions" | "report" | "confirm">
@@ -67,11 +68,11 @@ export function WorkflowModelsSheet(props: {
   }
   // Saves to one record run in order. A save returns to the records, which
   // read the run's settings again.
-  const save = (row: ModelAssignmentRow, option: ModelOptionRow, effort: EffortOptionRow["effort"]): Promise<boolean> =>
+  const save = (row: ModelAssignmentRow, option: ModelOptionRow, effort: EffortOptionRow["effort"], speed?: RuntimeSaveModelEffortMutation["speed"]): Promise<boolean> =>
     props.host.actions.runInOrder(actionKey("workflows.model-seat", `${props.workflowId}:${row.slot.roleId}`), effortKey(row, option, effort), async () => {
       const read = ++navigation
       try {
-        const result = await props.host.connection.dispatch({ type: "model.save_effort", scope: scope(), slot: row.slot, model: option.model, effort, expected: row.configured })
+        const result = await props.host.connection.dispatch({ type: "model.save_effort", scope: scope(), slot: row.slot, model: option.model, effort, ...(speed === undefined ? {} : { speed }), expected: row.configured })
         props.host.report(result.warning ? "warning" : "info", result.warning ?? `${row.label}: ${option.model === null ? "inherits the workflow's choice" : result.label}`)
       } catch (cause) {
         failed("change the model")(cause)
@@ -88,7 +89,7 @@ export function WorkflowModelsSheet(props: {
       const efforts = (await props.host.connection.query({ type: "effortOptions", scope: scope(), slot: row.slot, model: option.model }))
         .filter((entry) => entry.selectable && entry.effort !== null)
       if (read !== navigation) return
-      if (efforts.length > 1) { setPage({ kind: "effort", row, options, option, efforts }); return }
+      if (offersEffortPage(option, efforts)) { setPage({ kind: "effort", row, options, option, efforts }); return }
       await save(row, option, efforts.find((entry) => entry.current)?.effort ?? efforts[0]?.effort ?? null)
     }).catch(failed("list the efforts"))
   }
@@ -148,7 +149,7 @@ export function WorkflowModelsSheet(props: {
                 {(phase) => <>
                   <div class="sheet-section">{phase().phaseId}</div>
                   <Key each={phase().rows} by={(row) => row.slot.roleId}>
-                    {(row) => <SheetRow label={row().label} value={workflowModelLabel(row())} detail={row().modelSource === "explicit" ? "Set by you" : "Set by the workflow"}
+                    {(row) => <SheetRow label={row().label} value={modelSeatLabel(row())} detail={row().modelSource === "explicit" ? "Set by you" : "Set by the workflow"}
                       rowRef={element => focusRow(row(), element)} disabled={props.host.actions.working(resetKey())} working={props.host.actions.working(recordKey(row()))} onClick={() => openRecord(row())} />}
                   </Key>
                 </>}
@@ -159,10 +160,10 @@ export function WorkflowModelsSheet(props: {
         </Show>
       </Show>
       <Show when={optionsPage()}>
-        {(current) => <ModelOptionList options={current().options} working={(option) => props.host.actions.working(optionKey(current().row, option))} onChoose={(option) => choose(current().row, current().options, option)} />}
+        {(current) => <ModelOptionList options={current().options} fast={current().row.speed === "fast"} working={(option) => props.host.actions.working(optionKey(current().row, option))} onChoose={(option) => choose(current().row, current().options, option)} />}
       </Show>
       <Show when={effortPage()}>
-        {(current) => <EffortOptionList efforts={current().efforts} working={(effort) => props.host.actions.working(effortKey(current().row, current().option, effort.effort))} onChoose={(effort) => { void save(current().row, current().option, effort.effort) }} />}
+        {(current) => <EffortOptionList option={current().option} efforts={current().efforts} fast={current().row.speed === "fast"} working={(effort) => props.host.actions.working(effortKey(current().row, current().option, effort.effort))} onChoose={(effort, speed) => { void save(current().row, current().option, effort.effort, speed) }} />}
       </Show>
     </Sheet>
   )

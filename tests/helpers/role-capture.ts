@@ -6,8 +6,8 @@ import { modelInfo } from "./model-tier-fixtures.js"
 import { testEligibility, testProviderRegistry } from "./provider-authority.js"
 import { testRuntimeConfigCapture } from "./request-tool-surface.js"
 
-/** Exact-capture fixture for saved-setting and workflow intent tests. */
-export function roleCapture(models: readonly string[], profileRoles: FlywheelConfig["profiles"][string]["roles"] = {}, pending = false): ProviderConnectionCapture {
+/** Exact-capture fixture for saved-setting and workflow intent tests. The routes offer Fast for the models of `fast`. */
+export function roleCapture(models: readonly string[], profileRoles: FlywheelConfig["profiles"][string]["roles"] = {}, pending = false, fast: ReadonlySet<string> = new Set()): ProviderConnectionCapture {
   const auth = testAuthContext({ apiKeys: { openai_api: "key", anthropic_api: "key" } })
   return {
     connection: captureProviderConnection({ profileId: "default", authDir: "/scratch/auth", auth }),
@@ -20,7 +20,7 @@ export function roleCapture(models: readonly string[], profileRoles: FlywheelCon
         return [{
           candidate, wireModelId: model, dataUse: "standard",
           transport: family === "openai" ? "openai-responses" : "anthropic-messages",
-          resolvedModelMetadata: { ...modelInfo(family, model, "fixture", 2, 8, "2026-10-01"), reasoningEfforts: ["low", "medium", "high"] },
+          resolvedModelMetadata: { ...modelInfo(family, model, "fixture", 2, 8, "2026-10-01"), reasoningEfforts: ["low", "medium", "high"], ...(fast.has(model) ? { fast: {} } : {}) },
         }]
       },
       accessPending: () => pending,

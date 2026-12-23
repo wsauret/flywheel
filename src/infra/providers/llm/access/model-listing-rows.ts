@@ -4,7 +4,7 @@ import { CatalogDiscoveryDiagnosticAccumulator, type CatalogDiscoveryDiagnostics
 import { normalizeResolvedCatalogRows, type CatalogDiscovery, type CatalogSourceRow, type ModelCatalogContribution, type ResolvedModelCatalog } from "../catalog/model-catalog-resolution.js";
 import { offeringTransport, type CatalogCanonicalRow } from "../../model-catalog-rows.js";
 import type { CatalogJsonValue, CatalogModelOffering, OfferingTransport } from "../../catalog-model-offering.js";
-import type { ModelInfo, ModelsClient, ProviderModelInfoField } from "../models/models.js";
+import type { ModelFast, ModelInfo, ModelsClient } from "../models/models.js";
 import { narrowContextWindow, preferCatalogModelInfoFields, providerModelInfo } from "../catalog/provider-model-info.js";
 import type { SavedModelRefusals } from "../../auth/provider-models/provider-model-catalog-store.js";
 import { authoredCatalogModelId, canonicalCatalogModelId, canonicalModelId, preferredWireModelId, type CatalogDataUse } from "../../model-id.js";
@@ -69,6 +69,7 @@ export function modelsDevBaseline(
         metadata: jsonMetadata({ ...row.metadata, transport: row.transport }),
         resolvedMetadata: row.metadata,
         ...(transport === undefined ? {} : { transport }),
+        ...(row.fast === undefined ? {} : { fast: row.fast }),
       }];
     });
     const canonical = normalizeResolvedCatalogRows(sourceRows, contribution.limits, contribution.isFreeWire);
@@ -169,35 +170,45 @@ export function preferredCatalog(
   return fallback;
 }
 
-/** Projects route metadata without changing retained provider evidence.
- * Catalog preferences apply only to fields the catalog explicitly states. */
+/** Projects route metadata without changing retained provider evidence. `catalog` holds the provider's models.dev rows:
+ *  its preferred capacities apply only to fields that a row states, and its fast modes only to a route whose
+ *  contribution names a `fastSource`. */
 export function catalogRowsToModelMap(
   rows: readonly CatalogCanonicalRow[],
   defaultTransport: OfferingTransport | undefined,
-  metadataPreference?: {
-    readonly fields: readonly ProviderModelInfoField[];
+  catalog?: {
+    readonly contribution: Pick<ModelCatalogContribution, "modelsDevMetadataFields" | "fastSource">;
     readonly rows: readonly CatalogSourceRow[];
   },
 ): ReadonlyMap<string, readonly CatalogModelOffering[]> {
-  const metadataByWireId = metadataPreference === undefined
-    ? undefined
-    : new Map(metadataPreference.rows.map((row) => [row.wireModelId, row.resolvedMetadata]));
+  const { modelsDevMetadataFields: preferred, fastSource } = catalog?.contribution ?? {};
+  const read = preferred === undefined && fastSource === undefined ? [] : catalog?.rows ?? [];
+  const byWireId = new Map(read.map((row) => [row.wireModelId, row]));
+  const fastByModel = new Map(read.flatMap((row) => row.fast === undefined ? [] : [[row.modelId, row.fast] as const]));
   return new Map(rows.map((row) => [row.modelId, Object.freeze(row.offerings.map((offering) => {
     const transport = offering.transport ?? offeringTransport(offering.metadata) ?? defaultTransport;
-    const catalogMetadata = metadataByWireId?.get(offering.wireModelId);
-    const resolvedMetadata = metadataPreference === undefined || catalogMetadata === undefined
+    const stated = byWireId.get(offering.wireModelId);
+    const metadata = preferred === undefined || stated?.resolvedMetadata === undefined
       ? offering.resolvedMetadata
       : preferCatalogModelInfoFields(
-          offering.resolvedMetadata ?? providerModelInfo({ provider: catalogMetadata.provider, id: row.modelId }),
-          catalogMetadata,
-          metadataPreference.fields,
+          offering.resolvedMetadata ?? providerModelInfo({ provider: stated.resolvedMetadata.provider, id: row.modelId }),
+          stated.resolvedMetadata,
+          preferred,
         );
+    const fast = routeFast(fastSource, metadata?.fast, stated === undefined ? fastByModel.get(row.modelId) : stated.fast);
+    const resolvedMetadata = metadata === undefined || fast === undefined ? metadata : Object.freeze({ ...metadata, fast });
     return Object.freeze({
       ...offering,
       ...(resolvedMetadata === undefined ? {} : { resolvedMetadata }),
       ...(transport === undefined ? {} : { transport }),
     });
   }))]));
+}
+
+/** The Fast service of one route from its contribution's source. */
+function routeFast(source: ModelCatalogContribution["fastSource"], listed: ModelFast | undefined, catalog: ModelFast | undefined): ModelFast | undefined {
+  if (source === "models-dev") return catalog;
+  return source === undefined || listed === undefined ? undefined : Object.freeze({ ...catalog, ...listed });
 }
 
 interface DescribedWire {

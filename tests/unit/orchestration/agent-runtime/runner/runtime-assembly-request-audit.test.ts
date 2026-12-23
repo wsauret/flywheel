@@ -99,6 +99,28 @@ describe("runtime request audit conversation identity", () => {
     expect(facts.filter((fact) => fact.type === "model.requested")).toHaveLength(2)
   })
 
+  it("records the speed that a request asked for and the speed that the provider served", async () => {
+    const serve = async (speed: "fast" | undefined, servedTier: "fast" | undefined) => {
+      const facts: ProviderRequestAuditFact[] = []
+      const client = asModelClient({
+        accessProvider: "anthropic_api" as const, modelFamily: "anthropic" as const, model: "test",
+        contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
+        priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" } as const),
+        async *streamWithTools(): AsyncGenerator<ProviderStreamEvent> {
+          yield { kind: "usage", final: true, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0, ...(servedTier === undefined ? {} : { servedTier }) }
+          yield { kind: "done", stopReason: "end_turn" }
+        },
+      })
+      await runAgentLoop({ ...await assembledRuntime(speed === undefined ? {} : { speed }, facts, client), instruction: "hello" })
+      const requested = facts.find((fact) => fact.type === "model.requested")
+      const received = facts.find((fact) => fact.type === "model.response_received")
+      return [requested?.payload.speed, received?.payload.servedSpeed]
+    }
+    expect(await serve("fast", "fast")).toEqual(["fast", "fast"])
+    expect(await serve("fast", undefined)).toEqual(["fast", "standard"])
+    expect(await serve(undefined, undefined)).toEqual([undefined, undefined])
+  })
+
   it("uses the durable session as artifact and retrieval scope independently of the provider key", () => {
     const conversation = resolveRuntimeConversation({
       kind: "durable-tree",

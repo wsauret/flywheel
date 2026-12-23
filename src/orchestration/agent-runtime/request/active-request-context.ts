@@ -15,6 +15,7 @@ import type { ModelInteractionProfile } from "./prompt/model-interaction-profile
 import type { FirstPartyModuleComposition } from "../../module-contract/module-catalog.js";
 import type { ToolExecutionGate } from "../tools/dispatch/tool-dispatch.js";
 import { projectToolHistory, type ToolHistoryProjection } from "../llm/history/tool-history-projection.js";
+import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js";
 import { applyContentSubstitutions } from "../llm/history/content-substitution.js";
 
 type Surface = ReturnType<RequestToolSurfaceOwner["current"]>;
@@ -23,6 +24,7 @@ export async function prepareActiveRequestVariant(input: {
   readonly surface: Surface;
   readonly client: ModelClient;
   readonly providerOptions: ProviderRequestOptions | undefined;
+  readonly speed: ModelSpeed | undefined;
   readonly signal: AbortSignal | undefined;
   readonly initialInteractionProfile: ModelInteractionProfile;
   prepareCurrentPrompt(profile: ModelInteractionProfile, attempt: ServingAttempt): Promise<void>;
@@ -36,7 +38,7 @@ export async function prepareActiveRequestVariant(input: {
   readonly toolExecutionGate: ToolExecutionGate | undefined;
 }> {
   const providerRuntime = input.surface.providerRuntime;
-  const requestRoute = providerRuntime?.mainRoute ?? modelRequestRoute(input.client, input.providerOptions);
+  const requestRoute = providerRuntime?.mainRoute ?? modelRequestRoute(input.client, input.providerOptions, input.speed);
   const requestClient = requestRoute.client;
   const interactionProfile = providerRuntime?.interactionProfile ?? input.initialInteractionProfile;
   const providerRequest = providerRuntime?.admittedRequest ?? await input.surface.admitProviderRequest(requestClient, input.signal);
@@ -54,8 +56,9 @@ export async function prepareActiveRequestVariant(input: {
 export function modelRequestRoute(
   client: ModelClient,
   providerOptions: ProviderRequestOptions | undefined,
+  speed: ModelSpeed | undefined,
 ): ModelRequestRoute {
-  return { client, ...(providerOptions ? { providerOptions } : {}) };
+  return { client, ...(providerOptions ? { providerOptions } : {}), ...(speed === undefined ? {} : { speed }) };
 }
 
 /** Owns the prepared request view. Appends refresh the view without changing the snapshot charged by the provider. */

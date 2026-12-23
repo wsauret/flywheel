@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js"
+import { ModelSpeedSchema } from "../../infra/providers/llm/models/model-speed.js"
 import { AccessProviderCandidateSchema } from "./auth-status-protocol-schemas.js"
 import type { RuntimeRoleAssignmentEntry } from "./role-protocol-types.js"
 import type {
@@ -19,7 +20,7 @@ const ModelSelectionSlotSchema = Schema.Struct({ kind: Schema.Literal("role"), r
 const ModelTierSchema = Schema.Union([Schema.Literal("default"), Schema.Literal("powerful"), Schema.Literal("mid"), Schema.Literal("cheap")])
 const ModelAssignmentExpectedSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("absent") }),
-  Schema.Struct({ kind: Schema.Literal("value"), value: Schema.Struct({ model: Schema.NullOr(Schema.String), effort: Schema.NullOr(EffortSchema) }) }),
+  Schema.Struct({ kind: Schema.Literal("value"), value: Schema.Struct({ model: Schema.NullOr(Schema.String), effort: Schema.NullOr(EffortSchema), speed: Schema.optionalKey(ModelSpeedSchema) }) }),
 ])
 const RuntimeModelAssignmentScopeSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("defaults") }),
@@ -40,8 +41,9 @@ export const RuntimeEffortOptionsQuerySchema = Schema.Struct({ scope: RuntimeMod
 export const RuntimeSaveModelEffortMutationSchema = Schema.Struct({
   scope: RuntimeModelAssignmentWriteScopeSchema,
   slot: ModelSelectionSlotSchema,
-  model: Schema.NullOr(Schema.String),
-  effort: Schema.UndefinedOr(Schema.NullOr(EffortSchema)),
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  effort: Schema.optional(Schema.NullOr(EffortSchema)),
+  speed: Schema.optionalKey(Schema.Union([ModelSpeedSchema, Schema.Literal("standard")])),
   expected: ModelAssignmentExpectedSchema,
 })
 export const RuntimeResetModelAssignmentsMutationSchema = Schema.Struct({
@@ -50,11 +52,17 @@ export const RuntimeResetModelAssignmentsMutationSchema = Schema.Struct({
   expected: Schema.Record(Schema.String, ModelAssignmentExpectedSchema),
 })
 
+/** The speed fields of every view that names a seat's model and effort. */
+export const seatSpeedFields = { speed: Schema.optionalKey(ModelSpeedSchema), runsFast: Schema.optionalKey(Schema.Literal(true)) }
+
+const ModelOptionCostSchema = Schema.Struct({ input: Schema.Number, output: Schema.Number, cacheRead: Schema.optionalKey(Schema.Number) })
+
 const modelAssignmentRowFields = {
   slot: ModelSelectionSlotSchema,
   label: Schema.String,
   model: Schema.String,
   effort: EffortSchema,
+  ...seatSpeedFields,
   modelSource: Schema.Union([Schema.Literal("explicit"), Schema.Literal("default"), Schema.Literal("inherited")]),
   matchesInheritedPair: Schema.Boolean,
   savedModel: Schema.optionalKey(Schema.String),
@@ -89,15 +97,13 @@ export const RuntimeModelOptionRowSchema: Schema.Codec<ModelOptionRow> = Schema.
   inherit: Schema.optionalKey(Schema.Boolean),
   efforts: Schema.Array(EffortSchema),
   effort: EffortSchema,
+  speed: Schema.optionalKey(ModelSpeedSchema),
+  fast: Schema.optionalKey(Schema.Struct({ description: Schema.optionalKey(Schema.String), cost: Schema.optionalKey(ModelOptionCostSchema) })),
   inheritModel: Schema.optionalKey(Schema.String),
   roleDefault: Schema.optionalKey(Schema.Boolean),
   reason: Schema.optionalKey(Schema.String),
   providers: Schema.Array(Schema.Struct({ name: Schema.String, shortName: Schema.String, serving: Schema.Boolean })),
-  cost: Schema.optionalKey(Schema.Struct({
-    input: Schema.Number,
-    output: Schema.Number,
-    cacheRead: Schema.optionalKey(Schema.Number),
-  })),
+  cost: Schema.optionalKey(ModelOptionCostSchema),
   catalogProvenance: Schema.optionalKey(Schema.Literals(["first-party", "first-party-cached", "models-dev-live", "models-dev-archive", "models-dev-bundled", "static"])),
 })
 
@@ -116,4 +122,4 @@ export const RuntimeResetModelAssignmentsResultSchema: Schema.Codec<RuntimeReset
   warning: Schema.optionalKey(Schema.String),
   mirrored: Schema.optionalKey(Schema.Boolean),
 })
-export const RuntimeRoleAssignmentEntrySchema: Schema.Codec<RuntimeRoleAssignmentEntry> = Schema.Struct({ model: Schema.String, effort: Schema.String })
+export const RuntimeRoleAssignmentEntrySchema: Schema.Codec<RuntimeRoleAssignmentEntry> = Schema.Struct({ model: Schema.String, effort: Schema.String, ...seatSpeedFields })

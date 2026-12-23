@@ -2,7 +2,7 @@ import type { RuntimeConnection } from "../../../../../src/protocol/client/runti
 import { createReadRetry } from "../../../../../src/protocol/client/runtime/background-reads.js"
 import type { ModelSelectionSlot } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import type { ActiveModel } from "./active-model.js"
-import { readSeat, type PanelSeat } from "../../session-settings.js"
+import { readSeat, seatSelection, type PanelSeat } from "../../session-settings.js"
 import type { HeldRoles } from "./session-roles.js"
 
 /** One seat's reading: the model and effort stops of the seat in use for one
@@ -59,7 +59,7 @@ export function createSeatReading(deps: {
         seat = {
           seatSlot: slot, seatEfforts: kept,
           ...(deps.sessionId === undefined ? {} : { seatSessionId: deps.sessionId }),
-          ...(serving?.selection === undefined ? {} : { seatModel: serving.selection.model, seatEffort: serving.selection.effort }),
+          ...seatSelection(serving?.selection),
         }
         activeModel = serving?.selection
         deps.changed()
@@ -69,7 +69,8 @@ export function createSeatReading(deps: {
       if (disposed || request !== generation) return
       retry.succeeded()
       seat = next
-      activeModel = next.seatModel === undefined || next.seatEffort === undefined ? undefined : { model: next.seatModel, effort: next.seatEffort }
+      activeModel = next.seatModel === undefined || next.seatEffort === undefined ? undefined
+        : { model: next.seatModel, effort: next.seatEffort, ...(next.seatRunsFast === undefined ? {} : { runsFast: next.seatRunsFast }) }
       deps.changed()
     } catch (cause) {
       if (disposed || request !== generation) return

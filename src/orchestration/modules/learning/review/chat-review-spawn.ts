@@ -47,6 +47,7 @@ export function createLearningReviewSpawner(input: ChatModuleHostInput): (spec: 
         return {
           model: route.role.model,
           effort: route.role.effort,
+          speed: route.role.speed,
           providerOptions: route.role.providerOptions,
           proactiveCompactionThreshold: deps.proactiveCompactionThreshold,
           availableModels: deps.availableModels,

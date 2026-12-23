@@ -23,7 +23,7 @@ export interface SeatRow {
   readonly roleId: string
   readonly label: string
   readonly detail?: string
-  /** The model and effort in force, or "not assigned". */
+  /** The model, effort, and speed in force, or "not assigned". */
   readonly value: string
   readonly savedModel?: string
   /** The role's profile entry as the runtime read it, which a write of the
@@ -45,10 +45,11 @@ function groupLabel(group: string): string {
   }
 }
 
-/** `model · effort`, with the inheritance glyph only when both the model and
- *  the effort match the inherited pair (PI-MODEL-008). */
-function modelAssignmentDescription(row: { readonly model: string; readonly effort: string; readonly matchesInheritedPair: boolean }): string {
-  return `${row.model} · ${row.effort}${row.matchesInheritedPair ? " ↳" : ""}`
+/** `model · effort`, with `fast` while the seat runs fast (PI-MODEL-106), and
+ *  with the inheritance glyph only when the seat matches what it inherits
+ *  (PI-MODEL-008). */
+function modelAssignmentDescription(row: Pick<ModelAssignmentRow, "model" | "effort" | "runsFast" | "matchesInheritedPair">): string {
+  return `${row.model} · ${row.effort}${row.runsFast ? " fast" : ""}${row.matchesInheritedPair ? " ↳" : ""}`
 }
 
 function describeSeat(assigned: ModelAssignmentRow | undefined): string {

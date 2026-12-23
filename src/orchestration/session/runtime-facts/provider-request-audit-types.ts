@@ -1,6 +1,7 @@
 import type { AccessProviderCandidate, AccessProviderCatalogProvenance } from "../../../infra/providers/llm/access/access-provider.js"
 import { Schema } from "effect"
 import { ProviderErrorDiagnosticSchema, type ProviderErrorDiagnostic } from "../../../infra/providers/llm/errors/provider-error-diagnostic.js"
+import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js"
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js"
 
 /** The id of an interaction profile that a request is served with (`resolveModelInteractionProfile`). */
@@ -37,6 +38,11 @@ export function providerRequestStreamKey(identity: ProviderRequestIdentity): str
   return `provider-session:${identity.providerSessionKey}`
 }
 
+/** The speed that a provider served a request at. */
+export const ProviderRequestServedSpeedSchema = Schema.Literals(["fast", "standard"])
+export type ProviderRequestServedSpeed = typeof ProviderRequestServedSpeedSchema.Type
+
+// `speed` stays readable for the requests recorded through v0.1.7. Current requests state it beside their options.
 const AuditOpenAIOptionsSchema = Schema.Struct({
   parallel_tool_calls: Schema.optionalKey(Schema.Boolean), text_verbosity: Schema.optionalKey(Schema.String),
   reasoning_summary: Schema.optionalKey(Schema.String), speed: Schema.optionalKey(Schema.String), service_tier: Schema.optionalKey(Schema.String),
@@ -68,8 +74,8 @@ function omitUndefined(values: { [key: string]: unknown }): { [key: string]: unk
 export function providerRequestAuditOptions(options: ProviderRequestOptions | undefined): ProviderRequestAuditOptions | undefined {
   if (!options) return undefined
   return Schema.decodeUnknownSync(ProviderRequestAuditOptionsSchema, { onExcessProperty: "error" })({
-    ...(options.openai ? { openai: omitUndefined({ parallel_tool_calls: options.openai.parallel_tool_calls, text_verbosity: options.openai.text_verbosity, reasoning_summary: options.openai.reasoning_summary, speed: options.openai.speed, service_tier: options.openai.service_tier }) } : {}),
-    ...(options.anthropic ? { anthropic: omitUndefined({ thinking_display: options.anthropic.thinking_display, speed: options.anthropic.speed }) } : {}),
+    ...(options.openai ? { openai: omitUndefined({ parallel_tool_calls: options.openai.parallel_tool_calls, text_verbosity: options.openai.text_verbosity, reasoning_summary: options.openai.reasoning_summary, service_tier: options.openai.service_tier }) } : {}),
+    ...(options.anthropic ? { anthropic: omitUndefined({ thinking_display: options.anthropic.thinking_display }) } : {}),
     ...(options.google ? { google: omitUndefined({ temperature: options.google.temperature, thinking_budgets: options.google.thinking_budgets }) } : {}),
     ...(options.openrouter ? { openrouter: omitUndefined({ ...options.openrouter }) } : {}),
   })
@@ -287,6 +293,7 @@ export interface ProviderRequestAuditRequestInput {
   cacheRetention?: string
   cacheKey?: string
   providerOptions?: ProviderRequestAuditOptions
+  speed?: ModelSpeed
   parentToolUseId?: string
   /** Durable conversation-tree leaf the assembled messages came from. Present
    *  for chat and workflow workers; absent for subagents. */
@@ -319,6 +326,7 @@ export interface ProviderRequestAuditResponseInput {
     diagnostic?: ProviderErrorDiagnostic
   }
   transportContext?: ProviderTransportContext
+  servedSpeed?: ProviderRequestServedSpeed
 }
 
 export interface ProviderStreamTelemetryStartedInput {
@@ -408,6 +416,7 @@ export interface ProviderRequestAuditEntry {
     cacheRetention?: string
     cacheKey?: string
     providerOptions?: unknown
+    speed?: ModelSpeed
   }
   response?: {
     outcome: ProviderRequestOutcome
@@ -421,6 +430,7 @@ export interface ProviderRequestAuditEntry {
     }
     /** What a transport added to the request. Absent for a direct request. */
     transportContext?: ProviderTransportContext
+    servedSpeed?: ProviderRequestServedSpeed
   }
   usage?: {
     recordedAt?: number

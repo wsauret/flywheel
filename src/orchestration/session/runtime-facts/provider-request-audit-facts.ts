@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
-import { ImageRequestAuditSchema, ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, LowercaseSha256, ProviderRequestToolSchema, ProviderStreamSummarySchema, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderTransportContextSchema } from "./provider-request-audit-types.js"
+import { ImageRequestAuditSchema, ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, LowercaseSha256, ProviderRequestToolSchema, ProviderStreamSummarySchema, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderRequestServedSpeedSchema, ProviderTransportContextSchema } from "./provider-request-audit-types.js"
+import { ModelSpeedSchema } from "../../../infra/providers/llm/models/model-speed.js"
 import { AccessProviderCandidateSchema, AccessProviderCatalogProvenanceSchema } from "../../../infra/providers/llm/access/access-provider.js"
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -52,6 +53,9 @@ const ModelRequestedSchema = defineFact({
     interactionProfileId: NonEmptyString,
     reasoningEffort: Schema.optionalKey(Schema.String), cacheRetention: Schema.optionalKey(Schema.String),
     cacheKey: Schema.optionalKey(Schema.String), providerOptions: Schema.optionalKey(ProviderRequestAuditOptionsSchema),
+    // The speed that the request's selection asked for. Absent for standard speed. Requests recorded through v0.1.7
+    // state it inside `providerOptions`.
+    speed: Schema.optionalKey(ModelSpeedSchema),
   }),
 })
 // A request to an image model. It has no system prompt, tool surface, or stream, so it opens with its own fact instead
@@ -76,6 +80,8 @@ const ModelResponseReceivedSchema = defineFact({
     outcome: ProviderRequestOutcomeSchema, durationMs: NonNegativeNumber,
     stopReason: Schema.optionalKey(Schema.String), responseId: Schema.optionalKey(Schema.String),
     error: Schema.optionalKey(ProviderRequestErrorSchema), transportContext: Schema.optionalKey(ProviderTransportContextSchema),
+    // The speed that the provider served. Present only when the request asked for Fast and the provider reported usage.
+    servedSpeed: Schema.optionalKey(ProviderRequestServedSpeedSchema),
   }),
 })
 // `coverage` states how complete the provider's report was. An unmeasured

@@ -5,6 +5,7 @@ import { Effect, Exit, Scope } from "effect";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js";
+import type { ModelSpeed } from "../../../../infra/providers/llm/models/model-speed.js";
 import type { ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
 import type { RuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-types.js";
 import type { SkillRegistryRevision } from "../../../../workflows/skills/skill-schema.js";
@@ -61,10 +62,11 @@ interface LearningReviewOneShotRequest {
   readonly onAttempt?: (attempt: ServingAttempt) => void;
 }
 
-/** The model a review runs on, with its effort and provider options. */
+/** The model a review runs on, with its effort, speed, and provider options. */
 interface LearningReviewModelSetting {
   readonly model: string;
   readonly effort?: string;
+  readonly speed?: ModelSpeed;
   readonly providerOptions?: ProviderRequestOptions;
 }
 
@@ -127,6 +129,7 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
   const roleSetting = (current: ResolvedRole | undefined): NonNullable<ResolvedRole["setting"]> => ({
     model: deps.model ?? current?.setting?.model,
     effort: deps.effort ?? current?.setting?.effort,
+    ...(deps.model === undefined && current?.setting?.speed !== undefined ? { speed: current.setting.speed } : {}),
     providerOptions: deps.providerOptions ?? (deps.model === undefined ? current?.setting?.providerOptions : undefined),
   });
   const resolveInitial = async (capture: Awaited<ReturnType<CaptureProviderConnection>>) => {
@@ -142,10 +145,10 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
     const held = pick;
     const selection = held === undefined
       ? resolveInitial(capture).then((setting) => resolveCapturedRole(roleId, {
-        model: setting.model, effort: setting.effort, provider_options: setting.providerOptions,
+        model: setting.model, effort: setting.effort, speed: setting.speed, provider_options: setting.providerOptions,
       }, access, deps.userDataRoot))
       : held.then((role) => resolveCapturedRole(roleId, {
-        model: role.model, effort: role.effort, provider_options: role.providerOptions, fixedModel: true,
+        model: role.model, effort: role.effort, speed: role.speed, provider_options: role.providerOptions, fixedModel: true,
       }, access, deps.userDataRoot));
     const admitted = selection.then((selected) => {
       if (selected.kind === "selected") return selected;
@@ -176,7 +179,7 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
     if (!initial) throw new Error("Learning review provider runtime was not admitted");
     const prepared = initial;
     return prepared.runtime.createAgent({
-      ...options, model: prepared.role.model, effort: prepared.role.effort, providerOptions: prepared.role.providerOptions,
+      ...options, model: prepared.role.model, effort: prepared.role.effort, speed: prepared.role.speed, providerOptions: prepared.role.providerOptions,
       requestSelection: () => ({ ...prepared.role, fixedModel: true }),
       captureProviderConnection,
     });
@@ -206,6 +209,7 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
       const result = await createOneShotChild(prepared.runtime.createAgent, async () => prepared.capture)({
         model: prepared.role.model,
         effort: prepared.role.effort,
+        speed: prepared.role.speed,
         providerOptions: prepared.role.providerOptions,
         interactionProfile: resolveModelInteractionProfile(planned.model, planned.modelFamily),
         projectRoot: deps.projectRoot,
@@ -272,6 +276,7 @@ function createOneShotChild(createRunner: AgentFactory, captureProviderConnectio
         return {
         model: request.model,
         effort: request.effort,
+        speed: request.speed,
         providerOptions: request.providerOptions,
         interactionProfile: request.interactionProfile,
         purpose: { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: request.systemPrompt } },

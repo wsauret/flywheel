@@ -18,11 +18,13 @@ import { isModelTierReference } from "../../../protocol/auth/model-tier-referenc
 import { type RoleModelCandidate, selectRoleModelDefault } from "./role-model-defaults.js";
 import { defaultRoleSlots, isBriefSlot, resolveSlotRole, slotLabel, roleSlot } from "./role-selection.js";
 import { parentRoleId, type ResolvedRole } from "../roles.js";
-import { effectiveRoleAssignments, enabledModelsFromEligibility, previewSessionRoles } from "./session-role-resolver.js";
+import { applicableSetting, effectiveRoleAssignments, enabledModelsFromEligibility, previewSessionRoles, roleAssignmentEntryFromSelection } from "./session-role-resolver.js";
 import { profileRoleSettings } from "../env.js";
 import type { RoleResolutionOptions } from "./role-resolution.js";
 import { parseBriefRoleId, briefPersonaRoleId, briefRoleId } from "../../../protocol/auth/brief-role-id.js";
 import type { FlywheelConfig } from "../schema/schema.js";
+import type { RoleSettingEntry } from "../../session/metadata/schemas.js";
+import type { ModelFast } from "../../../infra/providers/llm/models/models.js";
 import { createRuntimeConfigOwner } from "../runtime-config-owner.js";
 import { configuredRoleAssignment, pruneStaleConfig, updateModelAssignments } from "../writer.js";
 import { clampReasoningEffort, effortOptionsForMetadata, selectableEfforts } from "../../../infra/providers/llm/models/model-compat.js";
@@ -44,7 +46,7 @@ export async function resetRoleAssignmentsToDetectedDefaults(
   try {
     updateModelAssignments({
       mutations: defaultRoleSlots().filter((slot) => named.has(slot.roleId)).map((slot) => ({
-        slot, patch: { model: null, effort: null }, expected: expected[slot.roleId] ?? { kind: "absent" },
+        slot, patch: { model: null, effort: null, speed: null }, expected: expected[slot.roleId] ?? { kind: "absent" },
       })),
       validity: deps.configValidity ?? {},
     }, { userDataRoot: deps.userDataRoot, configPath: deps.configPath, authProfileId: deps.authProfileId });
@@ -79,6 +81,7 @@ export async function listModelAssignments(deps: ModelConfigDeps): Promise<Model
       label: slotLabel(slot),
       model: resolved.model,
       effort: coerceEffort(resolved.effort),
+      ...(resolved.speed === undefined ? {} : { speed: resolved.speed }),
       modelSource: assignmentFieldSource(
         exactProfile?.model && sameModelId(exactProfile.model, resolved.model) ? exactProfile.model : undefined,
         parentProfile?.model && sameModelId(parentProfile.model, resolved.model) ? parentProfile.model : undefined,
@@ -101,6 +104,21 @@ export async function resolveModelAssignment(slot: ModelSelectionSlot, deps: Mod
   const { availableModels, modelInfos } = await resolveModelCatalogs({ ...deps, auth });
   const roles = await assignmentRoles(deps, availableModels, roleResolutionOptions(deps, modelInfos), selectionRoleIds([slot], deps.agentPersonas));
   return roles.size === 0 ? undefined : resolveSlotRole(slot, roles, deps.agentPersonas);
+}
+
+/** What someone authored for the seat that serves `slot`, before any model is chosen for it: the first setting that a
+ *  request would read, or no fields when nobody set one. It reads no catalog. */
+export function authoredSlotSetting(slot: ModelSelectionSlot, deps: ModelConfigDeps): RoleSettingEntry {
+  const settings = assignmentSettings(deps);
+  return roleAssignmentEntryFromSelection(resolveSlotRole<RoleSettingEntry>(slot, {
+    // A request resolves a brief seat only when a setting names it, and every other role always.
+    get: (roleId) => parseBriefRoleId(roleId) === undefined ? applicableSetting(roleId, settings) ?? {} : settings[roleId],
+  }, deps.agentPersonas));
+}
+
+/** Whether the seat can return to a parent seat's assignment: a brief seat, or a role with a parent role. */
+export function inheritsAssignment(slot: ModelSelectionSlot): boolean {
+  return isBriefSlot(slot) || parentRoleId(slot.roleId) !== undefined;
 }
 
 function withoutExactAssignment(
@@ -177,6 +195,8 @@ export async function listModelOptionsForSlot(
       current: isCurrentModel && !isInheriting,
       efforts,
       effort: effectiveOptionEffort(efforts, current.setting?.defaultEffort ?? current.effort),
+      ...(current.speed === undefined ? {} : { speed: current.speed }),
+      ...(selectedRoute?.fast === undefined ? {} : { fast: fastOffer(selectedRoute.fast) }),
       providers: selectedRoute?.providers ?? [],
       ...(eligibility?.catalog?.kind === "available" ? { catalogProvenance: eligibility.catalog.provenance } : {}),
     });
@@ -189,6 +209,8 @@ export async function listModelOptionsForSlot(
   if (inheritedSelection) {
     const matching = rows.find((row) => row.model !== null && sameModelId(row.model, inheritedSelection.model));
     const efforts = matching?.efforts ?? effortOptionsForMetadata(options.modelInfos?.get(normalizeSelectableModelId(inheritedSelection.model)));
+    // The row has no switch, so its one price is that of the speed it takes (PI-MODEL-044).
+    const cost = inheritedSelection.speed === "fast" && matching?.fast !== undefined ? matching.fast.cost : matching?.cost;
     rows.push({
       slot,
       model: null,
@@ -201,8 +223,9 @@ export async function listModelOptionsForSlot(
       inherit: true,
       efforts,
       effort: effectiveOptionEffort(efforts, inheritedSelection.effort),
+      ...(inheritedSelection.speed === undefined ? {} : { speed: inheritedSelection.speed }),
       inheritModel: inheritedSelection.model,
-      ...(matching?.cost === undefined ? {} : { cost: matching.cost }),
+      ...(cost === undefined ? {} : { cost }),
       providers: matching?.providers ?? [],
     });
   }
@@ -214,6 +237,14 @@ export async function listModelOptionsForSlot(
     Number(Boolean(b.current)) - Number(Boolean(a.current)) ||
     a.label.localeCompare(b.label)
   ).map(({ family: _ordered, ...row }) => row);
+}
+
+function fastOffer({ description, pricing }: ModelFast): NonNullable<ModelOptionRow["fast"]> {
+  const rates = pricing?.status === "available" ? pricing.rateCard : undefined;
+  return {
+    ...(description === undefined ? {} : { description }),
+    ...(rates === undefined ? {} : { cost: { input: rates.input, output: rates.output, ...(rates.cacheRead === undefined ? {} : { cacheRead: rates.cacheRead }) } }),
+  };
 }
 
 /** A picker row with the API family that ranks and orders it. The family stays here: no client names it (PI-MODEL-015). */
@@ -315,7 +346,7 @@ function selectionRoleIds(slots: readonly ModelSelectionSlot[], personas: ModelC
 function assignmentSettings(deps: ModelConfigDeps) {
   const profile = profileRoleSettings(deps.config.profiles[deps.authProfileId?.() ?? ""]?.roles, deps.roleEnvironment);
   return effectiveRoleAssignments(deps.sessionRoleAssignments ?? { defaults: {}, overrides: {} }, Object.fromEntries(Object.entries(profile).map(([id, role]) => [id, {
-    model: role.model, effort: role.effort, providerOptions: role.provider_options,
+    model: role.model, effort: role.effort, speed: role.speed, providerOptions: role.provider_options,
   }])), deps.agentPersonas);
 }
 

@@ -8,9 +8,11 @@ import {
   backgroundRowDetail,
   canStopBackgroundRow,
   createBackgroundIndexReadings,
+  servedBackgroundRow,
   stopBackgroundRow,
   type HeldBackgroundIndex,
 } from "../../../../../src/protocol/client/work/background-index.js"
+import type { RuntimeRoleAssignmentEntry } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import { fakeLanes, LANE_BREAK } from "../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
@@ -88,6 +90,15 @@ describe("background index rows", () => {
     expect(backgroundRowDetail(row({ id: "reviewer", kind: "subagent", status: "stopped" }))).toBe("Canceled")
     expect(backgroundRowDetail(row({ id: "plan", kind: "workflow", status: "cancelled" }))).toBe("Canceled by the parent")
     expect(backgroundRowDetail(row({ id: "watch", status: "completed", exitCode: 0, durationMs: 1_500, watch: true }))).toBe("Completed · watch · exit 0 · 1.5s")
+  })
+
+  test("a running child names the model that serves it now, and fast only while it runs fast", () => {
+    const child = row({ id: "reviewer", kind: "subagent", status: "running", model: "launch-model", effort: "low" })
+    const reading = (selection: RuntimeRoleAssignmentEntry) => ({ assignments: {}, serving: { slot: { kind: "role" as const, roleId: "chat" }, selection } })
+    expect(backgroundRowDetail(servedBackgroundRow(child, undefined))).toBe("Running · launch-model · low")
+    expect(backgroundRowDetail(servedBackgroundRow(child, reading({ model: "gpt-6", effort: "high", speed: "fast", runsFast: true })))).toBe("Running · gpt-6 · high fast")
+    // A saved Fast that the serving route does not offer never shows.
+    expect(backgroundRowDetail(servedBackgroundRow(child, reading({ model: "gpt-6", effort: "high", speed: "fast" })))).toBe("Running · gpt-6 · high")
   })
 
   test("a workflow row states its progress, names its running agents only while it runs, and counts names past three", () => {

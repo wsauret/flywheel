@@ -139,7 +139,7 @@ export async function admitBenchmark(
     const roles = await resolveSessionRoles({ defaults: {}, overrides: model === undefined && effort === undefined ? {} : { [roleId]: { model, effort } } }, capture, deps.userDataRoot, [roleId]);
     const setting = roles.get(roleId)?.setting;
     const selected = await resolveCapturedRole(roleId, {
-      model: setting?.model ?? model, effort: setting?.effort ?? effort, provider_options: setting?.providerOptions, fixedModel,
+      model: setting?.model ?? model, effort: setting?.effort ?? effort, speed: setting?.speed, provider_options: setting?.providerOptions, fixedModel,
     }, { selection: capture.providers.selection, connection: capture.connection, eligibility: capture.eligibility, allowTrainingRoutes: capture.runtimeConfig.allowTrainingRoutes }, deps.userDataRoot);
     if (selected.kind === "unserved") {
       throw new Error(`Benchmark ${role} setting ${roleId} "${selected.role.model}:${selected.role.effort}" cannot serve: no signed-in account or enabled provider offers ${selected.role.model}.`);

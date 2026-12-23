@@ -168,20 +168,81 @@ describe("model modal operation identity", () => {
     })
   })
 
-  test.each(["escape", "backspace", "scope"] as const)("unconfirmed effort is discarded by %s without a write", async (exit) => {
+  test("the Fast key works only on a model that offers Fast, and one confirm saves model, effort, and speed", async () => {
     await withHarness(async (harness) => {
       void harness.modelModal.openActiveModelPicker()
       await flush()
       harness.assignmentCalls[0]!.resolve(sessionRows)
       await flush()
-      const option = { slot: roleSlot("chat"), model: "gpt-x", label: "gpt-x", selectable: true, current: true, efforts: ["low", "high"] as const, effort: "high" as const, providers: [] }
+      const option = { slot: roleSlot("chat"), selectable: true, efforts: ["low", "high"] as const, effort: "high" as const, providers: [] }
+      const fast = (input: number) => ({ description: "2x speed, increased usage", cost: { input, output: 60 } })
+      harness.optionCalls[0]!.resolve([
+        { ...option, model: "plain", label: "plain", current: true, cost: { input: 5, output: 25 } },
+        { ...option, model: "quick-a", label: "quick-a", cost: { input: 4, output: 20 }, fast: fast(8) },
+        { ...option, model: "quick-b", label: "quick-b", cost: { input: 6, output: 30 }, fast: fast(12) },
+      ])
+      await flush()
+      const state = harness.modelModal.modelModalState
+      harness.modal.input({ name: "f", ctrl: true })
+      expect(state().pendingSpeed).toBeUndefined()
+
+      harness.modal.input({ name: "down" })
+      harness.modal.input({ name: "f", ctrl: true })
+      expect(state()).toMatchObject({ pendingSpeed: "fast", query: "", highestInputPrice: 12 })
+      harness.modal.input({ name: "f", ctrl: true })
+      expect(state()).toMatchObject({ pendingSpeed: "standard", highestInputPrice: 6 })
+      harness.modal.input({ name: "f", ctrl: true })
+      // The switch belongs to the role, so it stays while the highlight moves to another model.
+      harness.modal.input({ name: "down" })
+      harness.modal.input({ name: "left" })
+      harness.modal.input({ name: "return" })
+      expect(harness.commands.filter((command) => command.type.startsWith("model."))).toEqual([{
+        type: "model.save_effort", scope: { kind: "session", sessionId: "session-1" },
+        slot: roleSlot("chat"), model: "quick-b", effort: "low", speed: "fast", expected: { kind: "absent" },
+      }])
+    })
+  })
+
+  test("the switch starts from the role's saved speed, and a return to the inherited assignment names no speed", async () => {
+    await withHarness(async (harness) => {
+      void harness.modelModal.openActiveModelPicker()
+      await flush()
+      harness.assignmentCalls[0]!.resolve(sessionRows)
+      await flush()
+      const option = { slot: roleSlot("chat"), selectable: true, efforts: ["low", "high"] as const, effort: "high" as const, speed: "fast" as const, providers: [] }
+      harness.optionCalls[0]!.resolve([
+        { ...option, model: null, label: "Inherit", inherit: true, inheritModel: "quick" },
+        { ...option, model: "quick", label: "quick", current: true, cost: { input: 4, output: 20 }, fast: { cost: { input: 8, output: 40 } } },
+      ])
+      await flush()
+      expect(harness.modelModal.modelModalState().highestInputPrice).toBe(8)
+      harness.modelModal.toggleFast()
+      expect(harness.modelModal.modelModalState()).toMatchObject({ pendingSpeed: "standard", highestInputPrice: 4 })
+      harness.modal.input({ name: "up" })
+      harness.modal.input({ name: "return" })
+      const save = harness.commands.find((command) => command.type === "model.save_effort")
+      expect(save).toMatchObject({ model: null, effort: null })
+      expect(save).not.toHaveProperty("speed")
+    })
+  })
+
+  test.each(["escape", "backspace", "scope"] as const)("unconfirmed effort and speed are discarded by %s without a write", async (exit) => {
+    await withHarness(async (harness) => {
+      void harness.modelModal.openActiveModelPicker()
+      await flush()
+      harness.assignmentCalls[0]!.resolve(sessionRows)
+      await flush()
+      const option = { slot: roleSlot("chat"), model: "gpt-x", label: "gpt-x", selectable: true, current: true, efforts: ["low", "high"] as const, effort: "high" as const, providers: [], fast: {} }
       harness.optionCalls[0]!.resolve([option])
       await flush()
       harness.modal.input({ name: "left" })
+      harness.modal.input({ name: "f", ctrl: true })
       expect(harness.modelModal.modelModalState().pendingEfforts.get("gpt-x")).toBe("low")
+      expect(harness.modelModal.modelModalState().pendingSpeed).toBe("fast")
       harness.modal.input(exit === "scope" ? { name: "g", ctrl: true } : { name: exit })
       await flush()
       expect(harness.modelModal.modelModalState().pendingEfforts.size).toBe(0)
+      expect(harness.modelModal.modelModalState().pendingSpeed).toBeUndefined()
       expect(harness.commands.filter((command) => command.type.startsWith("model."))).toEqual([])
       if (exit === "scope") expect(harness.modelModal.modelModalState().scope).toBe("defaults")
       else if (exit === "backspace") expect(harness.modelModal.modelModalState().view.kind).toBe("assignments")

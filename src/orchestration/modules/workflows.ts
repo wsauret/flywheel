@@ -32,6 +32,7 @@ import { createWorkflowPlacements, createWorkflowRunReader, createWorkflowSettin
 import { createWorkflowRunWriter, workflowRegistration, startedWorkflowAttempt, workflowAccounting, workflowDeletion, workflowSettlement, workflowCutAppend, workflowIsDeleted } from "./workflows/run-facts.js"
 import { settleWorkflowDeletion } from "./workflows/deletion.js"
 import { createWorkflowHosts } from "./workflows/host-collection.js"
+import { migrateRunRoleSpeeds } from "./workflows/migrations/run-role-speed.js"
 
 /** The launch surface of one runner. Each request reads the live mode. */
 interface WorkflowsRuntime {
@@ -191,6 +192,9 @@ export const workflowsModule = {
     prefixes: ["attempt.", "workflow.", "for.", "group.", "context.", "step_context.", "definition.", "handoff.", "follow_up.", "queue.", "step."],
     sessionSchemas: () => [...DefinitionProvenanceFactSchemas, ...HandoffFactSchemas, ...WorkflowRunFactSchemas] as const,
   },
+  workspaceMigrations: [
+    { phase: "stored-facts", order: 40, label: "workflow role speeds", run: ({ dbFile }) => { migrateRunRoleSpeeds(dbFile) } },
+  ],
   retainedDiagnostics: { attempts: readAttemptExecutionHistory },
   sessionHistory: { createToolSummaryReader: createWorkflowToolSummaryReader },
   sessionAdmission: {

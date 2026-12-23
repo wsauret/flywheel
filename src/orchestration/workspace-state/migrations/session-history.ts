@@ -4,7 +4,11 @@ import { inlineEntrySchema } from "../../session/conversation/conversation-entry
 import { parseConversationTreeFact } from "../../session/conversation/conversation-facts.js"
 import { storeEntryImages } from "../../session/conversation/tree/conversation-tree-content-extraction.js"
 import { parseSessionRuntimeFact } from "../../session/runtime-facts/session-runtime-event-types.js"
+import { parseSessionMetadataFact } from "../../session/metadata/session-metadata-facts.js"
+import { withRoleSpeed } from "../../config/retired-config-names.js"
+import { isRecord } from "../../../infra/guards/record.js"
 import { migrateFactVersions, restateAs, unreadableWhenRefused } from "./engine.js"
+import { roleSpeedUpgrade, snapshotWithSpeed } from "./role-speed.js"
 
 /** Upgrade entry batches without re-extracting text or changing the call inputs they contain. */
 function entriesUpgrade(type: "chat.entries.appended" | "chat.entries.corrected", fromVersion: 1 | 3 | 5 | 6 | 7 | 8) {
@@ -23,6 +27,22 @@ function entriesUpgrade(type: "chat.entries.appended" | "chat.entries.corrected"
   })
 }
 
+/** The session facts that hold a role setting, whose speed was a provider option. */
+const sessionRoleSpeedUpgrades = [
+  roleSpeedUpgrade("session.created", 6, (payload) => {
+    const roleAssignments = snapshotWithSpeed(payload.roleAssignments)
+    return roleAssignments && { ...payload, roleAssignments }
+  }, parseSessionMetadataFact),
+  roleSpeedUpgrade("session.roles.snapshotted", 4, (payload) => {
+    const roles = snapshotWithSpeed(payload.roles)
+    return roles && { ...payload, roles }
+  }, parseSessionMetadataFact),
+  roleSpeedUpgrade("session.roles.updated", 4, (payload) => {
+    const assignment = isRecord(payload.assignment) ? withRoleSpeed(payload.assignment, "providerOptions") : undefined
+    return assignment && { ...payload, assignment }
+  }, parseSessionMetadataFact),
+]
+
 /** Kernel passes run before any reader of session history. */
 export const sessionHistoryMigrations = [
   // Compatibility: last written by v0.1.7.
@@ -33,4 +53,6 @@ export const sessionHistoryMigrations = [
   // Compatibility: last written by v0.1.5.
   { label: "conversation images v9", run: ({ dbFile }: { dbFile: string }) => migrateFactVersions(dbFile, "conversation-images-v9",
     ([3, 5, 6, 7, 8] as const).map(version => entriesUpgrade("chat.entries.appended", version))) },
+  // Compatibility: last written by v0.1.7.
+  { label: "session role speeds", run: ({ dbFile }: { dbFile: string }) => migrateFactVersions(dbFile, "session-role-speed", sessionRoleSpeedUpgrades) },
 ]

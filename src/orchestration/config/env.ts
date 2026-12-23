@@ -2,7 +2,8 @@ import { Result, Schema } from "effect";
 import { EFFORT_VALUES, EffortSchema, TierConfigSchema } from "../../infra/definitions/workflow/workflow-types.js";
 import { validateRoleIds, WORKFLOW_AGENT_ROLE_ID } from "./roles.js";
 import type { FlywheelConfig } from "./schema/schema.js";
-import { canonicalRoleId, REMOVED_ROLE_IDS } from "./retired-config-names.js";
+import { canonicalRoleId, REMOVED_ROLE_IDS, withRoleSpeed } from "./retired-config-names.js";
+import { isRecord } from "../../infra/guards/record.js";
 import { canonicalModelId } from "../../infra/providers/model-id.js";
 
 type DeepPartial<T> = { -readonly [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -107,7 +108,7 @@ const ENV_MAP = {
 const RoleTableSchema = Schema.Record(Schema.String, TierConfigSchema);
 
 /** `FLYWHEEL_ROLES` holds one JSON object of role id to `{ model, effort,
- *  provider_options }`, each key optional. It is the complete role table of
+ *  speed, provider_options }`, each key optional. It is the complete role table of
  *  selected profile for this process, and a role it does not name takes the shipped default. A benchmark
  *  sets it so a variant's models depend neither on the operator's settings
  *  nor on a write to them; nothing writes it to the file. */
@@ -118,9 +119,13 @@ function parseRoleTable(value: string): { roleTable: { [roleId: string]: unknown
   } catch {
     return { error: "FLYWHEEL_ROLES must be a JSON object" };
   }
-  const decoded = Schema.decodeUnknownResult(RoleTableSchema, { onExcessProperty: "error" })(parsed);
+  // A person's environment can still state a role's speed among its provider options, and a refused table stops the start.
+  const converted = isRecord(parsed)
+    ? Object.fromEntries(Object.entries(parsed).map(([id, role]) => [id, isRecord(role) ? withRoleSpeed(role, "provider_options") ?? role : role]))
+    : parsed;
+  const decoded = Schema.decodeUnknownResult(RoleTableSchema, { onExcessProperty: "error" })(converted);
   if (Result.isFailure(decoded)) {
-    return { error: "FLYWHEEL_ROLES must map role ids to objects with only model, effort, and provider_options" };
+    return { error: "FLYWHEEL_ROLES must map role ids to objects with only model, effort, speed, and provider_options" };
   }
   const authored = decoded.success;
   // When the table names one role under both spellings, the current one wins.
