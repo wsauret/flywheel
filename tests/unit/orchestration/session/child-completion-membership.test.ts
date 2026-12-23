@@ -61,7 +61,7 @@ describe("child completion membership", () => {
     const { store, writer, parentSessionId: formerParent, toolUseId, description } = await setup("paused", "-former")
     const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
     const adopter = await manager.createChat({ id: "adopter", conversationId: "adopter-conversation", name: "Adopter" })
-    await recordWorkflowCall(store, adopter, "adopt-tool", { workflow_definition_id: "workflow", summary: "Reviewed change", description })
+    await recordWorkflowCall(store, adopter, "adopt-tool", { source: { kind: "path", path: "workflow.workflow.yaml" }, summary: "Reviewed change", description })
     const reconcile = (parentSessionId: string) => reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })
     expect(await reconcile(formerParent)).toMatchObject({ reconciledCount: 0, linkedNonterminalWorkflowToolUseIds: [toolUseId] })
     expect((await reconcile(adopter)).reconciledCount).toBe(0)

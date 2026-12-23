@@ -55,7 +55,7 @@ describe("tool execution projection", () => {
 
     appendFact(store, sessionId, {
       type: "tool.runtime_invocation.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: {
         toolUseId: "runtime-adoption",
@@ -65,21 +65,6 @@ describe("tool execution projection", () => {
         operation: {
           kind: "adoption",
           workflowSessionId: "existing-workflow",
-        },
-      },
-    })
-    appendFact(store, sessionId, {
-      type: "tool.runtime_invocation.recorded",
-      version: 2,
-      actor: "flywheel",
-      payload: {
-        toolUseId: "runtime-adoption-named",
-        initiator: "migration",
-        parentConversationId: "conversation-1",
-        parentEntryId: "entry-3",
-        operation: {
-          kind: "adoption",
-          workflowSessionId: "named-workflow",
           workflowDefinitionId: "implementation",
           summary: "Adopted goal",
         },
@@ -90,7 +75,7 @@ describe("tool execution projection", () => {
     const state = await createToolExecutionProjection(store, sessionId).replay()
     store.close()
 
-    expect(state.toolCount).toBe(3)
+    expect(state.toolCount).toBe(2)
     expect(state.tools["runtime-adoption"]).toMatchObject({
       toolUseId: "runtime-adoption",
       executionMode: "background",
@@ -98,19 +83,13 @@ describe("tool execution projection", () => {
       childHasOwnViewport: true,
       toolName: "workflow",
       status: "called",
-      input: { workflow_session_id: "existing-workflow" },
+      input: { workflow_session_id: "existing-workflow", workflow_display_name: "Implementation", summary: "Adopted goal" },
       runtimeOrigin: {
         initiator: "migration",
         parentConversationId: "conversation-1",
         parentEntryId: "entry-2",
-        operation: { kind: "adoption", workflowSessionId: "existing-workflow" },
+        operation: { kind: "adoption", workflowSessionId: "existing-workflow", workflowDefinitionId: "implementation", summary: "Adopted goal" },
       },
-    })
-    // A version-1 adoption, as an earlier build wrote it, has no words, so
-    // its input names only the workflow. A version-2 adoption reads like a launch.
-    expect(state.tools["runtime-adoption"]?.input).toEqual({ workflow_session_id: "existing-workflow" })
-    expect(state.tools["runtime-adoption-named"]?.input).toEqual({
-      workflow_session_id: "named-workflow", workflow_display_name: "Implementation", summary: "Adopted goal",
     })
     expect(state.tools["runtime-adoption"]?.modelRequestId).toBeUndefined()
     expect(state.tools["runtime-adoption"]?.providerCallId).toBeUndefined()
@@ -128,7 +107,7 @@ describe("tool execution projection", () => {
     store.append({
       aggregateId: `session:${sessionId}`,
       type: "tool.runtime_invocation.recorded",
-      version: 1,
+      version: 3,
       timestamp: Date.now(),
       actor: "flywheel",
       sessionId,
@@ -137,7 +116,7 @@ describe("tool execution projection", () => {
         initiator: "person",
         parentConversationId: "conversation-1",
         parentEntryId: "entry-1",
-        operation: { kind: "adoption", workflowSessionId: "existing-workflow" },
+        operation: { kind: "adoption", workflowSessionId: "existing-workflow", workflowDefinitionId: "implementation", summary: "Adopted goal" },
       },
     })
 
@@ -151,10 +130,10 @@ describe("tool execution projection", () => {
 
     appendFact(store, sessionId, {
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId: "tool-1",
+        toolUseId: "tool-1", providerCallId: "tool-1", providerToolName: "read",
         toolName: "read",
         input: { path: "src/main.ts" },
         inputBytes: 22,
@@ -187,7 +166,7 @@ describe("tool execution projection", () => {
     })
     appendFact(store, sessionId, {
       type: "tool.execution_output.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "tool-1", output: "durable tail\n" },
     })
@@ -255,7 +234,7 @@ describe("tool execution projection", () => {
     const sessionId = "tool-execution-output-orphan"
     appendFact(store, sessionId, {
       type: "tool.execution_output.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "ghost-tool", output: "tail\n" },
     })
@@ -360,10 +339,10 @@ describe("tool execution projection", () => {
     const sessionId = "tool-parity-mismatch"
     appendFact(store, sessionId, {
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId: "tool-x",
+        toolUseId: "tool-x", providerCallId: "tool-x", providerToolName: "read",
         toolName: "read",
         input: { path: "a.ts" },
         inputBytes: 15,
@@ -413,10 +392,10 @@ describe("tool execution projection", () => {
     // Subagent in flight (called, not yet completed).
     appendFact(store, sessionId, {
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId: "sub-1",
+        toolUseId: "sub-1", providerCallId: "sub-1", providerToolName: "subagent", modelRequestId: "request-1",
         toolName: "subagent",
         input: { description: "research", prompt: "" },
         inputBytes: 0,
@@ -430,12 +409,12 @@ describe("tool execution projection", () => {
     // Workflow launch in flight — excluded by childHasOwnViewport.
     appendFact(store, sessionId, {
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId: "wf-1",
+        toolUseId: "wf-1", providerCallId: "wf-1", providerToolName: "workflow", modelRequestId: "request-1",
         toolName: "workflow",
-        input: { workflow_definition_id: "demo" },
+        input: { source: { kind: "path", path: "demo.workflow.yaml" } },
         inputBytes: 0,
         inputSha256: "h",
         inputPreview: "{}",
@@ -447,10 +426,10 @@ describe("tool execution projection", () => {
     // Inline tool in flight — excluded by traceKind.
     appendFact(store, sessionId, {
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId: "read-1",
+        toolUseId: "read-1", providerCallId: "read-1", providerToolName: "read", modelRequestId: "request-1",
         toolName: "read",
         input: { path: "a.ts" },
         inputBytes: 0,
@@ -464,10 +443,10 @@ describe("tool execution projection", () => {
     // Subagent that already completed — excluded.
     appendFact(store, sessionId, {
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId: "sub-done",
+        toolUseId: "sub-done", providerCallId: "sub-done", providerToolName: "subagent", modelRequestId: "request-1",
         toolName: "subagent",
         input: { description: "old", prompt: "" },
         inputBytes: 0,

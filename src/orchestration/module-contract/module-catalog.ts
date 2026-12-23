@@ -198,11 +198,6 @@ export function installedRuntimeInvocationTool(modules: readonly FirstPartyModul
   return tool
 }
 
-// Remove after 2027-10-30: transcripts that builds before 2026-10-30 wrote for
-// gpt-6-luna call the shell as `exec`, with its directory in `working_directory`.
-// No registration carries the name now, so history readers resolve it here.
-export const RETIRED_SHELL_NAME = "exec"
-
 /** One name-to-tool table per catalog, which is fixed for the realm, and
  *  the shell tool that the catalog installs, if any. */
 interface ToolIdentities {
@@ -222,7 +217,7 @@ function installedToolIdentities(): ToolIdentities {
 }
 
 /** The tool that a provider-visible or recorded name calls: `apply_patch`
- *  calls `edit`, and a recorded `exec` called the shell tool. A reader that holds only
+ *  calls `edit`. A reader that holds only
  *  a name judges the tool through this, whichever registration the model saw.
  *  A name that no installed registration carries is its own identity.
  *  The table reads the installed tool declarations and builds no tool, so a
@@ -255,7 +250,6 @@ function toolIdentityTable(modules: readonly FirstPartyModule[]): ToolIdentities
   }
   for (const { id, tool } of registrations) table.set(id, tool)
   const shell = registrations.find((registration) => registration.declaration.action === "shell_exec")
-  if (shell !== undefined) table.set(RETIRED_SHELL_NAME, shell.tool)
   return { table, shell: shell?.tool }
 }
 

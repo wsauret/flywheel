@@ -60,7 +60,6 @@ describe("project state protocol", () => {
     for (const result of [
       { kind: "facts", facts: [opaque], contentRows: [], upperPosition: 2, continuationPosition: null, encodedBytes: 1 },
       { kind: "fact-list", facts: [opaque] },
-      { kind: "stored", settlements: [{ kind: "stored", receipts: [opaque] }] },
     ] as const) expect(decodeProjectStateResponse(encodeProjectStateResponse({ id: 1, result }))).toEqual({ id: 1, result })
   })
 

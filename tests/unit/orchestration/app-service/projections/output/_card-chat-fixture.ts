@@ -31,8 +31,8 @@ export async function createCardChat(store: ReturnType<typeof createSqliteEventS
   for (let index = 0; index < cards; index += 1) {
     const dispatch = `dispatch-${index}`
     const childSessionId = `${sessionId}-child-${index}`
-    append(sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
-      toolUseId: dispatch, toolName: "subagent", input: { kind: "dispatch", persona: "explorer", description: "Read files" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
+    append(sessionId, { type: "tool.input.completed", version: 2, actor: "agent", payload: {
+      toolUseId: dispatch, providerCallId: dispatch, providerToolName: "subagent", modelRequestId: "request-1", toolName: "subagent", input: { kind: "dispatch", persona: "explorer", description: "Read files" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     } })
     append(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: dispatch, outcome: "ok" } })
@@ -46,7 +46,7 @@ export async function createCardChat(store: ReturnType<typeof createSqliteEventS
     append(childSessionId, { type: "subagent.completed", version: 6, actor: "flywheel", payload: { publications: [],
       childRunId: dispatch, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 1, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
     } })
-    subagentCards.push({ kind: "tool", id: dispatch, name: "subagent", action: "task_subagent", presentation: { name: "Subagent", detail: "Read files" }, status: "completed", timestamp: 1 })
+    subagentCards.push({ kind: "agentGroup", containerKind: "subagent", id: dispatch, toolUseId: dispatch, label: "Subagent", description: "Read files", children: [], totalToolCount: 0, status: "completed", timestamp: 1 })
 
     const launch = `launch-${index}`
     const workflowId = `${sessionId}-workflow-${index}`
@@ -54,8 +54,8 @@ export async function createCardChat(store: ReturnType<typeof createSqliteEventS
       launchedFrom: { parentSessionId: sessionId, conversationId, workflowDefinitionId: "workflow", toolUseId: launch, description: "Review" } })
     await startTestWorkflowMember(manager, store, workflowId)
     await succeedTestWorkflowMember(manager, store, workflowId)
-    append(sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
-      toolUseId: launch, toolName: "workflow", input: { workflow_definition_id: "workflow", description: "Review" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
+    append(sessionId, { type: "tool.input.completed", version: 2, actor: "agent", payload: {
+      toolUseId: launch, providerCallId: launch, providerToolName: "workflow", modelRequestId: "request-1", toolName: "workflow", input: { source: { kind: "path", path: "workflow.workflow.yaml" }, description: "Review" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
       executionMode: "background", traceKind: "subagent", childHasOwnViewport: true,
     } })
     workflowCards.push({ kind: "agentGroup", containerKind: "workflow", id: launch, toolUseId: launch, label: "Workflow", description: "Review", status: "pending",

@@ -8,7 +8,6 @@ import { buildMutationEvidence, readMutationEvidenceFiles } from "../../../../sr
 import { readSessionContentRange } from "../../../../src/infra/substrate/session-content"
 import { sessionContentFixture } from "../../../helpers/session-content"
 import type { ConversationEntry, MessageEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types"
-import { DELIVERY_CONFIRMATION } from "../../../../src/infra/substrate/output/notify/delivery-confirmation.js"
 import { FrontendOutputBlockSchema } from "../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { TreeBlockProjection } from "../../../../src/orchestration/session/conversation/transcript/conversation-block-projection"
 import { branchBlocks } from "../../../helpers/branch-blocks"
@@ -167,7 +166,7 @@ describe("tree -> output blocks re-projection", () => {
   it("keeps a deferred workflow acknowledgement pending until its durable terminal result, and its card keeps the fold of its plan and the workflow's name", () => {
     const assistant = entry({
       kind: "assistant",
-      content: [{ type: "tool_use", id: "workflow-1", name: "workflow", input: { workflow_definition_id: "implement", description: "Do it" } }],
+      content: [{ type: "tool_use", id: "workflow-1", name: "workflow", input: { source: { kind: "path", path: "implement.workflow.yaml" }, description: "Do it" } }],
     })
     const acknowledgement = entry({
       kind: "toolResult",
@@ -197,40 +196,6 @@ describe("tree -> output blocks re-projection", () => {
     expect(completed).toMatchObject({ kind: "agentGroup", status: "completed", totalToolCount: 6, label: "Fanout Ui", card })
     expect(interrupted).not.toHaveProperty("card")
     expect(failed).toMatchObject({ kind: "agentGroup", status: "error", failure: expect.objectContaining({ message: "Review failed" }) })
-  })
-
-  it("drops the delivery receipt from a settled tool body: it is turn metadata, not tool output", () => {
-    const assistant = entry({
-      kind: "assistant",
-      content: [
-        { type: "text", text: "Reply the user saw." },
-        { type: "tool_use", id: "toolu_r", name: "bash", input: { command: "bun run lint" } },
-      ],
-    })
-    const result = entry({
-      kind: "toolResult",
-      toolUseId: "toolu_r",
-      content: [
-        { type: "text", text: "lint passed" },
-        { type: "text", text: DELIVERY_CONFIRMATION },
-      ],
-    })
-    const blocks = project([assistant, result])
-    const tool = blocks.find((block) => block.kind === "tool")
-    if (tool?.kind !== "tool") throw new Error("expected tool block")
-    expect(tool.content).toBe("lint passed")
-    const receipt = entry({ kind: "toolResult", toolUseId: "toolu_r", content: [{ type: "text", text: DELIVERY_CONFIRMATION }] })
-    expect(project([assistant, receipt]).find((block) => block.kind === "tool")?.content).toBeUndefined()
-  })
-
-  it("keeps background management calls in history but out of the transcript", () => {
-    const assistant = entry({
-      kind: "assistant",
-      content: [{ type: "tool_use", id: "background_1", name: "background", input: { action: "list" } }],
-    })
-    const result = entry({ kind: "toolResult", toolUseId: "background_1", content: [{ type: "text", text: "Active background tasks" }] })
-
-    expect(project([assistant, result])).toEqual([])
   })
 
   it("settles a blocked (gate) toolResult as a blocked row and appends an injected system message with the full text", () => {
@@ -369,23 +334,6 @@ describe("tree -> output blocks re-projection", () => {
     }
   })
 
-  it("attaches recorded result diffs and filetypes to settled tools", () => {
-    const assistant = entry({
-      kind: "assistant",
-      content: [{ type: "tool_use", id: "toolu_meta", name: "replace", input: { files: ["a.ts"], old: "a", new: "b" } }],
-    })
-    const result = entry({ kind: "toolResult", toolUseId: "toolu_meta", content: [{ type: "text", text: "ok" }] })
-    const blocks = project([assistant, result], {
-      toolResultMeta: new Map([["toolu_meta", { diff: "-a\n+b", filetype: "typescript" }]]),
-    })
-
-    const tool = blocks[0]
-    if (tool?.kind !== "tool") throw new Error("expected tool block")
-    expect(tool.status).toBe("completed")
-    expect(tool.diff).toBe("-a\n+b")
-    expect(tool.filetype).toBe("typescript")
-  })
-
   it("attaches the skill mutation result action to a resumed tool", () => {
     const assistant = entry({
       kind: "assistant",
@@ -510,7 +458,7 @@ describe("tree -> output blocks re-projection", () => {
     seq += 1
     const compaction: ConversationEntry = {
       id: `e${seq}`, parentId: system.id, timestamp: T0,
-      kind: "compaction", summary: "long summary", retainedMessages: [], sourceLeafId: system.id, tokensBefore: 5000, tokensAfter: 250,
+      kind: "compaction", mode: "reset", sourceLeafId: system.id, tokensBefore: 5000, tokensAfter: 250,
     }
     const blocks = project([system, compaction])
 
@@ -632,7 +580,7 @@ describe("tree -> output blocks re-projection", () => {
 
   it("projects a degraded transcript record without exposing its raw envelope", () => {
     const rawEnvelope = {
-      id: "conversation:c1:7", aggregateId: "conversation:c1", type: "chat.entries.appended", version: 1, position: 7,
+      id: "conversation:c1:7", aggregateId: "conversation:c1", type: "chat.entries.appended", version: 3, position: 7,
       seq: 2, timestamp: 123, actor: "flywheel", sessionId: "s1", payload: { secret: "do-not-render" },
     }
     const blocks = project([{

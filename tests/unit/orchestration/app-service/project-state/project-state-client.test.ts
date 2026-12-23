@@ -225,7 +225,7 @@ describe("project state client", () => {
     const text = "selected child body"
     const reference = contentEvidence(text)
     const fact: StoredFact = {
-      aggregateId: "session:s", sessionId: "s", type: "tool.result.recorded", version: 2,
+      aggregateId: "session:s", sessionId: "s", type: "tool.result.recorded", version: 4,
       actor: "flywheel", timestamp: 1, position: 1, seq: 0, id: "result",
       payload: { toolUseId: "child", outcome: "ok", content: reference },
     }
@@ -395,7 +395,7 @@ describe("project state client", () => {
     const extracted = extractContent("child result ".repeat(256))
     if (extracted.kind !== "reference") throw new Error("missing reference")
     store.append({
-      aggregateId: "session:s", type: "tool.result.recorded", sessionId: "s", version: 2, timestamp: 1, actor: "flywheel",
+      aggregateId: "session:s", type: "tool.result.recorded", sessionId: "s", version: 4, timestamp: 1, actor: "flywheel",
       payload: { toolUseId: "t", outcome: "ok", parentToolUseId: "p", content: extracted.reference }, contentRows: [extracted.row],
     })
     const enqueue = spyOn(service, "enqueue")
@@ -431,7 +431,7 @@ describe("project state client", () => {
     const extracted = extractContent("child result ".repeat(256))
     if (extracted.kind !== "reference") throw new Error("missing reference")
     const result = store.append({
-      aggregateId: "session:s", type: "tool.result.recorded", sessionId: "s", version: 2, timestamp: 1, actor: "flywheel",
+      aggregateId: "session:s", type: "tool.result.recorded", sessionId: "s", version: 4, timestamp: 1, actor: "flywheel",
       payload: { toolUseId: "t", outcome: "ok", parentToolUseId: "p", content: extracted.reference }, contentRows: [extracted.row],
     })
     const enqueue = service.enqueue.bind(service)

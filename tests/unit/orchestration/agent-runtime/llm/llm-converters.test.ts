@@ -32,8 +32,8 @@ describe("canonical shell replay", () => {
     expect(toGoogleGenerativeAiRequest(google, correlated)).toEqual(toGoogleGenerativeAiRequest(google, plain));
   });
 
-  test("every provider reads a session message inside its envelope, and an older one without an envelope as stored", () => {
-    const producer = { kind: "session" as const, sessionId: "child-1", conversationId: "child-1-conversation", toolUseId: "call-9", hop: 0 };
+  test("every provider reads a session message inside its envelope", () => {
+    const producer = { kind: "session" as const, sessionId: "child-1", conversationId: "child-1-conversation", toolUseId: "call-9", hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } };
     const enveloped: ConversationMessage[] = [{
       kind: "user", content: "Which parser?",
       producer: { ...producer, envelope: { name: "Parser \"fix\"", relation: "child", waits: false, personWords: "use the old one" } },
@@ -76,9 +76,6 @@ describe("canonical shell replay", () => {
       producer: { ...producer, envelope: { name: "Parser \"fix\"", relation: "child", waits: false, personWords: "use the old one" } },
     });
     expect(lowerProviderHistory([forwarded], anthropic)).toEqual([{ ...forwarded, content: [{ type: "text", text: expected }, image] }]);
-    // A message stored before the envelope existed reads as its text.
-    const older: ConversationMessage[] = [{ kind: "user", content: "Which parser?", producer }];
-    expect(toAnthropicMessagesRequest(anthropic, older)).toEqual(toAnthropicMessagesRequest(anthropic, [{ kind: "user", content: "Which parser?" }]));
   });
 
   test("every provider reads the assignment that launched a subagent as its plain text", () => {

@@ -213,9 +213,6 @@ export class ConversationContextIdentities {
     if (entry.kind === "compaction") {
       context = this.empty.content
       anchors = new ContextContentIdentities().withMembership([entry.sourceLeafId, entry.id], () => true)
-      if (entry.mode !== "reset") {
-        for (const message of entry.retainedMessages) context = context.appendText(message.content)
-      }
       const suffix: ConversationEntry[] = []
       let current = entry.parentId === null ? undefined : entriesById[entry.parentId]
       while (current && current.id !== entry.sourceLeafId) {

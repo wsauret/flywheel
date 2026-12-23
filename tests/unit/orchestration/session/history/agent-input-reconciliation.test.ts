@@ -48,7 +48,7 @@ const WORKFLOW_QUESTIONS = [{
 }]
 const WORKFLOW_DECISION: AgentInputDecision = {
   kind: "workflow_launch",
-  source: { kind: "registered", definitionId: "debug" },
+  source: { kind: "path", path: "/scratch/debug.workflow.yaml", definitionSha256: "a".repeat(64) },
   question: WORKFLOW_QUESTION,
   approve: { choiceId: "approve", label: "Start the Debug workflow" },
   reject: { choiceId: "inline", label: "Investigate, fix, verify inline" },
@@ -76,11 +76,11 @@ function toolInput(toolUseId: string): void {
     aggregateId: `session:${ctx.sessionId}`,
     sessionId: ctx.sessionId,
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     actor: "agent",
     timestamp: 1,
     payload: {
-      toolUseId,
+      toolUseId, providerCallId: toolUseId, providerToolName: "ask_user",
       toolName: "ask_user",
       input: {},
       inputBytes: 2,
@@ -174,7 +174,7 @@ describe("agent input reconciliation", () => {
       aggregateId: `session:${ctx.sessionId}`,
       sessionId: ctx.sessionId,
       type: "tool.result.recorded",
-      version: 2,
+      version: 4,
       actor: "flywheel",
       timestamp: 1,
       payload: { toolUseId: "read-1", outcome: "ok", contentBytes: 4096, contentSha256: "a".repeat(64), contentPreview: "large read" },
@@ -218,11 +218,10 @@ describe("agent input reconciliation", () => {
     expect(toolResults.map((event) => event.payload.toolUseId)).toEqual(["ask-answered"])
   })
 
-  test.each(["path", "registered"] as const)("approved workflow recovery settles the recorded %s source decision", async (kind) => {
-    const decision: AgentInputDecision = kind === "registered" ? WORKFLOW_DECISION : { ...WORKFLOW_DECISION, source: { kind: "path", path: "/scratch/debug.workflow.yaml", definitionSha256: "a".repeat(64) } }
+  test("approved workflow recovery settles the recorded decision", async () => {
     await ctx.tree.appendMessage(userMessage("ask"))
     await ctx.tree.appendMessage(askBatch(["ask-approve", "ask_user"]))
-    workflowRequest("ask-approve", 1, decision)
+    workflowRequest("ask-approve")
     const answers = workflowAnswers({ kind: "choice", selections: [{ choiceId: "approve" }], text: "Start the Debug workflow" })
     fact("agent_input.answered", "ask-approve", { answers }, 2)
 
@@ -232,8 +231,7 @@ describe("agent input reconciliation", () => {
     expect(leaf).toEqual({ kind: "toolResult", toolUseId: "ask-approve", content: [{ type: "text", text }] })
   })
 
-  test.each(["path", "registered"] as const)("workflow recovery for a %s source denies every non-approval answer without an id", async (kind) => {
-    const decision: AgentInputDecision = kind === "registered" ? WORKFLOW_DECISION : { ...WORKFLOW_DECISION, source: { kind: "path", path: "/scratch/debug.workflow.yaml", definitionSha256: "a".repeat(64) } }
+  test("workflow recovery denies every non-approval answer without an id", async () => {
     await ctx.tree.appendMessage(userMessage("ask"))
     await ctx.tree.appendMessage(askBatch(
       ["ask-inline", "ask_user"],
@@ -246,7 +244,7 @@ describe("agent input reconciliation", () => {
       ["ask-other", workflowAnswers({ kind: "freeform", text: "Use another route" })],
     ]
     for (const [index, [toolUseId, answers]] of denials.entries()) {
-      workflowRequest(toolUseId, index * 2 + 1, decision)
+      workflowRequest(toolUseId, index * 2 + 1)
       fact("agent_input.answered", toolUseId, { answers }, index * 2 + 2)
     }
 
@@ -276,16 +274,12 @@ describe("agent input reconciliation", () => {
   })
 
   // A restart can fall between the committed withdrawal and the ask's result.
-  test.each([
-    [1, "runtime_interrupted"],
-    [2, "workflow_launch_retired"],
-    [2, "child_question_retired"],
-  ] as const)("a v%i withdrawal for %s closes the ask with one interrupted result", async (version, reason) => {
+  test.each(["workflow_launch_retired", "child_question_retired"] as const)("a withdrawal for %s closes the ask with one interrupted result", async (reason) => {
     await ctx.tree.appendMessage(userMessage("ask"))
     await ctx.tree.appendMessage(askBatch(["ask-1", "ask_user"]))
     request("ask-1")
     ctx.store.append({
-      aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "agent_input.withdrawn", version, actor: "flywheel", timestamp: 2,
+      aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "agent_input.withdrawn", version: 2, actor: "flywheel", timestamp: 2,
       payload: { interactionId: "ask-1", reason },
     })
 

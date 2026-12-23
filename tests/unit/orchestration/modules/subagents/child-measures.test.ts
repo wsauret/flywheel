@@ -27,13 +27,13 @@ afterEach(() => {
 
 function call(toolUseId: string, modelRequestId: string): void {
   store.append({
-    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: 10,
-    payload: { toolUseId, toolName: "read", modelRequestId, input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: 10,
+    payload: { toolUseId, providerCallId: toolUseId, providerToolName: "read", toolName: "read", modelRequestId, input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
   })
 }
 function output(toolUseId: string, modelRequestId: string): void {
   store.append({
-    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "tool.execution_output.recorded", version: 1, actor: "flywheel", timestamp: 11,
+    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "tool.execution_output.recorded", version: 3, actor: "flywheel", timestamp: 11,
     payload: { toolUseId, output: "tail", modelRequestId },
   })
 }

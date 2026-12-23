@@ -59,8 +59,8 @@ function append(type: string, version: number, actor: "agent" | "flywheel", payl
 function seedReferencedToolFacts(): void {
   const inputText = JSON.stringify({})
   const inputEvidence = contentEvidence(inputText)
-  append("tool.input.completed", 1, "agent", {
-    toolUseId: "t1",
+  append("tool.input.completed", 2, "agent", {
+    toolUseId: "t1", providerCallId: "t1", providerToolName: "bash", modelRequestId: "request-1",
     toolName: "bash",
     input: {},
     inputBytes: inputEvidence.bytes,
@@ -71,12 +71,12 @@ function seedReferencedToolFacts(): void {
     childHasOwnViewport: false,
     parentToolUseId: "parent-1",
   })
-  append("tool.execution_output.recorded", 2, "flywheel", {
+  append("tool.execution_output.recorded", 4, "flywheel", {
     toolUseId: "t1",
     output: reference(OUTPUT_TEXT),
     parentToolUseId: "parent-1",
   }, [contentRow(OUTPUT_TEXT)])
-  append("tool.result.recorded", 2, "flywheel", {
+  append("tool.result.recorded", 4, "flywheel", {
     toolUseId: "t1",
     outcome: "ok",
     content: reference(CONTENT_TEXT),
@@ -142,7 +142,7 @@ describe("tool projections resolve tool-content references", () => {
     const quiet = await (await cursor.replay()).children("code", context).readBlock(0)
     expect(quiet).toMatchObject({ kind: "tool", status: "completed" })
     expect(quiet.kind === "tool" ? quiet.content : "wrong kind").toBeUndefined()
-    append("tool.execution_output.recorded", 1, "flywheel", { toolUseId: "shell", output: "ready\n" })
+    append("tool.execution_output.recorded", 3, "flywheel", { toolUseId: "shell", output: "ready\n" })
     expect(await (await cursor.replay()).children("code", context).readBlock(0)).toMatchObject({ content: "ready\n" })
   })
 
@@ -160,11 +160,11 @@ describe("tool projections resolve tool-content references", () => {
   })
 
   test("a nested call's row shows the referenced result text its result fact recorded", async () => {
-    append("tool.input.completed", 1, "agent", {
-      toolUseId: "read-1", toolName: "read", input: { path: "a.ts" }, inputBytes: 15, inputSha256: "sha", inputPreview: "{}",
+    append("tool.input.completed", 2, "agent", {
+      toolUseId: "read-1", providerCallId: "read-1", providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: { path: "a.ts" }, inputBytes: 15, inputSha256: "sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, parentToolUseId: "code",
     })
-    append("tool.result.recorded", 2, "flywheel", {
+    append("tool.result.recorded", 4, "flywheel", {
       toolUseId: "read-1", outcome: "ok", content: reference(CONTENT_TEXT), contentPreview: contentEvidence(CONTENT_TEXT).preview, parentToolUseId: "code",
     }, [contentRow(CONTENT_TEXT)])
     const cursor = createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID)

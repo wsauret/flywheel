@@ -107,7 +107,7 @@ export function createSessionSummaryHistoryFixture(projectRoot: string): Session
           `conversation:${conversationId}`,
           1,
           "chat.entries.appended",
-          1,
+          3,
           position,
           "flywheel",
           sessionId,

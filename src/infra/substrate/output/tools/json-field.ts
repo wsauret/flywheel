@@ -29,8 +29,3 @@ export function numberField(obj: JsonFields, key: string): number | undefined {
   const value = obj[key];
   return typeof value === "number" ? value : undefined;
 }
-
-export function arrayField(obj: JsonFields, key: string): unknown[] | undefined {
-  const value = obj[key];
-  return Array.isArray(value) ? value : undefined;
-}

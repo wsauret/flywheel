@@ -283,7 +283,7 @@ describe("chat session with agent runtime — interrupt + resume", () => {
       treeWriter,
       updateEntry: blockView.updateEntry,
     }))
-    const producer = { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "call-1", hop: 0 }
+    const producer = { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "call-1", hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } }
     const decide = (state: LiveRecipientState) => messageDisposition({ state, origin: "session", hop: 0, self: false })
     const waitForPark = async (count: number) => {
       const deadline = Date.now() + 3000
@@ -393,7 +393,7 @@ describe("chat session with agent runtime — interrupt + resume", () => {
     return { ...stored, reader: asAsyncEventReadSurface(store) }
   }
 
-  const childQuestion = { kind: "session" as const, sessionId: "child", conversationId: "child-conversation", toolUseId: "ask-1", hop: 0 }
+  const childQuestion = { kind: "session" as const, sessionId: "child", conversationId: "child-conversation", toolUseId: "ask-1", hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } }
   const decideForChild = (state: LiveRecipientState) => messageDisposition({ state, origin: "session", hop: 0, self: false })
 
   // A child's resume holds its parent's runner before the parent runs again,

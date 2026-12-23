@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { TOOL_PREVIEW_LINE_LIMIT, type DiffOmission, type ProvisionalDiffFile } from "@infra/substrate/events/output-blocks"
+import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiffFile } from "@infra/substrate/events/output-blocks"
 import type { MutationDiff } from "@infra/substrate/file-mutations/mutation-diff.js"
 import { RGBA, ScrollBoxRenderable, StyledText, bg as stBg, fg as stFg, type BoxRenderable, type TextChunk } from "@opentui/core"
 import { renderHunk, renderTypedDiffRows, type DiffSyntaxHighlighter } from "@tui/adapters/color-diff"
@@ -25,20 +25,6 @@ import { Button } from "../../../components/controls/button.js"
 import { OVERSCAN_ROWS } from "../visible-output-blocks.js"
 import { PreviewViewport } from "./preview-viewport.js"
 
-/** One unified patch a block discloses. `path` is the heading shown above its
- *  lines; an unnamed source (the legacy per-tool `diff`) renders bare, because
- *  the block header already names the file. */
-interface UnifiedDiffSource {
-  readonly id?: string
-  readonly path?: string
-  readonly action?: ProvisionalDiffFile["action"]
-  readonly unifiedDiff: string
-  readonly omittedLines?: number
-  readonly hideHeading?: boolean
-}
-
-export type DiffSource = UnifiedDiffSource | ProvisionalDiffFile
-
 /** One diff-bearing block's patches, parsed once for the state it discloses.
  *  Each file owns its rendered count and preview budget. */
 export interface ParsedDiffs {
@@ -61,32 +47,13 @@ export interface ParsedDiffs {
   readonly renderedLines: number
 }
 
-/** Parse each file against its own preview budget. A shared boolean preserves
+/** Parse each proposed file against its own preview budget. A shared boolean preserves
  *  aggregate disclosure callers; a resolver enables independent file state. */
-export function parseDiffs(sources: readonly DiffSource[], expanded: boolean | ((index: number) => boolean), writes: FileWritePolicy = "none"): ParsedDiffs {
-  let renderedLines = 0
+export function parseDiffs(sources: readonly ProvisionalDiffFile[], expanded: boolean | ((index: number) => boolean), writes: FileWritePolicy = "none"): ParsedDiffs {
   const files = sources.map((source, index) => {
     const fileExpanded = typeof expanded === "function" ? expanded(index) : expanded
-    if ("unifiedDiff" in source) {
-      const parsed = parseUnifiedDiff(source.unifiedDiff, fileExpanded ? Infinity : TOOL_PREVIEW_LINE_LIMIT)
-      const visibleLines = Math.min(parsed.renderedLines, fileExpanded ? Infinity : TOOL_PREVIEW_LINE_LIMIT)
-      renderedLines += parsed.renderedLines
-      return {
-        ...(source.path !== undefined ? { path: source.path } : {}),
-        ...(source.action !== undefined ? { action: source.action } : {}),
-        presentation: writes === "all" || (writes === "added" && source.action === "add") ? "write" as const : "edit" as const,
-        hunks: parsed.hunks,
-        rows: [],
-        visibleLines,
-        renderedLines: parsed.renderedLines,
-        omittedLines: source.omittedLines ?? 0,
-        expanded: fileExpanded,
-        hideHeading: source.hideHeading === true,
-      }
-    }
     // SAFETY: one supplied proposal maps to one file model.
     const model = fileDiffFiles({ kind: "proposed", proposedDiff: { files: [source] } }, fileExpanded, writes)[0]!
-    renderedLines += model.renderedLines
     return {
       ...model,
       hunks: [],
@@ -96,7 +63,7 @@ export function parseDiffs(sources: readonly DiffSource[], expanded: boolean | (
       hideHeading: false,
     }
   })
-  return { files, renderedLines }
+  return { files, renderedLines: files.reduce((sum, file) => sum + file.renderedLines, 0) }
 }
 
 // "standard" diff mode intentionally ignores the active theme: classic git
@@ -132,11 +99,8 @@ interface DiffPreviewProps {
    *  reactive state, because it runs inside a teardown. */
   onTruncated?: (index: number, truncated: boolean) => (() => void) | undefined
   parsed: ParsedDiffs
-  /** Patches the source declined to retain. Current writers omit only sensitive
-   *  targets; legacy size omissions remain readable but cannot be recovered. */
+  /** Patches the source declined to retain. */
   omissions?: MutationDiff["omissions"]
-  /** Derived-history lines omitted from the disclosed diff body. */
-  diffOmission?: DiffOmission
   /** Present only when each named file owns its disclosure state. The parent
    *  header owns a lone file's disclosure, so only files beside others carry
    *  a rail of their own. */
@@ -157,8 +121,8 @@ function styledSegments(segments: readonly { readonly text: string; readonly fg?
   }))
 }
 
-/** The one unified-diff renderer: legacy per-tool diffs, tool mutation
- *  artifacts, and review-notice mutations all disclose through it, so the
+/** The one unified-diff renderer: proposed changes, tool mutation artifacts,
+ *  and review-notice mutations all disclose through it, so the
  *  preview budget, the truncation note, and the colors have one owner. */
 export function DiffPreview(props: DiffPreviewProps) {
   const themeCtx = useTheme()
@@ -178,10 +142,6 @@ export function DiffPreview(props: DiffPreviewProps) {
       lineNumber: theme.diffLineNumber,
     }
   })
-
-  // The wire edge cuts the diff's tail, so the last file states the lines it omitted.
-  const fileRemoteOmittedLines = (index: number): number =>
-    index === props.parsed.files.length - 1 ? props.diffOmission?.omittedLines ?? 0 : 0
 
   const fileRows = (file: DiffFile, highlightSyntax: DiffSyntaxHighlighter | undefined, diffColors: ReturnType<typeof colors>): PreviewLine[] =>
     [
@@ -228,10 +188,9 @@ export function DiffPreview(props: DiffPreviewProps) {
       }
     }
     const renderRows = createMemo(() => rowRenderer(language(), syntaxColors(), highlighter(), colors()))
-    const remoteOmitted = () => fileRemoteOmittedLines(fileProps.index)
     const retainedOmitted = () => fileProps.file.renderedLines - fileProps.file.visibleLines
     const sourceOmitted = () => fileProps.file.omittedLines
-    const collapsedOmitted = () => retainedOmitted() + sourceOmitted() + remoteOmitted()
+    const collapsedOmitted = () => retainedOmitted() + sourceOmitted()
     // The one owner of whether the collapsed file hides content: its note, its heading toggle,
     // and the parent header all read this value.
     const truncated = createMemo(() => collapsedOmitted() > 0 || overflow())
@@ -243,7 +202,7 @@ export function DiffPreview(props: DiffPreviewProps) {
       if (measured()) retract = props.onTruncated?.(fileProps.index, truncated())
     })
     onCleanup(() => retract?.())
-    const hasExpandedNote = () => sourceOmitted() > 0 || remoteOmitted() > 0 || (!props.readOnly && (props.onToggleFile !== undefined || fileProps.file.renderedLines > TOOL_PREVIEW_LINE_LIMIT))
+    const hasExpandedNote = () => sourceOmitted() > 0 || (!props.readOnly && (props.onToggleFile !== undefined || fileProps.file.renderedLines > TOOL_PREVIEW_LINE_LIMIT))
     const canToggle = () => props.onToggleFile !== undefined
       && fileProps.file.evidenceStatus !== "omitted"
       && fileProps.file.evidenceStatus !== "unavailable"

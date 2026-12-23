@@ -79,8 +79,8 @@ function sessionFact(sessionId: string, type: string, version: number, actor: st
 }
 const usage = (cost: number) => sessionFact("chat", "model.usage.measured", 6, "provider", usageFact(0, "chat", `request-${cost}`, cost).payload)
 const toolCall = (toolUseId: string) => [
-  sessionFact("chat", "tool.input.completed", 1, "agent", { toolUseId, toolName: "read", modelRequestId: "request", input: { path: "a" }, inputBytes: 12, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false }),
-  sessionFact("chat", "tool.execution_output.recorded", 1, "flywheel", { toolUseId, output: "tail", modelRequestId: "request" }),
+  sessionFact("chat", "tool.input.completed", 2, "agent", { toolUseId, providerCallId: toolUseId, providerToolName: "read", toolName: "read", modelRequestId: "request", input: { path: "a" }, inputBytes: 12, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false }),
+  sessionFact("chat", "tool.execution_output.recorded", 3, "flywheel", { toolUseId, output: "tail", modelRequestId: "request" }),
   sessionFact("chat", "tool.result.recorded", 3, "flywheel", { toolUseId, modelRequestId: "request", outcome: "ok" }),
 ]
 const question = (interactionId: string) => sessionFact("chat", "agent_input.requested", 3, "agent", {
@@ -142,7 +142,12 @@ const families: Family[] = [
     name: "tool execution",
     seed: (store) => { appended(store, [...toolCall("t1"), ...toolCall("t2")]) },
     after: (store) => appended(store, toolCall("t3")),
-    read: (reader) => createToolExecutionProjection(reader, "chat").replay(),
+    // The restored state pages its calls and aliases, so plain copies compare them.
+    read: async (reader) => {
+      const state = await createToolExecutionProjection(reader, "chat").replay()
+      const plain = Object.entries(state).map(([key, value]) => [key, value instanceof Map ? new Map(value) : value])
+      return { ...Object.fromEntries(plain), tools: { ...state.tools } }
+    },
   },
   {
     name: "subagent measure",

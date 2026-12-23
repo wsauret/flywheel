@@ -7,8 +7,6 @@ import { createRuntimeSupervisor as createRuntimeSupervisorBase } from "../../..
 import { loadAgentInputProjection } from "../../../../src/orchestration/session/agent-input/agent-input-projection.js"
 import { readOutputSequence, type OutputSequenceDeps } from "../../../../src/orchestration/app-service/projections/output/output-sequence.js"
 import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock.js"
-import { loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
-import { hashSystemPrompt, hashToolSurface } from "../../../../src/orchestration/session/diagnostics/provider-request-audit-hash.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper.js"
 import type { SessionStore } from "../../../../src/orchestration/session-store/types.js"
@@ -17,7 +15,7 @@ import { createConversationMessageEntry } from "../../../../src/orchestration/se
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage.js"
 import { appendBelowWriteGate } from "../../../helpers/legacy-conversation-history.js"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection.js"
-import { createToolExecutionProjection, loadToolExecutionTimelineFromEvents, TOOL_EXECUTION_FACT_TYPES } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
+import { createToolExecutionProjection } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
 import { reconcileChildSessionCompletions } from "../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
 import { addSubagentChild } from "../session/_child-session-reconciliation-fixtures.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
@@ -444,171 +442,6 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     const leaf = (await tree.getBranch()).at(-1)
     await tree.dispose()
     expect(leaf?.kind === "message" && leaf.message.kind === "toolResult" ? leaf.message.toolUseId : null).toBe("ask-1")
-
-    await supervisor.disposeAll()
-  })
-
-  test("cold activation interrupts orphaned subagents and tells the model a new dispatch is required", async () => {
-    const sessionId = "reactivate-orphaned-subagent"
-    await ctx.manager.createChat({ name: "Crashed Chat", initialState: "inactive", id: sessionId })
-    const modelRequestId = "request-before-crash"
-    const toolUseId = "subagent-before-crash"
-    const childRunId = "child-before-crash"
-    await appendConversation(sessionId, [
-      { kind: "user", content: "Run the reviewer" },
-      {
-        kind: "assistant",
-        content: [{
-          type: "tool_use",
-          id: toolUseId,
-          name: "subagent",
-          input: { persona: "reviewer-elegance", description: "Locate runtime UI command seam" },
-        }],
-      },
-    ])
-    const aggregateId = `session:${sessionId}`
-    await ctx.store.append({
-      aggregateId,
-      type: "prompt.assembled",
-      version: 5,
-      timestamp: 8,
-      actor: "flywheel",
-      sessionId,
-      payload: {
-        requestId: modelRequestId,
-        identity: { providerSessionKey: "provider-runtime-conversation", conversationId: "provider-runtime-conversation" },
-        turn: 1,
-        promptKind: "chat",
-        systemPromptHash: hashSystemPrompt("test system prompt"),
-        systemPrompt: "test system prompt",
-        toolSurfaceHash: hashToolSurface([], []),
-        promptSha256: "a".repeat(64),
-        messageCount: 2,
-        estimatedContextTokens: 100,
-        attemptStaticTokens: 10,
-        contextWindow: 100_000,
-        treeLeafEntryId: "leaf-before-crash",
-      },
-    })
-    await ctx.store.append({
-      aggregateId,
-      type: "model.requested",
-      version: 6,
-      timestamp: 9,
-      actor: "flywheel",
-      sessionId,
-      payload: {
-        requestId: modelRequestId,
-        identity: { providerSessionKey: "provider-runtime-conversation", conversationId: "provider-runtime-conversation" },
-        turn: 1,
-        model: "test-model",
-        accessProvider: "test",
-        modelFamily: "test",
-        interactionProfileId: "default",
-      },
-    })
-    await ctx.store.append({
-      aggregateId,
-      type: "tool.input.completed",
-      version: 1,
-      timestamp: 10,
-      actor: "agent",
-      sessionId,
-      payload: {
-        toolUseId,
-        toolName: "subagent",
-        input: { persona: "reviewer-elegance", description: "Locate runtime UI command seam" },
-        inputBytes: 1,
-        inputSha256: "input-sha",
-        inputPreview: "reviewer",
-        executionMode: "background",
-        traceKind: "subagent",
-        childHasOwnViewport: false,
-        modelRequestId,
-      },
-    })
-    await ctx.store.append({
-      aggregateId,
-      type: "child_run.created",
-      version: 1,
-      timestamp: 11,
-      actor: "flywheel",
-      sessionId,
-      payload: {
-        childRunId,
-        kind: "subagent",
-        toolUseId,
-        modelRequestId,
-        agentType: "reviewer-elegance",
-        description: "Locate runtime UI command seam",
-        model: "test-model",
-        maxTurns: 4,
-        tools: ["read", "search"],
-      },
-    })
-    await ctx.store.append({
-      aggregateId,
-      type: "subagent.prompted",
-      version: 3,
-      timestamp: 12,
-      actor: "flywheel",
-      sessionId,
-      payload: {
-        childRunId,
-        prompt: "Find the seam",
-        task: "You are a reviewer",
-        toolNames: ["read", "search"],
-      },
-    })
-
-    // A new process would observe the old owner as dead. Remove this test
-    // process's lock to reproduce that cold-start boundary.
-    removeOwnerPid(sessionId, ctx.baseDir)
-
-    const supervisor = createRuntimeSupervisor({
-      ...supervisorBaseDeps(ctx),
-      sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store) }),
-    })
-
-    expect(await supervisor.activateSession(sessionId)).toBe(true)
-    expect(await supervisor.activateSession(sessionId)).toBe(true)
-
-    const runs = loadSubagentRunsFromEvents(ctx.store.read({ aggregateId, types: SUBAGENT_RUN_FACT_TYPES }))
-    expect(runs).toHaveLength(1)
-    expect(runs[0]).toMatchObject({
-      childRunId,
-      status: "interrupted",
-      interruptionReason: "runtime_restarted",
-    })
-    expect(ctx.store.read({ aggregateId, types: ["subagent.interrupted"] })).toHaveLength(1)
-    const recoveryId = runs[0]?.recoveryId
-    if (!recoveryId) throw new Error("interrupted run has no recoveryId")
-
-    const tools = loadToolExecutionTimelineFromEvents(ctx.store.read({ aggregateId, types: TOOL_EXECUTION_FACT_TYPES }))
-    expect(tools).toHaveLength(1)
-    expect(tools[0]).toMatchObject({ toolUseId, status: "interrupted" })
-
-    const conversationId = await chatConversationId(sessionId)
-    if (!conversationId) throw new Error(`no conversationId for ${sessionId}`)
-    const tree = await openExistingTree({ conversationId, sessionId, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store) })
-    const recovery = (await tree.getBranch()).at(-1)
-    tree.dispose()
-    expect(recovery?.kind).toBe("message")
-    if (recovery?.kind !== "message" || recovery.message.kind !== "user") throw new Error("missing recovery turn")
-    expect(recovery.id).toBe(`subagent-recovery:${recoveryId}`)
-    expect(recovery.message.origin).toBe("system")
-    expect(recovery.message.content).toContain("<runtime_recovery>")
-    expect(recovery.message.content).not.toContain("<recovery_id>")
-    expect(recovery.message.content).toContain("Locate runtime UI command seam")
-    expect(recovery.message.content).toContain("None of these subagents is running")
-    expect(recovery.message.content).toContain("launch a new subagent")
-    expect(recovery.message.content).toContain("Do not call process with { action: \"wait\" }")
-
-    const blocks = ctx.sessionStore.get(sessionId)?.outputBlocks() ?? []
-    const group = blocks.find((block) => block.kind === "agentGroup")
-    expect(group?.kind).toBe("agentGroup")
-    if (group?.kind === "agentGroup") expect(group.status).toBe("interrupted")
-    expect(blocks.some((block) => block.kind === "userMessage" && block.content.includes("runtime_recovery"))).toBe(false)
 
     await supervisor.disposeAll()
   })

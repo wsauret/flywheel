@@ -232,7 +232,7 @@ function projectAnthropicMessages(
 }
 
 function convertAnthropicMessage(
-  message: Extract<ConversationMessage, { kind: "user" | "assistant" | "compactionSummary" }>,
+  message: Extract<ConversationMessage, { kind: "user" | "assistant" }>,
   options: AnthropicMessagesConversionOptions,
   wireIds: ReadonlyMap<string, string>,
 ): AnthropicMessage | undefined {

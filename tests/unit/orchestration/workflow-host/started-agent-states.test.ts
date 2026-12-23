@@ -175,7 +175,7 @@ describe("started agent states", () => {
     const first = await tree.getEntry(await f.call(tree, "first"))
     if (!first) throw new Error("Expected the first call")
     const append = (entries: readonly unknown[]) => f.store.append({
-      aggregateId: "conversation:conv-0", type: "chat.entries.appended", version: 1, timestamp: Date.now(), actor: "flywheel", sessionId: "s",
+      aggregateId: "conversation:conv-0", type: "chat.entries.appended", version: 3, timestamp: Date.now(), actor: "flywheel", sessionId: "s",
       payload: { conversationId: "conv-0", entries },
     })
     const assistant = (id: string, parentId: string | null, toolUseId: string) => ({

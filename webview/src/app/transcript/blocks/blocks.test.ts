@@ -53,7 +53,7 @@ test("advice and failed file changes expose no body unless actual evidence lande
     fileChangeKind: "create",
     proposedDiff: { files: [] },
     content: "stale raw body",
-    diffOmission: { kind: "aggregate", omittedLines: 12 },
+    contentOmittedLines: 12,
   }
   // Each row renders opened, so a body that the row offers shows at once.
   const advised = rendered.renderBlock(entry, { streaming: { previewCheck: "Expected a closing brace" } })

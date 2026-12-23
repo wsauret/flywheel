@@ -31,10 +31,9 @@ const RE_INPUT_VALIDATION = /^<tool_use_error>InputValidationError:\s*(.+?)<\/to
 const RE_RUNTIME_INPUT_VALIDATION = /^[^\n]+ failed due to the following issues?:\n([\s\S]*?)\nThe tool was not executed\./i;
 const RE_TOOL_USE_ERROR = /^<tool_use_error>(.+?)<\/tool_use_error>$/s;
 const RE_NO_SUCH_TOOL = /^Error: No such tool available:\s*(.+)$/;
-// Real dispatch + bash-guard messages whose actionable point is buried after a generic
+// Real dispatch messages whose actionable point is buried after a generic
 // preamble, so first-sentence distillation would truncate away the part that matters.
 const RE_UNKNOWN_TOOL = /^Unknown tool '([^']+)'/;
-const RE_BASH_INTERCEPT = /Use the `(\w+)` tool instead/;
 const RE_SENSITIVE_EDIT = /^Claude requested permissions to edit (.+?) which is a sensitive file/;
 const RE_SENSITIVE_WRITE = /^Claude requested permissions to write to (.+?) which is a sensitive file/;
 const RE_SENSITIVE_READ = /^Claude requested permissions to read from (.+?) which is a sensitive file/;
@@ -108,9 +107,6 @@ export function launderToolError(text: string): string {
   match = rawError.match(RE_UNKNOWN_TOOL);
   if (match) return `Unknown tool '${match[1]}'`;
 
-  match = rawError.match(RE_BASH_INTERCEPT);
-  if (match) return `Use the ${match[1]} tool instead`;
-
   match = rawError.match(RE_SENSITIVE_EDIT);
   if (match) return `Edit rejected: ${match[1]} is a protected file`;
 
@@ -127,7 +123,6 @@ export function launderToolError(text: string): string {
 }
 
 const SUBAGENT_PROVIDER_FAILURE = /^Subagent '[^']+'(?: \([^)]*\))? failed:\s*([\s\S]+)$/;
-const RUNNER_GUIDANCE = /\s+The runner exited before producing a result;[\s\S]*$/;
 const TOKEN_BUDGET = /requested up to\s+(\d+)\s+tokens, but can only afford\s+(\d+)/i;
 const CREDIT_URL = /https:\/\/[^\s]+\/settings\/credits/i;
 const FORMATTED_API_FAILURE = /^(?:Authentication failed|Account confirmation required|Out of credits|Rate limited|Model not available|Model context limit|Provider rejected the request|Model request failed)\b/i;
@@ -138,7 +133,7 @@ const FORMATTED_API_FAILURE = /^(?:Authentication failed|Account confirmation re
 export function formatAgentFailureDisplay(rawError: string): AgentFailureDisplay {
   const failure = withoutInputNotes(rawError);
   const providerMatch = failure.match(SUBAGENT_PROVIDER_FAILURE);
-  const cause = providerMatch?.[1]?.replace(RUNNER_GUIDANCE, "").trim() ?? failure;
+  const cause = providerMatch?.[1]?.trim() ?? failure;
   if (providerMatch && FORMATTED_API_FAILURE.test(cause)) {
     const copy = classifyApiError(cause);
     const tokenBudget = cause.match(TOKEN_BUDGET);

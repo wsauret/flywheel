@@ -60,7 +60,7 @@ export async function deliverSessionInput(
     origin: producerOrigin(input.producer),
     hop: producer?.hop ?? 0,
     self: producer?.sessionId === recipientSessionId,
-    ...(producer?.envelope ? { relation: producer.envelope.relation } : {}),
+    ...(producer ? { relation: producer.envelope.relation } : {}),
   })
   const record = (outcome: DeliveryOutcome): DeliveryOutcome => {
     log.debug("session input delivery decided", {
@@ -70,7 +70,7 @@ export async function deliverSessionInput(
       ...(outcome.status === "delivered" ? { startsTurn: outcome.startsTurn } : { reason: outcome.reason }),
       bytes: Buffer.byteLength(input.text),
       hop: producer?.hop ?? 0,
-      waits: producer?.envelope?.waits ?? false,
+      waits: producer?.envelope.waits ?? false,
     })
     return outcome
   }
@@ -175,7 +175,7 @@ export async function deliverWorkflowInput(deps: SessionInputDeliveryDeps, workf
   if (targets && !direction) throw new Error("Only the launching parent can address workflow direction")
   const decide = (state: RecipientState): DeliveryOutcome => messageDisposition({
     state, origin: producerOrigin(input.producer), hop: producer?.hop ?? 0, self: false,
-    ...(parent ? { relation: "parent" } : producer?.envelope ? { relation: producer.envelope.relation } : {}),
+    ...(parent ? { relation: "parent" } : producer ? { relation: producer.envelope.relation } : {}),
   })
   const before = decide(await readWorkflowRecipientState(deps, workflowId))
   if (before.status === "refused") return before

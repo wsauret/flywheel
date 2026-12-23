@@ -5,7 +5,6 @@ import type { ToolAction } from "../../../definitions/workflow/workflow-types.js
 export type { ToolPresentation } from "../../events/output-blocks.js";
 
 export type ToolDiffInfo = {
-  diff?: string;
   content?: string;
   filetype?: string;
 };
@@ -123,7 +122,7 @@ interface ToolDisplayBase {
   /** Model control plumbing: such a call never renders in the user
    *  transcript, regardless of result. A predicate hides only the calls
    *  whose input it names, so a tool can show its consequential actions. */
-  hiddenFromTranscript?: boolean | ((input: ToolInput) => boolean);
+  hiddenFromTranscript?: (input: ToolInput) => boolean;
   /** A completed row's body is the recorded execution-output tail whenever one
    *  was recorded, not the model-facing result text. */
   resultContentFromExecutionOutput?: boolean;

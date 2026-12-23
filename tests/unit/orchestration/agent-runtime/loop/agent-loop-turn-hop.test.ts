@@ -59,13 +59,13 @@ function resumedHop(history: readonly ConversationMessage[]): number {
   return trackTurnHop(() => history).current()
 }
 
-function fromSession(sessionId: string, hop: number, toolUseId = `${sessionId}-call`): SessionInputProducer {
-  return { kind: "session", sessionId, conversationId: `${sessionId}-conversation`, toolUseId, hop }
-}
-
 /** A message from `sessionId` with the envelope that names its relation to the reader. */
 function related(relation: SessionRelation, sessionId: string, hop: number, toolUseId: string): SessionInputProducer {
-  return { ...fromSession(sessionId, hop, toolUseId), envelope: { name: sessionId, relation, waits: false } }
+  return { kind: "session", sessionId, conversationId: `${sessionId}-conversation`, toolUseId, hop, envelope: { name: sessionId, relation, waits: false } }
+}
+
+function fromSession(sessionId: string, hop: number, toolUseId = `${sessionId}-call`): SessionInputProducer {
+  return related("other", sessionId, hop, toolUseId)
 }
 
 /** The history of one session and the hop that its loop holds. */
@@ -159,7 +159,7 @@ test("a loop that resumes a turn cut mid-turn keeps the hop of the turn that it 
   ])).toBe(3)
   // An unsolicited message that the turn read raised its hop.
   const raised: ConversationMessage[] = [...woken, { kind: "user", content: "more", producer: fromSession("b", 4) }, probeCall("step-2"), result("step-2")]
-  expect(await hopOfResumedTurn(raised)).toBe(4)
+  expect(await hopOfResumedTurn(raised)).toBe(5)
   // A reply to the turn's own wait leaves the hop.
   expect(await hopOfResumedTurn([
     ...woken,
@@ -180,9 +180,9 @@ test("a session message that a running turn reads raises the hop of what the tur
   expect(hop.current()).toBe(0)
   // A reply that reaches the running turn is part of the chain the turn continues.
   hop.observe(messageInput({ text: "reply", producer: fromSession("b", 3) }, { origin: "session" }), false)
-  expect(hop.current()).toBe(3)
+  expect(hop.current()).toBe(4)
   hop.observe(messageInput({ text: "older chain", producer: fromSession("c", 1) }, { origin: "session" }), false)
-  expect(hop.current()).toBe(3)
+  expect(hop.current()).toBe(4)
   hop.observe(messageInput({ text: "go on", producer: { kind: "human" } }, { origin: "human" }), false)
   expect(hop.current()).toBe(0)
   // The turn answers, and a message from another session wakes the next one.
@@ -198,7 +198,7 @@ test("a session message that a running turn reads raises the hop of what the tur
 test("a person's Resume after an interrupt cut a turn that read a session message keeps the hop that a resumed loop reads", () => {
   // An interrupt cut the next model request after the turn read the message,
   // so the message is the first of the inputs that end the history.
-  for (const [read, expected] of [[0, 4], [5, 5]] as const) {
+  for (const [read, expected] of [[0, 4], [5, 6]] as const) {
     const woke = fromSession("a", 3)
     const history: ConversationMessage[] = [{ kind: "user", content: "count", producer: woke }]
     const hop = trackTurnHop(() => history)
@@ -249,7 +249,7 @@ test("a peer's message that a turn waiting on background work reads raises the h
   expect(resumedHop(reader.history)).toBe(1)
 })
 
-test("a parent that talks with its children while it waits on them keeps its hop, and a message with no envelope keeps the hop of the message", () => {
+test("a parent that talks with its children while it waits on them keeps its hop", () => {
   const parent = answeredWhileWorkRuns()
   readMessage(parent, related("other", "peer", 2, "peer-1"))
   expect(parent.hop.current()).toBe(3)
@@ -260,8 +260,6 @@ test("a parent that talks with its children while it waits on them keeps its hop
   expect(child.current()).toBe(3)
   readMessage(parent, related("child", "child", child.current(), "report"))
   expect(parent.hop.current()).toBe(3)
-  readMessage(parent, fromSession("old", 4, "old-1"))
-  expect(parent.hop.current()).toBe(4)
 })
 
 test("a reply that answers the reader's own wait leaves the hop, and a later message from the same session raises it", () => {
@@ -284,13 +282,13 @@ test("a reply that answers the reader's own wait leaves the hop, and a later mes
   const unsolicited = fromSession("b", 3, "reply-2")
   history.push(from(unsolicited))
   hop.observe(messageInput({ text: "more", producer: unsolicited }, { origin: "session" }), false)
-  expect(hop.current()).toBe(3)
+  expect(hop.current()).toBe(4)
   // A message sent without a wait solicits nothing.
   history.push(ask("ask-2", "c"), answered("ask-2"))
   const notAwaited = fromSession("c", 4, "reply-3")
   history.push(from(notAwaited))
   hop.observe(messageInput({ text: "an answer", producer: notAwaited }, { origin: "session" }), false)
-  expect(hop.current()).toBe(4)
+  expect(hop.current()).toBe(5)
 })
 
 test("a child that asks its idle parent six questions in one run and waits for each answer wakes it at hop 0 every time", async () => {
@@ -368,7 +366,7 @@ test("a child that asks its idle parent six questions in one run and waits for e
   expect(notices).toEqual([])
 })
 
-test("a running chat that wakes an idle peer each round and reads each reply mid-turn reaches the wake limit at hop 5", async () => {
+test("a running chat that wakes an idle peer each round and reads each reply mid-turn reaches the wake limit after three rounds", async () => {
   const root = makeTmpDir()
   const { deps, store } = makeDepsWithStore(root)
   const manager = createSessionManager(deps)
@@ -419,9 +417,10 @@ test("a running chat that wakes an idle peer each round and reads each reply mid
   } finally {
     unregister()
   }
-  expect(hops).toEqual([0, 1, 2, 3, 4, 5])
-  const wakes: DeliveryOutcome[] = Array.from({ length: 5 }, () => ({ status: "delivered", startsTurn: true }))
-  expect(outcomes).toEqual([...wakes, { status: "held", reason: "wake_limit" }])
+  // Each round raises the hop twice: as the message wakes the peer, and as its reply reaches the sender.
+  expect(hops).toEqual([0, 2, 4, 6, 6, 6])
+  const outcome = (count: number, value: DeliveryOutcome) => Array.from({ length: count }, () => value)
+  expect(outcomes).toEqual([...outcome(3, { status: "delivered", startsTurn: true }), ...outcome(3, { status: "held", reason: "wake_limit" })])
 })
 
 test("two chats that wait on their background work and message each other reach the wake limit at hop 5, and a child still reaches its waiting parent", async () => {

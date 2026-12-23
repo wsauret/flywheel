@@ -287,14 +287,14 @@ describe.each(surfaces)("event read surface contract: %s", (_surface, open) => {
     const damaged = { ...reference, bytes: reference.bytes + 1 }
     const toolResult = store.append({
       ...fact("tool.result.recorded", { toolUseId: "t", outcome: "ok", parentToolUseId: "p", content: reference, details: { displayContent: { text: readView.reference, startLine: 1 } } }),
-      version: 2, contentRows: [result.row, readView.row],
+      version: 4, contentRows: [result.row, readView.row],
     })
     const searchResult = store.append({
       ...fact("tool.result.recorded", { toolUseId: "u", outcome: "ok", parentToolUseId: "p", content: damaged, details: { displayContent: searchView.reference } }),
-      version: 2, contentRows: [searchView.row],
+      version: 4, contentRows: [searchView.row],
     })
-    const executionOutput = store.append({ ...fact("tool.execution_output.recorded", { toolUseId: "t", output: output.reference }), version: 2, contentRows: [output.row] })
-    const missingOutput = store.append({ ...fact("tool.execution_output.recorded", { toolUseId: "u", output: missing }), version: 2 })
+    const executionOutput = store.append({ ...fact("tool.execution_output.recorded", { toolUseId: "t", output: output.reference }), version: 4, contentRows: [output.row] })
+    const missingOutput = store.append({ ...fact("tool.execution_output.recorded", { toolUseId: "u", output: missing }), version: 4 })
     const chat = store.append({
       ...fact("chat.entries.appended", { conversationId: "c", entries: [{ kind: "message", id: "e", parentId: null, message: { kind: "toolResult", toolUseId: "t", content: [{ type: "text_reference", ...chatOutput.reference }] } }] }),
       version: 3, contentRows: [chatOutput.row],

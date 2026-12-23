@@ -155,8 +155,8 @@ describe("SessionTranscriptProjection restore", () => {
       const tree = await openExistingTree({ ...ids, store })
       const fact = (sessionId: string, type: string, version: number, actor: string, payload: EventStoreAppend["payload"]): EventStoreAppend =>
         ({ aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), type, version, actor, payload })
-      const toolInput = (sessionId: string, toolUseId: string, toolName: string, input: { readonly [key: string]: unknown }) => fact(sessionId, "tool.input.completed", 1, "agent", {
-        toolUseId, toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+      const toolInput = (sessionId: string, toolUseId: string, toolName: string, input: { readonly [key: string]: unknown }) => fact(sessionId, "tool.input.completed", 2, "agent", {
+        toolUseId, providerCallId: toolUseId, providerToolName: toolName, modelRequestId: "request-1", toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       })
       const input = { kind: "dispatch", persona: "explorer", description: "Read files" }
       /** A dispatch of a child that runs one operation, as its call, result, and facts. */
@@ -337,10 +337,10 @@ describe("SessionTranscriptProjection restore", () => {
           { kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "replies" in kind ? replies(`result ${id}`) : body(`result ${id}`) }], ...("isError" in kind ? { isError: true } : {}) },
         ])
         if (ack.kind !== "committed") throw ack.cause
-        appendSessionFact(ids.sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
-          toolUseId: id, toolName: kind.name, input: kind.input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+        appendSessionFact(ids.sessionId, { type: "tool.input.completed", version: 2, actor: "agent", payload: {
+          toolUseId: id, providerCallId: id, providerToolName: kind.name, modelRequestId: "request-1", toolName: kind.name, input: kind.input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
         } })
-        if ("output" in kind) record({ type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, output: body(`output ${id}`) } })
+        if ("output" in kind) record({ type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, output: body(`output ${id}`) } })
         // A display text has fewer lines than the model text it replaces.
         const display = body(`display ${id}`, Math.ceil(bodyBytes / 20))
         if ("display" in kind) record({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, outcome: "ok", details: { displayContent: kind.display === "read" ? { text: display, startLine: 1 } : display } } })

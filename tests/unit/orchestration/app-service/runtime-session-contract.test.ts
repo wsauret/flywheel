@@ -56,11 +56,11 @@ describe("runtime session protocol contract", () => {
     const stepTree = await tryOpenConversationTree({ conversationId: child.conversationId, sessionId: childId, store: reader, writer })
     if (!stepTree) throw new Error("Missing member conversation")
     try {
-      const input = { workflow_definition_id: "work", summary: "Work", description: "Work" }
+      const input = { source: { kind: "path", path: "work.workflow.yaml" }, summary: "Work", description: "Work" }
       const evidence = contentEvidence(JSON.stringify(input))
       await writer.append({
-        aggregateId: "session:parent", sessionId: "parent", type: "tool.input.completed", version: 1, actor: "agent", timestamp: 1,
-        payload: { toolUseId: "launch", toolName: "workflow", input, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
+        aggregateId: "session:parent", sessionId: "parent", type: "tool.input.completed", version: 2, actor: "agent", timestamp: 1,
+        payload: { toolUseId: "launch", providerCallId: "launch", providerToolName: "workflow", toolName: "workflow", input, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
       })
       await client.query({ type: "sessionDetailSnapshot", sessionIds: ["parent", childId] })
       expect((await client.query({ type: "snapshot" })).rows.map((row) => row.id)).toEqual(["parent"])

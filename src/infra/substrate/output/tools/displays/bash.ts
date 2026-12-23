@@ -1,12 +1,9 @@
 import { createPresentationTextSanitizer, sanitizePresentationBody, sanitizePresentationText } from "../../control-characters.js";
-import { shellDetail, ShellDetailStream, type ShellDetailStep, type ToolInput } from "../detail-helpers.js";
+import { shellDetail, ShellDetailStream, type ShellDetailStep } from "../detail-helpers.js";
 import { normalizeShellSummary, streamingShellSummary } from "../shell-summary.js";
 import type { StreamingRowDerivation, ToolDisplay } from "../types.js";
 
 const SCRIPT_RUNNER = "bash ";
-
-// Recorded tool inputs used `edits` before the mutation contract. Remove this conversion after 2027-04-15.
-const declaresMutation = (input: ToolInput): boolean => (input.mutates ?? input.edits) === true;
 
 /** The row of a streaming command. Only the text that a delta adds is
  *  shortened, scanned, and sanitized, so the visible command grows by each
@@ -112,7 +109,7 @@ export const bashDisplay: ToolDisplay = {
     presentationFields: ["summary", "mutates", "command"],
     row: streamingShellRow,
   },
-  declaresMutation,
+  declaresMutation: (input) => input.mutates === true,
   /** Names a call by its command, and by the summary its agent wrote beside
    *  it (PI-INTERACTION-198). A call with a summary and no command yet
    *  presents already, so its closed row shows the summary first. */

@@ -13,6 +13,8 @@ import { subagentsModule } from "../../../../../src/orchestration/modules/subage
 import { TreeBlockProjection } from "../../../../../src/orchestration/session/conversation/transcript/conversation-block-projection.js"
 import type { MessageEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
 import { entriesVisited } from "../../../../helpers/entries-visited.js"
+import { childRunCreated } from "../../../../helpers/subagent-runs.js"
+import { buildSubagentCompleted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
 import type { ToolHistorySummary } from "../../../../../src/orchestration/module-contract/module-seams.js"
 
@@ -30,46 +32,18 @@ afterEach(() => {
 function append(fact: Omit<EventStoreAppend, "aggregateId" | "sessionId" | "timestamp">): void {
   store.append({ ...fact, aggregateId: `session:${sessionId}`, sessionId, timestamp: 10 })
 }
-function created(id: string): void {
-  append({ type: "child_run.created", version: 1, actor: "flywheel", payload: {
-    childRunId: id, kind: "subagent", toolUseId: id, agentType: "explorer", description: "Read history",
-    model: "test-model", effort: "medium", maxTurns: 3, tools: ["read"],
-  } })
+/** Runs child session `child` under the call `child`. */
+function created(): void {
+  append({ type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId: "child", lastUpdated: "2026-01-01T00:00:00.000Z" } })
+  appendRun("child", sessionId, { childRunId: "child", toolUseId: "child" })
 }
-function appendV2Created(childSessionId: string, parentSessionId: string, run = { childRunId: "run-1", toolUseId: "toolu_v2" }, conversationId = "child-conversation"): void {
+function settleChild(run: Omit<Parameters<typeof buildSubagentCompleted>[0], "childRunId" | "durationMs">): void {
+  store.append({ ...buildSubagentCompleted({ childRunId: "child", durationMs: 25, ...run }), aggregateId: "session:child", sessionId: "child", timestamp: 10 })
+}
+function appendRun(childSessionId: string, parentSessionId: string, run = { childRunId: "run-1", toolUseId: "toolu_run" }, conversationId = "child-conversation"): void {
   store.append({
-    aggregateId: `session:${childSessionId}`,
-    sessionId: childSessionId,
-    type: "child_run.created",
-    version: 4,
-    actor: "flywheel",
-    timestamp: 10,
-    payload: {
-      childSessionId,
-      childRunId: run.childRunId,
-      conversationId,
-      parentSessionId,
-      parentConversationId: "parent-conversation",
-      parentToolCallId: run.toolUseId,
-      persona: { name: "explorer", kind: "persona" },
-      capabilityGrant: {
-        operation: "subagent",
-        required: [],
-        capabilities: [],
-        moduleIds: [],
-        requireWorkflowConfirmation: false,
-        workflowsMode: "off",
-        identity: "grant",
-      },
-      admittedModuleIds: [],
-      skillsRevision: 1,
-      model: "test-model",
-      tools: ["read"],
-      executionCwd: "/scratch",
-      budget: { maxTurns: 3, maxTokens: 1000 },
-      parentDepth: 0,
-      description: "Read history",
-    },
+    ...childRunCreated({ childSessionId, childRunId: run.childRunId, conversationId, parentSessionId, parentToolCallId: run.toolUseId, description: "Read history" }),
+    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, timestamp: 10,
   })
 }
 
@@ -78,8 +52,8 @@ function summaryReader(id = sessionId) {
 }
 function appendReadCall(childSessionId: string, toolUseId: string): void {
   store.append({
-    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: 10,
-    payload: { toolUseId, toolName: "read", input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: 10,
+    payload: { toolUseId, providerCallId: toolUseId, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
   })
 }
 /** Links child `index` of `parent`, run by the call `toolu_<index>`, with one read call in its history. */
@@ -89,7 +63,7 @@ function linkMeasuredChild(parent: string, index: number): string {
     aggregateId: `session:${parent}`, sessionId: parent, type: "session.child.linked", version: 1, actor: "flywheel", timestamp: 9,
     payload: { childSessionId, lastUpdated: "2026-01-01T00:00:00.000Z" },
   })
-  appendV2Created(childSessionId, parent, { childRunId: `${parent}-run-${index}`, toolUseId: `toolu_${index}` }, `${childSessionId}-conversation`)
+  appendRun(childSessionId, parent, { childRunId: `${parent}-run-${index}`, toolUseId: `toolu_${index}` }, `${childSessionId}-conversation`)
   appendReadCall(childSessionId, `${childSessionId}-read`)
   return childSessionId
 }
@@ -97,26 +71,23 @@ function linkMeasuredChild(parent: string, index: number): string {
 test("disabled Subagents retains its historical reader, skips idle reads and keeps its ordered migration", async () => {
   const catalog = [subagentsModule]
   expect(composeFirstPartyModules(catalog, ["subagents"]).enabledModuleIds).not.toContain("subagents")
-  created("child")
+  created()
   const counter = countStateRequests(asAsyncEventReadSurface(store))
   const reader = createSessionToolSummaryReader(counter.reader, sessionId, catalog)
   const first = await reader.replay()
   expect(first.summaries.get("child")).toEqual({
-    toolUseId: "child", status: "active", ownsSettlement: true, totalToolCount: 0, agentType: "explorer", model: "test-model medium", description: "Read history",
+    toolUseId: "child", status: "active", ownsSettlement: true, totalToolCount: 0, duration: 0, agentType: "explorer", model: "test-model", description: "Read history", linkUri: "flywheel://session/child",
   })
   counter.take()
   for (let block = 0; block < 5; block += 1) await reader.replay()
   expect(counter.take().filter((request) => request.method === "readPage")).toEqual([])
 
-  append({ type: "subagent.completed", version: 1, actor: "flywheel", payload: {
-    childRunId: "child", status: "completed", isError: false, durationMs: 25, totalTokens: 30, toolUses: 2,
-    resultBytes: 4, resultSha256: "sha", resultPreview: "done",
-  } })
+  settleChild({ status: "completed", isError: false, content: "done", totalTokens: 30, toolUses: 2 })
   const completed = await reader.replay()
   expect(completed.position).toBeGreaterThan(first.position)
   expect(completed.summaries.get("child")).toEqual({
     toolUseId: "child", status: "completed", ownsSettlement: true, totalToolCount: 2,
-    duration: 25, totalTokens: 30, agentType: "explorer", model: "test-model medium", description: "Read history",
+    duration: 25, totalTokens: 30, agentType: "explorer", model: "test-model", description: "Read history", linkUri: "flywheel://session/child",
   })
   expect((await reader.replay()).summaries.get("child")).toBe(completed.summaries.get("child"))
 })
@@ -126,14 +97,12 @@ test.each([
   ["cancelled", "cancelled", true],
   ["interrupted", "interrupted", true],
 ] as const)("retained %s facts preserve %s status and result settlement ownership", async (status, expected, ownsSettlement) => {
-  created("child")
-  if (status === "interrupted") append({ type: "subagent.interrupted", version: 1, actor: "flywheel", payload: {
-    childRunId: "child", reason: "runtime_restarted", recoveryId: "recovery",
-  } })
-  else append({ type: "subagent.completed", version: 1, actor: "flywheel", payload: {
-    childRunId: "child", status, isError: status === "failed", durationMs: 25,
-    resultBytes: 16, resultSha256: "sha", resultPreview: "Provider refused",
-  } })
+  created()
+  if (status === "interrupted") store.append({
+    type: "subagent.interrupted", version: 1, actor: "flywheel", aggregateId: "session:child", sessionId: "child", timestamp: 10,
+    payload: { childRunId: "child", reason: "runtime_restarted", recoveryId: "recovery" },
+  })
+  else settleChild({ status, isError: status === "failed", content: "Provider refused" })
   const summary = (await summaryReader().replay()).summaries.get("child")
   expect(summary).toMatchObject({ status: expected, ownsSettlement })
   if (status === "failed") expect(summary).toMatchObject({ failure: { message: "Provider refused" } })
@@ -149,8 +118,8 @@ test("a replay reads no child's history, and each measured child's history is re
   for (let index = 0; index < children; index += 1) {
     const childSessionId = linkMeasuredChild(parent, index)
     store.append({
-      aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 4, actor: "flywheel", timestamp: 11,
-      payload: { childRunId: `${parent}-run-${index}`, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 2, result: "r", resultBytes: 1, resultSha256: "sha", resultPreview: "r" },
+      aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 6, actor: "flywheel", timestamp: 11,
+      payload: { childRunId: `${parent}-run-${index}`, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 2, result: "r", resultBytes: 1, resultSha256: "sha", resultPreview: "r", publications: [] },
     })
   }
   const counter = countStateRequests(asAsyncEventReadSurface(store))
@@ -193,8 +162,8 @@ test("a change costs the same requests, facts, aggregate ids, and members whatev
   // scan of every run, or a reread of a child's whole history made each
   // change cost more as a chat's subagents grew and worked.
   const local = asAsyncEventReadSurface(store)
-  const childFact = (childSessionId: string, type: string, payload: EventStoreAppend["payload"], actor = "flywheel") => store.append({
-    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type, version: 1, actor, timestamp: 10, payload,
+  const childFact = (childSessionId: string, type: string, payload: EventStoreAppend["payload"], version = 1) => store.append({
+    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type, version, actor: "flywheel", timestamp: 10, payload,
   })
   async function changeCost(children: number, history: number) {
     const parent = `parent-${children}-${history}`
@@ -219,7 +188,7 @@ test("a change costs the same requests, facts, aggregate ids, and members whatev
     const changed = `${parent}-child-0`
     appendReadCall(changed, `${changed}-read-${history}`)
     store.append({
-      aggregateId: `conversation:${changed}-conversation`, sessionId: changed, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 11,
+      aggregateId: `conversation:${changed}-conversation`, sessionId: changed, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 11,
       payload: { conversationId: `${changed}-conversation`, entries: [{ kind: "message", id: "u-1", parentId: null, timestamp: "2026-01-01T00:00:00.000Z", message: { kind: "user", content: "continue" } }] },
     })
     let measured: ToolHistorySummary[] = []
@@ -247,20 +216,20 @@ test("a change costs the same requests, facts, aggregate ids, and members whatev
   async function resumeCost(attempts: number) {
     const parent = `resume-parent-${attempts}`
     const childSessionId = `${parent}-child`
-    const parentFact = (type: string, payload: EventStoreAppend["payload"], actor = "flywheel") => store.append({
-      aggregateId: `session:${parent}`, sessionId: parent, type, version: 1, actor, timestamp: 10, payload,
+    const parentFact = (type: string, payload: EventStoreAppend["payload"], version = 1, actor = "flywheel") => store.append({
+      aggregateId: `session:${parent}`, sessionId: parent, type, version, actor, timestamp: 10, payload,
     })
     parentFact("session.child.linked", { childSessionId, lastUpdated: "2026-01-01T00:00:00.000Z" })
     const attempt = (index: number) => {
       const childRunId = `${parent}-run-${index}`
       const resume = `resume-${index}`
       if (index > 0) parentFact("tool.input.completed", {
-        toolUseId: resume, toolName: "process", input: { action: "resume", process_id: childSessionId }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
+        toolUseId: resume, providerCallId: resume, providerToolName: "process", modelRequestId: "request-1", toolName: "process", input: { action: "resume", process_id: childSessionId }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
         executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
-      }, "agent")
-      appendV2Created(childSessionId, parent, { childRunId, toolUseId: "dispatch" }, `${childSessionId}-conversation`)
-      if (index > 0) parentFact("tool.result.recorded", { toolUseId: resume, outcome: "ok", contentPreview: JSON.stringify({ status: "resumed", session_id: childSessionId, id: childRunId }) })
-      childFact(childSessionId, "subagent.completed", { childRunId, status: "failed", isError: true, durationMs: 10, totalTokens: 20, toolUses: 1, resultBytes: 1, resultSha256: "sha", resultPreview: "r" })
+      }, 2, "agent")
+      appendRun(childSessionId, parent, { childRunId, toolUseId: "dispatch" }, `${childSessionId}-conversation`)
+      if (index > 0) parentFact("tool.result.recorded", { toolUseId: resume, outcome: "ok", contentPreview: JSON.stringify({ status: "resumed", session_id: childSessionId, id: childRunId }) }, 3)
+      childFact(childSessionId, "subagent.completed", { childRunId, status: "failed", isError: true, durationMs: 10, totalTokens: 20, toolUses: 1, result: "r", resultBytes: 1, resultSha256: "sha", resultPreview: "r", publications: [] }, 6)
     }
     for (let index = 0; index < attempts; index += 1) attempt(index)
     const counter = countStateRequests(local)
@@ -328,68 +297,38 @@ test("a disposed reader lets the measures it held be dropped, so a later measure
   expect(firstChildFacts("held")).toBe(fullHistory)
 })
 
-test("a v4 partial run keeps its partial status on the summary and owns settlement", async () => {
-  created("child")
-  append({ type: "subagent.completed", version: 4, actor: "flywheel", payload: {
-    childRunId: "child", status: "partial", isError: false, durationMs: 25, totalTokens: 30, toolUses: 2,
-    result: "half done", resultBytes: 9, resultSha256: "sha", resultPreview: "half done",
-  } })
+test("a partial run keeps its partial status on the summary and owns settlement", async () => {
+  created()
+  settleChild({ status: "partial", isError: false, content: "half done", totalTokens: 30, toolUses: 2 })
   const summary = (await summaryReader().replay()).summaries.get("child")
   expect(summary).toMatchObject({ status: "partial", ownsSettlement: true, totalToolCount: 2 })
 })
 
-test("a v5 stopped run keeps its stopped status and owns settlement", async () => {
-  created("child")
-  append({ type: "subagent.completed", version: 6, actor: "flywheel", payload: { publications: [],
-    childRunId: "child", status: "stopped", isError: true, durationMs: 25,
-    result: "stopped", resultBytes: 7, resultSha256: "sha", resultPreview: "stopped",
-  } })
+test("a stopped run keeps its stopped status and owns settlement", async () => {
+  created()
+  settleChild({ status: "stopped", isError: true, content: "stopped" })
   const summary = (await summaryReader().replay()).summaries.get("child")
   expect(summary).toMatchObject({ status: "stopped", ownsSettlement: true })
 })
 
-test("a v4 completed fact, the shape before stopped existed, still reads as written", async () => {
-  // Conversion note: v4 rows stay readable as written; remove this shape test
-  // together with the v4 reader no earlier than 2027-03-22.
-  created("child")
-  append({ type: "subagent.completed", version: 4, actor: "flywheel", payload: {
-    childRunId: "child", status: "cancelled", isError: false, durationMs: 25,
-    result: "canceled", resultBytes: 8, resultSha256: "sha", resultPreview: "canceled",
-  } })
-  const summary = (await summaryReader().replay()).summaries.get("child")
-  expect(summary).toMatchObject({ status: "cancelled", ownsSettlement: true })
-})
-
-test("a v3 completed fact, the shape before partial existed, still reads as completed", async () => {
-  // Conversion note: v3 rows stay readable as written; remove this shape test
-  // together with the v3 reader no earlier than 2027-03-21.
-  created("child")
-  append({ type: "subagent.completed", version: 3, actor: "flywheel", payload: {
-    childRunId: "child", status: "completed", isError: false, durationMs: 25, totalTokens: 30, toolUses: 2,
-    result: "done", resultBytes: 4, resultSha256: "sha", resultPreview: "done",
-  } })
-  const summary = (await summaryReader().replay()).summaries.get("child")
-  expect(summary).toMatchObject({ status: "completed", ownsSettlement: true })
-})
-
-test.each(["toolu_retry", "toolu_first"])("a v2 attempt under %s links the child to its parent card and counts each run once", async (nextToolUseId) => {
+test.each(["toolu_retry", "toolu_first"])("an attempt under %s links the child to its parent card and counts each run once", async (nextToolUseId) => {
   const childSessionId = "child-session"
   store.append({
     aggregateId: `session:${sessionId}`, sessionId, type: "session.child.linked", version: 1, actor: "flywheel", timestamp: 9,
     payload: { childSessionId, lastUpdated: "2026-01-01T00:00:00.000Z" },
   })
   const settle = (childRunId: string, status: "failed" | "completed", stats: { durationMs: number, totalTokens: number, toolUses: number }) => store.append({
-    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 4, actor: "flywheel", timestamp: 11,
-    payload: { childRunId, status, isError: status === "failed", ...stats, result: "r", resultBytes: 1, resultSha256: "sha", resultPreview: "r" },
+    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 6, actor: "flywheel", timestamp: 11,
+    payload: { childRunId, status, isError: status === "failed", ...stats, result: "r", resultBytes: 1, resultSha256: "sha", resultPreview: "r", publications: [] },
   })
-  appendV2Created(childSessionId, sessionId, { childRunId: "run-1", toolUseId: "toolu_first" })
+  appendRun(childSessionId, sessionId, { childRunId: "run-1", toolUseId: "toolu_first" })
   const reader = summaryReader()
   expect((await reader.replay()).summaries.get("toolu_first")).toMatchObject({
     toolUseId: "toolu_first", linkUri: `flywheel://session/${childSessionId}`,
   })
 
   settle("run-1", "failed", { durationMs: 10, totalTokens: 100, toolUses: 2 })
-  appendV2Created(childSessionId, sessionId, { childRunId: "run-2", toolUseId: nextToolUseId })
+  appendRun(childSessionId, sessionId, { childRunId: "run-2", toolUseId: nextToolUseId })
 
   const running = (await reader.replay()).summaries
   expect(running.get("toolu_first")).toMatchObject({ totalToolCount: 2, totalTokens: 100, duration: 10 })
@@ -404,18 +343,15 @@ test.each(["toolu_retry", "toolu_first"])("a v2 attempt under %s links the child
   expect(settled.get(nextToolUseId)).toMatchObject({ status: "completed", totalToolCount: 5, totalTokens: 150, duration: 30 })
 })
 
-// A parent resumes its child with `process`. The `subagent` shape is the
-// previous call shape, which recorded calls keep: remove it after 2027-04-08.
 test.each([
-  ["model", "failed", "process"],
-  ["model", "partial", "process"],
-  ["model", "cancelled", "subagent"],
-  ["model", "stopped", "process"],
-  ["person", "failed", "none"],
-  ["person-then-model", "partial", "process"],
-  ["delayed-model", "failed", "process"],
-  ["delayed-legacy", "stopped", "subagent"],
-] as const)("a %s Resume from %s (tool: %s) shows the latest failure on the owning card", async (origin, firstStatus, callTool) => {
+  ["model", "failed"],
+  ["model", "partial"],
+  ["model", "cancelled"],
+  ["model", "stopped"],
+  ["person", "failed"],
+  ["person-then-model", "partial"],
+  ["delayed-model", "failed"],
+] as const)("a %s Resume from %s shows the latest failure on the owning card", async (origin, firstStatus) => {
   const childSessionId = "child-session"
   append({ type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId, lastUpdated: "2026-01-01T00:00:00.000Z" } })
   const entries: MessageEntry[] = []
@@ -423,18 +359,16 @@ test.each([
     kind: "message", id: `entry-${entries.length}`, parentId: null, timestamp: "2026-01-01T00:00:00.000Z", message: value,
   })
   const call = (toolUseId: string, kind: "dispatch" | "resume") => {
-    const toolName = kind === "resume" && callTool === "process" ? "process" : "subagent"
-    const input = kind === "dispatch" ? { persona: "explorer", description: "Read history" }
-      : callTool === "process" ? { action: "resume", process_id: childSessionId } : { kind, session_id: childSessionId }
-    append({ type: "tool.input.completed", version: 1, actor: "agent", payload: {
-      toolUseId, toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
+    const toolName = kind === "resume" ? "process" : "subagent"
+    const input = kind === "resume" ? { action: "resume", process_id: childSessionId } : { persona: "explorer", description: "Read history" }
+    append({ type: "tool.input.completed", version: 2, actor: "agent", payload: {
+      toolUseId, providerCallId: toolUseId, providerToolName: toolName, modelRequestId: "request-1", toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     } })
     message({ kind: "assistant", content: [{ type: "tool_use", id: toolUseId, name: toolName, input }] })
   }
-  const acknowledge = (toolUseId: string, childRunId?: string) => {
-    // Legacy accepted Resume acknowledgements have no attempt id.
-    const text = JSON.stringify({ status: "resumed", session_id: childSessionId, ...(childRunId ? { id: childRunId } : {}) })
+  const acknowledge = (toolUseId: string, childRunId: string) => {
+    const text = JSON.stringify({ status: "resumed", session_id: childSessionId, id: childRunId })
     append({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId, outcome: "ok", contentPreview: text } })
     message({ kind: "toolResult", toolUseId, content: [{ type: "text", text }] })
   }
@@ -450,49 +384,45 @@ test.each([
     return { projection, blocks: projection.snapshot() }
   }
   call("dispatch", "dispatch")
-  appendV2Created(childSessionId, sessionId, { childRunId: "run-1", toolUseId: "dispatch" })
+  appendRun(childSessionId, sessionId, { childRunId: "run-1", toolUseId: "dispatch" })
   settle("run-1", firstStatus, "First attempt ended")
   message({ kind: "toolResult", toolUseId: "dispatch", isError: firstStatus !== "partial", content: [{ type: "text", text: "First attempt ended" }] })
   let original = { id: "dispatch", status: firstStatus === "failed" ? "error" : firstStatus, ...(firstStatus === "failed" ? { failure: { message: "First attempt ended" } } : {}) }
   expect((await project()).blocks).toMatchObject([original])
   const model = origin !== "person"
-  const delayed = origin === "delayed-model" || origin === "delayed-legacy"
+  const delayed = origin === "delayed-model"
   if (model && origin !== "person-then-model") call("resume-1", "resume")
-  appendV2Created(childSessionId, sessionId, { childRunId: "run-2", toolUseId: "dispatch" })
+  appendRun(childSessionId, sessionId, { childRunId: "run-2", toolUseId: "dispatch" })
   if (origin === "person-then-model") {
     store.append({ aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.paused", version: 1, actor: "flywheel", timestamp: 10, payload: { childRunId: "run-2", pausedBy: "person" } })
     call("resume-1", "resume")
     store.append({ aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.resumed", version: 2, actor: "flywheel", timestamp: 10, payload: { childRunId: "run-2", authorizationId: "explicit:dispatch", continuation: 1 } })
     original = { id: "dispatch", status: "interrupted" }
   }
-  if (model && !delayed) acknowledge("resume-1")
+  if (model && !delayed) acknowledge("resume-1", "run-2")
   settle("run-2", "failed", "Second attempt provider refused")
   let latestFailure = "Second attempt provider refused"
   if (delayed) {
-    appendV2Created(childSessionId, sessionId, { childRunId: "operator-run", toolUseId: "dispatch" })
-    acknowledge("resume-1", origin === "delayed-model" ? "run-2" : undefined)
+    appendRun(childSessionId, sessionId, { childRunId: "operator-run", toolUseId: "dispatch" })
+    acknowledge("resume-1", "run-2")
     settle("operator-run", "failed", "Operator attempt provider refused")
     latestFailure = "Operator attempt provider refused"
   }
   const failed = await project()
-  expect(failed.blocks).toMatchObject(origin === "delayed-legacy"
-    ? [{ id: "dispatch", status: "error", failure: { message: latestFailure } }, { id: "resume-1", kind: "tool", status: "completed" }]
-    : model
-      ? [original, { id: "resume-1", status: "error", failure: { message: latestFailure } }]
-      : [{ id: "dispatch", status: "error", failure: { message: latestFailure } }])
+  expect(failed.blocks).toMatchObject(model
+    ? [original, { id: "resume-1", status: "error", failure: { message: latestFailure } }]
+    : [{ id: "dispatch", status: "error", failure: { message: latestFailure } }])
   for (const block of failed.blocks) {
     if (block.kind === "agentGroup") expect(failed.projection.toolBlockReader(block).read(undefined)).toMatchObject(block)
   }
   if (model) call("resume-2", "resume")
-  appendV2Created(childSessionId, sessionId, { childRunId: "run-3", toolUseId: "dispatch" })
+  appendRun(childSessionId, sessionId, { childRunId: "run-3", toolUseId: "dispatch" })
   if (model) acknowledge("resume-2", "run-3")
   settle("run-3", "completed", "Third attempt finished")
   const completed = await project()
-  expect(completed.blocks).toMatchObject(origin === "delayed-legacy"
-    ? [{ id: "dispatch", status: "error", failure: { message: latestFailure } }, { id: "resume-1", kind: "tool", status: "completed" }, { id: "resume-2", status: "completed" }]
-    : model
-      ? [original, { id: "resume-1", status: "error", failure: { message: latestFailure } }, { id: "resume-2", status: "completed" }]
-      : [{ id: "dispatch", status: "completed" }])
+  expect(completed.blocks).toMatchObject(model
+    ? [original, { id: "resume-1", status: "error", failure: { message: latestFailure } }, { id: "resume-2", status: "completed" }]
+    : [{ id: "dispatch", status: "completed" }])
   for (const block of completed.blocks) {
     if (block.kind === "agentGroup") expect(completed.projection.toolBlockReader(block).read(undefined)).toMatchObject(block)
   }
@@ -500,7 +430,7 @@ test.each([
 
 test("a child transcript omits its own durable run from nested tool summaries", async () => {
   const childSessionId = "child-session"
-  appendV2Created(childSessionId, "parent-session")
+  appendRun(childSessionId, "parent-session")
   store.append({
     aggregateId: `session:${childSessionId}`,
     sessionId: childSessionId,
@@ -531,16 +461,16 @@ test("one unreadable child timeline degrades only that run across replays", asyn
       payload: { childSessionId, lastUpdated: "2026-01-01T00:00:00.000Z" },
     })
   }
-  appendV2Created(badSessionId, sessionId, { childRunId: "run-bad", toolUseId: "toolu_bad" })
+  appendRun(badSessionId, sessionId, { childRunId: "run-bad", toolUseId: "toolu_bad" })
   store.append({
     aggregateId: `session:${badSessionId}`,
     sessionId: badSessionId,
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     actor: "agent",
     timestamp: 11,
     payload: {
-      toolUseId: "child-tool",
+      toolUseId: "child-tool", providerCallId: "child-tool", providerToolName: "read",
       toolName: "read",
       modelRequestId: "request-a",
       input: { path: "src/main.ts" },
@@ -556,22 +486,22 @@ test("one unreadable child timeline degrades only that run across replays", asyn
     aggregateId: `session:${badSessionId}`,
     sessionId: badSessionId,
     type: "tool.execution_output.recorded",
-    version: 1,
+    version: 3,
     actor: "flywheel",
     timestamp: 12,
     payload: { toolUseId: "child-tool", output: "tail", modelRequestId: "request-b" },
   })
   const complete = (childSessionId: string, childRunId: string, timestamp: number, stats: { durationMs: number, totalTokens: number, toolUses: number }) => store.append({
-    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 4, actor: "flywheel", timestamp,
+    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 6, actor: "flywheel", timestamp,
     payload: {
       childRunId, status: "completed", isError: false, ...stats,
-      result: "done", resultBytes: 4, resultSha256: "sha", resultPreview: "done",
+      result: "done", resultBytes: 4, resultSha256: "sha", resultPreview: "done", publications: [],
     },
   })
   complete(badSessionId, "run-bad", 13, { durationMs: 25, totalTokens: 30, toolUses: 7 })
-  appendV2Created(healthySessionId, sessionId, { childRunId: "run-healthy", toolUseId: "toolu_healthy" })
+  appendRun(healthySessionId, sessionId, { childRunId: "run-healthy", toolUseId: "toolu_healthy" })
   complete(healthySessionId, "run-healthy", 14, { durationMs: 10, totalTokens: 20, toolUses: 2 })
-  appendV2Created(pausedSessionId, sessionId, { childRunId: "run-paused", toolUseId: "toolu_paused" })
+  appendRun(pausedSessionId, sessionId, { childRunId: "run-paused", toolUseId: "toolu_paused" })
   store.append({
     aggregateId: `session:${pausedSessionId}`,
     sessionId: pausedSessionId,

@@ -36,7 +36,7 @@ test("content-bound pages preserve all facts and blobs, and an indivisible fact 
   for (const [index, content] of contents.entries()) {
     if (content.kind !== "reference") throw new Error("missing reference")
     store.append({
-      aggregateId: "session:s", type: "tool.execution_output.recorded", sessionId: "s", version: 2, timestamp: 1, actor: "flywheel",
+      aggregateId: "session:s", type: "tool.execution_output.recorded", sessionId: "s", version: 4, timestamp: 1, actor: "flywheel",
       payload: { toolUseId: `${index}`, output: content.reference }, contentRows: [content.row],
     })
   }
@@ -48,7 +48,7 @@ test("content-bound pages preserve all facts and blobs, and an indivisible fact 
   // A toolResult can carry many reference parts, so even one fact can
   // exceed a frame while every individual blob still fits.
   store.append({
-    aggregateId: "conversation:c", type: "chat.entries.appended", sessionId: "s", version: 1, timestamp: 1, actor: "flywheel",
+    aggregateId: "conversation:c", type: "chat.entries.appended", sessionId: "s", version: 3, timestamp: 1, actor: "flywheel",
     payload: { entries: [{ kind: "message", message: { kind: "toolResult", toolUseId: "all", content: contents.map(content => {
       if (content.kind !== "reference") throw new Error("missing reference")
       return { type: "text_reference", ...content.reference }
@@ -71,7 +71,7 @@ test("tolerant descending reads preserve corrupt facts and defer missing or corr
   const content = extractContent("original ".repeat(500))
   if (content.kind !== "reference") throw new Error("missing reference")
   const result = store.append({
-    aggregateId: "session:s", type: "tool.result.recorded", sessionId: "s", version: 2, timestamp: 1, actor: "flywheel",
+    aggregateId: "session:s", type: "tool.result.recorded", sessionId: "s", version: 4, timestamp: 1, actor: "flywheel",
     payload: { toolUseId: "t", outcome: "ok", content: content.reference }, contentRows: [content.row],
   })
   const broken = store.append({

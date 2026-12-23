@@ -3,7 +3,7 @@ import { installCustomProviders } from "../../../helpers/custom-providers.js"
 import { toolRegistryFromComposition } from "../../../../src/orchestration/agent-runtime/tools/dispatch/tool-registry.js"
 import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js"
 import { composeFirstPartyModules, composeRealmModuleSnapshot } from "../../../../src/orchestration/module-contract/module-composition.js"
-import { callsShellTool, installedModules, RETIRED_SHELL_NAME, toolIdentity } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { callsShellTool, installedModules, toolIdentity } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { createToolRegistry } from "../../../../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js"
 import { EMPTY_MODULE_IDS, MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js"
 
@@ -17,8 +17,7 @@ describe("module composition identity", () => {
       expect(toolIdentity(registration.exposedName ?? id)).toBe(registration.tool)
       expect(toolIdentity(registration.tool)).toBe(registration.tool)
     }
-    expect(toolIdentity(RETIRED_SHELL_NAME)).toBe("bash")
-    expect([callsShellTool("bash"), callsShellTool(RETIRED_SHELL_NAME), callsShellTool("apply_patch"), callsShellTool("process")]).toEqual([true, true, false, false])
+    expect([callsShellTool("bash"), callsShellTool("apply_patch"), callsShellTool("process")]).toEqual([true, false, false])
   })
 
   test("equal inputs return one frozen value", () => {

@@ -42,7 +42,7 @@ export function createSubagentContinuationService(services: ContinuationServices
         const run = (await waitWithin(window, "the child's saved state", readSubagentRuns(services.projectionReader, childSessionId))).at(-1)
         const final = subagentFinalRefusal(run?.status)
         if (final !== undefined) return { outcome: "error", content: final }
-        if (!run?.parentSessionId || !run.parentConversationId) return { outcome: "error", content: "Subagent recorded execution context is incomplete" }
+        if (!run) return { outcome: "error", content: "Subagent recorded execution context is incomplete" }
         const host = await waitWithin(window, "the child's parent host", parentHost({
           manager: services.sessionManager, sessionStore: services.sessionStore, eventReader: services.eventStore,
           openChatRunner: (id) => services.executionEnvironment().openChatRunner(id),

@@ -61,11 +61,4 @@ describe("turn-end records in the transcript", () => {
     expect(label(reset)).toEqual(["userMessage", "Interrupted", "Context compacted: 10 → 1 tokens", "Resumed", "text"])
   })
 
-  it("reads an Escape marker written before interrupt became resumable as a person's interrupt, and hides a discarded turn's record", () => {
-    // Remove with the conversion after 2027-03-22.
-    const escaped = entry({ kind: "system", content: "Interrupted by user." }, { id: "itb-user-u1", displayOnly: true })
-    const discarded = entry({ kind: "user", content: "The user ended the session before this turn finished, and its unfinished reply was discarded.", origin: "system" }, { id: turnEndEntryId({ reason: "discarded" }, "d1") })
-    expect(project([entry({ kind: "user", content: "fix it" }), escaped]).map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage", "Interrupted"])
-    expect(project([entry({ kind: "user", content: "fix it" }), discarded]).map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage"])
-  })
 })

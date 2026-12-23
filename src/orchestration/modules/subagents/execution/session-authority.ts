@@ -175,40 +175,16 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
       if (run && (run.parentSessionId !== request.parentSessionId || run.parentConversationId !== request.parentConversationId)) {
         return { ok: false as const, error: "Subagent recorded binding does not match this parent conversation" }
       }
-      if (
-        !run
-        || !run.conversationId
-        || !run.parentToolCallId
-        || !run.prompt
-        || !run.executionCwd
-        || !run.task
-        || !run.promptToolNames
-        || !run.personaKind
-        || !run.capabilityGrant
-        || !run.admittedModuleIds
-        || run.skillsRevision === undefined
-        || run.maxTurns === undefined
-        || run.maxTokens === undefined
-      ) return { ok: false as const, error: "Subagent recorded execution context is incomplete" }
-      const { parentToolCallId: parentToolUseId, ...childRun } = run
+      if (!run?.prompt || !run.task || !run.promptToolNames) return { ok: false as const, error: "Subagent recorded execution context is incomplete" }
+      const { toolUseId: parentToolUseId, ...childRun } = run
       return {
         ok: true as const,
         run: {
           ...childRun,
-          conversationId: run.conversationId,
-          parentSessionId: request.parentSessionId,
-          parentConversationId: request.parentConversationId,
           parentToolUseId,
           prompt: run.prompt,
-          executionCwd: run.executionCwd,
           task: run.task,
           promptToolNames: run.promptToolNames,
-          personaKind: run.personaKind,
-          capabilityGrant: run.capabilityGrant,
-          admittedModuleIds: run.admittedModuleIds,
-          skillsRevision: run.skillsRevision,
-          maxTurns: run.maxTurns,
-          maxTokens: run.maxTokens,
         },
         attempt: run.status === "created" || run.status === "paused" || run.status === "interrupted"
           ? { kind: "same_run" as const, expectedSeq }

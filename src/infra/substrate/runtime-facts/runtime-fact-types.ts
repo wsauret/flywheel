@@ -1,10 +1,7 @@
 import { Schema } from "effect";
-import { MutationDiffSchema } from "../file-mutations/mutation-diff.js";
 import { MeasuredUsageEntrySchema, UnmeasuredUsageEntrySchema } from "../../providers/llm/usage/usage-entry.js";
 import { evidenceResultPayload, evidenceOutputPayload, nestedContentWithinCap } from "./runtime-mutation-evidence.js";
-import { NotAppliedFilesSchema } from "../file-mutations/not-applied-files.js";
-import { ToolContentReferenceSchema, type ToolContentReference } from "./tool-content.js";
-import { TOOL_OUTCOME_VALUES } from "./tool-outcome.js";
+import { ToolContentReferenceSchema } from "./tool-content.js";
 
 const UnknownRecordSchema = Schema.Record(Schema.String, Schema.Unknown);
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -50,25 +47,6 @@ const ModelTurnCompleted = defineRuntimeFact({
   }),
 });
 
-const ToolInputCompletedV1 = defineRuntimeFact({
-  type: "tool.input.completed",
-  version: 1,
-  actor: "agent",
-  payload: Schema.Struct({
-    toolUseId: Schema.String,
-    toolName: Schema.String,
-    input: UnknownRecordSchema,
-    inputBytes: NonNegativeInt,
-    inputSha256: Schema.String,
-    inputPreview: Schema.String,
-    executionMode: ToolExecutionModeSchema,
-    traceKind: ToolTraceKindSchema,
-    childHasOwnViewport: Schema.Boolean,
-    modelRequestId: Schema.optionalKey(Schema.String),
-    parentToolUseId: Schema.optionalKey(Schema.String),
-  }),
-});
-
 const ToolInputCompletedV2 = defineRuntimeFact({
   type: "tool.input.completed",
   version: 2,
@@ -90,50 +68,22 @@ const ToolInputCompletedV2 = defineRuntimeFact({
   }),
 });
 
-const RuntimeWorkflowInvocationFields = {
-  toolUseId: Schema.NonEmptyString,
-  parentConversationId: Schema.NonEmptyString,
-  parentEntryId: Schema.NonEmptyString,
-};
-
-const RuntimeWorkflowAdoptionInvocationSchema = Schema.Struct({
-  ...RuntimeWorkflowInvocationFields,
-  initiator: Schema.Literal("migration"),
-  operation: Schema.Struct({
-    kind: Schema.Literal("adoption"),
-    workflowSessionId: Schema.NonEmptyString,
-    workflowDefinitionId: Schema.NonEmptyString,
-    summary: Schema.optionalKey(Schema.NonEmptyString),
-  }),
-});
-
-/** The first adoption records only the workflow id, so its card shows the tool name. */
-const ToolRuntimeInvocationRecordedV1 = defineRuntimeFact({
-  type: "tool.runtime_invocation.recorded",
-  version: 1,
-  actor: "flywheel",
-  payload: Schema.Struct({
-    ...RuntimeWorkflowInvocationFields,
-    initiator: Schema.Literal("migration"),
-    operation: Schema.Struct({
-      kind: Schema.Literal("adoption"),
-      workflowSessionId: Schema.NonEmptyString,
-    }),
-  }),
-});
-
-const ToolRuntimeInvocationRecordedV2 = defineRuntimeFact({
-  type: "tool.runtime_invocation.recorded",
-  version: 2,
-  actor: "flywheel",
-  payload: RuntimeWorkflowAdoptionInvocationSchema,
-});
-
 const ToolRuntimeInvocationRecordedV3 = defineRuntimeFact({
   type: "tool.runtime_invocation.recorded",
   version: 3,
   actor: "flywheel",
-  payload: RuntimeWorkflowAdoptionInvocationSchema,
+  payload: Schema.Struct({
+    toolUseId: Schema.NonEmptyString,
+    parentConversationId: Schema.NonEmptyString,
+    parentEntryId: Schema.NonEmptyString,
+    initiator: Schema.Literal("migration"),
+    operation: Schema.Struct({
+      kind: Schema.Literal("adoption"),
+      workflowSessionId: Schema.NonEmptyString,
+      workflowDefinitionId: Schema.NonEmptyString,
+      summary: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+  }),
 });
 
 const WorkflowToolResultCorrected = defineRuntimeFact({
@@ -171,94 +121,27 @@ const WorkflowToolResultResumed = defineRuntimeFact({
   }),
 });
 
-/** The settled record of a command. An `mutates` command that settled after its
- *  result was recorded (a background or transferred command) also carries the
- *  project edits it published at exit; its result has no other place for them.
- *  `conflictMarkers` names the landed files that hold conflict markers, and
- *  `notApplied` the changes kept out of the project. Every field is an
- *  optional addition, so every earlier row still decodes. `conflicts` is
- *  read-only history: no producer writes it, and the mutation evidence recovery
- *  boundary converts it to retained refusal entries. */
-const SettledProjectMutationFields = {
-  mutation: Schema.optionalKey(MutationDiffSchema),
-  conflicts: Schema.optionalKey(Schema.Array(Schema.String)),
-  conflictMarkers: Schema.optionalKey(Schema.Array(Schema.String)),
-  notApplied: Schema.optionalKey(NotAppliedFilesSchema),
-};
-
-const ToolExecutionOutputRecorded = defineRuntimeFact({
-  type: "tool.execution_output.recorded",
-  version: 1,
-  actor: "flywheel",
-  payload: Schema.Struct({
-    toolUseId: Schema.NonEmptyString,
-    output: Schema.String,
-    modelRequestId: Schema.optionalKey(Schema.String),
-    parentToolUseId: Schema.optionalKey(Schema.String),
-    ...SettledProjectMutationFields,
-  }),
-});
-
 // Tool text that may be stored as a session-scoped content-row reference
 // instead of inline (tool output dedup). Hydration restores inline text.
 const ToolContentTextSchema = Schema.Union([Schema.String, ToolContentReferenceSchema]);
 
-/** Version 2 of `tool.result.recorded`:
- *  `content` (and, inside the opaque `details`, `displayContent`) may be a
- *  tool-content reference instead of inline text. */
-const ToolResultRecordedV2 = defineRuntimeFact({
-  type: "tool.result.recorded",
-  version: 2,
-  actor: "flywheel",
-  payload: Schema.Struct({
-    toolUseId: Schema.NonEmptyString,
-    outcome: Schema.Literals(TOOL_OUTCOME_VALUES),
-    contentBytes: Schema.optionalKey(NonNegativeInt),
-    contentSha256: Schema.optionalKey(Schema.String),
-    contentPreview: Schema.optionalKey(Schema.String),
-    /** Full nested-call result text, inline or referenced. Nested results have
-     *  no conversation-tree copy. */
-    content: Schema.optionalKey(ToolContentTextSchema),
-    contentTruncated: Schema.optionalKey(Schema.Boolean),
-    originalContentBytes: Schema.optionalKey(NonNegativeInt),
-    originalContentSha256: Schema.optionalKey(Schema.String),
-    fullContentPath: Schema.optionalKey(Schema.String),
-    semanticOutputTruncated: Schema.optionalKey(Schema.Boolean),
-    byteOutputTruncated: Schema.optionalKey(Schema.Boolean),
-    modelRequestId: Schema.optionalKey(Schema.String),
-    details: Schema.optionalKey(Schema.Unknown),
-    parentToolUseId: Schema.optionalKey(Schema.String),
-  }).check(Schema.makeFilter((payload: { readonly content?: string | ToolContentReference; readonly parentToolUseId?: string }) =>
-    nestedContentWithinCap(payload.content, payload.parentToolUseId))),
-});
-
-/** Version 2 of `tool.execution_output.recorded`: `output` may be a
- *  tool-content reference instead of inline text. */
-const ToolExecutionOutputRecordedV2 = defineRuntimeFact({
-  type: "tool.execution_output.recorded",
-  version: 2,
-  actor: "flywheel",
-  payload: Schema.Struct({
-    toolUseId: Schema.NonEmptyString,
-    output: ToolContentTextSchema,
-    modelRequestId: Schema.optionalKey(Schema.String),
-    parentToolUseId: Schema.optionalKey(Schema.String),
-    ...SettledProjectMutationFields,
-  }),
-});
-
-/** Reference-backed mutation evidence with ordinary inline tool text. */
+/** A tool result whose text is inline. A nested result has no
+ *  conversation-tree copy, so `content` holds its full text. */
 const ToolResultRecordedV3 = defineRuntimeFact({
   type: "tool.result.recorded", version: 3, actor: "flywheel",
   payload: evidenceResultPayload(Schema.String).check(Schema.makeFilter(payload =>
     nestedContentWithinCap(payload.content, payload.parentToolUseId))),
 });
+/** The settled record of a command. An `mutates` command that settled after its
+ *  result was recorded (a background or transferred command) also carries the
+ *  evidence of the project edits it published at exit; its result has no other
+ *  place for them. */
 const ToolExecutionOutputRecordedV3 = defineRuntimeFact({
   type: "tool.execution_output.recorded", version: 3, actor: "flywheel",
   payload: evidenceOutputPayload(Schema.String),
 });
 
-/** The same mutation roots with ordinary tool text allowed to use content rows. */
+/** The same facts with tool text that may be a content-row reference. */
 const ToolResultRecordedV4 = defineRuntimeFact({
   type: "tool.result.recorded", version: 4, actor: "flywheel",
   payload: evidenceResultPayload(ToolContentTextSchema).check(Schema.makeFilter(payload =>
@@ -275,8 +158,6 @@ const ToolExecutionOutputRecordedV4 = defineRuntimeFact({
  *  definitions are the write gate's and the hydrator's vocabulary for the
  *  stored shape. */
 export const TOOL_CONTENT_REFERENCE_FACT_DEFINITIONS = [
-  ToolResultRecordedV2,
-  ToolExecutionOutputRecordedV2,
   ToolResultRecordedV4,
   ToolExecutionOutputRecordedV4,
 ] as const;
@@ -447,15 +328,11 @@ const AgentErrorObserved = defineRuntimeFact({
 
 export const SESSION_RUNTIME_FACT_DEFINITIONS = [
   ModelTurnCompleted,
-  ToolInputCompletedV1,
   ToolInputCompletedV2,
-  ToolRuntimeInvocationRecordedV1,
-  ToolRuntimeInvocationRecordedV2,
   ToolRuntimeInvocationRecordedV3,
   ToolResultRecordedV3,
   WorkflowToolResultCorrected,
   WorkflowToolResultResumed,
-  ToolExecutionOutputRecorded,
   ToolExecutionOutputRecordedV3,
   ToolBackgroundCommandRecorded,
   ToolResultAcknowledged,
@@ -482,7 +359,7 @@ export type SessionRuntimeFact = SessionRuntimeFactDefinition extends infer D
     : never
   : never;
 
-/** A runtime invocation of any recorded version, as readers replay it. */
+/** A runtime invocation as readers replay it. */
 export type RecordedRuntimeInvocation = Extract<SessionRuntimeFact, { type: "tool.runtime_invocation.recorded" }>["payload"];
 
 export type UsageMeasurement = Extract<SessionRuntimeFact, { type: "model.usage.measured" }>["payload"];

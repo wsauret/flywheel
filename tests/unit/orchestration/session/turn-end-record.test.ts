@@ -4,9 +4,6 @@ import { toolResultMessages } from "../../../../src/orchestration/agent-runtime/
 import { TOOL_OUTCOME_VALUES } from "../../../../src/infra/substrate/runtime-facts/tool-outcome.js"
 import { SILENT_REPLY_NUDGE } from "../../../../src/orchestration/agent-runtime/loop/reply-nudge.js"
 
-/** The display-only content Escape markers carried before interrupt became resumable. */
-const LEGACY_USER_INTERRUPT_CONTENT = "Interrupted by user."
-
 let seq = 0
 function message(kind: "user" | "assistant" | "system", options: { id?: string; origin?: "human" | "system"; displayOnly?: boolean; content?: string } = {}): TurnEndEntry {
   seq += 1
@@ -23,8 +20,7 @@ describe("turn-end records", () => {
     expect(turnEndEntryId({ reason: "paused", pausedBy: "person" }, "k")).toBe("itb-paused-person-k")
     expect(turnEndEntryId({ reason: "paused", pausedBy: "runtime" }, "k")).toBe("itb-paused-runtime-k")
     expect(turnEndEntryId({ reason: "crash" }, "k")).toBe("itb-crash-k")
-    expect(turnEndEntryId({ reason: "discarded" }, "k")).toBe("itb-discarded-k")
-    for (const end of [{ reason: "paused" as const, pausedBy: "person" as const }, { reason: "paused" as const, pausedBy: "runtime" as const }, { reason: "crash" as const }, { reason: "discarded" as const }]) {
+    for (const end of [{ reason: "paused" as const, pausedBy: "person" as const }, { reason: "paused" as const, pausedBy: "runtime" as const }, { reason: "crash" as const }]) {
       expect(turnEndOfEntry(message("user", { id: turnEndEntryId(end, "k"), origin: "system" }))).toEqual(end)
     }
     expect(turnEndOfEntry(message("assistant"))).toBeUndefined()
@@ -90,27 +86,6 @@ describe("turn-end records", () => {
     expect(isVisibleTurnEnd(paused)).toBe(true)
   })
 
-  test("converts records written before ids carried a reason: the discarded record by its opening sentence, every other one a crash", () => {
-    // Remove with the conversion after 2027-03-22.
-    expect(turnEndOfEntry(message("user", { id: "itb-0123abcd", origin: "system", content: "The process running this turn exited before the turn finished. Its reply was lost." }))).toEqual({ reason: "crash" })
-    expect(turnEndOfEntry(message("user", { id: "itb-0123abcd", origin: "system", content: "The user ended the session before this turn finished, and its unfinished reply was discarded." }))).toEqual({ reason: "discarded" })
-  })
-
-  test("converts the Escape records written before interrupt became resumable into a person's resumable interrupt", () => {
-    // Remove with the conversion after 2027-03-22.
-    const escapeRecord = message("system", { id: "itb-user-k", displayOnly: true, content: LEGACY_USER_INTERRUPT_CONTENT })
-    expect(turnEndOfEntry(escapeRecord)).toEqual({ reason: "paused", pausedBy: "person" })
-    expect(chatTurnEndOf([message("user"), escapeRecord])).toEqual({ end: { reason: "paused", pausedBy: "person" }, recorded: true })
-    expect(isResumableTurnEnd(turnEndOfEntry(escapeRecord))).toBe(true)
-  })
-
-  test("converts an Escape marker written before it had a turn-end id, by its display-only content", () => {
-    // Remove with the conversion after 2027-03-22.
-    expect(turnEndOfEntry(message("system", { displayOnly: true, content: LEGACY_USER_INTERRUPT_CONTENT }))).toEqual({ reason: "paused", pausedBy: "person" })
-    expect(turnEndOfEntry(message("system", { displayOnly: true, content: "A review notice." }))).toBeUndefined()
-    expect(turnEndOfEntry(message("system", { content: LEGACY_USER_INTERRUPT_CONTENT }))).toBeUndefined()
-  })
-
   test("the interrupt record states who interrupted the turn, that a tool call was cut only when one was, and never asks to continue", () => {
     expect(interruptedTurnMessage("person", false)).toBe("The user interrupted this turn before it finished.")
     expect(interruptedTurnMessage("runtime", false)).toBe("The runtime interrupted this turn before it finished, at a planned stop.")
@@ -136,17 +111,14 @@ describe("the turn end a branch tail reads", () => {
   const user = () => message("user")
   const paused = () => message("user", { id: turnEndEntryId({ reason: "paused", pausedBy: "person" }, "p"), origin: "system" })
   const crashed = () => message("user", { id: turnEndEntryId({ reason: "crash" }, "c"), origin: "system" })
-  const discarded = () => message("user", { id: turnEndEntryId({ reason: "discarded" }, "d"), origin: "system" })
   const notice = () => message("system", { displayOnly: true, content: "A review landed." })
 
-  test("an interrupt or crash record at the tail is resumable; a discard is not", () => {
+  test("an interrupt or crash record at the tail is resumable", () => {
     expect(chatTurnEndOf([user(), paused()])).toEqual({ end: { reason: "paused", pausedBy: "person" }, recorded: true })
     expect(chatTurnEndOf([user(), crashed()])).toEqual({ end: { reason: "crash" }, recorded: true })
-    expect(chatTurnEndOf([user(), discarded()])).toEqual({ end: { reason: "discarded" }, recorded: true })
     expect(isResumableTurnEnd({ reason: "paused", pausedBy: "person" })).toBe(true)
     expect(isResumableTurnEnd({ reason: "paused", pausedBy: "runtime" })).toBe(true)
     expect(isResumableTurnEnd({ reason: "crash" })).toBe(true)
-    expect(isResumableTurnEnd({ reason: "discarded" })).toBe(false)
     expect(isResumableTurnEnd(undefined)).toBe(false)
   })
 
@@ -221,7 +193,6 @@ describe("the turn end a branch tail reads", () => {
     const fromSession: TurnEndEntry = { kind: "message", id: "from-child", message: { kind: "user", producer: { kind: "session" }, content: "Which color?" } }
     expect(chatTurnEndOf([user(), paused(), fromSession])).toEqual({ end: { reason: "paused", pausedBy: "person" }, recorded: true })
     // After any other end, a produced message is still an unanswered turn.
-    expect(chatTurnEndOf([user(), discarded(), produced()])).toEqual({ end: { reason: "crash" }, recorded: false })
     const idle = chatTurnEndOf([message("assistant"), produced()])
     expect(idle).toEqual({ end: { reason: "crash" }, recorded: false })
     expect(waitsForPerson(idle)).toBe(false)
@@ -231,7 +202,7 @@ describe("the turn end a branch tail reads", () => {
 
   test("a turn that the runtime or an unexpected exit cut while it waited on background work still waits on that work, not on the person", () => {
     const runtimeCut = () => message("user", { id: turnEndEntryId({ reason: "paused", pausedBy: "runtime" }, `r${seq}`), origin: "system" })
-    const call = (name: string, input: { readonly [key: string]: unknown } = {}, registrationId?: string): TurnEndEntry => ({ kind: "message", id: `a-${name}`, message: { kind: "assistant", content: [{ type: "tool_use", id: `${name}-1`, name, input, ...(registrationId === undefined ? {} : { registrationId }) }] } })
+    const call = (name: string, input: { readonly [key: string]: unknown } = {}): TurnEndEntry => ({ kind: "message", id: `a-${name}`, message: { kind: "assistant", content: [{ type: "tool_use", id: `${name}-1`, name, input }] } })
     // The batches below hold one call each, whose id `call` derives from its name.
     const result = (interrupted = false, toolUseId = "process-1"): TurnEndEntry => ({ kind: "message", id: "r-1", message: { kind: "toolResult", toolUseId, ...(interrupted ? { interrupted: true } : {}) } })
     const waitCall = () => call("process", { action: "wait" })
@@ -244,10 +215,8 @@ describe("the turn end a branch tail reads", () => {
       expect(waitsForPerson(chatTurnEndOf([user(), end()]))).toBe(true)
       expect(waitsForPerson(chatTurnEndOf([user(), call("search"), result(false, "search-1"), end()]))).toBe(true)
       expect(waitsForPerson(chatTurnEndOf([user(), waitCall(), result(true), end()]))).toBe(true)
-      // The call's registration names its contract: a named native wait parked, and a recorded named wait of the retired gpt-6-luna process registration returned, so the turn owed a request.
-      expect(waitsForPerson(chatTurnEndOf([user(), call("process", { action: "wait", process_id: "p1" }, "process.native"), result(), end()]))).toBe(false)
-      expect(waitsForPerson(chatTurnEndOf([user(), call("process", { action: "wait", process_id: "p1" }, "process.luna"), result(), end()]))).toBe(true)
-      expect(waitsForPerson(chatTurnEndOf([user(), call("process", { action: "wait" }, "process.luna"), result(), end()]))).toBe(false)
+      // A native wait parks on every process, also when it names one.
+      expect(waitsForPerson(chatTurnEndOf([user(), call("process", { action: "wait", process_id: "p1" }), result(), end()]))).toBe(false)
     }
     // A person's interrupt of the same wait, Close chat's, or the pause with an
     // interrupted parent ended that work, so the turn waits for its Resume,
@@ -303,13 +272,12 @@ describe("the turn end a branch tail reads", () => {
     const copy: TurnEndEntry = { kind: "message", id: carried!.id, message: carried!.message }
     expect(turnEndOfEntry(copy)).toEqual(crash)
     expect(chatTurnEndOf([record, ...checkpoint, { kind: "compaction", id: "c1" }, copy, message("user", { origin: "system", content: "A fresh context window has started" })])).toEqual({ end: crash, recorded: true })
-    // A planned cut keeps its reason; a legacy Escape marker carries as a person's interrupt.
+    // A planned cut keeps its reason.
     const planned = interruptedTurnEnd("exit")
     expect(turnEndOfEntry({ kind: "message", id: carriedTurnEndRecord([message("user", { id: turnEndEntryId(planned, "p"), origin: "system" })])!.id, message: { kind: "user" } })).toEqual(planned)
-    expect(turnEndOfEntry({ kind: "message", id: carriedTurnEndRecord([message("system", { displayOnly: true, content: LEGACY_USER_INTERRUPT_CONTENT })])!.id, message: { kind: "user" } })).toEqual({ reason: "paused", pausedBy: "person" })
     // Nothing waits behind a record that is not resumable, a person's
     // message, or an older reset.
-    expect(carriedTurnEndRecord([message("user", { id: turnEndEntryId({ reason: "discarded" }, "d"), origin: "system" }), ...checkpoint])).toBeUndefined()
+    expect(carriedTurnEndRecord([message("user", { id: turnEndEntryId({ reason: "settled" }, "d"), origin: "system" }), ...checkpoint])).toBeUndefined()
     expect(carriedTurnEndRecord([record, message("user", { origin: "human" }), message("assistant"), ...checkpoint])).toBeUndefined()
     expect(carriedTurnEndRecord([record, { kind: "compaction", id: "c0" }, ...checkpoint])).toBeUndefined()
     expect(carriedTurnEndRecord(checkpoint)).toBeUndefined()

@@ -49,10 +49,10 @@ describe("subagent child completion recovery", () => {
     const parentWriter = createSessionFactWriter({ sessionId: parentSessionId, writer })
     await parentWriter.record({
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId,
+        toolUseId, providerCallId: toolUseId, providerToolName: "subagent",
         toolName: "subagent",
         input: toolInput,
         inputBytes: inputEvidence.bytes,
@@ -107,8 +107,8 @@ describe("subagent child completion recovery", () => {
       const pausedTool = `tool-${id}`
       const facts = createSessionFactWriter({ sessionId: parentSessionId, writer })
       await facts.record({
-        type: "tool.input.completed", version: 1, actor: "agent",
-        payload: { toolUseId: pausedTool, toolName: "subagent", input: toolInput, inputBytes: inputEvidence.bytes, inputSha256: inputEvidence.sha256, inputPreview: inputEvidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
+        type: "tool.input.completed", version: 2, actor: "agent",
+        payload: { toolUseId: pausedTool, providerCallId: pausedTool, providerToolName: "subagent", toolName: "subagent", input: toolInput, inputBytes: inputEvidence.bytes, inputSha256: inputEvidence.sha256, inputPreview: inputEvidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
       })
       facts.dispose()
       await manager.publishSubagent({
@@ -170,10 +170,10 @@ describe("subagent child completion recovery", () => {
     const siblingParentWriter = createSessionFactWriter({ sessionId: parentSessionId, writer })
     await siblingParentWriter.record({
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId: siblingToolUseId,
+        toolUseId: siblingToolUseId, providerCallId: siblingToolUseId, providerToolName: "subagent",
         toolName: "subagent",
         input: siblingInput,
         inputBytes: siblingEvidence.bytes,
@@ -274,8 +274,8 @@ describe("subagent completion reconciliation", () => {
     const parentFacts = createSessionFactWriter({ sessionId: parentSessionId, writer })
     for (const id of children) {
       await parentFacts.record({
-        type: "tool.input.completed", version: 1, actor: "agent",
-        payload: { toolUseId: `tool-${id}`, toolName: "subagent", input: toolInput, inputBytes: inputEvidence.bytes, inputSha256: inputEvidence.sha256, inputPreview: inputEvidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
+        type: "tool.input.completed", version: 2, actor: "agent",
+        payload: { toolUseId: `tool-${id}`, providerCallId: `tool-${id}`, providerToolName: "subagent", toolName: "subagent", input: toolInput, inputBytes: inputEvidence.bytes, inputSha256: inputEvidence.sha256, inputPreview: inputEvidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
       })
     }
     parentFacts.dispose()
@@ -338,10 +338,10 @@ describe("subagent Stop", () => {
     const parentWriter = createSessionFactWriter({ sessionId: parentSessionId, writer })
     await parentWriter.record({
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId, toolName: "subagent", input: toolInput,
+        toolUseId, providerCallId: toolUseId, providerToolName: "subagent", toolName: "subagent", input: toolInput,
         inputBytes: inputEvidence.bytes, inputSha256: inputEvidence.sha256, inputPreview: inputEvidence.preview,
         executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request",
       },

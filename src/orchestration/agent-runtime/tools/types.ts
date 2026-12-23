@@ -348,9 +348,8 @@ export interface ToolResult {
    *  tools still require batch unanimity. A pending injected input
    *  still wins; see agent-loop.ts. */
   terminate?: boolean;
-  /** Structured display metadata for the output layer. The edit tool uses
-   *  this to carry `{ diff, filetype }`; other tools use it for their own
-   *  display data (e.g. read's `{ displayContent }`). */
+  /** Structured display metadata for the output layer, such as the
+   *  `{ mutationEvidence }` of a file change or read's `{ displayContent }`. */
   details?: unknown;
   /** For a script: the id of the nested call that made each image of `content`, in image order. Finalization keeps
    *  the ids of the images that it keeps under `details.imageCalls`, which transcript rows read. The conversation,

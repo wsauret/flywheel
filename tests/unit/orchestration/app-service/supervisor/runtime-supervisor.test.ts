@@ -242,8 +242,8 @@ describe("RuntimeSupervisor", () => {
       const toolUseId = "peer-read"
       await tree.appendMessage({ kind: "user", content: "Inspect", origin: "human" })
       await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: toolUseId, name: "read", input: {} }] })
-      await ctx.store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: 1,
-        payload: { toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+      await ctx.store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: 1,
+        payload: { toolUseId, providerCallId: toolUseId, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
       })
       await ctx.store.putInFlight(sessionId, "finalized-tool-result", `${conversationId}:${toolUseId}`, {
         version: 2, conversationId, toolUseId, toolName: "read", budgetExempt: true, turnBudgetChars: 16_000,

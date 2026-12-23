@@ -49,7 +49,7 @@ describe("tryOpenConversationTree", () => {
       aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 1,
       payload: { conversationId, createdAt: new Date(0).toISOString() },
     }, {
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 2,
+      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 2,
       payload: { conversationId, entries: [{ id: "result", parentId: null, timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "missing", content: [{ type: "text", text: "orphan" }] } }] },
     }])
 
@@ -64,10 +64,10 @@ describe("tryOpenConversationTree", () => {
       aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 1,
       payload: { conversationId, createdAt: new Date(0).toISOString() },
     }, {
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 2,
+      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 2,
       payload: { conversationId, entries: [{ id: "broken", parentId: null, kind: "message" }] },
     }, {
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 3,
+      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 3,
       payload: { conversationId, entries: [{ id: "readable", parentId: null, timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "user", content: "suffix" } }] },
     }])
     const transcript = await readTranscript({ conversationId, sessionId: conversationId, store: asAsyncEventReadSurface(store) })
@@ -81,10 +81,10 @@ describe("tryOpenConversationTree", () => {
       aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 1,
       payload: { conversationId, createdAt: new Date(0).toISOString() },
     }, {
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 2,
+      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 2,
       payload: { conversationId, entries: [] },
     }, {
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 3,
+      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 3,
       payload: { conversationId, entries: [{ id: "readable", parentId: null, timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "user", content: "suffix" } }] },
     }])
     const transcript = await readTranscript({ conversationId, sessionId: conversationId, store: asAsyncEventReadSurface(store) })
@@ -98,10 +98,10 @@ describe("tryOpenConversationTree", () => {
       aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 1,
       payload: { conversationId, createdAt: new Date(0).toISOString() },
     }, {
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 2,
+      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 2,
       payload: { conversationId, entries: [] },
     }, {
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 3,
+      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 3,
       payload: { conversationId, entries: [{ id: "readable", parentId: null, timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "user", content: "suffix" } }] },
     }])
     const malformedEventId = store.read({ aggregateId: `conversation:${conversationId}` }).find((event) => event.timestamp === 2)?.id
@@ -124,7 +124,7 @@ describe("tryOpenConversationTree", () => {
     store.append({ aggregateId, sessionId: conversationId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 1, payload: { conversationId, createdAt: new Date(0).toISOString() } })
     const chain = [entry("u1", null, "user"), entry("a1", "u1", "assistant"), entry("u2", "a1", "user"), entry("a2", "u2", "assistant"), entry("u3", "a2", "user"), entry("a3", "u3", "assistant")]
     for (const [index, item] of chain.entries()) {
-      store.append({ aggregateId, sessionId: conversationId, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: index + 2, payload: { conversationId, entries: [item] } })
+      store.append({ aggregateId, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: index + 2, payload: { conversationId, entries: [item] } })
     }
     const lost = store.read({ aggregateId }).find((event) => JSON.stringify(event.payload).includes('"id":"u2"'))
     if (!lost) throw new Error("missing the fixture fact")
@@ -150,7 +150,7 @@ describe("tryOpenConversationTree", () => {
       aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 1,
       payload: { conversationId, createdAt: new Date(0).toISOString() },
     }, {
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 2,
+      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 2,
       payload: { conversationId, entries: [
         { id: "assistant", parentId: null, timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "assistant", content: [{ type: "tool_use", id: "expected", name: "read", input: {} }] } },
         { id: "result", parentId: "assistant", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "conflict", content: [{ type: "text", text: "wrong" }] } },
@@ -159,44 +159,8 @@ describe("tryOpenConversationTree", () => {
     await expect(tryOpenConversationTree({ conversationId, sessionId: conversationId, store: asAsyncEventReadSurface(store) })).rejects.toThrow("conflicts with preceding tool identity")
   });
 
-  it("replays the observed stale and valid finalized-result interleaving without changing the active exchange", async () => {
-    const conversationId = "conv-malformed-finalized-results"
-    store.appendBatch([{
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 1,
-      payload: { conversationId, createdAt: new Date(0).toISOString() },
-    }, {
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 2,
-      payload: { conversationId, entries: [
-        { id: "user", parentId: null, timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "user", content: "inspect" } },
-        { id: "assistant", parentId: "user", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "assistant", content: [
-          { type: "tool_use", id: "current-a", name: "read", input: {} },
-          { type: "tool_use", id: "current-b", name: "read", input: {} },
-          { type: "tool_use", id: "current-c", name: "read", input: {} },
-          { type: "tool_use", id: "current-d", name: "read", input: {} },
-          { type: "tool_use", id: "current-e", name: "read", input: {} },
-        ] } },
-        { id: "ftr-stale-a", parentId: "assistant", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "stale-a", content: [{ type: "text", text: "stale gate output" }] } },
-        { id: "ftr-current-a", parentId: "ftr-stale-a", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "current-a", content: [{ type: "text", text: "current result a" }] } },
-        { id: "ftr-stale-b", parentId: "ftr-current-a", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "stale-b", content: [{ type: "text", text: "stale tool output" }] } },
-        { id: "ftr-current-b", parentId: "ftr-stale-b", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "current-b", content: [{ type: "text", text: "current result b" }] } },
-        { id: "ftr-current-c", parentId: "ftr-current-b", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "current-c", content: [{ type: "text", text: "current result c" }] } },
-        { id: "ftr-current-d", parentId: "ftr-current-c", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "current-d", content: [{ type: "text", text: "current result d" }] } },
-        { id: "ftr-current-e", parentId: "ftr-current-d", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "current-e", content: [{ type: "text", text: "current result e" }] } },
-      ] },
-    }])
-
-    const tree = await openExistingTree({ conversationId, sessionId: conversationId, store })
-    const branch = await tree.getBranch()
-    expect(branch.filter((entry) => entry.kind === "message" && entry.displayOnly === true).map((entry) => entry.id))
-      .toEqual(["ftr-stale-a", "ftr-stale-b"])
-    expect((await tree.buildContext({ allowAssistantTail: true })).messages
-      .filter((message) => message.kind === "toolResult")
-      .map((message) => message.toolUseId)).toEqual(["current-a", "current-b", "current-c", "current-d", "current-e"])
-    expect(await tree.getLeafId()).toBe("ftr-current-e")
-  });
-
-  it("prepares a current recovery result through a salvaged display-only ancestor", async () => {
-    const conversationId = "conv-stale-finalized-result-before-open-exchange"
+  it("opens a fork that copied a display-only result of another call and keeps that result out of the model context", async () => {
+    const conversationId = "conv-fork-with-stale-result"
     store.appendBatch([{
       aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 1,
       payload: { conversationId, createdAt: new Date(0).toISOString() },
@@ -204,16 +168,15 @@ describe("tryOpenConversationTree", () => {
       aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 2,
       payload: { conversationId, entries: [
         { id: "assistant", parentId: null, timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "assistant", content: [{ type: "tool_use", id: "current", name: "read", input: {} }] } },
-        { id: "ftr-stale", parentId: "assistant", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "stale", content: [{ type: "text", text: "stale output" }] } },
+        { id: "ftr-stale", parentId: "assistant", timestamp: new Date(0).toISOString(), kind: "message", displayOnly: true, message: { kind: "toolResult", toolUseId: "stale", content: [{ type: "text", text: "stale output" }] } },
+        { id: "ftr-current", parentId: "ftr-stale", timestamp: new Date(0).toISOString(), kind: "message", message: { kind: "toolResult", toolUseId: "current", content: [{ type: "text", text: "current output" }] } },
       ] },
     }])
 
     const tree = await openExistingTree({ conversationId, sessionId: conversationId, store })
-    const prepared = await tree.prepareMessagesAppend([{
-      id: "ftr-current",
-      message: { kind: "toolResult", toolUseId: "current", content: [{ type: "text", text: "current output" }] },
-    }])
-    expect(prepared).not.toHaveLength(0)
+    expect((await tree.getBranch()).map((entry) => entry.id)).toEqual(["assistant", "ftr-stale", "ftr-current"])
+    expect((await tree.buildContext({ allowAssistantTail: true })).messages
+      .flatMap((message) => message.kind === "toolResult" ? [message.toolUseId] : [])).toEqual(["current"])
   });
 });
 

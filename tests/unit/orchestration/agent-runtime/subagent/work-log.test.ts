@@ -2,13 +2,13 @@ import { describe, expect, it } from "bun:test";
 import { createSubagentTurnLog } from "../../../../../src/orchestration/modules/subagents/execution/result/work-log.js";
 
 describe("subagent work log", () => {
-  it("reports unfinished and historical calls without exposing commands or patch bodies", () => {
+  it("reports unfinished and settled calls without exposing commands or patch bodies", () => {
     const log = createSubagentTurnLog();
-    log.recordToolUse("exec", "exec", { command: "echo hidden" });
+    log.recordToolUse("shell", "bash", { command: "echo hidden" });
     log.recordToolUse("patch", "apply_patch", { input: "private patch" });
     log.recordToolUse("replace", "replace", { files: ["private.sql"] });
     log.recordToolResult("patch", "interrupted");
-    log.recordToolResult("exec", "ok");
+    log.recordToolResult("shell", "ok");
     expect(log.appendTo("Failed")).toBe("Failed\n\nTool calls:\n- bash (done)\n- edit (interrupted)\n- replace (pending)");
   });
 

@@ -1,7 +1,7 @@
 import { formatDisplayPath, numField, singleLine, strField, type ToolInput } from "../detail-helpers.js";
 import type { DetailToolDisplay } from "../types.js";
 
-export function readDetail(input: ToolInput, filePath: string | null): string | null {
+function readDetail(input: ToolInput, filePath: string | null): string | null {
   const offset = numField(input, "offset");
   const limit = numField(input, "limit");
   if (offset != null || limit != null) {

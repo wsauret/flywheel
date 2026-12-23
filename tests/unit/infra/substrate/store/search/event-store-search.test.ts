@@ -288,7 +288,7 @@ describe("incremental event-store search", () => {
     if (extracted.kind !== "reference") throw new Error("expected reference fixture")
     expect(extracted.reference.preview).not.toContain("hidden-needle")
     store.append({
-      aggregateId: "tool", type: "tool.execution_output.recorded", version: 2,
+      aggregateId: "tool", type: "tool.execution_output.recorded", version: 4,
       timestamp: 1, actor: "flywheel", sessionId: "session",
       payload: { toolUseId: "tool-1", output: extracted.reference },
       contentRows: [extracted.row],
@@ -335,7 +335,7 @@ describe("incremental event-store search", () => {
     const extracted = extractContent("large tool text ".repeat(500))
     if (extracted.kind !== "reference") throw new Error("expected reference fixture")
     store.append({
-      aggregateId: "tool", type: "tool.execution_output.recorded", version: 2,
+      aggregateId: "tool", type: "tool.execution_output.recorded", version: 4,
       timestamp: 1, actor: "flywheel", sessionId: "session",
       payload: { toolUseId: "tool-1", output: extracted.reference },
       contentRows: [extracted.row],
@@ -377,7 +377,7 @@ describe("incremental event-store search", () => {
     const extracted = extractContent(text)
     if (extracted.kind !== "reference") throw new Error("expected reference fixture")
     store.append({
-      aggregateId: "tool", type: "tool.result.recorded", version: 2,
+      aggregateId: "tool", type: "tool.result.recorded", version: 4,
       timestamp: 1, actor: "flywheel", sessionId: "session",
       payload: { toolUseId: "tool-1", parentToolUseId: "parent", outcome: "error", content: extracted.reference },
       contentRows: [extracted.row],
@@ -386,7 +386,7 @@ describe("incremental event-store search", () => {
     const connection = openEventSearch(dbPath)!
     try {
       const facts = [...connection.scan({})]
-      expect(facts[0]?.version).toBe(2)
+      expect(facts[0]?.version).toBe(4)
       expect(facts[0]?.payload.content).toEqual(extracted.reference)
     } finally {
       connection.close()

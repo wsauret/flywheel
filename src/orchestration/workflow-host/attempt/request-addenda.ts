@@ -12,9 +12,8 @@ const log = Log.create({ service: "workflow-request-addenda" })
  *
  *  An entry qualifies only when its producer is a session whose envelope
  *  names the relation "parent". A person's message, a message from a
- *  sibling or another session, a runtime notice (`origin: "system"`), and a
- *  historical `parent-agent` entry, which decodes with no envelope, never
- *  qualify. The key is the entry id, which is the cell key
+ *  sibling or another session, and a runtime notice (`origin: "system"`)
+ *  never qualify. The key is the entry id, which is the cell key
  *  `msg:<sessionId>:<toolUseId>` of the delivery, so a replayed delivery
  *  keeps its key. A message with no text adds no direction, so it is not an
  *  addendum. An unreadable batch is skipped with a warning: the agent itself

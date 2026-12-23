@@ -19,11 +19,11 @@ function appendToolFact(store: LocalSqliteEventStore, sessionId: string, type: s
   store.append({
     aggregateId: `session:${sessionId}`,
     type,
-    version: type === "tool.result.recorded" ? 3 : 1,
+    version: type === "tool.input.completed" ? 2 : 3,
     timestamp: Date.now(),
     actor: type === "tool.input.completed" ? "agent" : "flywheel",
     sessionId,
-    payload,
+    payload: type === "tool.input.completed" ? { providerCallId: payload.toolUseId, providerToolName: payload.toolName, modelRequestId: "request-1", ...payload } : payload,
   });
 }
 
@@ -45,7 +45,7 @@ function appendFileChanged(store: LocalSqliteEventStore, sessionId: string, disp
 }
 
 describe("command evidence source", () => {
-  test("joins durable shell command facts, Bash or exec, with the directory each named and the files changed after it, only when the tool completed in the cited conversation", async () => {
+  test("joins durable shell command facts, with the directory of each and the files changed after it, only when the tool completed in the cited conversation", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-command-evidence-"));
     const store = createSqliteEventStore(resolveEventStoreDbFile(root));
     const sessionId = "session-1";
@@ -78,17 +78,15 @@ describe("command evidence source", () => {
         store: asAsyncEventReadSurface(store),
         writer: immediateWriter(store),
       });
-      // Builds before 2026-10-30 ran gpt-6-luna commands through `exec`; a
-      // recorded `exec` result is command evidence exactly as Bash's is.
       await tree.appendMessages([
         { kind: "assistant", content: [
           { type: "tool_use", id: "tool-1", name: "bash", input: { command: "script/ci.sh" } },
-          { type: "tool_use", id: "call_exec", name: "exec", input: { command: "node check.js", working_directory: "web" } },
+          { type: "tool_use", id: "call_check", name: "bash", input: { command: "node check.js", cwd: "web" } },
           { type: "tool_use", id: "call_read", name: "read", input: { path: "check.js" } },
           { type: "tool_use", id: "tool-verify", name: "bash", input: { command: "bun test" } },
         ] },
         { kind: "toolResult", toolUseId: "tool-1", content: [{ type: "text", text: "passed\n[exit code: 0]" }] },
-        { kind: "toolResult", toolUseId: "call_exec", content: [{ type: "text", text: "ok\nprocess_id: process-1\nprocess exit code was 1" }] },
+        { kind: "toolResult", toolUseId: "call_check", content: [{ type: "text", text: "ok\n[exit code: 1]" }] },
         { kind: "toolResult", toolUseId: "call_read", content: [{ type: "text", text: "1|import" }] },
         { kind: "toolResult", toolUseId: "tool-verify", content: [{ type: "text", text: "pass\n[exit code: 0]" }] },
       ]);
@@ -120,18 +118,18 @@ describe("command evidence source", () => {
             });
             appendFileChanged(store, sessionId, "between.ts");
             appendToolFact(store, sessionId, "tool.input.completed", {
-              toolUseId: "call_exec",
-              toolName: "exec",
-              input: { command: "node check.js", working_directory: "web" },
+              toolUseId: "call_check",
+              toolName: "bash",
+              input: { command: "node check.js", cwd: "web" },
               inputBytes: 27,
-              inputSha256: "exec-input-hash",
+              inputSha256: "check-input-hash",
               inputPreview: "node check.js",
               executionMode: "foreground",
               traceKind: "tool",
               childHasOwnViewport: false,
             });
             appendToolFact(store, sessionId, "tool.result.recorded", {
-              toolUseId: "call_exec",
+              toolUseId: "call_check",
               outcome: "error",
               details: { background: false, exitCode: 1, durationMs: 5 },
             });
@@ -180,7 +178,7 @@ describe("command evidence source", () => {
       });
       await expect(source.forConversation(conversationId)()).resolves.toEqual([
         { toolUseId: "tool-1", command: "script/ci.sh", cwd: workflowCwd, exitCode: 0, changedAfter: ["between.ts", "after.ts", "verified.ts"], executionMode: "foreground" },
-        { toolUseId: "call_exec", command: "node check.js", cwd: path.join(workflowCwd, "web"), exitCode: 1, changedAfter: ["after.ts", "between.ts", "verified.ts"], executionMode: "foreground" },
+        { toolUseId: "call_check", command: "node check.js", cwd: path.join(workflowCwd, "web"), exitCode: 1, changedAfter: ["after.ts", "between.ts", "verified.ts"], executionMode: "foreground" },
         { toolUseId: "call_read", command: undefined, cwd: undefined, exitCode: undefined, changedAfter: [], executionMode: "foreground" },
         { toolUseId: "tool-verify", command: "bun test", cwd: workflowCwd, exitCode: 0, changedAfter: [], executionMode: "foreground" },
       ]);
@@ -190,7 +188,7 @@ describe("command evidence source", () => {
       // conversation's completed tool results (ARCH-WORKFLOWS-037).
       await expect(source.toolResultsOf(conversationId)()).resolves.toEqual([
         { toolUseId: "tool-1", toolName: "bash", text: "passed\n[exit code: 0]" },
-        { toolUseId: "call_exec", toolName: "exec", text: "ok\nprocess_id: process-1\nprocess exit code was 1" },
+        { toolUseId: "call_check", toolName: "bash", text: "ok\n[exit code: 1]" },
         { toolUseId: "call_read", toolName: "read", text: "1|import" },
         { toolUseId: "tool-verify", toolName: "bash", text: "pass\n[exit code: 0]" },
       ]);

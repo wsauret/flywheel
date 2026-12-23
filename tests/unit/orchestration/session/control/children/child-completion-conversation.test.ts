@@ -28,7 +28,7 @@ describe("child completion conversation", () => {
     tree?.dispose()
 
     // An entry batch in a shape no registered schema or salvage rule reads.
-    store.append({ aggregateId: `conversation:${conversationId}`, sessionId, timestamp: Date.now(), type: "chat.entries.appended", version: 1, actor: "flywheel", payload: { conversationId, entries: [{ unexpected: true }] } })
+    store.append({ aggregateId: `conversation:${conversationId}`, sessionId, timestamp: Date.now(), type: "chat.entries.appended", version: 3, actor: "flywheel", payload: { conversationId, entries: [{ unexpected: true }] } })
 
     await expect(readChildCompletionConversation({ input }, sessionId, conversationId)).rejects.toThrow("cannot decode")
   })

@@ -233,7 +233,7 @@ function measureInlineTurn() {
       beforeStore.append({
         aggregateId: `conversation:${CONVERSATION_ID}`,
         type: "chat.entries.appended",
-        version: 1,
+        version: 3,
         timestamp: Date.now(),
         actor: "flywheel",
         sessionId: SESSION_ID,

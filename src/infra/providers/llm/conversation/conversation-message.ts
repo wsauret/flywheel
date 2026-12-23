@@ -84,7 +84,6 @@ export type ConversationMessage =
        *  turn-interruption marker) that must not re-enter prompts on resume. */
       displayOnly?: boolean;
     }
-  | { kind: "compactionSummary"; content: string }
   | {
       kind: "assistant";
       content: string | ContentBlock[];

@@ -103,7 +103,7 @@ describe("the idle reclaim job", () => {
   test("deletes superseded rows through the writer in bounded steps, records one run, and reports the store's usage with the planned superseded bytes", async () => {
     const project = maintainedProject(Promise.resolve(), "idle-reclaim");
     for (const output of ["tail", "settled"]) {
-      await project.store.append({ aggregateId: "session:s", type: "tool.execution_output.recorded", version: 1, timestamp: 1, actor: "flywheel", sessionId: "s", payload: { toolUseId: "call", output } });
+      await project.store.append({ aggregateId: "session:s", type: "tool.execution_output.recorded", version: 3, timestamp: 1, actor: "flywheel", sessionId: "s", payload: { toolUseId: "call", output } });
     }
     const db = new Database(resolveEventStoreDbFile(project.job.directories.projectRoot), { readonly: true });
     const tailBytes = db.query<{ bytes: number }, []>("select length(payload) as bytes from event order by position limit 1").get()!.bytes;
@@ -144,7 +144,7 @@ describe("the idle reclaim job after a chat was deleted", () => {
     await manager.createChat({ id: "gone", conversationId: "gone-conversation", name: "gone" });
     await finalizeTestSessionDeletion(manager, "gone");
     for (const output of ["tail", "settled"]) {
-      await project.store.append({ aggregateId: "session:s", type: "tool.execution_output.recorded", version: 1, timestamp: 1, actor: "flywheel", sessionId: "s", payload: { toolUseId: "call", output } });
+      await project.store.append({ aggregateId: "session:s", type: "tool.execution_output.recorded", version: 3, timestamp: 1, actor: "flywheel", sessionId: "s", payload: { toolUseId: "call", output } });
     }
     const gone = () => project.store.read({}).filter(({ sessionId }) => sessionId === "gone").map(({ type }) => type);
     const before = gone();

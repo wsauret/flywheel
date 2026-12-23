@@ -20,8 +20,8 @@ export function message(parentId: string | null, id: string, role: "user" | "ass
   };
 }
 
-export function compaction(parentId: string, id: string, sourceLeafId: string, retainedMessages: { kind: "user"; content: string }[] = [], summary = "compressed earlier turns"): ConversationEntry {
-  return { kind: "compaction", id, parentId, timestamp: nextTimestamp(), summary, retainedMessages, sourceLeafId, tokensBefore: 999, tokensAfter: 9 };
+export function compaction(parentId: string, id: string, sourceLeafId: string): ConversationEntry {
+  return { kind: "compaction", mode: "reset", id, parentId, timestamp: nextTimestamp(), sourceLeafId, tokensBefore: 999, tokensAfter: 9 };
 }
 
 export function systemNotice(parentId: string | null, id: string, text: string): ConversationEntry {

@@ -1,12 +1,12 @@
-import { Schema } from "effect";
 import type { MutationEvidence } from "./mutation-evidence.js";
 
-/** Files whose change a mutating command made but Flywheel kept out of the
- *  project, each with the plain reason a reader sees, such as "binary files are
- *  not merged". The project file stays as it was. */
-export const NotAppliedFilesSchema = Schema.Array(Schema.Struct({ path: Schema.String, reason: Schema.String }));
-
-export type NotAppliedFile = (typeof NotAppliedFilesSchema.Type)[number];
+/** A file whose change a mutating command made but Flywheel kept out of the
+ *  project, with the plain reason a reader sees, such as "binary files are not
+ *  merged". The project file stays as it was. */
+export interface NotAppliedFile {
+  readonly path: string;
+  readonly reason: string;
+}
 
 export interface NotAppliedFilesSummary {
   readonly total: number;

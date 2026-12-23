@@ -73,12 +73,6 @@ describe("launderToolError", () => {
     expect(launderToolError(raw)).toBe("Search path 'src/foo' does not exist");
   });
 
-  test("bash interception surfaces the actionable tool to use instead of the buried preamble", () => {
-    const raw =
-      "Command intercepted: a dedicated tool exists for this operation. Use the `list` tool instead. Example: list(path=\"...\", pattern=\"**/*.ts\")";
-    expect(launderToolError(raw)).toBe("Use the list tool instead");
-  });
-
   test("unknown tool surfaces just the tool name, dropping the troubleshooting tail", () => {
     const raw =
       "Unknown tool 'write' — this tool is not registered in the current session. Available tools: bash, read, list. Either you misspelled the tool name or the tool is not loaded.";

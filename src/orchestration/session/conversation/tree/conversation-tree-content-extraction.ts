@@ -40,9 +40,7 @@ export function storeEntryImages(entry: StoredConversationEntry, nodes: SessionC
 
 /** Write-side extraction for the entry-carrying chat facts, the inverse of
  *  the fold's hydration: toolResult text parts over the inline threshold
- *  become reference parts. Current facts keep their version; historical
- *  version-1 entries facts advance to version 2 only when extraction
- *  produces references. */
+ *  become reference parts. The fact keeps its version. */
 export function extractTreeFactContent(fact: ConversationTreeFact): ExtractedTreeFact {
   if (fact.type === "chat.entries.corrected") {
     const rows: ToolContentRow[] = []
@@ -50,13 +48,12 @@ export function extractTreeFactContent(fact: ConversationTreeFact): ExtractedTre
     if (rows.length === 0) return { fact, contentRows: [] }
     return { fact: parseConversationTreeFact({ ...fact, payload: { ...fact.payload, entries } }), contentRows: dedupedRows(rows) }
   }
-  if (fact.version === 2) return { fact, contentRows: [] }
   if (fact.type === "chat.entries.appended") {
     const rows: ToolContentRow[] = []
     const entries = fact.payload.entries.map((entry) => extractEntryContent(entry, rows))
     if (rows.length === 0) return { fact, contentRows: [] }
     return {
-      fact: parseConversationTreeFact({ type: fact.type, version: fact.version === 1 ? 2 : fact.version, actor: fact.actor, payload: { conversationId: fact.payload.conversationId, entries } }),
+      fact: parseConversationTreeFact({ type: fact.type, version: fact.version, actor: fact.actor, payload: { conversationId: fact.payload.conversationId, entries } }),
       contentRows: dedupedRows(rows),
     }
   }

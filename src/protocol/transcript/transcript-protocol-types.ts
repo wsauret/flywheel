@@ -89,7 +89,6 @@ export interface HydratedOutputBlockBody {
   /** A user-message identity retired before this read; refresh the transcript window. */
   readonly missing?: true
   readonly invocationBody?: { readonly content: string; readonly filetype: string; readonly presentation?: "disclosure" }
-  readonly diff?: string
   readonly content?: string
   readonly filetype?: string
   /** Bounded evidence summary; read file pages and byte windows through the evidence queries. */

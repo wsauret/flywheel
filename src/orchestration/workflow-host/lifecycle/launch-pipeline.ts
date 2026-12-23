@@ -15,7 +15,7 @@ import type { buildWorkflowDefinitionLineageFacts } from "./definition-lineage.j
 import { bindWorkflowDepsToSession, type AdmittedWorkflowDeps, type WorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import { WorkflowStartClosed, type WorkflowHosts, type WorkflowStartOptions } from "../host-collection.js"
 import type { WorkflowLaunchLifecycle } from "./launch-lifecycle.js"
-import type { ModelWorkflowLaunchOrigin, ModelWorkflowLaunchRequest, WorkflowFileApproval } from "./launch-origin.js"
+import type { ModelWorkflowLaunchOrigin, ModelWorkflowLaunchRequest } from "./launch-origin.js"
 import type { WorkflowLaunchRefusal } from "../../agent-runtime/tools/definitions/workflow-launch.js"
 import { prepareWorkflowLaunch, publishWorkflow, WorkflowInputRejectedError } from "./publish.js"
 import { stageStoredAttachments } from "../../../infra/substrate/stored-images.js"
@@ -94,8 +94,8 @@ type Preparation = { readonly ok: true; readonly launch: PreparedLaunch } | ({ r
  *  against `source`, the binding of what admission resolved, and answers the
  *  refusal, or undefined when the launch may proceed. */
 interface ModelLaunchApproval {
-  inspect(source: WorkflowFileApproval): Promise<WorkflowLaunchRefusal | undefined>
-  claim(source: WorkflowFileApproval): Promise<WorkflowLaunchRefusal | undefined>
+  inspect(source: WorkflowLaunchApprovalSource): Promise<WorkflowLaunchRefusal | undefined>
+  claim(source: WorkflowLaunchApprovalSource): Promise<WorkflowLaunchRefusal | undefined>
 }
 
 /** What the launch pipeline reads of the workflow host's composition. */
@@ -285,7 +285,7 @@ export function createWorkflowLaunchPipeline(
     }
     const { launchedFile } = admission
     const fields = { parentSessionId, workflowDefinitionId: admission.workflow.id, source: request.source.kind, origin: origin.kind }
-    const approvalSource: WorkflowFileApproval = { kind: "path", path: launchedFile.file, definitionSha256: launchedFile.definitionSha256 }
+    const approvalSource: WorkflowLaunchApprovalSource = { kind: "path", path: launchedFile.file, definitionSha256: launchedFile.definitionSha256 }
     const unapproved = await approval.inspect(approvalSource)
     if (unapproved) return refuse({ reasonKind: "origin", ...unapproved }, fields)
     const preparation = await prepare(request, origin, admission, launchedFile)

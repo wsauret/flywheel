@@ -16,10 +16,9 @@ export interface TranscriptView {
   /** Full bodies fetched on demand, keyed by block id.
    *
    *  The wire truncates a tool body to a preview and states the loss in
-   *  `diffOmission` / `contentOmittedLines` / `invocationBodyOmittedBytes`.
-   *  A view that renders the preview and ignores those values tells the reader
-   *  a 20-line excerpt is the whole change, which for a diff is the difference
-   *  between reviewing a change and being shown a flattering part of one. */
+   *  `contentOmittedLines` / `invocationBodyOmittedBytes`. A view that renders
+   *  the preview and ignores those values tells the reader that a 20-line
+   *  excerpt is the whole body. */
   readonly bodies: { readonly [blockId: string]: HydratedOutputBlockBody }
   /** Children fetched for an agent group, by group block id. */
   readonly groups: { readonly [groupBlockId: string]: { readonly children: readonly FrontendToolEntry[]; readonly total: number } }

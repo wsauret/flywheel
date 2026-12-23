@@ -46,7 +46,7 @@ import {
 import type { WorkflowView } from "../../../../workflows/view/types.js"
 import { loadQueueSnapshotFromReader } from "../../../../workflows/vm/recovery/workflow-view.js"
 import { liveWorkflowConversations } from "../../../../workflows/view/live-conversations.js"
-import { createMutationEvidenceRecovery } from "../../../session/history/mutation-evidence-recovery.js"
+import { boundedEvidenceReader } from "../../../session/history/bounded-evidence.js"
 import { createSessionRecoveryGate, settlingGuardReads, type OwedRecovery, type SessionRecoveryGate } from "./session-recovery-gate.js"
 import { createProjectStateSessionsService } from "../project-state-sessions.js"
 import { recoverChatTurnStop } from "../../../session/control/chat-turn-stops.js"
@@ -80,15 +80,14 @@ interface ProjectRecoveryPorts {
   readonly writer: AsyncEventWriter
 }
 
-/** The state Worker's one projection reader over its store. It normalizes
- *  historical mutation evidence once, and each of its sequence reads settles
+/** The state Worker's one projection reader over its store. It bounds
+ *  unreadable rows once, and each of its sequence reads settles
  *  the session it names first (see settlingGuardReads). The projection
  *  registry holds folds by reader identity, so every owner in the Worker must
  *  read through this one object: a second wrapper over the same store folds
  *  the same history again from its start, and holds a second copy of it. */
 function projectStateReadSurface(gate: Pick<SessionRecoveryGate, "settle">) {
-  return (reader: AsyncEventStateReadSurface, writer: Pick<AsyncEventWriter, "stageSessionContentNodes">): AsyncEventStateReadSurface =>
-    settlingGuardReads(createMutationEvidenceRecovery(reader, writer).reader, gate)
+  return (reader: AsyncEventStateReadSurface): AsyncEventStateReadSurface => settlingGuardReads(boundedEvidenceReader(reader), gate)
 }
 
 type ProjectStateOwners = ReturnType<typeof createProjectStateOwners>
@@ -376,7 +375,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
           }
         } finally { tree.dispose() }
       }
-      await recoverSessionHistory({ sessionId, reader: projectionReader, projectionReader, writer, projectRoot: directories.projectRoot, fallbackConversationId, protectedToolUseIds, mayRecover })
+      await recoverSessionHistory({ sessionId, reader: projectionReader, projectionReader, writer, projectRoot: directories.projectRoot, mayRecover })
       if (hasUnfinishedExecutions(await projection.replay()) && mayRecover()) await repairInterruptedToolExecutions(tools, facts, protectedToolUseIds)
       if (stopMayBeOwed && protectedToolUseIds.size === 0) {
         // Only the conversation that the newest start names is read, once that
@@ -528,7 +527,7 @@ async function recoverOrphanedChildRuns(input: ProjectRecoveryPorts & {
     if (session?.kind !== "subagent" || session.lifecycleState !== "inactive") continue
     if (!isSessionOwnerGone(sessionId, directories.projectRoot) || await readCapacityWait(projectionReader, sessionId) !== undefined) continue
     try {
-      await recoverSessionHistory({ sessionId, reader: projectionReader, projectionReader, writer, projectRoot: directories.projectRoot, fallbackConversationId: session.conversationId })
+      await recoverSessionHistory({ sessionId, reader: projectionReader, projectionReader, writer, projectRoot: directories.projectRoot })
       settled += 1
       log.info("orphaned child run settled as interrupted", { sessionId })
     } catch (cause) {

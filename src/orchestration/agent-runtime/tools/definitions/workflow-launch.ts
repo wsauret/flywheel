@@ -54,7 +54,7 @@ const DECISION_HEADER = "Workflow"
 
 /** The file definition that the approval question shows. */
 export interface WorkflowLaunchTarget {
-    readonly source: Extract<WorkflowLaunchApprovalSource, { kind: "path" }>
+    readonly source: WorkflowLaunchApprovalSource
     readonly name: string
     readonly description?: string
   }

@@ -54,21 +54,6 @@ test("keeps only the messages that the step read from its parent session", async
   } finally {
     tree.dispose()
   }
-  // A build before session messages wrote a parent's message with a
-  // `parent-agent` producer. It decodes with no envelope, so it never
-  // qualifies.
-  await asAsyncEventWriter(store).append({
-    aggregateId: `conversation:${conversationId}`, sessionId, timestamp: 1000, actor: "flywheel",
-    type: "chat.entries.appended", version: 3,
-    payload: {
-      conversationId,
-      entries: [{
-        kind: "message", id: "historical-parent", parentId: "msg:parent-session:call-2", timestamp: new Date(1000).toISOString(),
-        message: { kind: "user", content: "Old steer.", producer: { kind: "parent-agent", parentSessionId: "parent-session", parentConversationId: "parent-conversation", authorizingToolCallId: "old-call" } },
-      }],
-    },
-  })
-
   // A batch that no reviewed decode can read is skipped, and the batches
   // around it still yield their parent messages.
   await asAsyncEventWriter(store).append({

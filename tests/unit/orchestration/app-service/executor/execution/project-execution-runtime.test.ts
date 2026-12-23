@@ -1,4 +1,5 @@
 import { expect, mock, spyOn, test } from "bun:test"
+import { childRunCreated } from "../../../../../helpers/subagent-runs.js"
 import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -120,13 +121,13 @@ test("execution composition opens no primary state connection, holds the lag sam
       id: childId, conversationId: f.state.sessions.allocateId(), description: "Inspect the runtime",
       launchedFrom: { parentSessionId: sessionId, conversationId: parent.conversationId, toolUseId: "tool-child" }, initialRoles: {},
       runBinding: {
-        aggregateId: `session:${childId}`, type: "child_run.created", version: 1, timestamp: Date.now(), actor: "flywheel", sessionId: childId,
-        payload: { childRunId: "run-child", kind: "subagent", toolUseId: "tool-child", agentType: "explorer", description: "Inspect the runtime", model: "test-model", maxTurns: 4, tools: [], executionCwd: f.paths.projectRoot },
+        aggregateId: `session:${childId}`, timestamp: Date.now(), sessionId: childId,
+        ...childRunCreated({ childSessionId: childId, parentSessionId: sessionId, parentToolCallId: "tool-child", description: "Inspect the runtime", executionCwd: f.paths.projectRoot }),
       },
       assignment: "inspect",
       promptFact: {
         aggregateId: `session:${childId}`, type: "subagent.prompted", version: 3, timestamp: Date.now(), actor: "flywheel", sessionId: childId,
-        payload: { childRunId: "run-child", prompt: "inspect", task: "inspect", toolNames: [] },
+        payload: { childRunId: "tool-child", prompt: "inspect", task: "inspect", toolNames: [] },
       },
     })
     expect((await composition.client.query({ type: "snapshot" })).rows.map((row) => row.id)).toEqual([sessionId])
@@ -271,12 +272,12 @@ test("a settled child releases the conversation tree its writer held in the exec
       childSessionId, childConversationId, parentSessionId, parentConversationId: parent.conversationId, parentToolUseId: "tool-child",
       description: "Inspect the runtime", executionCwd: f.paths.projectRoot, authProfileId: "default", initialRoles: {},
       runBinding: {
-        aggregateId: `session:${childSessionId}`, type: "child_run.created", version: 1, timestamp: Date.now(), actor: "flywheel", sessionId: childSessionId,
-        payload: { childRunId: "run-child", kind: "subagent", toolUseId: "tool-child", agentType: "explorer", description: "Inspect the runtime", model: "test-model", maxTurns: 4, tools: [], executionCwd: f.paths.projectRoot },
+        aggregateId: `session:${childSessionId}`, timestamp: Date.now(), sessionId: childSessionId,
+        ...childRunCreated({ childSessionId, parentSessionId, parentToolCallId: "tool-child", description: "Inspect the runtime", executionCwd: f.paths.projectRoot }),
       },
       promptFact: {
         aggregateId: `session:${childSessionId}`, type: "subagent.prompted", version: 3, timestamp: Date.now(), actor: "flywheel", sessionId: childSessionId,
-        payload: { childRunId: "run-child", prompt: "inspect", task: "inspect", toolNames: [] },
+        payload: { childRunId: "tool-child", prompt: "inspect", task: "inspect", toolNames: [] },
       },
       assignment: "inspect",
     })

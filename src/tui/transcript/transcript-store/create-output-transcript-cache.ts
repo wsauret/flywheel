@@ -215,12 +215,11 @@ export function createOutputTranscriptCache(deps: {
     if (block.kind === "system") {
       return { ...block, ...(body.mutationEvidence !== undefined ? { mutationEvidence: body.mutationEvidence } : {}) }
     }
-    const { invocationBodyOmittedBytes: _invocationOmitted, diffOmission: _diffOmission, contentOmittedLines: _contentOmitted, proposedDiff: _proposal, ...shell } = block
+    const { invocationBodyOmittedBytes: _invocationOmitted, contentOmittedLines: _contentOmitted, proposedDiff: _proposal, ...shell } = block
     return {
       ...shell,
       ...(body.images !== undefined ? { images: body.images } : {}),
       ...(body.invocationBody !== undefined ? { invocationBody: body.invocationBody } : {}),
-      ...(body.diff !== undefined ? { diff: body.diff } : {}),
       ...(body.content !== undefined ? { content: body.content } : {}),
       ...(body.filetype !== undefined ? { filetype: body.filetype } : {}),
       ...(body.mutationEvidence !== undefined ? { mutationEvidence: body.mutationEvidence } : {}),

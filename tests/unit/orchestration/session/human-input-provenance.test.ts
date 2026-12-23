@@ -195,28 +195,6 @@ describe("explicit human input provenance", () => {
     expect(ctx.store.readInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toEqual([]);
   });
 
-  test("a stored parent-agent entry reads as the session producer with hop 0", async () => {
-    await controller.commitUserTurn("initial request");
-    const leaf = await controller.getLeafId();
-    await controller.dispose();
-    // The shape a build before 2026-10-03 wrote for a parent's steering.
-    const oldProducer = { kind: "parent-agent", parentSessionId: "parent-session", parentConversationId: "parent-conversation", authorizingToolCallId: "tool-old" };
-    ctx.store.append({
-      aggregateId: `conversation:${ctx.conversationId}`, type: "chat.entries.appended", version: 3, actor: "flywheel",
-      sessionId: ctx.sessionId, timestamp: Date.now(),
-      payload: { conversationId: ctx.conversationId, entries: [{ id: "old-steer", parentId: leaf, timestamp: new Date().toISOString(), kind: "message", message: { kind: "user", content: "stored steering", producer: oldProducer } }] },
-    });
-    controller = createConversationTreeWriterController({
-      conversationId: ctx.conversationId, sessionId: ctx.sessionId,
-      projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
-      projectionReader: asAsyncEventReadSurface(ctx.store),
-    });
-    await controller.commitUserTurn("resume");
-
-    const converted = { kind: "session" as const, sessionId: "parent-session", conversationId: "parent-conversation", toolUseId: "tool-old", hop: 0 };
-    expect(await reopenedMessages()).toContainEqual({ kind: "user", content: "stored steering", producer: converted });
-  });
-
   test("a stored version 5 session message and an assignment without a producer read as they were stored", async () => {
     await controller.commitUserTurn("initial request");
     const leaf = await controller.getLeafId();
@@ -307,29 +285,6 @@ describe("explicit human input provenance", () => {
         replyRequired: true,
       },
     });
-  });
-
-  test("historical version-1 and version-2 unmarked messages stay unknown and readable", async () => {
-    let parentId: string | null = null;
-    for (const version of [1, 2]) {
-      const id = `legacy-${version}`;
-      ctx.store.append({
-        aggregateId: `conversation:${ctx.conversationId}`, sessionId: ctx.sessionId,
-        type: "chat.entries.appended", version, actor: "flywheel", timestamp: Date.now(),
-        payload: { conversationId: ctx.conversationId, entries: [{
-          kind: "message", id, parentId, timestamp: new Date().toISOString(),
-          message: { kind: "user", content: id },
-        }] },
-      });
-      parentId = id;
-    }
-    expect(await reopenedMessages()).toEqual([
-      { kind: "user", content: "legacy-1" }, { kind: "user", content: "legacy-2" },
-    ]);
-    await controller.commitUserTurn("new human");
-    expect((await reopenedMessages()).slice(0, 2)).toEqual([
-      { kind: "user", content: "legacy-1" }, { kind: "user", content: "legacy-2" },
-    ]);
   });
 
   test("current referenced tool content hydrates beside an explicit human turn", async () => {

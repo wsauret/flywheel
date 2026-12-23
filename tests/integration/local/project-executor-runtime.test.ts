@@ -244,7 +244,7 @@ test("executor composes real query and dispatch over account state and leaves it
     const extracted = extractContent(content)
     if (extracted.kind !== "reference") throw new Error("expected referenced tool content")
     const committed = await state.writer.append({
-      aggregateId: "read-parity", sessionId: "read-parity", type: "tool.execution_output.recorded", version: 2,
+      aggregateId: "read-parity", sessionId: "read-parity", type: "tool.execution_output.recorded", version: 4,
       timestamp: 1, actor: "flywheel", payload: { toolUseId: "read-parity-tool", output: extracted.reference }, contentRows: [extracted.row],
     })
     const reached = Promise.withResolvers<void>()

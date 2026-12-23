@@ -256,11 +256,11 @@ function appendLoads(store: ReturnType<typeof createSqliteEventStore>, start: nu
     return {
       aggregateId: "session:s-1",
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       timestamp: index + 1,
       actor: "agent",
       sessionId: "s-1",
-      payload: { toolUseId: `use-${index}`, toolName: "skill", input: { action: "load", skill_id: "planning" } },
+      payload: { toolUseId: `use-${index}`, providerCallId: `use-${index}`, providerToolName: "skill", modelRequestId: "request-1", toolName: "skill", input: { action: "load", skill_id: "planning" } },
     };
   }));
 }
@@ -332,8 +332,8 @@ describe("collectSkillLoadRecords", () => {
     const manager = createSessionManager(deps);
     for (const id of ["kept", "erased"]) await manager.createChat({ id, conversationId: `${id}-conversation`, name: id });
     const input = (sessionId: string, timestamp: number, modelRequestId: string) => store.append({
-      aggregateId: `session:${sessionId}`, sessionId, timestamp, type: "tool.input.completed", version: 1, actor: "agent",
-      payload: { toolUseId: modelRequestId, toolName: "skill", input: { action: "load", skill_id: "planning" }, modelRequestId },
+      aggregateId: `session:${sessionId}`, sessionId, timestamp, type: "tool.input.completed", version: 2, actor: "agent",
+      payload: { toolUseId: modelRequestId, providerCallId: modelRequestId, providerToolName: "skill", toolName: "skill", input: { action: "load", skill_id: "planning" }, modelRequestId },
     });
     const loaded = (sessionId: string, timestamp: number, name = "planning") => store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp, ...skillLoadedFact({ name }) });
     // A learning review's own load has no input. It stays apart from a chat's load an hour later.

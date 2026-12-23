@@ -55,7 +55,7 @@ export function owing(
     },
     reads: () => reads,
     store(sessionId: string): void {
-      const fact: StoredFact = { id: `fact-${sessionId}`, position: 1, seq: 0, aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, actor: "flywheel", type: "chat.entries.appended", version: 1, payload: {} }
+      const fact: StoredFact = { id: `fact-${sessionId}`, position: 1, seq: 0, aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, actor: "flywheel", type: "chat.entries.appended", version: 3, payload: {} }
       for (const listener of stored) listener([fact])
     },
   }

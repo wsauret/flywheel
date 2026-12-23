@@ -344,7 +344,7 @@ describe("explicit child Resume", () => {
       expect(attempts[0]).toEqual(original)
       expect(attempts[1]).toMatchObject({
         parentSessionId: root.sessionId, parentConversationId: root.conversationId,
-        parentToolCallId: "original-tool", conversationId: original.conversationId, prompt: original.prompt,
+        toolUseId: "original-tool", conversationId: original.conversationId, prompt: original.prompt,
         task: original.task, promptToolNames: original.promptToolNames, capabilityGrant: original.capabilityGrant,
         admittedModuleIds: original.admittedModuleIds, skillsRevision: original.skillsRevision,
         // A run that ended at its budget continues with no budget (PI-AGENT-019).

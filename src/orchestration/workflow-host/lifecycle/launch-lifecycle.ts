@@ -140,7 +140,7 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
     const record = tasks.processRecord(id)
     if (record?.status === "running" || record?.status === "stopping") return
     const source = workflowCallSource(tool?.input)
-    const label = source && source.kind !== "registered" ? workflowSourceLabel(source) : workflowName
+    const label = source ? workflowSourceLabel(source) : workflowName
     const description = tool?.input ? textField(tool.input, "summary") ?? label : label
     tasks.track({
       done: tracked.done,

@@ -100,10 +100,10 @@ function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtoc
 /** One run as the kernel's child-session history reads it. A run that a
  *  Cancel made final after it ended failed or partial carries the notice
  *  that tells its parent of that Cancel, once (ARCH-SESSIONS-016). */
-function childSessionRun({ parentToolCallId, toolUseId, ...run }: SubagentRunEntry) {
+function childSessionRun({ toolUseId: parentToolUseId, ...run }: SubagentRunEntry) {
   return {
     ...run,
-    ...((parentToolCallId ?? toolUseId) ? { parentToolUseId: parentToolCallId ?? toolUseId } : {}),
+    parentToolUseId,
     ...(run.canceledAfter === undefined ? {} : { cancellationNotice: (run.status === "stopped" ? stoppedSubagentContent : cancelledSubagentContent)(run.agentType, run.description) }),
   }
 }

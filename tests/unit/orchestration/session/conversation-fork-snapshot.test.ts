@@ -4,6 +4,7 @@ import { runToCompletion } from "../../../../src/infra/process/task-scheduling.j
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { buildCommittedForkMessagesWork } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context.js"
 import type { ConversationEntry, MessageEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types.js"
+import { compaction } from "./_conversation-tree-entries.js"
 
 let timestamp = 0
 
@@ -36,20 +37,6 @@ function toolResult(parentId: string, id: string, toolUseId: string): MessageEnt
     parentId,
     timestamp: nextTimestamp(),
     message: { kind: "toolResult", toolUseId, content: [{ type: "text", text: `${toolUseId} result` }] },
-  }
-}
-
-function compaction(parentId: string, id: string, sourceLeafId: string): ConversationEntry {
-  return {
-    kind: "compaction",
-    id,
-    parentId,
-    timestamp: nextTimestamp(),
-    summary: "compressed earlier turns",
-    retainedMessages: [{ kind: "user", content: "retained turn" }],
-    sourceLeafId,
-    tokensBefore: 999,
-    tokensAfter: 9,
   }
 }
 
@@ -97,8 +84,6 @@ describe("buildCommittedForkMessages", () => {
     const open = toolCall("30000005", "30000006", "fork")
 
     expect(buildCommittedForkMessages([old, source, suffix, compacted, after, open])).toEqual([
-      { kind: "user", content: "retained turn" },
-      { kind: "compactionSummary", content: "compressed earlier turns" },
       { kind: "user", content: "source suffix" },
       { kind: "user", content: "after compaction" },
     ])

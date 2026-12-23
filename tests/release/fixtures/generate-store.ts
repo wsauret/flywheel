@@ -24,13 +24,12 @@ import "../../../scripts/shipped-modules.js"
 import { mkdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { canonicalDirectory, FLYWHEEL_DIR_NAME, type ProjectDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type EventStoreAppend } from "../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter } from "../../../src/infra/substrate/store/event-store-types.js"
 import { resolveSessionSummaryDbFile } from "../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlite-event-store.js"
 import type { ConversationMessage } from "../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { createRuntimeEvent } from "../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../src/infra/substrate/runtime-facts/runtime-fact-mapper.js"
-import { parseConversationTreeFact } from "../../../src/orchestration/session/conversation/conversation-facts.js"
 import { createConversationTree } from "../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { refreshSkillLoadStatsSnapshot } from "../../../src/orchestration/modules/learning/skills/skill-load-stats.js"
 import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
@@ -109,29 +108,6 @@ function filler(random: () => number, bytes: number): string {
   return text.slice(0, bytes)
 }
 
-function historicalFixtureWriter(store: ReturnType<typeof createSqliteEventStore>): AsyncEventWriter {
-  const writer = asAsyncEventWriter(store)
-  const historicalAppend = <T extends EventStoreAppend>(event: T): T => {
-    if (event.type === "chat.entries.appended") {
-      parseConversationTreeFact({
-        type: event.type,
-        version: 2,
-        actor: event.actor,
-        payload: event.payload,
-      })
-      return { ...event, version: 2 }
-    }
-    return event
-  }
-  return {
-    ...writer,
-    append: (event) => writer.append(historicalAppend(event)),
-    appendBatch: (events) => writer.appendBatch(events.map(historicalAppend)),
-    appendGuarded: (event) => writer.appendGuarded(historicalAppend(event)),
-    appendBatchGuarded: (events) => writer.appendBatchGuarded(events.map(historicalAppend)),
-  }
-}
-
 /** One project's directories under an account home that the scenario
  *  launches the binary with as HOME. */
 function fixtureDirectories(projectRoot: string, accountHome: string): ProjectDirectories {
@@ -152,7 +128,7 @@ export async function generateFixtureWorkspace(workDir: string, workload: Fixtur
   const { projectRoot } = directories
   const preparation = prepareWorkspaceState(directories)
   const store = createSqliteEventStore(preparation.dbFile)
-  const writer = historicalFixtureWriter(store)
+  const writer = asAsyncEventWriter(store)
   const random = createRandom(0x5eed)
   const giant = giantTranscript(workload.giantEntries, workload.giantContent)
   const sessionIds: string[] = []
@@ -306,7 +282,7 @@ export async function appendSkillLoadHistory(projectRoot: string, accountHome: s
   const directories = fixtureDirectories(projectRoot, accountHome)
   const preparation = prepareWorkspaceState(directories)
   const store = createSqliteEventStore(preparation.dbFile)
-  const writer = historicalFixtureWriter(store)
+  const writer = asAsyncEventWriter(store)
   try {
     await writeChatSession(store, writer, directories.projectRoot, SKILL_HISTORY_SESSION_ID, "Skill history chat", Date.now() - 3 * 60 * 1000, [
       { kind: "user", content: "Load the skills this project uses." },
@@ -315,10 +291,9 @@ export async function appendSkillLoadHistory(projectRoot: string, accountHome: s
     appendToolHistory(store, SKILL_HISTORY_SESSION_ID, skillLoadCalls("prefix", history.prefix))
     if (history.unseenTail === undefined) return
     // The aggregate the production lifecycle maintenance snapshots into.
-    const events = asAsyncEventWriter(store)
-    const snapshots = createSessionFactWriter({ sessionId: "skill-pruner", writer: events })
+    const snapshots = createSessionFactWriter({ sessionId: "skill-pruner", writer })
     try {
-      await refreshSkillLoadStatsSnapshot(asAsyncEventReadSurface(store), snapshots, events)
+      await refreshSkillLoadStatsSnapshot(asAsyncEventReadSurface(store), snapshots, writer)
     } finally {
       snapshots.dispose()
     }

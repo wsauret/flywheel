@@ -18,10 +18,10 @@ export interface ExtractedToolContentFact {
 /** Split large tool text out of one mapped runtime fact. Text over the inline
  *  threshold at a `TOOL_TEXT_SITES` site of `tool.result.recorded` or
  *  `tool.execution_output.recorded` becomes a reference and the fact version
- *  becomes 2 for legacy mutation payloads or 4 for reference-backed evidence.
+ *  becomes 4.
  *  A fact whose texts all fit inline keeps its version with no content rows. */
 export function extractToolContentFact(fact: SessionRuntimeFact): ExtractedToolContentFact {
-  // Each type has its own branch, so the version-2 fact keeps its exact type.
+  // Each type has its own branch, so the version-4 fact keeps its exact type.
   if (fact.type === "tool.result.recorded") {
     const split = splitToolText(TOOL_TEXT_SITES[fact.type](fact.payload))
     if (split === undefined) return { fact }
@@ -30,9 +30,7 @@ export function extractToolContentFact(fact: SessionRuntimeFact): ExtractedToolC
   if (fact.type === "tool.execution_output.recorded") {
     const split = splitToolText(TOOL_TEXT_SITES[fact.type](fact.payload))
     if (split === undefined) return { fact }
-    return fact.version === 3
-      ? { fact: { ...fact, version: 4, payload: { ...fact.payload, ...split.fields } }, contentRows: split.rows }
-      : { fact: { ...fact, version: 2, payload: { ...fact.payload, ...split.fields } }, contentRows: split.rows }
+    return { fact: { ...fact, version: 4, payload: { ...fact.payload, ...split.fields } }, contentRows: split.rows }
   }
   return { fact }
 }

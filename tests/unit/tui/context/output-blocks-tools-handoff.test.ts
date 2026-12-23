@@ -28,5 +28,5 @@ it("prefers an unknown tool's subject, then description, then first string for i
 
 it("renders a mixed-case subagent dispatch as an agent block", () => {
   const render = getToolDisplay("SubAgent").rendersAsAgentBlock;
-  expect(typeof render === "function" && render({ kind: "dispatch" })).toBe(true);
+  expect(typeof render === "function" && render({ persona: "explorer" })).toBe(true);
 });

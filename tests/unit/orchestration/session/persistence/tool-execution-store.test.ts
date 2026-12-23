@@ -490,10 +490,10 @@ function toolCalledFact(
   const inputJson = JSON.stringify(input) ?? "{}"
   return {
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     actor: "agent",
     payload: {
-      toolUseId,
+      toolUseId, providerCallId: toolUseId, providerToolName: toolName, modelRequestId: "request-1",
       toolName,
       input,
       inputBytes: inputJson.length,

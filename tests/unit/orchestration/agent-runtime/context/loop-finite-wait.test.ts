@@ -327,7 +327,7 @@ const LAUNCH_WAIT = batch(call("launch-1", "launch"), call("wait-1", "process", 
 const WAIT = batch(call("wait-1", "process", { action: "wait", soft_timeout: 3600 }));
 const ASK = batch(call("ask-1", "ask"));
 const SAVE = batch(call("save-1", "checkpoint_replace", { section: "currentState", value: "watching CI" }));
-const peer = (sessionId: string) => ({ kind: "session" as const, sessionId, conversationId: `${sessionId}-conversation`, toolUseId: `${sessionId}-call`, hop: 0 });
+const peer = (sessionId: string) => ({ kind: "session" as const, sessionId, conversationId: `${sessionId}-conversation`, toolUseId: `${sessionId}-call`, hop: 0, envelope: { name: sessionId, relation: "other" as const, waits: false } });
 
 interface OpenWaitWorld {
   readonly mailbox: ChatTurnMailbox;

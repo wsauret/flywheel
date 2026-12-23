@@ -51,9 +51,9 @@ export function createTolerantReprojectionWorkspace(directories: StartupDirector
     for (const id of [tolerantWorkspaceSessions.retiredField, tolerantWorkspaceSessions.malformedTree, tolerantWorkspaceSessions.malformedDecorations]) {
       const conversationId = `${id}-conversation`
       append(id, "chat.tree.created", 1, { conversationId, createdAt: NOW }, `conversation:${conversationId}`)
-      append(id, "chat.entries.appended", 1, { conversationId, entries: [{ kind: "message", id: `${id}-entry`, parentId: null, timestamp: NOW, message: { kind: "user", content: `readable-${id}` } }] }, `conversation:${conversationId}`)
+      append(id, "chat.entries.appended", 3, { conversationId, entries: [{ kind: "message", id: `${id}-entry`, parentId: null, timestamp: NOW, message: { kind: "user", content: `readable-${id}` } }] }, `conversation:${conversationId}`)
     }
-    append(tolerantWorkspaceSessions.malformedTree, "chat.entries.appended", 1, { conversationId: "malformed-tree-conversation", entries: [{ kind: "message", id: "malformed-tree-orphan", parentId: "malformed-tree-entry", timestamp: NOW, message: { kind: "toolResult", toolUseId: "missing-tool", content: [{ type: "text", text: "orphan" }] } }] }, "conversation:malformed-tree-conversation")
+    append(tolerantWorkspaceSessions.malformedTree, "chat.entries.appended", 3, { conversationId: "malformed-tree-conversation", entries: [{ kind: "message", id: "malformed-tree-orphan", parentId: "malformed-tree-entry", timestamp: NOW, message: { kind: "toolResult", toolUseId: "missing-tool", content: [{ type: "text", text: "orphan" }] } }] }, "conversation:malformed-tree-conversation")
     append(tolerantWorkspaceSessions.malformedDecorations, "tool.result.recorded", 3, {})
   } finally {
     store.close()

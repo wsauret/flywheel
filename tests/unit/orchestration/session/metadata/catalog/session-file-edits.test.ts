@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { resolve } from "node:path"
-import type { MutationDiff } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff.js"
-import { buildMutationFileEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
+import { buildMutationDiffEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
+import { buildMutationEvidence, buildMutationFileEvidence, type MutationEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import { readSessionContentRange } from "../../../../../../src/infra/substrate/session-content.js"
 import { asAsyncEventReadSurface, CorruptEventRowError, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { getSessionFileEdits } from "../../../../../../src/orchestration/session/metadata/catalog/session-file-edits.js"
@@ -10,27 +10,27 @@ import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-read
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests.js"
 import { edit, fixture, row } from "../../_session-change-fixtures.js"
 
-function diff(paths: readonly string[], extra: Partial<MutationDiff> = {}): MutationDiff {
-  return { version: 1, files: paths.map(path => ({ path, change: "modified", unifiedDiff: `PATCH ${path}` })), omissions: [], ...extra }
+type Stage = ReturnType<typeof fixture>["stage"]
+/** The result of one tool call, whose evidence retains a patch for each path. */
+async function tool(position: number, toolUseId: string, paths: readonly string[], stage: Stage) {
+  const files = paths.map(path => ({ path, change: "modified" as const, unifiedDiff: `PATCH ${path}` }))
+  return result(position, toolUseId, await buildMutationDiffEvidence({ version: 1, files, omissions: [] }, toolUseId, stage))
 }
-function tool(position: number, toolUseId: string, mutation?: MutationDiff | { broken: true }) {
-  return row(position, "tool.result.recorded", { toolUseId, outcome: "ok", ...(mutation ? { details: { mutation } } : {}) }, mutation ? 2 : 3)
+function result(position: number, toolUseId: string, mutationEvidence: MutationEvidence | { readonly broken: true }) {
+  return row(position, "tool.result.recorded", { toolUseId, outcome: "ok", details: { mutationEvidence } }, 3)
 }
 const patchText = (retained: Awaited<ReturnType<Awaited<ReturnType<typeof getSessionFileEdits>>["retainedPatch"]>>) =>
   retained.kind === "patch" ? retained.unifiedDiff : undefined
 
 test("the runtime mutation_diff artifact wins over the tool diff, which still serves a change without one", async () => {
-  const data = fixture([
-    edit(1, "/root/a", "x", "RUNTIME"), tool(3, "tool-1", diff(["/root/a"])),
-    edit(4, "/root/b", "x", "y"), tool(5, "tool-4", diff(["/root/b", "/root/z"])),
-    edit(6, "/root/c", "x", "y"),
-  ])
+  const data = fixture([edit(1, "/root/a", "x", "RUNTIME")])
   const evidence = await buildMutationFileEvidence({
     mutationId: "m-1", path: "/root/a", before: { kind: "text", text: "x" }, after: { kind: "text", text: "RUNTIME" },
   }, data.stage)
-  data.rows.splice(1, 0, row(2, "file.artifact.recorded", {
+  data.rows.push(row(2, "file.artifact.recorded", {
     mutationId: "m-1", artifactId: "art-2", ownerKind: "tool_call", ownerId: "tool-1", artifactKind: "mutation_diff", path: "/root/a", evidence,
-  }, 4))
+  }, 4), await tool(3, "tool-1", ["/root/a"], data.stage),
+  edit(4, "/root/b", "x", "y"), await tool(5, "tool-4", ["/root/b", "/root/z"], data.stage), edit(6, "/root/c", "x", "y"))
   const edits = await getSessionFileEdits(data.projectionReader, "s")
   const change = (path: string) => edits.files().find(file => file.path === path)!.changes[0]!
   expect(patchText(await edits.retainedPatch(change("/root/a")))).toContain("+RUNTIME")
@@ -62,20 +62,22 @@ test("settled per-file evidence survives a missing final result and reads only t
 })
 
 test.each([
-  ["omitted", diff([], { omissions: [{ path: "/root/a", reason: "sensitive" }] }), "sensitive"],
-  ["multi-target", diff(["/root/a", "/root/a"]), "unretained"],
-  ["foreign path", diff(["/root/other"]), "unretained"],
-  ["undecodable", { broken: true } as const, "unretained"],
-] as const)("%s tool evidence keeps the change unretained without a history gap", async (_name, mutation, kind) => {
-  const data = fixture([edit(1, "/root/a", "x", "y"), tool(2, "tool-1", mutation)])
+  ["omitted", async (stage: Stage) => result(2, "tool-1", await buildMutationEvidence([{ kind: "omitted", path: "/root/a", displayPath: "a", reason: "sensitive" }], stage)), "sensitive"],
+  ["multi-target", (stage: Stage) => tool(2, "tool-1", ["/root/a", "/root/a"], stage), "unretained"],
+  ["foreign path", (stage: Stage) => tool(2, "tool-1", ["/root/other"], stage), "unretained"],
+  ["undecodable", async () => result(2, "tool-1", { broken: true }), "unretained"],
+] as const)("%s tool evidence keeps the change unretained without a history gap", async (_name, evidence, kind) => {
+  const data = fixture([edit(1, "/root/a", "x", "y")])
+  data.rows.push(await evidence(data.stage))
   const edits = await getSessionFileEdits(data.projectionReader, "s")
   expect(await edits.retainedPatch(edits.files()[0]!.changes[0]!)).toEqual({ kind })
   expect(edits.unknownFileMutationGaps()).toBe(0)
 })
 
 test("a malformed per-file settlement cannot fall back to an older tool summary", async () => {
-  const data = fixture([edit(1, "/root/a", "x", "y"), tool(2, "tool-1", diff(["/root/a"])),
-    row(3, "file.artifact.recorded", { mutationId: "m-1", artifactKind: "mutation_diff", evidence: { broken: true } }, 4)])
+  const data = fixture([edit(1, "/root/a", "x", "y")])
+  data.rows.push(await tool(2, "tool-1", ["/root/a"], data.stage),
+    row(3, "file.artifact.recorded", { mutationId: "m-1", artifactKind: "mutation_diff", evidence: { broken: true } }, 4))
   const edits = await getSessionFileEdits(data.projectionReader, "s")
   expect(await edits.retainedPatch(edits.files()[0]!.changes[0]!)).toEqual({ kind: "unretained" })
 })

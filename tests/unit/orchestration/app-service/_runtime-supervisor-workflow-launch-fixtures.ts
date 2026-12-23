@@ -227,9 +227,9 @@ export async function modelCall(ctx: SupervisorTestContext, composition: ReturnT
   const evidence = contentEvidence(JSON.stringify(input))
   const facts = createSessionFactWriter({ sessionId: parentId, writer: composition.writer })
   await facts.record({
-    type: "tool.input.completed", version: 1, actor: "agent",
+    type: "tool.input.completed", version: 2, actor: "agent",
     payload: {
-      toolUseId: "workflow-call", toolName: "workflow", input,
+      toolUseId: "workflow-call", providerCallId: "workflow-call", providerToolName: "workflow", toolName: "workflow", input,
       inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview,
       executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request",
     },

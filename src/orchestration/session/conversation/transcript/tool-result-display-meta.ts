@@ -14,17 +14,15 @@ import { resolveToolContentReference, TOOL_TEXT_SITES, type ContentResolver, typ
 import { parseSessionRuntimeFact } from "../../runtime-facts/session-runtime-event-types.js"
 
 /** Display meta a completed tool's `tool.result.recorded` fact carried.
- *  Edit/replace diffs and filetypes live in the result `details`, not in the
+ *  The evidence of a change lives in the result `details`, not in the
  *  tool_use input the chat tree persists, so derived-history projections read
- *  this map to render the same diffs the live stream did. */
+ *  this map to render the same changes the live stream did. */
 export interface ToolResultDisplayMeta {
   /** Terminal outcome from the real execution result. Deferred acknowledgements
    * in the conversation tree are not terminal evidence. */
   readonly terminalOutcome?: ToolOutcome
   /** Full user-facing result body, independent of model-context budgeting. */
   readonly displayContent?: string
-  readonly diff?: string
-  readonly filetype?: string
   readonly exitCode?: number
   readonly background?: boolean
   readonly executionOutput?: string

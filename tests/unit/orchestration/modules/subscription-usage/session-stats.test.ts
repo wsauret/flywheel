@@ -49,8 +49,8 @@ function fixture() {
     })
   }
   function tool(sessionId: string, n: number, outcome: string) {
-    append(sessionId, "tool.input.completed", 1, "agent", { toolUseId: `call-${n}`, toolName: "search", input: {}, inputBytes: 0, inputSha256: "", inputPreview: "", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false })
-    append(sessionId, "tool.result.recorded", 2, "flywheel", { toolUseId: `call-${n}`, outcome, contentPreview: "recorded output" })
+    append(sessionId, "tool.input.completed", 2, "agent", { toolUseId: `call-${n}`, providerCallId: `call-${n}`, providerToolName: "search", modelRequestId: "request-1", toolName: "search", input: {}, inputBytes: 0, inputSha256: "", inputPreview: "", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false })
+    append(sessionId, "tool.result.recorded", 3, "flywheel", { toolUseId: `call-${n}`, outcome, contentPreview: "recorded output" })
   }
   function generation(sessionId: string, n: number, model: string, reasoningEffort: string | undefined, durationMs: number) {
     append(sessionId, "model.requested", 6, "flywheel", {
@@ -81,12 +81,12 @@ describe("session statistics", () => {
   test("uses canonical validation, recovery, and missing-input tool outcomes", async () => {
     const f = fixture()
     f.tool("root", 1, "interrupted")
-    f.append("root", "tool.result.recorded", 2, "flywheel", { toolUseId: "call-1", outcome: "ok" })
+    f.append("root", "tool.result.recorded", 3, "flywheel", { toolUseId: "call-1", outcome: "ok" })
     f.append("root", "tool.validation.failed", 1, "flywheel", {
       toolUseId: "invalid", toolName: "search", input: {}, inputBytes: 0, inputSha256: "", inputPreview: "",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, reason: "Invalid query",
     })
-    f.append("root", "tool.result.recorded", 2, "flywheel", { toolUseId: "missing-input", outcome: "error" })
+    f.append("root", "tool.result.recorded", 3, "flywheel", { toolUseId: "missing-input", outcome: "error" })
     expect(await f.stats("root")).toMatchObject({
       partial: true,
       tools: [
@@ -98,11 +98,11 @@ describe("session statistics", () => {
 
   test("uses a workflow's corrected outcome rather than its provisional error", async () => {
     const f = fixture()
-    f.append("root", "tool.input.completed", 1, "agent", {
-      toolUseId: "workflow-call", toolName: "workflow", input: { workflow_definition_id: "test", description: "task" },
+    f.append("root", "tool.input.completed", 2, "agent", {
+      toolUseId: "workflow-call", providerCallId: "workflow-call", providerToolName: "workflow", modelRequestId: "request-1", toolName: "workflow", input: { source: { kind: "path", path: "test.workflow.yaml" }, description: "task" },
       inputBytes: 0, inputSha256: "", inputPreview: "", executionMode: "background", traceKind: "subagent", childHasOwnViewport: true,
     })
-    const priorResultEventId = f.append("root", "tool.result.recorded", 2, "flywheel", { toolUseId: "workflow-call", outcome: "error" })
+    const priorResultEventId = f.append("root", "tool.result.recorded", 3, "flywheel", { toolUseId: "workflow-call", outcome: "error" })
     expect((await f.stats("root")).tools[0]?.errors).toBe(1)
     f.append("root", "workflow.tool_result.corrected", 1, "flywheel", {
       toolUseId: "workflow-call", childSessionId: "child", workflowDefinitionId: "test", description: "task",

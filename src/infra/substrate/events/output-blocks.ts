@@ -25,9 +25,9 @@ import { SessionRelationSchema } from "./chat-input-schema.js"
 //     The transcript projection reads it and the wire edges (frontend-output-blocks.ts) drop it.
 //   - ToolEntry.mutationEvidence: set only from the recorded result of a tool that publishes a durable mutation
 //     (skill_manage, memory, and the file tools write/edit), which attaches the canonical artifact its write captured.
-//   - ToolEntry.{invocationBodyOmittedBytes,diffOmission,contentOmittedLines}: set only by a wire edge that omits body data.
+//   - ToolEntry.{invocationBodyOmittedBytes,contentOmittedLines}: set only by a wire edge that omits body data.
 //     Both live and historical rows omit disclosed inputs and oversized results (frontend-output-blocks.ts).
-//     Historical rows also bound diffs and smaller results (transcript-queries.ts). One outputBlockBody
+//     Historical rows also bound smaller results (transcript-queries.ts). One outputBlockBody
 //     query returns the retained input and result together.
 //   - ToolEntry.{imageCount,imageText}: set only from a result that holds images. No row holds their bytes: the
 //     outputBlockBody query reads them from the stored result.
@@ -47,7 +47,7 @@ import { SessionRelationSchema } from "./chat-input-schema.js"
 
 /** Preview budget shared by the TUI and derived-output wire edge. Each file in
  *  a preview-backed mutation receives this many collapsed diff lines; plain
- *  content and legacy single diffs receive one budget. */
+ *  content receives one budget. */
 export const TOOL_PREVIEW_LINE_LIMIT = 20
 
 const TextBlockSchema = Schema.Struct({
@@ -118,13 +118,6 @@ export type ProvisionalDiffHunk = typeof ProvisionalDiffHunkSchema.Type
 export type ProvisionalDiffLine = typeof ProvisionalDiffLineSchema.Type
 export type ProvisionalDiffUnavailableReason = NonNullable<ProvisionalDiff["unavailable"]>
 
-/** Wire-only diff truncation metadata. Canonical mutation files identify their
- *  own omissions; a single diff discloses as one body. */
-export const DiffOmissionSchema = Schema.Struct({ kind: Schema.Literal("aggregate"), omittedLines: NonNegativeInteger })
-
-export type DiffOmission = typeof DiffOmissionSchema.Type
-
-
 /** Delivery progress on the command's row. Its body remains Bash output. */
 export const WatchCommandSchema = Schema.Struct({
   processId: Schema.String,
@@ -156,7 +149,6 @@ const ToolEntryBaseSchema = Schema.Struct({
    *  (ARCH-DIRECTORIES-007). A chat that moves later never changes it. */
   executionCwd: Schema.optionalKey(Schema.String),
   linkUri: Schema.optionalKey(Schema.String),
-  diff: Schema.optionalKey(Schema.String),
   content: Schema.optionalKey(Schema.String),
   filetype: Schema.optionalKey(Schema.String),
   exitCode: Schema.optionalKey(Schema.Number),
@@ -181,7 +173,6 @@ const ToolEntryBaseSchema = Schema.Struct({
    *  when no end was recorded. */
   endedAt: Schema.optionalKey(Schema.Number),
   watchCommand: Schema.optionalKey(WatchCommandSchema),
-  diffOmission: Schema.optionalKey(DiffOmissionSchema),
   invocationBodyOmittedBytes: Schema.optionalKey(Schema.Number),
   contentOmittedLines: Schema.optionalKey(Schema.Number),
   /** The images of the result. */
@@ -483,13 +474,11 @@ export const MessageSenderSchema = Schema.Struct({
 export type MessageSender = typeof MessageSenderSchema.Type
 
 /** The sender a message row shows. The assignment that launched a subagent
- *  shows as from its parent. Of the messages from other sessions, only one
- *  that `message_session` sent carries an envelope; any other message, a
- *  steered one from before session messages included, shows as the
+ *  shows as from its parent, and a message with no producer shows as the
  *  person's. */
 export function messageSenderOf(producer: MessageProducer | undefined): MessageSender | undefined {
   if (producer?.kind === "launch") return { sessionId: producer.sessionId, name: producer.name, relation: "parent" }
-  if (producer?.kind !== "session" || !producer.envelope) return undefined
+  if (producer?.kind !== "session") return undefined
   const { name, relation, personWords } = producer.envelope
   return { sessionId: producer.sessionId, name, relation, ...(personWords ? { personWords } : {}) }
 }

@@ -31,7 +31,7 @@ import type { MutationEvidence } from "../../infra/substrate/file-mutations/muta
 import type { ToolResultAction } from "../../infra/substrate/events/tool-result-action.js"
 import type { PersonShell } from "../../infra/substrate/person-shell.js"
 import type { ToolAction } from "../../infra/definitions/workflow/workflow-types.js"
-import type { AgentFailureDisplay, ContainerKind, DegradedBlock, DiffOmission, MessageSender, ProvisionalDiff, PausedBy, SystemWatch, ToolPresentation, WatchCommand, WorkflowCard } from "../../infra/substrate/events/output-blocks.js"
+import type { AgentFailureDisplay, ContainerKind, DegradedBlock, MessageSender, ProvisionalDiff, PausedBy, SystemWatch, ToolPresentation, WatchCommand, WorkflowCard } from "../../infra/substrate/events/output-blocks.js"
 import type {
   EffortOptionRow,
   ModelAssignmentRow,
@@ -277,7 +277,6 @@ interface FrontendToolEntryBase {
    *  A person's command records the project root here. */
   readonly executionCwd?: string
   readonly linkUri?: string
-  readonly diff?: string
   readonly content?: string
   readonly filetype?: string
   readonly exitCode?: number
@@ -296,7 +295,6 @@ interface FrontendToolEntryBase {
   readonly proposedDiff?: ProvisionalDiff
   readonly mutationEvidence?: MutationEvidence
   /** Wire omissions are fetched together on demand via `outputBlockBody`. */
-  readonly diffOmission?: DiffOmission
   /** UTF-8 size of a disclosed input. Inline inputs remain on the row. */
   readonly invocationBodyOmittedBytes?: number
   readonly contentOmittedLines?: number

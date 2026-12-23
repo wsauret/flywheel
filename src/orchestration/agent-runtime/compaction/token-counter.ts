@@ -287,7 +287,7 @@ function currentTurnStart(messages: ReadonlyArray<ConversationMessage>): number 
       input = false;
       toolResult = false;
     } else if (message.kind === "toolResult") toolResult = true;
-    else if (message.kind === "user" || message.kind === "compactionSummary") input = true;
+    else if (message.kind === "user") input = true;
   }
   return input && !toolResult ? messages.length : start;
 }

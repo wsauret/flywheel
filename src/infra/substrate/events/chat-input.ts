@@ -46,10 +46,7 @@ export interface SessionInputProducer {
   /** The wake hop of the turn that sent the message: the number of steps in
    *  the chain of session messages that led to that turn (`hopAfter`). */
   readonly hop: number
-  /** Every message that `message_session` sends carries one. A message that
-   *  a parent steered before session messages, or that a build before the
-   *  message tool sent, has none and reads as plain text. */
-  readonly envelope?: SessionMessageEnvelope
+  readonly envelope: SessionMessageEnvelope
 }
 
 /** Who produced one accepted message: a person, or another session. */

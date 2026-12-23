@@ -112,14 +112,13 @@ describe("incomplete assistant history", () => {
       id: "33333333",
       parentId: "22222222",
       timestamp: nextTimestamp(),
-      summary: "compressed earlier turns",
-      retainedMessages: [{ kind: "user", content: "retained" }],
+      mode: "reset",
       sourceLeafId: "22222222",
       tokensBefore: 10,
       tokensAfter: 5,
     };
     const partial = message("33333333", "44444444", "assistant", "partial", true);
     const ctx = buildSessionContext([old, source, compactionEntry, partial]);
-    expect(ctx.messages.map((m) => m.kind)).toEqual(["user", "compactionSummary", "assistant"]);
+    expect(ctx.messages.map((m) => m.kind)).toEqual(["assistant"]);
   });
 });

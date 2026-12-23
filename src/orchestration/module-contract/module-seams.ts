@@ -314,7 +314,7 @@ interface ToolHistorySummaryBase {
   readonly description?: string
   /** The selected attempt's handoff summary sentence, absent without a string summary. */
   readonly summary?: string
-  /** The run's persona name, which labels a retry or resume row. */
+  /** The run's persona name, which labels a resume row. */
   readonly agentType?: string
   /** A workflow run's bounded fold of its plan, which its card draws. */
   readonly card?: WorkflowCard
@@ -391,8 +391,6 @@ export interface SessionToolSummaryReader {
 }
 export interface SessionHistoryRecoveryInput extends SessionStorePorts {
   readonly sessionId: string
-  readonly fallbackConversationId?: string
-  readonly protectedToolUseIds?: ReadonlySet<string>
   /** The state Worker's ownership check also recognizes a generation it just closed. */
   readonly mayRecover?: () => boolean
 }
@@ -418,27 +416,27 @@ export type ModuleSessionFact = {
 }
 
 export interface ChildSessionRun {
-  readonly childSessionId?: string
+  readonly childSessionId: string
   readonly childRunId: string
   readonly status: ChildRunStatus
   readonly modelRequestId?: string
-  readonly conversationId?: string
-  readonly parentSessionId?: string
-  readonly parentConversationId?: string
-  readonly parentToolUseId?: string
+  readonly conversationId: string
+  readonly parentSessionId: string
+  readonly parentConversationId: string
+  readonly parentToolUseId: string
   readonly agentType: string
-  readonly personaKind?: "general" | "persona"
+  readonly personaKind: "general" | "persona"
   /** The child started from a copy of its parent's conversation. */
   readonly fork?: true
-  readonly capabilityGrant?: NonNullable<CapabilityAccess["grant"]>
-  readonly admittedModuleIds?: readonly ModuleId[]
-  readonly skillsRevision?: number
+  readonly capabilityGrant: NonNullable<CapabilityAccess["grant"]>
+  readonly admittedModuleIds: readonly ModuleId[]
+  readonly skillsRevision: number
   readonly description: string
   readonly model?: string
   readonly effort?: string
-  readonly maxTurns?: TurnBudget
-  readonly maxTokens?: number
-  readonly executionCwd?: string
+  readonly maxTurns: TurnBudget
+  readonly maxTokens: number
+  readonly executionCwd: string
   readonly prompt?: string
   readonly task?: string
   readonly promptToolNames?: string[]
@@ -548,11 +546,7 @@ export type ChildSessionKind =
   | { readonly kind?: "subagent" }
   | { readonly kind: "workflow-agent"; readonly workflowId: string }
 
-type RunnableChildSessionRun = ChildSessionRun & Required<Pick<
-  ChildSessionRun,
-  "conversationId" | "parentSessionId" | "parentConversationId" | "parentToolUseId" | "prompt" | "executionCwd" | "task"
-    | "promptToolNames" | "personaKind" | "capabilityGrant" | "admittedModuleIds" | "skillsRevision" | "maxTurns" | "maxTokens"
->>
+type RunnableChildSessionRun = ChildSessionRun & Required<Pick<ChildSessionRun, "prompt" | "task" | "promptToolNames">>
 
 export type ChildSessionResumeAttempt =
   | { readonly kind: "same_run"; readonly expectedSeq: number }

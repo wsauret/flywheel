@@ -11,7 +11,7 @@ export const MutationFileEvidenceSchema = Schema.Struct({
   retainedLines: Count, renderedLines: Count, omittedLines: Count, addedLines: Count, removedLines: Count,
   patch: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("retained"), reference: SessionContentReferenceSchema }),
-    Schema.Struct({ kind: Schema.Literal("omitted"), reason: Schema.Literals(["sensitive", "target_over_bound", "collection_over_budget", "private_reach"]) }),
+    Schema.Struct({ kind: Schema.Literal("omitted"), reason: Schema.Literals(["sensitive", "target_over_bound"]) }),
     Schema.Struct({ kind: Schema.Literal("unavailable") }),
   ]),
   conflictMarkers: Schema.Boolean,
@@ -21,7 +21,7 @@ export const MutationFileEvidenceSchema = Schema.Struct({
 export const MutationDisplayFileEvidenceSchema = Schema.Struct({
   ...MutationFileEvidenceSchema.fields, before: Schema.optionalKey(Schema.Never), after: Schema.optionalKey(Schema.Never),
 })
-const OmissionReason = Schema.Literals(["sensitive", "target_over_bound", "collection_over_budget", "private_reach"])
+const OmissionReason = Schema.Literals(["sensitive", "target_over_bound"])
 export const MutationEvidenceEntrySchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("applied"), file: MutationFileEvidenceSchema }),
   Schema.Struct({ kind: Schema.Literal("display"), file: MutationDisplayFileEvidenceSchema }),

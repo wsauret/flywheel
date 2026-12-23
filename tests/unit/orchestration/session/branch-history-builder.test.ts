@@ -29,8 +29,7 @@ describe("TreeBlockProjection branch fold", () => {
       ] }),
       message("r1", "a1", { kind: "toolResult", toolUseId: "toolu_all", content: [{ type: "text", text: "ok" }] }),
       message("s1", "r1", { kind: "system", content: "system" }),
-      message("cs1", "s1", { kind: "compactionSummary", content: "summary" }),
-      { id: "c1", parentId: "cs1", timestamp: T0, kind: "compaction", summary: "summary", retainedMessages: [], sourceLeafId: "cs1", tokensBefore: 100, tokensAfter: 10 },
+      { id: "c1", parentId: "s1", timestamp: T0, kind: "compaction", mode: "reset", sourceLeafId: "s1", tokensBefore: 100, tokensAfter: 10 },
       { id: "b1", parentId: "c1", timestamp: T0, kind: "branch_summary", fromId: "u1", summary: "branch" },
       { id: "leaf1", parentId: "b1", timestamp: T0, kind: "leaf", targetId: "b1" },
     ]
@@ -51,7 +50,6 @@ describe("TreeBlockProjection branch fold", () => {
       { kind: "system", id: "a1:3", message: "[image: image/png]" },
       { kind: "tool", id: "toolu_all", status: "completed", content: "ok" },
       { kind: "system", id: "s1", message: "system" },
-      { kind: "system", id: "cs1", message: "summary" },
       { kind: "system", id: "c1", message: expect.stringContaining("Context compacted") },
       { kind: "system", id: "b1", message: "Branch summary: branch" },
     ])
@@ -126,7 +124,7 @@ describe("TreeBlockProjection branch fold", () => {
     const subagentUse = message("a2", "r1", { kind: "assistant", content: [{ type: "tool_use", id: "toolu_agent", name: "subagent", input: { persona: "explorer", description: "Locate it" } }] })
     const subagentResult = message("r2", "a2", { kind: "toolResult", toolUseId: "toolu_agent", content: [{ type: "text", text: "done" }] })
     const entries = [bashUse, bashResult, subagentUse, subagentResult]
-    const meta = { executionOutput: "durable output", diff: "-a\n+b", filetype: "text" }
+    const meta = { executionOutput: "durable output", filetype: "text" }
     const run = {
       toolUseId: "toolu_agent", status: "completed" as const, ownsSettlement: true,
       model: "gpt-test medium", duration: 40, totalTokens: 50, totalToolCount: 3,
@@ -135,7 +133,7 @@ describe("TreeBlockProjection branch fold", () => {
     for (const entry of entries) builder.add(entry)
     const before = builder.snapshot()
 
-    builder.updateToolResultMeta("missing", { diff: "unused" })
+    builder.updateToolResultMeta("missing", { executionOutput: "unused" })
     builder.useAuxiliary(summaryHistory([["missing", { ...run, toolUseId: "missing" }]]), new Map())
     expect(builder.snapshot()).toEqual(before)
     builder.updateToolResultMeta("toolu_meta", meta)
@@ -180,28 +178,26 @@ describe("TreeBlockProjection branch fold", () => {
     ], { executionCwd: CWD })).toThrow(/Malformed session tree toolResult bad-result: missing\/mismatched toolUseId missing_tool/)
   })
 
-  it("projects current and historical process-management calls as no blocks", () => {
-    for (const name of ["process", "background"]) {
-      const entries = [
-        message(`${name}-use`, null, { kind: "assistant", content: [{ type: "tool_use", id: `${name}-1`, name, input: { action: "list" } }] }),
-        message(`${name}-result`, `${name}-use`, { kind: "toolResult", toolUseId: `${name}-1`, content: [{ type: "text", text: "none" }] }),
-      ]
-      expect(branchBlocks(entries, { executionCwd: CWD })).toEqual([])
-    }
+  it("projects a process-management call as no block", () => {
+    const entries = [
+      message("process-use", null, { kind: "assistant", content: [{ type: "tool_use", id: "process-1", name: "process", input: { action: "list" } }] }),
+      message("process-result", "process-use", { kind: "toolResult", toolUseId: "process-1", content: [{ type: "text", text: "none" }] }),
+    ]
+    expect(branchBlocks(entries, { executionCwd: CWD })).toEqual([])
   })
 
-  it("projects a blocked always-hidden background call as no block or notice", () => {
+  it("projects a blocked hidden process call as no block or notice", () => {
     const entries = [
       message("blocked-a1", null, {
         kind: "assistant",
-        content: [{ type: "tool_use", id: "background_blocked", name: "background", input: { action: "list" } }],
+        content: [{ type: "tool_use", id: "process_blocked", name: "process", input: { action: "list" } }],
       }),
       message("blocked-r1", "blocked-a1", {
         kind: "toolResult",
-        toolUseId: "background_blocked",
+        toolUseId: "process_blocked",
         blocked: true,
         isError: true,
-        content: [{ type: "text", text: "Background task is not ready" }],
+        content: [{ type: "text", text: "The process is not ready" }],
       }),
       message("blocked-a2", "blocked-r1", { kind: "assistant", content: "done" }),
     ]

@@ -1,34 +1,18 @@
-import { buildMutationDiff, type MutationDiff } from "../../../../src/infra/substrate/file-mutations/mutation-diff.js";
 import { parseSchema, safeParse } from "../../../helpers/schema-assertions.js";
-import { temporaryDirectories } from "../../../helpers/directories.js";
 import { describe, expect, it } from "bun:test";
 import type { ContentBlock, ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message";
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types";
-import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
-import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store";
 import {
   CompactionEntrySchema,
   LeafEntrySchema,
   MessageEntrySchema,
   ConversationEntrySchema,
 } from "../../../../src/orchestration/session/conversation/conversation-entry-schemas";
-import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage";
-import { forkConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-fork";
-import { branchBlocks } from "../../../helpers/branch-blocks";
-import { buildSessionContext } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context";
-
-const temporaryDirectory = temporaryDirectories();
 
 const baseFields = {
   id: "abc12345",
   parentId: null,
   timestamp: "2026-05-21T00:00:00.000Z",
 };
-
-// A round trip through JSON is what the durable boundary actually stores.
-const DIFF: MutationDiff = JSON.parse(JSON.stringify(buildMutationDiff([
-  { path: "SKILL.md", before: { kind: "text", text: "old\n" }, after: { kind: "text", text: "new\n" } },
-])));
 
 describe("ConversationEntrySchema", () => {
   it("rejects a message without an entry id", () => {
@@ -105,15 +89,13 @@ describe("MessageEntrySchema", () => {
     expect(result.success).toBe(false);
   });
 
-  it("rejects block content on system and compactionSummary messages", () => {
-    for (const kind of ["system", "compactionSummary"]) {
-      const result = safeParse(MessageEntrySchema, {
-        ...baseFields,
-        kind: "message",
-        message: { kind, content: [{ type: "text", text: "blocks not allowed" }] },
-      });
-      expect(result.success).toBe(false);
-    }
+  it("rejects block content on system messages", () => {
+    const result = safeParse(MessageEntrySchema, {
+      ...baseFields,
+      kind: "message",
+      message: { kind: "system", content: [{ type: "text", text: "blocks not allowed" }] },
+    });
+    expect(result.success).toBe(false);
   });
 
   it("parses existing assistant messages without incomplete as complete", () => {
@@ -163,178 +145,13 @@ describe("MessageEntrySchema", () => {
     const entry = parseSchema(MessageEntrySchema, { ...baseFields, kind: "message", message });
     expect(entry.message).toEqual(message);
   });
-
-  it("drops the rawItem that builds before 2026-10-06 stored on a reasoning block", () => {
-    const rawItem = JSON.stringify({ type: "reasoning", id: "rs_1", summary: [], content: [], encrypted_content: "ciphertext" });
-    const entry = parseSchema(MessageEntrySchema, {
-      ...baseFields,
-      kind: "message",
-      message: { kind: "assistant", content: [{ type: "reasoning", id: "rs_1", encrypted_content: "ciphertext", rawItem }] },
-    });
-    expect(entry.message.content).toEqual([{ type: "reasoning", id: "rs_1", encrypted_content: "ciphertext" }]);
-  });
-});
-
-describe("review notice mutations on a system message", () => {
-  it("keeps ordered writes to one skill and a creation without a mutation artifact", () => {
-    const entry = parseSchema(MessageEntrySchema, {
-      ...baseFields,
-      kind: "message",
-      message: {
-        kind: "system",
-        content: "Updated skill: `provider-quirks`.",
-        reviewMutations: [
-          { name: "provider-quirks", action: "patched", reach: "project", mutation: DIFF },
-          { name: "provider-quirks", action: "support_file", reach: "project", mutation: DIFF },
-          { name: "new-package", action: "created", reach: "global" },
-        ],
-      },
-    });
-
-    if (entry.message.kind !== "system" || "contentRepair" in entry.message) throw new Error("expected system notice message");
-    expect(entry.message.reviewMutations).toEqual([
-      { name: "provider-quirks", action: "patched", reach: "project", mutation: DIFF },
-      { name: "provider-quirks", action: "support_file", reach: "project", mutation: DIFF },
-      { name: "new-package", action: "created", reach: "global" },
-    ]);
-  });
-
-  it("reads a legacy system message with no review mutations", () => {
-    const entry = parseSchema(MessageEntrySchema, {
-      ...baseFields,
-      kind: "message",
-      message: { kind: "system", content: "runner restarted" },
-    });
-
-    if (entry.message.kind !== "system" || "contentRepair" in entry.message) throw new Error("expected system notice message");
-    expect(entry.message.reviewMutations).toBeUndefined();
-  });
-
-  it("rejects review mutations on a compactionSummary message", () => {
-    const result = safeParse(MessageEntrySchema, {
-      ...baseFields,
-      kind: "message",
-      message: {
-        kind: "compactionSummary",
-        content: "earlier turns compressed",
-        reviewMutations: [{ name: "x", action: "patched", reach: "project" }],
-      },
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it("rejects a malformed review mutation record", () => {
-    const malformed = [
-      { name: "", action: "patched", reach: "project" },
-      { name: "x", action: "patched", reach: "workspace" },
-      { name: "x", action: "patched", reach: "project", surface: "skill" },
-      { name: "x", action: "patched", reach: "project", mutation: { version: 2, files: [], omissions: [] } },
-      { name: "x", action: "patched", reach: "project", mutation: { files: [], omissions: [] } },
-    ];
-
-    for (const record of malformed) {
-      const result = safeParse(MessageEntrySchema, {
-        ...baseFields,
-        kind: "message",
-        message: { kind: "system", content: "notice", reviewMutations: [record] },
-      });
-      expect(result.success).toBe(false);
-    }
-  });
 });
 
 describe("CompactionEntrySchema", () => {
-  it("requires retained messages and a source leaf for a summary", () => {
-    const base = { ...baseFields, kind: "compaction", summary: "earlier work", tokensBefore: 1234, tokensAfter: 210 };
-    expect(safeParse(CompactionEntrySchema, { ...base, sourceLeafId: "deadbeef" }).success).toBe(false);
-    expect(safeParse(CompactionEntrySchema, { ...base, retainedMessages: [] }).success).toBe(false);
-  });
-
-  it("persists only non-empty user text retained messages", () => {
-    const invalidMessages = [
-      { kind: "assistant", content: "no assistants" },
-      { kind: "user", content: [{ type: "tool_use", id: "toolu_1", name: "bash", input: {} }] },
-      { kind: "toolResult", toolUseId: "toolu_1", content: [{ type: "text", text: "out" }] },
-      { kind: "user", content: [{ type: "image", mediaType: "image/png", data: "base64" }] },
-      { kind: "user", content: "" },
-    ];
-
-    for (const message of invalidMessages) {
-      const result = safeParse(CompactionEntrySchema, {
-        ...baseFields,
-        kind: "compaction",
-        summary: "earlier work",
-        retainedMessages: [message],
-        sourceLeafId: "deadbeef",
-        tokensBefore: 1234,
-        tokensAfter: 210,
-      });
-      expect(result.success).toBe(false);
-    }
-  });
-
-  it("does not accept firstKeptEntryId", () => {
-    const result = safeParse(CompactionEntrySchema, {
-      ...baseFields,
-      kind: "compaction",
-      summary: "earlier work",
-      retainedMessages: [],
-      sourceLeafId: "deadbeef",
-      firstKeptEntryId: "old-anchor",
-      tokensBefore: 1234,
-      tokensAfter: 210,
-    });
-    expect(result.success).toBe(false);
-  });
-});
-
-describe("entry shapes that no current build writes", () => {
-  it("A stored history with a summary compaction with retainedMessages and an entry with followUpRequestSequence recovers with the same parentage, the same transcript blocks, and the same provider context as before", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(temporaryDirectory("historical-entry-shapes-")));
-    const conversationId = "historical-conversation";
-    const sessionId = "historical-session";
-    const at = (second: number) => new Date(Date.UTC(2026, 5, 1, 0, 0, second)).toISOString();
-    const append = (type: string, payload: { [key: string]: unknown }) => store.append({
-      aggregateId: `conversation:${conversationId}`, sessionId, type, version: 1, actor: "flywheel", timestamp: 1, payload: { conversationId, ...payload },
-    });
-    append("chat.tree.created", { createdAt: at(0) });
-    append("chat.entries.appended", { entries: [
-      { kind: "message", id: "ask", parentId: null, timestamp: at(1), message: { kind: "user", content: "first question" } },
-      { kind: "message", id: "answer", parentId: "ask", timestamp: at(2), message: { kind: "assistant", content: "first answer" } },
-      { kind: "compaction", id: "compact", parentId: "answer", timestamp: at(3), sourceLeafId: "answer", summary: "earlier work", retainedMessages: [{ kind: "user", content: "first question" }], tokensBefore: 100, tokensAfter: 10 },
-      { kind: "message", id: "follow-up", parentId: "compact", timestamp: at(4), message: { kind: "user", content: "follow-up question" }, followUpRequestSequence: 1 },
-    ] });
-
-    const storage = await ConversationTreeStorage.open({ conversationId, sessionId, store: asAsyncEventReadSurface(store) });
-    try {
-      const branch = await storage.getPathToRoot(await storage.getLeafId());
-      expect(branch.map((entry) => [entry.id, entry.parentId])).toEqual([
-        ["ask", null], ["answer", "ask"], ["compact", "answer"], ["follow-up", "compact"],
-      ]);
-      expect(branch[2]).toEqual(
-        { kind: "compaction", id: "compact", parentId: "answer", timestamp: at(3), sourceLeafId: "answer", summary: "earlier work", retainedMessages: [{ kind: "user", content: "first question" }], tokensBefore: 100, tokensAfter: 10 },
-      );
-      expect(branch.every((entry) => !("followUpRequestSequence" in entry))).toBe(true);
-
-      expect(branchBlocks(branch, { executionCwd: "/workspace" }).map((block) => [block.kind, "id" in block ? block.id : undefined])).toEqual([
-        ["userMessage", "ask"], ["text", "answer"], ["system", "compact"], ["userMessage", "follow-up"],
-      ]);
-      expect(buildSessionContext(branch).messages).toEqual([
-        { kind: "user", content: "first question" },
-        { kind: "compactionSummary", content: "earlier work" },
-        { kind: "user", content: "follow-up question" },
-      ]);
-
-      // A fork copies the recovered branch through the current writer.
-      const capture = await storage.captureCommittedActiveBranch();
-      await forkConversationTree({ source: capture, sourceSessionId: sessionId, destinationConversationId: "fork", destinationSessionId: "fork-session", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now: () => at(9) });
-      const copied = await ConversationTreeStorage.open({ conversationId: "fork", sessionId: "fork-session", store: asAsyncEventReadSurface(store) });
-      expect((await copied.getPathToRoot(await copied.getLeafId())).map((entry) => entry.kind)).toEqual(["message", "message", "compaction", "message"]);
-      copied.dispose();
-    } finally {
-      storage.dispose();
-      store.close();
-    }
+  it("requires the source leaf of a context reset", () => {
+    const reset = { ...baseFields, kind: "compaction", mode: "reset", tokensBefore: 1234, tokensAfter: 210 };
+    expect(safeParse(CompactionEntrySchema, reset).success).toBe(false);
+    expect(parseSchema(CompactionEntrySchema, { ...reset, sourceLeafId: "deadbeef" }).sourceLeafId).toBe("deadbeef");
   });
 });
 

@@ -180,53 +180,6 @@ describe("project state worker scheduler", () => {
 })
 
 describe("project state read and write boundary", () => {
-  test("contains historical conversion failures in stored notifications without blocking later appends", async () => {
-    const { store, client, storedNotifications, failContentStaging } = await fixture()
-    failContentStaging(new Error("disk full"))
-    store.append({ ...fact({
-      toolUseId: "old", outcome: "ok",
-      details: { mutation: { version: 1, files: [{ path: "a", change: "modified", unifiedDiff: "-old\n+new\n" }], omissions: [] } },
-    }), type: "tool.result.recorded", version: 2, actor: "flywheel" })
-    const appended = await client.control({ kind: "append", item: { sessionId: "other", events: [{ ...fact({ valid: true }), aggregateId: "session:other", sessionId: "other" }] } })
-    expect(appended.kind).toBe("stored")
-    expect(storedNotifications.flat()).toContainEqual(expect.objectContaining({ type: "tool.result.recorded", payload: { kind: "degraded", reason: "Mutation evidence could not be staged" } }))
-    expect(JSON.stringify(storedNotifications)).not.toContain("unifiedDiff")
-    await expect(client.readSlice({ sessionId: "s", types: ["tool.result.recorded"] })).rejects.toThrow("disk full")
-    expect((await client.readSlice({ sessionId: "other" })).facts).toHaveLength(1)
-  })
-  test("normalizes historical inline mutations before encoding exact state reads", async () => {
-    const { store, client, storedNotifications } = await fixture()
-    const payload = {
-      toolUseId: "old-edit", outcome: "ok",
-      details: { mutation: { version: 1, files: [{ path: "file.ts", change: "modified", unifiedDiff: "-old\n+new\n" }], omissions: [] } },
-    }
-    store.append({ ...fact(payload), type: "tool.result.recorded", version: 2, actor: "flywheel" })
-    const slice = await client.readSlice({ aggregateId: "session:s", types: ["tool.result.recorded"] })
-    const recovered = slice.facts[0]
-    expect(recovered).not.toBeInstanceOf(Error)
-    if (!recovered || recovered instanceof Error) throw new Error("missing recovered result")
-    expect(recovered.version).toBe(4)
-    expect(recovered.payload.details).not.toHaveProperty("mutation")
-    expect(recovered.payload.details).toHaveProperty("mutationEvidence.retainedFiles", 1)
-    expect(store.read({ types: ["tool.result.recorded"] })[0]?.payload).toEqual(payload)
-    for (const operation of [
-      { kind: "facts.latest-payload", aggregateId: "session:s", type: "tool.result.recorded" },
-      { kind: "facts.latest-by-types", aggregateId: "session:s", types: ["tool.result.recorded"] },
-      { kind: "facts.page", query: { aggregateId: "session:s" }, upperPosition: store.currentPosition(), maxRows: 10, maxBytes: 4096 },
-    ] as const) {
-      const response = await client.control(operation)
-      expect(Buffer.byteLength(JSON.stringify(response))).toBeLessThan(4096)
-      expect(JSON.stringify(response)).toContain("mutationEvidence")
-      expect(JSON.stringify(response)).not.toContain("unifiedDiff")
-    }
-    const result = await client.control({ kind: "append", item: { sessionId: "s", events: [] } })
-    expect(result.kind).toBe("stored")
-    expect(JSON.stringify(storedNotifications)).toContain("mutationEvidence")
-    expect(JSON.stringify(storedNotifications)).not.toContain("unifiedDiff")
-    const appended = await client.control({ kind: "append", item: { sessionId: "s", events: [{ ...fact(payload), type: "tool.result.recorded", version: 2, actor: "flywheel" }] } })
-    expect(appended).toMatchObject({ kind: "stored", settlements: [{ kind: "stored", receipts: [{ version: 4, payload: { details: { mutationEvidence: { retainedFiles: 1 } } } }] }] })
-    expect(JSON.stringify(appended)).not.toContain("unifiedDiff")
-  })
   test("stages immutable evidence and serves exact byte windows within complete response budgets", async () => {
     const { client } = await fixture()
     const text = '"\0\né🙂'.repeat(20_000)
@@ -555,29 +508,11 @@ describe("project state read and write boundary", () => {
   })
 
   test("every response carries a head that its commit notifications reached first", async () => {
-    const { store, service, client, storedNotifications, holdContentStaging } = await fixture()
+    const { store, service, storedNotifications } = await fixture()
     const notified = () => Math.max(0, ...storedNotifications.flat().map((event) => event.position))
     const appended = await served(service, "control", { kind: "append", item: { sessionId: "s", events: [fact()] } })
     expect(appended.head).toBe(store.currentPosition())
     expect(notified()).toBe(store.currentPosition())
-    const staging = Promise.withResolvers<void>()
-    holdContentStaging(staging.promise)
-    // Its notification stages historical evidence, so it waits on the gate.
-    const committed = store.append({ ...fact({
-      toolUseId: "old", outcome: "ok",
-      details: { mutation: { version: 1, files: [{ path: "a", change: "modified", unifiedDiff: "-old\n+new\n" }], omissions: [] } },
-    }), type: "tool.result.recorded", version: 2, actor: "flywheel" })
-    const captured = client.capturePosition().then((position) => ({ position, notified: notified() }))
-    let answered = false
-    const answer = served(service, "control", { kind: "aggregate.count", aggregateId: "session:s" }).then((response) => {
-      answered = true
-      return { ...response, notified: notified() }
-    })
-    await Bun.sleep(1)
-    expect(answered).toBe(false)
-    staging.resolve()
-    expect(await captured).toEqual({ position: committed.position, notified: committed.position })
-    expect(await answer).toEqual({ result: { kind: "count", count: 2 }, head: committed.position, notified: committed.position })
   })
 
   test("database disposal failure remains observable without retrying close", async () => {

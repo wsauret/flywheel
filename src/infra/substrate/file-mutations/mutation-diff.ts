@@ -26,9 +26,9 @@ const PATCH_CONTEXT_LINES = 3;
 const MutationFileChangeSchema = Schema.Literals(["added", "modified", "removed"]);
 const NonNegativeInteger = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-/** Why a target's bytes are absent. Size reasons and `private_reach` are legacy
- * read-only variants; current writers omit only recognized sensitive values. */
-const MutationDiffOmissionReasonSchema = Schema.Literals(["sensitive", "target_over_bound", "collection_over_budget", "private_reach"]);
+/** Why a target's bytes are absent: they hold a recognized sensitive value, or
+ * they are too large to record. */
+const MutationDiffOmissionReasonSchema = Schema.Literals(["sensitive", "target_over_bound"]);
 
 export const MutationDiffSchema = Schema.Struct({
   version: Schema.Literal(MUTATION_DIFF_VERSION),

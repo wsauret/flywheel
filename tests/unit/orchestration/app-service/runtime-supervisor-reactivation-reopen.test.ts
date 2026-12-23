@@ -227,8 +227,8 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
     await tree.appendMessages([{ kind: "user", content: "Inspect", origin: "human" }])
     await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "cut-read", name: "read", input: {} }] })
     // Committed before the capture's guard reads the session's sequence.
-    await ctx.store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: 1,
-      payload: { toolUseId: "cut-read", toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false } })
+    await ctx.store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: 1,
+      payload: { toolUseId: "cut-read", providerCallId: "cut-read", providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false } })
     removeOwnerPid(sessionId, ctx.baseDir)
     // The state Worker's composition: its recovery gate, and the history
     // barrier of its `history.correct`, which settles an owed recovery first.

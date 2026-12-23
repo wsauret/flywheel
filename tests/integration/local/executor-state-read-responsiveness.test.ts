@@ -73,7 +73,7 @@ test("an executor process keeps its 5 ms timer while a large read through its st
         // fact is a stored reference-capable tool output. Its model request id
         // is the schema-valid string field that carries the payload bytes.
         return {
-          aggregateId: AGGREGATE_ID, sessionId: AGGREGATE_ID, type: "tool.execution_output.recorded", version: 2, timestamp: start + offset, actor: "flywheel",
+          aggregateId: AGGREGATE_ID, sessionId: AGGREGATE_ID, type: "tool.execution_output.recorded", version: 4, timestamp: start + offset, actor: "flywheel",
           payload: { toolUseId: `tool-${start + offset}`, output: extracted.reference, modelRequestId: "n".repeat(PADDING_BYTES) }, contentRows: [extracted.row],
         }
       })))

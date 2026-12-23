@@ -14,7 +14,7 @@ export async function buildMutationDiffEvidence(
   return buildMutationEvidence(await buildMutationDiffEntries(diff, mutationId, stage), stage)
 }
 
-/** Retained historical patches have display authority only, without invented endpoints. */
+/** The display entry of each retained patch. A display entry names no endpoints, so it authorizes no Undo. */
 export async function buildMutationDiffEntries(
   diff: MutationDiff,
   mutationId: string,

@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { attachProjectionFoldCache, openProjectionFoldCache } from "../../../../src/infra/substrate/projection/projection-fold-cache.js"
 import { ProjectionPageError } from "../../../../src/infra/substrate/projection/projection-pages.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter, CorruptEventRowError, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
+import { asAsyncEventReadSurface, CorruptEventRowError, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
 import { OutputProjector } from "../../../../src/infra/substrate/output/projector/output-projector"
 import { readDisplaySeed } from "../../../../src/orchestration/session/conversation/transcript/branch-history-builder"
@@ -20,14 +20,10 @@ import {
   createToolResultDisplayMetaSetReader,
   readToolResultDisplayMeta,
 } from "../../../../src/orchestration/session/conversation/transcript/tool-result-meta"
-import { createMutationEvidenceRecovery } from "../../../../src/orchestration/session/history/mutation-evidence-recovery.js"
-import { readMutationEvidenceFiles } from "../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
+import { buildMutationDiffEntries } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
+import { buildMutationEvidence, readMutationEvidenceFiles } from "../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import { resolveRetainedPatch } from "../../../../src/orchestration/session/metadata/catalog/session-change-sources.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
-
-function recoveredReader() {
-  return createMutationEvidenceRecovery(asAsyncEventReadSurface(store), asAsyncEventWriter(store)).reader
-}
 
 let baseDir: string
 let store: LocalSqliteEventStore
@@ -81,7 +77,7 @@ describe("transcript auxiliary cursor readers", () => {
       expect(output.drainChanges().changes).toMatchObject([
         { kind: "upsert", index: 1, block: { id, content: "retained", personShell: { outcome: "stopped" } } },
       ])
-      appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, output: "retained" } })
+      appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, output: "retained" } })
       const settled = await projection.read()
       expect(await settled?.readBlock(1, { omitLargeBodies: true })).toMatchObject({ id, content: "retained", endedAt: 200 })
       expect((await readDisplaySeed(settled, 1)).watchCommands).toBeUndefined()
@@ -157,7 +153,7 @@ describe("transcript auxiliary cursor readers", () => {
   it("isolates corrupt tool-source rows to the selected session", async () => {
     const sources = createToolResultDisplayMetaSetReader(asAsyncEventReadSurface(store))
     appendSessionFact("healthy", {
-      type: "tool.execution_output.recorded", version: 1, actor: "flywheel",
+      type: "tool.execution_output.recorded", version: 3, actor: "flywheel",
       payload: { toolUseId: "tool", output: "kept" },
     })
     await sources.replay(["healthy"])
@@ -177,14 +173,14 @@ describe("transcript auxiliary cursor readers", () => {
     const ids = Array.from({ length: children }, (_, index) => `child-${index}`)
     for (const id of ids) {
       for (let index = 0; index < children; index++) appendSessionFact(id, {
-        type: "tool.execution_output.recorded", version: 1, actor: "flywheel",
+        type: "tool.execution_output.recorded", version: 3, actor: "flywheel",
         payload: { toolUseId: `tool-${index}`, output: "output" },
       })
       await sources.replay([id])
     }
     counter.take()
     appendSessionFact(ids[0]!, {
-      type: "tool.execution_output.recorded", version: 1, actor: "flywheel",
+      type: "tool.execution_output.recorded", version: 3, actor: "flywheel",
       payload: { toolUseId: "latest", output: "new output" },
     })
     const caughtUp = await sources.replay(ids)
@@ -197,7 +193,7 @@ describe("transcript auxiliary cursor readers", () => {
   })
 
   it.each([2, 20])("seeds a named session from its own facts only, beside %i unrelated sessions", async (others) => {
-    const toolFact = (toolUseId: string) => ({ type: "tool.execution_output.recorded", version: 1, actor: "flywheel" as const, payload: { toolUseId, output: "output" } })
+    const toolFact = (toolUseId: string) => ({ type: "tool.execution_output.recorded", version: 3, actor: "flywheel" as const, payload: { toolUseId, output: "output" } })
     for (let session = 0; session < others; session++) {
       for (let index = 0; index < 5; index++) appendSessionFact(`unrelated-${session}`, toolFact(`tool-${index}`))
     }
@@ -217,9 +213,9 @@ describe("transcript auxiliary cursor readers", () => {
     const sessionId = "nested"
     const context = { presentation: "execute" as const, executionCwd: baseDir, idSuffix: "" }
     const input = (toolUseId: string, timestamp: number, parentToolUseId?: string) => store.append({
-      aggregateId: `session:${sessionId}`, sessionId, timestamp, type: "tool.input.completed", version: 1, actor: "agent",
+      aggregateId: `session:${sessionId}`, sessionId, timestamp, type: "tool.input.completed", version: 2, actor: "agent",
       payload: {
-        toolUseId, toolName: parentToolUseId ? "bash" : "code", input: { command: "echo ready" },
+        toolUseId, providerCallId: toolUseId, providerToolName: parentToolUseId ? "bash" : "code", modelRequestId: "request-1", toolName: parentToolUseId ? "bash" : "code", input: { command: "echo ready" },
         inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool",
         childHasOwnViewport: false, ...(parentToolUseId ? { parentToolUseId } : {}),
       },
@@ -285,9 +281,9 @@ describe("transcript auxiliary cursor readers", () => {
     const sessionId = "repaired"
     const context = { presentation: "execute" as const, executionCwd: baseDir, idSuffix: "" }
     const input = (toolUseId: string, timestamp: number, parentToolUseId?: string) => store.append({
-      aggregateId: `session:${sessionId}`, sessionId, timestamp, type: "tool.input.completed", version: 1, actor: "agent",
+      aggregateId: `session:${sessionId}`, sessionId, timestamp, type: "tool.input.completed", version: 2, actor: "agent",
       payload: {
-        toolUseId, toolName: parentToolUseId ? "bash" : "code", input: { command: "echo ready" },
+        toolUseId, providerCallId: toolUseId, providerToolName: parentToolUseId ? "bash" : "code", modelRequestId: "request-1", toolName: parentToolUseId ? "bash" : "code", input: { command: "echo ready" },
         inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool",
         childHasOwnViewport: false, ...(parentToolUseId ? { parentToolUseId } : {}),
       },
@@ -339,7 +335,7 @@ describe("transcript auxiliary cursor readers", () => {
       type: "tool.result.recorded",
       version: 3,
       actor: "flywheel",
-      payload: { toolUseId: "ignored", outcome: "error", details: { diff: "unused" } },
+      payload: { toolUseId: "ignored", outcome: "error", details: { ignored: "unused" } },
     })
     const first = await cursor.replay()
     const position = first.sources.get("ignored")?.position
@@ -355,11 +351,11 @@ describe("transcript auxiliary cursor readers", () => {
       type: "tool.result.recorded",
       version: 3,
       actor: "flywheel",
-      payload: { toolUseId: "tool-1", outcome: "ok", details: { diff: "-a\n+b", filetype: "text", resultAction: "updated" } },
+      payload: { toolUseId: "tool-1", outcome: "ok", details: { resultAction: "updated" } },
     })
     appendSessionFact(sessionId, {
       type: "tool.execution_output.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "tool-1", output: "output" },
     })
@@ -371,7 +367,7 @@ describe("transcript auxiliary cursor readers", () => {
     expect(caughtUp.position).toBe(toolPosition)
     expect(first.position).toBe(position)
     const meta = await caughtUp.readMeta(caughtUp.sources.get("tool-1"))
-    expect(meta).toMatchObject({ diff: "-a\n+b", filetype: "text", resultAction: "updated", executionOutput: "output" })
+    expect(meta).toMatchObject({ resultAction: "updated", executionOutput: "output" })
     expect(meta).toEqual((await readToolResultDisplayMeta(asAsyncEventReadSurface(store), sessionId)).get("tool-1"))
     const reread = await cursor.replay()
     expect(reread.position).toBe(toolPosition)
@@ -382,7 +378,7 @@ describe("transcript auxiliary cursor readers", () => {
     const sessionId = "code-meta-session"
     appendSessionFact(sessionId, {
       type: "tool.execution_output.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "code-1", output: "ordinary output" },
     })
@@ -400,38 +396,17 @@ describe("transcript auxiliary cursor readers", () => {
     expect((await readToolResultDisplayMeta(asAsyncEventReadSurface(store), sessionId)).get("code-1")).toEqual({ executionOutput: "ordinary output" })
   })
 
-  it("uses canonical mutation metadata when a durable fact also has legacy diffs", async () => {
-    const sessionId = "dual-tool-meta-session"
-    const mutation = { version: 1 as const, files: [], omissions: [{ path: ".env", reason: "sensitive" as const }] }
-    appendSessionFact(sessionId, {
-      type: "tool.result.recorded",
-      version: 2,
-      actor: "flywheel",
-      payload: {
-        toolUseId: "legacy-edit",
-        outcome: "ok",
-        details: {
-          files: [{ path: ".env", diff: "-TOKEN=old\n+TOKEN=new", filetype: "text" }],
-          mutation,
-        },
-      },
-    })
-
-    const reader = recoveredReader()
-    const meta = (await readToolResultDisplayMeta(reader, sessionId)).get("legacy-edit")
-    expect(meta).toEqual({ mutationEvidence: expect.objectContaining({ omissions: 1, retainedFiles: 0 }) })
-    const files = await readMutationEvidenceFiles(meta!.mutationEvidence!, 0, 10, hash => reader.readSessionContentNode!(sessionId, hash))
-    expect(files.kind === "available" ? files.files : []).toEqual([{ kind: "omitted", path: ".env", displayPath: ".env", reason: "sensitive" }])
-  })
-
   it("keeps the edits a failed shell command landed, and nothing for a failed edit that published none", async () => {
     const sessionId = "failed-edits-tool-meta-session"
-    const mutation = { version: 1 as const, files: [{ path: "a.ts", change: "modified" as const, unifiedDiff: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n" }], omissions: [] }
-    const notApplied = [{ path: "c.ts", reason: "the command deleted it" }]
-    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 2, actor: "flywheel", payload: { toolUseId: "timed-out-bash", outcome: "error", details: { background: false, exitCode: 124, durationMs: 5, mutation, conflictMarkers: ["a.ts"], notApplied } } })
-    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "failed-edit", outcome: "error", details: { diff: "-a\n+b", filetype: "text" } } })
+    const unifiedDiff = "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n"
+    const notApplied = { kind: "not_applied" as const, path: "c.ts", reason: "the command deleted it" }
+    const stage = async (nodes: Parameters<LocalSqliteEventStore["stageSessionContentNodes"]>[1]) => { store.stageSessionContentNodes(sessionId, nodes) }
+    const landed = await buildMutationDiffEntries({ version: 1, files: [{ path: "a.ts", change: "modified", unifiedDiff }], omissions: [] }, "timed-out-bash", stage)
+    const mutationEvidence = await buildMutationEvidence([...landed.map((entry) => entry.kind === "display" ? { ...entry, file: { ...entry.file, conflictMarkers: true } } : entry), notApplied], stage)
+    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "timed-out-bash", outcome: "error", details: { background: false, exitCode: 124, durationMs: 5, mutationEvidence } } })
+    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "failed-edit", outcome: "error", details: { filetype: "text" } } })
 
-    const reader = recoveredReader()
+    const reader = asAsyncEventReadSurface(store)
     const meta = await readToolResultDisplayMeta(reader, sessionId)
 
     const evidence = meta.get("timed-out-bash")?.mutationEvidence
@@ -442,69 +417,9 @@ describe("transcript auxiliary cursor readers", () => {
     const first = files.files[0]
     if (first?.kind !== "display" || first.file.patch.kind !== "retained") throw new Error("Missing display patch")
     expect(first.file.conflictMarkers).toBe(true)
-    expect(await resolveRetainedPatch(reader, sessionId, { kind: "evidence", evidence: first.file })).toEqual({ kind: "patch", unifiedDiff: mutation.files[0]!.unifiedDiff })
-    expect(files.files[1]).toEqual({ kind: "not_applied", ...notApplied[0]! })
+    expect(await resolveRetainedPatch(reader, sessionId, { kind: "evidence", evidence: first.file })).toEqual({ kind: "patch", unifiedDiff })
+    expect(files.files[1]).toEqual(notApplied)
     expect(meta.get("failed-edit")).toBeUndefined()
-  })
-
-  it("reads the legacy conflicts of an earlier edits command, from its result and from its settled record, as files it did not apply", async () => {
-    // Before conflict markers, `conflicts` named the files a mutating command refused to publish.
-    const sessionId = "legacy-conflicts-tool-meta-session"
-    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 2, actor: "flywheel", payload: { toolUseId: "foreground-bash", outcome: "ok", details: { background: false, exitCode: 0, durationMs: 5, conflicts: ["b.ts"] } } })
-    appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "background-bash", output: "", conflicts: ["b.ts"] } })
-
-    const meta = await readToolResultDisplayMeta(recoveredReader(), sessionId)
-
-    const notApplied = [{ path: "b.ts", reason: "project changed while the command ran" }]
-    expect(meta.get("foreground-bash")).toEqual({ exitCode: 0, mutationEvidence: expect.objectContaining({ notApplied: 1, samples: notApplied.map(file => ({ kind: "not_applied", ...file })) }) })
-    expect(meta.get("background-bash")).toEqual({ executionOutput: "", mutationEvidence: expect.objectContaining({ notApplied: 1, samples: notApplied.map(file => ({ kind: "not_applied", ...file })) }) })
-  })
-
-  it("marks a malformed historical artifact as a degraded fact instead of publishing decoration", async () => {
-    const sessionId = "malformed-tool-meta-session"
-    appendSessionFact(sessionId, {
-      type: "tool.result.recorded",
-      version: 2,
-      actor: "flywheel",
-      payload: {
-        toolUseId: "broken-memory",
-        outcome: "ok",
-        details: { mutation: { version: 2, files: [], omissions: [] } },
-      },
-    })
-
-    const reader = recoveredReader()
-    const slice = await reader.readSlice({ sessionId, types: ["tool.result.recorded"] }, true)
-    expect(slice.facts).toHaveLength(1)
-    expect(slice.facts[0]).toBeInstanceOf(CorruptEventRowError)
-    await expect(readToolResultDisplayMeta(reader, sessionId)).rejects.toThrow("Mutation evidence is unavailable")
-  })
-
-  it("keeps a legacy private-reach omission distinct from a result without an artifact", async () => {
-    const sessionId = "legacy-tool-meta-session"
-    appendSessionFact(sessionId, {
-      type: "tool.result.recorded",
-      version: 3,
-      actor: "flywheel",
-      payload: { toolUseId: "no-artifact", outcome: "ok", details: { diff: "-a\n+b", filetype: "text" } },
-    })
-    const legacy = { version: 1 as const, files: [], omissions: [{ path: "USER.md", reason: "private_reach" as const }] }
-    appendSessionFact(sessionId, {
-      type: "tool.result.recorded",
-      version: 2,
-      actor: "flywheel",
-      payload: { toolUseId: "legacy-omission", outcome: "ok", details: { mutation: legacy } },
-    })
-
-    const reader = recoveredReader()
-    const meta = await readToolResultDisplayMeta(reader, sessionId)
-
-    expect(meta.get("no-artifact")).toMatchObject({ diff: "-a\n+b", filetype: "text" })
-    expect(meta.get("no-artifact")?.mutationEvidence).toBeUndefined()
-    const evidence = meta.get("legacy-omission")?.mutationEvidence
-    if (!evidence) throw new Error("Missing omission evidence")
-    const files = await readMutationEvidenceFiles(evidence, 0, 10, hash => reader.readSessionContentNode!(sessionId, hash))
-    expect(files.kind === "available" ? files.files : []).toEqual([{ kind: "omitted", path: "USER.md", displayPath: "USER.md", reason: "private_reach" }])
   })
 
   it("omits an undecodable tool-result decoration and advances its cursor", async () => {
@@ -522,7 +437,7 @@ describe("transcript auxiliary cursor readers", () => {
       },
     }
     appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: {} })
-    appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "readable", output: "kept" } })
+    appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "readable", output: "kept" } })
     const cursor = createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(reader), sessionId)
 
     const first = await cursor.replay()
@@ -532,7 +447,7 @@ describe("transcript auxiliary cursor readers", () => {
     expect(await second.readMeta(second.sources.get("readable"))).toEqual((await readToolResultDisplayMeta(asAsyncEventReadSurface(store), sessionId)).get("readable"))
     expect(reads).toBe(1)
     expect(second.sources.size).toBe(1)
-    appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "readable", output: "updated" } })
+    appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "readable", output: "updated" } })
     const advanced = await cursor.replay()
     expect(await advanced.readMeta(advanced.sources.get("readable"))).toEqual({ executionOutput: "updated" })
     expect(reads).toBe(2)
@@ -542,10 +457,10 @@ describe("transcript auxiliary cursor readers", () => {
     const sessionId = "group-child-session"
     appendSessionFact(sessionId, {
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId: "child-1", toolName: "read", input: { path: "file" }, parentToolUseId: "parent",
+        toolUseId: "child-1", providerCallId: "child-1", providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: { path: "file" }, parentToolUseId: "parent",
         inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       },
     })

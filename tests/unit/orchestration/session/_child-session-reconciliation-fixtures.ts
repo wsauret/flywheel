@@ -28,8 +28,6 @@ interface SetupOptions {
   readonly taskInput?: { readonly summary?: string }
   readonly runtimeOrigin?: true
   readonly survey?: Parameters<typeof completedSurveyFacts>[0]
-  /** The source fields of the recorded call, or the historical top-level id. */
-  readonly callSource?: { readonly [field: string]: unknown }
 }
 
 export async function setupWorkflowParent(store: LocalSqliteEventStore, projectRoot: string, status: "completed" | "failed" | "paused", suffix: string, options: SetupOptions) {
@@ -39,7 +37,7 @@ export async function setupWorkflowParent(store: LocalSqliteEventStore, projectR
   const description = options.description ?? "Implement the reviewed change"
   const toolUseId = `workflow-tool${suffix}`
   const input = {
-    ...(options.callSource ?? { workflow_definition_id: "workflow" }),
+    source: { kind: "path", path: "workflow.workflow.yaml" },
     ...(options.taskInput ?? { summary: "Reviewed change" }),
     description,
   }
@@ -237,7 +235,7 @@ export async function addWorkflowChild(
   toolUseId: string,
   description: string,
 ): Promise<void> {
-  const input = { workflow_definition_id: "workflow", summary: "Reviewed change", description }
+  const input = { source: { kind: "path", path: "workflow.workflow.yaml" }, summary: "Reviewed change", description }
   await recordWorkflowCall(store, parentSessionId, toolUseId, input)
   const manager = createSessionManager({ projectRoot: executionCwd, executionCwd, store })
   const decodeWorkflowFact = Schema.decodeUnknownSync(WorkflowSessionFactSchema)
@@ -273,8 +271,8 @@ export async function addSubagentChild(
   const evidence = contentEvidence(JSON.stringify(toolInput))
   const parentWriter = createSessionFactWriter({ sessionId: parentSessionId, writer })
   await parentWriter.record({
-    type: "tool.input.completed", version: 1, actor: "agent",
-    payload: { toolUseId, toolName: "subagent", input: toolInput, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
+    type: "tool.input.completed", version: 2, actor: "agent",
+    payload: { toolUseId, providerCallId: toolUseId, providerToolName: "subagent", toolName: "subagent", input: toolInput, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
   })
   parentWriter.dispose()
   const manager = createSessionManager({ projectRoot: executionCwd, executionCwd, projectionReader: asAsyncEventReadSurface(store), writer })
@@ -314,10 +312,10 @@ export async function recordWorkflowCall(store: LocalSqliteEventStore, parentSes
   const factWriter = createSessionFactWriter({ sessionId: parentSessionId, writer: asAsyncEventWriter(store) })
   await factWriter.record({
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     actor: "agent",
     payload: {
-      toolUseId,
+      toolUseId, providerCallId: toolUseId, providerToolName: "workflow",
       toolName: "workflow",
       input,
       inputBytes: evidence.bytes,

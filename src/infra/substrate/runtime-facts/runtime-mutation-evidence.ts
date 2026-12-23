@@ -18,15 +18,10 @@ export function nestedContentWithinCap(content: string | ToolContentReference | 
     || `nested result content exceeds the ${MAX_NESTED_RESULT_CONTENT_BYTES}-byte cap`;
 }
 
-/** Inline mutation evidence written before 2026-10-16 is normalized at the family recovery boundary. Remove this conversion after 2027-04-16.
- * Historical versions retain their literal inline payloads until that conversion retires. */
+/** The `details` of a tool result: the tool's own fields, and the reference to
+ *  the project changes that its call published. */
 export const MutationEvidenceResultDetailsSchema = Schema.StructWithRest(Schema.Struct({
   mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
-  mutation: Schema.optionalKey(Schema.Never),
-  mutationChanges: Schema.optionalKey(Schema.Never),
-  conflicts: Schema.optionalKey(Schema.Never),
-  conflictMarkers: Schema.optionalKey(Schema.Never),
-  notApplied: Schema.optionalKey(Schema.Never),
 }), [Schema.Record(Schema.String, Schema.Unknown)]);
 
 /** Define a current tool-result payload with bounded mutation references and the supplied text codec. */
@@ -50,7 +45,7 @@ export function evidenceResultPayload<Text extends Schema.Top>(text: Text) {
   });
 }
 
-/** Define a current command-output payload without permitting historical inline mutation fields. */
+/** Define a current command-output payload with the supplied text codec. */
 export function evidenceOutputPayload<Text extends Schema.Top>(text: Text) {
   return Schema.Struct({
     toolUseId: Schema.NonEmptyString,
@@ -58,9 +53,5 @@ export function evidenceOutputPayload<Text extends Schema.Top>(text: Text) {
     modelRequestId: Schema.optionalKey(Schema.String),
     parentToolUseId: Schema.optionalKey(Schema.String),
     mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
-    mutation: Schema.optionalKey(Schema.Never),
-    conflicts: Schema.optionalKey(Schema.Never),
-    conflictMarkers: Schema.optionalKey(Schema.Never),
-    notApplied: Schema.optionalKey(Schema.Never),
   });
 }

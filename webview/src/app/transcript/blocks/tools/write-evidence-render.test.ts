@@ -102,7 +102,7 @@ test("reference evidence keeps Write palettes, display paths, and actual failure
       openPatch: passiveOnly, release() {}, retainOwners() {}, onChange: () => () => {}, dispose() {},
     }
     const entry: FrontendToolEntry = {
-      ...tool({ mutationEvidence: evidence, declaresMutation: true, content: "must stay hidden", diffOmission: { kind: "aggregate", omittedLines: 100 } }),
+      ...tool({ mutationEvidence: evidence, declaresMutation: true, content: "must stay hidden", contentOmittedLines: 100 }),
       status: "error", errorMessage: "final result save failed",
     }
     const html = renderBlock(entry, { mutationEvidence: reader, canOpenFiles: true })

@@ -193,7 +193,7 @@ export const outputSeamInlineFixtures = {
   "decoration-fact-failure": { facts: [
     { type: "session.created", version: 6, payloadBytes: createdPayload },
     { type: "tool.result.recorded", version: 3, payloadBytes: "{}" },
-    { type: "child_run.created", version: 1, payloadBytes: "{}" },
+    { type: "child_run.created", version: 4, payloadBytes: "{}" },
   ] },
   "mutation-before-creation": { facts: [{ type: "session.label.updated", version: 1, payloadBytes: "{}" }, { type: "session.created", version: 6, payloadBytes: createdPayload }] },
   "reconcile-tombstone": { facts: [{ type: "session.created", version: 6, payloadBytes: createdPayload }, { type: "session.deleted", version: 1, payloadBytes: "{\"lastUpdated\":\"2023-11-14T22:13:20.000Z\"}" }, { type: "session.label.updated", version: 1, payloadBytes: "{}" }] },

@@ -25,10 +25,10 @@ describe("step efficiency projection", () => {
       appendPrompt(store, sessionId, "req-parent", "conv-worker", 1, 1_300)
       appendFact(store, sessionId, {
         type: "tool.input.completed",
-        version: 1,
+        version: 2,
         actor: "agent",
         payload: {
-          toolUseId: "tool-bash",
+          toolUseId: "tool-bash", providerCallId: "tool-bash", providerToolName: "bash",
           toolName: "bash",
           input: { command: "bun run test" },
           inputBytes: 24,

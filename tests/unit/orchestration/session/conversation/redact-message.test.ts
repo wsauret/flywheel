@@ -99,11 +99,6 @@ describe("redactMessage", () => {
       .toEqual({ kind: "user", content: "AUTH_TOKEN=[redacted secret]", origin: "system", framing: "claude" })
   })
 
-  it("masks compaction summaries", () => {
-    expect(redactMessage({ kind: "compactionSummary", content: `PASSWORD=${recognizedSecret}` }, false))
-      .toEqual({ kind: "compactionSummary", content: "PASSWORD=[redacted secret]" })
-  })
-
   it("keeps a content-substitution decision and masks a secret in its note", () => {
     const contentRepair = { kind: "withhold", toolUseId: "t1", partIndex: 0, partKind: "text" } as const
     const decision = redactMessage({ kind: "system", content: `Refused: AUTH_TOKEN=${recognizedSecret}`, contentRepair }, false)

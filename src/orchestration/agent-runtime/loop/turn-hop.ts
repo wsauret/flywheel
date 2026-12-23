@@ -28,7 +28,6 @@ interface HopInput {
  *    asked for it and the turn that waits bounds it. A parent and its child
  *    take this rule, so a parent that talks with its children while it waits
  *    on them keeps its hop, and the end of the child's run bounds the talk.
- *    A message with no envelope, from older history, takes it too.
  *  - Any other input (a Resume, a turn-end record, a completion notice, a
  *    nudge, an instruction) leaves the hop. A turn that it starts continues
  *    the chain of the turn before it.
@@ -39,16 +38,14 @@ function hopAfter(hop: number, input: HopInput, startsTurn: boolean, history: re
   if (producer?.kind !== "session") return hop;
   if (startsTurn) return producer.hop + 1;
   if (answersReplyWait(history, end, producer)) return hop;
-  const relation = producer.envelope?.relation;
+  const { relation } = producer.envelope;
   const step = relation === "sibling" || relation === "other" ? 1 : 0;
   return Math.max(hop, producer.hop + step);
 }
 
 /** Whether the next input after `message` starts a turn: the model answered
- *  with no tool call and its stream finished. A compaction summary begins the
- *  readable history, as the start of the history does. */
+ *  with no tool call and its stream finished. */
 function endsTurn(message: ConversationMessage): boolean {
-  if (message.kind === "compactionSummary") return true;
   if (message.kind !== "assistant" || message.incomplete === true) return false;
   return typeof message.content === "string" || !message.content.some((block) => block.type === "tool_use");
 }

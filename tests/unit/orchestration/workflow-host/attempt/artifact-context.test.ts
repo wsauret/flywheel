@@ -5,6 +5,7 @@ import { applyPatch, parsePatch } from "diff";
 import { tmpdir } from "node:os";
 import type { StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js";
 import { buildMutationDiff } from "../../../../../src/infra/substrate/file-mutations/mutation-diff.js";
+import { buildMutationDiffEvidence } from "../../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js";
 import { buildSessionChildLinkedFact, buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js";
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js";
 import { buildArtifactContext as buildArtifactParts, type ArtifactContextDeps } from "../../../../../src/orchestration/workflow-host/attempt/artifact-context.js";
@@ -108,12 +109,12 @@ describe("buildArtifactContext", () => {
    *  call's own change, as the shared file edit publisher records it. `diff`
    *  places the call's diff in its result, in a settled command's output
    *  record, or nowhere. */
-  function edit(toolUseId: string, path: string, before: string | null, after: string | null, options: {
+  async function edit(toolUseId: string, path: string, before: string | null, after: string | null, options: {
     readonly diff?: "result" | "execution_output" | "none";
     readonly parentToolUseId?: string;
     /** The session that recorded the edit: a child session for a subagent's edit. */
     readonly sessionId?: string;
-  } = {}): void {
+  } = {}): Promise<void> {
     const aggregateId = `session:${options.sessionId ?? callOwners.get(toolUseId) ?? currentMember}`;
     const mutation = buildMutationDiff([{
       path,
@@ -129,8 +130,10 @@ describe("buildArtifactContext", () => {
       beforeAccess: before === null ? null : { kind: "posix", mode: 0o644 }, afterAccess: after === null ? null : { kind: "posix", mode: 0o644 },
     }, 4, aggregateId);
     const diff = options.diff ?? "result";
-    if (diff === "result") at("tool.result.recorded", { toolUseId, outcome: "ok", details: { mutation } }, 2, aggregateId);
-    if (diff === "execution_output") at("tool.execution_output.recorded", { toolUseId, output: "landed", mutation }, 1, aggregateId);
+    if (diff === "none") return;
+    const mutationEvidence = await buildMutationDiffEvidence(mutation, toolUseId, store.stage);
+    if (diff === "result") at("tool.result.recorded", { toolUseId, outcome: "ok", details: { mutationEvidence } }, 3, aggregateId);
+    else at("tool.execution_output.recorded", { toolUseId, output: "landed", mutationEvidence }, 3, aggregateId);
   }
 
   function edits(context: string | null, agentName: string): string {
@@ -167,8 +170,8 @@ describe("buildArtifactContext", () => {
     const afterB = afterA.replace("line 12\n", "lane b line\n");
     conversation("c-a", ["tool-a"]);
     conversation("c-b", ["tool-b"]);
-    edit("tool-a", "src/shared.ts", original, afterA);
-    edit("tool-b", "src/shared.ts", afterA, afterB);
+    await edit("tool-a", "src/shared.ts", original, afterA);
+    await edit("tool-b", "src/shared.ts", afterA, afterB);
     writeFileSync(join(root, "src", "shared.ts"), afterB);
 
     const context = await buildArtifactContext([
@@ -193,9 +196,9 @@ describe("buildArtifactContext", () => {
 
   test("shows a declared Bash command's landed edits and a nested call's edits as the step's own", async () => {
     conversation("c-step", ["bash-1", "container-1"]);
-    edit("bash-1", "src/generated.ts", null, "export const generated = true;\n", { diff: "execution_output" });
-    edit("nested-1", "src/nested.ts", null, "export const nested = true;\n", { parentToolUseId: "container-1" });
-    edit("other-session-tool", "src/foreign.ts", null, "FOREIGN\n");
+    await edit("bash-1", "src/generated.ts", null, "export const generated = true;\n", { diff: "execution_output" });
+    await edit("nested-1", "src/nested.ts", null, "export const nested = true;\n", { parentToolUseId: "container-1" });
+    await edit("other-session-tool", "src/foreign.ts", null, "FOREIGN\n");
 
     const context = await buildArtifactContext([{ agentName: "Generate", conversationIds: ["c-step"], handoffs: [{ summary: "done" }] }], contextDeps(), new AbortController().signal);
     const part = edits(context, "Generate");
@@ -208,9 +211,9 @@ describe("buildArtifactContext", () => {
     conversation("c-step", ["tool-own", "launch-1"]);
     subagent("child-1", "s", "launch-1", "Explorer");
     subagent("grandchild-1", "child-1", "child-launch", "Searcher");
-    edit("tool-own", "src/own.ts", null, "OWN_EDIT\n");
-    edit("child-tool-1", "src/delegated.ts", null, "SUBAGENT_EDIT\n", { sessionId: "child-1" });
-    edit("grandchild-tool", "src/nested.ts", null, "GRANDCHILD_EDIT\n", { sessionId: "grandchild-1" });
+    await edit("tool-own", "src/own.ts", null, "OWN_EDIT\n");
+    await edit("child-tool-1", "src/delegated.ts", null, "SUBAGENT_EDIT\n", { sessionId: "child-1" });
+    await edit("grandchild-tool", "src/nested.ts", null, "GRANDCHILD_EDIT\n", { sessionId: "grandchild-1" });
     writeFileSync(join(root, "src", "delegated.ts"), "SUBAGENT_EDIT\n");
 
     const build = () => buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal);
@@ -236,8 +239,8 @@ describe("buildArtifactContext", () => {
     conversation("c-b", ["launch-b"]);
     subagent("child-a", "s", "launch-a", "Helper a");
     subagent("child-b", "s", "launch-b", "Helper b");
-    edit("child-a-tool", "src/shared.ts", original, afterA, { sessionId: "child-a" });
-    edit("child-b-tool", "src/shared.ts", afterA, afterB, { sessionId: "child-b" });
+    await edit("child-a-tool", "src/shared.ts", original, afterA, { sessionId: "child-a" });
+    await edit("child-b-tool", "src/shared.ts", afterA, afterB, { sessionId: "child-b" });
 
     const context = await buildArtifactContext([
       { agentName: "Lane b", conversationIds: ["c-b"], handoffs: [] },
@@ -258,7 +261,7 @@ describe("buildArtifactContext", () => {
     conversation("c-step", ["launch-1"]);
     subagent("child-1", "s", "launch-1", "Explorer");
     at("file.changed", { unreadable: true }, 4, "session:child-1");
-    edit("child-tool", "src/kept.ts", null, "KEPT\n", { sessionId: "child-1" });
+    await edit("child-tool", "src/kept.ts", null, "KEPT\n", { sessionId: "child-1" });
     // A linked child whose own metadata does not read: its launching call is unknown.
     metadata(currentMember, buildSessionChildLinkedFact("unreadable-child", timestamp));
 
@@ -276,9 +279,9 @@ describe("buildArtifactContext", () => {
     const third = second.replace("line 7\n", "THIRD\n");
     conversation("c-before-overflow", ["tool-1"]);
     conversation("c-after-overflow", ["tool-2", "tool-3"]);
-    edit("tool-1", "src/a.ts", original, first);
-    edit("tool-2", "src/a.ts", first, second);
-    edit("tool-3", "src/a.ts", second, third);
+    await edit("tool-1", "src/a.ts", original, first);
+    await edit("tool-2", "src/a.ts", first, second);
+    await edit("tool-3", "src/a.ts", second, third);
 
     const part = edits(await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-before-overflow", "c-after-overflow"], handoffs: [] }], contextDeps(), new AbortController().signal), "Implement");
     expect(part).toContain("Each diff is one recorded edit against the file as that edit found it, in recorded order.");
@@ -291,7 +294,7 @@ describe("buildArtifactContext", () => {
 
   test("shows the retained lines of a long diff and says how many lines it omits", async () => {
     conversation("c-step", ["tool-1"]);
-    edit("tool-1", "src/big.ts", null, Array.from({ length: 1_200 }, (_, index) => `line ${index}\n`).join(""));
+    await edit("tool-1", "src/big.ts", null, Array.from({ length: 1_200 }, (_, index) => `line ${index}\n`).join(""));
 
     const part = edits(await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal), "Implement");
     expect(part).toContain("+line 0\n");
@@ -301,7 +304,7 @@ describe("buildArtifactContext", () => {
 
   test("says in one line that a recorded edit's diff held a credential", async () => {
     conversation("c-step", ["tool-1"]);
-    edit("tool-1", "src/env.ts", null, "export const key = 'AKIAABCDEFGHIJKLMNOP';\n");
+    await edit("tool-1", "src/env.ts", null, "export const key = 'AKIAABCDEFGHIJKLMNOP';\n");
 
     const part = edits(await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal), "Implement");
     expect(part).not.toContain("AKIA");
@@ -311,7 +314,7 @@ describe("buildArtifactContext", () => {
   test("bounds the notices of many edits whose diff text is not retained", async () => {
     const toolUseIds = Array.from({ length: 3_000 }, (_, index) => `tool-${index}`);
     conversation("c-step", toolUseIds);
-    for (const [index, toolUseId] of toolUseIds.entries()) edit(toolUseId, `src/pruned-${index}.ts`, null, "PRUNED\n", { diff: "none" });
+    for (const [index, toolUseId] of toolUseIds.entries()) await edit(toolUseId, `src/pruned-${index}.ts`, null, "PRUNED\n", { diff: "none" });
 
     const context = await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal);
     expect(Buffer.byteLength(context!)).toBeLessThanOrEqual(120_000);
@@ -321,7 +324,7 @@ describe("buildArtifactContext", () => {
   test("says that a conversation batch of a writer could not be read", async () => {
     conversation("c-step", ["tool-1"]);
     at("chat.entries.appended", { conversationId: "c-step", entries: [{ kind: "unreadable" }] }, 3, "conversation:c-step");
-    edit("tool-1", "src/a.ts", null, "KEPT\n");
+    await edit("tool-1", "src/a.ts", null, "KEPT\n");
 
     const part = edits(await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal), "Implement");
     expect(part).toContain("+KEPT");
@@ -330,8 +333,8 @@ describe("buildArtifactContext", () => {
 
   test("says in one line that a recorded edit's diff text is not retained", async () => {
     conversation("c-step", ["tool-1", "tool-2"]);
-    edit("tool-1", "src/a.ts", "one\n", "PRUNED\n", { diff: "none" });
-    edit("tool-2", "src/b.ts", "one\n", "KEPT\n");
+    await edit("tool-1", "src/a.ts", "one\n", "PRUNED\n", { diff: "none" });
+    await edit("tool-2", "src/b.ts", "one\n", "KEPT\n");
 
     const part = edits(await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal), "Implement");
     expect(part).toContain("+KEPT");
@@ -341,7 +344,7 @@ describe("buildArtifactContext", () => {
 
   test("gives a step that recorded no edit no diff part and skips Flywheel's own files", async () => {
     conversation("c-step", ["tool-note"]);
-    edit("tool-note", ".flywheel/sessions/s/scratch/notes/n.md", null, "NOTE\n");
+    await edit("tool-note", ".flywheel/sessions/s/scratch/notes/n.md", null, "NOTE\n");
     writeFileSync(join(root, "src", "read.ts"), "READ_ONLY\n");
 
     const context = await buildArtifactContext([{ agentName: "Plan", conversationIds: ["c-step"], handoffs: [{ files_modified: ["src/read.ts"] }] }], contextDeps(), new AbortController().signal);
@@ -425,7 +428,7 @@ describe("buildArtifactContext", () => {
     conversation("c-step", files.map((_, index) => `tool-${index}`));
     for (const [index, file] of files.entries()) {
       const text = "\u{1f642}".repeat(16_384);
-      edit(`tool-${index}`, file, null, "\u{1f642}\n".repeat(700));
+      await edit(`tool-${index}`, file, null, "\u{1f642}\n".repeat(700));
       writeFileSync(join(root, file), text);
     }
     const { acquired, fileSpy } = observeFileAcquisition();
@@ -460,8 +463,8 @@ describe("buildArtifactContext", () => {
   test("shares one diff budget across writers and discloses what it omits", async () => {
     conversation("c-first", ["tool-first"]);
     conversation("c-second", ["tool-second"]);
-    edit("tool-first", "src/first.ts", null, `${"a".repeat(45)}\n`.repeat(900));
-    edit("tool-second", "src/second.ts", null, `${"b".repeat(45)}\n`.repeat(900));
+    await edit("tool-first", "src/first.ts", null, `${"a".repeat(45)}\n`.repeat(900));
+    await edit("tool-second", "src/second.ts", null, `${"b".repeat(45)}\n`.repeat(900));
 
     const context = await buildArtifactContext([
       { agentName: "First", conversationIds: ["c-first"], handoffs: [] },

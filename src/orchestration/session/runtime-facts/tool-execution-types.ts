@@ -9,7 +9,6 @@ export type ToolExecutionStatus =
   | "interrupted"
   | "validation_failed"
 
-/** Any recorded version: a version-1 adoption has no words. */
 interface RuntimeWorkflowInvocationOrigin {
   initiator: RecordedRuntimeInvocation["initiator"]
   parentConversationId: string

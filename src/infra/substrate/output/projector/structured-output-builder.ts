@@ -60,7 +60,7 @@ const BLOCKS_CAP = 20_000;
 
 /** The fields a call's input settles on its row as the input streams or
  *  completes. An absent field keeps the row's current value. */
-export type ToolInputFields = Partial<Pick<ToolEntry, "presentation" | "invocationBody" | "linkUri" | "diff" | "content" | "filetype" | "fileChangeKind" | "declaresMutation" | "targetSessionId" | "proposedDiff">>;
+export type ToolInputFields = Partial<Pick<ToolEntry, "presentation" | "invocationBody" | "linkUri" | "content" | "filetype" | "fileChangeKind" | "declaresMutation" | "targetSessionId" | "proposedDiff">>;
 
 /** The live phase of the current model response. `since` is when the work
  *  that the next new thinking block shows began: the start of the model call
@@ -508,7 +508,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     if (block.status === "error") return;
     const status = block.status === "completed" || block.status === "interrupted" || block.status === "blocked"
       ? block.status
-      : inputComplete || fields.content !== undefined || fields.diff !== undefined ? "pending" : block.status;
+      : inputComplete || fields.content !== undefined ? "pending" : block.status;
     const idx = patchStandaloneTool(this.blocks, blockIndex, { status, ...definedProps(fields) });
     if (idx !== null) this.recordBlock("upsert", idx);
     this.notifyChange();

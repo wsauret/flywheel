@@ -140,17 +140,6 @@ describe("model file launches under Workflows Ask", () => {
     await refused(setup, await setup.launch(), "That confirmation approves the workflow file /scratch/other.workflow.yaml, not the workflow file")
   })
 
-  it("refuses a recorded named approval without consuming it or authorizing a file", async () => {
-    const setup = await askSetup()
-    const question = "Launch the Debug workflow?"
-    setup.store.appendBatch([
-      { aggregateId: `session:${CHAT}`, sessionId: CHAT, timestamp: 1, type: "agent_input.requested", version: 3, actor: "agent", payload: { interactionId: CONFIRMATION, conversationId: CONVERSATION, toolUseId: CONFIRMATION, request: [{ question, header: "Workflow", choices: [{ kind: "option", choiceId: "approve", label: "Start" }, { kind: "option", choiceId: "inline", label: "Inline" }], multiSelect: false }], decision: { kind: "workflow_launch", source: { kind: "registered", definitionId: "debug" }, question, approve: { choiceId: "approve", label: "Start" }, reject: { choiceId: "inline", label: "Inline" } } } },
-      { aggregateId: `session:${CHAT}`, sessionId: CHAT, timestamp: 2, type: "agent_input.answered", version: 3, actor: "user", payload: { interactionId: CONFIRMATION, answers: { [question]: { kind: "choice", selections: [{ choiceId: "approve" }], text: "Start" } } } },
-    ])
-    await refused(setup, await setup.launch(), `That confirmation approves the debug workflow, not the workflow file ${setup.source.path}.`)
-    expect(await consumedBy(setup)).toBeUndefined()
-  })
-
   it("grants one of two concurrent launches on one approval", async () => {
     const setup = await askSetup()
     setup.approve()

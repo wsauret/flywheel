@@ -9,6 +9,8 @@ import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
+import { childRunCreated } from "../../../helpers/subagent-runs.js"
+import { buildSubagentCompleted } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { adoptTestWorkflow, publishTestWorkflow } from "./_session-manager-fixtures"
 
 export function transcriptStores(accept: (store: LocalSqliteEventStore, directory: string) => void): void {
@@ -61,43 +63,16 @@ export function transcriptFixture(currentStore: () => LocalSqliteEventStore, dir
     currentStore().append({ ...fact, aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now() })
   }
   function appendCreatedSubagent(sessionId: string, toolUseId: string): void {
-    appendSessionFact(sessionId, {
-      type: "child_run.created",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        childRunId: `child-${toolUseId}`,
-        kind: "subagent",
-        toolUseId,
-        agentType: "explorer",
-        description: "Locate it",
-        model: "test-model",
-        maxTurns: 3,
-        tools: ["read"],
-      },
-    })
+    const childSessionId = `child-${toolUseId}`
+    appendSessionFact(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId, lastUpdated: "2026-01-01T00:00:00.000Z" } })
+    appendSessionFact(childSessionId, childRunCreated({ childSessionId, parentSessionId: sessionId, parentToolCallId: toolUseId }))
   }
-  function appendSubagentCompletion(sessionId: string, toolUseId: string): void {
-    appendSessionFact(sessionId, {
-      type: "subagent.completed",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        childRunId: `child-${toolUseId}`,
-        status: "completed",
-        isError: false,
-        durationMs: 25,
-        toolUses: 2,
-        totalTokens: 30,
-        resultBytes: 4,
-        resultSha256: "sha",
-        resultPreview: "done",
-      },
-    })
+  function appendSubagentCompletion(toolUseId: string): void {
+    appendSessionFact(`child-${toolUseId}`, buildSubagentCompleted({ childRunId: toolUseId, status: "completed", isError: false, content: "done", durationMs: 25, toolUses: 2, totalTokens: 30 }))
   }
   function appendCompletedSubagent(sessionId: string, toolUseId: string): void {
     appendCreatedSubagent(sessionId, toolUseId)
-    appendSubagentCompletion(sessionId, toolUseId)
+    appendSubagentCompletion(toolUseId)
   }
   return { createChat, immediateWriter, publishWorkflowBinding, appendSessionFact, appendCreatedSubagent, appendSubagentCompletion, appendCompletedSubagent }
 }

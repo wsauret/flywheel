@@ -7,7 +7,7 @@ export function readChildExecutionMetrics(events: readonly StoredFact[]): readon
   return loadSubagentRunsFromEvents(events).map((run) => ({
     runId: run.childRunId,
     status: run.status,
-    ...(run.toolUseId === undefined ? {} : { toolUseId: run.toolUseId }),
+    toolUseId: run.toolUseId,
     ...(run.modelRequestId === undefined ? {} : { modelRequestId: run.modelRequestId }),
     ...(run.completedAt === undefined ? {} : { completedAt: run.completedAt }),
     ...(run.durationMs === undefined ? {} : { durationMs: run.durationMs }),

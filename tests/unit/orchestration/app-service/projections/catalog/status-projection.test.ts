@@ -387,7 +387,7 @@ describe("status projection", () => {
       // A projection of the child's card takes longer than the child takes
       // to change again, as a child that streams does many times a second.
       projector: () => async (block) => {
-        if (block.kind !== "tool" || block.id !== "card") return block
+        if (block.kind !== "agentGroup" || block.id !== "card") return block
         cardProjections += 1
         await Bun.sleep(2)
         return { kind: "agentGroup", containerKind: "subagent", id: "card", toolUseId: "launch", label: "Explorer", description: "Searching", agentType: "explorer", status: "active", children: [], totalToolCount: 0, timestamp: 1, linkUri: "flywheel://session/child" }
@@ -403,7 +403,7 @@ describe("status projection", () => {
     const statusOf = (sessionId: string, activity: StatusView["activity"]) => out.patches.find((patch) => patch.cursor.scope === "session"
       && patch.cursor.sessionId === sessionId && patch.payload.kind === "status.updated" && patch.payload.status.activity === activity)
     try {
-      const card: AnyBlock = { kind: "tool", id: "card", name: "subagent", action: "task_subagent", presentation: { name: "Subagent", detail: "explore" }, status: "streaming", timestamp: 1 }
+      const card: AnyBlock = { kind: "agentGroup", containerKind: "subagent", id: "card", toolUseId: "card", label: "Subagent", description: "explore", children: [], totalToolCount: 0, status: "active", timestamp: 1 }
       sessionStore.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
       sessionStore.updateChatEntry("parent", { runnerState: "streaming", streamPhase: "generating", outputBlocks: [card], visibleMessageCountSuffix: 1, outputChanges: { changes: [{ kind: "upsert", index: 0, block: card }], fullResync: false, changedTools: NO_CHANGED_TOOLS } })
       // The child's changes keep the parent's card projecting.

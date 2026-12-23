@@ -128,13 +128,13 @@ function scriptHistory(images: readonly { readonly data: string; readonly source
 function appendScriptCalls(store: ReturnType<typeof createSqliteEventStore>, texts: readonly string[], imageCalls: readonly string[] | undefined): void {
   const append = (type: string, version: number, actor: "agent" | "flywheel", payload: EventStoreAppend["payload"], timestamp: number) =>
     store.append({ aggregateId: "session:session-1", sessionId: "session-1", type, version, actor, payload, timestamp })
-  append("tool.input.completed", 1, "agent", {
-    toolUseId: "code-1", toolName: "code", input: { code: "return 1" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+  append("tool.input.completed", 2, "agent", {
+    toolUseId: "code-1", providerCallId: "code-1", providerToolName: "code", modelRequestId: "request-1", toolName: "code", input: { code: "return 1" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
   }, 0)
   for (const [index, content] of texts.entries()) {
     const call = { toolUseId: `code-1#${index + 1}`, parentToolUseId: "code-1" }
-    append("tool.input.completed", 1, "agent", {
-      ...call, toolName: "capture", input: { page: "home" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+    append("tool.input.completed", 2, "agent", {
+      ...call, providerCallId: call.toolUseId, providerToolName: "capture", modelRequestId: "request-1", toolName: "capture", input: { page: "home" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     }, index + 1)
     append("tool.result.recorded", 3, "flywheel", { ...call, outcome: "ok", content }, index + 1)
   }

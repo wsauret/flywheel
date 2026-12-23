@@ -12,13 +12,13 @@ const context = { executionCwd: process.cwd(), idSuffix: "", presentation: "cont
 
 function harness(count: number) {
   const events: StoredFact[] = []
-  const append = (type: string, payload: StoredFact["payload"], timestamp = events.length, version = type === "tool.result.recorded" ? 3 : 1) => {
+  const append = (type: string, payload: StoredFact["payload"], timestamp = events.length, version = type === "tool.result.recorded" ? 3 : type === "tool.input.completed" ? 2 : 1) => {
     const position = events.length + 1
     const actor = type === "tool.input.completed" ? "agent" : type === "tool.result.acknowledged" ? "provider" : "flywheel"
     events.push({ id: String(position), aggregateId: "session:session", sessionId: "session", position, seq: position, type, version, timestamp, actor, payload })
   }
   for (let index = 0; index < count; index += 1) append("tool.input.completed", {
-    toolUseId: `child-${index}`, parentToolUseId: "parent", toolName: "read", input: { path: `file-${index}` },
+    toolUseId: `child-${index}`, providerCallId: `child-${index}`, providerToolName: "read", modelRequestId: "request-1", parentToolUseId: "parent", toolName: "read", input: { path: `file-${index}` },
     inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
   }, Math.floor(index / 2))
   const reader = inMemoryEventReader(events)
@@ -29,32 +29,6 @@ function harness(count: number) {
   })
   return { cache, append, reader }
 }
-
-describe("subagent card projection", () => {
-  it("reads each unchanged subagent call from the store once across live updates", async () => {
-    const { cache, append, reader } = harness(0)
-    const subagent = (toolUseId: string) => append("tool.input.completed", {
-      toolUseId, toolName: "subagent", input: { kind: "run", prompt: "p" },
-      inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
-    })
-    for (const id of ["sub-0", "sub-1", "sub-2"]) subagent(id)
-    const block = { kind: "tool", id: "sub-0", name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: "" }, status: "pending", timestamp: 1 } as const
-    const reads = spyOn(reader, "read")
-    const positionReads = () => reads.mock.calls.filter(([query]) => query?.positions !== undefined).length
-    await cache.projector("session")(block)
-    // The projected row and the three calls the assignment pass needs share one batched read.
-    expect(positionReads()).toBe(1)
-    reads.mockClear()
-    // An unrelated tool fact moves the tool-meta position, which rebuilds the
-    // card assignments; only the projected row is read again.
-    append("tool.input.completed", {
-      toolUseId: "other", toolName: "read", input: { path: "file" },
-      inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
-    })
-    await cache.projector("session")(block)
-    expect(positionReads()).toBe(1)
-  })
-})
 
 describe("session-owned child index", () => {
   it("indexes one large parent and batches results and acknowledgements without quadratic sibling searches", async () => {
@@ -138,12 +112,12 @@ describe("session-owned child index", () => {
     for (let index = 0; index < 128; index += 1) append("tool.result.recorded", {
       toolUseId: `child-${index}`, parentToolUseId: "parent", outcome: "ok",
       content: { sha256: index >= 64 && index <= 70 ? sha256 : `missing-${index}`, bytes: content.length, preview: "body" },
-    }, 128 + index, 2)
+    }, 128 + index, 4)
     append("tool.input.completed", {
-      toolUseId: "skipped-child", parentToolUseId: "skipped", toolName: "read", input: { path: "skipped" },
+      toolUseId: "skipped-child", providerCallId: "skipped-child", providerToolName: "read", modelRequestId: "request-1", parentToolUseId: "skipped", toolName: "read", input: { path: "skipped" },
       inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     })
-    append("tool.result.recorded", { toolUseId: "skipped-child", parentToolUseId: "skipped", outcome: "ok", content: { sha256: "missing-skipped", bytes: 1, preview: "" } }, 300, 2)
+    append("tool.result.recorded", { toolUseId: "skipped-child", parentToolUseId: "skipped", outcome: "ok", content: { sha256: "missing-skipped", bytes: 1, preview: "" } }, 300, 4)
     const hydrate = spyOn(reader.toolContent, "resolve").mockImplementation((_sessionId, hash) => hash === sha256 ? content : null)
     const group = (id: string, toolUseId: string): AgentGroupBlock => ({
       kind: "agentGroup", containerKind: "subagent", id, toolUseId, label: "Explorer", description: "Read files",
@@ -218,11 +192,11 @@ describe("session-owned child index", () => {
     try {
       const old = await cache.children("session", "parent", context)
       const sibling = await old.readBlock(1)
-      const input = { input: { path: "late" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false }
-      append("tool.input.completed", { ...input, toolUseId: "late", parentToolUseId: "parent", toolName: "read" }, 0)
+      const input = { providerToolName: "read", modelRequestId: "request-1", input: { path: "late" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false }
+      append("tool.input.completed", { ...input, toolUseId: "late", providerCallId: "late", parentToolUseId: "parent", toolName: "read" }, 0)
       append("tool.result.recorded", { toolUseId: "late", outcome: "error", contentPreview: "failed" })
-      append("tool.input.completed", { ...input, toolUseId: "hidden", parentToolUseId: "parent", toolName: "process" }, 0)
-      append("tool.input.completed", { ...input, toolUseId: "other", parentToolUseId: "other-parent", toolName: "read" }, 0)
+      append("tool.input.completed", { ...input, toolUseId: "hidden", providerCallId: "hidden", parentToolUseId: "parent", toolName: "process" }, 0)
+      append("tool.input.completed", { ...input, toolUseId: "other", providerCallId: "other", parentToolUseId: "other-parent", toolName: "read" }, 0)
       const next = await cache.children("session", "parent", context)
       expect(next.totalCount).toBe(6)
       expect(next.blockCount).toBe(5)

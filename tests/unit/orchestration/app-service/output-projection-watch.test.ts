@@ -66,7 +66,7 @@ describe("output projection watches", () => {
     const projection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: store, shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
-      projector: (sessionId) => async (block) => sessionId !== "parent" || block.kind !== "tool" ? block
+      projector: (sessionId) => async (block) => sessionId !== "parent" || block.kind !== "agentGroup" ? block
         : { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: childTools, status: "active", timestamp: 1, linkUri: "flywheel://session/child" },
     })
     try {
@@ -74,7 +74,7 @@ describe("output projection watches", () => {
       store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
       store.openSessionRuntime({ sessionId: "child", conversationId: "conv-child" })
       await projection.flush("parent")
-      const card: AnyBlock = { kind: "tool", id: "card", name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: "card" }, status: "pending", timestamp: 1 }
+      const card: AnyBlock = { kind: "agentGroup", containerKind: "subagent", id: "card", toolUseId: "card", label: "Agent", description: "card", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: "flywheel://session/child" }
       store.updateChatEntry("parent", { outputBlocks: [card], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, card)]) })
       await projection.flush("parent")
       expect(deltas(s.patches, "parent")).toEqual([])

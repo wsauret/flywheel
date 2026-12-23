@@ -157,7 +157,7 @@ describe("durable child controls", () => {
 
     expect(await deliverSessionInput({ manager, projectionReader: asAsyncEventReadSurface(store), eventWriter: settling }, childSessionId, {
       text: "too late",
-      producer: { kind: "session", sessionId: parentSessionId, conversationId: parentConversationId, toolUseId: "message-tool", hop: 0 },
+      producer: { kind: "session", sessionId: parentSessionId, conversationId: parentConversationId, toolUseId: "message-tool", hop: 0, envelope: { name: "Parent", relation: "parent", waits: false } },
     })).toEqual({ status: "refused", reason: "settled" });
     expect(store.readInFlight(childSessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toEqual([]);
   });

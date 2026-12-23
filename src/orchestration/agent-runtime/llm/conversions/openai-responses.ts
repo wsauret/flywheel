@@ -221,7 +221,7 @@ interface ReasoningEffortPlan {
 
 /**
  * Plans the configuration updates of a request from the efforts that the requests of its earlier responses ran at.
- * The baseline opens after the last compaction summary and after the last response of another model or endpoint: it
+ * The baseline opens after the last response of another model or endpoint: it
  * is the effort of the first response after that point whose effort the model takes on the wire, or the current effort
  * when none does. Each later response whose effort differs from the one in force gets an update right before it, where
  * its request appended one after the history, and a current effort that differs gets one at the tail. A response that
@@ -235,7 +235,7 @@ function planReasoningEffortUpdates(history: readonly ConversationMessage[], mod
   let start = 0;
   for (const [index, message] of history.entries()) {
     const otherModel = message.kind === "assistant" && message.model !== undefined && (message.model !== model || message.api !== "openai-responses");
-    if (message.kind === "compactionSummary" || otherModel) start = index + 1;
+    if (otherModel) start = index + 1;
   }
   const recorded = history.flatMap((message, index) => {
     if (index < start || message.kind !== "assistant" || message.reasoningEffort === undefined) return [];
@@ -282,7 +282,7 @@ export function toOpenAIResponsesRequestInput(
     pushUpdate(messageIndex);
     const message = history[messageIndex];
     if (!message || message.kind === "system") continue;
-    if (message.kind === "user" || message.kind === "compactionSummary") {
+    if (message.kind === "user") {
       const content = convertOpenAIUserContent(message.content, options);
       if (content.length) input.push({ role: "user", content });
       continue;

@@ -1,16 +1,7 @@
 import { describe, expect, it } from "bun:test"
-import { type WorkflowCallSource, workflowCallLaunched, workflowCallSource, workflowContentFileName, workflowSource, workflowSourceLabel } from "../../../../../../src/infra/substrate/output/tools/workflow-call-source.js"
+import { type WorkflowCallSource, workflowCallLaunched, workflowCallSource, workflowContentFileName, workflowSourceLabel } from "../../../../../../src/infra/substrate/output/tools/workflow-call-source.js"
 
 describe("the source of a recorded workflow call", () => {
-  it("refuses a named source for a live call while retaining its recorded label and child binding", () => {
-    const source = { kind: "registered", definition_id: "debug" }
-    expect(workflowSource(source)).toBeUndefined()
-    const recorded = workflowCallSource({ source })
-    expect(recorded).toEqual({ kind: "registered", definitionId: "debug" })
-    expect(workflowSourceLabel(recorded!)).toBe("Debug")
-    expect(workflowCallLaunched({ source, description: "Fix it" }, { workflowDefinitionId: "debug", description: "Fix it" })).toBe(true)
-  })
-
   it("decodes a JSON source and preserves the path or inline content", () => {
     const path = { kind: "path", path: "scratch/workflows/a.workflow.yaml" } satisfies WorkflowCallSource
     const content = { kind: "content", content: "id: survey-routes\n" } satisfies WorkflowCallSource
@@ -22,16 +13,13 @@ describe("the source of a recorded workflow call", () => {
     expect(workflowCallSource(undefined)).toBeUndefined()
     expect(workflowCallSource({ description: "d" })).toBeUndefined()
     expect(workflowCallSource({ source: { kind: "path" } })).toBeUndefined()
-    expect(workflowCallSource({ source: { kind: "registered", path: "a.workflow.yaml" } })).toBeUndefined()
     expect(workflowCallSource({ source: { kind: "content", path: "a.workflow.yaml" } })).toBeUndefined()
     for (const source of ["{", "null", "[]", '{"kind":"path"}']) {
       expect(workflowCallSource({ source })).toBeUndefined()
     }
-    expect(workflowCallSource({ source: "{", workflow_definition_id: "debug" })).toEqual({ kind: "registered", definitionId: "debug" })
   })
 
-  it("labels a registered source by its id and a path source by its file name", () => {
-    expect(workflowSourceLabel({ kind: "registered", definitionId: "spec-and-implement" })).toBe("Spec And Implement")
+  it("labels a source by its file name", () => {
     expect(workflowSourceLabel({ kind: "path", path: "/s/scratch/workflows/survey-routes.workflow.yaml" })).toBe("Survey Routes")
     // A content source is labeled by the file that its launch saves, so its
     // card reads as the card of a path launch of that file.
@@ -45,16 +33,12 @@ describe("the source of a recorded workflow call", () => {
     }
   })
 
-  it("pairs a call with the child it launched by its source and its request", () => {
-    const child = { workflowDefinitionId: "debug", description: "Fix it" }
-
-    expect(workflowCallLaunched({ workflow_definition_id: "debug", description: "Fix it" }, child)).toBe(true)
-    expect(workflowCallLaunched({ workflow_definition_id: "qa", description: "Fix it" }, child)).toBe(false)
-    expect(workflowCallLaunched({ source: '{"kind":"registered","definition_id":"qa"}', description: "Fix it" }, child)).toBe(false)
+  it("pairs a call with the child it launched by its request", () => {
     // Only the launch read the id that a file declares, so a path call pairs by its request.
-    expect(workflowCallLaunched({ source: { kind: "path", path: "a.workflow.yaml" }, description: "Fix it" }, child)).toBe(true)
-    expect(workflowCallLaunched({ source: { kind: "path", path: "a.workflow.yaml" }, description: "Other" }, child)).toBe(false)
+    expect(workflowCallLaunched({ source: { kind: "path", path: "a.workflow.yaml" }, description: "Fix it" }, "Fix it")).toBe(true)
+    expect(workflowCallLaunched({ source: { kind: "path", path: "a.workflow.yaml" }, description: "Other" }, "Fix it")).toBe(false)
     // A content call launches the file that it saved, so it pairs as a path call does.
-    expect(workflowCallLaunched({ source: { kind: "content", content: "id: a\n" }, description: "Fix it" }, child)).toBe(true)
+    expect(workflowCallLaunched({ source: { kind: "content", content: "id: a\n" }, description: "Fix it" }, "Fix it")).toBe(true)
+    expect(workflowCallLaunched({ description: "Fix it" }, "Fix it")).toBe(false)
   })
 })

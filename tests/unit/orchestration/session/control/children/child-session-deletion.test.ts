@@ -193,13 +193,13 @@ describe("recursive child session deletion", () => {
     const writer = asAsyncEventWriter(store)
     const manager = createSessionManager({ ...deps, writer })
     await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "parent" })
-    const input = { workflow_definition_id: "fixture-workflow", summary: "Root", description: "Root" }
+    const input = { source: { kind: "path", path: "fixture-workflow.workflow.yaml" }, summary: "Root", description: "Root" }
     const evidence = contentEvidence(JSON.stringify(input))
     const facts = createSessionFactWriter({ sessionId: "parent", writer })
     await facts.record({
-      type: "tool.input.completed", version: 1, actor: "agent",
+      type: "tool.input.completed", version: 2, actor: "agent",
       payload: {
-        toolUseId: "launch", toolName: "workflow", input,
+        toolUseId: "launch", providerCallId: "launch", providerToolName: "workflow", toolName: "workflow", input,
         inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview,
         executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request",
       },

@@ -15,7 +15,6 @@ export function originOf(message: Exclude<ConversationMessage, { kind: "system" 
   switch (message.kind) {
     case "assistant": return "assistant";
     case "toolResult": return "tool-result";
-    case "compactionSummary": return "system-input";
     case "user": break;
   }
   switch (message.framing) {

@@ -65,8 +65,8 @@ interface TextContentBlock extends ContentBlock {
 // provisional row would orphan it in the FTS table and corrupt recall
 // ranking/counts. This matches recall's own exclusion of provisional entries.
 function indexChatEntriesForFts(db: Database, event: StoredFact, content: ContentResolver): void {
-  // Version 4 projects as gaps, with no transcript anchors for search hits.
-  if (event.type !== "chat.entries.appended" || event.version === 4) return
+  // Versions 1, 2, and 4 project as gaps, with no transcript anchors for search hits.
+  if (event.type !== "chat.entries.appended" || event.version <= 2 || event.version === 4) return
   const conversationId = event.payload.conversationId
   if (typeof conversationId !== "string") throw ftsViolation(event, `${event.type} payload missing conversationId`)
   const entries = event.payload.entries
@@ -123,7 +123,7 @@ export interface ConversationSearchIndex {
   dispose(): Promise<void>
 }
 
-const INDEX_GENERATION = 3
+const INDEX_GENERATION = 4
 const INDEX_WRITE_BUSY_TIMEOUT_MS = 5_000
 const indexOwners = new Map<string, { index: ReturnType<typeof createConversationSearchIndex>; holds: number; readonly replays: OrderedLane }>()
 
@@ -285,10 +285,9 @@ function ftsRowForEntry(event: StoredFact, conversationId: string, entry: unknow
     if (rendered === null) return null
     return { conversationId, entryId: id, entryKind: "message", role: rendered.role, content: rendered.text }
   }
-  if (kind === "compaction" || kind === "branch_summary") {
-    const summary = typeof entry.summary === "string" ? entry.summary : ""
-    return { conversationId, entryId: id, entryKind: kind, role: kind, content: summary }
-  }
+  // A context reset has no text of its own; its row marks the boundary for `followsCompactionInFact`.
+  if (kind === "compaction") return { conversationId, entryId: id, entryKind: kind, role: kind, content: "" }
+  if (kind === "branch_summary") return { conversationId, entryId: id, entryKind: kind, role: kind, content: typeof entry.summary === "string" ? entry.summary : "" }
   // MAINTENANCE INVARIANT: every SessionEntry kind must be handled above. A NEW
   // kind added to the chat-tree schema MUST be classified here (indexed with a
   // searchable projection, or explicitly skipped with `return null`) - this
@@ -298,9 +297,8 @@ function ftsRowForEntry(event: StoredFact, conversationId: string, entry: unknow
 }
 
 // Flattens a persisted message to `{ role, text }` for the index over
-// Flywheel's PersistedContentBlock shape. System / compactionSummary
-// messages are not separately indexed (the compaction entry already indexes its
-// summary), so they return null.
+// Flywheel's PersistedContentBlock shape. System messages
+// are not indexed, so they return null.
 function renderMessageEntryForFts(message: unknown, resolvePart: ReferencePartResolver): { role: string; text: string } | null {
   if (!isRecord(message)) return null
   if (message.kind === "user") return { role: "user", text: ftsTextOf(message.content) }

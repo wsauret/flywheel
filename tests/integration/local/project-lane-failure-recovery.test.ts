@@ -56,8 +56,8 @@ test("the real state Worker fences every executor state producer while account w
     if (!tree) throw new Error("Missing session tree")
     await tree.appendMessage({ kind: "user", content: "Inspect files", origin: "human" })
     for (const toolUseId of ["finished", "interrupted"]) {
-      await facts.record({ type: "tool.input.completed", version: 1, actor: "agent", payload: {
-        toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "hash", inputPreview: "{}",
+      await facts.record({ type: "tool.input.completed", version: 2, actor: "agent", payload: {
+        toolUseId, providerCallId: toolUseId, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "hash", inputPreview: "{}",
         executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
     }

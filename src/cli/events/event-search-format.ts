@@ -286,8 +286,8 @@ function summarizeToolCompleted(payload: Payload): string {
   ].join(" ")
 }
 
-// `output` is inline text at version 1 and may be a tool-content reference
-// { sha256, bytes, preview } at version 2; both render as a bounded preview
+// `output` is inline text at version 3 and may be a tool-content reference
+// { sha256, bytes, preview } at version 4; both render as a bounded preview
 // instead of raw JSON.
 function summarizeToolExecutionOutput(payload: Payload): string {
   const output = payload.output

@@ -166,7 +166,7 @@ async function endSubagentRun(input: SubagentEndInput, owner: "person" | "agent"
   const outcome = await settleUnreadMessages({ reader: input.projectionReader, writer: input.writer }, {
     recipientSessionId: input.childSessionId,
     reason: owner === "deletion" ? "deleting" : "settled",
-    parent: { sessionId: input.parentSessionId, ...(run.parentConversationId ? { conversationId: run.parentConversationId } : {}) },
+    parent: { sessionId: input.parentSessionId, conversationId: run.parentConversationId },
     end: async (parentReturn) => {
       const content = owner === "agent" ? cancelledSubagentContent(run.agentType, run.description) : stoppedSubagentContent(run.agentType, run.description)
       const appended = await input.writer.appendBatchGuarded([{

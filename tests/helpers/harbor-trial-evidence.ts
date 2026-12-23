@@ -142,7 +142,7 @@ export async function trialEvidence(root: string, options: EvidenceOptions = {})
   const entries = messages.map((message, index) => ({ id: `entry-${index + 1}`, parentId: index === 0 ? null : `entry-${index}`, timestamp: new Date().toISOString(), kind: "message", message }));
   const treeLeafEntryId = `entry-${entries.length}`;
   append(`conversation:${conversationId}`, "chat.tree.created", 1, "flywheel", { conversationId, createdAt: new Date().toISOString() });
-  if (options.includeMessages !== false) append(`conversation:${conversationId}`, "chat.entries.appended", 1, "flywheel", { conversationId, entries });
+  if (options.includeMessages !== false) append(`conversation:${conversationId}`, "chat.entries.appended", 3, "flywheel", { conversationId, entries });
   const dedup: ConversationDedup = {};
   const requests = options.stopReasons ? options.stopReasons.map((_, index) => `request-${index + 1}`) : options.singleRequest ? requestIds.slice(0, 1) : requestIds;
   for (const [index, requestId] of requests.entries()) {

@@ -47,11 +47,11 @@ describe("final workflow cards", () => {
     for (let index = 0; index < count; index++) {
       const workflowId = `${parentId}-workflow-${index}`
       const toolUseId = `${parentId}-tool-${index}`
-      const input = { workflow_definition_id: "workflow", summary: "Review", description: "Review" }
+      const input = { source: { kind: "path", path: "workflow.workflow.yaml" }, summary: "Review", description: "Review" }
       const facts = createSessionFactWriter({ sessionId: parent, writer })
       await facts.record({
-        type: "tool.input.completed", version: 1, actor: "agent",
-        payload: { toolUseId, toolName: "workflow", input, ...inputEvidence(JSON.stringify(input)), executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
+        type: "tool.input.completed", version: 2, actor: "agent",
+        payload: { toolUseId, providerCallId: toolUseId, providerToolName: "workflow", toolName: "workflow", input, ...inputEvidence(JSON.stringify(input)), executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
       })
       facts.dispose()
       await manager.publishWorkflow({
@@ -62,8 +62,8 @@ describe("final workflow cards", () => {
       for (const member of [`${workflowId}-a`, `${workflowId}-b`]) {
         for (const { position: _position, id: _id, seq: _seq, ...fact } of [memberCreated(member, workflowId, workflowId), usageFact(0, member, `${member}-usage`)]) store.append(fact)
         store.append({
-          aggregateId: `session:${member}`, sessionId: member, timestamp: 1, actor: "agent", type: "tool.input.completed", version: 1,
-          payload: { toolUseId: `${member}-call`, toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+          aggregateId: `session:${member}`, sessionId: member, timestamp: 1, actor: "agent", type: "tool.input.completed", version: 2,
+          payload: { toolUseId: `${member}-call`, providerCallId: `${member}-call`, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
         })
       }
       store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "workflow.completed", version: 1, timestamp: 5, actor: "flywheel", payload: {} })
@@ -182,8 +182,8 @@ describe("final workflow cards", () => {
 
     // A member's late fact moves its card's figures.
     store.append({
-      aggregateId: `session:${first!.workflowId}-a`, sessionId: `${first!.workflowId}-a`, timestamp: 9, actor: "agent", type: "tool.input.completed", version: 1,
-      payload: { toolUseId: "late-call", toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+      aggregateId: `session:${first!.workflowId}-a`, sessionId: `${first!.workflowId}-a`, timestamp: 9, actor: "agent", type: "tool.input.completed", version: 2,
+      payload: { toolUseId: "late-call", providerCallId: "late-call", providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
     })
     const late = await summaries.replay()
     expect([...late.changedToolUseIds]).toEqual([first!.toolUseId])
@@ -230,9 +230,9 @@ describe("final workflow cards", () => {
     const writer = asAsyncEventWriter(store)
     const reader = asAsyncEventReadSurface(store)
     const [workflowId, toolUseId] = ["final-parent-workflow", "final-parent-tool"]
-    const input = { workflow_definition_id: "workflow", summary: "Review", description: "Review" }
+    const input = { source: { kind: "path", path: "workflow.workflow.yaml" }, summary: "Review", description: "Review" }
     const facts = createSessionFactWriter({ sessionId: parent, writer })
-    await facts.record({ type: "tool.input.completed", version: 1, actor: "agent", payload: { toolUseId, toolName: "workflow", input, ...inputEvidence(JSON.stringify(input)), executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" } })
+    await facts.record({ type: "tool.input.completed", version: 2, actor: "agent", payload: { toolUseId, providerCallId: toolUseId, providerToolName: "workflow", toolName: "workflow", input, ...inputEvidence(JSON.stringify(input)), executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" } })
     facts.dispose()
     await manager.publishWorkflow({
       id: workflowId, description: "Review", workflowDefinitionId: "workflow", initialRoles: {},
@@ -258,7 +258,7 @@ describe("final workflow cards", () => {
       const facts = createSessionFactWriter({ sessionId: parent, writer: asAsyncEventWriter(store) })
       const call = async (toolUseId: string) => {
         const input = { path: toolUseId }
-        await facts.record({ type: "tool.input.completed", version: 1, actor: "agent", payload: { toolUseId, toolName: "read", input, ...inputEvidence(JSON.stringify(input)), executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false } })
+        await facts.record({ type: "tool.input.completed", version: 2, actor: "agent", payload: { toolUseId, providerCallId: toolUseId, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input, ...inputEvidence(JSON.stringify(input)), executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false } })
       }
       for (let index = 0; index < history; index++) await call(`history-${index}`)
       const counter = countStateRequests(asAsyncEventReadSurface(store))

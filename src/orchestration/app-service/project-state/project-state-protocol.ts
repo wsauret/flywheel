@@ -91,15 +91,11 @@ export type ProjectStateResult =
   | { readonly kind: "refused"; readonly reason: "oversize" | "pressure" | "stale-generation" | "closed-generation" | "unsafe-recovery" | "invalid"; readonly message?: string }
   | { readonly kind: "failed"; readonly error: Error }
 
-/** One appended fact in an acknowledgement. The appender holds every field
- *  the store did not assign, so the acknowledgement carries only the
- *  assignment. A fact that the state Worker's historical recovery rewrote is
- *  not the one the appender sent, so it travels whole. */
-type StoredFactReceipt = StoreAssignment | StoredFact
-
-/** One append item's outcome on the wire; `storedSettlement` completes it. */
+/** One append item's outcome on the wire. The appender holds every field the
+ *  store did not assign, so a receipt carries only the assignment, and
+ *  `storedSettlement` completes it. */
 export type ProjectStateSettlement =
-  | { readonly kind: "stored"; readonly receipts: readonly StoredFactReceipt[] }
+  | { readonly kind: "stored"; readonly receipts: readonly StoreAssignment[] }
   | Exclude<EventStoreItemSettlement, { readonly kind: "stored" }>
 
 /** One node a `content.node` read answers: the node, or why it is not there. */
@@ -459,9 +455,6 @@ const InFlightRecordSchema = Schema.Struct({
  *  its own row, and the reader that consumes it decodes its body once with
  *  the fact family's schema (`parseProjectionFact`). */
 const StoredFactRow = Schema.declare((value: unknown): value is StoredFact => typeof value === "object" && value !== null && !("error" in value))
-const StoredFactReceiptRow = Schema.declare((value: unknown): value is StoredFactReceipt => typeof value === "object" && value !== null && !("error" in value)
-  && ("payload" in value || ("id" in value && typeof value.id === "string" && "position" in value && Number.isSafeInteger(value.position)
-    && "seq" in value && Number.isSafeInteger(value.seq))))
 const StoredSchema = Schema.Struct({ flywheel: Schema.Literal("state.stored"), events: Schema.Array(StoredFactRow) })
 const QuerySchema = Schema.Struct({
   aggregateId: Schema.optional(Schema.String), aggregateIds: Schema.optional(Schema.Array(Schema.String)), sessionId: Schema.optional(Schema.String),
@@ -545,7 +538,7 @@ const ResponseSchema = Schema.Struct({
       ContentUnavailableSchema, Schema.Struct({ kind: Schema.Literal("available"), offset: Natural, base64: Schema.String, nextOffset: Schema.NullOr(Natural) }),
     ]) }),
     Schema.Struct({ kind: Schema.Literal("stored"), settlements: Schema.Array(Schema.Union([
-      Schema.Struct({ kind: Schema.Literal("stored"), receipts: Schema.Array(StoredFactReceiptRow) }),
+      Schema.Struct({ kind: Schema.Literal("stored"), receipts: Schema.Array(Schema.Struct({ id: Schema.String, position: Natural, seq: Natural })) }),
       Schema.Struct({ kind: Schema.Literal("conflict"), conflict: Schema.Struct({ aggregateId: Schema.String, expectedSeq: Natural, actualSeq: Natural }) }),
       Schema.Struct({ kind: Schema.Literal("rejected"), error: StateErrorSchema }),
     ])) }),

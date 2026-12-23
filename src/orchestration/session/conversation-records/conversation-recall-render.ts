@@ -89,15 +89,15 @@ function renderMessage(entry: MessageEntry): RecallBody {
     const full = tools ? `${tools}\n${text}` : text
     return { role: "assistant", text: full, ...(files.length > 0 ? { files } : {}) }
   }
-  // system / compactionSummary messages are not surfaced by recall (their text
-  // is internal context plumbing, not a recallable turn).
+  // System messages are not surfaced by recall (their text is internal
+  // context plumbing, not a recallable turn).
   return { role: message.kind, text: "" }
 }
 
 function renderRecallBody(entry: ConversationEntry): RecallBody {
   if (entry.kind === "message") return renderMessage(entry)
   if (entry.kind === "compaction") {
-    return { role: "compaction", text: entry.mode === "reset" ? "Context reset without summarization. Recover through session notes and recorded history." : entry.summary }
+    return { role: "compaction", text: "Context reset without summarization. Recover through session notes and recorded history." }
   }
   if (entry.kind === "branch_summary") {
     return { role: "branch_summary", text: entry.summary }

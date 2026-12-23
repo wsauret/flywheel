@@ -657,13 +657,12 @@ function stateWriteError(result: ProjectStateResult, expected: "stored" | "maint
 
 /** Completes an append item's acknowledgement into the facts the store holds:
  *  each receipt names what the store assigned to the event the appender sent
- *  at its index, unless the receipt is the whole fact. Throws when the
- *  acknowledgement does not name exactly one receipt per sent event. */
+ *  at its index. Throws when the acknowledgement does not name exactly one
+ *  receipt per sent event. */
 export function storedSettlement(item: EventStoreWriteItem, settlement: ProjectStateSettlement): EventStoreItemSettlement {
   if (settlement.kind !== "stored") return settlement
   if (settlement.receipts.length !== item.events.length) throw new ProjectStateUnavailableError("append acknowledged a different number of facts than it sent")
   return { kind: "stored", events: settlement.receipts.map((receipt, index) => {
-    if ("payload" in receipt) return receipt
     // SAFETY: the length check above proved one sent event per receipt index.
     const event = item.events[index]!
     // The store holds the payload's JSON form. An appender's object can differ

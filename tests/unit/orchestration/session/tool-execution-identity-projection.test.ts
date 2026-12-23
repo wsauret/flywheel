@@ -21,9 +21,9 @@ function appendFact(sessionId: string, fact: SessionRuntimeFact) {
 
 function inputFact(toolUseId: string, withIdentity = false): SessionRuntimeFact {
   return {
-    type: "tool.input.completed", version: 1, actor: "agent",
+    type: "tool.input.completed", version: 2, actor: "agent",
     payload: {
-      toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "hash", inputPreview: "{}",
+      toolUseId, providerCallId: toolUseId, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "hash", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       ...(withIdentity ? { parentToolUseId: "parent", modelRequestId: "request" } : {}),
     },
@@ -46,7 +46,7 @@ function validationFact(toolUseId: string, withIdentity = false): SessionRuntime
 }
 
 function outputFact(toolUseId: string): SessionRuntimeFact {
-  return { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId, output: "tail" } };
+  return { type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId, output: "tail" } };
 }
 
 function ackFact(toolUseId: string, withIdentity = false): SessionRuntimeFact {
@@ -71,22 +71,11 @@ describe("tool execution identity projection", () => {
     }
   });
 
-  it("salvages child execution output stamped with its parent dispatch identity", async () => {
-    appendFact("legacy-child-output", inputFact("child-shell"));
-    appendFact("legacy-child-output", {
-      type: "tool.execution_output.recorded", version: 1, actor: "flywheel",
-      payload: { toolUseId: "child-shell", output: "tail", parentToolUseId: "parent-dispatch" },
-    });
-    const state = await replay("legacy-child-output");
-    expect(state.tools["child-shell"]).toMatchObject({ toolUseId: "child-shell" });
-    expect(state.tools["child-shell"]?.parentToolUseId).toBeUndefined();
-  });
-
   it("rejects an execution output that names a parent in its own session the input does not carry", async () => {
     appendFact("local-parent", inputFact("local-parent"));
     appendFact("local-parent", inputFact("nested-shell"));
     appendFact("local-parent", {
-      type: "tool.execution_output.recorded", version: 1, actor: "flywheel",
+      type: "tool.execution_output.recorded", version: 3, actor: "flywheel",
       payload: { toolUseId: "nested-shell", output: "tail", parentToolUseId: "local-parent" },
     });
     await expect(replay("local-parent")).rejects.toThrow("parentToolUseId");
@@ -148,7 +137,7 @@ describe("tool execution identity projection", () => {
   it("rejects conflicting parentToolUseId values even when modelRequestId matches", async () => {
     const conflictingFacts: readonly [string, SessionRuntimeFact][] = [
       ["result", { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "tool-1", outcome: "ok", parentToolUseId: "other-parent", modelRequestId: "request" } }],
-      ["output", { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-1", output: "tail", parentToolUseId: "other-parent", modelRequestId: "request" } }],
+      ["output", { type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "tool-1", output: "tail", parentToolUseId: "other-parent", modelRequestId: "request" } }],
     ];
     for (const [kind, fact] of conflictingFacts) {
       appendFact(kind, inputFact("tool-1", true));
@@ -178,7 +167,7 @@ describe("tool execution identity projection", () => {
     const output = "saved output\n".repeat(200);
     const evidence = contentEvidence(output);
     store.append({
-      aggregateId: `session:${sessionId}`, type: "tool.execution_output.recorded", version: 2, timestamp: Date.now(), actor: "flywheel", sessionId,
+      aggregateId: `session:${sessionId}`, type: "tool.execution_output.recorded", version: 4, timestamp: Date.now(), actor: "flywheel", sessionId,
       payload: { toolUseId: "person-shell:stored", output: { sha256: evidence.sha256, bytes: evidence.bytes, preview: evidence.preview } },
       contentRows: [{ sha256: evidence.sha256, content: output, bytes: evidence.bytes }],
     });
@@ -206,8 +195,7 @@ describe("tool execution identity projection", () => {
       ["validation after input", [inputFact("tool-1"), validationFact("tool-1")]],
       ["result without input", [resultFact("lost"), resultFact("lost-nested", true)]],
       ["acknowledgement without input", [ackFact("lost-nested", true), ackFact("lost")]],
-      ["output without input", [outputFact("lost"), { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "lost-foreign", output: "tail", parentToolUseId: "parent-dispatch" } }]],
-      ["foreign dispatch parent", [inputFact("child-shell"), { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "child-shell", output: "tail", parentToolUseId: "parent-dispatch" } }]],
+      ["output without input", [outputFact("lost"), { type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "lost-foreign", output: "tail", parentToolUseId: "parent-dispatch" } }]],
       ["repeated result", [inputFact("tool-1"), resultFact("tool-1"), resultFact("tool-1")]],
       ["interrupted guess replaced", [inputFact("guessed"), interrupted, resultFact("guessed")]],
       ["runtime invocation", [{
@@ -221,7 +209,7 @@ describe("tool execution identity projection", () => {
     for (const [sessionId, facts] of histories) {
       for (const fact of facts) appendFact(sessionId, fact);
       if (sessionId === "finished call") store.append({
-        aggregateId: `session:${sessionId}`, type: "tool.execution_output.recorded", version: 2, timestamp: Date.now(), actor: "flywheel", sessionId,
+        aggregateId: `session:${sessionId}`, type: "tool.execution_output.recorded", version: 4, timestamp: Date.now(), actor: "flywheel", sessionId,
         payload: { toolUseId: "referenced", output: { sha256: evidence.sha256, bytes: evidence.bytes, preview: evidence.preview } },
         contentRows: [{ sha256: evidence.sha256, content: output, bytes: evidence.bytes }],
       });
@@ -245,7 +233,7 @@ describe("tool execution identity projection", () => {
       ["inline result", (sessionId) => appendFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "nested", outcome: "ok", modelRequestId: "other" } })],
       ["inline acknowledgement", (sessionId) => appendFact(sessionId, { type: "tool.result.acknowledged", version: 1, actor: "provider", payload: { toolUseId: "nested", parentToolUseId: "other" } })],
       ["referenced output", (sessionId) => store.append({
-        aggregateId: `session:${sessionId}`, type: "tool.execution_output.recorded", version: 2, timestamp: Date.now(), actor: "flywheel", sessionId,
+        aggregateId: `session:${sessionId}`, type: "tool.execution_output.recorded", version: 4, timestamp: Date.now(), actor: "flywheel", sessionId,
         payload: { toolUseId: "nested", modelRequestId: "other", output: { sha256: evidence.sha256, bytes: evidence.bytes, preview: evidence.preview } },
         contentRows: [{ sha256: evidence.sha256, content: output, bytes: evidence.bytes }],
       })],

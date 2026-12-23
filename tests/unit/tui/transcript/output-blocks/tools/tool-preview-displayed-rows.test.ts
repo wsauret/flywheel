@@ -104,51 +104,20 @@ it.each(["write", "streaming"] as const)("caps wrapped %s previews and expands w
   }
 })
 
-it("wraps a collapsed legacy diff line, caps it at the preview rows, and expands it to full text", async () => {
-  const result = await renderToolEntry({
-    kind: "tool", id: "edit-1", name: "edit", action: "file_edit", status: "completed", timestamp: 0,
-    presentation: resolveToolRowPresentation("edit", { path: "example.ts" }, "/workspace").presentation,
-    diff: `--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n+${"wrapped ".repeat(180)}tail-end`,
-  }, { width: 48, height: 96 })
-  const lines = () => result.captureCharFrame().split("\n")
-  try {
-    await result.renderOnce()
-    expect(lines()[0]).toContain("▸")
-    await result.mockMouse.click(4, 0)
-    await result.renderOnce()
-    await result.renderOnce()
-    expect(lines()[0]).toContain("▾")
-    expect(lines().filter((line) => line.includes("wrapped"))).toHaveLength(20)
-    expect(lines().join("\n")).not.toContain("tail-end")
-    expect(lines().join("\n")).toContain("click to expand")
-    await result.mockMouse.click(8, 2)
-    await result.mockMouse.moveTo(47, 95)
-    await result.renderOnce()
-    expect(lines().filter((line) => line.includes("wrapped")).length).toBeGreaterThan(20)
-    expect(lines().join("\n")).toContain("tail-end")
-    await result.mockMouse.click(8, lines().findIndex(line => line.includes("click to collapse")))
-    await result.mockMouse.moveTo(47, 95)
-    await result.renderOnce()
-    await result.renderOnce()
-    expect(lines()[0]).toContain("▾")
-    expect(lines().filter((line) => line.includes("wrapped"))).toHaveLength(20)
-  } finally {
-    result.renderer.destroy()
-  }
-})
-
 it("states wrapped rows, not a line count, as the hidden content of a collapsed diff past both budgets", async () => {
   const added = Array.from({ length: 30 }, (_, index) => `+row${index} ${"word ".repeat(10)}`)
+  const fixture = await mutationEvidenceFixture({ version: 1, omissions: [], files: [
+    { path: "example.ts", change: "modified", unifiedDiff: `--- a/example.ts\n+++ b/example.ts\n@@ -1,0 +1,30 @@\n${added.join("\n")}` },
+  ] })
   const result = await renderToolEntry({
     kind: "tool", id: "edit-1", name: "edit", action: "file_edit", status: "completed", timestamp: 0,
     presentation: resolveToolRowPresentation("edit", { path: "example.ts" }, "/workspace").presentation,
-    diff: `--- a/example.ts\n+++ b/example.ts\n@@ -1,0 +1,30 @@\n${added.join("\n")}`,
-  }, { width: 48, height: 96 })
+    fileChangeKind: "patch", mutationEvidence: fixture.evidence,
+  }, { width: 48, height: 96, evidenceReader: fixture.reader })
   try {
     await result.renderOnce()
     await result.mockMouse.click(4, 0)
-    await result.renderOnce()
-    await result.renderOnce()
+    for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
     const frame = result.captureCharFrame()
     expect(frame).toContain("row9 ")
     expect(frame).not.toContain("row10 ")

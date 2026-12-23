@@ -34,11 +34,11 @@ function loadEvent(skillId: string, timestamp: number, position = 1): StoredFact
     aggregateId: "session:s",
     seq: position,
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     timestamp,
     actor: "agent",
     sessionId: "s",
-    payload: { toolUseId: "u", toolName: "skill", input: { action: "load", skill_id: skillId } },
+    payload: { toolUseId: "u", providerCallId: "u", providerToolName: "skill", modelRequestId: "request-1", toolName: "skill", input: { action: "load", skill_id: skillId } },
   };
 }
 

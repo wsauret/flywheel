@@ -51,77 +51,73 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
   const base = { aggregateId: `session:${DECORATION_SESSION_ID}`, sessionId: DECORATION_SESSION_ID, actor: "flywheel" as const }
   const events = [
     { ...base, timestamp: 1, type: "session.created", version: 6, payload: { kind: "chat", command: "chat", conversationId: "workflow-conversation", label: "Request", name: "Request", lastUpdated: DECORATION_WORKER_TIME, executionCwd, lifecycleState: "inactive" } },
-    { ...base, timestamp: 2, type: "tool.result.recorded", version: 3, payload: { toolUseId: "tool", outcome: "ok", details: { diff: "-a\n+b", filetype: "text" } } },
-    { ...base, timestamp: 3, type: "tool.execution_output.recorded", version: 1, payload: { toolUseId: "tool", output: "output" } },
+    { ...base, timestamp: 2, type: "tool.result.recorded", version: 3, payload: { toolUseId: "tool", outcome: "ok", details: { resultAction: "created" } } },
+    { ...base, timestamp: 3, type: "tool.execution_output.recorded", version: 3, payload: { toolUseId: "tool", output: "output" } },
     { ...base, timestamp: 3, type: "tool.result.recorded", version: 3, payload: { toolUseId: "current", outcome: "ok" } },
     { ...base, timestamp: 3, type: "tool.execution_output.recorded", version: 3, payload: { toolUseId: "current", output: "current output" } },
-    { ...base, timestamp: 4, type: "child_run.created", version: 1, payload: { childRunId: "completed", kind: "subagent", toolUseId: "dispatch-completed", agentType: "explorer", description: "find", model: "test", maxTurns: 1, tools: [] } },
-    { ...base, timestamp: 5, type: "subagent.prompted", version: 3, payload: { childRunId: "completed", prompt: "find", task: "inspect", toolNames: [] } },
-    { ...base, timestamp: 6, type: "subagent.completed", version: 1, payload: { childRunId: "completed", status: "completed", isError: false, durationMs: 1, resultBytes: 1, resultSha256: "sha", resultPreview: "done" } },
-    { ...base, timestamp: 7, type: "child_run.created", version: 1, payload: { childRunId: "interrupted", kind: "subagent", toolUseId: "dispatch-interrupted", agentType: "explorer", description: "find", model: "test", maxTurns: 1, tools: [] } },
-    { ...base, timestamp: 8, type: "subagent.interrupted", version: 1, payload: { childRunId: "interrupted", reason: "runtime_restarted", recoveryId: "recovery" } },
-    { ...base, timestamp: 12, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v3", lastUpdated: DECORATION_WORKER_TIME } },
-    { ...base, aggregateId: "session:durable-v3", sessionId: "durable-v3", timestamp: 13, type: "child_run.created", version: 4, payload: {
-      childSessionId: "durable-v3", childRunId: "durable-v3", conversationId: "conversation-v3",
-      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-v3",
+    { ...base, timestamp: 12, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-completed", lastUpdated: DECORATION_WORKER_TIME } },
+    { ...base, aggregateId: "session:durable-completed", sessionId: "durable-completed", timestamp: 13, type: "child_run.created", version: 4, payload: {
+      childSessionId: "durable-completed", childRunId: "durable-completed", conversationId: "conversation-completed",
+      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-completed",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: {
         operation: "subagent", required: [], capabilities: [], moduleIds: [],
-        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-v3",
+        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-completed",
       },
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd,
       budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "find",
     } },
-    { ...base, aggregateId: "session:durable-v3", sessionId: "durable-v3", timestamp: 14, type: "subagent.resumed", version: 2, payload: { childRunId: "durable-v3", authorizationId: "resume-v3", continuation: 1 } },
-    { ...base, aggregateId: "session:durable-v3", sessionId: "durable-v3", timestamp: 15, type: "subagent.completed", version: 3, payload: {
-      childRunId: "durable-v3", status: "completed", isError: false, durationMs: 1,
-      result: "done", resultBytes: 4, resultSha256: "sha-v3", resultPreview: "done",
+    { ...base, aggregateId: "session:durable-completed", sessionId: "durable-completed", timestamp: 13, type: "subagent.prompted", version: 3, payload: { childRunId: "durable-completed", prompt: "find", task: "inspect", toolNames: [] } },
+    { ...base, aggregateId: "session:durable-completed", sessionId: "durable-completed", timestamp: 13, type: "subagent.interrupted", version: 1, payload: { childRunId: "durable-completed", reason: "runtime_restarted", recoveryId: "recovery" } },
+    { ...base, aggregateId: "session:durable-completed", sessionId: "durable-completed", timestamp: 14, type: "subagent.resumed", version: 2, payload: { childRunId: "durable-completed", authorizationId: "resume-completed", continuation: 1 } },
+    { ...base, aggregateId: "session:durable-completed", sessionId: "durable-completed", timestamp: 15, type: "subagent.completed", version: 6, payload: { publications: [],
+      childRunId: "durable-completed", status: "completed", isError: false, durationMs: 1,
+      result: "done", resultBytes: 4, resultSha256: "sha-completed", resultPreview: "done",
     } },
-    { ...base, timestamp: 16, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v4", lastUpdated: DECORATION_WORKER_TIME } },
-    { ...base, aggregateId: "session:durable-v4", sessionId: "durable-v4", timestamp: 17, type: "child_run.created", version: 4, payload: {
-      childSessionId: "durable-v4", childRunId: "durable-v4", conversationId: "conversation-v4",
-      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-v4",
+    { ...base, timestamp: 16, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-partial", lastUpdated: DECORATION_WORKER_TIME } },
+    { ...base, aggregateId: "session:durable-partial", sessionId: "durable-partial", timestamp: 17, type: "child_run.created", version: 4, payload: {
+      childSessionId: "durable-partial", childRunId: "durable-partial", conversationId: "conversation-partial",
+      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-partial",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: {
         operation: "subagent", required: [], capabilities: [], moduleIds: [],
-        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-v4",
+        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-partial",
       },
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd,
       budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "find",
     } },
-    // Version 4 added `partial`.
-    { ...base, aggregateId: "session:durable-v4", sessionId: "durable-v4", timestamp: 18, type: "subagent.completed", version: 4, payload: {
-      childRunId: "durable-v4", status: "partial", isError: false, durationMs: 1,
-      result: "done", resultBytes: 4, resultSha256: "sha-v4", resultPreview: "done",
+    { ...base, aggregateId: "session:durable-partial", sessionId: "durable-partial", timestamp: 18, type: "subagent.completed", version: 6, payload: { publications: [],
+      childRunId: "durable-partial", status: "partial", isError: false, durationMs: 1,
+      result: "done", resultBytes: 4, resultSha256: "sha-partial", resultPreview: "done",
     } },
-    { ...base, timestamp: 18, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v5", lastUpdated: DECORATION_WORKER_TIME } },
-    { ...base, aggregateId: "session:durable-v5", sessionId: "durable-v5", timestamp: 18, type: "child_run.created", version: 4, payload: {
-      childSessionId: "durable-v5", childRunId: "durable-v5", conversationId: "conversation-v5",
-      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-v5",
+    { ...base, timestamp: 18, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-stopped", lastUpdated: DECORATION_WORKER_TIME } },
+    { ...base, aggregateId: "session:durable-stopped", sessionId: "durable-stopped", timestamp: 18, type: "child_run.created", version: 4, payload: {
+      childSessionId: "durable-stopped", childRunId: "durable-stopped", conversationId: "conversation-stopped",
+      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-stopped",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: {
         operation: "subagent", required: [], capabilities: [], moduleIds: [],
-        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-v5",
+        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-stopped",
       },
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd,
       budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "find",
     } },
-    // Version 5 added `stopped` for a run a person ended with Stop.
-    { ...base, aggregateId: "session:durable-v5", sessionId: "durable-v5", timestamp: 18, type: "subagent.completed", version: 6, payload: { publications: [],
-      childRunId: "durable-v5", status: "stopped", isError: true, durationMs: 1,
-      result: "stopped", resultBytes: 7, resultSha256: "sha-v5", resultPreview: "stopped",
+    // A person ended this run with Stop.
+    { ...base, aggregateId: "session:durable-stopped", sessionId: "durable-stopped", timestamp: 18, type: "subagent.completed", version: 6, payload: { publications: [],
+      childRunId: "durable-stopped", status: "stopped", isError: true, durationMs: 1,
+      result: "stopped", resultBytes: 7, resultSha256: "sha-stopped", resultPreview: "stopped",
     } },
-    { ...base, timestamp: 18, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v6", lastUpdated: DECORATION_WORKER_TIME } },
-    { ...base, aggregateId: "session:durable-v6", sessionId: "durable-v6", timestamp: 18, type: "child_run.created", version: 4, payload: {
-      childSessionId: "durable-v6", childRunId: "durable-v6", conversationId: "conversation-v6",
-      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-v6",
+    { ...base, timestamp: 18, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-published", lastUpdated: DECORATION_WORKER_TIME } },
+    { ...base, aggregateId: "session:durable-published", sessionId: "durable-published", timestamp: 18, type: "child_run.created", version: 4, payload: {
+      childSessionId: "durable-published", childRunId: "durable-published", conversationId: "conversation-published",
+      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-published",
       persona: { name: "ship", kind: "persona" }, capabilityGrant: {
         operation: "subagent", required: [], capabilities: [], moduleIds: [],
-        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-v6",
+        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-published",
       },
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd,
       budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "publish",
     } },
-    { ...base, aggregateId: "session:durable-v6", sessionId: "durable-v6", timestamp: 18, type: "subagent.completed", version: 6, payload: {
-      childRunId: "durable-v6", status: "completed", isError: false, durationMs: 1,
-      result: "done", resultBytes: 4, resultSha256: "sha-v6", resultPreview: "done",
+    { ...base, aggregateId: "session:durable-published", sessionId: "durable-published", timestamp: 18, type: "subagent.completed", version: 6, payload: {
+      childRunId: "durable-published", status: "completed", isError: false, durationMs: 1,
+      result: "done", resultBytes: 4, resultSha256: "sha-published", resultPreview: "done",
       publications: [{ repository: ".", verified: true, commit: "a".repeat(40), tip: "b".repeat(40) }],
     } },
     { ...base, timestamp: 19, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-paused", lastUpdated: DECORATION_WORKER_TIME } },
@@ -216,14 +212,14 @@ describe("live/derived output equivalence", () => {
       const toolEvents = events.filter((event) => event.type.startsWith("tool."))
       for (const event of toolEvents) expect(() => parseProjectionFact(event, parseSessionRuntimeFact)).not.toThrow()
       expect(await readToolResultDisplayMeta(asAsyncEventReadSurface(store), DECORATION_SESSION_ID)).toEqual(new Map([
-        ["tool", { diff: "-a\n+b", filetype: "text", executionOutput: "output" }],
+        ["tool", { resultAction: "created", executionOutput: "output" }],
         ["current", { executionOutput: "current output" }],
       ]))
 
       const subagentEvents = events.filter((event) => event.type.startsWith("subagent.") || event.type === "child_run.created")
       const strictRuns = loadSubagentRunsFromEvents(subagentEvents)
       const strictRunsByToolUseId = new Map(strictRuns.flatMap((run) => run.toolUseId ? [[run.toolUseId, run] as const] : []))
-      expect(strictRunsByToolUseId.get("dispatch-v6")?.publications?.[0]?.verified).toBe(true)
+      expect(strictRunsByToolUseId.get("dispatch-published")?.publications?.[0]?.verified).toBe(true)
       expect(await readSubagentRunsByToolUseId(asAsyncEventReadSurface(store), DECORATION_SESSION_ID)).toEqual(strictRunsByToolUseId)
     } finally {
       store.close()

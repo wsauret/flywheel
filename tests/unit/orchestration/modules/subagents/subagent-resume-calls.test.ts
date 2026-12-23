@@ -20,8 +20,8 @@ function fact(sessionId: string, type: string, payload: EventStoreAppend["payloa
   return { aggregateId: `session:${sessionId}`, sessionId, type, version, actor, timestamp: 10, payload }
 }
 const toolInput = (toolUseId: string, toolName: string, input: { readonly [key: string]: unknown }) => fact(parent, "tool.input.completed", {
-  toolUseId, toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
-}, "agent")
+  toolUseId, providerCallId: toolUseId, providerToolName: toolName, modelRequestId: "request-1", toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+}, "agent", 2)
 const toolResult = (toolUseId: string, contentPreview?: string) => fact(parent, "tool.result.recorded", { toolUseId, outcome: "ok", ...(contentPreview ? { contentPreview } : {}) })
 const runCreated = (childRunId: string, childSessionId = child, parentToolCallId = "dispatch") => fact(childSessionId, "child_run.created", {
   childSessionId, childRunId, conversationId: "child-conversation", parentSessionId: parent, parentConversationId: "parent-conversation", parentToolCallId,
@@ -29,7 +29,7 @@ const runCreated = (childRunId: string, childSessionId = child, parentToolCallId
   capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "grant" },
   admittedModuleIds: [], skillsRevision: 1, model: "test-model", tools: ["read"], executionCwd: "/scratch", budget: { maxTurns: 3, maxTokens: 1000 }, parentDepth: 0, description: "Read history",
 }, "flywheel", 4)
-const runFailed = (childRunId: string, childSessionId = child) => fact(childSessionId, "subagent.completed", { childRunId, status: "failed", isError: true, durationMs: 10, totalTokens: 20, toolUses: 1, resultBytes: 1, resultSha256: "sha", resultPreview: "r" })
+const runFailed = (childRunId: string, childSessionId = child) => fact(childSessionId, "subagent.completed", { publications: [], childRunId, status: "failed", isError: true, durationMs: 10, totalTokens: 20, toolUses: 1, resultBytes: 1, resultSha256: "sha", resultPreview: "r" }, "flywheel", 6)
 
 /** `cache`, and a wait until every fold that it was asked to save is written. */
 function observedCache(cache: ProjectionFoldCache) {

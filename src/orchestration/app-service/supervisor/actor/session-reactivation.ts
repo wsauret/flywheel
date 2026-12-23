@@ -104,10 +104,7 @@ async function activateOnce(deps: ReactivationDeps, sessionId: string): Promise<
         await defer(sessionId, view.conversationId, exchangeOwner)
       } else if (exchangeOwner === "gone" && chatExchangeOwner(deps, sessionId) === "gone") {
         if (dirty && !protectedPending) await tree.recordInterruptedTurn({ ownerDead: gaps.length > 0, protectedToolUseIds })
-        await recoverSessionHistory({
-          ...treeOptions, reader: deps.projectionReader, projectionReader: deps.projectionReader,
-          fallbackConversationId: view.conversationId, protectedToolUseIds,
-        })
+        await recoverSessionHistory({ ...treeOptions, reader: deps.projectionReader, projectionReader: deps.projectionReader })
         if (pending) {
           const tools = createSessionToolExecutionStore({ sessionId, projectionReader: deps.projectionReader, projection: parentTools })
           const facts = createSessionFactWriter({ sessionId, writer: deps.eventWriter })

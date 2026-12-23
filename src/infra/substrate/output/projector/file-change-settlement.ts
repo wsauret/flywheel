@@ -6,7 +6,6 @@ export function resetFailedFileChange(tool: ToolEntry): ToolEntry {
   const {
     proposedDiff: _proposedDiff,
     invocationBody: _invocationBody,
-    diff: _diff,
     content: _content,
     filetype: _filetype,
     ...settled

@@ -27,7 +27,7 @@ import { useLandingBackground } from "@tui/context/transcript/landing-highlight.
 import type { DiffColorMode } from "../../../../orchestration/config/schema/schema.js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
 import { useRowWidth } from "@tui/context/transcript/row-width.js"
-import { DiffPreview, MutationEvidencePreview, parseDiffs, type DiffSource } from "./diff-preview.js"
+import { DiffPreview, MutationEvidencePreview, parseDiffs } from "./diff-preview.js"
 import {
   getToolContentPreview,
   LIVE_EXECUTION_OUTPUT_TAIL_LIMIT,
@@ -88,7 +88,6 @@ function AgentToolEntry(props: ToolEntryProps) {
 
   const rowWidth = useRowWidth()
   const measured = createMeasuredWidth(() => rowWidth.width() - BLOCK_GUTTER_WIDTH)
-  const hasError = () => props.block.status === "error"
   const disclosure = useBlockDisclosure()
   const landingBackground = useLandingBackground(() => [props.block.id])
   const identity = () => props.disclosureId ?? blockIdentity(props.block)
@@ -116,22 +115,15 @@ function AgentToolEntry(props: ToolEntryProps) {
   const presentsEdit = () => presentsAsFileChange(props.block)
   const previewsMutation = () => presentsEdit() || toolAction() === "file_edit"
   const fileRow = () => previewsMutation() || isWrite()
-  const legacyDiffSources = createMemo((): DiffSource[] => {
-    if (hasError() || !presentsDiff()) return []
-    return props.block.diff === undefined ? [] : [{ unifiedDiff: props.block.diff }]
-  })
   const previewedEvidence = () => presentsDiff() ? evidence() : undefined
   const hasDiff = () => (previewedEvidence()?.applied ?? 0) > 0 || (previewedEvidence()?.omissions ?? 0) > 0 || (previewedEvidence()?.notApplied ?? 0) > 0
-    || (presentsEdit() ? diffSources().length > 0 : parsedDiff().renderedLines > 0)
-  const fileCount = () => evidence()?.applied ?? diffSources().length
+    || diffFiles().length > 0
+  const fileCount = () => evidence()?.applied ?? diffFiles().length
   const hasFileDiffDisclosure = () => {
     const retained = evidence()
-    return previewsMutation() && (retained === undefined ? diffSources().length > 0 : retained.retainedFiles > 0)
+    return previewsMutation() && (retained === undefined ? diffFiles().length > 0 : retained.retainedFiles > 0)
   }
-  const isLearningMutationTool = () => props.block.name === "memory" || props.block.name === "skill_manage"
-  const isMutationArtifact = () => presentsDiff()
-    && !previewsMutation()
-    && (props.block.mutationEvidence !== undefined || (isLearningMutationTool() && props.block.diff !== undefined))
+  const isMutationArtifact = () => presentsDiff() && !previewsMutation() && props.block.mutationEvidence !== undefined
   const authored = createMemo(() => disclosesAuthoredText(props.block))
   const inlineBody = () => authored() ? undefined : props.block.invocationBody
   const messageOutcome = () => props.block.name === "message_session"
@@ -149,16 +141,12 @@ function AgentToolEntry(props: ToolEntryProps) {
   })
   const suppressesFileBody = () => isFileChange()
     && (props.block.status === "error" || selectedFileBody().kind === "advisory")
-  const diffSources = createMemo((): DiffSource[] => {
-    if (!presentsEdit()) return legacyDiffSources()
+  const proposedFiles = () => {
     const selected = selectedFileBody()
-    if (selected.kind === "actual") {
-      return evidenceFiles().map(entry => ({
-        id: entry.file.path, path: entry.file.displayPath, unifiedDiff: "",
-      }))
-    }
-    return selected.kind === "proposed" ? [...selected.proposedDiff.files] : []
-  })
+    return presentsEdit() && selected.kind === "proposed" ? selected.proposedDiff.files : []
+  }
+  const diffFiles = createMemo((): readonly { readonly id: string; readonly path?: string }[] =>
+    presentsEdit() && selectedFileBody().kind === "actual" ? evidenceFiles().map(({ file }) => ({ id: file.path, path: file.displayPath })) : proposedFiles())
   const activeProcessControl = () => rowProcessControl(props.rowControls, props.block.id)
   const isActive = () => !isInterrupted() && toolActivity(props.block, {
     held: false,
@@ -173,10 +161,9 @@ function AgentToolEntry(props: ToolEntryProps) {
   const hasExecutionOutput = () => (!presentsEdit() || showsSettledShellOutput()) && !!executionOutput()?.content
   // Lines the derived-history wire edge omitted from this block; the full body
   // is fetched lazily on expand (onHydrateBody).
-  const remoteDiffOmitted = () => presentsDiff() && !suppressesFileBody() ? props.block.diffOmission?.omittedLines ?? 0 : 0
   const remoteContentOmitted = () => suppressesFileBody() || (isShellMutation() && !showsSettledShellOutput()) || authored() || hasOutcome() ? 0 : props.block.contentOmittedLines ?? 0
   const hasImages = () => (props.block.imageCount ?? 0) > 0
-  const hasRemoteBody = () => remoteDiffOmitted() > 0 || remoteContentOmitted() > 0 || (props.block.invocationBodyOmittedBytes ?? 0) > 0
+  const hasRemoteBody = () => remoteContentOmitted() > 0 || (props.block.invocationBodyOmittedBytes ?? 0) > 0
   const activeRowPresentation = createMemo(() => rowPresentation(props.block, activeProcessControl() !== undefined))
   // A row that shows its call's summary shows the command it hides in its body (PI-INTERACTION-198).
   const headline = createMemo(() => fileChangeHeading(props.block, selectedFileBody()) ?? (rowHeadline(activeRowPresentation()) || fileChangeDetail(selectedFileBody())))
@@ -200,9 +187,9 @@ function AgentToolEntry(props: ToolEntryProps) {
   const fileDiffKey = (index: number) => {
     // A single-file header can be disclosed before its first metadata page.
     const samplePath = evidence()?.samples[index]?.path
-    const source: { readonly id?: string; readonly path?: string } = diffSources()[index] ?? { id: samplePath ?? "file", ...(samplePath === undefined ? {} : { path: samplePath }) }
+    const source: { readonly id: string; readonly path?: string } = diffFiles()[index] ?? { id: samplePath ?? "file", ...(samplePath === undefined ? {} : { path: samplePath }) }
     return fileDisclosureKey(disclosure, blockIdentity(props.block), {
-      id: source.id ?? source.path ?? "file",
+      id: source.id,
       ...(source.path !== undefined ? { path: source.path } : {}),
     }, props.block.fileChangeKind === "create" || props.block.fileChangeKind === "replace")
   }
@@ -214,7 +201,7 @@ function AgentToolEntry(props: ToolEntryProps) {
   // parses the complete diff when the user discloses it.
   const diffExpanded = () => contentExpanded() || (isMutationArtifact() && bodyExpanded())
   const parsedDiff = createMemo(() => parseDiffs(
-    evidence() !== undefined || (presentsEdit() && !bodyExpanded()) ? [] : diffSources(),
+    evidence() !== undefined || !bodyExpanded() ? [] : proposedFiles(),
     hasFileDiffDisclosure() ? fileDiffExpanded : diffExpanded(),
     rowWritePolicy(props.block),
   ))
@@ -234,9 +221,9 @@ function AgentToolEntry(props: ToolEntryProps) {
   }
   const fileDiffTruncated = (index: number) => diffTruncation()[index] === true
   const diffTruncated = () => diffTruncation().some(Boolean)
-  const anyFileDiffExpanded = () => diffSources().some((_, index) => fileDiffExpanded(index))
+  const anyFileDiffExpanded = () => diffFiles().some((_, index) => fileDiffExpanded(index))
 
-  const keepsPreviewVisible = () => !fileRow() && !messageOutcome() && !authored() && !inlineBody() && !isMutationArtifact() && (hasDiff() || hasStreamingContent())
+  const keepsPreviewVisible = () => !fileRow() && !messageOutcome() && !authored() && !inlineBody() && hasStreamingContent()
   const showsBody = () => keepsPreviewVisible() || bodyExpanded()
   const contentPreview = createMemo(() => getToolContentPreview(showsBody() && hasContent() ? content() : undefined))
   const contentLineNumberDigits = createMemo(() => Math.max(1, String(contentPreview().totalLines).length))
@@ -505,7 +492,6 @@ function AgentToolEntry(props: ToolEntryProps) {
           <Show when={hasDiff() && evidence() === undefined}>
             <DiffPreview
               parsed={parsedDiff()}
-              diffOmission={props.block.diffOmission}
               onToggleFile={hasFileDiffDisclosure()
                 ? (index) => setFileDiffExpanded(index, !fileDiffExpanded(index))
                 : undefined}

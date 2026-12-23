@@ -70,13 +70,13 @@ async function workflowRun(firstReport: "pending" | "fails" | "delayed", resumeS
     workflow, description: "No targets", deps: base, authProfileId: "default", projectRoot: ctx.baseDir, definitionRevision,
     ...options.workflow === undefined ? { input: { items: resumeStartFailure ? [{ id: "one" }] : [] } } : {},
   })
-  const input = { workflow_definition_id: workflow.id, description: "No targets", summary: "No targets" }
+  const input = { source: { kind: "path", path: `${workflow.id}.workflow.yaml` }, description: "No targets", summary: "No targets" }
   const evidence = contentEvidence(JSON.stringify(input))
   const writer = createSessionFactWriter({ sessionId: parentSessionId, writer: ctx.store })
   await writer.record({
-    type: "tool.input.completed", version: 1, actor: "agent",
+    type: "tool.input.completed", version: 2, actor: "agent",
     payload: {
-      toolUseId: "launch", toolName: "workflow", input,
+      toolUseId: "launch", providerCallId: "launch", providerToolName: "workflow", toolName: "workflow", input,
       inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview,
       executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request",
     },

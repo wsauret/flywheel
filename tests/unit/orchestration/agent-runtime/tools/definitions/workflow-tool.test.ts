@@ -68,7 +68,7 @@ describe("createWorkflowTool", () => {
         id: "tool-1",
         name: "workflow",
         input: {
-          workflow_definition_id: "plan-implement",
+          source: { kind: "path", path: "plan-implement.workflow.yaml" },
           summary: "Activate On View refactor",
           description: "## Goal\nVery long prompt",
         },
@@ -80,16 +80,14 @@ describe("createWorkflowTool", () => {
     expect(rendered.input.description).toBe("## Goal\nVery long prompt");
   });
 
-  it("names a registered source by its workflow and a path source by its file, and still names a call recorded with the earlier top-level id", () => {
+  it("names a call by the file of its source", () => {
     const named = (input: RuntimeToolInput): string | undefined => {
       const name = decorateWorkflowToolCall<{ id: string; name: string; input: RuntimeToolInput }>({ id: "tool-1", name: "workflow", input: { ...input, description: "d" } }).input.workflow_display_name;
       return typeof name === "string" ? name : undefined;
     };
 
-    expect(named({ source: { kind: "registered", definition_id: "debug" } })).toBe("Debug");
     expect(named({ source: { kind: "path", path: "scratch/workflows/survey-routes.workflow.yaml" } })).toBe("Survey Routes");
     expect(named({ source: { kind: "content", content: "id: survey-routes\nname: Survey routes\n" } })).toBe("Survey Routes");
-    expect(named({ workflow_definition_id: "debug" })).toBe("Debug");
   });
 
   it("forwards structured input as one object, and refuses input that is not one before calling the workflow host", async () => {

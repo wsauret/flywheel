@@ -108,9 +108,9 @@ describe("project state session boundary", () => {
     const input = { source, description: "Register a workflow" }
     const evidence = contentEvidence(JSON.stringify(input))
     await state.eventWriter.append(prepareSessionFactAppend(origin.chatSessionId, {
-      type: "tool.input.completed", version: 1, actor: "agent",
+      type: "tool.input.completed", version: 2, actor: "agent",
       payload: {
-        toolUseId: origin.toolUseId, toolName: "workflow", input,
+        toolUseId: origin.toolUseId, providerCallId: origin.toolUseId, providerToolName: "workflow", toolName: "workflow", input,
         inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview,
         executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request",
       },

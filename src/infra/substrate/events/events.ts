@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { RUNTIME_EVENT_DEFINITIONS, RUNTIME_EVENT_TYPES, type RuntimeEvent } from "../runtime-facts/runtime-event-types.js";
-import { ReferenceReviewNoticeFields } from "./review-notice.js";
+import { MutationEvidenceSchema } from "../file-mutations/mutation-evidence-schema.js";
 import { MessageSenderSchema, UserMessageImageSchema } from "./output-blocks.js";
 import { CAPACITY_WAIT_REASONS, SESSION_NOTICE_PRESENTATION_IDS } from "./error-presentation.js";
 import type { SessionNoticeOperation } from "./session-notice.js";
@@ -141,11 +141,11 @@ const AgentSystemMessage = defineEvent({
 /** Current review notices carry one ordered evidence manifest, and the id
  *  their conversation entry has, so the live row has the identity a reload
  *  gives it. */
-export const AgentSystemMessageV2DataSchema = Schema.Struct({
+const AgentSystemMessageV2DataSchema = Schema.Struct({
   id: OptionalString,
   message: Schema.String,
   level: Schema.optionalKey(Schema.Union([Schema.Literal("info"), Schema.Literal("error")])),
-  ...ReferenceReviewNoticeFields,
+  mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
 });
 const AgentSystemMessageV2 = defineEvent({
   type: "agent.system_message.recorded",

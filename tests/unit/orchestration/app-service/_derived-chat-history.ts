@@ -6,7 +6,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/inf
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { createConversationTree, tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { FIXTURE_EXECUTION_CWD } from "../../../helpers/directories.js"
-import { createMutationEvidenceRecovery } from "../../../../src/orchestration/session/history/mutation-evidence-recovery.js"
+import { boundedEvidenceReader } from "../../../../src/orchestration/session/history/bounded-evidence.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
 import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
 import { chatEntry } from "./_frontend-projection-fixtures.js"
@@ -33,7 +33,7 @@ export async function withDerivedChatHistory(
     tree.dispose()
     if (appended.kind !== "committed") throw new Error(`tree append failed: ${appended.kind}`)
 
-    const requests = countStateRequests(createMutationEvidenceRecovery(asAsyncEventReadSurface(store), asAsyncEventWriter(store)).reader)
+    const requests = countStateRequests(boundedEvidenceReader(asAsyncEventReadSurface(store)))
     const recovered = requests.reader
     const projection = testSessionDetailProjection({ projectRoot: FIXTURE_EXECUTION_CWD,
       sessionStore: { get: () => live ? chatEntry({ outputBlocks: () => [...live()] }) : undefined },

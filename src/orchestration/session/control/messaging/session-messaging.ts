@@ -178,7 +178,7 @@ async function addresseeState(deps: SessionInputDeliveryDeps, sessionId: string)
     } else if (session?.kind === "subagent") {
       const run = (await installedChildSessionHistory().readRuns(reader, sessionId)).at(-1)
       if (run) {
-        const recorded = run.conversationId ? await readPendingTurnEnd(reader, run.conversationId) : undefined
+        const recorded = await readPendingTurnEnd(reader, run.conversationId)
         const cut = subagentRunCut(run, recorded)
         if (cut?.kind === "interrupt") return { state, by: cut.by }
       }

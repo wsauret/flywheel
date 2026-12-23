@@ -151,9 +151,6 @@ export function projectEntry(entry: ConversationEntry, awaitingResume: boolean):
         ...("mutationEvidence" in message ? { mutationEvidence: message.mutationEvidence } : {}),
       });
       return result(awaiting);
-    case "compactionSummary":
-      row({ kind: "system", id: entry.id, message: message.content, timestamp });
-      return result(awaiting);
     default:
       throw malformedMessage(message);
   }

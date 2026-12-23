@@ -65,8 +65,6 @@ export function persistedToConversationMessage(message: PersistedMessage): Conve
       };
     case "system":
       return { kind: "system", content: message.content, ...("contentRepair" in message ? { contentRepair: message.contentRepair } : {}) };
-    case "compactionSummary":
-      return { kind: "compactionSummary", content: message.content };
   }
 }
 
@@ -199,13 +197,6 @@ function entryToMessage(entry: ConversationEntry | DegradedTranscriptRecord): Co
   return undefined;
 }
 
-function compactionMessage(entry: Extract<CompactionEntry, { summary: string }>): ConversationMessage {
-  return {
-    kind: "compactionSummary",
-    content: entry.summary,
-  };
-}
-
 export interface BuildSessionContextOptions {
   /** Skip the trailing-user check. That rule is a provider-request
    *  constraint (see validateTrailingUser); the loop's working history
@@ -229,13 +220,6 @@ function* assembleRawSessionMessages(branch: readonly (ConversationEntry | Degra
   const messages: ConversationMessage[] = [];
 
   if (compaction) {
-    if (compaction.entry.mode !== "reset") {
-      for (const message of compaction.entry.retainedMessages) {
-        yield;
-        messages.push({ ...message });
-      }
-      messages.push(compactionMessage(compaction.entry));
-    }
     const sourceIndex = yield* findSourceIndex(branch, compaction.index, compaction.entry.sourceLeafId);
     messages.push(...yield* modelViewWork([...branch.slice(sourceIndex + 1, compaction.index), ...branch.slice(compaction.index + 1)]));
     return messages;

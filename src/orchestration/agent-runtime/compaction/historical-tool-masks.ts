@@ -1,5 +1,4 @@
 import type { ContentBlock, ConversationMessage, UnknownFields } from "../../../infra/providers/llm/conversation/conversation-message.js";
-import { DELIVERY_CONFIRMATION } from "../../../infra/substrate/output/notify/delivery-confirmation.js";
 import { editInputEntries } from "../../../infra/substrate/file-mutations/file-edit/edit-input.js";
 import type { PromptStaleMasking } from "../../session/runtime-facts/provider-request-audit-types.js";
 
@@ -21,11 +20,7 @@ export function replayHistoricalToolMasks(messages: readonly ConversationMessage
       return { ...message, content };
     }
     if (message.kind !== "toolResult" || !resultIds.has(message.toolUseId) || message.isError || message.interrupted) return message;
-    const placeholder = placeholderText(message, calls.get(message.toolUseId));
-    const content: ToolResultMessage["content"] = [{ type: "text", text: placeholder }];
-    const confirmation = message.content.find((part) => part.type === "text" && part.text === DELIVERY_CONFIRMATION);
-    if (confirmation) content.push(confirmation);
-    return { ...message, content };
+    return { ...message, content: [{ type: "text", text: placeholderText(message, calls.get(message.toolUseId)) }] };
   });
 }
 

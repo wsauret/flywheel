@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Schema } from "effect"
 import type { MutationEvidence } from "../../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
-import { AgentSystemMessageV2DataSchema } from "../../../../../src/infra/substrate/events/events.js"
-import { ToolExecutionOutputRecordedDataV2Schema } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-payload-types.js"
 import { parseSessionRuntimeFact, parseStoredSessionRuntimeFact } from "../../../../../src/infra/substrate/runtime-facts/runtime-fact-parser.js"
 import { extractToolContentFact } from "../../../../../src/infra/substrate/runtime-facts/tool-content-extraction.js"
 import { hydrateToolContentFact } from "../../../../../src/infra/substrate/store/tool-content-hydration.js"
@@ -43,8 +40,6 @@ describe("reference-backed mutation evidence contracts", () => {
       const badEvidence = { ...evidence, files: inline.files }
       expect(() => parseStoredSessionRuntimeFact({ ...result, payload: { ...result.payload, details: { mutationEvidence: badEvidence } } })).toThrow()
       expect(() => parseStoredSessionRuntimeFact({ ...output, payload: { ...output.payload, mutationEvidence: inline } })).toThrow()
-      expect(() => parseStoredSessionRuntimeFact({ ...result, payload: { ...result.payload, details: { mutationEvidence: evidence, mutation: inline } } })).toThrow()
-      expect(() => parseStoredSessionRuntimeFact({ ...output, payload: { ...output.payload, mutation: inline } })).toThrow()
     }
   })
 
@@ -66,17 +61,6 @@ describe("reference-backed mutation evidence contracts", () => {
     ]) {
       expect(() => parseSessionRuntimeFact(fact("tool.execution_output.recorded", 3, { ...payload, mutationEvidence }))).toThrow()
     }
-  })
-
-  test("literal previous inline payloads stay readable only at their previous versions", () => {
-    const result = { toolUseId: "tool", outcome: "ok", details: { mutation: inline } }
-    const output = { toolUseId: "tool", output: "output", mutation: inline }
-    expect(parseStoredSessionRuntimeFact(fact("tool.result.recorded", 2, result)).payload).toEqual(result)
-    for (const version of [1, 2]) {
-      expect(parseStoredSessionRuntimeFact(fact("tool.execution_output.recorded", version, output)).payload).toEqual(output)
-    }
-    expect(() => parseStoredSessionRuntimeFact(fact("tool.result.recorded", 3, result))).toThrow()
-    expect(() => parseStoredSessionRuntimeFact(fact("tool.execution_output.recorded", 3, output))).toThrow()
   })
 
   test("ordinary text extraction and hydration preserve the evidence version and exact root", () => {
@@ -102,25 +86,12 @@ describe("reference-backed mutation evidence contracts", () => {
     }
   })
 
-  test("current live event boundaries reject inline mutation payloads", () => {
-    const output = { tool_use_id: "tool", output: "", mutationEvidence: evidence }
-    const notice = { message: "Skills updated", mutationEvidence: evidence }
-    expect(Schema.decodeUnknownSync(ToolExecutionOutputRecordedDataV2Schema)(output)).toEqual(output)
-    expect(Schema.decodeUnknownSync(AgentSystemMessageV2DataSchema)(notice)).toEqual(notice)
-    expect(() => Schema.decodeUnknownSync(ToolExecutionOutputRecordedDataV2Schema)({ ...output, mutation: inline })).toThrow()
-    expect(() => Schema.decodeUnknownSync(AgentSystemMessageV2DataSchema)({ ...notice, reviewMutations: [] })).toThrow()
-  })
-
-  test("review notices carry one flat evidence root in version 7 and keep prior notices historical", () => {
+  test("review notices carry one flat evidence root in version 7", () => {
     const message = { kind: "system" as const, content: "Skills updated", mutationEvidence: evidence }
     const current = fact("chat.entries.appended", 7, { conversationId: "conversation", entries: [entry(message)] })
     expect(parseConversationTreeFact(current)).toEqual(current)
     expect(chatEntriesFacts("conversation", [entry(message)])).toEqual([current])
-    const previous = entry({ kind: "system", content: "Skills updated", reviewMutations: [{ name: "skill", action: "patched", reach: "project", mutation: inline }] })
-    const historical = fact("chat.entries.appended", 6, { conversationId: "conversation", entries: [previous] })
-    expect<unknown>(parseConversationTreeFact(historical)).toEqual(historical)
-    expect(() => parseConversationTreeFact({ ...current, payload: { ...current.payload, entries: [previous] } })).toThrow()
-    expect(() => parseConversationTreeFact({ ...historical, payload: current.payload })).toThrow()
+    expect(() => parseConversationTreeFact({ ...current, version: 6 })).toThrow()
     for (const mutationEvidence of [inline, [evidence], { ...evidence, files: inline.files }]) {
       expect(() => parseConversationTreeFact({ ...current, payload: { ...current.payload, entries: [entry({ ...message, mutationEvidence })] } })).toThrow()
     }

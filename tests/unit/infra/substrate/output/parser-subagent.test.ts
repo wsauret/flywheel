@@ -55,23 +55,6 @@ describe("RuntimeEventProjector — subagent", () => {
       expect(toolRow(blocks[0]).presentation).toEqual({ name: "Subagent", detail: "" });
     });
 
-    it.each(["resume", "retry"])("names the child of %s by its recorded goal rather than the supplied one", (kind) => {
-      projector.apply({ type: "tool-use", toolUseId: "dispatch", name: "subagent", input: { kind: "dispatch", description: "Review provider settings" }, timestamp: 900 });
-      projector.apply({ type: "set-agent-link", toolUseId: "dispatch", linkUri: "flywheel://session/private-session-id" });
-      parser.dispatch(makeAssistantEvent([{
-        type: "tool_use",
-        id: `tool_${kind}`,
-        name: "subagent",
-        input: { kind, session_id: "private-session-id", display_goal: "Invented name" },
-      }]), 1000);
-
-      const row = toolRow(projector.getBlocks()[1]);
-      expect(row.presentation).toEqual({
-        name: `Subagent ${kind}`,
-        detail: "Review provider settings",
-      });
-    });
-
     it("names the child of a parent's process interrupt by its goal, never by its session id", () => {
       projector.apply({ type: "tool-use", toolUseId: "dispatch", name: "subagent", input: { description: "Review provider settings" }, timestamp: 900 });
       projector.apply({ type: "set-agent-link", toolUseId: "dispatch", linkUri: "flywheel://session/c0ffee000001" });
@@ -90,11 +73,6 @@ describe("RuntimeEventProjector — subagent", () => {
       seeded.seedAgentBlocks(projector.getBlocks().filter((block) => block.kind === "agentGroup"));
       seeded.handleToolUse({ type: "tool-use", toolUseId: "resume", name: "process", input: { action: "resume", process_id: "c0ffee000002" }, timestamp: 1100 });
       expect(toolRow(builder.getBlocks().at(-1)).presentation.detail).toBe("Unit G review");
-    });
-
-    it("ignores supplied goal for an unknown target", () => {
-      projector.apply({ type: "tool-use", toolUseId: "steer", name: "subagent", input: { kind: "steer", session_id: "unknown", display_goal: "Invented name" }, timestamp: 1000 });
-      expect(toolRow(projector.getBlocks()[0]).presentation).toEqual({ name: "Subagent steer", detail: "" });
     });
 
     it("refines a dispatch in place before its long prompt completes", () => {
@@ -146,72 +124,12 @@ describe("RuntimeEventProjector — subagent", () => {
       const builder = new StructuredOutputBuilder({ blocksCap: 2 });
       const tools = new OutputToolProjector(builder, { executionCwd: "/workspace" });
       tools.handleToolUse({ type: "tool-use", toolUseId: "dispatch", name: "subagent", input: { kind: "dispatch", description: "Inspect retained identity" }, timestamp: 0 });
-      tools.setChildLink("dispatch", "flywheel://session/child");
+      tools.setChildLink("dispatch", "flywheel://session/c0ffee000003");
       tools.resolveToolResult("dispatch", "ok", undefined, "render");
       for (let i = 0; i < 3; i++) builder.pushSystemMessage(`later ${i}`, i + 1);
       expect(builder.getBlocks().some(block => block.kind === "agentGroup")).toBe(false);
-      tools.handleToolUse({ type: "tool-use", toolUseId: "steer", name: "subagent", input: { kind: "steer", session_id: "child" }, timestamp: 6 });
+      tools.handleToolUse({ type: "tool-use", toolUseId: "interrupt", name: "process", input: { action: "interrupt", process_id: "c0ffee000003" }, timestamp: 6 });
       expect(toolRow(builder.getBlocks().at(-1)).presentation.detail).toBe("Inspect retained identity");
-    });
-
-    it("settles accepted steering while the original child stays active", () => {
-      projector.apply({ type: "tool-use", toolUseId: "dispatch", name: "subagent", input: { kind: "dispatch", description: "Trace terminal repaint regression" }, timestamp: 1000 });
-      projector.apply({ type: "set-agent-link", toolUseId: "dispatch", linkUri: "flywheel://session/child" });
-      projector.apply({ type: "agent-dispatched", toolUseId: "dispatch", timestamp: 1001 });
-      const child = projector.getBlocks()[0];
-      projector.apply({ type: "tool-use", toolUseId: "steer", name: "subagent", input: {}, timestamp: 1002 });
-      projector.apply({ type: "tool-input-delta", toolUseId: "steer", partialJson: '{"kind":"steer","session_id":"child","message":"Focus on repaint"}' });
-      expect(toolRow(projector.getBlocks()[1]).presentation).toEqual({ name: "Subagent steer", detail: "Trace terminal repaint regression" });
-      projector.apply({ type: "tool-input-complete", toolUseId: "steer", name: "subagent", input: { kind: "steer", session_id: "child", message: "Focus on repaint" }, timestamp: 1003 });
-      projector.apply({ type: "tool-result", toolUseId: "steer", outcome: "ok", content: [{ type: "text", text: '{"status":"accepted","parked":false}' }], timestamp: 1004 });
-      expect(projector.getBlocks()[0]).toBe(child);
-      expect(agentGroup(child).status).toBe("active");
-      expect(toolRow(projector.getBlocks()[1])).toMatchObject({ status: "completed", presentation: { name: "Subagent steer", detail: "Trace terminal repaint regression" } });
-    });
-
-    it("keeps rejected steering separate from the completed child", () => {
-      projector.apply({ type: "tool-use", toolUseId: "dispatch", name: "subagent", input: { kind: "dispatch", description: "Inspect files" }, timestamp: 1000 });
-      projector.apply({ type: "set-agent-link", toolUseId: "dispatch", linkUri: "flywheel://session/child" });
-      projector.apply({ type: "tool-result", toolUseId: "dispatch", outcome: "ok", timestamp: 1001 });
-      const child = projector.getBlocks()[0];
-      projector.apply({ type: "tool-use", toolUseId: "steer", name: "subagent", input: { kind: "steer", session_id: "child", display_goal: "Invented name" }, timestamp: 1002 });
-      projector.apply({ type: "tool-result", toolUseId: "steer", outcome: "error", content: [{ type: "text", text: "Cannot steer this subagent because it has already settled." }], timestamp: 1003 });
-      expect(projector.getBlocks()[0]).toBe(child);
-      expect(toolRow(projector.getBlocks()[1])).toMatchObject({ presentation: { name: "Subagent steer", detail: "Inspect files" }, status: "error", errorMessage: "Cannot steer this subagent because it has already settled" });
-    });
-
-    it("keeps a retry linked and active after the parent's turn until terminal failure", () => {
-      projector.apply({ type: "tool-use", toolUseId: "retry", name: "subagent", input: { kind: "retry", session_id: "child" }, timestamp: 1000 });
-      projector.apply({ type: "set-agent-link", toolUseId: "retry", linkUri: "flywheel://session/child" });
-      projector.apply({ type: "tool-result-ack", toolUseId: "retry" });
-      projector.apply({ type: "end-turn", timestamp: 1001, finalStatus: "completed" });
-      expect(toolRow(projector.getBlocks()[0])).toMatchObject({ status: "pending", linkUri: "flywheel://session/child" });
-      projector.resetTracking();
-      projector.apply({ type: "end-turn", timestamp: 1002, finalStatus: "completed" });
-      expect(toolRow(projector.getBlocks()[0]).status).toBe("pending");
-      const reopened = new OutputProjector({ executionCwd: "/workspace" });
-      reopened.seedBlocks(projector.getBlocks(), 0);
-      reopened.apply({ type: "tool-result", toolUseId: "retry", outcome: "error", content: [{ type: "text", text: "Provider failed" }], timestamp: 1002 });
-      expect(toolRow(reopened.getBlocks()[0])).toMatchObject({ status: "error", errorMessage: "Provider failed", linkUri: "flywheel://session/child" });
-    });
-
-    it.each(["cancelled", "partial", "paused"] as const)("preserves retry %s meaning", (status) => {
-      projector.apply({ type: "tool-use", toolUseId: "retry", name: "subagent", input: { kind: "retry", session_id: "child" }, timestamp: 1000 });
-      projector.apply({ type: "set-agent-link", toolUseId: "retry", linkUri: "flywheel://session/child" });
-      projector.apply({ type: "tool-result-ack", toolUseId: "retry" });
-      if (status === "paused") projector.apply({ type: "agent-paused", toolUseId: "retry", pausedBy: "person", timestamp: 1001 });
-      else projector.apply({ type: "tool-result", toolUseId: "retry", outcome: status === "cancelled" ? "cancelled" : "ok", details: { partial: status === "partial" }, timestamp: 1001 });
-      expect(toolRow(projector.getBlocks()[0])).toMatchObject(status === "cancelled"
-        ? { status: "error", errorMessage: "Canceled by the parent" }
-        : { status: "blocked", statusMessage: status === "paused" ? "Interrupted" : "Partial" });
-      if (status === "paused") {
-        const reopened = new OutputProjector({ executionCwd: "/workspace" });
-        reopened.seedBlocks(projector.getBlocks(), 0);
-        reopened.apply({ type: "agent-dispatched", toolUseId: "retry", timestamp: 1002 });
-        expect(toolRow(reopened.getBlocks()[0]).status).toBe("pending");
-        reopened.apply({ type: "tool-result", toolUseId: "retry", outcome: "ok", timestamp: 1003 });
-        expect(toolRow(reopened.getBlocks()[0]).status).toBe("completed");
-      }
     });
 
   });

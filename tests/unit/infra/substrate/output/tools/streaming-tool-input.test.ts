@@ -129,13 +129,6 @@ describe("RuntimeEventProjector streaming tool input", () => {
     expect(projector.getBlocks().find(b => b.kind === "tool")).toMatchObject({ id: "bash-edit", status: "pending", declaresMutation: true });
   });
 
-  test("replays a recorded edits input as a mutation row", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-    parser.dispatch(assistantEvent([{ type: "tool_use", id: "old-bash", name: "bash", input: { edits: true, command: "python3 reshape.py" } }]));
-    expect(projector.getBlocks().find(b => b.kind === "tool")).toMatchObject({ id: "old-bash", declaresMutation: true });
-  });
-
   test("background output survives turn boundaries until the command settles", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     const parser = new RuntimeEventProjector(projector);

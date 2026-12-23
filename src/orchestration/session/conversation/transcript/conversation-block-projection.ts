@@ -1,7 +1,6 @@
 import { resultImages } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { canonicalize } from "../../../../infra/providers/canonical-name.js";
 import { isAgentInFlight, isVisibleMessageBlock, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry, type UserMessageImage, type WatchCommand } from "../../../../infra/substrate/events/output-blocks.js";
-import { isDeliveryConfirmationText } from "../../../../infra/substrate/output/notify/delivery-confirmation.js";
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js";
 import { personShellFields } from "../../../../infra/substrate/output/projector/structured-output-state.js";
 import { blockedStatusLine, formatAgentFailureDisplay, launderToolError, resolveAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js";
@@ -20,7 +19,6 @@ import { mutationEvidenceSummaryDisplayPaths, provisionalDiffDisplayPaths } from
 import { resetFailedFileChange } from "../../../../infra/substrate/output/projector/file-change-settlement.js";
 import { questionRows, type AgentInputEntry } from "../../agent-input/agent-input-projection.js";
 import { questionAnswerRecord } from "../../../../protocol/session/question-protocol-types.js";
-import { CANCELED_LABEL, interruptedLabel, PARENT_CANCELED_LABEL } from "../../../../infra/substrate/output/run-labels.js";
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js";
 import { assignSubagentCard, childCall, ownsSubagentCard, ownSubagentCard, type SubagentCardAssignment } from "./subagent-card-ownership.js";
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js";
@@ -228,7 +226,7 @@ export class TreeBlockProjection {
         const counted = block.kind === "agentGroup" && measured !== run ? { ...block, ...runFigures(measured) } : block;
         if (!settledBy) return counted;
         if (counted.kind !== "tool") return ownSubagentCard(settleContainerGroup(counted, settledBy.result, settledBy.timestamp, measured, meta, part.name), assignment);
-        return settleRow(counted, part, source, settledBy.result, meta, measured);
+        return settleRow(counted, part, source, settledBy.result, meta);
       },
     };
   }
@@ -241,11 +239,7 @@ export class TreeBlockProjection {
     if (!source) return { read: () => block };
     const { part, timestamp } = this.callOf(source);
     const result = source.collapsedResult ?? this.resultOf(source, timestamp)?.result;
-    const run = this.runOf(scope, part, this.assignment(scope, source));
-    return {
-      ...(run ? { run } : {}),
-      read: (meta, measured = run) => result ? settleRow(block, part, source, result, meta, measured) : block,
-    };
+    return { read: (meta) => result ? settleRow(block, part, source, result, meta) : block };
   }
 
   /** The image bytes of a call's result, read from its result entry. */
@@ -293,7 +287,7 @@ export class TreeBlockProjection {
       blockId, call, row: unsettled.kind === "tool",
       ...(hidden ? {} : { identity: blockIdentity(unsettled) }),
       inline: unsettled.kind === "tool" && unsettled.name === "code",
-      card: unsettled.kind === "agentGroup" || child?.kind === "retry" || child?.kind === "resume",
+      card: unsettled.kind === "agentGroup" || child?.kind === "resume",
       ...(ownsSubagentCard(child) ? { subagent: { cardId: blockId, toolUseId: part.id, kind: child?.kind, ...(child?.target ? { target: child.target } : {}) } } : {}),
     });
     if (hidden) return;
@@ -351,12 +345,12 @@ export class TreeBlockProjection {
     const projected = projectToolUse(part, source.blockId, timestamp, source.executionCwd, run, scope.agentInput.get(part.id), this.targetDescription(scope, part));
     if (projected.kind === "question" || projected.kind === "degraded") return projected;
     const collapsedResult = collapsed && projected.kind === "tool" ? source.collapsedResult : undefined;
-    if (projected.kind === "tool" && collapsedResult) return settleToolEntry(projected, collapsedResult, meta, source.executionCwd, run);
+    if (projected.kind === "tool" && collapsedResult) return settleToolEntry(projected, collapsedResult, meta, source.executionCwd);
     const settledBy = this.resultOf(source, timestamp);
     const settled = !settledBy
       ? projected
       : projected.kind === "tool"
-        ? settleToolEntry(projected, settledBy.result, meta, source.executionCwd, run)
+        ? settleToolEntry(projected, settledBy.result, meta, source.executionCwd)
         : settleContainerGroup(projected, settledBy.result, settledBy.timestamp, run, meta, part.name);
     return settled.kind === "agentGroup" ? ownSubagentCard(settled, assignment) : settled;
   }
@@ -424,11 +418,11 @@ function blockedRow(entryId: string, message: ToolResultMessage, timestamp: numb
 
 /** The base fold names a call's target before it reads the result, so a
  *  name that only the result states is applied here. */
-function settleRow(block: ToolEntry, part: ToolUsePart, source: ToolSource, result: ToolResultMessage | CollapsedResult, meta: RowResultMeta | undefined, run: ToolHistorySummary | undefined): ToolEntry {
+function settleRow(block: ToolEntry, part: ToolUsePart, source: ToolSource, result: ToolResultMessage | CollapsedResult, meta: RowResultMeta | undefined): ToolEntry {
   const named = meta?.targetName === undefined
     ? block
     : { ...block, ...resolveToolRowPresentation(block.name, part.input, source.executionCwd, { targetDescription: meta.targetName }) };
-  return settleToolEntry(named, result, meta, source.executionCwd, run);
+  return settleToolEntry(named, result, meta, source.executionCwd);
 }
 
 /** A result as a row read for a range states it, when the result holds images
@@ -474,8 +468,7 @@ export interface ToolBlockReader {
 
 /** One tool row of a range, as `toolRowReader` reads it. */
 interface ToolRowReader {
-  readonly run?: ToolHistorySummary;
-  read(meta: RowResultMeta | undefined, run?: ToolHistorySummary): ToolEntry;
+  read(meta: RowResultMeta | undefined): ToolEntry;
 }
 
 /** The figures a card states from the run summary it is given: its
@@ -513,7 +506,7 @@ export function projectToolUse(
   }
   const contract = getToolDisplay(name);
   const call = childCall(part);
-  const continuation = call?.kind === "retry" || call?.kind === "resume";
+  const continuation = call?.kind === "resume";
   const rendersAsAgentBlock = continuation
     ? run !== undefined
     : typeof contract.rendersAsAgentBlock === "function"
@@ -568,11 +561,9 @@ export function projectToolUse(
     action: contract.action,
     timestamp,
     executionCwd,
-    ...(run?.linkUri ? { linkUri: run.linkUri } : {}),
     ...invocationBodyField(contract, part.input),
     status: "interrupted",
     ...(rawPath ? { linkUri: toFileUri(rawPath, executionCwd) } : {}),
-    ...(!contract.fileChangeKind && diffInfo?.diff ? { diff: diffInfo.diff } : {}),
     ...(!contract.fileChangeKind && diffInfo?.content ? { content: diffInfo.content } : {}),
     ...(!contract.fileChangeKind && diffInfo?.filetype ? { filetype: diffInfo.filetype } : {}),
     ...proposal,
@@ -632,7 +623,7 @@ function settleContainerGroup(
 
 /** A collapsed result or collapsed meta settles the row a full one settles,
  *  with each text over the live cap stated as its line count. */
-function settleToolEntry(call: ToolEntry, result: ToolResultMessage | CollapsedResult, meta: RowResultMeta | undefined, executionCwd: string, run?: ToolHistorySummary): ToolEntry {
+function settleToolEntry(call: ToolEntry, result: ToolResultMessage | CollapsedResult, meta: RowResultMeta | undefined, executionCwd: string): ToolEntry {
   // Only the result says that a call read its tool's contract (PI-AGENT-131), as on the live row.
   const { invocationBody, proposedDiff, ...stated } = call;
   const collapsed = "digest" in result;
@@ -654,36 +645,7 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage | CollapsedR
     ...imageRowFields("digest" in result ? result.images ?? [] : resultImages(result.content)),
   };
   let settled: ToolEntry;
-  if (run && (run.ownsSettlement || tool.name === "subagent")) {
-    switch (run.status) {
-      case "active":
-      case "pending":
-      case "queued":
-        settled = { ...tool, status: "pending" };
-        break;
-      case "error":
-        settled = { ...tool, status: "error", errorMessage: run.failure.message };
-        break;
-      case "interrupted":
-        settled = { ...tool, status: "interrupted" };
-        break;
-      case "paused":
-        settled = { ...tool, status: "blocked", statusMessage: interruptedLabel(run.pausedBy) };
-        break;
-      case "partial":
-        settled = { ...tool, status: "blocked", statusMessage: "Partial" };
-        break;
-      case "completed":
-        settled = { ...tool, status: "completed" };
-        break;
-      case "cancelled":
-        settled = { ...tool, status: "error", errorMessage: PARENT_CANCELED_LABEL };
-        break;
-      case "stopped":
-        settled = { ...tool, status: "error", errorMessage: CANCELED_LABEL };
-        break;
-    }
-  } else if (result.interrupted === true) settled = { ...tool, status: "interrupted" };
+  if (result.interrupted === true) settled = { ...tool, status: "interrupted" };
   else if (result.blocked === true) settled = { ...tool, status: "blocked", statusMessage: required(line(), "status line") };
   else if (result.isError === true) settled = { ...tool, status: "error", errorMessage: required(line(), "error line") };
   else if (meta?.statusMessage !== undefined) settled = { ...tool, status: "blocked", statusMessage: meta.statusMessage };
@@ -695,8 +657,6 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage | CollapsedR
   const projected = {
     ...settled,
     ...(meta?.exitCode !== undefined ? { exitCode: meta.exitCode } : {}),
-    ...(meta?.diff !== undefined ? { diff: meta.diff } : {}),
-    ...(meta?.filetype !== undefined ? { filetype: meta.filetype } : {}),
     ...(meta?.mutationEvidence !== undefined ? { mutationEvidence: mutationEvidenceSummaryDisplayPaths(meta.mutationEvidence, executionCwd) } : {}),
     ...(meta?.resultAction !== undefined ? { resultAction: meta.resultAction } : {}),
     ...(meta?.endedAt !== undefined ? { endedAt: meta.endedAt } : {}),
@@ -723,7 +683,6 @@ function personShellResult(block: ToolEntry, meta: RowResultMeta | undefined): T
 
 function resultText(result: ToolResultMessage): string {
   return result.content
-    // The delivery receipt is turn metadata for the model, not tool output.
-    .flatMap((part) => part.type === "text" && !isDeliveryConfirmationText(part.text) ? [part.text] : [])
+    .flatMap((part) => part.type === "text" ? [part.text] : [])
     .join("\n");
 }

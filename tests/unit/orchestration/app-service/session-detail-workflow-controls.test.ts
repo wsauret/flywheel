@@ -42,8 +42,8 @@ function register(store: LocalSqliteEventStore) {
   const input = { description: "Do the work" }
   const evidence = contentEvidence(JSON.stringify(input))
   store.append({
-    aggregateId: "session:parent", sessionId: "parent", type: "tool.input.completed", version: 1, actor: "agent", timestamp: 1,
-    payload: { toolUseId: "launch", toolName: "workflow", input, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
+    aggregateId: "session:parent", sessionId: "parent", type: "tool.input.completed", version: 2, actor: "agent", timestamp: 1,
+    payload: { toolUseId: "launch", providerCallId: "launch", providerToolName: "workflow", toolName: "workflow", input, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
   })
 }
 function detailReader(store: LocalSqliteEventStore, wholeReads?: FactQuery[]) {

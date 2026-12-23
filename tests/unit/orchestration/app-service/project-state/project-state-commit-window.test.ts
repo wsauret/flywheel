@@ -203,20 +203,6 @@ describe("commit window", () => {
     expect(requests()).toEqual(["facts.page"])
   })
 
-  test("a fact whose broadcast is a degraded substitute is read from the store", async () => {
-    const { client, store, requests, failContentStaging } = await windowed()
-    const after = store.currentPosition()
-    failContentStaging(new Error("disk full"))
-    store.append({ ...appendOf("session:s", "tool.result.recorded", {
-      toolUseId: "old", outcome: "ok",
-      details: { mutation: { version: 1, files: [{ path: "a", change: "modified", unifiedDiff: "-old\n+new\n" }], omissions: [] } },
-    }), version: 2, actor: "flywheel" })
-    requests()
-    // The read starts before the substitute arrives, so it pays for a capture.
-    await expect(client.readPage({ aggregateId: "session:s" }, undefined, after)).rejects.toThrow("disk full")
-    expect(requests()).toEqual(["position.capture", "facts.page"])
-  })
-
   test("a read hydrates the tool content of the executor's own well-formed append locally and other content from the store", async () => {
     const { client, store, requests } = await windowed()
     const toolResult = (conversationId: string, text: string) => ConversationTreeStorage.prepareAppend({

@@ -26,7 +26,6 @@ import { ToolOutcome, toolRowDetail } from "./compact-tool-row.js"
 import type { PresentedWebBlock, TurnFold } from "../../../client/session/residents/tool-runs.js"
 import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js"
 import type { SessionReadingSource } from "./agents/session-reading.js"
-import { renderDiff } from "./text/markdown.js"
 import { createToolHydration, ToolText } from "./text/tool-output.js"
 import { PersonShellRow } from "./text/person-shell.js"
 import { Markdown } from "./text/markdown-view.js"
@@ -415,17 +414,16 @@ export function createToolPresentation(props: ToolProps) {
     && (invocationBody() !== undefined || (props.entry.invocationBodyOmittedBytes ?? 0) > 0 || props.entry.status === "error" || props.entry.status === "blocked")
 
   /** How much of this body the wire left out. The runtime truncates a tool body
-   *  to a preview and states the loss in these three counts; a view that reads
+   *  to a preview and states the loss in these two counts; a view that reads
    *  the preview and ignores them tells the reader an excerpt is the whole
-   *  thing, which for a diff means reviewing a flattering part of a change. */
+   *  thing. */
   const omitted = () => ({
-    diffLines: hasEvidenceReference() ? 0 : props.entry.diffOmission?.omittedLines ?? 0,
     contentLines: suppressesShellOutput() || hidesMessageOutput() ? 0 : props.entry.contentOmittedLines ?? 0,
     invocationBytes: props.entry.invocationBodyOmittedBytes ?? 0,
   })
   const anyOmitted = () => {
     const o = omitted()
-    return o.diffLines > 0 || o.contentLines > 0 || o.invocationBytes > 0
+    return o.contentLines > 0 || o.invocationBytes > 0
   }
   const hydrated = () => props.body
   const fileChangeBody = createMemo(() => selectFileChangeBody(props.entry, props.streaming, hydrated()))
@@ -445,7 +443,7 @@ export function createToolPresentation(props: ToolProps) {
   const hasBody = () =>
     fileBodyMode().bodyAvailable
     && (
-      Boolean(props.entry.diff || invocationBody() || (!suppressesShellOutput() && contentBody()))
+      Boolean(invocationBody() || (!suppressesShellOutput() && contentBody()))
       || (watch()?.lineCount ?? 0) > 0
       || command() !== undefined
       || anyOmitted()
@@ -455,7 +453,6 @@ export function createToolPresentation(props: ToolProps) {
       || imageCount() > 0
     )
 
-  const diffBody = () => hydrated()?.diff ?? props.entry.diff
   // The error line of a refused launch wraps, so it states the whole reason and leaves nothing to open.
   const contentBody = () => hidesMessageOutput() || isRefusedLaunchEntry(props.entry)
     ? undefined
@@ -607,15 +604,6 @@ export function createToolPresentation(props: ToolProps) {
               onOpenFile={props.canOpenFiles ? (path) => props.onOpenFile(path, props.entry.executionCwd) : undefined}
             />
           </Show>
-          {/* A diff is evidence of a write that already happened, so the diff
-              itself is the way into the editor: no extra row of buttons. */}
-          <Show when={fileChangeBody().kind === "unavailable" ? diffBody() : undefined}>
-            {(diff) => {
-              const source = createMemo(diff)
-              const html = createMemo(() => renderDiff(source()))
-              return <div innerHTML={html()} />
-            }}
-          </Show>
           <Show when={watch()}>{current => {
             const selectedText = createMemo(() => {
               if (!client || client.markedBlock() !== blockIdentity(props.entry)) return
@@ -644,7 +632,6 @@ export function createToolPresentation(props: ToolProps) {
               be inferred from a body that simply stops. */}
           <Show when={hydration.retryable()}>
             <div class="omitted">
-              <Show when={omitted().diffLines > 0}><span>{omitted().diffLines} more diff lines</span></Show>
               <Show when={omitted().contentLines > 0}><span>{omitted().contentLines} more output lines</span></Show>
               <Show when={omitted().invocationBytes > 0}><span>{omitted().invocationBytes} more bytes</span></Show>
               <Show when={imageCount() > 0}><span>{imageCount()} {imageCount() === 1 ? "image" : "images"}</span></Show>

@@ -8,7 +8,6 @@ import type { OutputProjectionEvent, SettledAssistantContent } from "../output-p
 import { OutputToolProjector } from "./output-tool-projector.js";
 import { StructuredOutputBuilder } from "./structured-output-builder.js";
 import { assertNever } from "../../../guards/assert-never.js";
-import { interruptedLabel } from "../run-labels.js";
 
 const log = Log.create({ service: "output-projector" });
 
@@ -191,7 +190,6 @@ export class OutputProjector {
         this.builder.cancelQuestion(event.toolUseId);
         return;
       case "agent-dispatched": {
-        if (this.tools.dispatchChild(event.toolUseId)) return;
         const dispatchedAgentId = this.findParentAgentId(event.toolUseId, "agent-dispatched");
         if (dispatchedAgentId) this.builder.dispatchAgent(dispatchedAgentId);
         return;
@@ -202,7 +200,6 @@ export class OutputProjector {
         return;
       }
       case "agent-paused": {
-        if (this.tools.pauseChild(event.toolUseId, interruptedLabel(event.pausedBy))) return;
         const pausedAgentId = this.findParentAgentId(event.toolUseId, "agent-paused");
         if (pausedAgentId) this.builder.pauseAgent(pausedAgentId, event.pausedBy);
         return;

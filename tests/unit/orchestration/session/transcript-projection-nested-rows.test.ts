@@ -21,8 +21,8 @@ describe("SessionTranscriptProjection nested Code rows", () => {
     const append = (fact: Omit<EventStoreAppend, "aggregateId" | "sessionId" | "timestamp">) => store.append({ ...fact, aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now() })
     // A nested call is named `<parent>#<sequence>` (nested-tool-dispatch.ts).
     for (const id of ["P#1", "P#2"]) {
-      append({ type: "tool.input.completed", version: 1, actor: "agent", payload: {
-        toolUseId: id, parentToolUseId: "P", toolName: "bash", input: { command: `echo ${id}` }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+      append({ type: "tool.input.completed", version: 2, actor: "agent", payload: {
+        toolUseId: id, providerCallId: id, providerToolName: "bash", modelRequestId: "request-1", parentToolUseId: "P", toolName: "bash", input: { command: `echo ${id}` }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
       append({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, outcome: "ok", contentPreview: id } })
     }
@@ -71,8 +71,8 @@ describe("SessionTranscriptProjection nested Code rows", () => {
       { id: "P#2", toolName: "write", input: { path: "b.ts", content: "b" }, contentPreview: "Write refused: read the file first" },
     ]
     for (const { id, toolName, input, contentPreview } of calls) {
-      append({ type: "tool.input.completed", version: 1, actor: "agent", payload: {
-        toolUseId: id, parentToolUseId: "P", toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+      append({ type: "tool.input.completed", version: 2, actor: "agent", payload: {
+        toolUseId: id, providerCallId: id, providerToolName: toolName, modelRequestId: "request-1", parentToolUseId: "P", toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
       append({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, outcome: "error", contentPreview } })
     }

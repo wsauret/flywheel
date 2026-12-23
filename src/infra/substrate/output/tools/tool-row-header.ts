@@ -7,10 +7,9 @@ import { formatFileSamples, mutationEvidenceItems } from "../../file-mutations/n
 const FILE_ACTIONS = new Set<ToolAction>(["file_read", "file_write", "file_edit"])
 
 /** Skill operations share a registered action. Their canonical display names
- * distinguish the reads from a list or a call without a known operation. */
+ * distinguish the reads from a call without a known operation. */
 export const SKILL_ROW_NAMES = {
   family: "Read Skill",
-  list: "List Skills",
   load: "Load Skill",
   resource: "Read Skill Resource",
 } as const
@@ -37,7 +36,7 @@ export function readHeading(tool: Pick<ToolEntry, "name" | "presentation" | "lin
     const path = tool.linkUri?.startsWith("file:") ? decodeURIComponent(new URL(tool.linkUri).pathname) : detail
     return fileName(path)
   }
-  return canonicalize(tool.name) === "read" || tool.name === "note_read" ? withoutSelector(fileName(detail)) : undefined
+  return canonicalize(tool.name) === "read" ? withoutSelector(fileName(detail)) : undefined
 }
 
 /** Only a linked file can omit its directory. Keep any line selector after the basename. */

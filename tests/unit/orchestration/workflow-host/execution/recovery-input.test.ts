@@ -469,8 +469,8 @@ test("direct held-input commit recovers finalized results and interruption befor
       },
     })
     store.append({
-      aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1,
-      actor: "flywheel", timestamp: Date.now(), payload: { toolUseId: "read-one", toolName: "read", modelRequestId: "request-one", input: {} },
+      aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 2,
+      actor: "flywheel", timestamp: Date.now(), payload: { toolUseId: "read-one", providerCallId: "read-one", providerToolName: "read", toolName: "read", modelRequestId: "request-one", input: {} },
     })
     controller.beginTurn()
     controller.recordCanonicalMessage({

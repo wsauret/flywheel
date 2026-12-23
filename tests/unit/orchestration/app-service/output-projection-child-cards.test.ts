@@ -35,7 +35,7 @@ describe("output projection child cards", () => {
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
       projector: (sessionId) => async (block) => {
-        if (sessionId !== "parent" || block.kind !== "tool") return block
+        if (sessionId !== "parent" || block.kind !== "agentGroup") return block
         projectedIds.push(block.id)
         return { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: childToolCounts.get(block.id) ?? 0, status: "active", timestamp: 1, linkUri: `flywheel://session/child-${block.id}` }
       },
@@ -44,7 +44,7 @@ describe("output projection child cards", () => {
       store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
       store.openSessionRuntime({ sessionId: "child-b", conversationId: "conv-child" })
       const cards: AnyBlock[] = ["a", "b", "c"].map((id) => ({
-        kind: "tool", id, name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: id }, status: "pending", timestamp: 1,
+        kind: "agentGroup", containerKind: "subagent", id, toolUseId: id, label: "Agent", description: id, children: [], totalToolCount: 0, status: "pending", timestamp: 1,
       }))
       store.updateChatEntry("parent", { outputBlocks: [textBlock("before"), ...cards], visibleMessageCountSuffix: 1, outputChanges: batch(cards.map((block, index) => upsertChange(index + 1, block))) })
       await projection.flush("child-b")
@@ -204,8 +204,8 @@ describe("output projection child cards", () => {
   test("a child operation committed while another projection reads the child shows in the parent's card", async () => {
     const events = createSqliteEventStore(resolveEventStoreDbFile(directory("fw-child-card-join-")))
     const appendTool = (sessionId: string, toolUseId: string, toolName: string, input: { readonly [key: string]: string }) => events.append({
-      aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), actor: "agent", type: "tool.input.completed", version: 1, payload: {
-        toolUseId, toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+      aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), actor: "agent", type: "tool.input.completed", version: 2, payload: {
+        toolUseId, providerCallId: toolUseId, providerToolName: toolName, modelRequestId: "request-1", toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       },
     })
     appendTool("parent", "dispatch", "subagent", { kind: "dispatch", persona: "explorer", description: "Read files" })
@@ -245,7 +245,7 @@ describe("output projection child cards", () => {
       onStored: (listener) => { stored = listener; return () => {} },
       projector: cache.projector,
     })
-    const card: AnyBlock = { kind: "tool", id: "dispatch", name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: "Read files" }, status: "pending", timestamp: 1 }
+    const card: AnyBlock = { kind: "agentGroup", containerKind: "subagent", id: "dispatch", toolUseId: "dispatch", label: "Agent", description: "Read files", children: [], totalToolCount: 0, status: "pending", timestamp: 1 }
     try {
       store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
       store.updateChatEntry("parent", { outputBlocks: [card], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, card)]) })
@@ -294,97 +294,6 @@ describe("output projection child cards", () => {
       projection.dispose()
       await cache.dispose()
       events.close()
-    }
-  })
-
-  test("a card projected before its child is bound links when its session links the child, alone", async () => {
-    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const s = sink()
-    const projectedIds: string[] = []
-    const bound = new Set<string>(["a"])
-    let stored: (events: readonly StoredFact[]) => void = () => {}
-    const projection = createOutputProjection({ ...quietOutputCollaborators(),
-      sessionStore: store,
-      shipped: s.shipped,
-      onStored: (listener) => { stored = listener; return () => {} },
-      projector: (sessionId) => async (block) => {
-        if (sessionId !== "parent" || block.kind !== "tool") return block
-        projectedIds.push(block.id)
-        if (!bound.has(block.id)) return block
-        return { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: `flywheel://session/child-${block.id}` }
-      },
-    })
-    try {
-      store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
-      store.openSessionRuntime({ sessionId: "child-b", conversationId: "conv-child" })
-      const cards: AnyBlock[] = ["a", "b"].map((id) => ({ kind: "tool", id, name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: id }, status: "pending", timestamp: 1 }))
-      store.updateChatEntry("parent", { outputBlocks: cards, visibleMessageCountSuffix: 0, outputChanges: batch(cards.map((block, index) => upsertChange(index, block))) })
-      await projection.flush("child-b")
-      await projection.flush("parent")
-      s.patches.length = 0
-      projectedIds.length = 0
-
-      // A batch that links no child to the parent leaves the unbound card as it is.
-      stored([{ id: "other", position: 1, seq: 1, aggregateId: "conversation:other", sessionId: "other", actor: "agent", type: "tool-execution-started", version: 1, timestamp: 1, payload: {} }])
-      await projection.flush("parent")
-      expect(projectedIds).toEqual([])
-
-      bound.add("b")
-      const linked: StoredFact = { id: "linked", position: 2, seq: 1, aggregateId: "session:parent", sessionId: "parent", actor: "flywheel", type: "session.child.linked", version: 1, timestamp: 1, payload: { childSessionId: "child-b", lastUpdated: "2026-10-04T14:11:21.164Z" } }
-      stored([linked])
-      await projection.flush("parent")
-      expect(projectedIds).toEqual(["b"])
-      expect(deltas(s.patches, "parent").flatMap((delta) => delta.blocks.map((change) => change.kind === "upsert" ? change.blockId : change.kind))).toEqual(["tool:b"])
-
-      projectedIds.length = 0
-      store.updateChatEntry("child-b", { tokens: 100 })
-      await projection.flush("child-b")
-      await projection.flush("parent")
-      expect(projectedIds).toEqual(["b"])
-    } finally {
-      projection.dispose()
-    }
-  })
-
-  test("a card whose child links while the card's first projection runs projects again bound", async () => {
-    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const s = sink()
-    const projectedIds: string[] = []
-    let bound = false
-    const firstProjection = Promise.withResolvers<void>()
-    const projecting = Promise.withResolvers<void>()
-    let stored: (events: readonly StoredFact[]) => void = () => {}
-    const projection = createOutputProjection({ ...quietOutputCollaborators(),
-      sessionStore: store,
-      shipped: s.shipped,
-      onStored: (listener) => { stored = listener; return () => {} },
-      projector: (sessionId) => async (block) => {
-        if (sessionId !== "parent" || block.kind !== "tool") return block
-        projectedIds.push(block.id)
-        // The first projection read the run summaries before the link committed.
-        const unbound = !bound
-        if (projectedIds.length === 1) { projecting.resolve(); await firstProjection.promise }
-        if (unbound) return block
-        return { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: `flywheel://session/child-${block.id}` }
-      },
-    })
-    try {
-      store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
-      // The session's first pass links every block it holds, so the card arrives in a later pass.
-      await projection.flush("parent")
-      const card: AnyBlock = { kind: "tool", id: "b", name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: "b" }, status: "pending", timestamp: 1 }
-      store.updateChatEntry("parent", { outputBlocks: [card], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, card)]) })
-      const flushed = projection.flush("parent")
-      await projecting.promise
-      bound = true
-      stored([{ id: "linked", position: 1, seq: 1, aggregateId: "session:parent", sessionId: "parent", actor: "flywheel", type: "session.child.linked", version: 1, timestamp: 1, payload: { childSessionId: "child-b", lastUpdated: "2026-10-04T14:11:21.164Z" } }])
-      firstProjection.resolve()
-      await flushed
-      await projection.flush("parent")
-      expect(projectedIds).toEqual(["b", "b"])
-      expect(deltas(s.patches, "parent").flatMap((delta) => delta.blocks).findLast((change) => change.kind === "upsert")).toMatchObject({ block: { kind: "agentGroup", linkUri: "flywheel://session/child-b" } })
-    } finally {
-      projection.dispose()
     }
   })
 
@@ -536,8 +445,8 @@ describe("output projection child cards", () => {
       })))
     }
     const appendTool = (sessionId: string, toolUseId: string, toolName: string, input: { readonly [key: string]: string | boolean }) => events.append({
-      aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), actor: "agent", type: "tool.input.completed", version: 1, payload: {
-        toolUseId, toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+      aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), actor: "agent", type: "tool.input.completed", version: 2, payload: {
+        toolUseId, providerCallId: toolUseId, providerToolName: toolName, modelRequestId: "request-1", toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       },
     })
     const appendResult = (sessionId: string, toolUseId: string, details: { readonly targetName: string }) => events.append({
@@ -563,7 +472,7 @@ describe("output projection child cards", () => {
     const s = sink()
     let stored: (events: readonly StoredFact[]) => void = () => {}
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, onStored: (listener) => { stored = listener; return () => {} }, projector: cache.projector })
-    const card: AnyBlock = { kind: "tool", id: "dispatch", name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: "Alpha waiter" }, status: "pending", timestamp: 1 }
+    const card: AnyBlock = { kind: "agentGroup", containerKind: "subagent", id: "dispatch", toolUseId: "dispatch", label: "Agent", description: "Alpha waiter", children: [], totalToolCount: 0, status: "pending", timestamp: 1 }
     const activity = () => {
       const shipped = deltas(s.patches, "parent").flatMap((delta) => delta.blocks).findLast((change) => change.kind === "upsert")
       return shipped?.kind === "upsert" && shipped.block.kind === "agentGroup" ? shipped.block.activity : undefined

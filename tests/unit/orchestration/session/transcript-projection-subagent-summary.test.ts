@@ -33,8 +33,8 @@ it.each([
   const childId = `${sessionId}-child`
   const input = { persona: "explorer", description: "Finish the work" }
   const originalContent = JSON.stringify({ summary: "Earlier partial work. More remains." })
-  append(sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
-    toolUseId: "dispatch", toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
+  append(sessionId, { type: "tool.input.completed", version: 2, actor: "agent", payload: {
+    toolUseId: "dispatch", providerCallId: "dispatch", providerToolName: "subagent", modelRequestId: "request-1", toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
     executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
   } })
   append(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "dispatch", outcome: earlierStatus === "failed" ? "error" : "ok" } })

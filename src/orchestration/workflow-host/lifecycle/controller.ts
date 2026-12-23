@@ -28,11 +28,11 @@ import { personMessageKey } from "../../session/conversation/queued-user-inputs.
 import { recordPersonMessageReceipt, workflowPersonMessage } from "../../session/control/messaging/person-message-ledger.js"
 import type { WorkflowsMode } from "../../../protocol/runtime/module-protocol-types.js"
 import type { DefinitionAvailabilityOwner } from "../../config/policy/definition-availability.js"
-import { approvalRefusal, workflowLaunchMismatch, workflowLaunchRefusal, type ModelWorkflowLaunchRequest, type WorkflowFileApproval } from "./launch-origin.js"
+import { approvalRefusal, workflowLaunchMismatch, workflowLaunchRefusal, type ModelWorkflowLaunchRequest } from "./launch-origin.js"
+import type { WorkflowLaunchApprovalSource } from "../../session/agent-input/agent-input-facts.js"
 import type { WorkflowLaunchRefusal } from "../../agent-runtime/tools/definitions/workflow-launch.js"
 import { admitWorkflowOperation, workflowCapabilityAccess } from "./workflow-admission.js"
 import { runDefinition } from "./definition-source.js"
-import type { WorkflowLaunchApprovalSource } from "../../session/agent-input/agent-input-facts.js"
 import { assessWorkflowRecovery, commitWorkflowRecovery } from "../recovery-commit.js"
 import { describeWorkflowRecoveryDegradation } from "../../../workflows/vm/recovery/recovery.js"
 import { workflowCanceledText } from "../../../workflows/vm/recovery/workflow-completion.js"
@@ -192,11 +192,6 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
 
   const pipeline = createWorkflowLaunchPipeline(deps, lifecycle, admit)
 
-  /** A source as the model reads it in an approval refusal. */
-  const describeSource = (source: WorkflowLaunchApprovalSource): string => source.kind === "registered"
-    ? `the ${source.definitionId} workflow`
-    : `the workflow file ${source.path}`
-
   /** What the live Workflows mode makes of one call's confirmation: a
    *  refusal, the ASK approval to check, or undefined when the launch needs
    *  none. The controller is the one mode authority. It reads the mode here
@@ -210,7 +205,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     return mode === "on" && confirmation.kind === "supplied" ? CONFIRMATION_NOT_ACCEPTED : undefined
   }
 
-  function modelLaunchDecisionRequest(request: ModelWorkflowLaunchRequest, source: WorkflowFileApproval, confirmationId: string) {
+  function modelLaunchDecisionRequest(request: ModelWorkflowLaunchRequest, source: WorkflowLaunchApprovalSource, confirmationId: string) {
     const { origin } = request
     return {
       store: projectionReader,
@@ -221,7 +216,6 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
         conversationId: interaction.conversationId,
         origin,
         source,
-        describe: describeSource,
       }),
     }
   }
@@ -230,7 +224,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
    *  ASK mediates model launches only. A granted claim is durable before any
    *  workflow side effect, so a later publication failure leaves the
    *  confirmation consumed and the model must ask again. */
-  async function confirmModelLaunch(request: ModelWorkflowLaunchRequest, source: WorkflowFileApproval): Promise<WorkflowLaunchRefusal | undefined> {
+  async function confirmModelLaunch(request: ModelWorkflowLaunchRequest, source: WorkflowLaunchApprovalSource): Promise<WorkflowLaunchRefusal | undefined> {
     const approval = approvalOf(request)
     if (approval === undefined || "error" in approval) return approval
     const writer = createSessionFactWriter({ sessionId: request.origin.chatSessionId, writer: deps.eventWriter })
@@ -248,7 +242,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
 
   /** Why the model's approval does not authorize this launch yet, read
    *  without consuming it, so a launch that fails preparation keeps it. */
-  async function inspectModelLaunch(request: ModelWorkflowLaunchRequest, source: WorkflowFileApproval): Promise<WorkflowLaunchRefusal | undefined> {
+  async function inspectModelLaunch(request: ModelWorkflowLaunchRequest, source: WorkflowLaunchApprovalSource): Promise<WorkflowLaunchRefusal | undefined> {
     const approval = approvalOf(request)
     if (approval === undefined || "error" in approval) return approval
     const inspection = await inspectAnsweredDecision(modelLaunchDecisionRequest(request, source, approval.confirmationId))

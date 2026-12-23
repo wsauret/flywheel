@@ -69,11 +69,11 @@ it("prepares a learning review from populated history without starving host time
     store.appendBatch(Array.from({ length: count }, (_, offset) => ({
       aggregateId: "session:review-parent",
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       timestamp: start + offset + 1,
       actor: "agent",
       sessionId: "review-parent",
-      payload: { toolUseId: `load-${start + offset}`, toolName: "skill", input: { action: "load", skill_id: "planning" } },
+      payload: { toolUseId: `load-${start + offset}`, providerCallId: `load-${start + offset}`, providerToolName: "skill", modelRequestId: "request-1", toolName: "skill", input: { action: "load", skill_id: "planning" } },
     })));
   };
   const tree = await createConversationTree({ conversationId: "review-parent-chat", sessionId: "review-parent", store: reader, writer: events });

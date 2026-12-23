@@ -21,7 +21,7 @@ The product separates agent sessions from workflow orchestration:
 - **Workflow agent** - an ordinary child session for one started attempt, directly under the launching chat, with immutable workflow membership.
 - **Subagent** - a delegated durable child with its own conversation and run state.
 
-Workflows and subagents open from parent activity rows, never catalog rows or terminal tabs. Completed and canceled workflows are final and read-only; follow-up conversation belongs in the parent chat. Subagents use shared child-session ownership, nested terminal viewers, hierarchical web selection, and runtime-admitted controls (ARCH-SESSIONS-010, ARCH-PROTOCOL-050). Navigation lists chats only. Historical inline subagent facts retain their existing presentation.
+Workflows and subagents open from parent activity rows, never catalog rows or terminal tabs. Completed and canceled workflows are final and read-only; follow-up conversation belongs in the parent chat. Subagents use shared child-session ownership, nested terminal viewers, hierarchical web selection, and runtime-admitted controls (ARCH-SESSIONS-010, ARCH-PROTOCOL-050). Navigation lists chats only.
 
 Each session contains one agent conversation. Workflow orchestration selects when its members run; each member uses ordinary session resources and inspection. A workflow owns run settings and control, not a transcript or a synthetic session row.
 
@@ -284,7 +284,7 @@ The shared file-publication boundary retains display evidence per accepted file.
 
 Chunked-role `tool_content` nodes remain for the session lifetime, including unsuccessful stages and indirect children. Ordinary text pruning does not remove them. `clear_session` atomically deletes staged and applied content with the session deletion fact. There is no second byte owner, lifecycle store, or periodic tree collector. Skill and memory writes and journals remain domain-owned: only their display artifacts use this reference primitive, with no project mutation facts.
 
-Inline mutation evidence written before 2026-10-16 is normalized at the family recovery boundary. Remove this conversion after 2027-04-16. Normalization runs beside the writer before cross-process encoding and leaves historical facts immutable. Unknown or malformed evidence remains immutable and produces a typed degraded gap or unavailable-evidence result, never empty history.
+Unknown or malformed mutation evidence remains immutable in the store. The recovery boundary answers it as a typed degraded gap of bounded size or an unavailable-evidence result, never as empty history. It applies the bound beside the writer, before cross-process encoding.
 
 SQLite replacement is gated by measured writer failure, not speculation. The repeatable gate is `FLYWHEEL_EVENT_STORE_STRESS=1 bun test tests/integration/event-store-writer-inthread.test.ts`, which drives realistic high-volume payloads through the writer lane and asserts the load target: at least 5,000 facts/sec for 60 seconds, p95 commit ack latency <= 100ms, p99 <= 250ms, WAL <= 512MB, checkpoint <= 500ms, and no duplicate IDs or sequence gaps. Append-log-first ingestion or a non-SQLite dependency is justified only after that topology fails the numeric SLA after targeted fixes.
 

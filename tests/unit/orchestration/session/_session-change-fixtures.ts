@@ -1,9 +1,8 @@
 import { mock } from "bun:test"
 import { asAsyncEventReadSurface, type EventStoreReadSurface, type FactQuery, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { ConversationEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types.js"
-import { createMutationEvidenceRecovery } from "../../../../src/orchestration/session/history/mutation-evidence-recovery.js"
+import { boundedEvidenceReader } from "../../../../src/orchestration/session/history/bounded-evidence.js"
 import { readSessionContentRange } from "../../../../src/infra/substrate/session-content.js"
-import { refusingEventWriter } from "../../../helpers/event-writer-doubles.js"
 
 export const timestamp = "2026-01-01T00:00:00.000Z"
 export function row(position: number, type: string, payload: StoredFact["payload"], version = 1, aggregateId = "session:s"): StoredFact {
@@ -59,9 +58,9 @@ export function fixture(initial: StoredFact[]) {
   }
   const nodes = new Map<string, unknown>()
   const stage = async (values: readonly { sha256: string; node: unknown }[]) => { for (const value of values) nodes.set(value.sha256, value.node) }
-  const canonical = createMutationEvidenceRecovery({
+  const canonical = boundedEvidenceReader({
     ...asAsyncEventReadSurface(reader), readSessionContentNode: async (_session, hash) => nodes.get(hash) ?? null,
     readSessionContentRange: async (_session, reference, offset, length) => readSessionContentRange(reference, offset, length, async hash => nodes.get(hash) ?? null),
-  }, refusingEventWriter({ stageSessionContentNodes: (_session, values) => stage(values) })).reader
+  })
   return { reader, projectionReader: canonical, rows, queries, stage }
 }

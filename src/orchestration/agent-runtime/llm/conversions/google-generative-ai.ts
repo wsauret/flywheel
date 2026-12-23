@@ -217,7 +217,7 @@ export function toGoogleGenerativeAiRequest(
       index = appendToolResultRun(contents, history, index, toolNamesById, options.model, supportsImages, labelImage);
       continue;
     }
-    if (message.kind === "user" || message.kind === "compactionSummary") {
+    if (message.kind === "user") {
       const parts = convertUser(message.content, supportsImages, labelImage);
       if (parts.length) contents.push({ role: "user", parts });
     } else if (message.kind === "assistant") {

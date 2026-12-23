@@ -56,13 +56,13 @@ async function setup(description = "Implement the reviewed change") {
   const { store, writer } = openStore()
   const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
   await manager.createChat({ id: "parent", conversationId: "conversation", name: "Parent" })
-  const input = { workflow_definition_id: "workflow", summary: "Reviewed change", description }
+  const input = { source: { kind: "path", path: "workflow.workflow.yaml" }, summary: "Reviewed change", description }
   const evidence = contentEvidence(JSON.stringify(input))
   const factWriter = createSessionFactWriter({ sessionId: "parent", writer })
   await factWriter.record({
-    type: "tool.input.completed", version: 1, actor: "agent",
+    type: "tool.input.completed", version: 2, actor: "agent",
     payload: {
-      toolUseId: TOOL_USE_ID, toolName: "workflow", input,
+      toolUseId: TOOL_USE_ID, providerCallId: TOOL_USE_ID, providerToolName: "workflow", toolName: "workflow", input,
       inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview,
       executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request",
     },
@@ -365,30 +365,13 @@ describe("a workflow Stop of a call whose description has line breaks", () => {
     const { store, writer } = await setup(description)
     const reader = asAsyncEventReadSurface(store)
     await recordChildWorkflowStartFailure({ reader, projectionReader: reader, writer, parentSessionId: "parent", toolUseId: TOOL_USE_ID, childSessionId: "child", workflowDefinitionId: "workflow" })
-    const prior = await readToolExecution(reader, "parent", TOOL_USE_ID)
-    if (!prior?.resultEventId) throw new Error("the start failure recorded no result")
-    return { store, writer, reader, priorResultEventId: prior.resultEventId }
+    return { writer, reader }
   }
 
   test("corrects the call's earlier result, and the parent's tool history still reads", async () => {
     const { writer, reader } = await startFailed()
 
     expect(await recordChildWorkflowStop({ reader, projectionReader: reader, writer, parentSessionId: "parent", toolUseId: TOOL_USE_ID, childSessionId: "child", workflowDefinitionId: "workflow", stoppedBy: "agent" })).toBe(true)
-
-    expect((await readToolExecution(reader, "parent", TOOL_USE_ID))?.resultOutcome).toBe("cancelled")
-  })
-
-  test("reads a correction recorded before 2026-10-25, which stored the description with spaces for its line breaks", async () => {
-    const { store, reader, priorResultEventId } = await startFailed()
-    const evidence = contentEvidence("Workflow stopped")
-    store.append({
-      aggregateId: "session:parent", sessionId: "parent", timestamp: Date.now(), type: "workflow.tool_result.corrected", version: 1, actor: "flywheel",
-      payload: {
-        toolUseId: TOOL_USE_ID, childSessionId: "child", workflowDefinitionId: "workflow",
-        description: "Build the host.  Read first: the spike results.",
-        priorResultEventId, outcome: "cancelled", bytes: evidence.bytes, sha256: evidence.sha256, preview: evidence.preview,
-      },
-    })
 
     expect((await readToolExecution(reader, "parent", TOOL_USE_ID))?.resultOutcome).toBe("cancelled")
   })

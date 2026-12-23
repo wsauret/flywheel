@@ -79,15 +79,15 @@ async function recordLaunch(
   if (parent?.kind !== "chat") throw new Error("missing parent chat")
   const description = "Recover completion"
   const toolUseId = `workflow-${childSessionId}`
-  const input = { ...(source === undefined ? { workflow_definition_id: "workflow" } : { source }), description, summary: "Recovery" }
+  const input = { source: source ?? { kind: "path", path: "workflow.workflow.yaml" }, description, summary: "Recovery" }
   const evidence = contentEvidence(JSON.stringify(input))
   const writer = createSessionFactWriter({ sessionId: parentSessionId, writer: store })
   await writer.record({
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     actor: "agent",
     payload: {
-      toolUseId,
+      toolUseId, providerCallId: toolUseId, providerToolName: "workflow",
       toolName: "workflow",
       input,
       inputBytes: evidence.bytes,
@@ -272,7 +272,7 @@ describe("fresh-store chat workflow completion recovery", () => {
   })
 
   test.each([
-    ["legacy source", undefined],
+    ["path source", undefined],
     ["JSON-string content source", JSON.stringify({ kind: "content", content: "id: workflow\n" })],
   ] as const)("an attached parked parent publishes child completion once for a %s", async (_label, source) => {
     const baseDir = mkdtempSync(join(tmpdir(), "flywheel-parked-parent-recovery-"))

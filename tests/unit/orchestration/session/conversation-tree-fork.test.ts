@@ -120,7 +120,7 @@ describe("forkConversationTree", () => {
       message("tool-call", "root", { kind: "assistant", content: [{ type: "tool_use", id: "tool-1", name: "read", input: {} }] }),
       message("tool-result", "tool-call", { kind: "toolResult", toolUseId: "tool-1", content: [{ type: "text", text: LARGE_TOOL_CONTENT }] }),
       message("answer", "tool-result", { kind: "assistant", content: "answer" }),
-      { kind: "compaction", id: "compact", parentId: "answer", timestamp: now(), sourceLeafId: "answer", summary: "summary", retainedMessages: [{ kind: "user", content: "question" }], tokensBefore: 100, tokensAfter: 10 },
+      { kind: "compaction", id: "compact", parentId: "answer", timestamp: now(), mode: "reset", sourceLeafId: "answer", tokensBefore: 100, tokensAfter: 10 },
       message("after", "compact", { kind: "user", content: "continue" }),
     ])
 
@@ -197,7 +197,7 @@ describe("forkConversationTree", () => {
     const compactedAt = now()
     const entries: ConversationEntry[] = [
       message("root", null, { kind: "user", content: filler }),
-      { kind: "compaction", id: "compact", parentId: "root", timestamp: compactedAt, sourceLeafId: "root", summary: "summary", retainedMessages: [], tokensBefore: 100, tokensAfter: 10 },
+      { kind: "compaction", id: "compact", parentId: "root", timestamp: compactedAt, mode: "reset", sourceLeafId: "root", tokensBefore: 100, tokensAfter: 10 },
       { kind: "message", id: "opening", parentId: "compact", timestamp: compactedAt, message: { kind: "user", content: filler } },
       { kind: "message", id: "brief", parentId: "opening", timestamp: compactedAt, message: { kind: "user", content: filler } },
       message("later", "brief", { kind: "user", content: filler }),
@@ -213,7 +213,7 @@ describe("forkConversationTree", () => {
       aggregateId: `conversation:${SOURCE_ID}`,
       sessionId: SOURCE_SESSION_ID,
       type: "chat.entries.appended",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       timestamp: Date.now(),
       payload: {

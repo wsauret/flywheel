@@ -20,7 +20,7 @@ export function openProjectState(input: ProjectStateInput) {
     executionCwd: input.directories.projectRoot,
     dbFile: input.dbFile,
   })
-  const projectionReader = composition.readSurface(input.reader, input.writer)
+  const projectionReader = composition.readSurface(input.reader)
   return { ...composition.compose(projectionReader, input.writer), projectionReader }
 }
 

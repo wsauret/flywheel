@@ -70,10 +70,14 @@ function editEntry(): ToolEntryType {
     // Production edit rows carry the file link that abbreviates the path.
     linkUri: `file://${CWD}/src/sanitized-example.ts`,
     status: "completed",
-    diff: editDiff(),
+    fileChangeKind: "patch",
     filetype: "typescript",
     timestamp: 1,
   }
+}
+
+function editEvidence(patch: string) {
+  return mutationEvidenceFixture({ version: 1, files: [{ path: "src/sanitized-example.ts", change: "modified", unifiedDiff: patch }], omissions: [] })
 }
 
 /** Gutter rows the collapsed and expanded edit frames share: hunk two starts at
@@ -82,9 +86,8 @@ function fillerRows(count: number): string[] {
   return Array.from({ length: count }, (_, index) => `     ${10 + index}  const filler${index} = ${index}`)
 }
 
-/** A memory write: the artifact rides `mutation`, not the legacy per-tool
- *  `diff`. Its patch is the edit fixture, so the rendered rows are directly
- *  comparable with the edit frames above. */
+/** A memory write. Its evidence holds the edit fixture's patch, so the
+ *  rendered rows are directly comparable with the edit frames. */
 function memoryEntry(): ToolEntryType {
   return {
     kind: "tool",
@@ -102,7 +105,7 @@ describe("tool entry mutation rendering", () => {
     const fixture = await mutationEvidenceFixture(Array.from({ length: 12 }, (_, index) => ({
       path: `src/${["first", "second", "third"][index] ?? `file${index}`}.ts`, patch, lines: 60,
     })), { windowBytes: 100, pageFiles: 2 })
-    const result = await renderToolEntry({ ...editEntry(), fileChangeKind: "patch", diff: undefined, mutationEvidence: fixture.evidence }, {
+    const result = await renderToolEntry({ ...editEntry(), mutationEvidence: fixture.evidence }, {
       height: 32, evidenceReader: fixture.reader, scroll: true,
     })
     try {
@@ -157,7 +160,7 @@ describe("tool entry mutation rendering", () => {
     const fixture = await mutationEvidenceFixture([{ path: "long.ts", lines: 1,
       patch: `--- /dev/null\n+++ b/long.ts\n@@ -0,0 +1 @@\n+${"x".repeat(12_000)}\n`,
     }], { windowBytes: 600 })
-    const result = await renderToolEntry({ ...editEntry(), fileChangeKind: "patch", diff: undefined, mutationEvidence: fixture.evidence }, {
+    const result = await renderToolEntry({ ...editEntry(), mutationEvidence: fixture.evidence }, {
       height: 32, width: 80, evidenceReader: fixture.reader, scroll: true,
     })
     try {
@@ -182,7 +185,7 @@ describe("tool entry mutation rendering", () => {
   it.each(["missing", "corrupt", "no-reader"] as const)("states %s stored bytes as unavailable without falling back to a proposal", async failure => {
     const fixture = await mutationEvidenceFixture([{ path: "sanitized-example.ts", patch: editDiff(), lines: 26 }])
     if (failure !== "no-reader") fixture.failPatches(failure)
-    const result = await renderToolEntry({ ...editEntry(), fileChangeKind: "patch", diff: undefined, proposedDiff, mutationEvidence: fixture.evidence }, {
+    const result = await renderToolEntry({ ...editEntry(), proposedDiff, mutationEvidence: fixture.evidence }, {
       height: 32, evidenceReader: failure === "no-reader" ? undefined : fixture.reader,
     })
     try {
@@ -199,7 +202,7 @@ describe("tool entry mutation rendering", () => {
     const fixture = await mutationEvidenceFixture([{ path: "sanitized-example.ts", patch: editDiff(), lines: 26 }], { windowBytes: 180 })
     const gate = Promise.withResolvers<void>()
     fixture.holdFiles(gate.promise)
-    const [block, setBlock] = createSignal<ToolEntryType>({ ...editEntry(), status: "pending", fileChangeKind: "patch", diff: undefined, proposedDiff })
+    const [block, setBlock] = createSignal<ToolEntryType>({ ...editEntry(), status: "pending", proposedDiff })
     const result = await renderToolEntry(block, { height: 32, evidenceReader: fixture.reader })
     try {
       await openFileRow(result)
@@ -207,7 +210,7 @@ describe("tool entry mutation rendering", () => {
       expect(result.captureCharFrame()).toContain("Proposed changes")
       expect(result.captureCharFrame()).toContain("const proposed = 2")
       expect(result.captureCharFrame()).not.toContain("const first = 1")
-      setBlock({ ...editEntry(), fileChangeKind: "patch", diff: undefined, mutationEvidence: fixture.evidence })
+      setBlock({ ...editEntry(), mutationEvidence: fixture.evidence })
       await result.renderOnce()
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("Proposed changes")
@@ -252,7 +255,7 @@ describe("tool entry mutation rendering", () => {
       { path: "secrets.env", omission: "sensitive" },
       { path: "missing.ts" },
     ])
-    const result = await renderToolEntry({ ...editEntry(), diff: undefined, mutationEvidence: fixture.evidence }, {
+    const result = await renderToolEntry({ ...editEntry(), mutationEvidence: fixture.evidence }, {
       height: 32, evidenceReader: fixture.reader,
     })
     try {
@@ -359,47 +362,42 @@ describe("tool entry mutation rendering", () => {
   })
 
   it("opens a 20-line edit preview and expands it to all hunk lines", async () => {
-    const result = await renderToolEntry(editEntry(), { height: 64 })
+    const fixture = await editEvidence(editDiff())
+    const result = await renderToolEntry({ ...editEntry(), mutationEvidence: fixture.evidence }, { height: 64, evidenceReader: fixture.reader })
+    const body = (arrow: string) => [
+      `      src/sanitized-example.ts (update) ${arrow}`,
+      "     1  const first = 1",
+      "     2 -const second = 2",
+      "     2 +const second = 3",
+    ]
     try {
       expect(await restingFrameLines(result)).toEqual(["• Edit sanitized-example.ts ▸"])
       await openFileRow(result)
 
-      expect(await restingFrameLines(result)).toEqual([
-        "• Edit sanitized-example.ts ▾",
-        "     1  const first = 1",
-        "     2 -const second = 2",
-        "     2 +const second = 3",
-        ...fillerRows(17),
-        "      ... +6 lines (click to expand)",
-      ])
+      expect(await settledFrameLines(result, fixture)).toEqual(["• Edit sanitized-example.ts ▾", ...body("▸"), ...fillerRows(17), "      ... +6 lines (click to expand)"])
       await result.mockMouse.click(8, 2)
 
-      expect(await restingFrameLines(result)).toEqual([
-        "• Edit sanitized-example.ts ▾",
-        "     1  const first = 1",
-        "     2 -const second = 2",
-        "     2 +const second = 3",
-        ...fillerRows(23),
-        "      (click to collapse)",
-      ])
+      expect(await settledFrameLines(result, fixture)).toEqual(["• Edit sanitized-example.ts ▾", ...body("▾"), ...fillerRows(23), "      (click to collapse)"])
     } finally {
-      result.renderer.destroy()
+      result.renderer.destroy(); fixture.reader.dispose()
     }
   })
 
   it("opens a short edit diff in one click without a second disclosure", async () => {
-    const result = await renderToolEntry({ ...editEntry(), diff: editDiff(3) }, { height: 64 })
+    const fixture = await editEvidence(editDiff(3))
+    const result = await renderToolEntry({ ...editEntry(), mutationEvidence: fixture.evidence }, { height: 64, evidenceReader: fixture.reader })
     try {
       await openFileRow(result)
 
-      expect(await restingFrameLines(result)).toEqual([
+      expect(await settledFrameLines(result, fixture)).toEqual([
         "• Edit sanitized-example.ts ▾",
+        "      src/sanitized-example.ts (update)",
         "     1  const first = 1",
         "     2 -const second = 2",
         "     2 +const second = 3",
       ])
     } finally {
-      result.renderer.destroy()
+      result.renderer.destroy(); fixture.reader.dispose()
     }
   })
 
@@ -411,7 +409,7 @@ describe("tool entry mutation rendering", () => {
       status: "error",
       errorMessage: "Sanitized tool failure",
       content: "stale raw body",
-      diffOmission: { kind: "aggregate", omittedLines: 50 },
+      contentOmittedLines: 50,
     }, { height: 64, onHydrateBody: hydrate })
     try {
       await result.renderOnce()
@@ -426,76 +424,34 @@ describe("tool entry mutation rendering", () => {
   })
 
   it("keeps the diff body for every non-error edit outcome", async () => {
+    const fixture = await editEvidence(editDiff())
     const outcomes: ToolEntryType[] = [
       { ...editEntry(), status: "interrupted" },
       { ...editEntry(), status: "blocked", statusMessage: "Sanitized wait state" },
-      { ...editEntry(), status: "pending" },
     ]
-    for (const block of outcomes) {
-      const result = await renderToolEntry(block, { height: 64 })
-      try {
-        await openFileRow(result)
-        const lines = await restingFrameLines(result)
+    try {
+      for (const block of outcomes) {
+        const result = await renderToolEntry({ ...block, mutationEvidence: fixture.evidence }, { height: 64, evidenceReader: fixture.reader })
+        try {
+          await openFileRow(result)
+          const lines = await settledFrameLines(result, fixture)
 
-        expect(lines, block.status).toContain("     2 +const second = 3")
-        expect(lines, block.status).toContain("      ... +6 lines (click to expand)")
-      } finally {
-        result.renderer.destroy()
+          expect(lines, block.status).toContain("     2 +const second = 3")
+          expect(lines, block.status).toContain("      ... +6 lines (click to expand)")
+        } finally {
+          result.renderer.destroy()
+        }
       }
-    }
-  })
-
-  it("renders no diff body for a header-only edit diff that parses to no hunk lines", async () => {
-    const result = await renderToolEntry({ ...editEntry(), diff: "--- a/src/sanitized-example.ts\n+++ b/src/sanitized-example.ts" }, { height: 64 })
-    try {
-      await result.renderOnce()
-
-      expect(await restingFrameLines(result)).toEqual([
-        "• Edit sanitized-example.ts",
-      ])
-      await result.mockMouse.moveTo(4, 0)
-      await result.renderOnce()
-      expect(result.captureSpans().lines[0]?.spans.find(span => span.text.includes("Edit"))?.bg.equals(theme.backgroundElement)).toBe(false)
     } finally {
-      result.renderer.destroy()
+      fixture.reader.dispose()
     }
   })
 
-  it("adds wire-omitted lines to the edit truncation affordance and hydrates the full diff only on expand", async () => {
-    const hydrate = mock((_blockId: string) => {})
-    const wireDiff = editDiff().split("\n").slice(0, 24).join("\n")
-    const result = await renderToolEntry({ ...editEntry(), diff: wireDiff, diffOmission: { kind: "aggregate", omittedLines: 6 } }, {
-      height: 64,
-      onHydrateBody: hydrate,
-    })
-    try {
-      await openFileRow(result)
-      expect(await restingFrameLines(result)).toEqual([
-        "• Edit sanitized-example.ts ▾",
-        "     1  const first = 1",
-        "     2 -const second = 2",
-        "     2 +const second = 3",
-        ...fillerRows(17),
-        "      ... +6 lines (click to expand)",
-      ])
-      expect(hydrate).not.toHaveBeenCalled()
-
-      await result.mockMouse.click(8, 2)
-      const expanded = await restingFrameLines(result)
-      expect(expanded).toContain("      (click to collapse)")
-      expect(expanded).not.toContain("     32  const filler22 = 22")
-      expect(hydrate).toHaveBeenCalledTimes(1)
-      expect(hydrate).toHaveBeenCalledWith("tool:edit-1")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("reads converted display evidence without whole-body hydration", async () => {
+  it("reads display evidence without whole-body hydration", async () => {
     const hydrate = mock((_blockId: string) => {})
     const fixture = await mutationEvidenceFixture({ version: 1, files: [{ path: "src/first.ts", change: "modified", unifiedDiff: editDiff() }], omissions: [] })
     const result = await renderToolEntry({
-      ...editEntry(), id: "edit-many", diff: undefined, fileChangeKind: "patch",
+      ...editEntry(), id: "edit-many",
       presentation: resolveToolRowPresentation("edit", { path: "src/first.ts" }, CWD).presentation,
       mutationEvidence: fixture.evidence,
     }, { height: 64, onHydrateBody: hydrate, evidenceReader: fixture.reader })
@@ -517,14 +473,11 @@ describe("tool entry mutation rendering", () => {
   })
 
   it.each([
-    ["note append", { ...memoryEntry(), id: "note-append", name: "note_append", presentation: resolveToolRowPresentation("note_append", { path: "checkpoint.md" }, CWD).presentation, mutation: { version: 1 as const, files: [{ path: "checkpoint.md", change: "modified" as const, unifiedDiff: editDiff() }], omissions: [] } }, "checkpoint.md"],
     ["global skill", { ...memoryEntry(), id: "global-skill", name: "skill_manage", presentation: resolveToolRowPresentation("skill_manage", { action: "save", name: "global-notes" }, CWD).presentation, resultAction: "created" as const, mutation: { version: 1 as const, files: [{ path: "global-notes/SKILL.md", change: "added" as const, unifiedDiff: editDiff() }], omissions: [] } }, "global-notes/SKILL.md"],
-    ["legacy memory", { ...memoryEntry(), id: "legacy-memory", mutation: undefined, diff: editDiff() }, "const filler22 = 22"],
-    ["legacy skill", { ...memoryEntry(), id: "legacy-skill", name: "skill_manage", presentation: resolveToolRowPresentation("skill_manage", { action: "save", name: "global-notes" }, CWD).presentation, mutation: undefined, diff: editDiff() }, "const filler22 = 22"],
   ])("keeps a successful %s mutation at zero lines until expansion", async (_label, block, hiddenContent) => {
     const { mutation, ...row } = block
-    const fixture = mutation === undefined ? undefined : await mutationEvidenceFixture(mutation)
-    const result = await renderToolEntry({ ...row, ...(fixture ? { mutationEvidence: fixture.evidence } : {}) }, { height: 64, evidenceReader: fixture?.reader })
+    const fixture = await mutationEvidenceFixture(mutation)
+    const result = await renderToolEntry({ ...row, mutationEvidence: fixture.evidence }, { height: 64, evidenceReader: fixture.reader })
     try {
       await result.renderOnce()
       const collapsed = await restingFrameLines(result)
@@ -532,12 +485,12 @@ describe("tool entry mutation rendering", () => {
       expect(collapsed[0]).toEndWith("▸")
 
       await result.mockMouse.click(4, 0)
-      if (fixture) for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
+      for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const expanded = await restingFrameLines(result)
       expect(expanded.join("\n")).toContain(hiddenContent)
       expect(expanded).toContain("     32  const filler22 = 22")
     } finally {
-      result.renderer.destroy(); fixture?.reader.dispose()
+      result.renderer.destroy(); fixture.reader.dispose()
     }
   })
 

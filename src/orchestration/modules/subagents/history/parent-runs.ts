@@ -4,7 +4,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { openProjectionPages, ProjectionPageError, type ProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 import { createReadQueue } from "../../../../infra/substrate/projection/read-queue.js"
 import { firstTimestamp, loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "./subagent-run-projection.js"
-import { parseSubagentRunFact, type SubagentRunFact } from "../facts.js"
+import { parseSubagentRunFact } from "../facts.js"
 import type { SubagentRunEntry } from "./subagent-run-types.js"
 import { decodeSessionMetadataFactForReplay } from "../../../session/metadata/session-metadata-facts.js"
 import { heldResumeCalls, resumeAcknowledgementAt, type ResumeAcknowledgement, type ResumeCall } from "./resume-calls.js"
@@ -16,7 +16,7 @@ const RUN_FACT_TYPES: ReadonlySet<string> = new Set(SUBAGENT_RUN_FACT_TYPES)
  *  holds. Change it with any change to which facts the owner keeps, such as
  *  a new run fact type, or to what a collection or the manifest holds.
  *  2: indexed pages replace the saved list of every run fact. */
-const PARENT_RUNS_PAGES_VERSION = 2
+const PARENT_RUNS_PAGES_VERSION = 3
 
 /** Every fact the owner keeps, of the parent and of any child. This scope
  *  proves the saved pages current. */
@@ -387,8 +387,8 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
       if (rowSessionId === sessionId) warnUnreadableParentRow(row.type, row.position)
       else if (current.children.has(rowSessionId)) markUnreadable(current, rowSessionId, row.type)
     }
-    // The parent's own facts first: its links name the children to read.
-    const parentFacts = await readTolerantFacts({ aggregateId: `session:${sessionId}`, types: PARENT_RUNS_SCOPE.types }, readFrom, upperPosition, unreadable)
+    // The parent's links first: they name the children to read.
+    const parentFacts = await readTolerantFacts({ aggregateId: `session:${sessionId}`, types: ["session.child.linked"] }, readFrom, upperPosition, unreadable)
     const knewChildren = current.children.size > 0
     const linked = linkChildren(current, parentFacts)
     // A child linked in this range is read from its first fact, so a fold
@@ -421,7 +421,7 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
   /** Takes the Resume acknowledgements through `upperPosition` that this
    *  owner has not taken. The held fold can read past this catch-up's
    *  ceiling, and a later acknowledgement waits for the catch-up that reads
-   *  the run facts before it: a legacy acknowledgement resolves from the
+   *  the run facts before it: an acknowledgement that names no run resolves from the
    *  publications of its whole call interval. */
   async function takeResumeAcknowledgements(current: Collections, upperPosition: number): Promise<Set<string>> {
     const affected = new Set<string>()
@@ -444,7 +444,7 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
     return affected
   }
 
-  /** Folds run facts of the parent and of its linked children, in position
+  /** Folds run facts of the parent's linked children, in position
    *  order, with the Resume acknowledgements through `upperPosition`, and
    *  returns the newest fact it kept. */
   async function foldRunFacts(current: Collections, events: readonly StoredFact[], upperPosition: number): Promise<number | undefined> {
@@ -463,10 +463,10 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
     for (const event of events) {
       const fact = salvageDisplayFact(event, parseSubagentRunFact)
       if (!fact) {
-        if (event.sessionId !== sessionId) markUnreadable(current, event.sessionId, event.type)
+        markUnreadable(current, event.sessionId, event.type)
         continue
       }
-      if (!ownsRunFact(current, event, fact)) continue
+      if (fact.type === "child_run.created" && fact.payload.childSessionId !== event.sessionId) continue
       const childRunId = fact.payload.childRunId
       const runEvents = runFacts.get(childRunId)
       if (fact.type !== "child_run.created" && !runEvents) continue
@@ -487,22 +487,20 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
       const runEvents = runFacts.get(childRunId)!
       const previous = runs.get(childRunId)
       const run = loadRun(current, runEvents)
-      if (!run || (run.childSessionId !== undefined && run.parentSessionId !== sessionId)) continue
+      // A linked child can hold a run that another parent created and an
+      // adoption moved here: its loaded run names the owning parent.
+      if (run?.parentSessionId !== sessionId) continue
       affect(previous?.toolUseId)
       affect(run.toolUseId)
       runs.set(childRunId, run)
       if (run.status === "paused") current.pausedRuns.add(childRunId)
       else current.pausedRuns.delete(childRunId)
-      if (run.childSessionId) {
-        const index = listSessionRun(current, run.childSessionId, run)
-        trackActive(current, run.childSessionId, run)
-        totalsFrom.set(run.childSessionId, Math.min(totalsFrom.get(run.childSessionId) ?? index, index))
-        for (const pending of unresolvedResumes.get(run.childSessionId) ?? []) affectedResumeToolUseIds.add(pending)
-      }
-      if (run.toolUseId) {
-        listCallRun(current, run.toolUseId, childRunId)
-        if (run.agentType) current.agentCalls(run.agentType).add(run.toolUseId)
-      }
+      const index = listSessionRun(current, run.childSessionId, run)
+      trackActive(current, run.childSessionId, run)
+      totalsFrom.set(run.childSessionId, Math.min(totalsFrom.get(run.childSessionId) ?? index, index))
+      for (const pending of unresolvedResumes.get(run.childSessionId) ?? []) affectedResumeToolUseIds.add(pending)
+      listCallRun(current, run.toolUseId, childRunId)
+      current.agentCalls(run.agentType).add(run.toolUseId)
       runChanged(previous?.toolUseId, childRunId)
       runChanged(run.toolUseId, childRunId)
     }
@@ -514,8 +512,8 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
       const acknowledgement = resumeAcknowledgements.get(toolUseId)
       if (!target || !acknowledgement) continue
       const selected = resolveResumeRun(current, target, acknowledgement)
-      // The complete publication interval is now loaded. An ambiguous legacy
-      // ACK stays unmapped; later publications cannot change that interval.
+      // The complete publication interval is now loaded. An acknowledgement that
+      // names no run and stays ambiguous stays unmapped; later publications cannot change that interval.
       if (selected || !acknowledgement.childRunId) {
         const unresolved = unresolvedResumes.get(target.childSessionId)
         if (unresolved?.includes(toolUseId)) unresolvedResumes.set(target.childSessionId, unresolved.filter((id) => id !== toolUseId))
@@ -532,10 +530,8 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
       }
       const resumes = runResumes.get(selected.childRunId)
       if (!resumes?.includes(toolUseId)) runResumes.set(selected.childRunId, appended(resumes, toolUseId))
-      if (selected.toolUseId) {
-        affect(selected.toolUseId)
-        changedResumeToolUseIds.add(selected.toolUseId)
-      }
+      affect(selected.toolUseId)
+      changedResumeToolUseIds.add(selected.toolUseId)
     }
     const changedToolUseIds = new Set<string>()
     for (const [toolUseId, before] of latestBefore) {
@@ -557,15 +553,6 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
         else feed.runIdsByToolUseId.set(toolUseId, new Set(ids))
       }
     }
-  }
-
-  /** Whether `fact` belongs to a run of this parent or of a child it links. */
-  function ownsRunFact(current: Collections, event: StoredFact, fact: SubagentRunFact): boolean {
-    if (fact.type !== "child_run.created") return event.sessionId === sessionId || current.children.has(event.sessionId)
-    if (!("childSessionId" in fact.payload)) return event.sessionId === sessionId
-    // A linked child can hold a run that another parent created and an
-    // adoption moved here: its loaded run names the owning parent.
-    return fact.payload.childSessionId === event.sessionId && (fact.payload.parentSessionId === sessionId || current.children.has(event.sessionId))
   }
 
   /** Adds the children that the links among `parentFacts` name, and returns
@@ -629,7 +616,7 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
       return loadSubagentRunsFromEvents(runEvents)[0]
     } catch {
       const childSessionId = runEvents[0]?.sessionId
-      if (childSessionId !== undefined && childSessionId !== sessionId) markUnreadable(current, childSessionId, "fold")
+      if (childSessionId !== undefined) markUnreadable(current, childSessionId, "fold")
       return undefined
     }
   }

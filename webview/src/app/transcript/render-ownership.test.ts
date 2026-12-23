@@ -237,12 +237,11 @@ describe("mounted render ownership", () => {
     } finally { mounted.dispose() }
   })
 
-  for (const kind of ["content", "invocation", "diff", "proposal"] as const) {
+  for (const kind of ["content", "invocation", "proposal"] as const) {
     test(`${kind} keeps only its current render until disclosure unmount`, () => {
       const entry = (source: string): FrontendToolEntry => {
         const base = tool(source)
         if (kind === "invocation") return { ...base, content: undefined, invocationBody: { content: source, filetype: "ts" } }
-        if (kind === "diff") return { ...base, content: undefined, diff: `@@ -0,0 +1 @@\n+${source}\n` }
         if (kind === "proposal") return {
           ...base, status: "pending", content: undefined, fileChangeKind: "create",
           proposedDiff: { files: [{ id: "a.ts", path: "a.ts", action: "add",
@@ -251,7 +250,7 @@ describe("mounted render ownership", () => {
         }
         return base
       }
-      const render = spyOn(markdown, kind === "diff" ? "renderDiff" : "renderCode")
+      const render = spyOn(markdown, "renderCode")
       const highlight = spyOn(hljs, "highlight")
       const mounted = mountTool(entry("const first = 1"))
       try {
@@ -264,14 +263,14 @@ describe("mounted render ownership", () => {
         assert.equal(render.mock.calls.length, 2, "changed input must replace the current result")
         mounted.setEntry(entry("const first = 1"))
         assert.equal(render.mock.calls.length, 3)
-        if (kind !== "diff") assert.equal(highlight.mock.calls.length, 3, "old prefixes must be recomputed, not globally retained")
+        assert.equal(highlight.mock.calls.length, 3, "old prefixes must be recomputed, not globally retained")
         mounted.setOpen(false)
         mounted.setEntry(entry("const hidden = 3"))
         assert.equal(render.mock.calls.length, 3, "closed bodies must have no live rendering computation")
         mounted.setEntry(entry("const first = 1"))
         mounted.setOpen(true)
         assert.equal(render.mock.calls.length, 4)
-        if (kind !== "diff") assert.equal(highlight.mock.calls.length, 4, "remount must not reuse a disposed result")
+        assert.equal(highlight.mock.calls.length, 4, "remount must not reuse a disposed result")
         mounted.dispose()
         mounted.setEntry(entry("const disposed = 4"))
         assert.equal(render.mock.calls.length, 4)

@@ -11,7 +11,7 @@ const CLAIM = "claim-1"
 
 const launchDecision: AgentInputDecision = {
   kind: "workflow_launch",
-  source: { kind: "registered", definitionId: "implement" },
+  source: { kind: "path", path: "/scratch/implement.workflow.yaml", definitionSha256: "a".repeat(64) },
   question: "Launch the Implement workflow?",
   approve: { choiceId: "approve", label: "Start the Implement workflow" },
   reject: { choiceId: "reject", label: "Implement directly" },
@@ -294,15 +294,7 @@ describe("strict agent_input facts", () => {
     expect(() => parseAgentInputFact({ type: malformed.type, version: malformed.version, actor: malformed.actor, payload: malformed.payload })).toThrow()
   })
 
-  const { source: _source, ...launchQuestion } = launchDecision
   const payloadWith = (decision: EventPayload) => ({ interactionId: INTERACTION, conversationId: "conv-1", toolUseId: INTERACTION, request: [], decision })
-
-  // The migration converts the earlier binding by a top-level id. The current
-  // reader accepts only the current shape, at either version.
-  test.each([2, 3])("the parser refuses a retired version or binding shape (version %i)", (version) => {
-    const payload = payloadWith({ ...launchQuestion, workflowDefinitionId: "implement" })
-    expect(() => parseAgentInputFact({ type: "agent_input.requested", version, actor: "agent", payload })).toThrow()
-  })
 
   test("an undeclared decision field fails loudly", () => {
     const payload = payloadWith({ ...launchDecision, invented: true })

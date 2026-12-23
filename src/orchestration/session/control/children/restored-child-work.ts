@@ -91,19 +91,16 @@ async function pausedSubagents({ projectionReader: reader, parentSessionId, pare
   const histories = await installedChildSessionHistory().readParentReconciliationRuns(reader, parentSessionId, new Map(childSessionIds.map((id) => [id, undefined])))
   const paused = [...histories].flatMap(([sessionId, { runs, latestRunId }]) => {
     const run = runs.find(({ childRunId }) => childRunId === latestRunId)
-    return run?.status === "paused" && run.conversationId !== undefined && run.parentConversationId === parentConversationId
-      ? [{ sessionId, run, conversationId: run.conversationId }] : []
+    return run?.status === "paused" && run.parentConversationId === parentConversationId
+      ? [{ sessionId, run }] : []
   })
   // The run saves the parent agent's interrupt as a person's. The child's
   // turn end is the authority for who interrupted it.
-  const ends = await readPendingTurnEnds(reader, paused.map(({ conversationId }) => conversationId))
-  return paused.flatMap(({ sessionId, run, conversationId }): PausedSubagent[] => {
-    const end = ends.get(conversationId)
+  const ends = await readPendingTurnEnds(reader, paused.map(({ run }) => run.conversationId))
+  return paused.flatMap(({ sessionId, run }): PausedSubagent[] => {
+    const end = ends.get(run.conversationId)
     if (end?.reason !== "paused") return []
-    const meta = {
-      id: run.childRunId, type: "subagent", description: run.description,
-      ...(run.parentToolUseId === undefined ? {} : { toolUseId: run.parentToolUseId }),
-    }
+    const meta = { id: run.childRunId, type: "subagent", description: run.description, toolUseId: run.parentToolUseId }
     return [{ sessionId, end, meta: run.model === undefined ? meta : { ...meta, model: run.model, roleSessionId: sessionId } }]
   })
 }

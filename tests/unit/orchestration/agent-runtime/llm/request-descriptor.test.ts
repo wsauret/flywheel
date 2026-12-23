@@ -319,14 +319,11 @@ describe("a change of effort inside a Responses conversation (ARCH-CONTEXT-041)"
     expect(updates(steady)).toEqual([]);
   });
 
-  test("opens a new baseline after a compaction and after a model switch", () => {
-    const compacted = prepare([ask("q1"), answer("a1", "high"), { kind: "compactionSummary", content: "summary" }, ask("q2"), answer("a2", "low"), ask("q3")], "low");
+  test("opens a new baseline after a model switch", () => {
     const switched = prepare([ask("q1"), answer("a1", "high", "gpt-6.1-sol"), ask("q2")], "low");
 
-    for (const prepared of [compacted, switched]) {
-      expect(prepared.params.reasoning).toMatchObject({ effort: "low" });
-      expect(updates(prepared)).toEqual([]);
-    }
+    expect(switched.params.reasoning).toMatchObject({ effort: "low" });
+    expect(updates(switched)).toEqual([]);
   });
 
   test("changes the request effort on a model or a route that takes no appended update", () => {

@@ -1,7 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 
 import * as controlCharacters from "../../../../../../src/infra/substrate/output/control-characters.js";
-import { DELIVERY_CONFIRMATION } from "../../../../../../src/infra/substrate/output/notify/delivery-confirmation.js";
 import type { LlmToolOutputPart } from "../../../../../../src/infra/providers/llm/tool-output-part-schema.js";
 import type { AnyBlock, ToolEntry, AgentGroupBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js";
 import { extractDisplayMeta, resolveTrackedToolResult as resolveTrackedToolResultAtCwd } from "../../../../../../src/infra/substrate/output/projector/structured-event-tool-results.js";
@@ -341,26 +340,6 @@ describe("resolveTrackedToolResult", () => {
     expect(toolBlock(builder).content).toBe(expected);
   });
 
-  it("drops the delivery receipt from display content: it is turn metadata, not tool output", () => {
-    const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "bun run lint" }, timestamp: Date.now(), status: "pending" });
-
-    resolveTrackedToolResult(
-      builder,
-      { kind: "standalone", toolName: "bash", streamsInput: false },
-      "toolu_bash",
-      "ok",
-      [
-        { type: "text", text: "lint passed" },
-        { type: "text", text: DELIVERY_CONFIRMATION },
-      ],
-      { exitCode: 0 },
-    );
-
-    const tool = toolBlock(builder);
-    expect(tool.content).toBe("lint passed");
-  });
-
   it("sanitizes ANSI escapes out of preserved result content once before it reaches the display block", () => {
     const builder = new StructuredOutputBuilder();
     builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "make dbt-prod-state-local" }, timestamp: Date.now(), status: "pending" });
@@ -455,7 +434,7 @@ describe("canonical mutation artifacts", () => {
     samples: [{ kind: "applied", path: "/workspace/src/a.ts" }],
   } as const;
 
-  it("projects bounded evidence without legacy patches, including failed settled prefixes", () => {
+  it("projects bounded evidence, including failed settled prefixes", () => {
     for (const outcome of ["ok", "error", "interrupted"] as const) {
       const builder = new StructuredOutputBuilder();
       builder.pushStandaloneToolEntry({
@@ -464,22 +443,20 @@ describe("canonical mutation artifacts", () => {
         proposedDiff: { files: [], unavailable: "malformed" },
       });
       resolveTrackedToolResult(builder, { kind: "standalone", toolName: "edit", streamsInput: false },
-        "edit-evidence", outcome, textContent("settled"), { mutationEvidence: EVIDENCE, diff: "-secret\n+secret" });
+        "edit-evidence", outcome, textContent("settled"), { mutationEvidence: EVIDENCE });
       const tool = toolBlock(builder);
       expect(tool.mutationEvidence).toEqual({
         ...EVIDENCE, samples: [{ kind: "applied", path: "src/a.ts" }],
       });
       expect(Object.hasOwn(tool, "mutation")).toBe(false);
-      expect(tool.diff).toBeUndefined();
       expect(tool.proposedDiff).toBeUndefined();
       expect(decodeRuntimeUiPatch(
         encodeRuntimeUiPatch(outputPatch(tool)))).toEqual(outputPatch(tool));
     }
   });
 
-  it("accepts advisory previews and rejects oversized mutation samples", () => {
+  it("rejects oversized mutation samples", () => {
     const identity = { source: "edit", toolUseId: "sensitive" };
-    expect(extractDisplayMeta({ diff: "-advice\n+proposal" }, identity)).toEqual({ diff: "-advice\n+proposal" });
     expect(() => extractDisplayMeta({ mutationEvidence: { ...EVIDENCE, samples: Array.from({ length: 4 }, () => EVIDENCE.samples[0]) } }, identity))
       .toThrow(/malformed mutationEvidence/);
   });
@@ -502,30 +479,18 @@ describe("canonical mutation artifacts", () => {
     expect(tool.mutationEvidence).toEqual({ ...EVIDENCE, samples: [{ kind: "applied", path: "src/a.ts" }] });
     expect(tool.resultAction).toBe("created");
     expect(tool.content).toContain("Reach: global.");
-    expect(tool.diff).toBeUndefined();
   });
 
   it("recognizes only the canonical artifact contract, and refuses a present shape that is not it", () => {
     const identity = { source: "skill_manage", toolUseId: "toolu_m" } as const;
     expect(extractDisplayMeta({ mutationEvidence: EVIDENCE }, identity).mutationEvidence).toEqual(EVIDENCE);
     // Absent is ordinary: most results publish no artifact at all.
-    expect(extractDisplayMeta({ diff: "-a\n+b" }, identity).mutationEvidence).toBeUndefined();
     expect(extractDisplayMeta({}, identity).mutationEvidence).toBeUndefined();
     // Present but not the contract: a producer defect, named rather than dropped.
     for (const malformed of [{ ...EVIDENCE, version: 1 }, { manifest: EVIDENCE.manifest }, "a diff", null]) {
       expect(() => extractDisplayMeta({ mutationEvidence: malformed }, identity)).toThrow(/malformed mutationEvidence in skill_manage result details for toolu_m/);
     }
     expect(extractDisplayMeta({ resultAction: "invented" }, identity).resultAction).toBeUndefined();
-  });
-
-  it("uses the canonical mutation instead of a sensitive legacy diff", () => {
-    const mutationEvidence = { ...EVIDENCE, applied: 0, retainedFiles: 0, omissions: 1, unknownChanges: 1, samples: [] };
-    const meta = extractDisplayMeta({
-      files: [{ path: ".env", diff: "-API_KEY=old\n+API_KEY=new", filetype: "text" }],
-      mutationEvidence,
-    }, { source: "edit", toolUseId: "toolu_sensitive" });
-
-    expect(meta).toEqual({ mutationEvidence });
   });
 
   it("replaces an input-derived preview when successful details carry a verified mutation", () => {
@@ -537,7 +502,7 @@ describe("canonical mutation artifacts", () => {
       presentation: { name: "Edit", detail: "src/a.ts" },
       timestamp: Date.now(),
       status: "pending",
-      diff: "-unverified\n+preview",
+      proposedDiff: { files: [], unavailable: "malformed" },
       filetype: "diff",
     });
 
@@ -555,18 +520,12 @@ describe("canonical mutation artifacts", () => {
       status: "completed",
       mutationEvidence: { ...EVIDENCE, samples: [{ kind: "applied", path: "src/a.ts" }] },
     }));
-    expect(tool.diff).toBeUndefined();
+    expect(tool.proposedDiff).toBeUndefined();
     expect(tool.filetype).toBeUndefined();
     expect(tool.presentation).toEqual({ name: "Edit", detail: "src/a.ts" });
-    expect(Object.hasOwn(tool, "diff")).toBe(false);
     expect(Object.hasOwn(tool, "filetype")).toBe(false);
 
     const patch = outputPatch(tool);
     expect(encodeRuntimeUiPatch(patch)).toEqual(patch);
-  });
-
-  it("keeps the legacy per-file diff of an edit alongside an artifact-free result", () => {
-    const meta = extractDisplayMeta({ files: [{ path: "src/a.ts", diff: "-a\n+b", filetype: "typescript" }] }, { source: "edit", toolUseId: "toolu_e" });
-    expect(meta).toEqual({ diff: "-a\n+b", filetype: "typescript" });
   });
 });

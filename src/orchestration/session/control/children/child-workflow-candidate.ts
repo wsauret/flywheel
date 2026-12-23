@@ -107,7 +107,7 @@ export async function completionCandidate(
   const adoption = tool.runtimeOrigin?.operation.workflowSessionId === childSessionId
     && tool.runtimeOrigin.parentConversationId === parent.conversationId
   if (!adoption && (launch.workflowDefinitionId !== child.workflowDefinitionId || launch.description === undefined
-    || !eligibleTool(tool, child.workflowDefinitionId, launch.description))) return null
+    || !eligibleTool(tool, launch.description))) return null
   const reader = input.projectionReader
   const label = workflowNotificationLabel(tool.input, child.workflowDefinitionId)
   if (await delivered(context, parent.conversationId, childSessionId, tool)) return { kind: "delivered" }
@@ -203,8 +203,8 @@ async function readRecordedResult(context: ChildReconciliationReadContext, tool:
   return recorded
 }
 
-function eligibleTool(tool: ToolExecutionEntry, workflowDefinitionId: string, description: string): boolean {
+function eligibleTool(tool: ToolExecutionEntry, description: string): boolean {
   if (tool.status === "validation_failed") return false
   if (!callsRuntimeInvocationTool(tool)) return false
-  return workflowCallLaunched(tool.input, { workflowDefinitionId, description })
+  return workflowCallLaunched(tool.input, description)
 }

@@ -46,7 +46,7 @@ Not: Ephemeral or inline child conversations, or conversation persistence as a r
 
 ## ARCH-SESSIONS-010: A child owns its own state, and the parent owns only the call
 
-A child session owns the delegated agent's conversation, runs, request evidence, usage, budget, lifecycle, scratch, recovery, and inspection surface. The parent owns only the launching tool call, its eventual result, and the live link that routes control and completion, and it never mirrors child state. Clients inspect a child through the ordinary session views. Inline subagent runs recorded before child sessions existed stay in their original facts and presentation, and Flywheel never migrates them into synthetic sessions or invents history they never retained.
+A child session owns the delegated agent's conversation, runs, request evidence, usage, budget, lifecycle, scratch, recovery, and inspection surface. The parent owns only the launching tool call, its eventual result, and the live link that routes control and completion, and it never mirrors child state. Clients inspect a child through the ordinary session views.
 Because: A parent-owned record cannot give the child independent lifecycle, scratch, recovery, or inspection without duplicating session machinery.
 Not: Rebuilding a child's context from the parent transcript's card output.
 

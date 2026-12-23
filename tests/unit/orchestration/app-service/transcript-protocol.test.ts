@@ -277,7 +277,7 @@ describe("bounded output history protocol", () => {
     })) })
     tree.dispose()
     for (let index = 0; index < toolCount; index += 1) {
-      store.append({ aggregateId: "session:durable-chat", sessionId: "durable-chat", timestamp: index, type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: `read-${index}`, output: `output-${index}` } })
+      store.append({ aggregateId: "session:durable-chat", sessionId: "durable-chat", timestamp: index, type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId: `read-${index}`, output: `output-${index}` } })
     }
     const surface = asAsyncEventReadSurface(store)
     let sourceReads = 0

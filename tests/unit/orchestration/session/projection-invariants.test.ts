@@ -90,7 +90,7 @@ describe("session-metadata-projection invariants", () => {
   test("registry matrix names every authoritative family and gives every leaf a disposition", () => {
     expect(() => assertTolerantReprojectionRegistryComplete()).not.toThrow()
     expect(tolerantReprojectionFixtures.session_metadata.descriptors).toContainEqual({ type: "session.created", version: 6 })
-    expect(tolerantReprojectionFixtures.chat_tree.descriptors).toContainEqual({ type: "chat.entries.appended", version: 1 })
+    expect(tolerantReprojectionFixtures.chat_tree.descriptors).toContainEqual({ type: "chat.entries.appended", version: 3 })
     expect(tolerantReprojectionFixtures.decorations.descriptors).toContainEqual({ type: "tool.result.recorded", version: 3 })
     expect(tolerantReprojectionFixtures.workflow_control.descriptors).toContainEqual({ type: "workflow.control.committed", version: 2 })
     expect(registeredPhaseOneWireTestNames).toHaveLength(11)
@@ -178,9 +178,9 @@ describe("session-metadata-projection invariants", () => {
   test("decorations tool-result-without-tool-use decoration-reader preserves metadata by tool identity", async () => {
     store.append({
       aggregateId: "session:decorated", sessionId: "decorated", type: "tool.result.recorded", version: 3, actor: "flywheel", timestamp: 1,
-      payload: { toolUseId: "missing", outcome: "ok", details: { diff: "sanitized diff", filetype: "typescript" } },
+      payload: { toolUseId: "missing", outcome: "ok", details: { resultAction: "created" } },
     })
-    expect((await readToolResultDisplayMeta(asAsyncEventReadSurface(store), "decorated")).get("missing")).toEqual({ diff: "sanitized diff", filetype: "typescript" })
+    expect((await readToolResultDisplayMeta(asAsyncEventReadSurface(store), "decorated")).get("missing")).toEqual({ resultAction: "created" })
   })
 
   test("folds a mixed history to one result in one catch-up and per-fact catch-ups", async () => {
@@ -291,7 +291,7 @@ function appendEntries(conversationId: string, entries: readonly ChatEntryFixtur
   store.append({
     aggregateId: `conversation:${conversationId}`,
     type: "chat.entries.appended",
-    version: 1,
+    version: 3,
     timestamp: Date.now(),
     actor: "flywheel",
     sessionId: conversationId,
@@ -344,36 +344,11 @@ function leafEntry(id: string, parentId: string | null, targetId: string | null)
 }
 
 describe("conversation-projection invariants", () => {
-  test("salvaged batches share the keyed accumulator and preserve gap chronology and watermark", async () => {
-    const conversationId = "salvaged-fold"
-    appendConversationTreeCreated(conversationId)
-    appendEntries(conversationId, [messageEntry("root", null)])
-    const projection = createConversationTreeProjection(asAsyncEventReadSurface(store), conversationId)
-    const before = await projection.replay()
-    appendEntries(conversationId, [
-      { ...messageEntry("child", "root"), historicalExtra: true },
-      { ...messageEntry("broken", "child"), timestamp: "invalid" },
-      { ...messageEntry("assistant", "child"), message: { kind: "assistant", content: "answer" } },
-    ])
-    const after = await projection.replay()
-    const branch = walkBranchFromLeaf(after.entriesById, after.leafId, () => { throw new Error("unexpected gap") })
-    const transcript = branchVisibleTranscriptEntries(branch, after.degraded)
-    expect(after).not.toBe(before)
-    expect(after.entriesById).toBe(before.entriesById)
-    expect(before.leafId).toBe("root")
-    expect(before.assistantWatermark).toBe(-1)
-    expect(after.leafId).toBe("assistant")
-    expect(after.assistantWatermark).toBe(projection.getPosition())
-    expect(transcript.map((entry) => entry.kind === "degraded" ? entry.sourceEntryId : entry.id)).toEqual(["root", "child", "broken", "assistant"])
-    expect(after.degraded.materialize()[0]).toMatchObject({ ordinal: 1, anchorLeafId: "child", block: { failureClass: "decode_failure" } })
-    expect(after.entriesById.broken).toBeUndefined()
-  })
-
   test("degraded records reach the transcript in fold order without a sort", async () => {
     const conversationId = "degraded-order"
     appendConversationTreeCreated(conversationId)
+    appendEntries(conversationId, [messageEntry("root", null)])
     appendEntries(conversationId, [
-      messageEntry("root", null),
       { ...messageEntry("broken-first", "root"), timestamp: "invalid" },
       { ...messageEntry("broken-second", "root"), timestamp: "invalid" },
     ])
@@ -385,7 +360,7 @@ describe("conversation-projection invariants", () => {
     const branch = walkBranchFromLeaf(state.entriesById, state.leafId, () => { throw new Error("unexpected gap") })
     const transcript = branchVisibleTranscriptEntries(branch, state.degraded)
     expect(transcript.map((entry) => entry.kind === "degraded" ? [entry.event.position, entry.ordinal] : entry.id)).toEqual([
-      "root", [expect.any(Number), 1], [expect.any(Number), 2], [expect.any(Number), expect.any(Number)],
+      "root", [expect.any(Number), 0], [expect.any(Number), 1], [expect.any(Number), expect.any(Number)],
     ])
     const positions = transcript.flatMap((entry) => entry.kind === "degraded" ? [entry.event.position] : [])
     expect(positions[0]).toBe(positions[1])
@@ -401,7 +376,7 @@ describe("conversation-projection invariants", () => {
     const position = projection.getPosition()
     const event = store.append({
       aggregateId: `conversation:${conversationId}`, sessionId: conversationId,
-      type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 1,
+      type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 1,
       payload: {
         conversationId,
         entries: [

@@ -130,7 +130,7 @@ describe("projectFrontendOutputBlock", () => {
   it("ships compact tool rows without their bodies and names modified files as edits", async () => {
     const heavy: ToolEntry = {
       ...child("c0"), name: "bash", presentation: { name: "Bash", detail: "git diff" },
-      content: "x".repeat(20_000), invocationBody: { content: "git diff", filetype: "sh" }, diff: "@@", filetype: "diff",
+      content: "x".repeat(20_000), invocationBody: { content: "git diff", filetype: "sh" }, filetype: "diff",
       contentOmittedLines: 3, invocationBodyOmittedBytes: 9, exitCode: 0,
     }
     const memory: ToolEntry = {

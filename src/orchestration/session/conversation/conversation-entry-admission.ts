@@ -2,7 +2,7 @@ import type { StoredFact } from "../../../infra/substrate/store/event-store-type
 import { InvariantViolation, type InvariantKind } from "../../../infra/guards/invariant.js"
 import type { DegradedBlock } from "../../../infra/substrate/events/output-blocks.js"
 import type { ConversationEntry } from "./conversation-entry-types.js"
-import type { DegradedEntrySource, SalvagedConversationEntry } from "./conversation-facts.js"
+import type { DegradedEntrySource } from "./conversation-facts.js"
 
 /** What the admission of later entries reads of one accepted entry: its
  *  parent, and whether it is a tool result or an assistant message with its
@@ -57,7 +57,7 @@ interface BatchAdmission {
  *  assistant message does not hold. */
 export function admitEntries(
   event: StoredFact,
-  items: readonly (ConversationEntry | SalvagedConversationEntry)[],
+  items: readonly (ConversationEntry | { readonly kind: "degraded"; readonly source: DegradedEntrySource })[],
   linkOf: (id: string) => EntryLink | undefined,
   frontier: AdmissionFrontier,
 ): BatchAdmission {
@@ -68,16 +68,13 @@ export function admitEntries(
   // entry from the fact as stored: a tool-content reference stays a reference.
   const storedEntries = typeof event.payload === "object" && event.payload !== null && "entries" in event.payload && Array.isArray(event.payload.entries) ? event.payload.entries : []
   const admissions: EntryAdmission[] = []
-  for (const [index, item] of items.entries()) {
+  for (const [ordinal, item] of items.entries()) {
     if (item.kind === "degraded") {
       admissions.push({ kind: "degraded", source: item.source, anchorLeafId: leafId, failureClass: "decode_failure" })
       unreadable = true
       continue
     }
-    let entry = item.kind === "entry" ? item.entry : item
-    const ordinal = item.kind === "entry" ? item.ordinal : index
-    if (unreadable) entry = continuedAfterUnreadable(entry, link, leafId)
-    entry = displayOnlyHistoricalFinalizedResult(entry, link)
+    const entry = unreadable ? continuedAfterUnreadable(item, link, leafId) : item
     if (isDisconnected(entry, link) || link(entry.id) || isOrphanToolResult(entry, link, event)) {
       admissions.push({ kind: "degraded", source: { ordinal, sourceEntryId: entry.id, ...(entry.parentId ? { sourceParentId: entry.parentId } : {}), raw: storedEntries[ordinal] }, anchorLeafId: leafId, failureClass: "structural_violation" })
       continue
@@ -113,18 +110,6 @@ function answeredAssistant(entry: ConversationEntry, link: LinkLookup): EntryLin
   return parent?.kind === "assistant" ? parent : undefined
 }
 
-function displayOnlyHistoricalFinalizedResult(entry: ConversationEntry, link: LinkLookup): ConversationEntry {
-  if (entry.kind !== "message" || entry.message.kind !== "toolResult" || !entry.id.startsWith("ftr-")) return entry
-  const toolUseIds = answeredAssistant(entry, link)?.toolUseIds
-  if (toolUseIds === undefined || toolUseIds.includes(entry.message.toolUseId)) return entry
-  // Event 13001163 established that finalized-result recovery before
-  // 2026-09-19 could append a stale checkpoint beneath another call's
-  // assistant. Preserve immutable history for display, but exclude that
-  // deterministic derivative from model context.
-  // Remove this rule after support for stores written before that date ends.
-  return { ...entry, displayOnly: true }
-}
-
 function isDisconnected(entry: ConversationEntry, link: LinkLookup): boolean {
   return (entry.parentId !== null && !link(entry.parentId))
     || (entry.kind === "leaf" && entry.targetId !== null && !link(entry.targetId))
@@ -135,6 +120,8 @@ function isOrphanToolResult(entry: ConversationEntry, link: LinkLookup, event: S
   const toolUseIds = answeredAssistant(entry, link)?.toolUseIds
   if (toolUseIds === undefined || toolUseIds.length === 0) return true
   if (!toolUseIds.includes(entry.message.toolUseId)) {
+    // A fork copies a recovered result that an early build stored below
+    // another call's message, with the mark that keeps it from the model.
     if (entry.displayOnly === true && entry.id.startsWith("ftr-")) return false
     throw chatTreeViolation(event, "orphan-event", `tool result ${entry.message.toolUseId} conflicts with preceding tool identity`)
   }

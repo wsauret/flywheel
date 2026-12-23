@@ -34,10 +34,6 @@ export interface ToolResultDisplayMetaCatchUp {
   /** Latest tool-execution fact position read from this session, or zero. */
   readonly position: number
   readonly sources: ReadonlyMap<string, ToolDisplaySource>
-  /** The `subagent` calls whose input names each session link, in the order
-   *  of their first fact, so a reader of a child's cards never enumerates
-   *  every call. */
-  readonly subagentTargets: ReadonlyMap<string, readonly string[]>
   /** Command identities only. Reading a notice never resolves the command's output. */
   readonly watchCommands: ReadonlyMap<string, WatchCommand>
   /** Commands a runner must still patch even outside its display tail. */
@@ -286,8 +282,9 @@ interface ToolSourceIndex {
  *  a change to what a source holds, to row order, or to how a call's
  *  visibility or canonical name derives from its input fact needs a new
  *  version. 7: the manifest names unsettled person commands. 8: a person
- *  command's output digest keeps the output's tail. */
-const TOOL_SOURCE_PAGES_VERSION = 8
+ *  command's output digest keeps the output's tail. 9: the calls that name a
+ *  subagent's session are no longer held. */
+const TOOL_SOURCE_PAGES_VERSION = 9
 
 interface ViewTables {
   readonly sources: Pick<ReadonlyMap<string, ToolDisplaySource>, "get">
@@ -310,7 +307,6 @@ interface SourceManifest {
 function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: string, pages?: ProjectionPages, invalidate = () => {}): ToolSourceIndex {
   const open = <T>(name: string) => toolSourceTable(pages?.map<T>(name), invalidate)
   const sources = open<ToolDisplaySource>("sources")
-  const subagentTargets = open<readonly string[]>("agent-targets")
   const watchCommands = open<WatchCommand>("watches")
   const parents = open<ToolSpan>("parents")
   const branches = open<readonly ToolSpan[]>("branches")
@@ -424,7 +420,6 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
     return {
       position,
       sources: capturedSources,
-      subagentTargets: subagentTargets.publish(),
       watchCommands: watchCommands.publish(),
       pendingPersonShellIds,
       get childrenByParent() {
@@ -526,11 +521,6 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
           parentViews.delete(viewed)
         }
         sources.set(toolUseId, source)
-        const target = "toolName" in initial && initial.toolName === "subagent" && "input" in fact.payload ? fact.payload.input?.session_id : undefined
-        if (typeof target === "string") {
-          const linkUri = `flywheel://session/${target}`
-          subagentTargets.set(linkUri, [...subagentTargets.get(linkUri) ?? [], toolUseId])
-        }
         // Only a newly placed call advances the header. A late result can
         // refine that row, but never moves an earlier call to the front.
         if (previous?.order === undefined && source.order !== undefined) {
@@ -651,7 +641,7 @@ function applyToolResultMetaEvents(
       toolResultMeta.set(fact.payload.toolUseId, {
         ...previous,
         executionOutput: fact.payload.output,
-        ...(fact.version === 3 && fact.payload.mutationEvidence !== undefined ? { mutationEvidence: fact.payload.mutationEvidence } : {}),
+        ...(fact.payload.mutationEvidence !== undefined ? { mutationEvidence: fact.payload.mutationEvidence } : {}),
       })
       continue
     }

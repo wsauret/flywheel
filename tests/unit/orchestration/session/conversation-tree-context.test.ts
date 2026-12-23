@@ -242,14 +242,14 @@ describe("buildSessionContext", () => {
     };
     const suffixOne = message("33333333", "44444444", "user", "source suffix one");
     const suffixTwo = message("44444444", "55555555", "user", "source suffix two");
-    const compacted = compaction("55555555", "66666666", "33333333", [{ kind: "user", content: "retained one" }, { kind: "user", content: "retained two" }]);
+    const compacted = compaction("55555555", "66666666", "33333333");
     const afterOne = message("66666666", "77777777", "user", "after compaction one");
     const afterTwo = message("77777777", "88888888", "user", "after compaction two");
     const fullBranch = [old, call, source, suffixOne, suffixTwo, compacted, afterOne, afterTwo];
 
     await storage.appendEntries(fullBranch);
     expect((await storage.getContextPathToRoot("88888888")).map((entry) => entry.id)).toEqual(["33333333", "44444444", "55555555", "66666666", "77777777", "88888888"]);
-    const expected = ["retained one", "retained two", "compressed earlier turns", "source suffix one", "source suffix two", "after compaction one", "after compaction two"];
+    const expected = ["source suffix one", "source suffix two", "after compaction one", "after compaction two"];
     expect((await tree.buildContext()).messages.map((m) => m.content)).toEqual(expected);
     expect(buildSessionContext(fullBranch).messages.map((m) => m.content)).toEqual(expected);
     await tree.dispose();
@@ -257,11 +257,11 @@ describe("buildSessionContext", () => {
 
   it("omits the source suffix when sourceLeafId is the compaction parent", () => {
     const source = message(null, "11111111", "user", "source summarized");
-    const compacted = compaction("11111111", "22222222", "11111111", [{ kind: "user", content: "retained user" }]);
+    const compacted = compaction("11111111", "22222222", "11111111");
     const after = message("22222222", "33333333", "user", "after compaction");
 
     const ctx = buildSessionContext([source, compacted, after]);
-    expect(ctx.messages.map((m) => (typeof m.content === "string" ? m.content : ""))).toEqual(["retained user", "compressed earlier turns", "after compaction"]);
+    expect(ctx.messages.map((m) => (typeof m.content === "string" ? m.content : ""))).toEqual(["after compaction"]);
   });
 
 });
@@ -274,7 +274,7 @@ describe("unreadable history gaps", () => {
     const padding = "x".repeat(1000);
     const newer = Array.from({ length: k }, (_, index) => ({ kind: "future", id: `newer${index}`, parentId: null, padding }));
     const unknownKinds = [{ kind: "future", id: "v1a", parentId: null }, { kind: "future", id: "v1b", parentId: "v1a" }];
-    for (const [version, entries] of [[9, newer], [1, unknownKinds]] as const) {
+    for (const [version, entries] of [[9, newer], [3, unknownKinds]] as const) {
       store.append({
         aggregateId: `conversation:${conversationId}`, sessionId, type: "chat.entries.appended",
         version, actor: "flywheel", timestamp: Date.now(), payload: { conversationId, entries },
@@ -284,7 +284,7 @@ describe("unreadable history gaps", () => {
     const gaps = (await tree.buildContext()).messages.slice(1).map((entry) => String(entry.content));
     expect(gaps).toHaveLength(k + unknownKinds.length);
     for (const [index, entry] of [...newer, ...unknownKinds].entries()) {
-      expect(gaps[index]).toMatch(new RegExp(`^<conversationHistoryGap provenance="degraded" position="\\d+" version="${index < k ? 9 : 1}" type="chat.entries.appended" entry="${entry.id}">`));
+      expect(gaps[index]).toMatch(new RegExp(`^<conversationHistoryGap provenance="degraded" position="\\d+" version="${index < k ? 9 : 3}" type="chat.entries.appended" entry="${entry.id}">`));
       expect(gaps[index]).toEndWith(`>${JSON.stringify(entry)}</conversationHistoryGap>`);
     }
     // Linear in the batch: the k gaps together cost about one copy of the batch, not k copies.
@@ -430,34 +430,6 @@ describe("context cache", () => {
 
 });
 
-describe("review notice entries", () => {
-  it("converts a persisted review notice to a content-only system message", () => {
-    const ask = message(null, "11111111", "user", "ask");
-    const notice: ConversationEntry = {
-      kind: "message",
-      id: "22222222",
-      parentId: "11111111",
-      timestamp: nextTimestamp(),
-      message: {
-        kind: "system",
-        content: "Updated skill: `provider-quirks`.",
-        reviewMutations: [{ name: "provider-quirks", action: "patched", reach: "project" }],
-      },
-    };
-    const next = message("22222222", "33333333", "user", "next");
-
-    const ctx = buildSessionContext([ask, notice, next]);
-
-    // The evidence is durable and display-only: the provider sees the summary
-    // text and nothing else.
-    expect(ctx.messages).toEqual([
-      { kind: "user", content: "ask" },
-      { kind: "system", content: "Updated skill: `provider-quirks`." },
-      { kind: "user", content: "next" },
-    ]);
-  });
-});
-
 describe("large tree reconstruction", () => {
   it("opens and walks a large tree without repeated full-file scans", async () => {
     const storage = await openStorage();
@@ -486,6 +458,6 @@ describe("large tree reconstruction", () => {
 describe("buildSessionContext — missing compaction source", () => {
   it("throws when the compaction's sourceLeafId is missing from the branch", () => {
     const m1 = message(null, "11111111", "user", "kept-but-spliced-out");
-    expect(() => buildSessionContext([m1, compaction("11111111", "22222222", "99999999", [], "earlier turns")])).toThrow(/not in the active branch/i);
+    expect(() => buildSessionContext([m1, compaction("11111111", "22222222", "99999999")])).toThrow(/not in the active branch/i);
   });
 });

@@ -40,7 +40,7 @@ export function workflowMemberDelivery(member: {
       // that continues reads it (PI-MODEL-063).
       if (input.producer?.kind !== "session" && member.continueNow()) return { status: "delivered", startsTurn: true }
     }
-    if (outcome.status === "held" && outcome.reason === "interrupted" && input.producer?.kind === "session" && input.producer.envelope?.relation === "parent" && await handBack(() => member.input.resumeFromParent()) === true) {
+    if (outcome.status === "held" && outcome.reason === "interrupted" && input.producer?.kind === "session" && input.producer.envelope.relation === "parent" && await handBack(() => member.input.resumeFromParent()) === true) {
       return { status: "delivered", startsTurn: true }
     }
     return outcome

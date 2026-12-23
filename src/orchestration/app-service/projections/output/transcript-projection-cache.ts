@@ -1,6 +1,6 @@
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
 import { createSessionToolSummaryReader } from "../../../session/runtime-facts/module-tool-history.js"
-import type { SessionToolHistoryReader, SessionToolHistorySnapshot, ToolHistorySummaries, ToolHistorySummary } from "../../../module-contract/module-seams.js"
+import type { SessionToolHistoryReader, SessionToolHistorySnapshot, ToolHistorySummary } from "../../../module-contract/module-seams.js"
 import {
   SessionTranscriptProjection,
   type SessionTranscriptProjectionOptions,
@@ -8,7 +8,7 @@ import {
   type SessionTranscriptReadView,
 } from "../../../session/conversation/transcript/transcript-projection.js"
 import type { IndexedTranscript } from "../../../session/conversation/transcript/branch-history-builder.js"
-import { createToolResultDisplayMetaCursorReader, type IndexedGroupChildren, type ToolDisplaySource, type ToolResultDisplayMetaCatchUp, type ToolResultDisplayMetaCursorReader, type ToolChildRenderContext } from "../../../session/conversation/transcript/tool-result-meta.js"
+import { createToolResultDisplayMetaCursorReader, type IndexedGroupChildren, type ToolResultDisplayMetaCatchUp, type ToolResultDisplayMetaCursorReader, type ToolChildRenderContext } from "../../../session/conversation/transcript/tool-result-meta.js"
 import type { SessionEntry } from "../../../session-store/types.js"
 import { runsWorkflowClock } from "../../../session-store/activity.js"
 import { createAgentInputCursorReader, type AgentInputCursorReader } from "../../../session/agent-input/agent-input-projection.js"
@@ -17,11 +17,9 @@ import { singleLine } from "../../../../infra/substrate/output/tools/detail-help
 import { sessionDisplayName, type Session } from "../../../session/metadata/schemas.js"
 import { createChildExecutionCwdReader, readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
 import { projectToolUse, runFigures } from "../../../session/conversation/transcript/conversation-block-projection.js"
-import { rawToolUseId } from "../../../../protocol/transcript/block-identity.js"
 import { newestCall } from "../../../../infra/substrate/output/newest-call.js"
 import { readSessionDurationsFromReader, type SessionDurationProjectionState } from "../../../session/runtime-facts/session-duration-projection.js"
 import { createMicrotaskBatch, type MicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
-import { assignSubagentCard, ownSubagentCard, type OrderedSubagentCall, type SubagentCardAssignment, type SubagentCardCall } from "../../../session/conversation/transcript/subagent-card-ownership.js"
 import { releaseConversationTreeProjection } from "../../../session/conversation/conversation-projection.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -155,10 +153,6 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
   const idleTtlMs = deps.idleTtlMs ?? IDLE_TTL_MS
   const createProjection = deps.createProjection ?? ((options) => new SessionTranscriptProjection(options))
   const residents = new Map<string, ResidentSession>()
-  /** The card fields of each subagent call, keyed by its source. A replay
-   *  replaces the source of every tool that gained a fact, so an unchanged
-   *  call is read from the store once, not on every live update. */
-  const subagentCalls = new WeakMap<ToolDisplaySource, SubagentCardCall | Promise<SubagentCardCall>>()
   let disposePromise: Promise<void> | null = null
   let idleTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -390,53 +384,6 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     return indexed
   }
 
-  /** The card fields of a `subagent` call, read from the store once per source. */
-  function subagentCall(meta: ToolResultDisplayMetaCatchUp, source: ToolDisplaySource): Promise<SubagentCardCall> | SubagentCardCall {
-    return memoizeSuccess(subagentCalls, source, async () => {
-      const tool = (await meta.readChild(source)).tool
-      return {
-        cardId: source.toolUseId,
-        toolUseId: source.toolUseId,
-        kind: tool.input?.kind,
-        ...(typeof tool.input?.session_id === "string" ? { target: `flywheel://session/${tool.input.session_id}` } : {}),
-        accepted: tool.status === "completed",
-      }
-    })
-  }
-
-  /** The assignment of the card of `subagent` call `toolUseId`. It reads that
-   *  call and the calls of the session that its run or its input names,
-   *  never another card's. Calls are in the order of their first fact: a
-   *  call that names a session follows the dispatch that began it. */
-  async function subagentAssignment(meta: ToolResultDisplayMetaCatchUp, summaries: ToolHistorySummaries, toolUseId: string): Promise<SubagentCardAssignment | undefined> {
-    const subagentSource = (id: string) => {
-      const source = meta.sources.get(id)
-      return source?.toolName === "subagent" ? source : undefined
-    }
-    const own = subagentSource(toolUseId)
-    if (!own) return undefined
-    const { target } = await subagentCall(meta, own)
-    const linkUri = summaries.get(toolUseId)?.linkUri ?? target
-    const ids = new Set([toolUseId])
-    if (linkUri !== undefined) {
-      for (const id of meta.subagentTargets.get(linkUri) ?? []) ids.add(id)
-      // The dispatch that began the session links it without naming it.
-      const dispatch = target === undefined ? undefined : summaries.linking(linkUri).first
-      if (dispatch) ids.add(dispatch.toolUseId)
-    }
-    const calls = new Map(await Promise.all([...ids].flatMap((id) => {
-      const source = subagentSource(id)
-      // SAFETY: a registered source has at least one position.
-      return source ? [Promise.resolve(subagentCall(meta, source)).then((call): [string, OrderedSubagentCall] => [id, { ...call, order: source.positions[0]! }])] : []
-    })))
-    const cardsOf = (id: string) => {
-      const call = calls.get(id)
-      return call ? [call] : []
-    }
-    const [call] = cardsOf(toolUseId)
-    return call && assignSubagentCard(call, { cardsOf, targeting: (link) => (meta.subagentTargets.get(link) ?? []).flatMap(cardsOf) }, summaries)
-  }
-
   /** A row that names another session, a message by its sender or a message
    *  call by its recipient, names it by the session's title now, the name
    *  every other surface shows. The row was built with the name recorded at
@@ -497,31 +444,26 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
    *  names the sessions it reads by their titles. A running subagent card
    *  names its newest call as it reads it, so each name is read once. */
   async function projectBlock(sessionId: string, block: AnyBlock, unit: ProjectionUnit): Promise<AnyBlock> {
-    if (block.kind !== "agentGroup" && !(block.kind === "tool" && block.name === "subagent")) return nameSessions(unit, block)
+    if (block.kind !== "agentGroup") return nameSessions(unit, block)
     const { resident, toolSummaries: toolSummarySnapshot, toolMeta: meta } = await unit.snapshot()
     const summaries = toolSummarySnapshot.summaries
-    const toolUseId = block.kind === "agentGroup" ? block.toolUseId : rawToolUseId(block.id)
+    const { toolUseId } = block
     let group: AnyBlock = block
     const source = meta.sources.get(toolUseId)
-    const [tool, assignment] = await Promise.all([
-      source ? meta.readChild(source).then((child) => child.tool) : undefined,
-      subagentAssignment(meta, toolSummarySnapshot.summaries, toolUseId),
-    ])
-    const input = tool?.input
+    const subagentRun = source?.toolName === "subagent" ? summaries.get(toolUseId) : undefined
+    const input = source && subagentRun ? (await meta.readChild(source)).tool.input : undefined
     // A workflow's launch is acknowledged at once, and no runtime event tells
     // the parent's builder what the workflow does next. The card states the
     // workflow's own state from its summary whatever state its stored copy
     // holds: a Resume continues a run whose copy settled as failed or
     // stopped, and only the summary reads the run as it is now.
-    const workflowRun = block.kind === "agentGroup" && block.containerKind === "workflow" ? summaries.get(toolUseId) : undefined
-    const run = assignment?.run ?? workflowRun
-    if (block.kind === "tool" && (!assignment || !input)) return nameSessions(unit, block)
-    if (assignment && input) {
+    const workflowRun = block.containerKind === "workflow" ? summaries.get(toolUseId) : undefined
+    const run = subagentRun ?? workflowRun
+    if (subagentRun && input) {
       // The card states the figures its run's history measures.
-      const measured = await toolSummarySnapshot.measure(assignment.run)
-      const projected = projectToolUse({ type: "tool_use", id: toolUseId, name: "subagent", input }, block.id, block.timestamp, resident.executionCwd, measured, undefined, undefined)
-      group = projected.kind === "agentGroup" ? ownSubagentCard(projected, assignment) : projected
-    } else if (block.kind === "agentGroup" && workflowRun) {
+      const measured = await toolSummarySnapshot.measure(subagentRun)
+      group = projectToolUse({ type: "tool_use", id: toolUseId, name: "subagent", input }, block.id, block.timestamp, resident.executionCwd, measured, undefined, undefined)
+    } else if (workflowRun) {
       const live = workflowRun.memberSessionIds?.some(id => {
         const entry = deps.sessionStore.get(id)
         return entry !== undefined && runsWorkflowClock(entry)

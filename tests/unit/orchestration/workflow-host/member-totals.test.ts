@@ -66,8 +66,8 @@ function workflowsWithActivity(interleave: boolean) {
   const workflows = { wf: ["a0", "a1"], "wf-tool": ["t0", "t1"], "wf-usage": ["u0", "u1"] }
   const members = Object.entries(workflows).flatMap(([workflowId, ids]) => ids.map((id) => ({ id, workflowId })))
   for (const { id, workflowId } of members) append(store, memberCreated(id, workflowId, "chat"))
-  const fact = (id: string, type: string, payload: StoredFact["payload"], timestamp = 1) => () => store.append({ aggregateId: `session:${id}`, sessionId: id, type, version: 1, actor: type === "session.duration.recorded" ? "flywheel" : "agent", timestamp, payload })
-  const call = (id: string, toolUseId: string) => fact(id, "tool.input.completed", { toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false })
+  const fact = (id: string, type: string, payload: StoredFact["payload"], timestamp = 1) => () => store.append({ aggregateId: `session:${id}`, sessionId: id, type, version: type === "tool.input.completed" ? 2 : 1, actor: type === "session.duration.recorded" ? "flywheel" : "agent", timestamp, payload })
+  const call = (id: string, toolUseId: string) => fact(id, "tool.input.completed", { toolUseId, providerCallId: toolUseId, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false })
   const steps = members.map(({ id }, index) => [
     () => append(store, usageFact(0, id, `${id}-first`, index + 1)),
     call(id, `${id}-call`),
@@ -279,8 +279,8 @@ describe("readWorkflowUsage", () => {
     try {
       append(store, createdFact(0, "outsider", "subagent", "chat"))
       const call = (sessionId: string, toolUseId: string) => store.append({
-        aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: 2,
-        payload: { toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+        aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: 2,
+        payload: { toolUseId, providerCallId: toolUseId, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
       })
       const duration = (sessionId: string, accumulatedActiveMs: number) => store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "session.duration.recorded", version: 1, actor: "flywheel", timestamp: 3, payload: { accumulatedActiveMs } })
       const advanced = asAsyncEventReadSurface(store)
@@ -326,8 +326,8 @@ describe("readWorkflowUsage", () => {
     try {
       const reader = asAsyncEventReadSurface(store)
       const call = (toolUseId: string, payload: { readonly executionMode?: string } = {}) => store.append({
-        aggregateId: "session:m0", sessionId: "m0", type: "tool.input.completed", version: 1, actor: "agent", timestamp: 1,
-        payload: { toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, ...payload },
+        aggregateId: "session:m0", sessionId: "m0", type: "tool.input.completed", version: 2, actor: "agent", timestamp: 1,
+        payload: { toolUseId, providerCallId: toolUseId, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, ...payload },
       })
       call("first")
       expect((await readWorkflowMemberTotals(reader, "wf")).toolCount).toBe(1)

@@ -96,8 +96,7 @@ describe("yield placeholder calls", () => {
     }
   });
 
-  test("applies to the bash tool, including a recorded exec call, and to no other tool", () => {
-    expect(isYieldPlaceholderToolCall({ id: "tc", name: "exec", input: { command: "echo waiting" } }, true)).toBe(true);
+  test("applies to the bash tool and to no other tool", () => {
     expect(isYieldPlaceholderToolCall({ id: "tc", name: "read", input: { command: "echo waiting" } }, true)).toBe(false);
     expect(isYieldPlaceholderToolCall({ id: "tc", name: "bash", input: {} }, true)).toBe(false);
   });

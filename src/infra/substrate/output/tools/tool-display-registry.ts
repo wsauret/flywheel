@@ -39,12 +39,11 @@ import { webDisplay } from "./displays/web.js";
 import { workflowDisplay } from "./displays/workflow.js";
 import { skillDisplay } from "./displays/skill.js";
 import { memoryDisplay } from "./displays/memory.js";
-import { sessionNoteDisplays } from "./displays/session-note.js";
+import { checkpointDisplays } from "./displays/checkpoint.js";
 import { skillManageDisplay } from "./displays/skill-manage.js";
 import { subagentDisplay } from "./displays/subagent.js";
 import { writeDisplay } from "./displays/write.js";
 import { handoffDisplay } from "./displays/handoff.js";
-import { historicalBackgroundDisplay } from "./displays/background.js";
 import { processDisplay } from "./displays/process.js";
 import { listSessionsDisplay, messageSessionDisplay } from "./displays/message-session.js";
 import { modelsDisplay } from "./displays/models.js";
@@ -78,9 +77,8 @@ const BUILT_IN: readonly ToolDisplay[] = [
   skillDisplay,
   skillManageDisplay,
   memoryDisplay,
-  ...sessionNoteDisplays,
+  ...checkpointDisplays,
   askUserDisplay,
-  historicalBackgroundDisplay,
   processDisplay,
   messageSessionDisplay,
   listSessionsDisplay,
@@ -127,8 +125,7 @@ export function declaredMutationField(toolName: string, input: unknown): { reado
 /** Whether a call is transcript-hidden plumbing. Live, streamed, and
  *  reopened rows all decide it here. */
 export function isHiddenFromTranscript(display: ToolDisplay, input: unknown): boolean {
-  const hidden = display.hiddenFromTranscript;
-  return typeof hidden === "function" ? hidden(isRecord(input) ? input : {}) : hidden === true;
+  return display.hiddenFromTranscript?.(isRecord(input) ? input : {}) === true;
 }
 
 /** The row field that states the session a call addresses. Live, streamed,

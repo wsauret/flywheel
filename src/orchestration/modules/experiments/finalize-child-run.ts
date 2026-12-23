@@ -413,7 +413,7 @@ async function reviewFindings(deps: FinalizeChildRunDeps, brief: string): Promis
     // The stored statuses `stopped` (a person's) and `cancelled` (an agent's)
     // are both a Cancel, so the agent reads one word for them.
     const canceled = (run: ChildSessionRun) => run.status === "stopped" || run.status === "cancelled"
-    const states = unfinished.map((run) => `${run.childSessionId ?? run.childRunId} (status ${canceled(run) ? "canceled" : run.status})`).join(", ")
+    const states = unfinished.map((run) => `${run.childSessionId} (status ${canceled(run) ? "canceled" : run.status})`).join(", ")
     const guidance = unfinished.some(canceled)
       ? "A canceled auditor is final and blocks finalization: stop and report it."
       : "Wait for a running auditor or resume a non-final one."

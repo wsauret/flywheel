@@ -51,15 +51,6 @@ function stored(facts: readonly SubagentRunFact[], sessionId = CHILD): StoredFac
 
 describe("child_run.created", () => {
   const temporary = temporaryDirectories()
-  function upgraded(rows: StoredFact[]) {
-    const dbFile = join(temporary("child-upgrade-"), "events.sqlite")
-    const store = createSqliteEventStore(dbFile)
-    try {
-      store.appendBatch(rows)
-      expect(migrateRunRecords(dbFile)).toEqual({ repaired: rows.length })
-      return loadSubagentRunsFromEvents(store.read({ sessionId: CHILD }))
-    } finally { store.close() }
-  }
 
   test("a damaged run cannot acquire a Resume budget from a later format", () => {
     const dbFile = join(temporary("invalid-run-"), "events.sqlite")
@@ -87,46 +78,15 @@ describe("child_run.created", () => {
     } finally { store.close() }
   })
 
-  test("reads a run that names the retired Claude subscription module as one that names the Agent SDK provider once", () => {
-    const fact = created()
-    if (fact.type !== "child_run.created" || fact.version !== 4) throw new Error("Expected a current child run")
-    const recorded = ["subagents", "provider-claude-subscription", "provider-claude-agent-sdk"]
-    const [row] = stored([fact])
-    const runs = upgraded([{
-      ...row!,
-      version: 3,
-      payload: {
-        ...fact.payload,
-        capabilityGrant: { ...fact.payload.capabilityGrant, required: ["provider-claude-subscription"], capabilities: recorded, moduleIds: recorded },
-        admittedModuleIds: ["provider-claude-subscription", "subagents"],
-      },
-    }])
-
-    expect(runs).toHaveLength(1)
-    expect(runs[0]?.capabilityGrant).toMatchObject({
-      required: ["provider-claude-agent-sdk"],
-      capabilities: ["provider-claude-agent-sdk", "subagents"],
-      moduleIds: ["provider-claude-agent-sdk", "subagents"],
-    })
-    expect(runs[0]?.admittedModuleIds).toEqual(["provider-claude-agent-sdk", "subagents"])
-  })
-
-  test.each([["adhoc-workflows"], ["adhoc-workflows", "workflows"]])("reads stored workflow module ids %j as Workflows once", (...recorded) => {
-    const fact = created()
-    if (fact.type !== "child_run.created" || fact.version !== 4) throw new Error("Expected a current child run")
-    const [row] = stored([fact])
-    const runs = upgraded([{
-      ...row!,
-      version: 3,
-      payload: {
-        ...fact.payload,
-        capabilityGrant: { ...fact.payload.capabilityGrant, required: recorded, capabilities: recorded, moduleIds: recorded },
-        admittedModuleIds: recorded,
-      },
-    }])
-    expect(runs).toHaveLength(1)
-    expect(runs[0]?.capabilityGrant).toMatchObject({ required: ["workflows"], capabilities: ["workflows"], moduleIds: ["workflows"] })
-    expect(runs[0]?.admittedModuleIds).toEqual(["workflows"])
+  test("a run of version 3 becomes the current version with its recorded payload", () => {
+    const dbFile = join(temporary("child-upgrade-"), "events.sqlite")
+    const store = createSqliteEventStore(dbFile)
+    try {
+      const [run] = stored([created()])
+      store.appendBatch([{ ...run!, version: 3 }])
+      expect(migrateRunRecords(dbFile)).toEqual({ repaired: 1 })
+      expect(store.read({ sessionId: CHILD })[0]).toMatchObject({ version: 4, payload: run!.payload })
+    } finally { store.close() }
   })
 })
 
@@ -141,7 +101,7 @@ describe("subagent.paused", () => {
     const start = selected ? created() : created({})
     const paused = loadSubagentRunsFromEvents(stored([start, buildSubagentPaused({ childRunId: "run-1", pausedBy: "runtime" })]))
     expect(paused).toHaveLength(1)
-    expect(paused[0]).toMatchObject({ status: "paused", pausedBy: "runtime", pausedAt: 1001, pauseEventId: "e-2", parentToolCallId: "tool-1" })
+    expect(paused[0]).toMatchObject({ status: "paused", pausedBy: "runtime", pausedAt: 1001, pauseEventId: "e-2", toolUseId: "tool-1" })
     expect(paused[0]?.model).toBe(selected ? "test-model" : undefined)
 
     const resumed = loadSubagentRunsFromEvents(stored([
@@ -191,7 +151,7 @@ describe("subagent.paused", () => {
     const timestamp = "2026-09-25T00:00:00.000Z"
     const exitTurnEnd: StoredFact = {
       id: "c-1", position: 3, seq: 0, aggregateId: "conversation:child-conversation", sessionId: CHILD, timestamp: 1001, actor: "flywheel",
-      type: "chat.entries.appended", version: 1,
+      type: "chat.entries.appended", version: 3,
       payload: { conversationId: "child-conversation", entries: [
         { kind: "message", id: "u-1", parentId: null, timestamp, message: { kind: "user", content: "investigate" } },
         { kind: "message", id: turnEndEntryId(interruptedTurnEnd("exit"), "k"), parentId: "u-1", timestamp, message: { kind: "user", content: interruptedTurnMessage("exit", true), origin: "system" } },
@@ -206,7 +166,7 @@ describe("subagent.paused", () => {
     // the cut, and the card says the person interrupted it.
     const personTurnEnd: StoredFact = {
       id: "c-2", position: 5, seq: 1, aggregateId: "conversation:child-conversation", sessionId: CHILD, timestamp: 1002, actor: "flywheel",
-      type: "chat.entries.appended", version: 1,
+      type: "chat.entries.appended", version: 3,
       payload: { conversationId: "child-conversation", entries: [
         { kind: "message", id: turnEndEntryId(interruptedTurnEnd("person"), "k2"), parentId: turnEndEntryId(interruptedTurnEnd("exit"), "k"), timestamp, message: { kind: "user", content: interruptedTurnMessage("person", false), origin: "system" } },
       ] },

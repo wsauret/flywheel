@@ -45,7 +45,7 @@ import { sessionsWrittenBy, type ProjectStateControlOperation, type ProjectState
 import type { WorkerSelf } from "../../../../infra/process/workers/bun-worker-rpc.js"
 import { CAPACITY_WAIT_IN_FLIGHT_KIND } from "../../../session/control/capacity-wait-cell.js"
 import { projectStateFactReferences, readProjectStateContent } from "./project-state-content.js"
-import { createMutationEvidenceRecovery } from "../../../session/history/mutation-evidence-recovery.js"
+import { boundedEvidenceReader, boundFact } from "../../../session/history/bounded-evidence.js"
 
 interface QueueEntry {
   readonly queuedAt: number
@@ -208,13 +208,7 @@ export interface ProjectStateServicePorts {
 
 /** Owns admitted operations and closes its injected state ports only after they settle. */
 export function createProjectStateService(ports: ProjectStateServicePorts) {
-  const recovery = createMutationEvidenceRecovery(asAsyncEventReadSurface(ports.reader), {
-    stageSessionContentNodes: async (sessionId, nodes) => {
-      const result = await ports.appendWriteItem({ sessionId, events: [], sessionContentNodes: nodes })
-      if (result.kind !== "stored") throw new Error("Historical evidence staging conflicted")
-    },
-  })
-  let storedNotifications = Promise.resolve()
+  const evidenceReader = boundedEvidenceReader(asAsyncEventReadSurface(ports.reader))
   const log = Log.create({ service: "project-state-worker" })
   const notificationFailures = coalesceRepeats<{ readonly error: string }>({
     windowMs: 60_000,
@@ -232,14 +226,7 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
       if (ids.size) ports.notifySessionChange({ kind: "changed", sessionIds: [...ids] })
     }
     if (result.kind !== "stored") return result
-    const events = await recovery.normalizeFacts(result.events)
-    // normalizeFacts preserves the input order and length, and returns a fact
-    // it leaves unchanged as the same object.
-    const receipts = events.map((event, index) => {
-      if (event instanceof Error) throw event
-      return event === result.events[index] ? { id: event.id, position: event.position, seq: event.seq } : event
-    })
-    return { kind: "stored", receipts }
+    return { kind: "stored", receipts: result.events.map(({ id, position, seq }) => ({ id, position, seq })) }
   }
   const { reader } = ports
   const generations = new Map<string, number>()
@@ -247,28 +234,17 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
   const pendingRecovery = new Map<string, number>()
   const unsubscribeSessions = ports.sessions.subscribe(ports.notifySessionChange)
   const unsubscribeStored = ports.onStored((events) => {
-    storedNotifications = storedNotifications.then(async () => {
-      let normalized: Awaited<ReturnType<typeof recovery.normalizeFacts>>
-      try {
-        normalized = await recovery.normalizeFacts(events)
-      } catch {
-        // A failed historical conversion must not publish its original bytes
-        // or poison later commit notifications. The requesting read/write
-        // still reports the staging failure through its ordinary error arm.
-        ports.notifyStored(events.map(event => degradedStoredFact(event, "Mutation evidence could not be staged")))
-        return
-      }
+    try {
       // Stored notifications have no error arm. A small invalid family view
       // enters each subscriber's existing family-degraded path.
-      // SAFETY: normalizeFacts preserves the dense input array's order and length.
-      ports.notifyStored(normalized.map((fact, index) => fact instanceof CorruptEventRowError
-        ? degradedStoredFact(events[index]!, "Mutation evidence is unavailable")
-        : fact))
-    }).catch((error: unknown) => {
-      // Every response waits on this chain, so one failed notification must
-      // not fail every later response.
+      ports.notifyStored(events.map((event) => {
+        const fact = boundFact(event)
+        return fact instanceof CorruptEventRowError ? degradedStoredFact(event, "Mutation evidence is unavailable") : fact
+      }))
+    } catch (error) {
+      // The commit stands, so its notification must not fail the append.
       notificationFailures.observe("notify", { error: errorMessage(error) })
-    })
+    }
     // Child reconciliation commits lifecycle and parent delivery in one batch,
     // outside manager commands. Publish its committed lifecycle to both clients.
     const sessionIds = [...new Set(events
@@ -276,14 +252,9 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
       .map((event) => event.sessionId))]
     if (sessionIds.length > 0) ports.notifySessionChange({ kind: "changed", sessionIds })
   })
-  // Capture the head before joining notifications. A readiness response can
-  // run beside an unrelated request whose later commits are not in this join.
-  async function acknowledge(result: ProjectStateResult): Promise<ProjectStateServed> {
-    const head = reader.currentPosition()
-    await storedNotifications
-    return { result, head }
-  }
-  const scheduler = createProjectStateScheduler(async (operation) => acknowledge(await serve(operation)))
+  // The store notifies in the same synchronous turn as its commit, so a
+  // response's head never passes a notification that is still unsent.
+  const scheduler = createProjectStateScheduler(async (operation): Promise<ProjectStateServed> => ({ result: await serve(operation), head: reader.currentPosition() }))
   const repairing = new Set<string>()
   /** Repairs each owed session in its own turn, so foreground work runs
    *  between two repairs. */
@@ -323,9 +294,9 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
         case "facts.latest-position":
           return { kind: "position", position: reader.readTolerant({ types: [operation.type], order: "desc", limit: 1 })[0]?.position ?? 0 }
         case "facts.latest-payload":
-          return { kind: "latest-payload", payload: await recovery.reader.readLatestPayloadByAggregateAndType(operation.aggregateId, operation.type) }
+          return { kind: "latest-payload", payload: await evidenceReader.readLatestPayloadByAggregateAndType(operation.aggregateId, operation.type) }
         case "facts.latest-by-types":
-          return { kind: "fact-list", facts: await recovery.reader.readLatestByAggregateAndTypes(operation.aggregateId, operation.types) }
+          return { kind: "fact-list", facts: await evidenceReader.readLatestByAggregateAndTypes(operation.aggregateId, operation.types) }
         case "in-flight.read":
           return { kind: "in-flight", records: reader.readInFlight(operation.sessionId, operation.kinds, operation.keyPrefix) }
         case "in-flight.sessions":
@@ -339,7 +310,7 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
           await ports.settleRecovery(recoveryOwnersOf(operation.aggregateId))
           return { kind: "sequence", sequence: reader.aggregateSeq(operation.aggregateId) }
         case "facts.slice":
-          return readExactFactSlice(recovery.reader, reader, operation)
+          return readExactFactSlice(evidenceReader, reader, operation)
         case "facts.page": {
           if (!boundedProjectStatePage(operation.maxRows, operation.maxBytes)) return { kind: "refused", reason: "invalid" }
           const evidence = pageFoldEvidence(reader, operation.query, operation.evidence)
@@ -350,7 +321,7 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
           // its page ends at the facts it examined and the reader asks on.
           const examined = upperPosition > bounds.after ? reader.examinedThrough(bounds.query, MAX_STATE_PAGE_EXAMINED_ROWS) : undefined
           const query = examined === undefined ? bounds.query : { ...bounds.query, beforePosition: examined + 1 }
-          const facts = upperPosition <= bounds.after ? [] : (await recovery.reader.readSlice(query, operation.tolerant)).facts
+          const facts = upperPosition <= bounds.after ? [] : (await evidenceReader.readSlice(query, operation.tolerant)).facts
           const page: (StoredFact | CorruptEventRowError)[] = []
           const contentRows: ProjectStateContentRow[] = []
           let encodedBytes = 0
@@ -426,7 +397,6 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
     },
     close(): Promise<void> {
       closing ??= scheduler.close().then(async () => {
-        await storedNotifications
         notificationFailures.end()
         unsubscribeSessions()
         try {

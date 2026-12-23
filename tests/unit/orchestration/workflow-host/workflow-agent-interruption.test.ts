@@ -59,7 +59,7 @@ test("targeted Interrupt and Resume leave a streaming sibling untouched and requ
     expect(await f.runner.interrupt("agent", b)).toBe(true)
     await f.parks.get(second!)!.promise
     expect(f.runner.interruption()).toBe("person")
-    const producer = { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "message", hop: 0 }
+    const producer = { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "message", hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } }
     const decide = (state: Parameters<typeof messageDisposition>[0]["state"]) => messageDisposition({ state, origin: "session", hop: 0, self: false, relation: "parent" })
     expect(await f.control.deliver({ text: "do not wake person park", producer }, decide, a)).toEqual({ status: "held", reason: "interrupted" })
     expect(await f.control.deliver({ text: "whole stays held", producer }, decide, WHOLE_WORKFLOW)).toEqual({ status: "held", reason: "interrupted" })
@@ -219,7 +219,7 @@ test.each(["grouped", "individual"] as const)("a %s Resume releases whole-cut au
     expect(await f.runner.cut(c)).toBeUndefined()
     expect(await f.runner.cut()).toBeUndefined()
     expect(await f.runner.handBack()).toEqual({ kind: "not_parked" })
-    const producer = { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "message", hop: 0 }
+    const producer = { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "message", hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } }
     const decide = (state: Parameters<typeof messageDisposition>[0]["state"]) => messageDisposition({ state, origin: "session", hop: 0, self: false, relation: "parent" })
     expect(await f.control.deliver({ text: "continue the running agents", producer }, decide, WHOLE_WORKFLOW)).toEqual({ status: "delivered", startsTurn: false })
   } finally { await f.dispose() }

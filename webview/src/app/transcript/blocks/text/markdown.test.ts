@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { createMarkdownStream, renderCode, renderDiff } from "./markdown.js"
+import { createMarkdownStream, renderCode } from "./markdown.js"
 
 const plan = "# Plan\n\nFirst paragraph of the plan.\n\n- one\n- two\n\n```ts\nconst a = 1\n```\n\nClosing words."
 
@@ -109,25 +109,20 @@ describe("markdown links", () => {
     assert.equal(next.tailHtml, '<p><a href="https://example.com/">Safe</a></p>\n')
   })
 
-  test("keeps raw HTML inert and preserves code and diff rendering", () => {
+  test("keeps raw HTML inert and preserves code rendering", () => {
     const rawHtml = createMarkdownStream().advance('<script>alert("x")</script>')
     assert.equal(rawHtml.tailHtml, "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;")
     const code = createMarkdownStream().advance('```unknown\n<a href="javascript:alert(1)">\n```')
     assert.equal(code.tailHtml, '<pre class="code"><span class="code-tools"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></span><code>&lt;a href=&quot;javascript:alert(1)&quot;&gt;</code></pre>')
     assert.equal(renderCode('<a href="javascript:alert(1)">'), "&lt;a href=&quot;javascript:alert(1)&quot;&gt;")
-    assert.equal(
-      renderDiff('-<a href="javascript:alert(1)">\n+safe\n'),
-      '<div class="diff"><div class="diff-line diff-del">-&lt;a href=&quot;javascript:alert(1)&quot;&gt;</div><div class="diff-line diff-add">+safe</div></div>',
-    )
   })
 })
 
 describe("streaming markdown", () => {
-  test("renders complete large code and diff bodies without clipping copyable text", () => {
+  test("renders a complete large code body without clipping copyable text", () => {
     const source = `/*${"x".repeat(81_920 - "/* closing-tail*/".length)} closing-tail*/`
     assert.equal(source.length, 81_920)
     assert.equal(renderCode(source, "ts").replace(/<[^>]+>/g, ""), source)
-    assert.equal(renderDiff(`+${source}\n`), `<div class="diff"><div class="diff-line diff-add">+${source}</div></div>`)
   })
 
   test("emits each settled block once until a changed prefix resets the stream", () => {

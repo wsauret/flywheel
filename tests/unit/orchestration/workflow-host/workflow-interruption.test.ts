@@ -402,7 +402,7 @@ describe("workflow interruption ownership", () => {
       const control = liveWorkflowControl(runtime.runSync(EventReaderService), "session")
       if (!control) throw new Error("a running workflow is live")
       while (await control.state() !== "interrupted") await Bun.sleep(1)
-      const message = { text, producer: { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId, hop: 0 } }
+      const message = { text, producer: { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId, hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } } }
       const key = await holdQueuedUserInput(store, "session", { target: "workflow" }, message)
       if (key === null) throw new Error("the fixture store holds in-flight cells")
       return control.deliver({ ...message, dispatchIds: [key] }, (state) => messageDisposition({ state, origin: "session", hop: 0, self: false, relation: "parent" }), WHOLE_WORKFLOW)
@@ -488,7 +488,7 @@ describe("workflow interruption ownership", () => {
       expect(injected).not.toContainEqual(expect.objectContaining({ message: "Lane t3 keeps the old flag names." }))
 
       const parent = await (await interrupted()).deliver(
-        { text: "Lane t3 checks the docs too.", dispatchIds: ["msg:parent:message-1"], producer: { kind: "session", sessionId: "parent", conversationId: "parent-conversation", toolUseId: "message-1", hop: 0 } },
+        { text: "Lane t3 checks the docs too.", dispatchIds: ["msg:parent:message-1"], producer: { kind: "session", sessionId: "parent", conversationId: "parent-conversation", toolUseId: "message-1", hop: 0, envelope: { name: "Parent", relation: "parent", waits: false } } },
         (state) => messageDisposition({ state, origin: "session", hop: 0, self: false, relation: "parent" }),
         WHOLE_WORKFLOW,
       )

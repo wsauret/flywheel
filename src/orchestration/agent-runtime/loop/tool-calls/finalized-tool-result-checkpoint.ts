@@ -134,10 +134,8 @@ function finalizedToolResultRecoveryNeeds(checkpoint: Pick<RecoverableCheckpoint
  * and this path never has access to tool handlers. Returns the conversation
  * messages that the recovery committed, in branch order. */
 export async function recoverFinalizedToolResultCheckpoints(
-  input: RecoverFinalizedToolResultCheckpointsOptions,
+  options: RecoverFinalizedToolResultCheckpointsOptions,
 ): Promise<readonly ConversationMessage[]> {
-  const { createMutationEvidenceRecovery } = await import("../../../session/history/mutation-evidence-recovery.js");
-  const options = { ...input, store: createMutationEvidenceRecovery(input.store, input.writer).reader };
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const checkpoints = await readCheckpoints(options.store, options.sessionId, options.conversationId);
     if (checkpoints.length === 0) return [];

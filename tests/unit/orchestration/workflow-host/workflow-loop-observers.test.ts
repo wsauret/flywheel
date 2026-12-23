@@ -86,7 +86,7 @@ describe("createWorkflowLoopObservers", () => {
     };
     for (const deliver of [
       () => { injectionQueue.enqueueMessage({ text: "What did you find?" }); },
-      () => { injectionQueue.enqueueMessage({ text: "Continue", producer: { kind: "session", sessionId: "parent", conversationId: "conversation", toolUseId: "tool", hop: 1 } }); },
+      () => { injectionQueue.enqueueMessage({ text: "Continue", producer: { kind: "session", sessionId: "parent", conversationId: "conversation", toolUseId: "tool", hop: 1, envelope: { name: "Parent", relation: "parent", waits: false } } }); },
       () => { injectionQueue.enqueueResume(); },
     ]) {
       await stopTwice();

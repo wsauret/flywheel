@@ -3,29 +3,52 @@ import { BoxRenderable, RGBA, ScrollBoxRenderable, StyledText, TextRenderable } 
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"
-import { TOOL_PREVIEW_LINE_LIMIT, type DiffOmission } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiffFile } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import type { MutationDiff } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff.js"
 import type { RuntimeConfigView } from "../../../../../../src/protocol/settings/runtime-config-protocol-types.js"
 import type { SyntaxColors } from "../../../../../../src/tui/context/theme/syntax-colors.js"
-import type { DiffSource } from "../../../../../../src/tui/transcript/output-blocks/tools/diff-preview.js"
+import { parseUnifiedDiff } from "../../../../../../src/tui/adapters/diff-parser.js"
+import type { ParsedDiffs } from "../../../../../../src/tui/transcript/output-blocks/tools/diff-preview.js"
 import { configView } from "../../../../../helpers/runtime-views.js"
 import { editDiff } from "./_edit-diff-fixture.js"
 
 interface RenderDiffPreviewOptions {
   expanded?: boolean
   omissions?: MutationDiff["omissions"]
-  diffOmission?: DiffOmission
   height?: number
 }
+
+interface RetainedFile {
+  readonly path?: string
+  readonly action?: ProvisionalDiffFile["action"]
+  readonly unifiedDiff: string
+  readonly omittedLines?: number
+}
+type DiffSource = RetainedFile | ProvisionalDiffFile
 
 async function loadDiffPreview() {
   return import("../../../../../../src/tui/transcript/output-blocks/tools/diff-preview.js")
 }
 
+/** The files that the preview draws: a proposal as the row parses it, or a
+ *  retained patch as the evidence view hands over its hunks. */
+async function parsedFiles(sources: readonly DiffSource[], expanded = false, writes = false): Promise<ParsedDiffs> {
+  const { parseDiffs } = await loadDiffPreview()
+  const limit = expanded ? Infinity : TOOL_PREVIEW_LINE_LIMIT
+  const files = sources.flatMap((source) => {
+    if (!("unifiedDiff" in source)) return parseDiffs([source], expanded, writes ? "all" : "none").files
+    const { unifiedDiff, omittedLines = 0, ...file } = source
+    const { hunks, renderedLines } = parseUnifiedDiff(unifiedDiff, limit)
+    return [{ ...file, presentation: writes ? "write" as const : "edit" as const, hunks, rows: [], renderedLines, visibleLines: Math.min(renderedLines, limit), omittedLines, expanded, hideHeading: false }]
+  })
+  return { files, renderedLines: files.reduce((sum, file) => sum + file.renderedLines, 0) }
+}
+
 async function renderDiffPreview(sources: readonly DiffSource[], opts?: RenderDiffPreviewOptions): Promise<string[]> {
-  const [{ DiffPreview, parseDiffs }, { ThemeProvider }] = await Promise.all([
+  const [{ DiffPreview }, { ThemeProvider }, parsed] = await Promise.all([
     loadDiffPreview(),
     import("../../../../../../src/tui/context/theme.js"),
+    parsedFiles(sources, opts?.expanded),
   ])
 
   const result = await testRender(
@@ -33,9 +56,8 @@ async function renderDiffPreview(sources: readonly DiffSource[], opts?: RenderDi
       mode: "dark",
       get children() {
         return createComponent(DiffPreview, {
-          parsed: parseDiffs(sources, opts?.expanded ?? false),
+          parsed,
           omissions: opts?.omissions,
-          diffOmission: opts?.diffOmission,
         })
       },
     }),
@@ -66,14 +88,15 @@ const writeSyntaxColors = {
 } satisfies SyntaxColors
 
 async function renderDiffPreviewArtifacts(sources: readonly DiffSource[], writes = false) {
-  const [{ DiffPreview, parseDiffs }, { ThemeProvider }] = await Promise.all([
+  const [{ DiffPreview }, { ThemeProvider }, parsed] = await Promise.all([
     loadDiffPreview(),
     import("../../../../../../src/tui/context/theme.js"),
+    parsedFiles(sources, false, writes),
   ])
   const result = await testRender(
     () => createComponent(ThemeProvider, {
       mode: "dark",
-      get children() { return createComponent(DiffPreview, { parsed: parseDiffs(sources, false, writes ? "all" : "none") }) },
+      get children() { return createComponent(DiffPreview, { parsed }) },
     }),
     { width: 80, height: 64 },
   )
@@ -111,28 +134,17 @@ function singleHunkDiff(path: string, hunkLines: number): string {
 }
 
 describe("diff preview line accounting", () => {
-  it("counts only rendered hunk lines, never structural header lines", async () => {
-    const { parseDiffs } = await loadDiffPreview()
-
-    expect(parseDiffs([{ unifiedDiff: editDiff() }], false).renderedLines).toBe(TOOL_PREVIEW_LINE_LIMIT + 6)
-    expect(parseDiffs([{ unifiedDiff: "--- a/x\n+++ b/x" }], false).renderedLines).toBe(0)
+  it("counts only rendered hunk lines, never structural header lines", () => {
+    expect(parseUnifiedDiff(editDiff(), TOOL_PREVIEW_LINE_LIMIT).renderedLines).toBe(TOOL_PREVIEW_LINE_LIMIT + 6)
+    expect(parseUnifiedDiff("--- a/x\n+++ b/x", TOOL_PREVIEW_LINE_LIMIT).renderedLines).toBe(0)
   })
 
-  it("materializes up to the preview limit from every file, and every line once expanded", async () => {
-    const { parseDiffs } = await loadDiffPreview()
-    const sources = [
-      { path: "a.ts", unifiedDiff: singleHunkDiff("a.ts", 500) },
-      { path: "b.ts", unifiedDiff: singleHunkDiff("b.ts", 500) },
-    ]
-
-    const collapsed = parseDiffs(sources, false)
-    expect(collapsed.files[0]?.hunks[0]).toMatchObject({ oldStart: 1, oldLines: 500, newStart: 1, newLines: 500 })
-    expect(collapsed.renderedLines).toBe(1_000)
-    expect(materializedLines(collapsed)).toBe(TOOL_PREVIEW_LINE_LIMIT * 2)
-
-    const expanded = parseDiffs(sources, true)
-    expect(expanded.renderedLines).toBe(1_000)
-    expect(materializedLines(expanded)).toBe(1_000)
+  it("materializes up to the line limit, and every line without one", () => {
+    const patch = singleHunkDiff("a.ts", 500)
+    const materialized = (limit: number) => parseUnifiedDiff(patch, limit).hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0)
+    expect(parseUnifiedDiff(patch, TOOL_PREVIEW_LINE_LIMIT).hunks[0]).toMatchObject({ oldStart: 1, oldLines: 500, newStart: 1, newLines: 500 })
+    expect(materialized(TOOL_PREVIEW_LINE_LIMIT)).toBe(TOOL_PREVIEW_LINE_LIMIT)
+    expect(materialized(Infinity)).toBe(500)
   })
 
   it("preserves provisional coordinates and omissions from the compact head through expansion", async () => {
@@ -144,7 +156,7 @@ describe("diff preview line accounting", () => {
       partial: index === 24,
     }))
 
-    const source: DiffSource = {
+    const source: ProvisionalDiffFile = {
       id: "file:src/generated.ts",
       path: "src/generated.ts",
       action: "update",
@@ -174,10 +186,6 @@ describe("diff preview line accounting", () => {
   })
 })
 
-function materializedLines(parsed: { readonly files: readonly { readonly hunks: readonly { readonly lines: readonly string[] }[] }[] }): number {
-  return parsed.files.reduce((total, file) => total + file.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0), 0)
-}
-
 describe("diff preview rendering", () => {
   it("renders all retained lines for an unnamed diff before the source truncation notice", async () => {
     const sources = [{ unifiedDiff: editDiff(), omittedLines: 900 }]
@@ -191,14 +199,6 @@ describe("diff preview rendering", () => {
     expect(lines).toHaveLength(27)
     expect(lines.at(-2)?.trimStart()).toBe("32  const filler22 = 22")
     expect(lines.at(-1)?.trimStart()).toBe("... +900 lines (truncated, click to collapse)")
-  })
-
-  it("renders a legacy private-reach omission without a disclosure body", async () => {
-    const lines = await renderDiffPreview([], {
-      omissions: [{ path: "USER.md", reason: "private_reach" }],
-    })
-
-    expect(lines.some((line) => line.includes("USER.md  (diff omitted: private to this reach)"))).toBe(true)
   })
 
   it("renders one preview and one omission affordance per file", async () => {
@@ -222,12 +222,6 @@ describe("diff preview rendering", () => {
     })
 
     expect(lines).toEqual(["  .flywheel/memory/project.md  (diff omitted: sensitive)"])
-  })
-
-  it("folds wire-omitted lines into the expand affordance", async () => {
-    const lines = await renderDiffPreview([{ unifiedDiff: editDiff(4) }], { diffOmission: { kind: "aggregate", omittedLines: 9 } })
-
-    expect(lines.at(-1)?.trimStart()).toBe("... +9 lines (click to expand)")
   })
 
   it("renders active typed rows without invented line-number gutters", async () => {
@@ -302,7 +296,7 @@ describe("diff preview rendering", () => {
   })
 
   it("updates a mounted Write preview palette without changing an edit preview", async () => {
-    const [{ DiffPreview, parseDiffs }, { ThemeProvider }] = await Promise.all([
+    const [{ DiffPreview }, { ThemeProvider }] = await Promise.all([
       loadDiffPreview(),
       import("../../../../../../src/tui/context/theme.js"),
     ])
@@ -312,20 +306,21 @@ describe("diff preview rendering", () => {
       path: "src/value.ts",
       unifiedDiff: "@@ -0,0 +1 @@\n+const answer = run()",
     }]
-    const render = (syntaxHighlight: boolean) => testRender(
+    const [writeDiffs, editDiffs] = await Promise.all([parsedFiles(source, false, true), parsedFiles(source)])
+    const render = (parsed: ParsedDiffs) => testRender(
       () => createComponent(ThemeProvider, {
         mode: "dark",
         config,
         get children() {
           return createComponent(DiffPreview, {
-            parsed: parseDiffs(source, false, syntaxHighlight ? "all" : "none"),
+            parsed,
           })
         },
       }),
       { width: 80, height: 12 },
     )
-    const write = await render(true)
-    const edit = await render(false)
+    const write = await render(writeDiffs)
+    const edit = await render(editDiffs)
     const functionColor = (renderer: typeof write.renderer): string | undefined => {
       const descendants: unknown[] = [renderer.root]
       for (const node of descendants) {
@@ -396,20 +391,21 @@ describe("diff preview rendering", () => {
   })
 
   it("wraps each diff line under its code, inside a full-width highlight beside a visible scrollbar", async () => {
-    const [{ DiffPreview, parseDiffs }, { ThemeProvider }, { jsx }] = await Promise.all([
+    const [{ DiffPreview }, { ThemeProvider }, { jsx }] = await Promise.all([
       loadDiffPreview(),
       import("../../../../../../src/tui/context/theme.js"),
       import("@opentui/solid/jsx-runtime"),
     ])
     const paragraph = "The primary store advances a rewrite generation for every fact that any connection updates or deletes."
     const unifiedDiff = ["@@ -1,8 +1,8 @@", ...Array.from({ length: 8 }, () => `-${paragraph}`), ...Array.from({ length: 8 }, () => `+${paragraph} Again.`)].join("\n")
+    const parsed = await parsedFiles([{ unifiedDiff }], true)
     const result = await testRender(
       () => createComponent(ThemeProvider, {
         mode: "dark",
         get children() {
           return jsx("scrollbox", {
             height: 12,
-            get children() { return createComponent(DiffPreview, { parsed: parseDiffs([{ unifiedDiff }], true) }) },
+            get children() { return createComponent(DiffPreview, { parsed }) },
           })
         },
       }),

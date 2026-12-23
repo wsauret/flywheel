@@ -245,9 +245,9 @@ describe("a person's Stop of a workflow child", () => {
     const evidence = contentEvidence(JSON.stringify(input))
     const facts = createSessionFactWriter({ sessionId: parentId, writer: composition.writer })
     await facts.record({
-      type: "tool.input.completed", version: 1, actor: "agent",
+      type: "tool.input.completed", version: 2, actor: "agent",
       payload: {
-        toolUseId: "command-call", toolName: "bash", input,
+        toolUseId: "command-call", providerCallId: "command-call", providerToolName: "bash", toolName: "bash", input,
         inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview,
         executionMode: "background", traceKind: "tool", childHasOwnViewport: false, modelRequestId: "request",
       },

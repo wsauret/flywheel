@@ -65,28 +65,23 @@ export function workflowLaunchTargets(input: {
   }
 }
 
-/** The workflow file that one launch would start, as an approval binds it. */
-export type WorkflowFileApproval = Extract<WorkflowLaunchApprovalSource, { kind: "path" }>
-
 /** Why this approval does not authorize this launch, or undefined when it does.
  *  The binding names one source; approval of one source never authorizes a
  *  launch of another, approval of a workflow file never authorizes the file
- *  after an edit, and an ordinary answered question authorizes nothing.
- *  `describe` names a source for the model. */
+ *  after an edit, and an ordinary answered question authorizes nothing. */
 export function workflowLaunchMismatch(input: {
   readonly decision: AgentInputDecision
   /** Conversation the approved question was asked in. */
   readonly conversationId: string
   readonly origin: ModelWorkflowLaunchOrigin
   /** What this launch would start, as its approval binds it. */
-  readonly source: WorkflowFileApproval
-  readonly describe: (source: WorkflowLaunchApprovalSource) => string
+  readonly source: WorkflowLaunchApprovalSource
 }): string | undefined {
   const { decision, source } = input
   if (decision.kind !== "workflow_launch") return "That confirmation carries no workflow_launch decision, and an ordinary answered question is not approval."
   if (input.conversationId !== input.origin.conversationId) return "That confirmation was answered in another conversation."
   const approved = decision.source
-  if (approved.kind !== "path" || approved.path !== source.path) return `That confirmation approves ${input.describe(approved)}, not ${input.describe(source)}.`
+  if (approved.path !== source.path) return `That confirmation approves the workflow file ${approved.path}, not the workflow file ${source.path}.`
   if (approved.definitionSha256 !== source.definitionSha256) {
     return `That confirmation approves the workflow file ${source.path} as it was when the question was asked, and the file changed after that. Ask again to approve the file as it is now.`
   }

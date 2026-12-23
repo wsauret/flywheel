@@ -81,7 +81,6 @@ describe("live tool result availability", () => {
         tool_use_id: "toolu_bash",
         content: [{ type: "text", text: "durable echo" }],
         outcome: "ok",
-        details: { diff: "must not replace availability" },
       },
     }, 3);
 
@@ -91,6 +90,5 @@ describe("live tool result availability", () => {
       status: "completed",
       content: "final tail",
     }));
-    expect(afterEcho?.kind === "tool" ? afterEcho.diff : undefined).toBeUndefined();
   });
 });

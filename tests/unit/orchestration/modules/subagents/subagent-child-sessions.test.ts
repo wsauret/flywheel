@@ -456,9 +456,9 @@ describe("subagent child-session runtime", () => {
     const summaries = await createSubagentToolSummaryReader(asAsyncEventReadSurface(harness.store), root.sessionId).replay()
     const retried = summaries.summaries.get("initial-tool")
     expect((retried && await summaries.measure(retried))?.totalTokens).toBe(165)
-    expect(runs(harness.store, retryChild).map((run) => ({ status: run.status, parentToolCallId: run.parentToolCallId }))).toEqual([
-      { status: "failed", parentToolCallId: "initial-tool" },
-      { status: "completed", parentToolCallId: "initial-tool" },
+    expect(runs(harness.store, retryChild).map((run) => ({ status: run.status, toolUseId: run.toolUseId }))).toEqual([
+      { status: "failed", toolUseId: "initial-tool" },
+      { status: "completed", toolUseId: "initial-tool" },
     ])
 
     await tool.execute(
@@ -571,29 +571,6 @@ describe("subagent child-session runtime", () => {
       await summaries.dispose()
     }
 
-    harness.store.append({
-      aggregateId: `session:${root.sessionId}`,
-      sessionId: root.sessionId,
-      type: "child_run.created",
-      version: 1,
-      actor: "flywheel",
-      timestamp: Date.now(),
-      payload: {
-        childRunId: "historical-inline-run",
-        kind: "subagent",
-        toolUseId: "historical-inline-tool",
-        agentType: "explorer",
-        description: "historical inline",
-        model: "test/model",
-        maxTurns: 10,
-        tools: ["read"],
-        executionCwd: harness.projectRoot,
-      },
-    })
-    expect(runs(harness.store, root.sessionId)).toContainEqual(expect.objectContaining({
-      childRunId: "historical-inline-run",
-    }))
-
     const childDir = resolveSessionDir(child, harness.projectRoot)
     const grandchildDir = resolveSessionDir(grandchild, harness.projectRoot)
     await executeChildSessionDeletionPlan({
@@ -613,7 +590,6 @@ describe("subagent child-session runtime", () => {
     expect(harness.store.read({ types: ["session.child.linked"] }).map((fact) => fact.payload.childSessionId)).toEqual(
       expect.arrayContaining([child, grandchild]),
     )
-    expect(runs(harness.store, root.sessionId)).toContainEqual(expect.objectContaining({ childRunId: "historical-inline-run" }))
     await harness.close()
   })
 })

@@ -83,9 +83,8 @@ export function createSubagentToolSummaryReader(reader: AsyncEventStateReadSurfa
 
   async function measure(summary: ToolHistorySummary): Promise<ToolHistorySummary> {
     const run = summarizedRuns.get(summary)
-    const childSessionId = run?.childSessionId
-    if (!run || !childSessionId) return summary
-    return memoizeSuccess(measurements, summary, async () => measureRun(summary, run, await histories.read(childSessionId, run.completionEventId), warnedUnreadableRuns))
+    if (!run) return summary
+    return memoizeSuccess(measurements, summary, async () => measureRun(summary, run, await histories.read(run.childSessionId, run.completionEventId), warnedUnreadableRuns))
   }
 
   function snapshotOf(current: SummaryGeneration, changedToolUseIds: ReadonlySet<string>): SessionToolSummarySnapshot {
@@ -190,7 +189,7 @@ export function createSubagentToolSummaryReader(reader: AsyncEventStateReadSurfa
       return undefined
     }
     const retried = runs.callRunIds(toolUseId).length > 1
-    const latest = summarizeRun(toolUseId, run, totalsOf(runs, run), retried, source.turnEnd(run.childRunId))
+    const latest = summarizeRun(toolUseId, run, runs.sessionTotals(run.childRunId), retried, source.turnEnd(run.childRunId))
     summarizedRuns.set(latest, run)
     if (!retried) return latest
     const summary = { ...latest, attempts: restateAttempts(source, toolUseId, run, latest, restates) }
@@ -219,7 +218,7 @@ export function createSubagentToolSummaryReader(reader: AsyncEventStateReadSurfa
         index = indexByRunId.size
         indexByRunId.set(childRunId, index)
       }
-      const summary = candidate.childRunId === run.childRunId ? latest : summarizeRun(toolUseId, candidate, totalsOf(runs, candidate), index > 0, source.turnEnd(childRunId))
+      const summary = candidate.childRunId === run.childRunId ? latest : summarizeRun(toolUseId, candidate, runs.sessionTotals(candidate.childRunId), index > 0, source.turnEnd(childRunId))
       summarizedRuns.set(summary, candidate)
       attempts[index] = { summary, resumes: runs.resumesOf(childRunId) }
     }
@@ -233,7 +232,7 @@ export function createSubagentToolSummaryReader(reader: AsyncEventStateReadSurfa
     if (!run) return false
     const { childRunId } = run
     const previous = pausedConversationByRunId.get(childRunId)
-    const next = run.status === "paused" && run.conversationId !== undefined ? `conversation:${run.conversationId}` : undefined
+    const next = run.status === "paused" ? `conversation:${run.conversationId}` : undefined
     if (previous !== next) {
       if (previous !== undefined) {
         const paused = pausedRunsByConversation.get(previous)
@@ -366,15 +365,9 @@ class SummaryGeneration implements ReadonlyMap<string, ToolHistorySummary> {
   }
 }
 
-
-/** A row states the whole session's work through its run. Settled Resume can
- *  add an attempt under the same call. Only earlier runs feed a row, so a
- *  later attempt never changes an earlier row. */
-function totalsOf(runs: SubagentParentRunsView, run: SubagentRunEntry): SessionTotals | undefined {
-  return run.childSessionId ? runs.sessionTotals(run.childRunId) : undefined
-}
-
-/** A summary states the figures its run records. A paused run states `end`,
+/** A summary states the figures its run records. Its totals are the whole
+ *  session's work through the run, so a later attempt never changes an
+ *  earlier row. A paused run states `end`,
  *  the last turn end of its conversation. */
 function summarizeRun(
   toolUseId: string,
@@ -391,11 +384,11 @@ function summarizeRun(
     description: run.description,
     totalToolCount: totals?.toolCount ?? run.toolUses ?? 0,
     ownsSettlement: ownsAttempt || run.status !== "failed",
-    ...(run.agentType ? { agentType: run.agentType } : {}),
+    agentType: run.agentType,
     ...(duration !== undefined ? { duration } : {}),
     ...(totalTokens !== undefined ? { totalTokens } : {}),
     ...(model ? { model } : {}),
-    ...(run.childSessionId ? { linkUri: `flywheel://session/${run.childSessionId}` } : {}),
+    linkUri: `flywheel://session/${run.childSessionId}`,
   }
   switch (run.status) {
     case "completed":

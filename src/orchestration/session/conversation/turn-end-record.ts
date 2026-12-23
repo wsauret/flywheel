@@ -27,7 +27,6 @@ interface WaitRuleCall {
   readonly id: string
   readonly name: string
   readonly input: { readonly [field: string]: unknown }
-  readonly registrationId?: string
 }
 
 /** The duration of a native wait: the four-minute default without an
@@ -43,19 +42,10 @@ export function processWaitSeconds(input: WaitRuleCall["input"]): number | undef
     ? Math.min(seconds, WAIT_CEILING_SECONDS) : undefined
 }
 
-// Remove after 2027-10-30: transcripts that builds before 2026-10-30 wrote for
-// gpt-6-luna hold `process` calls of this retired registration. Its wait that
-// named a process returned after its own bound instead of parking the turn.
-const RETIRED_BOUNDED_WAIT_REGISTRATION_ID = "process.luna"
-
 /** Whether a call parks the turn on session work. A native wait always parks
- *  on every process and ignores a `process_id`. A recorded call of the retired
- *  bounded-wait registration that names a process did not park. A call with no
- *  registration reads as native: it comes from a build that stamped no
- *  registration, in which every `process` wait parked. */
+ *  on every process and ignores a `process_id`. */
 function isParkingWaitCall(call: WaitRuleCall): boolean {
   if (call.name !== PROCESS_TOOL_NAME || call.input.action !== "wait") return false
-  if (call.registrationId === RETIRED_BOUNDED_WAIT_REGISTRATION_ID && call.input.process_id !== undefined) return false
   return processWaitSeconds(call.input) !== undefined
 }
 
@@ -105,11 +95,11 @@ function isYieldPlaceholderCommand(command: string): boolean {
   return NOOP_COMMAND_PATTERN.test(first) && !first.includes(">") && WAIT_INTENT_PATTERN.test(first)
 }
 
-/** Whether a call is a yield placeholder: a bash call, live or recorded
- *  under a retired name, whose command only parks the turn while background
- *  work is pending. A background launch is never a placeholder, whatever its
- *  command: it starts work that the turn then owes (ARCH-TOOLS-031), so the
- *  turn continues and the pending-work reminder applies. */
+/** Whether a call is a yield placeholder: a bash call, live or recorded,
+ *  whose command only parks the turn while background work is pending. A
+ *  background launch is never a placeholder, whatever its command: it starts
+ *  work that the turn then owes (ARCH-TOOLS-031), so the turn continues and
+ *  the pending-work reminder applies. */
 function isYieldPlaceholderCall(call: WaitRuleCall, hasPendingBackgroundWork: () => boolean): boolean {
   if (!callsShellTool(call.name) || call.input.background === true) return false
   const command = call.input.command
@@ -227,8 +217,6 @@ export interface TurnEndEntry {
  *    compatibility.
  *  - `crash`: the process running it exited. A successor can continue it
  *    automatically only when repair marked this cut for continuation.
- *  - `discarded`: history only; an earlier build wrote it when a stop dropped
- *    a turn that waited on a question. No current writer produces it.
  *  - `settled`: the runtime answered the exchange itself, so no model answer
  *    is owed and Resume has nothing to continue. The record is the exchange's
  *    own message, such as a direct workflow launch's acknowledgement or the
@@ -239,11 +227,7 @@ export interface TurnEndEntry {
  *    but it can follow the record of an older turn that an interrupt or a
  *    crash ended, and a candidate build committed it inside a turn. So every
  *    reader of how the model's turn ended reads past it (`isSettledRecord`),
- *    and it is the turn end only when nothing older waits. A build before
- *    this reason, such as one a rollback restores, reads the prefix through
- *    `legacyTurnEnd` as a recorded crash. It then shows the unexpected-exit
- *    row in place of the message and admits Resume. The entry stays
- *    unchanged, so this build reads it as settled again.
+ *    and it is the turn end only when nothing older waits.
  *
  *  The reason travels in the entry id (see `turnEndEntryId`), the one
  *  entry-level identity every reader already has: a durable flag would be a
@@ -252,7 +236,7 @@ export interface TurnEndEntry {
 export type TurnEnd =
   | { readonly reason: "paused"; readonly pausedBy: PausedBy; readonly planned?: true; readonly closed?: true; readonly withParent?: true }
   | { readonly reason: "crash"; readonly recovery?: true }
-  | { readonly reason: "discarded" | "settled" }
+  | { readonly reason: "settled" }
 
 /** Who interrupted a turn. `exit` is the runtime's own cut as it stops, before
  *  its next start continues the same work: it is saved as the runtime's
@@ -339,11 +323,6 @@ export function isVisibleTurnEnd(end: TurnEnd | undefined): boolean {
  *  its interruption boundary on any entry that carries it, so a second
  *  interruption after a record gets its own record. */
 export const TURN_END_ID_PREFIX = "itb-"
-
-/** The display-only content of the Escape markers written before interrupt
- *  became resumable, and the one identity of those written before ids carried
- *  a reason (`legacyUserInterrupt`). Remove after 2027-03-22. */
-const LEGACY_USER_INTERRUPT_CONTENT = "Interrupted by user."
 
 export function turnEndEntryId(end: TurnEnd, key: string): string {
   // A marked runtime cut keeps the `paused-runtime-` prefix, so a release
@@ -468,10 +447,7 @@ export function cutDecision(after: readonly TurnEndEntry[] = []): TailDecider {
 
 /** The turn end an entry records, or nothing for an ordinary entry. */
 export function turnEndOfEntry(entry: TurnEndEntry): TurnEnd | undefined {
-  if (entry.kind !== "message" || !entry.message) return undefined
-  if (!entry.id.startsWith(TURN_END_ID_PREFIX)) {
-    return legacyUserInterrupt(entry) ? { reason: "paused", pausedBy: "person" } : undefined
-  }
+  if (entry.kind !== "message" || !entry.message || !entry.id.startsWith(TURN_END_ID_PREFIX)) return undefined
   const tagged = entry.id.slice(TURN_END_ID_PREFIX.length)
   if (tagged.startsWith(`${AGENT_INTERRUPT_REASON}-`)) return { reason: "paused", pausedBy: "agent" }
   if (tagged.startsWith("paused-person-")) return { reason: "paused", pausedBy: "person" }
@@ -487,32 +463,14 @@ export function turnEndOfEntry(entry: TurnEndEntry): TurnEnd | undefined {
   // authority from a row left behind by a different cut.
   if (tagged.startsWith("crash-recovery-")) return { reason: "crash", recovery: true }
   if (tagged.startsWith("crash-")) return { reason: "crash" }
-  if (tagged.startsWith("discarded-")) return { reason: "discarded" }
   if (tagged.startsWith("settled-")) return { reason: "settled" }
-  if (tagged.startsWith("user-")) return { reason: "paused", pausedBy: "person" }
-  return legacyTurnEnd(entry)
+  return undefined
 }
 
 /** Whether an entry is a `settled` record, which every reader of how the
  *  model's turn ended reads past: it answered only its own exchange. */
 function isSettledRecord(entry: TurnEndEntry): boolean {
   return turnEndOfEntry(entry)?.reason === "settled"
-}
-
-/** Conversion of records written before 2026-09-22, whose ids carried no
- *  reason (`itb-` and eight hex digits): a discarded record opens with the
- *  person's choice, every other one is a crash. Remove after 2027-03-22. */
-function legacyTurnEnd(entry: TurnEndEntry): TurnEnd {
-  const content = entry.message?.kind === "user" && typeof entry.message.content === "string" ? entry.message.content : ""
-  return content.startsWith("The user ended the session") ? { reason: "discarded" } : { reason: "crash" }
-}
-
-/** Conversion of Escape markers written before 2026-09-22, which had an
- *  allocated id and were told only by their display-only content. They read
- *  as a person's interrupt, which is resumable; so do the `itb-user-` records
- *  Escape wrote before interrupt became resumable. Remove after 2027-03-22. */
-function legacyUserInterrupt(entry: TurnEndEntry): boolean {
-  return entry.displayOnly === true && entry.message?.kind === "system" && entry.message.content === LEGACY_USER_INTERRUPT_CONTENT
 }
 
 /** The turn-end evidence of a branch, read from its tail. `recorded` is
@@ -888,13 +846,12 @@ export function acceptedHandoffInBatch(tail: readonly TurnEndEntry[], lastIndex 
   return false
 }
 
-/** The tool calls of an assistant message's content, each with the
- *  registration that exposed its tool when the block records one. */
-function toolUses(message: NonNullable<TurnEndEntry["message"]>): readonly { readonly name: string; readonly id: string; readonly input: { readonly [key: string]: unknown }; readonly registrationId?: string }[] {
+/** The tool calls of an assistant message's content. */
+function toolUses(message: NonNullable<TurnEndEntry["message"]>): readonly WaitRuleCall[] {
   if (!Array.isArray(message.content)) return []
-  return message.content.flatMap((block: { readonly type?: unknown; readonly name?: unknown; readonly id?: unknown; readonly input?: { readonly [key: string]: unknown }; readonly registrationId?: unknown }) =>
+  return message.content.flatMap((block: { readonly type?: unknown; readonly name?: unknown; readonly id?: unknown; readonly input?: WaitRuleCall["input"] }) =>
     block.type === "tool_use" && typeof block.name === "string" && typeof block.id === "string"
-      ? [{ name: block.name, id: block.id, input: block.input ?? {}, ...(typeof block.registrationId === "string" ? { registrationId: block.registrationId } : {}) }]
+      ? [{ name: block.name, id: block.id, input: block.input ?? {} }]
       : [])
 }
 
@@ -991,8 +948,7 @@ export function endsAtTurnEnd(tail: readonly TurnEndEntry[]): boolean {
 }
 
 /** An interrupted or crashed turn continues from its committed context with
- *  no new message; a turn the person discarded, or one the runtime settled,
- *  does not. */
+ *  no new message; a turn that the runtime settled does not. */
 export function isResumableTurnEnd(end: TurnEnd | undefined): boolean {
   return end?.reason === "paused" || end?.reason === "crash"
 }

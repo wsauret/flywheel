@@ -32,7 +32,7 @@ interface FileRow {
   readonly changes: Change[]
 }
 
-// Per-file settlements own evidence. Literal historical tool results remain readable.
+// Per-file settlements own evidence. A tool result serves a change that has no readable settlement.
 const EDIT_TYPES = ["file.changed", "file.artifact.recorded", "tool.result.recorded", "tool.execution_output.recorded"]
 
 function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: string) {
@@ -81,7 +81,7 @@ function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: s
     try { fact = readChangeFact(event) } catch { return }
     if (fact.type === "tool.result.recorded") {
       if (asRecord(fact.payload.details)?.mutationEvidence) toolDiffs.set(fact.payload.toolUseId, source)
-    } else if (fact.type === "tool.execution_output.recorded" && (fact.version === 3 || fact.version === 4) && fact.payload.mutationEvidence) {
+    } else if (fact.type === "tool.execution_output.recorded" && fact.payload.mutationEvidence) {
       toolDiffs.set(fact.payload.toolUseId, source)
     }
   }
@@ -133,7 +133,7 @@ function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: s
         return evidence === undefined ? { kind: "unretained" }
           : await readManifestPatch(Schema.decodeUnknownSync(MutationEvidenceSchema)(evidence), change)
       }
-      if (fact.type === "tool.execution_output.recorded" && (fact.version === 3 || fact.version === 4)) return fact.payload.mutationEvidence === undefined
+      if (fact.type === "tool.execution_output.recorded") return fact.payload.mutationEvidence === undefined
         ? { kind: "unretained" }
         : await readManifestPatch(fact.payload.mutationEvidence, change)
       if (fact.type === "file.artifact.recorded" && fact.payload.mutationId === change.mutationId)

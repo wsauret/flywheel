@@ -96,10 +96,10 @@ describe("interrupted-turn recovery session isolation", () => {
       aggregateId: "session:other",
       sessionId: "other",
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       timestamp: Date.now(),
       actor: "flywheel",
-      payload: { toolUseId: "theirs", toolName: "read", input: {} },
+      payload: { toolUseId: "theirs", providerCallId: "theirs", providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {} },
       payloadJson: "{{not-json",
     });
     expect(corrupt.position).toBeGreaterThan(boundary);
@@ -126,10 +126,10 @@ describe("interrupted-turn recovery session isolation", () => {
       aggregateId: `session:${ctx.sessionId}`,
       sessionId: ctx.sessionId,
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       timestamp: Date.now(),
       actor: "flywheel",
-      payload: { toolUseId: "mine", toolName: "read", input: {} },
+      payload: { toolUseId: "mine", providerCallId: "mine", providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {} },
       payloadJson: "{{not-json",
     });
 

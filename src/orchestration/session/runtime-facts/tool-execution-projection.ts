@@ -44,7 +44,7 @@ export function createToolExecutionProjection(
     factTypes: TOOL_EXECUTION_FACT_TYPES,
     initialState,
     pages: {
-      version: 2,
+      version: 3,
       open(pages) {
         return {
           ...(pages.manifest<ReturnType<typeof executionSummary>>() ?? initialState()),
@@ -113,8 +113,7 @@ export function countToolCall(count: ToolCallCount, stored: StoredFact): void {
     return
   }
   if (!count.identityParity || call.opens) return
-  const asserted = stored.type === "tool.execution_output.recorded" ? withoutForeignDispatchParent((toolUseId) => prefixGet(count.calls, toolUseId) !== undefined, first, call) : call
-  requireIdentityParity(first, asserted, stored)
+  requireIdentityParity(first, call, stored)
 }
 
 /** A person's saved shell output has no tool input to recover, even on an interrupted launch. */
@@ -295,7 +294,7 @@ function recordWorkflowToolResultCorrection(
   const input = requireTool(state, payload.toolUseId, event)
   if (input.resultEventId !== payload.priorResultEventId) throwIdentityConflict(event, `workflow correction expected result ${payload.priorResultEventId}, found ${input.resultEventId ?? "none"}`)
   if (!callsRuntimeInvocationTool(input)
-    || !workflowCallLaunched(input.input, { workflowDefinitionId: payload.workflowDefinitionId, description: correctedCallDescription(input, payload.description) })) {
+    || !workflowCallLaunched(input.input, payload.description)) {
     throwIdentityConflict(event, `workflow correction provenance does not match tool ${payload.toolUseId}`)
   }
   const status = payload.outcome === "ok" ? "completed" : "failed"
@@ -325,16 +324,6 @@ function recordWorkflowToolResultResume(
   return upsertTool(state, payload.toolUseId, input.status, { resumedResultEventId: payload.resultEventId })
 }
 
-/** The call description that a correction names. A Stop recorded before
- *  2026-10-25 stored the description with each line break changed to a space
- *  and the ends trimmed, so that form also names the call. Without this, such
- *  a row stops every read of its session's tool history. Remove after
- *  2027-04-30. */
-function correctedCallDescription(tool: ToolExecutionEntry, recorded: string): string {
-  const launched = tool.input?.description
-  return typeof launched === "string" && launched.replace(/\n/g, " ").trim() === recorded ? launched : recorded
-}
-
 /** True for a call of the runtime invocation tool with that tool's own
  *  execution, whether a model or the runtime made it. */
 export function callsRuntimeInvocationTool(tool: Pick<ToolExecutionEntry, "toolName" | "executionMode" | "traceKind" | "childHasOwnViewport">): boolean {
@@ -355,12 +344,10 @@ function recordToolInputCompleted(
   payload: ToolFactPayload<"tool.input.completed">,
 ): ToolExecutionProjectionState {
   if (state.tools[payload.toolUseId]) throwIdentityConflict(event, `canonical toolUseId ${payload.toolUseId} is duplicated`)
-  if ("providerCallId" in payload) {
-    const identity = providerAliasIdentity(payload.modelRequestId, payload.providerCallId)
-    const alias = state.providerAliasByIdentity.get(identity)
-    if (alias) throwIdentityConflict(event, `provider call ${payload.providerCallId} in request ${payload.modelRequestId} aliases both ${alias} and ${payload.toolUseId}`)
-    state.providerAliasByIdentity.set(identity, payload.toolUseId)
-  }
+  const identity = providerAliasIdentity(payload.modelRequestId, payload.providerCallId)
+  const alias = state.providerAliasByIdentity.get(identity)
+  if (alias) throwIdentityConflict(event, `provider call ${payload.providerCallId} in request ${payload.modelRequestId} aliases both ${alias} and ${payload.toolUseId}`)
+  state.providerAliasByIdentity.set(identity, payload.toolUseId)
   return upsertTool(state, payload.toolUseId, "called", {
     toolName: payload.toolName,
     calledAt: event.timestamp,
@@ -372,11 +359,9 @@ function recordToolInputCompleted(
     executionMode: payload.executionMode,
     traceKind: payload.traceKind,
     childHasOwnViewport: payload.childHasOwnViewport,
-    ...("providerCallId" in payload ? {
-      providerCallId: payload.providerCallId,
-      providerToolName: payload.providerToolName,
-    } : {}),
-    ...(payload.modelRequestId ? { modelRequestId: payload.modelRequestId } : {}),
+    providerCallId: payload.providerCallId,
+    providerToolName: payload.providerToolName,
+    modelRequestId: payload.modelRequestId,
     ...(payload.parentToolUseId ? { parentToolUseId: payload.parentToolUseId } : {}),
   }, { toolCount: 1 })
 }
@@ -493,23 +478,8 @@ function recordToolExecutionOutput(
 ): ToolExecutionProjectionState {
   const salvaged = salvageUnrecordedInput(state, payload, event)
   const input = requireTool(salvaged, payload.toolUseId, event)
-  requireIdentityParity(input, withoutForeignDispatchParent((toolUseId) => salvaged.tools[toolUseId] !== undefined, input, payload), event)
+  requireIdentityParity(input, payload, event)
   return salvaged
-}
-
-/** Reviewed recovery salvage: before the fix of 2026-10-01, a child session's
- *  kept command recorded its output under the parent session's dispatch id.
- *  That id names no tool in the child's aggregate, while a nested tool's parent
- *  always does, so only that legacy shape is read under the input's identity.
- *  Remove after 2027-04-01. */
-function withoutForeignDispatchParent(
-  knowsCall: (toolUseId: string) => boolean,
-  input: ToolCallIdentity,
-  payload: ToolCallIdentity,
-): ToolCallIdentity {
-  if (input.parentToolUseId !== undefined || payload.parentToolUseId === undefined || knowsCall(payload.parentToolUseId)) return payload
-  const { parentToolUseId: _foreign, ...rest } = payload
-  return rest
 }
 
 /** Reviewed salvage (ARCH-SUBSTRATE-012): a follow-up fact whose `tool.input.completed`

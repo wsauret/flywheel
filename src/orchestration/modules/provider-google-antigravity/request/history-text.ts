@@ -83,7 +83,6 @@ export function renderMessage(message: ConversationMessage): string {
     case "toolResult":
       return element("tool_result", ` id="${attribute(message.toolUseId)}"${resultStatus(message)}`, message.content.flatMap((part) => userPart(part) ?? []).join("\n"));
     case "user":
-    case "compactionSummary":
       return element("message", ` role="user" origin="${originOf(message)}"`, parts(message.content, userPart).join("\n"));
   }
 }

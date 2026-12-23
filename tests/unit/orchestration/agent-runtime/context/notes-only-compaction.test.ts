@@ -26,12 +26,11 @@ import { makeContext } from "../tools/_fixtures.js";
 import { branchBlocks } from "../../../../helpers/branch-blocks.js";
 import { promptCapabilities } from "../../../../helpers/prompt-capabilities.js";
 
-test("reset records reject summary payloads and historical summaries remain readable", () => {
+test("reset records reject summary payloads", () => {
   const decode = Schema.decodeUnknownSync(CompactionEntrySchema, { onExcessProperty: "error" });
   const base = { kind: "compaction", id: "compact", parentId: "old", sourceLeafId: "old", timestamp: "2026-01-01T00:00:00.000Z", tokensBefore: 100, tokensAfter: 0 };
   expect(decode({ ...base, mode: "reset" })).toMatchObject({ mode: "reset" });
   expect(() => decode({ ...base, mode: "reset", summary: "not allowed", retainedMessages: [] })).toThrow();
-  expect(decode({ ...base, summary: "old summary", retainedMessages: [] })).toMatchObject({ summary: "old summary" });
 });
 
 test("notes-only system guidance does not promise a retained summary", () => {

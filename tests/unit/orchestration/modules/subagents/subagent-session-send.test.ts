@@ -266,7 +266,7 @@ describe("the registered Resume route", () => {
         expect(parentHost.owner.tasks.activeBackgroundCommands()).toMatchObject([{ roleSessionId: child }])
         expect(await options.at(-1)?.capabilityAccess?.admit({ operation: "web probe", required: ["web"] })).toMatchObject({ ok: false, reason: "The parent host refused web" })
         const after = (await readSubagentRuns(harness.reader, child)).at(-1)
-        expect(after).toMatchObject({ childRunId: before?.childRunId, parentSessionId: parent, parentConversationId: originalConversation, parentToolCallId: "original-call", promptToolNames: before?.promptToolNames })
+        expect(after).toMatchObject({ childRunId: before?.childRunId, parentSessionId: parent, parentConversationId: originalConversation, toolUseId: "original-call", promptToolNames: before?.promptToolNames })
         expect(admittedProfiles).toEqual(["child-profile"])
         expect(runnerProfiles).toEqual(["child-profile"])
         const input = options.at(-1)!

@@ -73,8 +73,6 @@ export async function fixture(
   await recoverOpenedProject(state, continuesAtOpen)
   const sessionListeners = new Set<(change: SessionMetadataChange) => void>()
   const storedNotifications: (readonly StoredFact[])[] = []
-  let stagingError: Error | undefined
-  let stagingGate: Promise<void> | undefined
   const storedListeners = new Set<(events: readonly StoredFact[]) => void>()
   const detachListeners = new Set<() => void>()
   const closeListeners = new Set<(reason: string) => void>()
@@ -89,11 +87,7 @@ export async function fixture(
     owedRecoveries: () => [],
     settleRecovery: async () => {},
     historyCorrection: { corrected: async () => "clean" },
-    appendWriteItem: async (item) => {
-      if (item.sessionContentNodes) await stagingGate
-      if (item.sessionContentNodes && stagingError) throw new Error(stagingError.message, { cause: stagingError })
-      return writerLane.appendWriteItem(item)
-    },
+    appendWriteItem: (item) => writerLane.appendWriteItem(item),
     pruneSupersededEvents: (...args) => store.pruneSupersededEvents(...args),
     pruneSupersededKeyedEvents: (...args) => store.pruneSupersededKeyedEvents(...args),
     eraseDeletedSessionsStep: (sessionIds) => eraseDeletedSessionsStep(path, sessionIds),
@@ -143,10 +137,6 @@ export async function fixture(
   return { store, reader, manager, service, client, path, directory, storedNotifications,
     /** The operation kind and encoded size of each request the client sent. */
     sentFrames,
-    failContentStaging(error: Error) { stagingError = error },
-    /** Holds every evidence staging, and so the commit notification that
-     *  stages, until `gate` settles. */
-    holdContentStaging(gate: Promise<void>) { stagingGate = gate },
     /** Loses the next commit notification on its way to the client. */
     dropNextStored() { dropNextStored = true },
     /** Fails the next commit notification as it is sent. */

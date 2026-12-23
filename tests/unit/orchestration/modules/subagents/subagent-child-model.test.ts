@@ -40,7 +40,7 @@ test("child role revisions switch the next admitted model, survive resume and re
     const child = first.options.conversation.sessionId
     expect(harness.metricUpdates).toEqual([child])
     await first.options.sessionEventWriter!.record({
-      type: "tool.execution_output.recorded", version: 1, actor: "flywheel",
+      type: "tool.execution_output.recorded", version: 3, actor: "flywheel",
       payload: { toolUseId: "tool-output", output: "not budget usage" },
     })
     expect(harness.metricUpdates).toEqual([child])

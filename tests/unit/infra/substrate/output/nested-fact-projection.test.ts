@@ -7,11 +7,11 @@ function stored(type: string, actor: string, payload: StoredFact["payload"], tim
   return {
     aggregateId: "session:s1",
     type,
-    version: type === "tool.result.recorded" ? 3 : 1,
+    version: type === "tool.input.completed" ? 2 : type === "tool.result.recorded" || type === "tool.execution_output.recorded" ? 3 : 1,
     timestamp,
     actor,
     sessionId: "s1",
-    payload,
+    payload: type === "tool.input.completed" ? { providerCallId: payload.toolUseId, providerToolName: payload.toolName, modelRequestId: "request-1", ...payload } : payload,
     position: 1,
     id: "event-1",
     seq: 1,

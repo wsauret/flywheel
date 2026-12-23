@@ -40,9 +40,8 @@ describe("render-routing flags on ToolDisplay", () => {
     expect(getToolDisplay("workflow").rendersAsAgentBlock).toBe(true);
     const render = getToolDisplay("subagent").rendersAsAgentBlock;
     if (typeof render !== "function") throw new Error("Expected operation-sensitive rendering");
-    expect(render({ kind: "dispatch" })).toBe(true);
-    expect(render({ description: "Historical dispatch" })).toBe(true);
-    for (const kind of ["steer", "resume", "retry"]) expect(render({ kind })).toBe(false);
+    expect(render({ description: "Trace the parser" })).toBe(true);
+    expect(render({ persona: "explorer" })).toBe(true);
     expect(render({})).toBe(false);
   });
 
@@ -173,11 +172,8 @@ describe("resolveToolRowPresentation", () => {
     }
   });
 
-  it("accepts only trusted target context for subagent and message labels", () => {
-    const control = { kind: "steer", session_id: "child", display_goal: "Invented name" };
-    expect(resolveToolRowPresentation("subagent", control, executionCwd).presentation).toEqual({ name: "Subagent steer", detail: "" });
-    expect(resolveToolRowPresentation("subagent", control, executionCwd, { targetDescription: "Recorded goal" }).presentation).toEqual({ name: "Subagent steer", detail: "Recorded goal" });
-    const message = { to: "child", text: "Use the old parser" };
+  it("accepts only trusted target context for a message label", () => {
+    const message = { to: "child", text: "Use the old parser", display_goal: "Invented name" };
     expect(getToolDisplay("message_session").invocationBody?.(message)).toEqual({ content: message.text, filetype: "text", presentation: "disclosure" });
     expect(resolveToolRowPresentation("message_session", message, executionCwd).presentation).toEqual({ name: "Message to", detail: "child" });
     expect(resolveToolRowPresentation("message_session", message, executionCwd, { targetDescription: "Recorded goal" }).presentation).toEqual({ name: "Message to", detail: "Recorded goal" });
@@ -188,18 +184,6 @@ describe("resolveToolRowPresentation", () => {
     expect(resolveToolRowPresentation("edit", {}, executionCwd).presentation).toEqual({ name: "Edit", detail: "" });
     expect(resolveToolRowPresentation("edit", { input: "@@ src/a.ts\n= 1aa..1aa\n~a\n@@ src/b.ts\n= 1bb..1bb\n~b" }, executionCwd).presentation).toEqual({ name: "Edit", detail: "" });
     expect(resolveToolRowPresentation("write", { path: ".flywheel/sessions/abc/handoff.json" }, executionCwd).presentation.name).toBe("Write Handoff");
-  });
-
-  it("skill list: bare call has no detail and every modifier is argument-only", () => {
-    expect(getToolDisplay("skill").name).toBe("skill");
-    const list = (input: { [key: string]: unknown }) => resolveToolRowPresentation("skill", { action: "list", ...input }, executionCwd).presentation;
-    expect(list({})).toEqual({ name: "List Skills", detail: "" });
-    expect(list({ query: "startup performance" }).detail).toBe("\"startup performance\"");
-    expect(list({ limit: 20 }).detail).toBe("| head -20");
-    expect(list({ offset: 20 }).detail).toBe("| offset 20");
-    expect(list({ offset: 0 }).detail).toBe("");
-    expect(list({ page: 2 }).detail).toBe("| page 2");
-    expect(list({ query: "startup performance", limit: 20, offset: 40 }).detail).toBe("\"startup performance\" | head -20 | offset 40");
   });
 
   it("skill resource: skill_id/path detail, with an offset modifier only when nonzero", () => {

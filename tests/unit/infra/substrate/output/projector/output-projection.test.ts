@@ -359,19 +359,12 @@ describe("OutputProjector", () => {
         tool_use_id: "replace-many",
         outcome: "ok",
         content: [{ type: "text", text: "updated" }],
-        details: {
-          files: [
-            { path: "a.ts", diff: "-old a\n+new a", filetype: "typescript" },
-            { path: "b.ts", diff: "-old b\n+new b", filetype: "typescript" },
-          ],
-          mutationEvidence,
-        },
+        details: { mutationEvidence },
       },
     } satisfies RuntimeEvent);
 
     const tools = projector.getBlocks().filter((block): block is ToolEntry => block.kind === "tool");
     expect(tools).toHaveLength(1);
-    expect(tools[0]?.diff).toBeUndefined();
     const page = await readMutationEvidenceFiles(tools[0]!.mutationEvidence!, 0, 10, read);
     if (page.kind !== "available") throw new Error("expected mutation files");
     expect(page.files.map(entry => entry.kind === "display" ? entry.file.path : undefined)).toEqual(["a.ts", "b.ts"]);

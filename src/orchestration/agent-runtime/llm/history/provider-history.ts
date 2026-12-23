@@ -52,7 +52,6 @@ function sessionMessageClosing(envelope: SessionMessageEnvelope, sessionId: stri
  *  in every request. */
 function sessionMessageText(producer: SessionInputProducer, text: string): string {
   const { envelope } = producer;
-  if (!envelope) return text;
   return [
     `<session_message from="${attribute(producer.sessionId)}" name="${attribute(envelope.name)}" relation="${envelope.relation}" waits="${envelope.waits}">`,
     text,
@@ -63,10 +62,10 @@ function sessionMessageText(producer: SessionInputProducer, text: string): strin
 }
 
 /** A user message as the provider reads it. A message from another session
- *  that carries its envelope reads wrapped; every other message reads as stored. */
+ *  reads wrapped; every other message reads as stored. */
 function lowerUserMessage(message: Extract<ConversationMessage, { kind: "user" }>): ConversationMessage {
   const producer = message.producer;
-  if (producer?.kind !== "session" || !producer.envelope) return message;
+  if (producer?.kind !== "session") return message;
   if (typeof message.content === "string") return { ...message, content: sessionMessageText(producer, message.content) };
   const text = message.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
   return { ...message, content: [{ type: "text", text: sessionMessageText(producer, text) }, ...message.content.filter((block) => block.type !== "text")] };

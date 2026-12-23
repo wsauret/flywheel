@@ -16,11 +16,8 @@ export type WorkflowLaunchSource = { readonly kind: "path"; readonly path: strin
  *  file by its path, so a content call is a path launch of that file. */
 export type WorkflowCallSource = WorkflowLaunchSource | { readonly kind: "content"; readonly content: string };
 
-/** Past named calls stay readable. Remove the named arm after 2027-04-30. */
-export type RecordedWorkflowCallSource = WorkflowCallSource | { readonly kind: "registered"; readonly definitionId: string };
-
 /** The source that one `source` object names, or undefined when it does not
- *  name one with the field that its kind requires. Named sources cannot launch. */
+ *  name one with the field that its kind requires. */
 export function workflowSource(value: unknown): WorkflowCallSource | undefined {
   if (!isRecord(value)) return undefined;
   const path = stringField(value, "path");
@@ -52,12 +49,8 @@ export function workflowContentFileName(content: string): string {
  *  call input: rendering, completion reconciliation, and result correction
  *  read the source here, so a call from any build reads the same way.
  *  Recorded input retains the pre-coercion form. Live coercion accepts a
- *  JSON-string source. Decode that form without changing the recorded fact.
- *
- *  Before the `source` object, a recorded call identified a named workflow
- *  in a top-level `workflow_definition_id`. That earlier shape reads as a
- *  registered source. Remove both named forms after 2027-04-30. */
-export function workflowCallSource(input: JsonFields | undefined): RecordedWorkflowCallSource | undefined {
+ *  JSON-string source. Decode that form without changing the recorded fact. */
+export function workflowCallSource(input: JsonFields | undefined): WorkflowCallSource | undefined {
   if (input === undefined) return undefined;
   let source: unknown = input.source;
   if (typeof source === "string") {
@@ -67,35 +60,22 @@ export function workflowCallSource(input: JsonFields | undefined): RecordedWorkf
       source = undefined;
     }
   }
-  if (isRecord(source)) {
-    const definitionId = stringField(source, "definition_id");
-    if (source.kind === "registered" && definitionId) return { kind: "registered", definitionId };
-    return workflowSource(source);
-  }
-  const earlierDefinitionId = stringField(input, "workflow_definition_id");
-  return earlierDefinitionId ? { kind: "registered", definitionId: earlierDefinitionId } : undefined;
+  return workflowSource(source);
 }
 
-/** The words that name a source when no display name was recorded: the
- *  registered id, or the base name of the file without its extension. A
- *  content source names the file that its call saves. */
-export function workflowSourceLabel(source: RecordedWorkflowCallSource): string {
-  if (source.kind === "registered") return deslugify(source.definitionId);
+/** The words that name a source when no display name was recorded: the base
+ *  name of the file without its extension. A content source names the file
+ *  that its call saves. */
+export function workflowSourceLabel(source: WorkflowCallSource): string {
   const path = source.kind === "path" ? source.path : workflowContentFileName(source.content);
   const base = path.split(/[\\/]/u).at(-1) ?? path;
   return deslugify(base.endsWith(WORKFLOW_FILE_EXTENSION) ? base.slice(0, -WORKFLOW_FILE_EXTENSION.length) : base);
 }
 
-/** Whether one recorded call launched the workflow child that records this
- *  definition id and request. A registered call names the id. A path or
- *  content call names its file, and only the launch read the id that the
- *  file declares, so the tool-use binding of the child pairs the two and
- *  only the request is compared. */
-export function workflowCallLaunched(
-  input: JsonFields | undefined,
-  child: { readonly workflowDefinitionId: string; readonly description: string },
-): boolean {
-  const source = workflowCallSource(input);
-  if (source === undefined || input?.description !== child.description) return false;
-  return source.kind !== "registered" || source.definitionId === child.workflowDefinitionId;
+/** Whether one recorded call launched the workflow child that records the
+ *  request `description`. A call names its file, and only the launch read the
+ *  id that the file declares, so the tool-use binding of the child pairs the
+ *  two and only the request is compared. */
+export function workflowCallLaunched(input: JsonFields | undefined, description: string): boolean {
+  return workflowCallSource(input) !== undefined && input?.description === description;
 }

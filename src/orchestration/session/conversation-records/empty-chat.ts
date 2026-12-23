@@ -56,9 +56,6 @@ function readBatch(batch: StoredFact): "message" | "none" | "unreadable" {
   switch (decoded.kind) {
     case "recovered":
       return decoded.fact.type === "chat.entries.appended" && decoded.fact.payload.entries.some(isChatInputEntry) ? "message" : "none"
-    case "entries":
-      if (decoded.items.some((item) => item.kind === "entry" && isChatInputEntry(item.entry))) return "message"
-      return decoded.items.some((item) => item.kind === "degraded") ? "unreadable" : "none"
     case "degraded":
       return "unreadable"
   }

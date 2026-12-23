@@ -58,14 +58,10 @@ const DefinitionOverrideDecisionSchema = Schema.Struct({
   reject: DecisionChoiceSchema,
 })
 
-/** What one launch approval binds. A recorded named workflow binds its id. A
- *  workflow file binds its resolved path and the canonical definition hash
- *  of the file that the question showed, so an approval never covers a file
- *  edited after the question. */
-const WorkflowLaunchApprovalSourceSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("registered"), definitionId: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("path"), path: Schema.String, definitionSha256: Schema.String }),
-])
+/** What one launch approval binds: the resolved path of the workflow file and
+ *  the canonical definition hash of the file that the question showed, so an
+ *  approval never covers a file edited after the question. */
+const WorkflowLaunchApprovalSourceSchema = Schema.Struct({ kind: Schema.Literal("path"), path: Schema.String, definitionSha256: Schema.String })
 
 export type WorkflowLaunchApprovalSource = typeof WorkflowLaunchApprovalSourceSchema.Type
 
@@ -116,20 +112,6 @@ const AgentInputCancelledSchema = defineFact({
   }),
 })
 
-/** History only: an earlier build wrote this when a planned replacement cut
- *  a turn that waited on a question. The question closed without an answer
- *  from anyone; the ask still reads as an interrupted tool call, so a turn
- *  resumed over it asks again. No current writer produces it (PI-REMOTE-020). */
-const AgentInputWithdrawnV1Schema = defineFact({
-  type: "agent_input.withdrawn",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    interactionId: Schema.String,
-    reason: Schema.Literal("runtime_interrupted"),
-  }),
-})
-
 /** History only: v0.1.0 to v0.1.7 wrote this when they closed a question of
  *  an earlier build that no answer could act on: one that an agent of a
  *  workflow asked, or one that asked to launch a workflow by name.
@@ -158,7 +140,7 @@ const AgentInputConsumedSchema = defineFact({
   }),
 })
 
-export const AgentInputFactSchemas = [AgentInputRequestedSchema, AgentInputAnsweredSchema, AgentInputCancelledSchema, AgentInputWithdrawnV1Schema, AgentInputWithdrawnSchema, AgentInputConsumedSchema] as const
+export const AgentInputFactSchemas = [AgentInputRequestedSchema, AgentInputAnsweredSchema, AgentInputCancelledSchema, AgentInputWithdrawnSchema, AgentInputConsumedSchema] as const
 const AgentInputFactSchema = Schema.Union(AgentInputFactSchemas)
 export type AgentInputFact = typeof AgentInputFactSchema.Type
 export type AgentInputDecision = typeof AgentInputDecisionSchema.Type

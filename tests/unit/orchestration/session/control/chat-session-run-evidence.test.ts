@@ -23,7 +23,7 @@ function message(kind: "user", options: { readonly id: string; readonly origin?:
 describe("chat session admission from turn-end evidence", () => {
   test("an active chat admits Interrupt whatever the evidence says, because running is live status the row does not carry", () => {
     expect(chatSessionActions("chat", "active")).toEqual(["chat.interrupt", "session.delete"])
-    expect(chatSessionActions("chat", "active", { end: { reason: "discarded" }, recorded: true })).toEqual(["chat.interrupt", "session.delete"])
+    expect(chatSessionActions("chat", "active", { end: { reason: "settled" }, recorded: true })).toEqual(["chat.interrupt", "session.delete"])
   })
 
   test("a recorded interrupt or crash end admits Resume, with its tab open or not", () => {
@@ -56,8 +56,8 @@ describe("chat session admission from turn-end evidence", () => {
     expect(chatSessionActions("chat", "active", { end: { reason: "crash" }, recorded: false })).toEqual(["chat.interrupt", "session.delete"])
   })
 
-  test("a discarded turn, or a listing without evidence, admits no Resume", () => {
-    expect(chatSessionActions("chat", "inactive", { end: { reason: "discarded" }, recorded: true })).toEqual(["session.delete"])
+  test("a settled exchange, or a listing without evidence, admits no Resume", () => {
+    expect(chatSessionActions("chat", "inactive", { end: { reason: "settled" }, recorded: true })).toEqual(["session.delete"])
     expect(chatSessionActions("chat", "inactive")).toEqual(["session.delete"])
   })
 })

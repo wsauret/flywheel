@@ -108,10 +108,10 @@ function appendMemoryValidationFailure(store: LocalSqliteEventStore): void {
 function appendSuccessfulSibling(store: LocalSqliteEventStore): void {
   appendFact(store, {
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     actor: "agent",
     payload: {
-      toolUseId: "child-read",
+      toolUseId: "child-read", providerCallId: "child-read", providerToolName: "read", modelRequestId: "request-1",
       toolName: "read",
       input: { path: "a.ts" },
       inputBytes: 16,
@@ -219,10 +219,10 @@ describe("parent-indexed byte-budgeted child history", () => {
     for (let index = 0; index < 1_000; index += 1) {
       appendFact(store, {
         type: "tool.input.completed",
-        version: 1,
+        version: 2,
         actor: "agent",
         payload: {
-          toolUseId: `unrelated-${index}`,
+          toolUseId: `unrelated-${index}`, providerCallId: `unrelated-${index}`, providerToolName: "read", modelRequestId: "request-1",
           toolName: "read",
           input: { path: `${index}.ts` },
           inputBytes: 1,
@@ -264,10 +264,10 @@ const CHILD_MUTATION = {
 function appendChildMemoryCall(store: LocalSqliteEventStore): void {
   appendFact(store, {
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     actor: "agent",
     payload: {
-      toolUseId: "child-memory",
+      toolUseId: "child-memory", providerCallId: "child-memory", providerToolName: "memory", modelRequestId: "request-1",
       toolName: "memory",
       input: { action: "add", content: "Prefers tabs." },
       inputBytes: 42,
@@ -279,17 +279,18 @@ function appendChildMemoryCall(store: LocalSqliteEventStore): void {
   })
 }
 
-function appendChildMemoryResult(store: LocalSqliteEventStore, outcome: "ok" | "error" | "blocked" | "interrupted"): void {
+async function appendChildMemoryResult(store: LocalSqliteEventStore, outcome: "ok" | "error" | "blocked" | "interrupted"): Promise<void> {
+  const mutationEvidence = await buildMutationDiffEvidence(CHILD_MUTATION, "child-memory", async nodes => { store.stageSessionContentNodes(SESSION_ID, nodes) })
   store.append({
     sessionId: SESSION_ID, aggregateId: `session:${SESSION_ID}`, timestamp: Date.now(),
     type: "tool.result.recorded",
-    version: outcome === "ok" ? 2 : 3,
+    version: 3,
     actor: "flywheel",
     payload: {
       toolUseId: "child-memory",
       outcome,
       contentPreview: outcome === "ok" ? "{\"success\":true}" : "memory is full",
-      ...(outcome === "ok" ? { details: { mutation: CHILD_MUTATION, resultAction: "created" } } : {}),
+      ...(outcome === "ok" ? { details: { mutationEvidence, resultAction: "created" } } : {}),
       parentToolUseId: PARENT_TOOL_USE_ID,
     },
   })
@@ -304,7 +305,7 @@ function appendChildMemoryResult(store: LocalSqliteEventStore, outcome: "ok" | "
 }
 
 describe("agent-update child of an agent group across settlement", () => {
-  it("shows a pending update, rejects incomplete settlement, then recovers the acknowledged mutation", async () => {
+  it("shows a pending update, rejects incomplete settlement, then shows the acknowledged mutation", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     openStores.push(store)
     appendChildMemoryCall(store)
@@ -317,18 +318,17 @@ describe("agent-update child of an agent group across settlement", () => {
     const settled = replay.children(PARENT_TOOL_USE_ID, { ...context, settledCount: 5 })
     expect(() => hydrateDerivedOutputGroupChildren("agentGroup:agent-1", settled)).toThrow("expected 5 operations, found 1")
 
-    appendChildMemoryResult(store, "ok")
-    const { createMutationEvidenceRecovery } = await import("../../../../src/orchestration/session/history/mutation-evidence-recovery.js")
+    await appendChildMemoryResult(store, "ok")
     const { readMutationEvidenceFiles } = await import("../../../../src/infra/substrate/file-mutations/mutation-evidence.js")
     const { resolveRetainedPatch } = await import("../../../../src/orchestration/session/metadata/catalog/session-change-sources.js")
-    const reader = createMutationEvidenceRecovery(asAsyncEventReadSurface(store), asAsyncEventWriter(store)).reader
+    const reader = asAsyncEventReadSurface(store)
     const children = (await createToolResultDisplayMetaCursorReader(reader, SESSION_ID).replay()).children(PARENT_TOOL_USE_ID, { ...context, settledCount: 1 })
     const rows = await readChildren(hydrateDerivedOutputGroupChildren("agentGroup:agent-1", children))
     expect(rows).toMatchObject([{ id: "child-memory", status: "completed", resultAction: "created" }])
     const evidence = rows[0]?.mutationEvidence
-    if (!evidence) throw new Error("Missing recovered evidence")
+    if (!evidence) throw new Error("Missing evidence")
     const page = await readMutationEvidenceFiles(evidence, 0, 10, hash => reader.readSessionContentNode!(SESSION_ID, hash))
-    if (page.kind !== "available") throw new Error("Missing recovered files")
+    if (page.kind !== "available") throw new Error("Missing files")
     const entry = page.files[0]
     if (entry?.kind !== "display" || entry.file.patch.kind !== "retained") throw new Error("Missing retained patch")
     expect(await resolveRetainedPatch(reader, SESSION_ID, { kind: "evidence", evidence: entry.file })).toEqual({ kind: "patch", unifiedDiff: CHILD_MUTATION.files[0]!.unifiedDiff })
@@ -342,7 +342,7 @@ describe("agent-update child of an agent group across settlement", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     openStores.push(store)
     appendChildMemoryCall(store)
-    appendChildMemoryResult(store, outcome)
+    await appendChildMemoryResult(store, outcome)
     const children = (await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()).children(PARENT_TOOL_USE_ID, {
       executionCwd: CWD, idSuffix: "", presentation: "container", settledCount: 1,
     })
@@ -414,9 +414,9 @@ describe("historical nested children", () => {
       }
     }
     await writer.record({
-      type: "tool.input.completed", version: 1, actor: "agent",
+      type: "tool.input.completed", version: 2, actor: "agent",
       payload: {
-        toolUseId: "legacy", toolName: "read", input: { path: "legacy.ts" }, inputBytes: 20, inputSha256: "legacy-input", inputPreview: "legacy.ts",
+        toolUseId: "legacy", providerCallId: "legacy", providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: { path: "legacy.ts" }, inputBytes: 20, inputSha256: "legacy-input", inputPreview: "legacy.ts",
         ...CHILD_EXECUTION, parentToolUseId: PARENT_TOOL_USE_ID,
       },
     })
@@ -448,9 +448,9 @@ describe("historical nested children", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     openStores.push(store)
     appendFact(store, {
-      type: "tool.input.completed", version: 1, actor: "agent",
+      type: "tool.input.completed", version: 2, actor: "agent",
       payload: {
-        toolUseId: "child-message", toolName: "message_session", input: { to: "14d393567c5e", text: "SIBLING-NOTE" },
+        toolUseId: "child-message", providerCallId: "child-message", providerToolName: "message_session", modelRequestId: "request-1", toolName: "message_session", input: { to: "14d393567c5e", text: "SIBLING-NOTE" },
         inputBytes: 40, inputSha256: "message-input-hash", inputPreview: "{}", ...CHILD_EXECUTION,
       },
     })
@@ -481,9 +481,9 @@ describe("historical nested children", () => {
       }])
       const mutationEvidence = await buildMutationDiffEvidence(diff, toolUseId, async nodes => { store.stageSessionContentNodes(SESSION_ID, nodes) })
       appendFact(store, {
-        type: "tool.input.completed", version: 1, actor: "agent",
+        type: "tool.input.completed", version: 2, actor: "agent",
         payload: {
-          toolUseId, toolName, input, inputBytes: JSON.stringify(input).length, inputSha256: "hash", inputPreview: JSON.stringify(input),
+          toolUseId, providerCallId: toolUseId, providerToolName: toolName, modelRequestId: "request-1", toolName, input, inputBytes: JSON.stringify(input).length, inputSha256: "hash", inputPreview: JSON.stringify(input),
           ...CHILD_EXECUTION, parentToolUseId: PARENT_TOOL_USE_ID,
         },
       })

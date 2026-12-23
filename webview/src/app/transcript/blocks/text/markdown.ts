@@ -163,19 +163,3 @@ export function renderCode(source: string, filetype?: string): string {
   const known = filetype && hljs.getLanguage(filetype) ? filetype : undefined
   return known ? hljs.highlight(source, { language: known, ignoreIllegals: true }).value : escapeHtml(source)
 }
-
-/** Renders a unified diff with per-line intent. The runtime already computed
- *  the patch; this only colours what it produced. */
-export function renderDiff(patch: string): string {
-  // A patch ends in a newline; the empty string after it is not a context row.
-  const lines = patch.replace(/\n$/, "").split("\n")
-  const body = lines
-    .filter((line) => !line.startsWith("---") && !line.startsWith("+++") && !line.startsWith("Index:") && !line.startsWith("==="))
-    .map((line) => {
-      const kind = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : "ctx"
-      return `<div class="diff-line diff-${kind}">${escapeHtml(line)}</div>`
-    })
-    .join("")
-  return `<div class="diff">${body}</div>`
-}
-

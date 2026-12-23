@@ -100,10 +100,6 @@ describe("buildSystemPrompt -- chat", () => {
     const noBash = build({ scratchDir: "/proj/.flywheel/sessions/s1/scratch", tools: TOOLS.filter((t) => t.name !== "bash") });
     expect(noBash).not.toContain("# Scratchpad Directory");
 
-    // The exec registration serves the same shell, so it earns the same section.
-    const execOnly = build({ scratchDir: "/proj/.flywheel/sessions/s1/scratch", tools: [spec("exec"), ...TOOLS.filter((t) => t.name !== "bash")] });
-    expect(execOnly).toContain("# Scratchpad Directory");
-
     // A file writer without a shell still needs the path: a `submit: file`
     // output is accepted only inside this directory.
     const fileTools = [spec("read", { action: "file_read" }), spec("write", { action: "file_write" }), spec("edit", { action: "file_edit" }), spec("handoff")];

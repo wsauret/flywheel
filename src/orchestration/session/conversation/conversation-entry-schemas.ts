@@ -1,5 +1,5 @@
-import { ReferenceReviewNoticeFields, ReviewNoticeMutationSchema } from "../../../infra/substrate/events/review-notice.js";
-import { Effect, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from "effect";
+import { MutationEvidenceSchema } from "../../../infra/substrate/file-mutations/mutation-evidence-schema.js";
+import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
 import { LlmToolOutputPartSchema } from "../../../infra/providers/llm/tool-output-part-schema.js";
 import { ToolContentReferencePartSchema } from "../../../infra/substrate/runtime-facts/tool-content.js";
 import { StoredImagePartSchema } from "../../../infra/substrate/stored-images.js";
@@ -19,13 +19,6 @@ const baseEntryFields = {
   parentId: Schema.NullOr(Schema.NonEmptyString),
   timestamp: DateTimeStringSchema,
 };
-
-/** A key that an earlier build stored and that no reader uses. Decode accepts
- *  it and drops it, and no writer can set it. Recovered history reads every
- *  stored shape for its whole life, so this has no removal date. */
-function droppedKey<S extends Schema.Top>(schema: S) {
-  return Schema.optionalKey(schema).pipe(Schema.decodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.omit(), encode: SchemaGetter.omit() }));
-}
 
 const TextContentSchema = Schema.Struct({
   type: Schema.Literal("text"),
@@ -58,27 +51,12 @@ const ThinkingContentSchema = Schema.Struct({
   redacted: Schema.optionalKey(Schema.Boolean),
 });
 
-const reasoningContentFields = {
+const ReasoningContentSchema = Schema.Struct({
   type: Schema.Literal("reasoning"),
   id: Schema.String,
   encrypted_content: Schema.String,
   summary: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ type: Schema.Literal("summary_text"), text: Schema.String })))),
-};
-
-/** Builds before 2026-10-06 also stored `rawItem`, the verbatim provider
- *  reasoning item, and replayed it. Replay now builds the item from the
- *  fields above, so decode drops `rawItem` and encode never writes it.
- *  Remove the `rawItem` key after 2027-04-06, when no store holds it. */
-const ReasoningContentSchema = Schema.Struct({
-  ...reasoningContentFields,
-  rawItem: Schema.optionalKey(Schema.String),
-}).pipe(Schema.decodeTo(
-  Schema.Struct(reasoningContentFields),
-  SchemaTransformation.transform({
-    decode: ({ rawItem: _rawItem, ...block }) => block,
-    encode: (block) => block,
-  }),
-));
+});
 
 // Mirrors the in-memory ContentBlock union verbatim so a rebuilt context
 // replays exactly what the live loop held: thinking signatures and encrypted
@@ -147,16 +125,14 @@ const SessionMessageEnvelopeSchema = Schema.Struct({
   personWords: Schema.optionalKey(Schema.NonEmptyString),
 });
 
-/** A message from another session. A message that `message_session` sent
- *  carries its envelope; a message held before the message tool, or recovered
- *  from such a hold, carries none and reads as plain text. */
+/** A message from another session, with the envelope that its reader sees. */
 const SessionProducerSchema = Schema.Struct({
   kind: Schema.Literal("session"),
   sessionId: Schema.NonEmptyString,
   conversationId: Schema.NonEmptyString,
   toolUseId: Schema.NonEmptyString,
   hop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  envelope: Schema.optionalKey(SessionMessageEnvelopeSchema),
+  envelope: SessionMessageEnvelopeSchema,
 });
 
 /** The parent whose launching tool call gave a subagent its assignment. */
@@ -169,11 +145,10 @@ const LaunchProducerSchema = Schema.Struct({
 
 const CurrentProducerSchema = Schema.Union([HumanProducerSchema, SessionProducerSchema, LaunchProducerSchema]);
 
-/** The producer vocabulary of `chat.entries.appended` version 5, which has
- *  no launch producer. A build before the launch producer wrote a subagent's
- *  assignment with no producer, which still reads as the person's words. A
- *  current writer still uses version 5 for a batch with a session producer
- *  and no launch producer, so an earlier build reads it. */
+/** The producer vocabulary of `chat.entries.appended` versions 3 and 5, which
+ *  has no launch producer. A current writer uses version 3 for a batch with
+ *  neither a session nor a launch producer, and version 5 for one with a
+ *  session producer and no launch producer, so an earlier build reads both. */
 const ProducerV5VocabularySchema = Schema.Union([HumanProducerSchema, SessionProducerSchema]);
 
 /** Every version 5 producer is a current one, so it decodes unchanged. No
@@ -188,49 +163,18 @@ const producerV5ToCurrent = SchemaTransformation.transformEffect<typeof CurrentP
 
 const ProducerV5Schema = ProducerV5VocabularySchema.pipe(Schema.decodeTo(CurrentProducerSchema, producerV5ToCurrent));
 
-/** Before session messages, `chat.entries.appended` versions 1 to 3 named a
- *  parent's message with a `parent-agent` producer. It decodes as the session
- *  producer of that parent with hop 0, so every reader sees one producer
- *  shape. A current writer cannot produce it: version 3 stays current only
- *  for a batch with no session or launch producer, which an earlier build
- *  still reads.
- *  Remove the `parent-agent` branch after 2027-04-03, when no store holds an
- *  entry with that producer. */
-const ProducerV3Schema = Schema.Union([
-  HumanProducerSchema,
-  Schema.Struct({
-    kind: Schema.Literal("parent-agent"),
-    parentSessionId: Schema.NonEmptyString,
-    parentConversationId: Schema.NonEmptyString,
-    authorizingToolCallId: Schema.NonEmptyString,
-  }),
-]).pipe(Schema.decodeTo(
-  ProducerV5VocabularySchema,
-  SchemaTransformation.transform({
-    decode: (producer) => producer.kind === "human"
-      ? producer
-      : { kind: "session" as const, sessionId: producer.parentSessionId, conversationId: producer.parentConversationId, toolUseId: producer.authorizingToolCallId, hop: 0 },
-    encode: (producer) => producer.kind === "human"
-      ? producer
-      : { kind: "parent-agent" as const, parentSessionId: producer.sessionId, parentConversationId: producer.conversationId, authorizingToolCallId: producer.toolUseId },
-  }),
-)).pipe(Schema.decodeTo(CurrentProducerSchema, producerV5ToCurrent));
-
 const SystemAgentMessageSchema = Schema.Struct({
   kind: Schema.Literal("system"),
   content: Schema.String,
-  /** Structured evidence behind a learning review notice: every skill
-   *  write the notice reports, in the order the review fork made them, each
-   *  with the canonical artifact of what it changed. `content` stays the
-   *  authority for what the reader is told; these records are only the
-   *  evidence under it, and never enter the model-visible context. */
-  reviewMutations: Schema.optionalKey(Schema.Array(ReviewNoticeMutationSchema)),
 });
 
 const ReferenceSystemAgentMessageSchema = Schema.Struct({
   kind: Schema.Literal("system"),
   content: Schema.String,
-  ...ReferenceReviewNoticeFields,
+  /** The manifest of every skill write that a learning review notice reports.
+   *  `content` stays the authority for what the reader is told; the evidence
+   *  never enters the model-visible context. */
+  mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
 });
 
 /** A recorded decision that substitutes a note for conversation content a
@@ -242,11 +186,6 @@ const ContentSubstitutionSystemAgentMessageSchema = Schema.Struct({
   content: Schema.String,
   // The stored key keeps its earlier name: it is durable user state.
   contentRepair: ContentSubstitutionSchema,
-});
-
-const CompactionSummaryAgentMessageSchema = Schema.Struct({
-  kind: Schema.Literal("compactionSummary"),
-  content: Schema.String,
 });
 
 const storedToolResultFields = {
@@ -325,7 +264,6 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
     AssistantSchema,
     UserAgentMessageSchema,
     SystemSchema,
-    CompactionSummaryAgentMessageSchema,
     ToolResultMessageSchema,
   ]);
 
@@ -344,26 +282,12 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
     message: PersistedAgentMessageSchema,
   });
 
-  /** Earlier builds stored `followUpRequestSequence`, the request-ledger key
-   *  of a user turn that followed a finished workflow. No build writes it and
-   *  no reader needs it. */
-  const historicalMessageEntryFields = {
-    ...messageEntryFields,
-    followUpRequestSequence: droppedKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-  };
-
-  const RecoveredMessageEntrySchema = Schema.Struct({
-    ...historicalMessageEntryFields,
-    message: PersistedAgentMessageSchema,
-  });
-
   const storedEntry = (storage: "inline" | "stored") => Schema.Struct({
-    ...historicalMessageEntryFields,
+    ...messageEntryFields,
     message: Schema.Union([
       StoredAssistantAgentMessageSchema,
       storage === "stored" ? StoredUserAgentMessageSchema : UserAgentMessageSchema,
       SystemSchema,
-      CompactionSummaryAgentMessageSchema,
       storage === "stored" ? StoredImageToolResultMessageSchema : StoredToolResultMessageSchema,
     ]),
   });
@@ -373,18 +297,16 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
     AssistantSchema,
     StoredUserAgentMessageSchema,
     SystemSchema,
-    CompactionSummaryAgentMessageSchema,
     ImageReferenceToolResultMessageSchema,
   ]);
-  return { PersistedAgentMessageSchema, ImageReferenceAgentMessageSchema, MessageEntrySchema, RecoveredMessageEntrySchema, StoredMessageEntrySchema: storedEntry(images), storedEntry };
+  return { PersistedAgentMessageSchema, ImageReferenceAgentMessageSchema, MessageEntrySchema, StoredMessageEntrySchema: storedEntry(images), storedEntry };
 }
 
-const current = entrySchemas(CurrentProducerSchema, AssistantAgentMessageSchema, Schema.Union([SystemAgentMessageSchema, ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]));
+const current = entrySchemas(CurrentProducerSchema, AssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]));
 const v9 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]), "stored");
 const v7 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, ReferenceSystemAgentMessageSchema, "stored");
 const v6 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema, "stored");
 const v5 = entrySchemas(ProducerV5Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema, "stored");
-const v3 = entrySchemas(ProducerV3Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema, "stored");
 
 export const PersistedAgentMessageSchema = current.PersistedAgentMessageSchema;
 /** A current message whose user and toolResult images are references to
@@ -392,29 +314,15 @@ export const PersistedAgentMessageSchema = current.PersistedAgentMessageSchema;
 export const ImageReferenceAgentMessageSchema = current.ImageReferenceAgentMessageSchema;
 export const MessageEntrySchema = current.MessageEntrySchema;
 
-const RetainedUserMessageSchema = Schema.Struct({
-  kind: Schema.Literal("user"),
-  content: Schema.NonEmptyString,
-  origin: Schema.optionalKey(Schema.Literal("human")),
-  submissionIds: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
-});
-
-const compactionEntryFields = {
+/** A context reset: the model reads nothing from before it. */
+export const CompactionEntrySchema = Schema.Struct({
   ...baseEntryFields,
   kind: Schema.Literal("compaction"),
+  mode: Schema.Literal("reset"),
   sourceLeafId: Schema.NonEmptyString,
   tokensBefore: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   tokensAfter: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-};
-
-/** The reset is the compaction that current builds write. The summary
- *  compaction is historical: no build writes it, but recovered history keeps
- *  it, because its summary and retained input are the provider context of its
- *  branch and a fork copies it. */
-export const CompactionEntrySchema = Schema.Union([
-  Schema.Struct({ ...compactionEntryFields, mode: Schema.Literal("reset") }),
-  Schema.Struct({ ...compactionEntryFields, mode: Schema.optionalKey(Schema.Literal("summary")), summary: Schema.String, retainedMessages: Schema.Array(RetainedUserMessageSchema) }),
-]);
+});
 
 export const BranchSummaryEntrySchema = Schema.Struct({
   ...baseEntryFields,
@@ -442,8 +350,7 @@ export const ConversationEntrySchema = Schema.Union([current.MessageEntrySchema,
 
 /** Every stored entry: the entries of ConversationEntrySchema, except that
  *  toolResult content parts may be tool-content references and the images of
- *  a version 9 entry are references, plus the historical shapes that decode
- *  into it. The fold hydrates this one back to ConversationEntry before
+ *  a version 9 entry are references. The fold hydrates this one back to ConversationEntry before
  *  anything downstream sees it. */
 const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, v9.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
@@ -451,7 +358,7 @@ const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySc
  *  version 1 use the vocabulary of version 9 before image extraction.
  *  Compatibility: last written by v0.1.7. */
 export function inlineEntrySchema(version: 3 | 5 | 6 | 7 | 8) {
-  const source = { 3: v3, 5: v5, 6: v6, 7: v7, 8: v9 }[version];
+  const source = { 3: v5, 5: v5, 6: v6, 7: v7, 8: v9 }[version];
   return Schema.Union([source.storedEntry("inline"), ...otherEntrySchemas]);
 }
 
@@ -466,27 +373,10 @@ export const StoredConversationEntryV8Schema = Schema.Union([v9.StoredMessageEnt
 /** Version 7 retains review evidence as one bounded manifest, never inline patches. */
 export const StoredConversationEntryV7Schema = Schema.Union([v7.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
-/** Inline mutation evidence written before 2026-10-16 is normalized at the family recovery boundary. Remove this conversion after 2027-04-16. */
+/** Version 6 also stores the launch producer. */
 export const StoredConversationEntryV6Schema = Schema.Union([v6.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
-/** Version 5 of the stored entry union: the current shape with no launch
- *  producer. */
+/** Versions 3 and 5 store no launch producer. */
 export const StoredConversationEntryV5Schema = Schema.Union([v5.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
-/** Version 3 of the stored entry union: the current shape with the earlier
- *  producer vocabulary, decoded into the current one. */
-export const StoredConversationEntryV3Schema = Schema.Union([v3.StoredMessageEntrySchema, ...otherEntrySchemas]);
-const ConversationEntryV3Schema = Schema.Union([v3.RecoveredMessageEntrySchema, ...otherEntrySchemas]);
-
 export type StoredConversationEntry = typeof StoredConversationEntrySchema.Type;
-
-function hasHistoricalProvenance(entry: StoredConversationEntry): boolean {
-  if (entry.kind === "message" && entry.message.kind === "toolResult") return !("toolState" in entry.message);
-  if (entry.kind === "message" && entry.message.kind === "user") return entry.message.origin !== "human";
-  if (entry.kind === "compaction") return entry.mode !== "reset" && entry.retainedMessages.every((message) => message.origin === undefined);
-  return true;
-}
-
-/** Versions 1 and 2 predate explicit human provenance, including retained input. */
-export const HistoricalConversationEntrySchema = ConversationEntryV3Schema.check(Schema.makeFilter(hasHistoricalProvenance));
-export const HistoricalStoredConversationEntrySchema = Schema.Union([v3.storedEntry("inline"), ...otherEntrySchemas]).check(Schema.makeFilter(hasHistoricalProvenance));

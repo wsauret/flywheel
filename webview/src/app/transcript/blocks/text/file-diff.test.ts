@@ -302,7 +302,7 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
   const initial: FrontendToolEntry = {
     kind: "tool", id: "edit", name: "apply_patch", action: "file_edit", fileChangeKind: "patch", declaresMutation: true,
     presentation: { name: "Edit", detail: "" }, timestamp: 0, status: "completed", mutationEvidence: evidence,
-    content: "hidden command output", diffOmission: { kind: "aggregate", omittedLines: 999 },
+    content: "hidden command output", contentOmittedLines: 999,
   }
   const row = mountToolRow(initial, reader)
   try {

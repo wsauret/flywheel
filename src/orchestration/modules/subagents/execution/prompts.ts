@@ -129,8 +129,7 @@ export function buildSubagentTask(instructions: string, has: CapabilityCheck, ma
   return instructions ? `${instructions}\n\n---\n\n${template}` : template;
 }
 
-// Styled after the compaction disclosures (LOCAL_COMPACTION_SUMMARY_PREFIX,
-// <compactionSummary>): when the framework manipulates an agent's context, the
+// When the framework manipulates an agent's context, the
 // explanation arrives in-band at the manipulation seam, not in the system
 // prompt. For a fork the seam is the seeded trailing user turn: the copied
 // history sits directly above it, so the disclosure and the assignment land

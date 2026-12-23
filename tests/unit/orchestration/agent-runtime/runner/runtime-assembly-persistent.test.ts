@@ -86,7 +86,7 @@ describe("Persistent request assembly", () => {
     expect((await request(switched)).prompt).toContain("Persistent: On")
     await choose("auto")
     expect((await request(switched)).updates).toContain("Persistent: Auto")
-    history.splice(0, history.length, { kind: "compactionSummary", content: "Work so far" })
+    history.splice(0, history.length, { kind: "user", origin: "system", content: "Work so far" })
     switched.onContextReset?.()
     const compacted = await request(switched)
     expect(compacted.prompt).toContain("Persistent: Auto")

@@ -99,11 +99,11 @@ function decodeHeldRows(sessionId: string, rows: readonly InFlightRecord[]): Hel
  *  workflow's parent and a person send to a workflow. */
 function addressedAddendum({ input, addressedTo }: HeldAddressedMessage, attachments: readonly StoredAttachment[]): StoredAddressedAddendum {
   const producer = input.producer?.kind === "session" ? input.producer : undefined
-  const personWords = producer?.envelope?.personWords
+  const personWords = producer?.envelope.personWords
   const [first, ...rest] = attachments
   return {
     key: input.key,
-    source: producer ? { kind: "parent", name: producer.envelope?.name || producer.sessionId } : { kind: "person" },
+    source: producer ? { kind: "parent", name: producer.envelope.name || producer.sessionId } : { kind: "person" },
     text: input.text,
     ...(personWords ? { personWords } : {}),
     ...(first === undefined ? {} : { attachments: [first, ...rest] }),

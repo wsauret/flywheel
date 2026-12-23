@@ -117,7 +117,6 @@ pre.code:hover .code-copy, .code-copy:focus-visible, .code-copy[data-copied] { o
 .diff-del { background: var(--fw-diff-del-bg); }
 .standard-diffs .diff-add { background: var(--fw-diff-add-standard-bg); }
 .standard-diffs .diff-del { background: var(--fw-diff-del-standard-bg); }
-.diff-hunk { color: var(--fw-fg-muted); background: var(--fw-bg-raised); }
 
 /* highlight.js mapped onto the host's syntax tokens rather than its own
    palette, so code in the transcript matches code in the editor. */

@@ -42,7 +42,7 @@ function createTree(): void {
 
 function appendEntries(entries: ReadonlyArray<EntryPayload>): void {
   store.append({
-    aggregateId: AGGREGATE, type: "chat.entries.appended", version: 1, timestamp: Date.now(),
+    aggregateId: AGGREGATE, type: "chat.entries.appended", version: 3, timestamp: Date.now(),
     actor: "flywheel", sessionId: CONVERSATION_ID,
     payload: { conversationId: CONVERSATION_ID, entries },
   })
@@ -181,20 +181,6 @@ describe("createConversationRecall", () => {
     expect(hit?.index).toBe(1)
     expect(hit?.entryId).toBe("b")
     expect(hit).not.toHaveProperty("text")
-  })
-
-  test("compaction entry surfaces as role compaction", async () => {
-    createTree()
-    appendEntries([userEntry("a", null, "set up the kafka consumer")])
-    appendEntries([{
-      kind: "compaction", id: "c1", parentId: "a", timestamp: ts(),
-      summary: "Summary: kafka consumer configured and tested.",
-      retainedMessages: [{ kind: "user", content: "set up the kafka consumer" }],
-      sourceLeafId: "a", tokensBefore: 100, tokensAfter: 20,
-    }])
-    const recall = recallFor()
-    const result = await recall({ scope: "lineage", query: "kafka" })
-    expect(result.hits.some((h) => h.role === "compaction")).toBe(true)
   })
 
   test("chat_tree orphan-fts conversation-recall reaches the exact mapping diagnostic", async () => {

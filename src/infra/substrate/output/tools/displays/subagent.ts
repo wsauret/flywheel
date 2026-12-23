@@ -1,5 +1,10 @@
-import { agentDetail, singleLine, strField } from "../detail-helpers.js";
+import { agentDetail, type ToolInput } from "../detail-helpers.js";
 import type { ToolDisplay } from "../types.js";
+
+/** Whether the input has begun to say what the agent is for. */
+function namesDispatch(input: ToolInput): boolean {
+  return typeof input.description === "string" || typeof input.persona === "string";
+}
 
 export const subagentDisplay: ToolDisplay = {
   name: "subagent",
@@ -8,27 +13,8 @@ export const subagentDisplay: ToolDisplay = {
   isOptimistic: false,
   streamingInput: {
     bodyFields: {},
-    presentationFields: ["kind", "description", "persona", "session_id"],
+    presentationFields: ["description", "persona"],
   },
-  // A recorded resume or retry addressed its child by `session_id`.
-  targetSession: (input) => strField(input, "kind") !== undefined && strField(input, "kind") !== "dispatch" ? strField(input, "session_id") || undefined : undefined,
-  rendersAsAgentBlock: (input) => input.kind === "dispatch"
-    || (input.kind === undefined && (typeof input.description === "string" || typeof input.persona === "string")),
-  getPresentation: (input, _executionCwd, context) => {
-    const kind = strField(input, "kind");
-    if (kind === "dispatch" || (kind === undefined && (typeof input.description === "string" || typeof input.persona === "string"))) {
-      return { name: "Subagent", detail: agentDetail(input, "") ?? "" };
-    }
-    // `steer` is history only: message_session replaced it, and recorded
-    // calls still render. Remove `steer` here after 2027-04-03. `resume`
-    // and `retry` are history too: `process` replaced them. Remove them
-    // here after 2027-04-08.
-    if (kind === "steer" || kind === "resume" || kind === "retry") {
-      return {
-        name: `Subagent ${kind}`,
-        detail: singleLine(context?.targetDescription) ?? "",
-      };
-    }
-    return kind === undefined ? "input_not_ready" : { name: "Subagent", detail: "" };
-  },
+  rendersAsAgentBlock: namesDispatch,
+  getPresentation: (input) => namesDispatch(input) ? { name: "Subagent", detail: agentDetail(input, "") ?? "" } : "input_not_ready",
 };

@@ -161,7 +161,7 @@ function searchableText(block: AnyBlock, includeThinking: boolean): string {
     case "text": return block.content
     case "thinking": return includeThinking ? visibleThinking(block) : ""
     case "userMessage": return block.pending ? "" : joinFields([block.content, block.from?.personWords])
-    case "tool": return joinFields([block.presentation.name, block.presentation.summary, block.presentation.detail, block.invocationBody?.content, block.imageText, block.content, block.diff])
+    case "tool": return joinFields([block.presentation.name, block.presentation.summary, block.presentation.detail, block.invocationBody?.content, block.imageText, block.content])
     case "agentGroup": return joinFields([block.label, block.description])
     case "question": return joinFields(block.questions.flatMap((entry) => [entry.header, entry.question, ...entry.choices.map((choice) => choice.label)]).concat(Object.values(block.answers ?? {})))
     case "system": {

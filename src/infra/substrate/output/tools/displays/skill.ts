@@ -17,20 +17,6 @@ function skillPresentation(input: ToolInput): ToolPresentationResolution {
   const skillId = strField(input, "skill_id");
   const path = strField(input, "path");
   switch (strField(input, "action")) {
-    // Retired action: no current prompt advertises it, but stored transcripts
-    // still hold list calls, so historical rendering keeps this shape.
-    case "list": {
-      const query = strField(input, "query");
-      return {
-        name: SKILL_ROW_NAMES.list,
-        detail: joinDetail([
-          query ? `"${query}"` : null,
-          countModifier(input, "limit", (limit) => `| head -${limit}`),
-          countModifier(input, "offset", (offset) => `| offset ${offset}`),
-          countModifier(input, "page", (page) => `| page ${page}`),
-        ]),
-      };
-    }
     case "load":
       return { name: SKILL_ROW_NAMES.load, detail: skillId ?? "" };
     case "resource":

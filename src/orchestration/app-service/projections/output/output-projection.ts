@@ -24,9 +24,7 @@ export interface OutputProjection {
   /** States the sessions whose output any client follows (`ShippedOutput.watch`).
    *  An unwatched session's changes are drained and dropped unprojected, so
    *  its card links can be stale; each session the statement adds links its
-   *  current blocks again, so a change of a child reaches its card, and
-   *  projects once each card not yet bound to its child, whose link can have
-   *  landed while no client followed the session. */
+   *  current blocks again, so a change of a child reaches its card. */
   watch(sessionIds: readonly string[]): void
   dispose(): void
 }
@@ -74,11 +72,6 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
   // a message call names the session it reads by that session's current title.
   const parentsByChild: RowLinks = new Map()
   const rowsByNamedSession: RowLinks = new Map()
-  // A subagent card projected before its child is bound carries no session
-  // link yet, and a child's facts reach only linked cards. Such a card is
-  // re-projected alone when its session links a child, which the same
-  // commit binds to the card.
-  const unlinkedByParent = new Map<string, RowIndexes>()
   // The live state of each linked child that its subagent card states: the
   // child's clock and its tokens. A child's transcript changes many times a
   // second and leaves its card as it is, so only a change of this state
@@ -102,34 +95,17 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
   const clearParent = (sessionId: string, keep?: KeepRow): void => {
     unlinkRows(parentsByChild, sessionId, keep)
     unlinkRows(rowsByNamedSession, sessionId, keep)
-    const unlinked = unlinkedByParent.get(sessionId)
-    if (unlinked && keep) for (const [identity, index] of unlinked) { if (!keep(identity, index)) unlinked.delete(identity) }
-    if (!keep || unlinked?.size === 0) unlinkedByParent.delete(sessionId)
     const historyCards = historyCardsBySession.get(sessionId)
     if (historyCards && keep) for (const [index, card] of historyCards) { if (!keep(blockIdentity(card), index)) historyCards.delete(index) }
     if (!keep || historyCards?.size === 0) historyCardsBySession.delete(sessionId)
   }
 
   /** Records what the block at absolute `index` of the session's transcript
-   *  reads: the child of a card, or a card not yet bound to its child, and
-   *  the sessions it names. */
+   *  reads: the child of a card, and the sessions it names. */
   const linkBlock = (sessionId: string, block: AnyBlock, index: number, identity = blockIdentity(block)): void => {
     for (const namedId of namedSessions(block)) linkRow(rowsByNamedSession, namedId, sessionId, identity, index)
     const child = block.kind === "agentGroup" ? parseSessionLink(block.linkUri)?.sessionId ?? parseWorkflowLink(block.linkUri)?.workflowId : undefined
-    if (child !== undefined) {
-      linkRow(parentsByChild, child, sessionId, identity, index)
-      unlinkedByParent.get(sessionId)?.delete(identity)
-    } else if (isUnboundCard(block)) {
-      markUnbound(sessionId, identity, index)
-    } else {
-      unlinkedByParent.get(sessionId)?.delete(identity)
-    }
-  }
-
-  const markUnbound = (sessionId: string, identity: string, index: number): void => {
-    let unlinked = unlinkedByParent.get(sessionId)
-    if (!unlinked) { unlinked = new Map(); unlinkedByParent.set(sessionId, unlinked) }
-    unlinked.set(identity, index)
+    if (child !== undefined) linkRow(parentsByChild, child, sessionId, identity, index)
   }
 
   /** The synchronous part of a pass before its awaits: it drains the
@@ -194,10 +170,6 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     const rows = changes.fullResync
       ? baseView.blocks.map((block, index) => ({ block, index: baseView.sequenceStart + index }))
       : kept.flatMap((change) => change.kind === "append-content" ? [] : [change])
-    // The link of a card's child can commit while the pass awaits the card's
-    // projection. The card reads as unbound from the drain on, so that link
-    // starts another pass; the ship links the card if its projection was bound.
-    for (const { block, index } of rows) if (isUnboundCard(block)) markUnbound(sessionId, blockIdentity(block), index)
     const blocks = rows.map((row) => row.block)
     return { baseView, fullResync: changes.fullResync, kept, blocks, historyCards, changedTools: changes.changedTools, ownStreamingToolText, streamingOutputChars }
   }
@@ -347,27 +319,21 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     const entry = deps.sessionStore.get(sessionId)
     return entry?.kind === "workflow-agent" ? entry.workflowId : undefined
   }
-  /** Re-projects the rows that read the `linked` sessions, the rows that
-   *  name the `renamed` sessions by their titles, and the unbound cards of
-   *  the `relinked` sessions. */
-  const refreshParents = (linked: Iterable<string | undefined>, renamed: Iterable<string> = [], relinked: Iterable<string> = []): void => {
+  /** Re-projects the rows that read the `linked` sessions and the rows that
+   *  name the `renamed` sessions by their titles. */
+  const refreshParents = (linked: Iterable<string | undefined>, renamed: Iterable<string> = []): void => {
     const cardsByParent = new Map<string, RowIndexes>()
-    const add = (parentId: string, rows: RowIndexes): void => {
-      let cards = cardsByParent.get(parentId)
-      if (!cards) { cards = new Map(); cardsByParent.set(parentId, cards) }
-      for (const [identity, index] of rows) cards.set(identity, index)
-    }
     const collect = (links: RowLinks, linkedIds: Iterable<string | undefined>): void => {
       for (const linkedId of linkedIds) {
-        for (const [parentId, rows] of (linkedId === undefined ? undefined : links.get(linkedId)) ?? []) add(parentId, rows)
+        for (const [parentId, rows] of (linkedId === undefined ? undefined : links.get(linkedId)) ?? []) {
+          let cards = cardsByParent.get(parentId)
+          if (!cards) { cards = new Map(); cardsByParent.set(parentId, cards) }
+          for (const [identity, index] of rows) cards.set(identity, index)
+        }
       }
     }
     collect(parentsByChild, linked)
     collect(rowsByNamedSession, renamed)
-    for (const parentId of relinked) {
-      const unlinked = unlinkedByParent.get(parentId)
-      if (unlinked) add(parentId, unlinked)
-    }
     for (const [parentId, cards] of cardsByParent) if (shipped.watches(parentId)) schedule(parentId, cards)
   }
 
@@ -395,8 +361,7 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
   const unsubscribeStored = deps.onStored((events) => {
     const sessionIds = new Set(events.map((event) => event.sessionId))
     const renamed = new Set(events.flatMap((event) => event.type === SESSION_TITLE_FACT_TYPE ? [event.sessionId] : []))
-    const relinked = new Set(events.flatMap((event) => event.type === CHILD_LINKED_FACT_TYPE ? [event.sessionId] : []))
-    refreshParents([...sessionIds].flatMap((id) => [id, storedWorkflowCard(id)]), renamed, relinked)
+    refreshParents([...sessionIds].flatMap((id) => [id, storedWorkflowCard(id)]), renamed)
   })
   // A client reads the blocks below the runtime view from history, and no
   // drained change ships them again. Each workflow card such a read served is
@@ -432,10 +397,6 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
         const { blocks, sequenceStart } = view
         clearParent(sessionId, shownIn(view))
         for (const [index, block] of blocks.entries()) linkBlock(sessionId, block, sequenceStart + index)
-        // A card can have missed its child's link while no client followed
-        // its session, so each card that reads as unbound projects once.
-        const unlinked = unlinkedByParent.get(sessionId)
-        if (unlinked) schedule(sessionId, unlinked)
       }
     },
     dispose() {
@@ -445,7 +406,6 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       unsubscribeServed()
       parentsByChild.clear()
       rowsByNamedSession.clear()
-      unlinkedByParent.clear()
       historyCardsBySession.clear()
       childClocks.clear()
       agentClocks.clear()
@@ -458,16 +418,6 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
 /** The fact that changes a session's title, which a row that names the
  *  session shows. */
 const SESSION_TITLE_FACT_TYPE = "session.label.updated"
-
-/** The fact that places a new child under the session that launched it. It
- *  commits with the binding of the child's run to the launching call, so a
- *  card not yet bound reads its child from that commit on. */
-const CHILD_LINKED_FACT_TYPE = "session.child.linked"
-
-/** A subagent call whose card no child is bound to yet. */
-function isUnboundCard(block: AnyBlock): boolean {
-  return block.kind === "tool" && block.name === "subagent" && (block.status === "pending" || block.status === "streaming")
-}
 
 /** The sessions a row names by their titles: the sender of a message, the
  *  recipient of a message call, and the recipients of a card's message calls. */

@@ -78,7 +78,7 @@ describe("tree -> output blocks failed workflow runs", () => {
   // card states the run's own failure, which a Resume can continue, and a
   // resumed run reads as running again.
   it("settles a workflow card by its run state, not by the call's ok result", () => {
-    const assistant = entry({ kind: "assistant", content: [{ type: "tool_use", id: "workflow-1", name: "workflow", input: { workflow_definition_id: "implement", description: "Do it" } }] })
+    const assistant = entry({ kind: "assistant", content: [{ type: "tool_use", id: "workflow-1", name: "workflow", input: { source: { kind: "path", path: "implement.workflow.yaml" }, description: "Do it" } }] })
     const acknowledgement = entry({ kind: "toolResult", toolUseId: "workflow-1", content: [{ type: "text", text: "Workflow started; the terminal result will update this row." }] })
     const base = { toolUseId: "workflow-1", ownsSettlement: false, totalToolCount: 3, duration: 5000 }
     const settledAs = (summary: ToolHistorySummary) => branchBlocks([assistant, acknowledgement], {

@@ -108,7 +108,7 @@ describe("the background index of a chat", () => {
 
   test.each([
     ["a shape that a newer build recorded", { type: "child_run.created", version: 99, payload: {} }],
-    ["a damaged row", { type: "subagent.completed", version: 1, payload: {}, payloadJson: "{{broken" }],
+    ["a damaged row", { type: "subagent.completed", version: 6, payload: {}, payloadJson: "{{broken" }],
   ])("reads a subagent whose run history holds %s as a child with no run, and still lists every other row", async (_, unreadable) => {
     const fixture = await chatWithWork()
     fixture.store.append({ aggregateId: "session:finished", sessionId: "finished", timestamp: Date.now(), actor: "flywheel", ...unreadable })

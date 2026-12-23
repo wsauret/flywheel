@@ -83,7 +83,7 @@ function lowerToolContentFact(fact: StoredFact, text: (reference: ToolContentRef
   if (stored === undefined) return fact
   decodeStoredPayload(fact, stored.decode)
   const inlined = referenceSites(fact, stored.type).map((site) => [site.field, site.replace(text(site.text))])
-  return { ...fact, version: fact.type === "tool.execution_output.recorded" && fact.version === 2 ? 1 : 3, payload: { ...fact.payload, ...Object.fromEntries(inlined) } }
+  return { ...fact, version: 3, payload: { ...fact.payload, ...Object.fromEntries(inlined) } }
 }
 
 function resolveReference(fact: StoredFact, toolContent: ContentResolver, reference: ToolContentReference): string {

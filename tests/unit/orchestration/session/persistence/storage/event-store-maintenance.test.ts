@@ -158,7 +158,7 @@ describe("superseded-fact prune", () => {
     appendOutput("session-a", "call-1", reference(tail), [tail])
     appendOutput("session-a", "call-1", reference(shared), [shared])
     appendOutput("session-a", "call-1", reference(settled), [settled])
-    append("session-a", "tool.result.recorded", 2, "flywheel", 1_000, { toolUseId: "call-1", content: reference(shared) })
+    append("session-a", "tool.result.recorded", 4, "flywheel", 1_000, { toolUseId: "call-1", content: reference(shared) })
     // The same bytes in another session belong to that session alone.
     appendOutput("session-b", "call-9", reference(tail), [tail])
 
@@ -338,7 +338,7 @@ function appendOutput(sessionId: string, toolUseId: string, output: unknown, con
   store.append({
     aggregateId: `session:${sessionId}`,
     type: "tool.execution_output.recorded",
-    version: typeof output === "string" ? 1 : 2,
+    version: typeof output === "string" ? 3 : 4,
     timestamp: 1_000,
     actor: "flywheel",
     sessionId,

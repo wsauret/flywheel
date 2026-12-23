@@ -6,9 +6,8 @@ import type { ConversationEntry } from "./conversation-entry-types.js"
 import { FIRST_SESSION_ENVELOPE_VERSION, salvageConversationTreeFact } from "./conversation-facts.js"
 
 type SessionProducer<M> = M extends { readonly producer?: infer P } ? Extract<P, { readonly kind: "session" }> : never
-type EnvelopedProducer<P> = P extends { readonly envelope?: infer V } ? P & { readonly envelope: NonNullable<V> } : never
 type UserMessageEntry<E> = E extends { readonly kind: "message"; readonly message: infer M }
-  ? M extends { readonly kind: "user" } ? E & { readonly message: M & { readonly producer: EnvelopedProducer<SessionProducer<M>> } } : never
+  ? M extends { readonly kind: "user" } ? E & { readonly message: M & { readonly producer: SessionProducer<M> } } : never
   : never
 
 /** A user entry that holds a message which another session sent through
@@ -24,7 +23,7 @@ export interface SessionMessageEntries {
   readonly unreadableBatches: number
 }
 
-/** Reads every enveloped session message, on every branch and generation,
+/** Reads every session message, on every branch and generation,
  *  from the held entry index. Only new batches cross the conversation's
  *  reviewed salvage boundary; tool content is not hydrated. */
 export async function readSessionMessageEntries(reader: AsyncEventStateReadSurface, conversationId: string): Promise<SessionMessageEntries> {
@@ -76,25 +75,23 @@ function entryIndex(reader: AsyncEventStateReadSurface, conversationId: string) 
 
 function indexBatch(state: EntryIndex, row: StoredFact): EntryIndex {
   const decoded = salvageConversationTreeFact({ type: row.type, version: row.version, actor: row.actor, payload: row.payload })
-  const entries = decoded.kind === "recovered"
-    ? decoded.fact.type === "chat.entries.appended" ? decoded.fact.payload.entries : []
-    : decoded.kind === "entries" ? decoded.items.flatMap((item) => item.kind === "entry" ? [item.entry] : []) : []
-  const unreadable = decoded.kind === "degraded" || (decoded.kind === "entries" && decoded.items.some((item) => item.kind === "degraded"))
+  if (decoded.kind === "degraded") {
+    state.unreadableBatches += 1
+    if (row.version >= FIRST_SESSION_ENVELOPE_VERSION) state.unreadableMessageBatches += 1
+    return state
+  }
+  const entries = decoded.fact.type === "chat.entries.appended" ? decoded.fact.payload.entries : []
   // These containers stay private and each read returns a snapshot. Advancing
   // them in place costs only the new batch, not a copy of the entire index.
   for (const entry of entries) {
     state.entryIds.add(entry.id)
-    if (row.version >= FIRST_SESSION_ENVELOPE_VERSION && isSessionMessage(entry)) state.messages.push(entry)
+    if (isSessionMessage(entry)) state.messages.push(entry)
     if (entry.kind !== "message" || entry.message.kind !== "assistant" || !Array.isArray(entry.message.content)) continue
     for (const block of entry.message.content) if (block.type === "tool_use") state.toolUseIds.add(block.id)
-  }
-  if (unreadable) {
-    state.unreadableBatches += 1
-    if (row.version >= FIRST_SESSION_ENVELOPE_VERSION) state.unreadableMessageBatches += 1
   }
   return state
 }
 
 function isSessionMessage(entry: StoredConversationEntry | ConversationEntry): entry is SessionMessageEntry {
-  return entry.kind === "message" && entry.message.kind === "user" && entry.message.producer?.kind === "session" && entry.message.producer.envelope !== undefined
+  return entry.kind === "message" && entry.message.kind === "user" && entry.message.producer?.kind === "session"
 }

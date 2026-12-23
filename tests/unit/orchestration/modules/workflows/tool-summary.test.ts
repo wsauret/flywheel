@@ -227,8 +227,8 @@ describe("workflow card summaries", () => {
       for (const member of [`${workflow}-a`, `${workflow}-b`]) {
         for (const { position: _position, id: _id, seq: _seq, ...fact } of [memberCreated(member, workflow, workflow), usageFact(0, member, `${member}-usage`)]) store.append(fact)
         store.append({
-          aggregateId: `session:${member}`, sessionId: member, timestamp: 1, actor: "agent", type: "tool.input.completed", version: 1,
-          payload: { toolUseId: `${member}-call`, toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+          aggregateId: `session:${member}`, sessionId: member, timestamp: 1, actor: "agent", type: "tool.input.completed", version: 2,
+          payload: { toolUseId: `${member}-call`, providerCallId: `${member}-call`, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
         })
       }
     }
@@ -522,9 +522,9 @@ describe("workflow card summaries", () => {
   test("a member's call reads only the new facts, in as many requests, whatever the member count", async () => {
     const HISTORY = 6
     const toolInput = (sessionId: string, toolUseId: string, parentToolUseId?: string) => ({
-      aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, actor: "agent", type: "tool.input.completed", version: 1,
+      aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, actor: "agent", type: "tool.input.completed", version: 2,
       payload: {
-        toolUseId, toolName: "read", input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
+        toolUseId, providerCallId: toolUseId, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
         executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, ...(parentToolUseId === undefined ? {} : { parentToolUseId }),
       },
     })

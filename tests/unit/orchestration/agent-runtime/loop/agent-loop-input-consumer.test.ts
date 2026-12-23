@@ -346,7 +346,7 @@ describe("agent loop input wait reservations", () => {
   })
 
   it("folds peer messages and visible nudges after an interrupt without starting a turn", async () => {
-    const fromParent = { text: "from the parent", producer: { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "call-1", hop: 0 } }
+    const fromParent = { text: "from the parent", producer: { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "call-1", hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } } }
     const { WorkflowInjectionQueue } = await import("../../../../../src/orchestration/workflow-host/execution/injection-queue.js")
     const queue = new WorkflowInjectionQueue()
     const mailbox = new ChatTurnMailbox()
@@ -374,7 +374,7 @@ describe("agent loop input wait reservations", () => {
   })
 
   it("a message from another session is visible, but it needs no reply and is never the person's turn, input, or recall", async () => {
-    const producer = { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "call-1", hop: 0 }
+    const producer = { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "call-1", hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } }
     const origins: string[] = []
     const visible: boolean[] = []
     const effects = { cleared: 0, origins, visible, replies: 0 }
@@ -407,7 +407,7 @@ describe("agent loop input wait reservations", () => {
 
   it("an answered park, and a park on background work, folds a message the hop limit holds into history and parks again", async () => {
     for (const parkedOnBackgroundWork of [false, true]) {
-      const producer = { kind: "session" as const, sessionId: "peer", conversationId: "peer-conversation", toolUseId: "call-5", hop: 5 }
+      const producer = { kind: "session" as const, sessionId: "peer", conversationId: "peer-conversation", toolUseId: "call-5", hop: 5, envelope: { name: "Parent", relation: "parent" as const, waits: false } }
       const mailbox = new ChatTurnMailbox()
       const consumed: { text: string; startLogicalTurn: boolean | undefined; startsTurn: boolean }[] = []
       const folded = Promise.withResolvers<void>()

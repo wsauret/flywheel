@@ -2,9 +2,8 @@ import { describe, expect, it } from "bun:test"
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreAppend } from "../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface } from "../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../src/infra/substrate/store/sqlite-event-store.js"
-import { createConversationTree } from "../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { readSessionMetadata } from "../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { assertCorpusSanitized, corruptPersistedCreation, parseOutputSeamCorpus, parseOutputSeamManifest, longestAgentOutput, SANITIZED_PROJECT_DIR, type CorpusCase } from "../../scripts/regenerate-output-seam-corpus.js"
 import { tolerantReprojectionFixtures } from "../fixtures/tolerant-reprojection-fixtures.js"
@@ -110,7 +109,7 @@ describe("committed output seam corpus", () => {
           expect(normalizeProjectionRoot(await projection.outputGroupChildren(outputSessionId, { groupBlockIds: [`tool:${string(group.id)}`], maxBytes: 1024 * 1024 }), root)).toEqual(corpusCase.artifacts.groupChildren)
         }
         if ("toolBody" in corpusCase.artifacts) {
-          const tool = blocks.find((block) => block.kind === "tool" && (block.content !== undefined || block.diff !== undefined)) ?? blocks.find((block) => block.kind === "tool")
+          const tool = blocks.find((block) => block.kind === "tool" && block.content !== undefined) ?? blocks.find((block) => block.kind === "tool")
           if (!tool) throw new Error(`Missing tool in ${corpusCase.id}`)
           expect(normalizeProjectionRoot(await projection.outputBlockBody(outputSessionId, { blockId: `tool:${string(tool.id)}` }), root)).toEqual(corpusCase.artifacts.toolBody)
         }
@@ -178,80 +177,6 @@ describe("output seam corpus generator entrypoint", () => {
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })
-
-/** Sanitized replay of a durable edit whose diff outgrew the wire preview. The
- *  generated corpus cannot carry it: its sanitizer rewrites every `diff` value
- *  to a one-line placeholder, so the truncation seam has no committed case. The
- *  facts here are authored sanitized and asserted so by the same guard the
- *  committed corpus uses. */
-describe("sanitized historical edit replay", () => {
-  const sessionId = "corpus-edit-session"
-  const conversationId = "corpus-edit-conversation"
-  const hunkHeaders = [
-    "--- a/src/sanitized-example.ts",
-    "+++ b/src/sanitized-example.ts",
-    "@@ -1,3 +1,3 @@",
-    " const first = 1",
-    "-const second = 2",
-    "+const second = 3",
-    "@@ -10,20 +10,20 @@",
-  ]
-  const fillerLines = Array.from({ length: 23 }, (_, index) => ` const filler${index} = ${index}`)
-  const fullDiff = [...hunkHeaders, ...fillerLines].join("\n")
-
-  it("replays a wire-truncated historical edit and expands it to the full diff", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-corpus-edit-"))
-    const store = createSqliteEventStore(join(root, "facts.sqlite"))
-    try {
-      const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
-      const appended = await tree.appendMessages([
-        { kind: "user", content: "sanitized request" },
-        { kind: "assistant", content: [{ type: "tool_use", id: "edit-1", name: "edit", input: { input: "@@ src/sanitized-example.ts\n= 2aa..2aa\n~const second = 3" } }] },
-        { kind: "toolResult", toolUseId: "edit-1", content: [{ type: "text", text: "Sanitized recorded content" }] },
-      ])
-      if (appended.kind !== "committed") throw new Error("expected committed edit entries")
-      tree.dispose()
-      const resultFact: EventStoreAppend = {
-        aggregateId: `session:${sessionId}`,
-        type: "tool.result.recorded",
-        version: 3,
-        timestamp: 1_700_000_000_000,
-        actor: "flywheel",
-        sessionId,
-        payload: { toolUseId: "edit-1", outcome: "ok", details: { diff: fullDiff, filetype: "typescript" } },
-      }
-      assertCorpusSanitized(JSON.stringify(resultFact), { version: 2, source: "authored-sanitized-facts", cases: [] })
-      store.append(resultFact)
-
-      const projection = testSessionDetailProjection({
-        projectRoot: root,
-        sessionStore: { get: () => undefined },
-        manager: { read: async (id) => id === sessionId ? editSessionMetadata(conversationId, root) : null },
-        reader: asAsyncEventReadSurface(store),
-        projectionReader: asAsyncEventReadSurface(store),
-      })
-      const range = await projection.outputRange(sessionId, { anchor: { kind: "tail" }, maxBlocks: 12, maxBytes: 32_768 })
-      if (range.kind !== "ok") throw new Error("expected a replayed edit range")
-      const tool = range.blocks.find((block) => block.kind === "tool")
-      if (tool?.kind !== "tool") throw new Error("expected a replayed edit tool block")
-
-      expect(tool.name).toBe("edit")
-      expect(tool.status).toBe("completed")
-      expect(tool.diff).toBe([...hunkHeaders, ...fillerLines.slice(0, 17)].join("\n"))
-      expect(tool.diffOmission).toEqual({ kind: "aggregate", omittedLines: 6 })
-
-      expect(await projection.outputBlockBody(sessionId, { blockId: `tool:${tool.id}` })).toEqual({
-        blockId: "tool:edit-1",
-        diff: fullDiff,
-        filetype: "typescript",
-      })
-    } finally { store.close(); rmSync(root, { recursive: true, force: true }) }
-  })
-})
-
-function editSessionMetadata(conversationId: string, executionCwd: string) {
-  return { label: "Sanitized session", lastUpdated: "2023-11-14T22:13:20.000Z", lifecycleState: "inactive" as const, name: "Sanitized session", kind: "chat" as const, command: "chat" as const, conversationId, executionCwd }
-}
 
 function extractedMetadata(corpusCase: CorpusCase, executionCwd: string) {
   const created = corpusCase.facts.find((fact) => fact.type === "session.created")

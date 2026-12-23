@@ -179,9 +179,7 @@ describe("OutputWindow", () => {
   // the card corrects while it mounts, over many frames; a window that already
   // holds the card keeps its measured rows. A session over the resident budget
   // mounts only the neighbourhood of the view, whose rows off screen lay out
-  // without reporting their heights. A diff card takes its production estimate
-  // and adds its truncation note in a layout round after its first one, so the
-  // rows above the card move once more before the frame paints.
+  // without reporting their heights.
   const wide = `bun run target ${Array.from({ length: 60 }, (_, i) => `arg${i}`).join(" ")}`
   it.each([
     { placement: "in the middle", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 12 },
@@ -191,14 +189,11 @@ describe("OutputWindow", () => {
     { placement: "as near the middle as the end allows", total: 150, target: 148, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 17 },
     { placement: "in the middle of a long session's window that holds it", total: 1500, target: 1000, opened: [900, 1100], read: undefined, command: "bun run target", height: 24, row: 12 },
     { placement: "in the middle of a long session's window read around it", total: 1500, target: 1000, opened: [1300, 1499], read: [900, 1100], command: "bun run target", height: 24, row: 12 },
-    { placement: "in the middle of a long session's tail window that holds it far above its mounted rows, among diff cards", total: 3001, target: 2291, opened: [2001, 3000], read: undefined, command: "bun run target", height: 24, row: 12, diffEvery: 8, paragraphs: 5 },
-  ])("lands a card $placement on the first painted frame and holds it there while the rows above it measure", async ({ total, target, opened, read, command, height, row, diffEvery, paragraphs = 3 }) => {
+    { placement: "in the middle of a long session's tail window that holds it far above its mounted rows", total: 3001, target: 2291, opened: [2001, 3000], read: undefined, command: "bun run target", height: 24, row: 12, paragraphs: 5 },
+  ])("lands a card $placement on the first painted frame and holds it there while the rows above it measure", async ({ total, target, opened, read, command, height, row, paragraphs = 3 }) => {
     const blocks = Array.from({ length: total }, (_, index): FrontendOutputBlock => index === target
       ? { ...pendingBash("target-process"), action: "shell_exec", presentation: { name: "Bash", detail: command }, status: "completed" }
-      : diffEvery !== undefined && index % diffEvery === 0
-        ? { kind: "tool", id: `diff${index}`, name: "subagent", action: "task_subagent", status: "completed", presentation: { name: "Subagent", detail: `diff ${index}` }, timestamp: 1,
-          diff: `@@ -1,20 +1,20 @@\n${Array.from({ length: 20 }, (_line, line) => `-old ${index} ${line}\n+new ${index} ${line}`).join("\n")}` }
-        : { kind: "text", id: `t${index}`, content: Array.from({ length: paragraphs }, (_paragraph, paragraph) => `para ${index} part ${paragraph}`).join("\n\n"), timestamp: 1 })
+      : { kind: "text", id: `t${index}`, content: Array.from({ length: paragraphs }, (_paragraph, paragraph) => `para ${index} part ${paragraph}`).join("\n\n"), timestamp: 1 })
     const whole = transcriptOf(blocks).visibleRange()!
     const window = ([start, end]: readonly number[], generation: number): TranscriptSnapshot => ({
       ...whole,
@@ -206,10 +201,7 @@ describe("OutputWindow", () => {
       blocks: blocks.slice(start, end! + 1),
       window: { ...whole.window, startBlockIndex: start!, endBlockIndex: end!, hasBefore: start! > 0, hasAfter: end! < total - 1 },
       heightEstimates: heightEstimatesFromBlocks(blocks.slice(start, end! + 1), start!, false)
-        .map((estimate) => {
-          const block = blocks[estimate.blockIndex]
-          return block?.kind === "tool" && block.diff !== undefined ? estimate : { ...estimate, rows: 1 }
-        }),
+        .map((estimate) => ({ ...estimate, rows: 1 })),
     })
     const [snapshot, setSnapshot] = createSignal(window(opened, 1))
     const { result, setCommand } = await renderWindow({

@@ -60,8 +60,8 @@ export async function launchSubagent(fixtureState: ReturnType<typeof laneFixture
   const evidence = contentEvidence(JSON.stringify(toolInput))
   const parentFacts = createSessionFactWriter({ sessionId: parent.sessionId, writer: store })
   await parentFacts.record({
-    type: "tool.input.completed", version: 1, actor: "agent",
-    payload: { toolUseId, toolName: "subagent", input: toolInput, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
+    type: "tool.input.completed", version: 2, actor: "agent",
+    payload: { toolUseId, providerCallId: toolUseId, providerToolName: "subagent", toolName: "subagent", input: toolInput, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
   })
   parentFacts.dispose()
   const tree = await tryOpenConversationTree({ ...parent, store: asAsyncEventReadSurface(store), writer: store })

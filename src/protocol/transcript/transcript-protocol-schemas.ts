@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { MutationEvidenceSchema } from "../../infra/substrate/file-mutations/mutation-evidence-schema.js"
-import { AgentFailureDisplaySchema, ContainerKindSchema, DegradedBlockSchema, DiffOmissionSchema, MessageSenderSchema, ProvisionalDiffSchema, SystemWatchSchema, ToolPresentationSchema, ToolStreamingTextSchema, UserMessageImageSchema, WatchCommandSchema, WorkflowCardSchema } from "../../infra/substrate/events/output-blocks.js"
+import { AgentFailureDisplaySchema, ContainerKindSchema, DegradedBlockSchema, MessageSenderSchema, ProvisionalDiffSchema, SystemWatchSchema, ToolPresentationSchema, ToolStreamingTextSchema, UserMessageImageSchema, WatchCommandSchema, WorkflowCardSchema } from "../../infra/substrate/events/output-blocks.js"
 import { ToolActionSchema } from "../../infra/definitions/workflow/workflow-types.js"
 import { ToolResultActionSchema } from "../../infra/substrate/events/tool-result-action.js"
 import { PersonShellSchema } from "../../infra/substrate/person-shell.js"
@@ -74,7 +74,6 @@ const ToolEntryBaseSchema = Schema.Struct({
   invocationBody: Schema.optionalKey(Schema.Struct({ content: Schema.String, filetype: Schema.String, presentation: Schema.optionalKey(Schema.Literal("disclosure")) })),
   executionCwd: Schema.optionalKey(Schema.String),
   linkUri: Schema.optionalKey(Schema.String),
-  diff: Schema.optionalKey(Schema.String),
   content: Schema.optionalKey(Schema.String),
   filetype: Schema.optionalKey(Schema.String),
   exitCode: Schema.optionalKey(Schema.Number),
@@ -87,7 +86,6 @@ const ToolEntryBaseSchema = Schema.Struct({
   personShell: Schema.optionalKey(PersonShellSchema),
   endedAt: Schema.optionalKey(Schema.Number),
   watchCommand: Schema.optionalKey(WatchCommandSchema),
-  diffOmission: Schema.optionalKey(DiffOmissionSchema),
   invocationBodyOmittedBytes: Schema.optionalKey(Schema.Number),
   contentOmittedLines: Schema.optionalKey(Schema.Number),
   imageCount: Schema.optionalKey(PositiveInt),
@@ -221,7 +219,6 @@ export const HydratedOutputBlockBodySchema: Schema.Codec<HydratedOutputBlockBody
   blockId: Schema.String,
   missing: Schema.optionalKey(Schema.Literal(true)),
   invocationBody: Schema.optionalKey(Schema.Struct({ content: Schema.String, filetype: Schema.String, presentation: Schema.optionalKey(Schema.Literal("disclosure")) })),
-  diff: Schema.optionalKey(Schema.String),
   content: Schema.optionalKey(Schema.String),
   filetype: Schema.optionalKey(Schema.String),
   mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),

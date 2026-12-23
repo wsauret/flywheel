@@ -52,10 +52,6 @@ type OmissionReason = Extract<MutationFileEvidence["patch"], { readonly kind: "o
 export const OMISSION_REASON_TEXT = {
   sensitive: "sensitive",
   target_over_bound: "too large to record",
-  collection_over_budget: "unavailable from an earlier version",
-  // Legacy: only a diff persisted before project event stores were established
-  // as user-local carries this reason.
-  private_reach: "private to this reach",
 } as const satisfies { readonly [reason in OmissionReason]: string }
 
 /** Selects actual metadata without reading patches. A pendingProposal remains explicitly

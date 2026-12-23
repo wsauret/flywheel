@@ -40,8 +40,6 @@ export function redactMessage(message: ConversationMessage, humanTyped: boolean)
       return { ...message, content: redactContent(message.content) };
     case "system":
       return { kind: "system", content: redactSecrets(message.content), ...(message.contentRepair ? { contentRepair: message.contentRepair } : {}) };
-    case "compactionSummary":
-      return { kind: "compactionSummary", content: redactSecrets(message.content) };
     case "toolResult":
       return { ...message, content: message.content.map(redactOutputPart) };
   }

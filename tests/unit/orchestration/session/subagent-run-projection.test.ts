@@ -8,6 +8,8 @@ import { InvariantViolation } from "../../../../src/infra/guards/invariant"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { loadSubagentRunsFromEvents, readSubagentRuns } from "../../../../src/orchestration/modules/subagents/history/subagent-run-projection"
 import type { SubagentRunFact } from "../../../../src/orchestration/modules/subagents/facts"
+import { childRunCreated } from "../../../helpers/subagent-runs"
+import { buildSubagentCompleted } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests"
 
 let tmpDir: string
@@ -39,10 +41,7 @@ describe("subagent-run projection invariants", () => {
       for (const count of [2, 40]) {
         const sessionId = `history-${count}`
         for (let i = 0; i < count; i += 1) {
-          appendFact(store, sessionId, {
-            type: "child_run.created", version: 1, actor: "flywheel",
-            payload: { childRunId: `run-${i}`, kind: "subagent", agentType: "reviewer", description: "review", model: "test", maxTurns: 3, tools: [] },
-          })
+          appendFact(store, sessionId, childRunCreated({ childSessionId: sessionId, parentSessionId: "parent", parentToolCallId: `run-${i}` }))
         }
         const counter = countStateRequests(asAsyncEventReadSurface(store))
         expect(await readSubagentRuns(counter.reader, sessionId)).toHaveLength(count)
@@ -94,20 +93,7 @@ describe("subagent-run projection invariants", () => {
   test("happy path: created -> prompted -> completed assembles a full timeline entry", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const sessionId = "subagent-happy"
-    appendFact(store, sessionId, {
-      type: "child_run.created",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        childRunId: "run-1",
-        kind: "subagent",
-        agentType: "reviewer",
-        description: "review code",
-        model: "claude-test",
-        maxTurns: 3,
-        tools: ["read", "search"],
-      },
-    })
+    appendFact(store, sessionId, childRunCreated({ childSessionId: sessionId, parentSessionId: "parent", parentToolCallId: "run-1", persona: { name: "reviewer", kind: "persona" }, model: "claude-test" }))
     appendFact(store, sessionId, {
       type: "subagent.prompted",
       version: 3,
@@ -119,34 +105,15 @@ describe("subagent-run projection invariants", () => {
         toolNames: ["read", "search"],
       },
     })
-    appendFact(store, sessionId, {
-      type: "subagent.completed",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        childRunId: "run-1",
-        status: "completed",
-        isError: false,
-        durationMs: 250,
-        totalTokens: 30,
-        inputTokens: 20,
-        outputTokens: 10,
-        cacheReadInputTokens: 5,
-        cacheCreationInputTokens: 2,
-        reasoningTokens: 3,
-        totalCostUsd: 0.04,
-        toolUses: 2,
-        resultBytes: 7,
-        resultSha256: "h",
-        resultPreview: "looks ok",
-      },
-    })
+    appendFact(store, sessionId, buildSubagentCompleted({
+      childRunId: "run-1", status: "completed", isError: false, content: "looks ok", durationMs: 250, totalTokens: 30, inputTokens: 20, outputTokens: 10,
+      cacheReadInputTokens: 5, cacheCreationInputTokens: 2, reasoningTokens: 3, totalCostUsd: 0.04, toolUses: 2,
+    }))
 
     const runs = loadSubagentRunsFromEvents(store.read({ aggregateId: `session:${sessionId}` }))
     store.close()
 
     expect(runs).toHaveLength(1)
-    expect(runs[0]?.executionCwd).toBeUndefined()
     expect(runs[0]).toMatchObject({
       childRunId: "run-1",
       status: "completed",
@@ -168,7 +135,7 @@ describe("subagent-run projection invariants", () => {
     })
   })
 
-  test("projects a child-owned version-2 run binding with complete recovery authority", () => {
+  test("projects a run binding with complete recovery authority", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const sessionId = "child-session"
     appendFact(store, sessionId, {
@@ -214,7 +181,7 @@ describe("subagent-run projection invariants", () => {
         conversationId: "child-conversation",
         parentSessionId: "parent-session",
         parentConversationId: "parent-conversation",
-        parentToolCallId: "tool-2",
+        toolUseId: "tool-2",
         agentType: "explorer",
         model: "claude-test",
         tools: ["read", "handoff"],
@@ -228,34 +195,8 @@ describe("subagent-run projection invariants", () => {
   test("projects an agent-requested cancellation as a terminal cancelled run", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const sessionId = "subagent-cancelled"
-    appendFact(store, sessionId, {
-      type: "child_run.created",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        childRunId: "run-cancelled",
-        kind: "subagent",
-        agentType: "explorer",
-        description: "stop work",
-        model: "gpt-test",
-        maxTurns: 3,
-        tools: [],
-      },
-    })
-    appendFact(store, sessionId, {
-      type: "subagent.completed",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        childRunId: "run-cancelled",
-        status: "cancelled",
-        isError: false,
-        durationMs: 10,
-        resultBytes: 8,
-        resultSha256: "hash",
-        resultPreview: "canceled",
-      },
-    })
+    appendFact(store, sessionId, childRunCreated({ childSessionId: sessionId, parentSessionId: "parent", parentToolCallId: "run-cancelled" }))
+    appendFact(store, sessionId, buildSubagentCompleted({ childRunId: "run-cancelled", status: "cancelled", isError: false, content: "canceled", durationMs: 10 }))
 
     const runs = loadSubagentRunsFromEvents(store.read({ aggregateId: `session:${sessionId}` }))
     store.close()

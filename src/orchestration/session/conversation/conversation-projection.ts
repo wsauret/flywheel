@@ -10,7 +10,7 @@ import type { StoredConversationEntry } from "./conversation-entry-schemas.js"
 import type { ConversationEntry, MessageEntry } from "./conversation-entry-types.js"
 import { TURN_END_ID_PREFIX } from "./turn-end-record.js"
 import { admitEntries, chatTreeViolation, entryLink, type AdmissionFrontier, type EntryLink } from "./conversation-entry-admission.js"
-import { canChangeToolState, salvageConversationTreeFact, type ConversationTreeFact, type DegradedEntrySource, type ConversationTreeSalvageResult, type InlineConversationTreeFact, type SalvagedConversationEntry } from "./conversation-facts.js"
+import { canChangeToolState, salvageConversationTreeFact, type ConversationTreeFact, type DegradedEntrySource, type ConversationTreeSalvageResult, type InlineConversationTreeFact } from "./conversation-facts.js"
 import { BranchEvidence, type BranchSelection } from "./indexes/branch-evidence.js"
 import { ConversationContextIdentities } from "./indexes/context-identities.js"
 import { DegradedTranscriptSequence, type DegradedFrontier, type DegradedTranscriptRecord } from "./indexes/degraded-records.js"
@@ -149,7 +149,7 @@ export function createConversationTreeProjection(
 
 /** The saved fold's format. Change it with any change to the fold or to a
  *  collection it saves: a build of another version folds the history again. */
-const CONVERSATION_TREE_PAGES_VERSION = 4
+const CONVERSATION_TREE_PAGES_VERSION = 5
 
 /** The scalars of a saved fold. Its indexes live in named page collections. */
 interface ConversationTreeFrontier {
@@ -300,12 +300,6 @@ function reduceConversationTreeEvent(
   if (decoded.kind === "degraded") {
     for (const source of decoded.sources) appendDegraded(state, event, source, state.leafId, "decode_failure")
     return { ...state }
-  }
-  if (decoded.kind === "entries") {
-    if (event.aggregateId !== `conversation:${decoded.conversationId}`) {
-      throw chatTreeViolation(event, "orphan-event", `fact targets conflicting conversation ${decoded.conversationId}`)
-    }
-    return appendEntries(state, event, decoded.items)
   }
   const fact = decoded.fact
   if (fact.type === "chat.tree.created") {
@@ -459,7 +453,7 @@ function hasAncestorIn(entriesById: Readonly<StringMap<ConversationEntry>>, id: 
 }
 
 /** A recovered fact other than the creation needs a readable creation before
- *  it. A salvaged entry batch does not: it stands as recovered history.
+ *  it.
  *  @throws {InvariantViolation} When no readable creation came before. */
 function requireCreation(created: boolean, event: StoredFact): void {
   if (!created) throw chatTreeViolation(event, "missing-producer-event", "chat.tree.created has not been observed")
@@ -468,9 +462,9 @@ function requireCreation(created: boolean, event: StoredFact): void {
 function appendEntries(
   state: ConversationTreeProjectionState,
   event: StoredFact,
-  items: readonly (ConversationEntry | SalvagedConversationEntry)[],
+  entries: readonly ConversationEntry[],
 ): ConversationTreeProjectionState {
-  const { admissions, frontier } = admitEntries(event, items, (id) => {
+  const { admissions, frontier } = admitEntries(event, entries, (id) => {
     const entry = state.entriesById[id]
     return entry && entryLink(entry)
   }, { leafId: state.leafId, unreadable: state.degraded.unreadable })
@@ -496,8 +490,7 @@ function appendEntries(
     if (entry.kind === "message" && entry.message.kind === "assistant") answered = true
     // Recognized by id: turn-end records (a crash, a pause, Escape) carry the
     // prefix, and a durable flag on the entry would be a schema change every
-    // reader pays for. Records written before the prefix existed simply do
-    // not move the watermark, which is the pre-fix behavior.
+    // reader pays for.
     if (entry.id.startsWith(TURN_END_ID_PREFIX)) answered = true
   }
   Object.assign(state.entriesById, entriesById)
@@ -554,7 +547,6 @@ export function admitTreeFact(topology: ConversationTopology, row: StoredFact | 
     return []
   }
   const items = decoded.kind === "degraded" ? decoded.sources.map((source) => ({ kind: "degraded" as const, source }))
-    : decoded.kind === "entries" ? decoded.items
     : decoded.fact.type === "chat.entries.appended" ? decoded.fact.payload.entries
     : []
   const { admissions, frontier } = admitEntries(row, items, (id) => topology.links.get(id), topology.frontier)
@@ -611,7 +603,7 @@ function degradedRecord(
 
 type InlineConversationTreeSalvageResult =
   | { readonly kind: "recovered"; readonly fact: InlineConversationTreeFact }
-  | Extract<ConversationTreeSalvageResult, { kind: "entries" | "degraded" }>
+  | Extract<ConversationTreeSalvageResult, { kind: "degraded" }>
 
 /** The single entry parse point of the fold: decode the fact, then hydrate
  *  reference-capable history to exact text without changing version or provenance so every
@@ -642,7 +634,7 @@ function hydrateConversationTreeFact(
   if (fact.type === "chat.entries.corrected") {
     return { ...fact, payload: { ...fact.payload, entries: fact.payload.entries.map((entry) => hydrateConversationEntry(entry, event, toolContent)) } }
   }
-  if (fact.type !== "chat.entries.appended" || fact.version === 1) return fact
+  if (fact.type !== "chat.entries.appended") return fact
   return {
     type: fact.type,
     version: fact.version,

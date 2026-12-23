@@ -4,50 +4,44 @@ import { getFiletype } from "../filetype.js";
 import type { StreamingRowDerivation, ToolDiffInfo, ToolDisplay, ToolPresentationResolution, ToolRowPresentation } from "../types.js";
 
 const FILE_HEADER = /^\*\*\* (?:Add|Delete|Update) File: (.+)$/;
-const SECTION_HEADER = /^@@ (.+)$/;
 /** The characters that end a line for a regular expression. */
 const LINE_BREAK = /[\n\r\u2028\u2029]/g;
 
 /** The file headers of a patch, read one line at a time as the patch
- *  arrives: active V4A paths, and retired hashline section paths for
- *  historical replay. Each character is read once, and only a line that can
+ *  arrives. Each character is read once, and only a line that can
  *  still be a header is kept while it streams. */
 class PatchHeaders {
   private readonly files: string[] = [];
-  private readonly sections: string[] = [];
   /** The line being read; undefined once it cannot be a header. */
   private line: string | undefined = "";
 
   /** Reads appended patch text; returns whether the paths can have changed. */
   append(text: string): boolean {
-    const before = { files: this.files.length, sections: this.sections.length };
+    const before = this.files.length;
     LINE_BREAK.lastIndex = 0;
     let from = 0;
     for (let found = LINE_BREAK.exec(text); found !== null; found = LINE_BREAK.exec(text)) {
-      if (this.line !== undefined) this.read(this.line + text.slice(from, found.index), this.files, this.sections);
+      if (this.line !== undefined) this.read(this.line + text.slice(from, found.index), this.files);
       this.line = "";
       from = LINE_BREAK.lastIndex;
     }
     if (this.line !== undefined) {
       const line = this.line + text.slice(from);
-      this.line = line.startsWith("*** ") || "*** ".startsWith(line) || line.startsWith("@@ ") || "@@ ".startsWith(line) ? line : undefined;
+      this.line = line.startsWith("*** ") || "*** ".startsWith(line) ? line : undefined;
     }
-    return this.line !== undefined || this.files.length !== before.files || this.sections.length !== before.sections;
+    return this.line !== undefined || this.files.length !== before;
   }
 
   /** The paths the patch names so far, the line being read included. */
   paths(): string[] {
     const files = [...this.files];
-    const sections = [...this.sections];
-    if (this.line) this.read(this.line, files, sections);
-    return files.length > 0 ? files : sections;
+    if (this.line) this.read(this.line, files);
+    return files;
   }
 
-  private read(line: string, files: string[], sections: string[]): void {
+  private read(line: string, files: string[]): void {
     const file = FILE_HEADER.exec(line)?.[1];
     if (file !== undefined) files.push(file.trimEnd());
-    const section = SECTION_HEADER.exec(line)?.[1];
-    if (section !== undefined) sections.push(section.trimEnd());
   }
 }
 

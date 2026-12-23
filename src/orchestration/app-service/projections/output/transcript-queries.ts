@@ -1,4 +1,3 @@
-import { truncateUnifiedDiff } from "../../../../infra/substrate/file-mutations/mutation-diff.js"
 import { TOOL_PREVIEW_LINE_LIMIT } from "../../../../infra/substrate/events/output-blocks.js"
 import { getToolDisplay } from "../../../../infra/substrate/output/tools/tool-display-registry.js"
 import { compactGroupChild, projectFrontendOutputBlocks } from "./frontend-output-blocks.js"
@@ -131,7 +130,6 @@ export async function hydrateDerivedOutputBlockBody(history: Pick<IndexedBlockRe
   return {
     blockId: request.blockId,
     ...(block.invocationBody !== undefined ? { invocationBody: block.invocationBody } : {}),
-    ...(block.diff !== undefined ? { diff: block.diff } : {}),
     ...(block.content !== undefined ? { content: block.content } : {}),
     ...(block.filetype !== undefined ? { filetype: block.filetype } : {}),
     ...(images !== undefined ? { images } : {}),
@@ -185,24 +183,16 @@ function visibleDerivedBlock(block: ReturnType<typeof projectFrontendOutputBlock
   // because its live appends continue from the offset it has reached; a blank
   // copy would make every one of them disagree with the window.
   if (block.kind === "thinking" && block.status === "completed" && !options.includeThinkingContent) return { ...block, content: "" }
-  if (block.kind !== "tool") return block
+  if (block.kind !== "tool" || block.content === undefined) return block
   const toolAction = getToolDisplay(block.name).action
-  let tool = block
-  if (tool.diff !== undefined) {
-    const preview = truncateUnifiedDiff(tool.diff, TOOL_PREVIEW_LINE_LIMIT)
-    if (preview.omitted > 0) {
-      tool = { ...tool, diff: preview.text, diffOmission: { kind: "aggregate", omittedLines: preview.omitted } }
-    }
-  }
-  if (tool.content === undefined) return tool
   if (toolAction === "file_write" || toolAction === "handoff_write") {
     // Artifact content (file writes, handoffs) previews like a diff.
-    const preview = headLines(tool.content, TOOL_PREVIEW_LINE_LIMIT)
-    return preview.omitted > 0 ? { ...tool, content: preview.text, contentOmittedLines: preview.omitted } : tool
+    const preview = headLines(block.content, TOOL_PREVIEW_LINE_LIMIT)
+    return preview.omitted > 0 ? { ...block, content: preview.text, contentOmittedLines: preview.omitted } : block
   }
   // A person's command already carries its bounded tail, and empty output stays empty.
-  if (tool.personShell) return tool
-  const { content, ...shell } = tool
+  if (block.personShell) return block
+  const { content, ...shell } = block
   return { ...shell, contentOmittedLines: countLines(content) }
 }
 

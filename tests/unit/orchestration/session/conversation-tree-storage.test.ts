@@ -144,7 +144,7 @@ describe("appendEntries", () => {
     }
   })
 
-  it.each(["reset", "summary"] as const)("selects retained and concurrently appended identities across a %s compaction and rewind", async (mode) => {
+  it("selects concurrently appended identities across a context reset and rewind", async () => {
     const storage = await createStorage()
     try {
       const original = "a".repeat(64)
@@ -153,14 +153,11 @@ describe("appendEntries", () => {
         { ...makeMessageEntry(null, "source"), kind: "message", message: { kind: "user", content: original } },
         { ...makeMessageEntry("source", "suffix"), kind: "message", message: { kind: "user", content: suffix } },
       ])
-      const fields = { kind: "compaction" as const, id: "compaction", parentId: "suffix", sourceLeafId: "source", timestamp: nextTimestamp(), tokensBefore: 1000, tokensAfter: 100 }
-      await storage.appendEntry(mode === "reset"
-        ? { ...fields, mode }
-        : { ...fields, mode, summary: "summary", retainedMessages: [{ kind: "user", content: original }] })
+      await storage.appendEntry({ kind: "compaction", mode: "reset", id: "compaction", parentId: "suffix", sourceLeafId: "source", timestamp: nextTimestamp(), tokensBefore: 1000, tokensAfter: 100 })
       const owner = createConversationTreeProjection(reader, conversationId)
       const compacted = await owner.replay()
       const selected = compacted.contextIdentities.at(compacted.leafId)
-      expect(selected.has(original)).toBe(mode === "summary")
+      expect(selected.has(original)).toBe(false)
       expect(selected.has(suffix)).toBe(true)
       await storage.appendEntry({ kind: "leaf", id: "rewind", parentId: "compaction", targetId: "source", timestamp: nextTimestamp() })
       const rewound = await owner.replay()
@@ -464,7 +461,7 @@ describe("setLeafId and getPathToRoot", () => {
     try {
       await storage.appendEntries([makeMessageEntry(null, "a0000001"), makeMessageEntry("a0000001", "a0000002")])
       store.append({
-        aggregateId: `conversation:${conversationId}`, sessionId, type: "chat.entries.appended", version: 1, actor: "flywheel", timestamp: 123,
+        aggregateId: `conversation:${conversationId}`, sessionId, type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: 123,
         payload: { conversationId, entries: [makeMessageEntry("a0000002", "a0000003")] },
       })
       counter.take()
@@ -484,7 +481,7 @@ describe("setLeafId and getPathToRoot", () => {
       aggregateId: `conversation:${conversationId}`,
       sessionId,
       type: "chat.entries.appended",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       timestamp: 123,
       payload: {
@@ -506,35 +503,6 @@ describe("setLeafId and getPathToRoot", () => {
       "Part of this transcript could not be displayed.",
       "Part of this transcript could not be displayed.",
     ])
-    reopened.dispose()
-  })
-
-  it("salvages valid siblings around a malformed historical entry in source order", async () => {
-    const storage = await createStorage()
-    const root = makeMessageEntry(null, "a0000001")
-    await storage.appendEntry(root)
-    storage.dispose()
-    const first = makeMessageEntry(root.id, "a0000002")
-    const last = makeMessageEntry(first.id, "a0000003")
-    store.append({
-      aggregateId: `conversation:${conversationId}`,
-      sessionId,
-      type: "chat.entries.appended",
-      version: 1,
-      actor: "flywheel",
-      timestamp: 124,
-      payload: { conversationId, entries: [first, { kind: "message", id: "broken", parentId: first.id }, last] },
-    })
-
-    const reopened = await ConversationTreeStorage.open({ conversationId, sessionId, store: reader })
-    expect((await reopened.getPathToRoot(await reopened.getLeafId())).map((entry) => entry.id)).toEqual([root.id, first.id, last.id])
-    const transcript = await reopened.getTranscriptToRoot(await reopened.getLeafId())
-    expect(transcript.map((entry) => entry.kind)).toEqual(["message", "message", "degraded", "message"])
-    const gap = transcript[2]
-    if (gap?.kind !== "degraded") throw new Error("expected degraded transcript item")
-    expect(gap.sourceEntryId).toBe("broken")
-    expect(gap.ordinal).toBe(1)
-    expect(gap.event.version).toBe(1)
     reopened.dispose()
   })
 

@@ -62,7 +62,7 @@ test("Ship alone requires the publication scope and reports an unverified handof
     await waitForSettled(harness, root.sessionId)
     expect(harness.backgroundTasks.processRecords()[0]?.status).toBe("completed")
     const messages: ConversationMessage[] = [
-      { kind: "compactionSummary", content: "Runtime resumed." },
+      { kind: "user", origin: "system", content: "Runtime resumed." },
       { kind: "user", origin: "human", content: "What is the status?" },
     ]
     let sealed = ""

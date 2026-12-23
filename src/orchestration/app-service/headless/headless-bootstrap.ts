@@ -21,7 +21,7 @@ import type { CaptureSubscriptionAdmission } from "../../agent-runtime/request/m
 import type { SubscriptionUsageProfile } from "../../auth/provider-observations/subscription-usage-service.js"
 import { createHeadlessSubscriptionAdmission } from "../auth/headless/headless-profile-runtime.js"
 import { createInstalledDefinitionRegistry } from "../definitions/definition-catalog.js"
-import { createMutationEvidenceRecovery } from "../../session/history/mutation-evidence-recovery.js"
+import { boundedEvidenceReader } from "../../session/history/bounded-evidence.js"
 import { createRuntimeModuleComposer } from "../executor/execution/runtime-module-composition.js"
 
 export interface HeadlessBootstrapContext {
@@ -136,8 +136,7 @@ export async function runHeadlessBootstrap<T>(
   try {
     workspaceState = prepareWorkspaceState(directories)
     const definitions = createInstalledDefinitionRegistry(directories)
-    runtime = ManagedRuntime.make(EventStoreLive(workspaceState.dbFile,
-      (reader, writer) => createMutationEvidenceRecovery(reader, writer).reader))
+    runtime = ManagedRuntime.make(EventStoreLive(workspaceState.dbFile, boundedEvidenceReader))
     // A headless run owns its project's store, so it reads the connection itself.
     const eventStore = await runtime.runPromise(LocalEventStoreService)
     const eventState = await runtime.runPromise(EventStoreService)

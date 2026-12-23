@@ -65,7 +65,7 @@ function appendTree(conversationId: string): void {
   })
 }
 
-function appendEntries(conversationId: string, version: 1 | 2, entries: readonly EntryFixture[], contentRows?: readonly ToolContentRow[]): void {
+function appendEntries(conversationId: string, version: 3, entries: readonly EntryFixture[], contentRows?: readonly ToolContentRow[]): void {
   store.append({
     aggregateId: `conversation:${conversationId}`,
     type: "chat.entries.appended",
@@ -98,10 +98,10 @@ describe("conversation fold hydrates tool-content references", () => {
 
   test("a referenced fixture folds byte-identical to its inline fixture", async () => {
     appendTree("conv-inline")
-    appendEntries("conv-inline", 1, turnEntries([{ type: "text", text: LARGE_TEXT }]))
+    appendEntries("conv-inline", 3, turnEntries([{ type: "text", text: LARGE_TEXT }]))
 
     appendTree("conv-ref")
-    appendEntries("conv-ref", 2, turnEntries([referencePart(LARGE_TEXT)]), [contentRow(LARGE_TEXT)])
+    appendEntries("conv-ref", 3, turnEntries([referencePart(LARGE_TEXT)]), [contentRow(LARGE_TEXT)])
 
     const inline = await toolResultText("conv-inline", "e3")
     const referenced = await toolResultText("conv-ref", "e3")
@@ -114,7 +114,7 @@ describe("conversation fold hydrates tool-content references", () => {
     // fold selects by type, so the row is never read and its content row is
     // simply unreferenced until --prune-retired deletes the row.
     appendTree("conv-prov")
-    appendEntries("conv-prov", 1, turnEntries([{ type: "text", text: "small" }]))
+    appendEntries("conv-prov", 3, turnEntries([{ type: "text", text: "small" }]))
     store.append({
       aggregateId: "conversation:conv-prov",
       type: "chat.entry.provisional",
@@ -163,7 +163,7 @@ describe("conversation fold reference invariants", () => {
       {
         aggregateId: "conversation:conv-bad",
         type: "chat.entries.appended",
-        version: 2,
+        version: 3,
         timestamp: 2,
         actor: "flywheel",
         sessionId: SESSION_ID,

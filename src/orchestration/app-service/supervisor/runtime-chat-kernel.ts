@@ -21,7 +21,7 @@ import { createFrontendProjections } from "../projections/frontend-projections.j
 import type { RuntimeBackgroundLane } from "../background/runtime-background-lane.js"
 import { createCommandKeeper, type CommandKeeper } from "../runtime/command-keeper.js"
 import { refreshOpenChatDisplay } from "./actor/session-reactivation.js"
-import { createMutationEvidenceRecovery } from "../../session/history/mutation-evidence-recovery.js"
+import { boundedEvidenceReader } from "../../session/history/bounded-evidence.js"
 
 const log = Log.create({ service: "runtime-chat-kernel" })
 
@@ -57,8 +57,7 @@ export async function createRuntimeChatKernel(
   log.info("runtime workspace prepared", { dbFile: workspaceState.dbFile })
   startupTrace("runtime workspace prepared")
 
-  const runtime = scope.own("event-store-runtime", ManagedRuntime.make(EventStoreLive(workspaceState.dbFile,
-    (reader, writer) => createMutationEvidenceRecovery(reader, writer).reader)), (owned) => owned.dispose())
+  const runtime = scope.own("event-store-runtime", ManagedRuntime.make(EventStoreLive(workspaceState.dbFile, boundedEvidenceReader)), (owned) => owned.dispose())
   startupTrace("runtime event store live made")
   const eventReader = await runtime.runPromise(EventReaderService)
   const eventStore = await runtime.runPromise(EventStoreService)

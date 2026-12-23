@@ -1,25 +1,9 @@
-import { basename } from "node:path";
 import { CHECKPOINT_SECTIONS, CHECKPOINT_SECTION_TITLES } from "../../../../definitions/checkpoint-sections.js";
 import { isRecord } from "../../../../guards/record.js";
 import { readJsonValue } from "../../../../providers/llm/json-parse.js";
-import { numField, singleLine, strField, type ToolInput } from "../detail-helpers.js";
+import { strField, type ToolInput } from "../detail-helpers.js";
 import { authoredText } from "../invocation-body.js";
 import type { ToolDisplay, ToolPresentationResolution } from "../types.js";
-import { readDetail, readDisplay } from "./read.js";
-
-function mutationDisplay(name: string, displayName: string): ToolDisplay {
-  return {
-    name,
-    displayName,
-    action: "ui_meta",
-    isOptimistic: false,
-    invocationBody: (input) => authoredText(strField(input, "content") ?? strField(input, "text")),
-    getDetail: (input) => {
-      const path = strField(input, "path");
-      return path === undefined ? null : singleLine(basename(path));
-    },
-  };
-}
 
 /** A read wraps text as JSON, but an overview is already readable. A
  *  replacement can carry JSON text for a structured section before admission
@@ -80,31 +64,8 @@ function replacementPresentation(input: ToolInput): ToolPresentationResolution {
   return { name: "Update Checkpoint", detail: sectionDetail(input) ?? "" };
 }
 
-// Historical note calls still render after the executable surface moves to checkpoints.
-const mutationDisplays = [
-  mutationDisplay("note_write", "Write Note"),
-  mutationDisplay("note_append", "Append Note"),
-];
-
-export const sessionNoteDisplays: readonly ToolDisplay[] = [
+export const checkpointDisplays: readonly ToolDisplay[] = [
   { name: "checkpoint_read", action: "ui_meta", displayName: "Read Checkpoint", isOptimistic: false, formatResult: readCheckpoint, getDetail: sectionDetail },
   { name: "checkpoint_replace", action: "ui_meta", displayName: "Update Checkpoint", isOptimistic: false, invocationBody: replacementBody, getPresentation: replacementPresentation },
   { name: "checkpoint_decide", action: "ui_meta", displayName: "Record Decision", isOptimistic: false, invocationBody: (input) => authoredText(strField(input, "words")), getDetail: (input) => strField(input, "date") ?? null },
-  {
-    ...readDisplay,
-    name: "note_read",
-    action: "ui_meta",
-    displayName: "Read Note",
-    getDetail: (input) => {
-      const path = strField(input, "path");
-      const file = path === undefined ? null : basename(path);
-      const start = numField(input, "start_line");
-      const stop = numField(input, "stop_line");
-      if (start === undefined && stop === undefined) return readDetail(input, file);
-      return singleLine(`${file}:${start ?? ""}-${stop ?? ""}`);
-    },
-  },
-  ...mutationDisplays,
-  { name: "note_list", action: "ui_meta", displayName: "List Notes", isOptimistic: false, getDetail: () => null },
-  { name: "note_search", action: "ui_meta", displayName: "Search Notes", isOptimistic: false, getDetail: () => null },
 ];

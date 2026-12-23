@@ -1,7 +1,6 @@
 import { Option, Result, Schema } from "effect";
 import { redactSecrets } from "../../../redact-secrets.js";
 import { AgentFailureDisplaySchema, TOOL_PREVIEW_LINE_LIMIT, type AgentFailureDisplay, type ToolEntry } from "../../events/output-blocks.js";
-import { isDeliveryConfirmationText } from "../notify/delivery-confirmation.js";
 import { resultImages, type LlmToolOutputPart } from "../../../providers/llm/tool-output-part-schema.js";
 import { contractReadRow, getToolDisplay, resolveToolRowPresentation } from "../tools/tool-display-registry.js";
 import { imageRowFields } from "../tools/row-images.js";
@@ -11,24 +10,19 @@ import { sanitizeExternalText } from "../control-characters.js";
 import { blockedStatusLine, extractErrorText, launderToolError, resolveAgentFailureDisplay } from "../output-formatter.js";
 import { MutationEvidenceSchema } from "../../file-mutations/mutation-evidence-schema.js";
 import type { MutationEvidence } from "../../file-mutations/mutation-evidence.js";
-import { arrayField, numberField, stringField } from "../tools/json-field.js";
+import { numberField } from "../tools/json-field.js";
 import type { PlacedTool } from "./output-tool-projection-types.js";
 import type { StructuredOutputBuilder } from "./structured-output-builder.js";
 import type { ToolOutcome } from "../../runtime-facts/tool-outcome.js";
-import { CANCELED_LABEL, PARENT_CANCELED_LABEL } from "../run-labels.js";
 import { asRecord } from "../../../guards/record.js";
 import { ToolResultActionSchema, type ToolResultAction } from "../../events/tool-result-action.js";
 import { mutationEvidenceSummaryDisplayPaths } from "../display-paths.js";
 import { singleLine } from "../tools/detail-helpers.js";
 import { summaryLine } from "../text/summary-line.js";
 
-interface EditFile { path: string; diff: string; filetype?: string }
-
 /** What a tool's recorded result contributes to its ordinary row, plus the
  * canonical artifact of a durable mutation. */
 export interface ToolResultDisplayFields {
-  diff?: string;
-  filetype?: string;
   exitCode?: number;
   background?: boolean;
   mutationEvidence?: MutationEvidence;
@@ -44,8 +38,8 @@ export interface SettledExecution {
 }
 
 /** The fields a nested row inside an agent group keeps. Those rows are compact
- *  and disclose no body (see AgentGroupBlock's ToolList), so a preview-bearing
- *  diff, filetype, or captured output would never render. The durable mutation
+ *  and disclose no body (see AgentGroupBlock's ToolList), so captured output
+ *  would never render. The durable mutation
  *  artifact is not a preview but the evidence that a durable write happened,
  *  so it travels with the replayed child. */
 export function childRowDisplayFields(fields: ToolResultDisplayFields): ToolResultDisplayFields {
@@ -72,16 +66,6 @@ export interface ToolResultIdentity {
 // `unknown` at this boundary. Narrow each field so a malformed entry is skipped
 // explicitly rather than mis-cast.
 
-function asEditFile(entry: unknown): EditFile | undefined {
-  const record = asRecord(entry);
-  if (!record) return undefined;
-  const path = stringField(record, "path");
-  const diff = stringField(record, "diff");
-  if (path === undefined || diff === undefined) return undefined;
-  const filetype = stringField(record, "filetype");
-  return { path, diff, ...(filetype !== undefined ? { filetype } : {}) };
-}
-
 /** Exported for the derived-history tool-result meta reader
  *  (orchestration/session/conversation/transcript/tool-result-meta.ts), which narrows the same
  *  recorded `details` payload the live resolver reads. */
@@ -91,31 +75,13 @@ export function extractDisplayMeta(details: unknown, identity: ToolResultIdentit
   const mutationEvidence = decodeOwnedMutationEvidence(d.mutationEvidence, identity);
   const resultAction = Option.getOrUndefined(decodeResultAction(d.resultAction));
   const agentFailure = decodeOwnedAgentFailure(d.agentFailure, identity);
-  const artifact = {
+  const exitCode = numberField(d, "exitCode");
+  return {
     ...(mutationEvidence !== undefined ? { mutationEvidence } : {}),
     ...(resultAction !== undefined ? { resultAction } : {}),
     ...(agentFailure !== undefined ? { agentFailure } : {}),
-  };
-  const exitCode = numberField(d, "exitCode");
-  const background = d.background === true ? true : undefined;
-  const nonDiffMeta = {
     ...(exitCode !== undefined ? { exitCode } : {}),
-    ...(background !== undefined ? { background } : {}),
-  };
-  if (mutationEvidence !== undefined) return { ...artifact, ...nonDiffMeta };
-
-  const files = arrayField(d, "files");
-  if (files && files.length > 0) {
-    const first = asEditFile(files[0]);
-    return first ? { ...artifact, diff: first.diff, ...(first.filetype !== undefined ? { filetype: first.filetype } : {}) } : artifact;
-  }
-  const diff = stringField(d, "diff");
-  const filetype = stringField(d, "filetype");
-  return {
-    ...artifact,
-    ...(diff !== undefined ? { diff } : {}),
-    ...(filetype !== undefined ? { filetype } : {}),
-    ...nonDiffMeta,
+    ...(d.background === true ? { background: true } : {}),
   };
 }
 
@@ -164,9 +130,6 @@ function extractResultText(content: LlmToolOutputPart[] | undefined): string | u
   if (!content) return undefined;
   const lines: string[] = [];
   for (const part of content) {
-    // The delivery receipt is turn metadata for the model, not tool output;
-    // rendering it inside a tool body attributes it to the wrong speaker.
-    if (part.type === "text" && isDeliveryConfirmationText(part.text)) continue;
     if (part.type === "text") lines.push(part.text);
   }
   return lines.length > 0 ? lines.join("\n") : undefined;
@@ -259,7 +222,7 @@ function selectToolResultContent(
     ? executionOutput
     : resultContent;
   if (typeof selected !== "string") return selected?.bytes ? selected : undefined;
-  if (!selected || isDeliveryConfirmationText(selected)) return undefined;
+  if (!selected) return undefined;
   return shownResultText(contract.formatResult?.(selected) ?? selected);
 }
 
@@ -323,11 +286,6 @@ export function resolveTrackedToolResult(
       resolveAgentResult(builder, tracked, outcome, rawContent, details, displayMeta);
       break;
     case "standalone":
-      if (tracked.toolName === "subagent" && outcome === "ok" && agentPartial(details)) {
-        const index = builder.toolBlockIndex(toolUseId);
-        if (index !== undefined) builder.blockTool(index, "Partial");
-        break;
-      }
       resolveStandaloneResult(builder, tracked, toolUseId, outcome, rawContent, displayMeta, executionOutputTail, waiting, outcome === "ok" ? resultDisplayText(details) : undefined);
       break;
   }
@@ -392,7 +350,7 @@ function resolveStandaloneResult(
   const body = selectToolResultBody(contract, block.invocationBody, outcome === "ok",
     displayText ?? extractResultText(rawContent), executionOutputTail, displayMeta);
   if (contract.fileChangeKind || displayMeta.mutationEvidence !== undefined) {
-    builder.patchTool(index, { proposedDiff: undefined, diff: undefined, invocationBody: undefined,
+    builder.patchTool(index, { proposedDiff: undefined, invocationBody: undefined,
       ...(displayMeta.mutationEvidence !== undefined ? { mutationEvidence: displayMeta.mutationEvidence } : {}) });
   } else if (block.invocationBody && !body.invocationBody) {
     builder.patchTool(index, { invocationBody: undefined });
@@ -410,10 +368,7 @@ function resolveStandaloneResult(
     builder.pushUserMessage(text, Date.now(), false, true);
   } else if (outcome === "error" || outcome === "cancelled" || outcome === "stopped") {
     const rawText = extractErrorText(rawContent) ?? "Unknown error";
-    const message = tracked.toolName === "subagent" && outcome === "cancelled" ? PARENT_CANCELED_LABEL
-      : tracked.toolName === "subagent" && outcome === "stopped" ? CANCELED_LABEL
-      : launderToolError(rawText);
-    builder.errorTool(index, message, failureEvidence(displayMeta));
+    builder.errorTool(index, launderToolError(rawText), failureEvidence(displayMeta));
   } else {
     const settled = verifiedCompletionMeta(contract, rawContent, displayMeta, content);
     if (waiting === undefined) builder.completeTool(index, settled);
@@ -434,13 +389,12 @@ function verifiedCompletionMeta(
   rawContent: LlmToolOutputPart[] | undefined,
   displayMeta: ToolResultDisplayFields,
   content: string | undefined,
-): ToolResultDisplayFields & Partial<Pick<ToolEntry, "content" | "linkUri" | "fileChangeKind" | "proposedDiff" | "invocationBody">> {
+): ToolResultDisplayFields & Partial<Pick<ToolEntry, "content" | "filetype" | "linkUri" | "fileChangeKind" | "proposedDiff" | "invocationBody">> {
   const linkUri = contract.resultLinkUri?.(rawContent);
   if (contract.fileChangeKind) {
     return {
       proposedDiff: undefined,
       invocationBody: undefined,
-      diff: undefined,
       content: undefined,
       filetype: undefined,
       ...(displayMeta.mutationEvidence !== undefined ? { mutationEvidence: displayMeta.mutationEvidence } : {}),
@@ -449,7 +403,7 @@ function verifiedCompletionMeta(
     };
   }
   return {
-    ...(displayMeta.mutationEvidence !== undefined ? { diff: undefined, filetype: undefined } : {}),
+    ...(displayMeta.mutationEvidence !== undefined ? { filetype: undefined } : {}),
     ...displayMeta,
     ...(content ? { content } : {}),
     ...(linkUri ? { linkUri } : {}),

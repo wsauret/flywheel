@@ -97,30 +97,29 @@ export interface SubagentResumeInput {
 }
 
 export interface SubagentRunEntry {
-  childSessionId?: string
+  childSessionId: string
   childRunId: string
   status: SubagentRunStatus
-  toolUseId?: string
+  toolUseId: string
   modelRequestId?: string
-  conversationId?: string
-  parentSessionId?: string
-  parentConversationId?: string
-  parentToolCallId?: string
-  parentDepth?: number
+  conversationId: string
+  parentSessionId: string
+  parentConversationId: string
+  parentDepth: number
   agentType: string
-  personaKind?: "general" | "persona"
-  capabilityGrant?: DurableSubagentRunCreateInput["capabilityGrant"]
-  admittedModuleIds?: readonly ModuleId[]
-  skillsRevision?: number
+  personaKind: "general" | "persona"
+  capabilityGrant: DurableSubagentRunCreateInput["capabilityGrant"]
+  admittedModuleIds: readonly ModuleId[]
+  skillsRevision: number
   description: string
   model?: string
   effort?: string
   fork?: true
   /** The budget of the run's latest start: its dispatch, or the explicit Resume that continued it. */
-  maxTurns?: TurnBudget
-  maxTokens?: number
+  maxTurns: TurnBudget
+  maxTokens: number
   tools: string[]
-  executionCwd?: string
+  executionCwd: string
   prompt?: string
   task?: string
   promptToolNames?: string[]

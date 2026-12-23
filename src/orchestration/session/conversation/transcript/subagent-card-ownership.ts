@@ -2,26 +2,20 @@ import { canonicalize } from "../../../../infra/providers/canonical-name.js";
 import type { AgentGroupBlock } from "../../../../infra/substrate/events/output-blocks.js";
 import type { ToolHistorySummaries, ToolHistorySummary } from "../../../module-contract/module-seams.js";
 
-/** A call that addresses a child session: the parent's dispatch, its
- *  `process` control of the child, or a retired `subagent` resume or retry.
- *  `target` is the child's session link. */
+/** A call that addresses a child session: the parent's dispatch, or its
+ *  `process` control of the child. `target` is the session link of the child
+ *  that a control names. */
 export interface ChildCall {
-  readonly kind: "dispatch" | "resume" | "retry" | "interrupt" | "stop";
+  readonly kind: "dispatch" | "resume" | "interrupt" | "stop";
   readonly target?: string;
 }
 
-/** The child call that a tool call makes, if any. A dispatch, a resume, and
- *  a retry own subagent cards; an interrupt and a stop settle with them. */
+/** The child call that a tool call makes, if any. A dispatch and a resume
+ *  own subagent cards; an interrupt and a stop settle with them. */
 export function childCall(part: { readonly name: string; readonly input: { readonly [key: string]: unknown } }): ChildCall | undefined {
   const name = canonicalize(part.name);
   const input = part.input;
-  if (name === "subagent") {
-    // Retired call shapes: `subagent` resumed and retried a child before
-    // `process` did, and recorded calls still render. Remove `resume`,
-    // `retry`, and `session_id` here after 2027-04-08.
-    const kind = input.kind === "resume" || input.kind === "retry" ? input.kind : "dispatch";
-    return { kind, ...(typeof input.session_id === "string" ? { target: `flywheel://session/${input.session_id}` } : {}) };
-  }
+  if (name === "subagent") return { kind: "dispatch" };
   if (name !== "process" || typeof input.process_id !== "string") return undefined;
   const action = input.action;
   return action === "resume" || action === "interrupt" || action === "stop"

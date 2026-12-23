@@ -10,7 +10,7 @@ describe("toolRunCategoryFor", () => {
     expect(toolRunCategoryFor({ name: "list", action: "list" })).toBe("explore")
     expect(toolRunCategoryFor({ name: "search", action: "search" })).toBe("explore")
     expect(toolRunCategoryFor({ name: "bash", action: "shell_exec" })).toBe("exec")
-    for (const name of ["message_session", "note_write", "memory", "skill_manage", "papercut_log", "process", "benchmark"]) {
+    for (const name of ["message_session", "checkpoint_replace", "memory", "skill_manage", "papercut_log", "process", "benchmark"]) {
       expect(toolRunCategoryFor({ name, action: getToolDisplay(name).action })).toBe("exec")
     }
   })
@@ -58,13 +58,12 @@ describe("mergeableRead", () => {
       call("skill", { action: "load", skill_id: "dev" }), call("skill", { action: "load", skill_id: "docs" }),
       resource, call("skill", { action: "resource", skill_id: "dev", path: "b.md" }),
       call("checkpoint_read", {}), call("checkpoint_read", { section: "nextStep" }),
-      call("note_read", { path: "a.md" }), call("note_read", { path: "b.md" }),
       call("recall", {}), call("recall", { from: 5 }), call("recall", { action: "read", expand: [7] }),
       { ...call("code", {}), ...contractReadRow("code") }, { ...call("list", {}), ...contractReadRow("list") },
       call("read", { path: "src/a.ts:1-5" }), { ...call("read", { path: "src/a.ts", offset: 6 }), runCategoryOverride: "execute" },
     ])
     expect(rows.map(row => row.kind === "readRun" ? row.presentation.detail : null)).toEqual([
-      "dev, docs", "example.md, b.md", "Overview, Next step", "a.md, b.md",
+      "dev, docs", "example.md, b.md", "Overview, Next step",
       "recent history, from 5, expand 7", "code tool contract, list tool contract", "a.ts, a.ts",
     ])
     expect(readRowPath(resource)).toBeUndefined()

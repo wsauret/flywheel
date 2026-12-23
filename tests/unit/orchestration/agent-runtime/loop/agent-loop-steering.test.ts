@@ -70,7 +70,7 @@ test("delivers every queued steering message in receive order before the next re
   await toolStarted.promise
   queue.enqueueMessage({
     text: "parent guidance",
-    producer: { kind: "session", sessionId: "parent", conversationId: "parent-conversation", toolUseId: "steer-call", hop: 0 },
+    producer: { kind: "session", sessionId: "parent", conversationId: "parent-conversation", toolUseId: "steer-call", hop: 0, envelope: { name: "Parent", relation: "parent", waits: false } },
   })
   queue.enqueueMessage({ text: "human guidance", producer: { kind: "human" } })
   releaseTool.resolve()
@@ -84,7 +84,7 @@ test("delivers every queued steering message in receive order before the next re
     {
       kind: "user",
       content: "parent guidance",
-      producer: { kind: "session", sessionId: "parent", conversationId: "parent-conversation", toolUseId: "steer-call", hop: 0 },
+      producer: { kind: "session", sessionId: "parent", conversationId: "parent-conversation", toolUseId: "steer-call", hop: 0, envelope: { name: "Parent", relation: "parent", waits: false } },
     },
     { kind: "user", content: "human guidance", origin: "human", producer: { kind: "human" } },
   ])

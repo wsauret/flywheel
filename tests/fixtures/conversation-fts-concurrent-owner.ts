@@ -9,7 +9,7 @@ if (!dbFile || !coordinationDir || !ownerId) throw new Error("Expected database,
 const fact: StoredFact = {
   aggregateId: "conversation:conv-1",
   type: "chat.entries.appended",
-  version: 1,
+  version: 3,
   timestamp: 1,
   actor: "test",
   sessionId: "conv-1",

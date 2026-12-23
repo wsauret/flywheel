@@ -468,11 +468,8 @@ describe("child workflow completion reconciliation", () => {
     expect(paused.store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] })).toHaveLength(0)
   })
 
-  // The correction and the reconciliation read the call's source through the
-  // one reader of recorded call input, for the earlier shape and both kinds
-  // of the current one. A path call names its file, so only the request pairs it.
-  test.each([["the earlier top-level id", { workflow_definition_id: "workflow" }], ["a registered source", { source: { kind: "registered", definition_id: "workflow" } }], ["a path source", { source: { kind: "path", path: "scratch/workflows/review.workflow.yaml" } }]])("corrects a failed workflow result when the same durable child later completes, for a call with %s", async (_form, callSource) => {
-    const failed = await setup("failed", "", { callSource })
+  test("corrects a failed workflow result when the same durable child later completes", async () => {
+    const failed = await setup("failed")
     await reconcileChatLaunchedWorkflowCompletions({ parentSessionId: failed.parentSessionId, reader: failed.store, writer: failed.writer })
     await replaceWorkflowState(failed.store, "child", failed.description, "completed")
 

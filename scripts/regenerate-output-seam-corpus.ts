@@ -331,7 +331,7 @@ async function projectArtifacts(corpusCase: CorpusCase, requested: readonly stri
     if (bodyRange.kind === "ok") {
       const group = bodyRange.blocks.find((block) => block.kind === "agentGroup")
       if (requested.includes("groupChildren") && group?.kind === "agentGroup") artifacts.groupChildren = await projection.outputGroupChildren(outputSessionId, { groupBlockIds: [`tool:${group.id}`], maxBytes: 1024 * 1024 })
-      const tool = bodyRange.blocks.find((block) => block.kind === "tool" && (block.content !== undefined || block.diff !== undefined)) ?? bodyRange.blocks.find((block) => block.kind === "tool")
+      const tool = bodyRange.blocks.find((block) => block.kind === "tool" && block.content !== undefined) ?? bodyRange.blocks.find((block) => block.kind === "tool")
       if (requested.includes("toolBody") && tool?.kind === "tool") artifacts.toolBody = await projection.outputBlockBody(outputSessionId, { blockId: `tool:${tool.id}` })
     }
     if (corpusCase.liveScript) Object.assign(artifacts, await liveArtifacts(corpusCase, root))

@@ -10,7 +10,7 @@ interface ConversationContentBlock {
 }
 
 interface ProviderAttributedMessage {
-  kind: "user" | "assistant" | "system" | "toolResult" | "compactionSummary";
+  kind: "user" | "assistant" | "system" | "toolResult";
   content: string | ConversationContentBlock[];
   toolUseId?: string;
   api?: "openai-responses" | "chat-completions" | "anthropic-messages" | "google-generative-ai";

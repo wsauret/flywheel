@@ -2,11 +2,10 @@ import { createSessionToolSummaryReader } from "../../../../src/orchestration/se
 import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { describe, expect, it, spyOn } from "bun:test"
 import { Hash } from "node:crypto"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
+import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
 import { blocks, openExistingTree, transcriptFixture, transcriptStores } from "./_transcript-projection-fixtures"
 import { branchBlocks } from "../../../helpers/branch-blocks"
 import { openReadonlyEventReader } from "../../../../src/infra/substrate/store/sqlite-event-store"
-import { buildMutationDiff } from "../../../../src/infra/substrate/file-mutations/mutation-diff"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
@@ -15,9 +14,6 @@ import { DisplayRanks } from "../../../../src/orchestration/session/conversation
 import { createAgentInputCursorReader } from "../../../../src/orchestration/session/agent-input/agent-input-projection"
 import { createToolResultDisplayMetaCursorReader } from "../../../../src/orchestration/session/conversation/transcript/tool-result-meta"
 import { createWorkflowToolCore } from "../../../../src/orchestration/agent-runtime/tools/definitions/workflow-tool"
-import { createMutationEvidenceRecovery } from "../../../../src/orchestration/session/history/mutation-evidence-recovery"
-import { readMutationEvidenceFiles } from "../../../../src/infra/substrate/file-mutations/mutation-evidence"
-import { readSessionContentRange } from "../../../../src/infra/substrate/session-content"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { startTestWorkflowMember, succeedTestWorkflowMember } from "./_session-manager-fixtures"
 
@@ -98,7 +94,7 @@ describe("SessionTranscriptProjection", () => {
       aggregateId: `conversation:${conversationId}`,
       sessionId,
       type: "chat.entries.appended",
-      version: 1,
+      version: 3,
       timestamp: Date.now(),
       actor: "flywheel",
       payload: {
@@ -127,55 +123,6 @@ describe("SessionTranscriptProjection", () => {
     await fresh.dispose()
     await projection.dispose()
     writer.dispose()
-  })
-
-  it("reprojects a persisted review notice with the skill mutations it recorded", async () => {
-    const { sessionId, conversationId } = await createChat()
-    const writer = await openExistingTree({ conversationId, sessionId, store })
-    const mutation = buildMutationDiff([
-      { path: "SKILL.md", before: { kind: "text", text: "old\n" }, after: { kind: "text", text: "new\n" } },
-    ])
-    const reviewMutations = [
-      { name: "provider-quirks", action: "patched", reach: "project" as const, mutation },
-      { name: "provider-quirks", action: "support_file", reach: "project" as const, mutation },
-    ]
-    const parentId = await writer.appendMessage({ kind: "user", content: "hello" })
-    writer.dispose()
-    const historical = store.append({
-      aggregateId: `conversation:${conversationId}`, sessionId,
-      type: "chat.entries.appended", version: 6, actor: "flywheel", timestamp: Date.now(),
-      payload: { conversationId, entries: [{
-        kind: "message", id: "historical-review", parentId, timestamp: new Date().toISOString(),
-        message: { kind: "system", content: "Updated skill: `provider-quirks`.", reviewMutations },
-      }] },
-    })
-
-    // A fresh projection over the durable facts only: nothing in memory
-    // survives from the write side.
-    const raw = asAsyncEventReadSurface(store)
-    const recovered = createMutationEvidenceRecovery(raw, asAsyncEventWriter(store)).reader
-    const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: recovered, executionCwd: baseDir })
-    const history = await projection.read()
-    const notice = (await blocks(history)).at(-1)
-    if (notice?.kind !== "system") throw new Error("expected system block")
-    expect(notice.message).toBe("Updated skill: `provider-quirks`.")
-    const read = (hash: string) => raw.readSessionContentNode!(sessionId, hash)
-    const page = await readMutationEvidenceFiles(notice.mutationEvidence!, 0, 10, read)
-    if (page.kind !== "available") throw new Error("expected notice files")
-    expect(page.nextOffset).toBeNull()
-    expect(page.files).toHaveLength(2)
-    for (const [index, file] of page.files.entries()) {
-      if (file.kind !== "display" || file.file.patch.kind !== "retained") throw new Error("expected retained patch")
-      expect({ path: file.file.path, name: file.file.name, action: file.file.action, reach: file.file.reach }).toEqual({
-        path: "SKILL.md", name: "provider-quirks", action: reviewMutations[index]!.action, reach: "project",
-      })
-      const range = await readSessionContentRange(file.file.patch.reference, 0, 4096, read)
-      if (range.kind !== "available") throw new Error("expected patch bytes")
-      expect(range.nextOffset).toBeNull()
-      expect(Buffer.from(range.base64, "base64").toString()).toBe(mutation.files[0]!.unifiedDiff)
-    }
-    expect(store.read({ aggregateId: `conversation:${conversationId}`, types: ["chat.entries.appended"] }).find(fact => fact.id === historical.id)).toEqual(historical)
-    await projection.dispose()
   })
 
   it("preserves an unchanged append and re-folds a moved branch like a fresh batch", async () => {
@@ -256,17 +203,17 @@ describe("SessionTranscriptProjection", () => {
     const childId = await publishWorkflowBinding(sessionId, conversationId, "workflow-1")
     const writer = await openExistingTree({ conversationId, sessionId, store })
     await writer.appendMessages([
-      { kind: "assistant", content: [{ type: "tool_use", id: "workflow-1", name: "workflow", input: { workflow_definition_id: "implement", description: "Do it" } }] },
+      { kind: "assistant", content: [{ type: "tool_use", id: "workflow-1", name: "workflow", input: { source: { kind: "path", path: "implement.workflow.yaml" }, description: "Do it" } }] },
       { kind: "toolResult", toolUseId: "workflow-1", content: [{ type: "text", text: "Workflow started." }] },
     ])
     const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(store), executionCwd: baseDir })
     const before = await projection.read()
     appendSessionFact(sessionId, {
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId: "workflow-1",
+        toolUseId: "workflow-1", providerCallId: "workflow-1", providerToolName: "workflow", modelRequestId: "request-1",
         toolName: "workflow",
         input: {},
         inputBytes: 2,
@@ -311,15 +258,15 @@ describe("SessionTranscriptProjection", () => {
       authority: fullAuthority(),
     }).execute({ source: { kind: "path", path: "scratch/workflows/debug.workflow.yaml" }, description: "Do it", confirmation_id: "q-7" }, { toolUseId: "workflow-1", conversationId })
     await writer.appendMessages([
-      { kind: "assistant", content: [{ type: "tool_use", id: "workflow-1", name: "workflow", input: { workflow_definition_id: "debug", description: "Do it" } }] },
+      { kind: "assistant", content: [{ type: "tool_use", id: "workflow-1", name: "workflow", input: { source: { kind: "path", path: "debug.workflow.yaml" }, description: "Do it" } }] },
       { kind: "toolResult", toolUseId: "workflow-1", content: [{ type: "text", text: refused.content }], isError: true },
     ])
     appendSessionFact(sessionId, {
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       actor: "agent",
       payload: {
-        toolUseId: "workflow-1",
+        toolUseId: "workflow-1", providerCallId: "workflow-1", providerToolName: "workflow", modelRequestId: "request-1",
         toolName: "workflow",
         input: {},
         inputBytes: 2,
@@ -360,14 +307,14 @@ describe("SessionTranscriptProjection", () => {
     }, "runtime-adoption-anchor")
     appendSessionFact(sessionId, {
       type: "tool.runtime_invocation.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: {
         toolUseId: "runtime-workflow",
         initiator: "migration",
         parentConversationId: conversationId,
         parentEntryId: "runtime-adoption-anchor",
-        operation: { kind: "adoption", workflowSessionId: childId },
+        operation: { kind: "adoption", workflowSessionId: childId, workflowDefinitionId: "implementation" },
       },
     })
     const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(store), executionCwd: baseDir })
@@ -379,7 +326,7 @@ describe("SessionTranscriptProjection", () => {
       id: "runtime-workflow",
       toolUseId: "runtime-workflow",
       containerKind: "workflow",
-      label: "Workflow",
+      label: "Implementation",
       linkUri: `flywheel://workflow/${childId}`,
       status: "pending",
       totalToolCount: 0,
@@ -388,9 +335,9 @@ describe("SessionTranscriptProjection", () => {
     const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
     const memberId = await startTestWorkflowMember(manager, store, childId)
     appendSessionFact(memberId, {
-      type: "tool.input.completed", version: 1, actor: "agent",
+      type: "tool.input.completed", version: 2, actor: "agent",
       payload: {
-        toolUseId: "workflow-read", toolName: "read", input: { path: "source.ts" },
+        toolUseId: "workflow-read", providerCallId: "workflow-read", providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: { path: "source.ts" },
         inputBytes: 20, inputSha256: "read-input", inputPreview: '{"path":"source.ts"}',
         executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       },
@@ -441,7 +388,7 @@ describe("SessionTranscriptProjection", () => {
     const { sessionId, conversationId } = await createChat()
     const tree = await openExistingTree({ conversationId, sessionId, store })
     await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "read", name: "read", input: { path: "file" } }] })
-    appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "read", output: "output" } })
+    appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "read", output: "output" } })
     const surface = asAsyncEventReadSurface(store)
     let failures = 1
     const failOnce = <T>(read: () => Promise<T>): Promise<T> => failures-- > 0 ? Promise.reject(new Error("state read refused")) : read()
@@ -469,8 +416,8 @@ describe("SessionTranscriptProjection", () => {
     const first = await tree.appendMessage({ kind: "user", content: "hello" })
     for (const id of ["dispatch", "retry"]) {
       const input = { kind: "dispatch", session_id: `child-${id}`, persona: "explorer", description: "Read" }
-      appendSessionFact(sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
-        toolUseId: id, toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+      appendSessionFact(sessionId, { type: "tool.input.completed", version: 2, actor: "agent", payload: {
+        toolUseId: id, providerCallId: id, providerToolName: "subagent", modelRequestId: "request-1", toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
       await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "subagent", input }] })
       await tree.appendMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "accepted" }] })

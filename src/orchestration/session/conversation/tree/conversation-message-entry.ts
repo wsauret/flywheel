@@ -51,8 +51,6 @@ function persistedMessage(message: ConversationMessage): MessageEntry["message"]
         ...(message.mutationEvidence ? { mutationEvidence: message.mutationEvidence } : {}),
         ...(message.contentRepair ? { contentRepair: message.contentRepair } : {}),
       };
-    case "compactionSummary":
-      return { kind: "compactionSummary", content: message.content };
     case "assistant":
       return {
         kind: "assistant",

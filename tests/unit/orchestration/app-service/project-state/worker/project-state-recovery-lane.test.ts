@@ -210,8 +210,8 @@ describe("project recovery behind the writer lane", () => {
         createConversationMessageEntry({ kind: "user", origin: "system", content: gap }, "gap", assistantId, new Date().toISOString()),
         createConversationMessageEntry({ kind: "assistant", content: [{ type: "tool_use", name: "bash", id: toolUseId, input: {} }] }, "new", "gap", new Date().toISOString()),
       ])
-      await store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: 1,
-        payload: { toolUseId, toolName: "bash", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+      await store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: 1,
+        payload: { toolUseId, providerCallId: toolUseId, providerToolName: "bash", modelRequestId: "request-1", toolName: "bash", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
       })
       await writeCommandHandover({ reader, writer: store, row: {
         sessionId, conversationId, toolUseId, processId: "bash-bg-00000001",
@@ -268,8 +268,8 @@ describe("project recovery behind the writer lane", () => {
     try {
       const toolUseId = "late-call"
       await facts.record({
-        type: "tool.input.completed", version: 1, actor: "agent",
-        payload: { toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+        type: "tool.input.completed", version: 2, actor: "agent",
+        payload: { toolUseId, providerCallId: toolUseId, providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
       })
       await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: toolUseId, name: "read", input: {} }] })
       const counter = countStateRequests(reader)

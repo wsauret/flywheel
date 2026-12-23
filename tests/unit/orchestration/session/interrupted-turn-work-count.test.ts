@@ -46,9 +46,9 @@ async function inConversation<T>(run: (conversation: Conversation) => Promise<T>
 /** Records the start of a tool execution that no outcome follows. */
 function calledTool({ ctx }: Conversation, toolUseId: string): void {
   ctx.store.append({
-    aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: 1,
+    aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: 1,
     payload: {
-      toolUseId, toolName: "search", input: {}, inputBytes: 2, inputSha256: "input-sha", inputPreview: "{}",
+      toolUseId, providerCallId: toolUseId, providerToolName: "search", toolName: "search", input: {}, inputBytes: 2, inputSha256: "input-sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, modelRequestId: "request-1",
     },
   });

@@ -64,7 +64,7 @@ Because: A deadline guessed from a model name resets chats whose cache is still 
 
 ## ARCH-CONTEXT-013: Working context has distinct owners and lifetimes
 
-Permanent guidance lives in project instructions or its architecture authority, durable cross-session facts live in memory, and current working context lives in each conversation's one typed checkpoint. None of these copies another. Historical generated summaries remain readable conversation entries and are not checkpoint state. Scratch files are disposable staging and never hold working context as an authority.
+Permanent guidance lives in project instructions or its architecture authority, durable cross-session facts live in memory, and current working context lives in each conversation's one typed checkpoint. None of these copies another. Scratch files are disposable staging and never hold working context as an authority.
 
 ## ARCH-CONTEXT-014: A checkpoint belongs to its conversation
 

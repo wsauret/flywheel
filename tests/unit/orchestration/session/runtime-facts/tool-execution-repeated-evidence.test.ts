@@ -16,9 +16,9 @@ function appendFact(store: LocalSqliteEventStore, sessionId: string, fact: Sessi
 function input(sessionId: string, store: LocalSqliteEventStore): void {
   appendFact(store, sessionId, {
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     actor: "agent",
-    payload: { toolUseId: "tool-dup", toolName: "search", input: { pattern: "x" }, inputBytes: 15, inputSha256: "a".repeat(64), inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+    payload: { toolUseId: "tool-dup", providerCallId: "tool-dup", providerToolName: "search", modelRequestId: "request-1", toolName: "search", input: { pattern: "x" }, inputBytes: 15, inputSha256: "a".repeat(64), inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
   })
 }
 

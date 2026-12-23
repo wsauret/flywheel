@@ -16,7 +16,7 @@ async function subagentCut({ sessionId, session, reader, projectionReader }: Chi
   const run = (await readSubagentRuns(projectionReader, sessionId)).at(-1)
   if (!run) return undefined
   const cutByInterrupt = run.status === "paused" || run.status === "interrupted" || (run.status === "created" && session.lifecycleState === "inactive")
-  const recorded = cutByInterrupt && run.conversationId !== undefined ? await readPendingTurnEnd(projectionReader, run.conversationId) : undefined
+  const recorded = cutByInterrupt ? await readPendingTurnEnd(projectionReader, run.conversationId) : undefined
   return subagentRunCut(run, recorded)
 }
 

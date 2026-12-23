@@ -351,7 +351,7 @@ describe("detail of a session after an interruption", () => {
       id: "created", position: 1, seq: 0,
     }, {
       id: "c-1", position: 2, seq: 0, aggregateId: "conversation:conv-1", sessionId: "chat-1", timestamp: 2, actor: "flywheel",
-      type: "chat.entries.appended", version: 1,
+      type: "chat.entries.appended", version: 3,
       payload: { conversationId: "conv-1", entries: [
         { kind: "message", id: "u-1", parentId: null, timestamp, message: { kind: "user", content: "fix it" } },
         { kind: "message", id: turnEndEntryId(interruptedTurnEnd(by), "k"), parentId: "u-1", timestamp, message: { kind: "user", content: interruptedTurnMessage(interruptedTurnEnd(by).pausedBy, true), origin: "system" } },

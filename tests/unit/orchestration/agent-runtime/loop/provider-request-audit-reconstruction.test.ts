@@ -10,7 +10,6 @@ import { loadProviderRequestAuditFromEvents } from "../../../../../src/orchestra
 import { createConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { buildSessionContext } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-context"
 import { reconstructProviderRequestPrompt } from "../../../../../src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction"
-import { DELIVERY_CONFIRMATION } from "../../../../../src/infra/substrate/output/notify/delivery-confirmation"
 import { replayHistoricalToolMasks } from "../../../../../src/orchestration/agent-runtime/compaction/historical-tool-masks"
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message"
 import { lowerToolHistoryById } from "../../../../../src/orchestration/agent-runtime/llm/history/tool-history-projection"
@@ -180,9 +179,8 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     expect(replayed.slice(4)).toEqual(history.slice(4))
   })
 
-  test("historical masks replay only recorded fields, images and delivery receipts", () => {
+  test("historical masks replay only recorded fields and images", () => {
     const large = "x".repeat(500)
-    const receipt = { type: "text", text: DELIVERY_CONFIRMATION } as const
     const history: ConversationMessage[] = [
       { kind: "assistant", content: [
         { type: "tool_use", id: "skill", name: "skill", input: { action: "load" } },
@@ -193,7 +191,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
       ] },
       { kind: "toolResult", toolUseId: "skill", content: [{ type: "text", text: large }] },
       { kind: "toolResult", toolUseId: "answer", content: [{ type: "text", text: large }] },
-      { kind: "toolResult", toolUseId: "write", content: [{ type: "image", mediaType: "image/png", data: "aGVsbG8=" }, receipt] },
+      { kind: "toolResult", toolUseId: "write", content: [{ type: "image", mediaType: "image/png", data: "aGVsbG8=" }, { type: "text", text: "saved" }] },
       { kind: "toolResult", toolUseId: "patch", content: [{ type: "text", text: large }] },
       { kind: "toolResult", toolUseId: "edit", content: [{ type: "text", text: "done" }] },
     ]
@@ -209,7 +207,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     ] })
     expect(replayed[1]?.content).toEqual([{ type: "text", text: "[stale-masked skill] (1 lines, 500B); result masked as stale, re-run the tool if needed" }])
     expect(replayed[2]?.content).toEqual([{ type: "text", text: "[stale-masked ask_user] (1 lines, 500B); result masked as stale, re-run the tool if needed" }])
-    expect(replayed[3]?.content).toEqual([{ type: "text", text: `[stale-masked write] path=a (1 lines, ${DELIVERY_CONFIRMATION.length}B, 1 images); result masked as stale, re-run the tool if needed` }, receipt])
+    expect(replayed[3]?.content).toEqual([{ type: "text", text: "[stale-masked write] path=a (1 lines, 5B, 1 images); result masked as stale, re-run the tool if needed" }])
     expect(replayed.slice(4)).toEqual(history.slice(4))
   })
 

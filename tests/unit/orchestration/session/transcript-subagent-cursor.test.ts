@@ -19,14 +19,15 @@ describe("transcript subagent cursor", () => {
     const empty = await cursor.replay()
     expect(empty.runs.callCount()).toBe(0)
     expect(empty.position).toBe(0)
-    appendSessionFact(sessionId, { type: "child_run.created", version: 1, actor: "flywheel", payload: {} })
+    appendSessionFact(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId: "damaged-child", lastUpdated: "2026-01-01T00:00:00.000Z" } })
+    appendSessionFact("damaged-child", { type: "child_run.created", version: 4, actor: "flywheel", payload: {} })
     appendCreatedSubagent(sessionId, "tool-agent")
     const populated = await cursor.replay()
 
     expect([...populated.changedToolUseIds]).toEqual(["tool-agent"])
     expect(populated.runs.callCount()).toBe(1)
     expect(populated.runs.call("tool-agent")?.description).toBe("Locate it")
-    const created = store.read({ aggregateId: `session:${sessionId}`, types: ["child_run.created"] }).at(-1)
+    const created = store.read({ aggregateId: "session:child-tool-agent", types: ["child_run.created"] }).at(-1)
     if (!created) throw new Error("Missing child creation fact")
     expect(populated.position).toBe(created.position)
     expect(empty.position).toBe(0)
@@ -39,11 +40,11 @@ describe("transcript subagent cursor", () => {
 
     const late = createSubagentRunsByToolUseIdCursorReader(reader, sessionId)
     expect([...(await late.replay()).changedToolUseIds]).toEqual([])
-    appendSubagentCompletion(sessionId, "tool-agent")
+    appendSubagentCompletion("tool-agent")
     expect([...(await late.replay()).changedToolUseIds]).toEqual(["tool-agent"])
     const updated = await cursor.replay()
     expect([...updated.changedToolUseIds]).toEqual(["tool-agent"])
-    const completed = store.read({ aggregateId: `session:${sessionId}`, types: ["subagent.completed"] }).at(-1)
+    const completed = store.read({ aggregateId: "session:child-tool-agent", types: ["subagent.completed"] }).at(-1)
     if (!completed) throw new Error("Missing subagent completion fact")
     expect(updated.position).toBe(completed.position)
     expect(updated.position).toBeGreaterThan(populated.position)
@@ -64,7 +65,7 @@ describe("transcript subagent cursor", () => {
     const joined = await late.replay()
     expect([...joined.changedToolUseIds]).toEqual([])
     expect(joined.runs.call("tool-agent")?.status).toBe("created")
-    appendSubagentCompletion(sessionId, "tool-agent")
+    appendSubagentCompletion("tool-agent")
     expect([...(await late.replay()).changedToolUseIds]).toEqual(["tool-agent"])
     // The other reader's catch-up folded the completion, and this reader still sees it.
     const caughtUp = await early.replay()
@@ -75,7 +76,8 @@ describe("transcript subagent cursor", () => {
 
   it("omits an undecodable subagent decoration and advances its cursor", async () => {
     const sessionId = "undecodable-subagent-session"
-    appendSessionFact(sessionId, { type: "child_run.created", version: 1, actor: "flywheel", payload: {} })
+    appendSessionFact(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId: "damaged-child", lastUpdated: "2026-01-01T00:00:00.000Z" } })
+    appendSessionFact("damaged-child", { type: "child_run.created", version: 4, actor: "flywheel", payload: {} })
     appendCreatedSubagent(sessionId, "tool-agent")
     const reader = asAsyncEventReadSurface(store)
     const cursor = createSubagentRunsByToolUseIdCursorReader(reader, sessionId)

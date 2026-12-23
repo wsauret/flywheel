@@ -323,9 +323,9 @@ describe("project execution recovery after a generation closes", () => {
         // arguments finish streaming, then the step commits the assistant
         // message, and the process ends while the command runs.
         store.append({
-          aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: Date.now(),
+          aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: Date.now(),
           payload: {
-            toolUseId: `${name}-call`, toolName: "bash", input: { command: "sleep 600" }, inputBytes: 24, inputSha256: "bash-input", inputPreview: "sleep 600",
+            toolUseId: `${name}-call`, providerCallId: `${name}-call`, providerToolName: "bash", modelRequestId: "request-1", toolName: "bash", input: { command: "sleep 600" }, inputBytes: 24, inputSha256: "bash-input", inputPreview: "sleep 600",
             executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
           },
         })
@@ -400,9 +400,9 @@ describe("project execution recovery after a generation closes", () => {
     tree.dispose()
     if (appended.kind !== "committed") throw appended.cause
     await store.appendBatch([{
-      aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: 1,
+      aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: 1,
       payload: {
-        toolUseId: "ask-1", toolName: "ask_user", input: {}, inputBytes: 2, inputSha256: "ask-input", inputPreview: "{}",
+        toolUseId: "ask-1", providerCallId: "ask-1", providerToolName: "ask_user", modelRequestId: "request-1", toolName: "ask_user", input: {}, inputBytes: 2, inputSha256: "ask-input", inputPreview: "{}",
         executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       },
     }, {
@@ -514,8 +514,8 @@ describe("project execution recovery after a generation closes", () => {
     const tree = await tryOpenConversationTree({ sessionId, conversationId, store: reader, writer })
     if (!tree) throw new Error("missing tree")
     try {
-      store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: Date.now(), payload: {
-        toolUseId: "teardown", toolName: "bash", input: { command: "make" }, inputBytes: 4, inputSha256: "teardown-input", inputPreview: "make",
+      store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: Date.now(), payload: {
+        toolUseId: "teardown", providerCallId: "teardown", providerToolName: "bash", modelRequestId: "request-1", toolName: "bash", input: { command: "make" }, inputBytes: 4, inputSha256: "teardown-input", inputPreview: "make",
         executionMode: "background", traceKind: "tool", childHasOwnViewport: false,
       } })
       await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "handoff", name: "handoff", input: { summary: "Done." } }] })

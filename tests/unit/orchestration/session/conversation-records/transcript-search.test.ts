@@ -21,11 +21,11 @@ const row = (id: string, conversationId: string, name?: string, kind: "chat" | "
 })
 let sessions = [row("s-alpha", "conv-alpha", "Alpha work"), row("s-beta", "conv-beta")]
 
-function append(conversationId: string, entries: ReadonlyArray<{ [key: string]: unknown }>, timestamp = Date.now()): void {
+function append(conversationId: string, entries: ReadonlyArray<{ [key: string]: unknown }>, timestamp = Date.now(), version = 3): void {
   store.append({
     aggregateId: `conversation:${conversationId}`,
     type: "chat.entries.appended",
-    version: 1,
+    version,
     timestamp,
     actor: "flywheel",
     sessionId: conversationId,
@@ -114,6 +114,15 @@ describe("transcript search for people", () => {
     append("conv-orphan", [user("o1", null, "kafka orphan")])
     expect((await search.search({ query: "   ", page: 1 })).total).toBe(0)
     expect((await search.search({ query: "kafka", page: 1 })).hits).toEqual([])
+  })
+
+  // The deletion of old chats leaves a damaged tree in the store, with no deletion mark for the index to follow.
+  test.each([1, 2])("a leftover batch of removed version %d adds nothing to the total", async (version) => {
+    append("conv-leftover", [user("o1", null, "kafka leftover")], undefined, version)
+    append("conv-alpha", [user("a1", null, "kafka current")])
+    const result = await search.search({ query: "kafka", page: 1 })
+    expect(result.total).toBe(1)
+    expect(result.hits.map((hit) => hit.entryId)).toEqual(["a1"])
   })
 
   test("pages through many hits with a true total", async () => {

@@ -85,11 +85,8 @@ export const WORKFLOW_RUNTIME_INVOCATION_TOOL: ModuleRuntimeInvocationTool = {
   input(operation) {
     return {
       workflow_session_id: operation.workflowSessionId,
-      // A version-1 adoption recorded no words; its card shows the tool name.
-      ...("workflowDefinitionId" in operation ? {
-        workflow_display_name: deslugify(operation.workflowDefinitionId),
-        ...(operation.summary ? { summary: operation.summary } : {}),
-      } : {}),
+      workflow_display_name: deslugify(operation.workflowDefinitionId),
+      ...(operation.summary ? { summary: operation.summary } : {}),
     };
   },
 };

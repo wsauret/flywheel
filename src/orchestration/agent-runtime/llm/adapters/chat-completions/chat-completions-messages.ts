@@ -74,7 +74,7 @@ export function toChatCompletionsMessages(
       index += 1;
       continue;
     }
-    if (current.kind === "user" || current.kind === "compactionSummary") {
+    if (current.kind === "user") {
       out.push(convertUserMessage(current.content, supportsImages, labelImage));
     } else if (current.kind === "toolResult") {
       // Consume the whole run of consecutive tool results, then attach their

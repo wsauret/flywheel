@@ -56,10 +56,10 @@ describe.each<ResultLanding>(["loop", "checkpoint"])("a turn suspended on a ques
       aggregateId: `session:${ctx.sessionId}`,
       sessionId: ctx.sessionId,
       type: "tool.input.completed",
-      version: 1,
+      version: 2,
       timestamp: Date.now(),
       actor: "agent",
-      payload: { toolUseId, toolName, input: {}, inputBytes: 2, inputSha256: "input-sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, modelRequestId: "request-1" },
+      payload: { toolUseId, providerCallId: toolUseId, providerToolName: toolName, toolName, input: {}, inputBytes: 2, inputSha256: "input-sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, modelRequestId: "request-1" },
     });
   }
 

@@ -273,10 +273,9 @@ export function sameToolBody(a: FrontendToolEntry | undefined, b: FrontendToolEn
     && a.id === b.id && a.name === b.name && a.status === b.status
     && a.content === b.content && a.contentOmittedLines === b.contentOmittedLines
     && a.imageCount === b.imageCount
-    && a.diff === b.diff && a.filetype === b.filetype
+    && a.filetype === b.filetype
     && a.invocationBodyOmittedBytes === b.invocationBodyOmittedBytes
     && JSON.stringify(a.invocationBody) === JSON.stringify(b.invocationBody)
-    && JSON.stringify(a.diffOmission) === JSON.stringify(b.diffOmission)
     && JSON.stringify(a.proposedDiff) === JSON.stringify(b.proposedDiff)
     && JSON.stringify(a.mutationEvidence) === JSON.stringify(b.mutationEvidence))
 }

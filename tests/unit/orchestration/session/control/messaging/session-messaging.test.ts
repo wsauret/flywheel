@@ -287,7 +287,7 @@ describe("duplicate messages", () => {
       expect(duplicate.content).toBe(`${refusal} Continue your own work.`)
       // A message from the recipient starts a new exchange, so the same
       // short answer to its new question is a new message.
-      history.push({ kind: "user", content: "Does the parser need a test?", producer: { kind: "session", sessionId: recipient, conversationId: `${recipient}-conversation`, toolUseId: "question-2", hop: 0 } })
+      history.push({ kind: "user", content: "Does the parser need a test?", producer: { kind: "session", sessionId: recipient, conversationId: `${recipient}-conversation`, toolUseId: "question-2", hop: 0, envelope: { name: "Recipient", relation: "other", waits: false } } })
       expect(await send(recipient, "send-3", { text: "Yes." })).toStartWith(`Delivered to ${recipient}`)
       expect(await send(other, "send-4", { text: "Yes." })).toStartWith(`Delivered to ${other}`)
       // Only the sender's last text counts as a repeat.

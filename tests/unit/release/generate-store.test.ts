@@ -187,7 +187,7 @@ describe("release performance fixture", () => {
 
       const giantFacts = store.read({ aggregateId: `conversation:${GIANT_CONVERSATION_ID}` })
       const appendFacts = giantFacts.filter((fact) => fact.type === "chat.entries.appended")
-      expect(appendFacts.every((fact) => fact.version === 2)).toBe(true)
+      expect(appendFacts.every((fact) => fact.version === 3)).toBe(true)
 
       const references = appendFacts.flatMap((fact) => {
         const entries = Array.isArray(fact.payload.entries) ? fact.payload.entries : []

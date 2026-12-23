@@ -40,8 +40,6 @@ describe("RuntimeEventProjector — tool rendering", () => {
       ["checkpoint_replace", { section: "decisions", value: '{"remove":["5c121993ec02d322"]}' }, "Remove decisions:\n- 5c121993ec02d322"],
       ["checkpoint_replace", { section: "workingNotes", value: '["literal"]' }, '["literal"]'],
       ["checkpoint_replace", { section: "relevantSkills", value: '[{"id":"review","reason":"Check it"}]' }, "- review: Check it"],
-      ["note_write", { path: "test.md", content: "Note" }, "Note"],
-      ["note_append", { path: "test.md", content: "More" }, "More"],
       ["papercut_log", { observation: "Broken\n\u001b[31mBearer " + "a".repeat(20), category: "defect" }, "Broken\n[redacted secret]"],
     ] as const)("shows only the authored content of %s", (name, input, expected) => {
       projector.apply({ type: "tool-use", toolUseId: "save", name, input, timestamp: 1 });
@@ -159,7 +157,7 @@ describe("RuntimeEventProjector — tool rendering", () => {
           id: "workflow_1",
           name: "workflow",
           input: {
-            workflow_definition_id: "plan-implement-review",
+            source: { kind: "path", path: "plan-implement-review.workflow.yaml" },
             workflow_display_name: "Plan, Implement, Review",
             summary: "Activate On View refactor",
             description: "## Goal\nRefactor the full session modal behavior.",

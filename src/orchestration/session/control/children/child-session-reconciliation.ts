@@ -291,19 +291,14 @@ async function reconcileSubagentCompletions(
       new Map(subagents.map((id) => [id, context.index.seenChildren.has(id) ? context.childChanges.get(id) ?? [] : undefined]))),
     none)
   const cuts = await readPendingTurnEnds(reader, [...histories.values()].flatMap(({ runs }) =>
-    runs.flatMap((run) => run.status === "paused" && run.conversationId ? [run.conversationId] : [])))
+    runs.flatMap((run) => run.status === "paused" ? [run.conversationId] : [])))
   for (const [childSessionId, { runs, latestRunId }] of histories) {
     let active = context.index.activeByChild.get(childSessionId) ?? 0
     const activeRuns = context.index.activeByRun.get(childSessionId) ?? new Map<string, boolean>()
     for (const run of runs) {
-      if (
-        run.childSessionId !== childSessionId
-        || run.parentSessionId !== input.parentSessionId
-        || !run.parentConversationId
-        || !run.parentToolUseId
-      ) continue
+      if (run.childSessionId !== childSessionId || run.parentSessionId !== input.parentSessionId) continue
       const wasActive = activeRuns.get(run.childRunId) ?? false
-      const cut = run.status === "paused" ? subagentRunCut(run, run.conversationId ? cuts.get(run.conversationId) : undefined) : undefined
+      const cut = run.status === "paused" ? subagentRunCut(run, cuts.get(run.conversationId)) : undefined
       const isActive = run.status === "created" || (cut?.kind === "interrupt" && cut.by === "person")
       active += Number(isActive) - Number(wasActive)
       activeRuns.set(run.childRunId, isActive)
@@ -338,7 +333,6 @@ async function reconcileSubagentCompletions(
   const byConversation = new Map<string, SubagentCompletionCandidate[]>()
   for (const candidate of candidates) {
     const conversationId = candidate.run.parentConversationId
-    if (!conversationId) continue
     const group = byConversation.get(conversationId) ?? []
     group.push(candidate)
     byConversation.set(conversationId, group)

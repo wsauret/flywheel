@@ -42,10 +42,10 @@ describe("TUI output height estimates", () => {
     const memory: FrontendOutputBlock = {
       kind: "tool", id: "reference", name: "memory", action: "ui_meta", presentation: { name: "Memory", detail: "" },
       status: "completed", timestamp: 1, mutationEvidence,
-      content: "captured\noutput", diff: "@@ -1 +1 @@\n-before\n+after",
+      content: "captured\noutput",
     }
     expect(estimateFrontendOutputBlockRows(memory, true)).toBe(DEFAULT_ESTIMATE)
-    expect(estimateFrontendOutputBlockRows({ ...memory, content: undefined, diff: undefined }, true)).toBe(DEFAULT_ESTIMATE)
+    expect(estimateFrontendOutputBlockRows({ ...memory, content: undefined }, true)).toBe(DEFAULT_ESTIMATE)
   })
 
   it("keeps a collapsed review mutation at the summary-row estimate", async () => {

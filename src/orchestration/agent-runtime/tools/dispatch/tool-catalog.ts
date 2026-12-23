@@ -1,9 +1,8 @@
-import { resolve } from "node:path"
 import { composeModules } from "../../../../infra/definitions/module-descriptor.js"
 import { moduleDisabledReason } from "../../../../protocol/runtime/module-ids.js"
 import { personaToolEntries, registrationNamed, toolRegistryFromComposition, type ToolRegistry } from "./tool-registry.js"
 import type { RuntimeToolInput, ShellCommand } from "../types.js"
-import { installedModules, RETIRED_SHELL_NAME, validateModuleFactPrefixes, type FirstPartyModule, type FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
+import { installedModules, validateModuleFactPrefixes, type FirstPartyModule, type FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
 
 /** One metadata registry per catalog. The catalog is fixed for the realm, so
  *  the complete registry derived from it is a value every reader shares rather
@@ -29,11 +28,6 @@ export function createToolRegistry(modules: readonly FirstPartyModule[] = instal
  *  dispatch and history readers both read it here, so a recorded call means
  *  what it meant when it ran. */
 export function shellCommandOf(name: string, input: Readonly<RuntimeToolInput>, executionCwd: string): ShellCommand | undefined {
-  if (name === RETIRED_SHELL_NAME) {
-    return typeof input.command === "string"
-      ? { command: input.command, cwd: resolve(executionCwd, typeof input.working_directory === "string" ? input.working_directory : ".") }
-      : undefined
-  }
   return registrationNamed(name, createToolRegistry())?.shellCommand?.(input, executionCwd)
 }
 

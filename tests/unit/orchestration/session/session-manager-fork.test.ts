@@ -127,7 +127,7 @@ describe("SessionManager.forkChat", () => {
         await record.record({ type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: {
           ...command, state: "settled", status: exitCode === 0 ? "completed" : "failed", exitCode, settledAtMs: 150,
         } })
-        const tail = extractToolContentFact({ type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, output } })
+        const tail = extractToolContentFact({ type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, output } })
         await record.record(tail.fact, tail.contentRows)
       }
     } finally { tree.dispose(); record.dispose() }

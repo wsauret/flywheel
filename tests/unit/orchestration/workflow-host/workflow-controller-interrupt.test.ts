@@ -68,13 +68,13 @@ describe("workflow interrupt and resume", () => {
  *  the parent's runner records it before the call runs. A Stop records its
  *  result. */
 async function recordWorkflowCall(deps: WorkflowControllerDeps): Promise<void> {
-  const input = { workflow_definition_id: FIXTURE_WORKFLOW_ID, description: "Build it" }
+  const input = { source: { kind: "path", path: `${FIXTURE_WORKFLOW_ID}.workflow.yaml` }, description: "Build it" }
   const evidence = contentEvidence(JSON.stringify(input))
   const writer = createSessionFactWriter({ sessionId: "parent-chat", writer: deps.eventWriter })
   await writer.record({
-    type: "tool.input.completed", version: 1, actor: "agent",
+    type: "tool.input.completed", version: 2, actor: "agent",
     payload: {
-      toolUseId: "workflow-call", toolName: "workflow", input,
+      toolUseId: "workflow-call", providerCallId: "workflow-call", providerToolName: "workflow", toolName: "workflow", input,
       inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview,
       executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request",
     },

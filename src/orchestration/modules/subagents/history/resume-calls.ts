@@ -14,7 +14,7 @@ export interface ResumeCall {
 export interface ResumeAcknowledgement {
   readonly toolUseId: string
   readonly position: number
-  /** The run that the acknowledgement names. A legacy acknowledgement can name none. */
+  /** The run that the acknowledgement names, which a plain-text acknowledgement does not. */
   readonly childRunId?: string
 }
 
@@ -36,7 +36,7 @@ interface ResumeCalls {
  *  or to how it decodes `tool.input.completed` and `tool.result.recorded`. */
 export function heldResumeCalls(reader: AsyncEventReadSurface, sessionId: string) {
   return heldProjection(reader, `subagent-resume-calls:${sessionId}`, () => createEventProjection<ResumeCalls>(reader, {
-    aggregateId: `session:${sessionId}`, factTypes: ["tool.input.completed", "tool.result.recorded"], foldVersion: 1,
+    aggregateId: `session:${sessionId}`, factTypes: ["tool.input.completed", "tool.result.recorded"], foldVersion: 2,
     initialState: () => ({ calls: emptyPrefixView(), acknowledgements: emptyPrefixView() }),
     reduce: reduceResumeCalls,
     // A row this release cannot read loses only the Resume it would name.
@@ -67,17 +67,15 @@ function reduceResumeCalls(state: ResumeCalls, event: StoredFact): ResumeCalls {
     const value: unknown = JSON.parse(fact.payload.contentPreview ?? "")
     if (typeof value === "object" && value !== null && "id" in value && typeof value.id === "string") childRunId = value.id
   } catch {
-    // Historical acknowledgements can have only a truncated preview.
+    // A plain-text acknowledgement names no run.
   }
   const acknowledgement: ResumeAcknowledgement = { toolUseId: fact.payload.toolUseId, position: event.position, ...(childRunId ? { childRunId } : {}) }
   return { ...state, acknowledgements: prefixAppend(state.acknowledgements, String(state.acknowledgements.size), acknowledgement) }
 }
 
-/** The child that a parent's call resumes: `process` resume names it by
- *  its session id. A retired `subagent` resume named it by `session_id`;
- *  remove that branch after 2027-04-08, with a new `foldVersion`. */
+/** The child that a parent's call resumes, which a `process` resume names by
+ *  its session id. */
 function resumedChildSessionId(toolName: string, input: { readonly [key: string]: unknown }): string | undefined {
   if (toolName === "process" && input.action === "resume" && typeof input.process_id === "string") return input.process_id
-  if (toolName === "subagent" && input.kind === "resume" && typeof input.session_id === "string") return input.session_id
   return undefined
 }

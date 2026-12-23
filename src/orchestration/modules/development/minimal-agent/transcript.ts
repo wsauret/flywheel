@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from
 import { join } from "node:path"
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
 
-const MESSAGE_KINDS: readonly unknown[] = ["user", "system", "compactionSummary", "assistant", "toolResult"]
+const MESSAGE_KINDS: readonly unknown[] = ["user", "system", "assistant", "toolResult"]
 
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex")

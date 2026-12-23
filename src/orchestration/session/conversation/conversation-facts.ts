@@ -3,7 +3,7 @@ import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { ToolStateReferenceSchema, type ToolStateReference } from "../../../infra/substrate/session-content-schema.js"
 import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js"
 import { ChatExecutionDirectoryMovedFactSchema } from "../metadata/session-metadata-facts.js"
-import { ConversationEntrySchema, HistoricalConversationEntrySchema, HistoricalStoredConversationEntrySchema, StoredConversationEntryV3Schema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema } from "./conversation-entry-schemas.js"
+import { ConversationEntrySchema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema } from "./conversation-entry-schemas.js"
 
 const DateTimeStringSchema = Schema.String.check(
   Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Expected ISO datetime string"),
@@ -19,37 +19,15 @@ const ConversationTreeCreatedFactSchema = defineFact({
   }),
 })
 
-const ChatEntriesAppendedFactSchema = defineFact({
-  type: "chat.entries.appended",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    conversationId: Schema.NonEmptyString,
-    entries: Schema.mutable(Schema.Array(HistoricalConversationEntrySchema)).check(Schema.isNonEmpty()),
-  }),
-})
-
-// Version 2 added tool-content references. Both historical versions preserve
-// unmarked user-role messages without claiming that a human produced them.
-const ChatEntriesAppendedV2FactSchema = defineFact({
-  type: "chat.entries.appended",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    conversationId: Schema.NonEmptyString,
-    entries: Schema.mutable(Schema.Array(HistoricalStoredConversationEntrySchema)).check(Schema.isNonEmpty()),
-  }),
-})
-
-// Version 3 added explicit human provenance. Its producer vocabulary names a
-// parent's message `parent-agent`, which decodes as a session producer.
+// Version 3 stores a batch with no message from another session and no launch
+// assignment.
 const ChatEntriesAppendedV3FactSchema = defineFact({
   type: "chat.entries.appended",
   version: 3,
   actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
     conversationId: Schema.NonEmptyString,
-    entries: Schema.mutable(Schema.Array(StoredConversationEntryV3Schema)).check(Schema.isNonEmpty()),
+    entries: Schema.mutable(Schema.Array(StoredConversationEntryV5Schema)).check(Schema.isNonEmpty()),
   }),
 })
 
@@ -202,8 +180,6 @@ const ChatEntriesCorrectedV2FactSchema = defineFact({
 
 export const ConversationTreeFactSchemas = [
   ConversationTreeCreatedFactSchema,
-  ChatEntriesAppendedFactSchema,
-  ChatEntriesAppendedV2FactSchema,
   ChatEntriesAppendedV3FactSchema,
   ChatEntriesAppendedV5FactSchema,
   ChatEntriesAppendedV6FactSchema,
@@ -224,7 +200,7 @@ export type ConversationTreeFact = typeof ConversationTreeFactSchema.Type
 /** The fold sees only hydrated entries, regardless of the stored history version. */
 export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "chat.entries.appended" | "chat.entries.corrected" }> | {
   readonly type: "chat.entries.appended"
-  readonly version: 1 | 2 | 3 | 5 | 6 | 7 | 8 | 9
+  readonly version: 3 | 5 | 6 | 7 | 8 | 9
   readonly actor: "flywheel"
   readonly payload: {
     readonly conversationId: string
@@ -356,10 +332,8 @@ function chatEntriesAppendedVersion(entries: readonly { readonly kind: string; r
   return producers.has("session") ? 5 : 3
 }
 
-/** The first `chat.entries.appended` version that stores the envelope of a
- *  message from another session. Every earlier version decodes a session
- *  producer with no envelope, so an earlier batch never holds an enveloped
- *  session message. */
+/** The first `chat.entries.appended` version that a writer gives a batch with
+ *  a message from another session, so an earlier batch never holds one. */
 export const FIRST_SESSION_ENVELOPE_VERSION = 5
 
 export function parseConversationTreeFact(value: unknown): ConversationTreeFact {
@@ -379,38 +353,17 @@ export interface DegradedEntrySource {
   readonly raw?: unknown
 }
 
-export type SalvagedConversationEntry =
-  | { readonly kind: "entry"; readonly entry: typeof ConversationEntrySchema.Type; readonly ordinal: number; readonly provenance: "salvaged" }
-  | { readonly kind: "degraded"; readonly source: DegradedEntrySource }
-
 export type ConversationTreeSalvageResult =
   | { readonly kind: "recovered"; readonly fact: ConversationTreeFact }
-  | { readonly kind: "entries"; readonly conversationId: string; readonly items: readonly SalvagedConversationEntry[] }
   | { readonly kind: "degraded"; readonly sources: readonly DegradedEntrySource[] }
 
-/** Decode one historical fact strictly, then apply only the reviewed entry-family salvage. */
+/** Decode one stored fact strictly, else name each entry that it holds as a gap. */
 export function salvageConversationTreeFact(value: ConversationTreeFactEnvelope): ConversationTreeSalvageResult {
   try {
     return { kind: "recovered", fact: parseConversationTreeFact(value) }
   } catch {
-    const salvaged = salvageEntriesFact(value)
-    return salvaged ?? { kind: "degraded", sources: salvageEntryIdentities(value) }
+    return { kind: "degraded", sources: salvageEntryIdentities(value) }
   }
-}
-
-function salvageEntriesFact(value: ConversationTreeFactEnvelope): Extract<ConversationTreeSalvageResult, { kind: "entries" }> | null {
-  if (value.type !== "chat.entries.appended" || value.version !== 1 || value.actor !== "flywheel") return null
-  if (typeof value.payload !== "object" || value.payload === null || !("conversationId" in value.payload) || !("entries" in value.payload)) return null
-  if (typeof value.payload.conversationId !== "string" || value.payload.conversationId.length === 0 || !Array.isArray(value.payload.entries) || value.payload.entries.length === 0) return null
-  const decodeEntry = Schema.decodeUnknownSync(HistoricalConversationEntrySchema)
-  const items = value.payload.entries.map((entry, ordinal): SalvagedConversationEntry => {
-    try {
-      return { kind: "entry", entry: decodeEntry(entry), ordinal, provenance: "salvaged" }
-    } catch {
-      return { kind: "degraded", source: salvageEntryIdentity(entry, ordinal) }
-    }
-  })
-  return { kind: "entries", conversationId: value.payload.conversationId, items }
 }
 
 function salvageEntryIdentity(entry: unknown, ordinal: number): DegradedEntrySource {

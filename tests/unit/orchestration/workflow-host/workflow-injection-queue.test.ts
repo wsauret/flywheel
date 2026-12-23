@@ -56,7 +56,7 @@ describe("WorkflowInjectionQueue", () => {
 
   test("keeps messages from different session tool calls as separate canonical inputs with the session origin", () => {
     const queue = new WorkflowInjectionQueue();
-    const producer = (toolUseId: string) => ({ kind: "session" as const, sessionId: "parent", conversationId: "conversation", toolUseId, hop: 0 });
+    const producer = (toolUseId: string) => ({ kind: "session" as const, sessionId: "parent", conversationId: "conversation", toolUseId, hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } });
     queue.enqueueMessage({ text: "first", dispatchIds: ["first-cell"], producer: producer("tool-1") });
     queue.enqueueMessage({ text: "second", dispatchIds: ["second-cell"], producer: producer("tool-2") });
     queue.enqueueMessage("from the person");
@@ -113,7 +113,7 @@ describe("WorkflowInjectionQueue", () => {
     q.enqueueRuntimeNotice("<subagent_notifications/>", "subagent-completions:run");
     q.enqueueMessage("from the person");
     q.enqueueAcceptedNotice("returned message", "notice");
-    q.enqueueMessage({ text: "held peer", producer: { kind: "session", sessionId: "peer", conversationId: "c", toolUseId: "t", hop: 1 } }, { held: true });
+    q.enqueueMessage({ text: "held peer", producer: { kind: "session", sessionId: "peer", conversationId: "c", toolUseId: "t", hop: 1, envelope: { name: "Parent", relation: "parent", waits: false } } }, { held: true });
 
     expect(q.drainPending()).toEqual({ kind: "message", text: "silent nudge", origin: "silent-system" });
     expect(q.drainPending()).toEqual({ kind: "message", text: "<wait_notification/>", origin: "silent-system", runtimeNotice: true });

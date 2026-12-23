@@ -60,10 +60,7 @@ describe("runtime definition authority", () => {
       runtimeTypes.has(definition.type) && definition.version < (latestVersion.get(definition.type) ?? 0))
     const nonRuntime = SESSION_RUNTIME_FACT_DEFINITIONS.filter((definition) => !runtimeTypes.has(definition.type))
 
-    expect(historical.map(({ type, version }) => `${type}@${version}`)).toEqual([
-      "tool.input.completed@1",
-      "tool.execution_output.recorded@1",
-    ])
+    expect(historical.map(({ type, version }) => `${type}@${version}`)).toEqual([])
     expect(nonRuntime.map(({ type }) => type)).toContain("session.duration.recorded")
     const currentRuntimeFacts = SESSION_RUNTIME_FACT_DEFINITIONS.filter((definition) =>
       runtimeTypes.has(definition.type) && definition.version === latestVersion.get(definition.type))

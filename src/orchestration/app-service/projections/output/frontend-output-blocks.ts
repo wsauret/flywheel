@@ -53,8 +53,8 @@ export function compactGroupChild(child: ToolEntry): ToolEntry {
   // session a row names reaches a client only as the name it shows.
   if (!hasBody(child) && !isShellMutationEntry(child) && child.targetSessionId === undefined) return child
   const {
-    invocationBody: _invocationBody, diff: _diff, content: _content, filetype: _filetype, proposedDiff: _proposedDiff,
-    diffOmission: _diffOmission, invocationBodyOmittedBytes: _invocationBodyOmittedBytes, contentOmittedLines: _contentOmittedLines,
+    invocationBody: _invocationBody, content: _content, filetype: _filetype, proposedDiff: _proposedDiff,
+    invocationBodyOmittedBytes: _invocationBodyOmittedBytes, contentOmittedLines: _contentOmittedLines,
     imageCount: _imageCount, imageText: _imageText, targetSessionId: _targetSessionId, ...row
   } = child
   // Only landed files are baked: they never change once stated. Each client
@@ -68,8 +68,8 @@ export function compactGroupChild(child: ToolEntry): ToolEntry {
 }
 
 function hasBody(child: ToolEntry): boolean {
-  return child.invocationBody !== undefined || child.diff !== undefined || child.content !== undefined || child.filetype !== undefined
-    || child.proposedDiff !== undefined || child.mutationEvidence !== undefined || child.diffOmission !== undefined
+  return child.invocationBody !== undefined || child.content !== undefined || child.filetype !== undefined
+    || child.proposedDiff !== undefined || child.mutationEvidence !== undefined
     || child.invocationBodyOmittedBytes !== undefined || child.contentOmittedLines !== undefined
     || child.imageCount !== undefined
 }

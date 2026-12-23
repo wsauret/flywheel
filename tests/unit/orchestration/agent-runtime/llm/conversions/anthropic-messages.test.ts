@@ -3,7 +3,6 @@ import type { ConversationMessage } from "../../../../../../src/infra/providers/
 import { toAnthropicMessagesRequest } from "../../../../../../src/orchestration/agent-runtime/llm/conversions/anthropic-messages.js";
 import { ProviderIdConversionError } from "../../../../../../src/orchestration/agent-runtime/llm/conversions/provider-id.js";
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
-import { ProviderRequestValidationError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 
 const anthropic = { sharedHost: false, accessProvider: "anthropic_api" as const, provider: "anthropic" as const, api: "anthropic-messages" as const, model: "claude" };
 const openai = { accessProvider: "openai_api" as const, provider: "openai" as const, api: "openai-responses" as const, model: "o4" };
@@ -34,15 +33,14 @@ describe("Anthropic Messages converter", () => {
     expect(toAnthropicMessagesRequest(anthropic, [msg]).messages[0]?.content[0]).toEqual({ type: "redacted_thinking", data: "opaque-data" });
   });
 
-  test("compactionSummary joins the user message after it; system messages are skipped", () => {
+  test("system messages are skipped", () => {
     const history: ConversationMessage[] = [
       { kind: "system", content: "inline system" },
-      { kind: "compactionSummary", content: "summary of the past" },
       { kind: "user", content: "next" },
     ];
     const converted = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "none" }, history);
     expect(converted.messages).toEqual([
-      { role: "user", content: [{ type: "text", text: "summary of the past" }, { type: "text", text: "next" }] },
+      { role: "user", content: [{ type: "text", text: "next" }] },
     ]);
   });
 
@@ -224,11 +222,6 @@ describe("Anthropic message boundary", () => {
       { role: "assistant", content: [text("done")] },
       { role: "user", content: [text("one"), { ...text("notice two"), cache_control: marker }] },
     ]);
-  });
-
-  test("a tool result placed after other user content is refused before the request is sent", () => {
-    const history: ConversationMessage[] = [toolUse("call_a"), { kind: "compactionSummary", content: "summary" }, textResult("call_a", "a")];
-    expect(() => toAnthropicMessagesRequest(anthropic, history)).toThrow(ProviderRequestValidationError);
   });
 
   test("each request of an append-only conversation extends the previous request's cached prefix", () => {

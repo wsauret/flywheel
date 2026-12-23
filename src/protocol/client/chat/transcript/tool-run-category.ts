@@ -60,14 +60,13 @@ export function mergeableRead(tool: ReadEntry & {
 }): boolean {
   if (tool.presentation.readKind !== undefined || tool.name === "checkpoint_read") return true
   if (tool.presentation.detail === "" && tool.status !== "streaming") return false
-  if (tool.name === "note_read") return true
   if (tool.action !== "file_read") return false
-  return tool.presentation.name !== SKILL_ROW_NAMES.list && tool.presentation.name !== SKILL_ROW_NAMES.family
+  return tool.presentation.name !== SKILL_ROW_NAMES.family
 }
 
 function readsFile(tool: ReadEntry): boolean {
   if (tool.name === undefined) return tool.linkUri !== undefined
-  return canonicalize(tool.name) === "read" || tool.name === "note_read"
+  return canonicalize(tool.name) === "read"
 }
 
 /** The expanded target retains line ranges and the full skill resource id. */

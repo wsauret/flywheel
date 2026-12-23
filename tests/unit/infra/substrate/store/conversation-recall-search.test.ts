@@ -25,7 +25,7 @@ function appendChat(sessionId: string, entries: ReadonlyArray<{ [key: string]: u
   store.append({
     aggregateId: `conversation:${sessionId}`,
     type: "chat.entries.appended",
-    version: 1,
+    version: 3,
     timestamp: Date.now(),
     actor: "flywheel",
     sessionId,

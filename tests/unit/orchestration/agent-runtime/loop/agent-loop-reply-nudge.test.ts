@@ -164,7 +164,7 @@ describe("silent-reply nudge", () => {
     await runLoop({
       history,
       humanFacing: true,
-      seed: { kind: "resume", priorMessages: [{ kind: "user", content: "a peer message", producer: { kind: "session", sessionId: "peer", conversationId: "peer-conversation", toolUseId: "call-1", hop: 0 } }] },
+      seed: { kind: "resume", priorMessages: [{ kind: "user", content: "a peer message", producer: { kind: "session", sessionId: "peer", conversationId: "peer-conversation", toolUseId: "call-1", hop: 0, envelope: { name: "Parent", relation: "parent", waits: false } } }] },
       responses: [silentTurn],
     })
     expect(nudgeCount(history)).toBe(0)

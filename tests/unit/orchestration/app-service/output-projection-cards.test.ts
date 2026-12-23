@@ -28,8 +28,8 @@ describe("output projection of subagent cards and live ranges", () => {
     const events = createSqliteEventStore(resolveEventStoreDbFile(directory("fw-card-live-gate-")))
     const children = Array.from({ length: cardCount }, (_, index) => ({ toolUseId: `dispatch-${index}`, sessionId: `child-${index}`, conversationId: `child-conversation-${index}` }))
     for (const child of children) {
-      events.append({ aggregateId: "session:parent", sessionId: "parent", timestamp: 1, actor: "agent", type: "tool.input.completed", version: 1, payload: {
-        toolUseId: child.toolUseId, toolName: "subagent", input: { kind: "dispatch", persona: "explorer", description: "Read files" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+      events.append({ aggregateId: "session:parent", sessionId: "parent", timestamp: 1, actor: "agent", type: "tool.input.completed", version: 2, payload: {
+        toolUseId: child.toolUseId, providerCallId: child.toolUseId, providerToolName: "subagent", modelRequestId: "request-1", toolName: "subagent", input: { kind: "dispatch", persona: "explorer", description: "Read files" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
       events.append({ aggregateId: "session:parent", sessionId: "parent", timestamp: 1, actor: "flywheel", type: "session.child.linked", version: 1, payload: { childSessionId: child.sessionId, lastUpdated: "2026-10-04T14:11:21.164Z" } })
       events.append({ aggregateId: `session:${child.sessionId}`, sessionId: child.sessionId, timestamp: 1, actor: "flywheel", type: "child_run.created", version: 4, payload: {
@@ -59,7 +59,7 @@ describe("output projection of subagent cards and live ranges", () => {
     }
     try {
       store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
-      const cards: AnyBlock[] = children.map((child) => ({ kind: "tool", id: child.toolUseId, name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: "Read files" }, status: "pending", timestamp: 1 }))
+      const cards: AnyBlock[] = children.map((child) => ({ kind: "agentGroup", containerKind: "subagent", id: child.toolUseId, toolUseId: child.toolUseId, label: "Agent", description: "Read files", children: [], totalToolCount: 0, status: "pending", timestamp: 1 }))
       store.updateChatEntry("parent", { outputBlocks: cards, visibleMessageCountSuffix: 0, outputChanges: batch(cards.map((card, index) => upsertChange(index, card))) })
       for (const child of children) store.openSessionRuntime({ kind: "subagent", sessionId: child.sessionId, conversationId: child.conversationId })
       await flushChildren()
@@ -95,7 +95,7 @@ describe("output projection of subagent cards and live ranges", () => {
     const projection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: store, shipped: s.shipped,
       projector: (sessionId) => async (block) => {
-        if (sessionId !== "parent" || block.kind !== "tool") return block
+        if (sessionId !== "parent" || block.kind !== "agentGroup") return block
         cardProjections += 1
         return { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: "flywheel://session/child", totalTokens: store.get("child")?.tokens ?? 0 }
       },
@@ -111,7 +111,7 @@ describe("output projection of subagent cards and live ranges", () => {
     try {
       store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
       store.openSessionRuntime({ kind: "subagent", sessionId: "child", conversationId: "conv-child" })
-      const card: AnyBlock = { kind: "tool", id: "card", name: "subagent", action: "task_subagent", presentation: { name: "Agent", detail: "card" }, status: "pending", timestamp: 1 }
+      const card: AnyBlock = { kind: "agentGroup", containerKind: "subagent", id: "card", toolUseId: "card", label: "Agent", description: "card", children: [], totalToolCount: 0, status: "pending", timestamp: 1 }
       store.updateChatEntry("parent", { outputBlocks: [card], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, card)]) })
       await projection.flush("parent")
       await changeChild({ runnerState: "streaming", streamingStartedAt: 100 })

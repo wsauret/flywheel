@@ -27,11 +27,6 @@ import type { StructuredOutputBuilder } from "./structured-output-builder.js";
 import type { ToolOutcome } from "../../runtime-facts/tool-outcome.js";
 import { createProvisionalDiffInput } from "../streaming/provisional-diff-input.js";
 import { mutationEvidenceSummaryDisplayPaths, provisionalDiffDisplayPaths } from "../display-paths.js";
-import { interruptedLabel } from "../run-labels.js";
-
-/** The row text an interrupted child card carries, by any actor: the one
- *  mark a seeded card keeps to stay routable for its resume. */
-const INTERRUPTED_LABELS: ReadonlySet<string> = new Set([interruptedLabel("person"), interruptedLabel("agent"), interruptedLabel("runtime")]);
 
 const log = Log.create({ service: "output-tool-projector" });
 
@@ -91,10 +86,9 @@ export class OutputToolProjector {
       streamingToolIds: this.streamingToolIds,
       executionCwd: this.executionCwd,
       sessionId: this.sessionId(),
-      // A subagent call names its child by `session_id`, a message by `to`,
-      // and a control of a child by `process_id`.
+      // A message names its session by `to`, and a control of a child by `process_id`.
       targetDescription: (input) => {
-        const target = input?.session_id ?? input?.to ?? input?.process_id
+        const target = input?.to ?? input?.process_id
         return typeof target === "string" ? this.childGoalsByLink.get(`flywheel://session/${target}`) : undefined
       },
     };
@@ -124,15 +118,9 @@ export class OutputToolProjector {
    *  Settled cards stay unrouted; nothing reaches them again. */
   seedAgentBlocks(prior: readonly AnyBlock[]): void {
     for (const block of prior) {
-      if (block.kind === "agentGroup" && block.linkUri) this.childGoalsByLink.set(block.linkUri, childGoal(block));
-      if (block.kind === "tool" && block.name === "subagent" && block.linkUri) {
-        if (block.presentation.detail) this.childGoalsByLink.set(block.linkUri, block.presentation.detail);
-        if (block.status === "pending" || block.status === "interrupted" || (block.status === "blocked" && INTERRUPTED_LABELS.has(block.statusMessage ?? ""))) {
-          this.trackedTools.set(block.id, { kind: "standalone", toolName: block.name, streamsInput: false });
-          this.deferredToolResults.add(block.id);
-        }
-      }
-      if (block.kind !== "agentGroup" || (block.status !== "active" && block.status !== "paused" && block.status !== "interrupted")) continue;
+      if (block.kind !== "agentGroup") continue;
+      if (block.linkUri) this.childGoalsByLink.set(block.linkUri, childGoal(block));
+      if (block.status !== "active" && block.status !== "paused" && block.status !== "interrupted") continue;
       this.trackedTools.set(block.toolUseId, { kind: "agent", agentId: block.id, spawnedAt: block.timestamp, toolName: block.containerKind });
     }
   }
@@ -451,30 +439,10 @@ export class OutputToolProjector {
 
   setChildLink(toolUseId: string, linkUri: string): void {
     const tracked = this.trackedTools.get(toolUseId);
-    if (tracked?.kind === "agent") {
-      this.builder.setAgentLink(tracked.agentId, linkUri);
-      const block = this.builder.getBlocks().find((candidate) => candidate.kind === "agentGroup" && candidate.id === tracked.agentId);
-      if (block?.kind === "agentGroup") this.childGoalsByLink.set(linkUri, childGoal(block));
-    } else if (tracked?.kind === "standalone") {
-      const index = this.builder.toolBlockIndex(toolUseId);
-      if (index !== undefined) this.builder.patchTool(index, { linkUri });
-    }
-  }
-
-  dispatchChild(toolUseId: string): boolean {
-    const tracked = this.trackedTools.get(toolUseId);
-    if (tracked?.kind !== "standalone" || !this.deferredToolResults.has(toolUseId)) return false;
-    const index = this.builder.toolBlockIndex(toolUseId);
-    if (index !== undefined) this.builder.patchTool(index, { status: "pending" });
-    return true;
-  }
-
-  pauseChild(toolUseId: string, message: string): boolean {
-    const tracked = this.trackedTools.get(toolUseId);
-    if (tracked?.kind !== "standalone") return false;
-    const index = this.builder.toolBlockIndex(toolUseId);
-    if (index !== undefined) this.builder.blockTool(index, message);
-    return true;
+    if (tracked?.kind !== "agent") return;
+    this.builder.setAgentLink(tracked.agentId, linkUri);
+    const block = this.builder.getBlocks().find((candidate) => candidate.kind === "agentGroup" && candidate.id === tracked.agentId);
+    if (block?.kind === "agentGroup") this.childGoalsByLink.set(linkUri, childGoal(block));
   }
 
   private handleTopLevelToolUse(
@@ -522,7 +490,6 @@ export class OutputToolProjector {
         executionCwd: this.executionCwd,
         status: "pending",
         ...(linkUri ? { linkUri } : {}),
-        ...(!contract.fileChangeKind && diffInfo?.diff ? { diff: diffInfo.diff } : {}),
         ...(!contract.fileChangeKind && diffInfo?.content ? { content: diffInfo.content } : {}),
         ...(!contract.fileChangeKind && diffInfo?.filetype ? { filetype: diffInfo.filetype } : {}),
         ...fileProposalFields(contract, input, this.executionCwd),

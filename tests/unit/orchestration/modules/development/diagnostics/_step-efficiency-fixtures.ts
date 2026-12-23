@@ -7,6 +7,8 @@ import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/fi
 import { hashSystemPrompt, hashToolSurface } from "../../../../../../src/orchestration/session/diagnostics/provider-request-audit-hash"
 import type { ProviderRequestAuditFact } from "../../../../../../src/orchestration/session/runtime-facts/provider-request-audit-facts"
 import type { SessionRuntimeFact } from "../../../../../../src/orchestration/session/runtime-facts/session-runtime-event-types"
+import { childRunCreated } from "../../../../../helpers/subagent-runs"
+import { buildSubagentCompleted } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
 import type { SubagentRunFact } from "../../../../../../src/orchestration/modules/subagents/facts"
 import type { WorkflowQueueFact } from "../../../../../../src/workflows/view/view-facts"
 import { plainAgentTree } from "../../../../../helpers/workflow-view"
@@ -188,10 +190,10 @@ export function appendUsage(
 export function appendSubagentTool(store: LocalSqliteEventStore, sessionId: string): void {
   appendFact(store, sessionId, {
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     actor: "agent",
     payload: {
-      toolUseId: "tool-sub",
+      toolUseId: "tool-sub", providerCallId: "tool-sub", providerToolName: "subagent",
       toolName: "subagent",
       input: { persona: "reviewer" },
       inputBytes: 2,
@@ -209,31 +211,16 @@ export function appendSubagentTool(store: LocalSqliteEventStore, sessionId: stri
     actor: "flywheel",
     payload: { toolUseId: "tool-sub", outcome: "ok", modelRequestId: "req-parent" },
   }, 1_510)
-  appendFact(store, sessionId, {
-    type: "child_run.created",
-    version: 1,
-    actor: "flywheel",
-    payload: {
-      childRunId: "child-1",
-      kind: "subagent",
-      toolUseId: "tool-sub",
-      modelRequestId: "req-parent",
-      agentType: "reviewer",
-      description: "review",
-      model: "claude-test",
-      maxTurns: 3,
-      tools: ["read"],
-    },
-  }, 1_520)
+  appendFact(store, sessionId, childRunCreated({ childSessionId: "child", parentSessionId: sessionId, parentToolCallId: "tool-sub", childRunId: "child-1", modelRequestId: "req-parent" }), 1_520)
 }
 
 export function appendChildTool(store: LocalSqliteEventStore, sessionId: string): void {
   appendFact(store, sessionId, {
     type: "tool.input.completed",
-    version: 1,
+    version: 2,
     actor: "agent",
     payload: {
-      toolUseId: "tool-read",
+      toolUseId: "tool-read", providerCallId: "tool-read", providerToolName: "read",
       toolName: "read",
       input: { path: "src/a.ts" },
       inputBytes: 2,
@@ -255,28 +242,10 @@ export function appendChildTool(store: LocalSqliteEventStore, sessionId: string)
 }
 
 export function appendSubagentCompleted(store: LocalSqliteEventStore, sessionId: string, timestamp = 1_800): void {
-  appendFact(store, sessionId, {
-    type: "subagent.completed",
-    version: 1,
-    actor: "flywheel",
-    payload: {
-      childRunId: "child-1",
-      status: "completed",
-      isError: false,
-      durationMs: 300,
-      totalTokens: 40,
-      inputTokens: 30,
-      outputTokens: 10,
-      cacheReadInputTokens: 20,
-      cacheCreationInputTokens: 0,
-      reasoningTokens: 2,
-      totalCostUsd: 0.04,
-      toolUses: 1,
-      resultBytes: 2,
-      resultSha256: "r",
-      resultPreview: "ok",
-    },
-  }, timestamp)
+  appendFact(store, sessionId, buildSubagentCompleted({
+    childRunId: "child-1", status: "completed", isError: false, content: "ok", durationMs: 300, totalTokens: 40, inputTokens: 30, outputTokens: 10,
+    cacheReadInputTokens: 20, cacheCreationInputTokens: 0, reasoningTokens: 2, totalCostUsd: 0.04, toolUses: 1,
+  }), timestamp)
 }
 
 export function appendParentSubagentScenario(store: LocalSqliteEventStore, sessionId: string): void {

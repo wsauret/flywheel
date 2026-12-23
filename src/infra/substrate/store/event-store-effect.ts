@@ -30,10 +30,7 @@ export class LocalEventStoreService extends Context.Service<LocalEventStoreServi
 type EventStoreServices = EventReaderService | EventStoreService | EventStoreWriterLaneService | EventStoreWriterService
 type LocalEventStoreServices = EventStoreServices | LocalEventStoreService
 
-type EventStoreReadSurfaceFactory = (
-  reader: AsyncEventStateReadSurface,
-  writer: AsyncEventWriter,
-) => AsyncEventStateReadSurface
+type EventStoreReadDecorator = (reader: AsyncEventStateReadSurface) => AsyncEventStateReadSurface
 
 /** Process-lifetime EventStore as an Effect resource. The connection is
  *  opened on layer build and closed when the owning runtime is disposed;
@@ -43,10 +40,9 @@ type EventStoreReadSurfaceFactory = (
  *  service, the lane's leases, and the store's own async surface - goes
  *  through one serialized writer lane over the one writable connection, so
  *  no in-process write can contend on the SQLite write lock.
- *  The optional factory decorates the raw async reader beside that ordered writer.
- *  It must defer reads and writes until a read is selected. Both async state
- *  services share its view; LocalEventStoreService retains the raw connection. */
-export function EventStoreLive(filePath: string, readSurface?: EventStoreReadSurfaceFactory): Layer.Layer<LocalEventStoreServices> {
+ *  The optional decorator wraps the raw async reader and must defer its reads
+ *  until a read is selected. Both async state services share its view; LocalEventStoreService retains the raw connection. */
+export function EventStoreLive(filePath: string, decorateReader?: EventStoreReadDecorator): Layer.Layer<LocalEventStoreServices> {
   return Layer.effectContext(
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -56,11 +52,11 @@ export function EventStoreLive(filePath: string, readSurface?: EventStoreReadSur
         return store
       }),
       releaseEventStore,
-    ).pipe(Effect.map(store => eventStoreContext(store, readSurface))),
+    ).pipe(Effect.map(store => eventStoreContext(store, decorateReader))),
   )
 }
 
-function eventStoreContext(store: RuntimeEventStore, readSurface?: EventStoreReadSurfaceFactory) {
+function eventStoreContext(store: RuntimeEventStore, decorateReader?: EventStoreReadDecorator) {
   // One object serves reads and writes, so a registry keyed by the store's
   // identity, such as the live session control registry, sees the same key from either. It
   // carries only the async surfaces: the synchronous connection stays behind
@@ -69,7 +65,7 @@ function eventStoreContext(store: RuntimeEventStore, readSurface?: EventStoreRea
   const rawReader = asAsyncEventReadSurface(store)
   const state: RuntimeEventState = {
     ...writer,
-    ...(readSurface ? readSurface(rawReader, writer) : rawReader),
+    ...(decorateReader ? decorateReader(rawReader) : rawReader),
     writerLane: store.writerLane,
     onStored: store.onStored,
     close: store.close,
