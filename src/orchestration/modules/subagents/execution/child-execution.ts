@@ -67,9 +67,6 @@ function subagentTaskEntryId(conversationId: string): string {
 /** How long a child may make no progress before its generation restarts. */
 const STALL_TIMEOUT_MS = 600_000;
 
-/** Remove after 2027-04-13, with the restatement that uses it. */
-const RESTATED_SUBAGENT_TASK = "Your task follows. It applies to all of the work above and to the rest of this assignment.";
-
 type PreparedDispatch = Extract<Awaited<ReturnType<typeof prepareSubagentDispatch>>, { ok: true }>;
 type PreparedTools = Extract<Awaited<ReturnType<typeof prepareSubagentTools>>, { ok: true }>;
 
@@ -449,11 +446,8 @@ export function createChildExecution(options: {
         // The child's task follows the parent's assignment as its own turn
         // under one entry id, so a continuation commits nothing again. A
         // retry runs inside the turn that already holds the task, where the
-        // entry id is not yet committed, so only the first run commits it. A
-        // child that a build before 2026-10-14 started held its task in the
-        // system prompt, so its tree has no such entry, and its continuation
-        // restates the task once. Remove the restatement after 2027-04-13.
-        if (!attempt.isRetry) await childConversation.commitSystemTurn(continuation ? `${RESTATED_SUBAGENT_TASK}\n\n${subagentTask}` : subagentTask, subagentTaskEntryId(childConversationId));
+        // entry id is not yet committed, so only the first run commits it.
+        if (!attempt.isRetry) await childConversation.commitSystemTurn(subagentTask, subagentTaskEntryId(childConversationId));
         if (!attempt.isRetry && continuation && continuation.statedMaxTurns !== maxTurns) {
           await childConversation.commitSystemTurn(continuedTurnBudgetNotice(maxTurns), `subagent-budget:${childConversationId}:${continuation.attempt.expectedSeq}`);
         }

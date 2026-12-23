@@ -45,8 +45,7 @@ export function snapshotSessionFolder(home: string, prior?: MirrorState, tally?:
   return { snapshot: { startedNs, files, imageFiles }, state };
 }
 
-/** Compares the real session folder with the copy-local before image. Old copy homes
- * without an image observe nothing. Links are not followed; only regular file
+/** Compares the real session folder with the copy-local before image. Links are not followed; only regular file
  * contents participate. A file over `MAX_BEFORE_IMAGE_FILE_BYTES` at either endpoint is
  * compared by fingerprint, and none of its bytes are read. Concurrent session-folder
  * writers are attributed to this command. */
@@ -55,7 +54,7 @@ export function scanSessionChanges(home: string, projectRoot: string | undefined
   if (!sessionDir) return { kind: "observed", changes: [], removedDirectories: [] };
   const evidencePath = (path: string): string => projectRoot === undefined ? join(sessionDir, path) : relative(projectRoot, join(sessionDir, path));
   const beforeRoot = join(home, BEFORE_IMAGE);
-  if (!lstatSync(beforeRoot, { throwIfNoEntry: false })?.isDirectory()) return snapshot ? { kind: "damaged" } : { kind: "observed", changes: [], removedDirectories: [] };
+  if (!lstatSync(beforeRoot, { throwIfNoEntry: false })?.isDirectory()) return { kind: "damaged" };
   const imageFiles = sessionFiles(beforeRoot);
   if (snapshot && (imageFiles.size !== snapshot.imageFiles.size || [...snapshot.imageFiles].some(([path, expected]) => {
     const current = imageFiles.get(path);

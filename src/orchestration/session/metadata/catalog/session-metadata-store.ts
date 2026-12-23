@@ -60,7 +60,7 @@ interface SessionMetadataStore {
   updateLabel(id: string, labels: { label?: string; shortLabel?: string }, source: SessionLabelSource): Promise<boolean>
   /** Idempotent for missing aggregates: returns false when the row does not exist.
    *  Still throws when the row exists but is not a chat. */
-  updateChatMetadata(id: string, patch: { providerConversationId?: string; seedContext?: string }): Promise<boolean>
+  updateChatMetadata(id: string, patch: { providerConversationId?: string }): Promise<boolean>
   captureRolesIfAbsent(id: string, roles: RoleAssignments): Promise<boolean>
   captureAuthProfileIfAbsent(id: string, authProfileId: string): Promise<boolean>
   selectAuthProfile(id: string, authProfileId: string): Promise<boolean>
@@ -315,22 +315,18 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps): Sess
     }
   }
 
-  async function updateChatMetadata(id: string, patch: { providerConversationId?: string; seedContext?: string }): Promise<boolean> {
+  async function updateChatMetadata(id: string, patch: { providerConversationId?: string }): Promise<boolean> {
     const existing = await read(id)
     if (!existing) return false
     if (existing.kind === "workflow") throw new Error(`Session is not a chat: ${id}`)
-    const hasProviderConversationId = Object.hasOwn(patch, "providerConversationId") && patch.providerConversationId
-    const hasSeedContext = Object.hasOwn(patch, "seedContext") && patch.seedContext
-    const providerChanged = hasProviderConversationId && existing.providerConversationId !== patch.providerConversationId
-    const seedChanged = hasSeedContext && existing.seedContext !== patch.seedContext
-    if (!providerChanged && !seedChanged) return false
+    const { providerConversationId } = patch
+    if (!providerConversationId || existing.providerConversationId === providerConversationId) return false
     await appendFact(id, {
       type: "session.chat_metadata.updated",
       version: 1,
       actor: "flywheel",
       payload: {
-        ...(hasProviderConversationId ? { providerConversationId: patch.providerConversationId } : {}),
-        ...(hasSeedContext ? { seedContext: patch.seedContext } : {}),
+        providerConversationId,
         lastUpdated: new Date().toISOString(),
       },
     })

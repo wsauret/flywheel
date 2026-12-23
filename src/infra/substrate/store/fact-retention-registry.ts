@@ -100,14 +100,14 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     // The system prompt that a conversation fixed at its latest render; only the newest one applies (ARCH-CONTEXT-044).
     "conversation.prompt.fixed": { policy: "replace-latest-keyed", key: "$.conversationId" },
 
-    // File mutations: publication evidence, read by recovery and diff views.
+    // File mutations: publication evidence, read by diff views and the interrupted-turn summary.
     "file.changed": HISTORY,
     "file.reviewed": { policy: "replace-latest-keyed", key: "$.fileId" },
     "file.artifact.recorded": HISTORY,
     "file.mutation.settled": HISTORY,
     "file.mutation.recovery_warned": HISTORY,
     // Preparations moved to the in_flight table; the schema stays readable for
-    // stores written before that change, whose recovery still folds both homes.
+    // stores written before that change.
     "file.mutation.prepared": HISTORY,
 
     // Session metadata: low-frequency revisions with transition-log semantics.

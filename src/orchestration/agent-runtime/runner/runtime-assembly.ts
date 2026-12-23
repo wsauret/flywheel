@@ -47,8 +47,7 @@ function resolveParentToolUseId(options: AgentOptions): string | undefined {
 }
 
 /** Assembles the loop of one run: its request inputs (`openRequestInputs`) and the resources of its turns, which
- *  are the usage tracker and settlement, the request audit, the checkpoint notes' legacy import, and the lifecycle
- *  hooks. */
+ *  are the usage tracker and settlement, the request audit, and the lifecycle hooks. */
 export async function assembleRuntimeForTurn(input: AssembleInput): Promise<AgentLoopOptions> {
   const { options, signal, conversation } = input;
   const parentId = resolveParentToolUseId(options);
@@ -59,7 +58,6 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
     usage,
     auxiliaryRequestAudit: createRuntimeRequestAudit(options, conversation),
   } })).build();
-  await inputs.importLegacyNotes();
   const { request, moduleRuntimes, checkpoint, scratchDir } = inputs;
   const toolSurface = request.tools;
   const sessionId = conversation.sessionId;

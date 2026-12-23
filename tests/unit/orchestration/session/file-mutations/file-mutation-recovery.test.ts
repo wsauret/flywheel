@@ -13,7 +13,7 @@ import {
   reconcileWorkspacePendingFileMutations as reconcileWorkspacePendingFileMutationsAsync,
 } from "../../../../../src/orchestration/session/file-mutations/file-mutation-recovery.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { parseFileMutationOperationCell, snapshotToFileObjectProof } from "../../../../../src/orchestration/session/file-mutations/file-mutation-operation.js"
+import { readFileMutationOperation, snapshotToFileObjectProof, stageFileMutationOperation } from "../../../../../src/orchestration/session/file-mutations/file-mutation-operation.js"
 import { mutationSnapshot } from "../file-mutation-proof-fixture.js"
 import { RetainedFileEditAuthority } from "../../../../../src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.js"
 import {
@@ -24,7 +24,6 @@ import {
   prepareBatch,
   prepareDelete,
   prepareMove,
-  prepareLegacy,
   readBackProof,
   publishReplacement,
   withStore,
@@ -33,60 +32,17 @@ import {
 type RecoveryReader = EventReader | AsyncEventStateReadSurface
 const recoveryReader = (store: RecoveryReader): AsyncEventStateReadSurface =>
   "readSlice" in store ? store : asAsyncEventReadSurface(store)
-const loadSessionPendingFileMutations = (store: RecoveryReader, sessionId: string, includeHistorical = true) =>
-  loadSessionPendingFileMutationsAsync(recoveryReader(store), sessionId, includeHistorical)
+const loadSessionPendingFileMutations = (store: RecoveryReader, sessionId: string) =>
+  loadSessionPendingFileMutationsAsync(recoveryReader(store), sessionId)
+/** What the current item of each pending operation will do. */
+const pendingEvidence = async (store: RecoveryReader, sessionId: string) =>
+  (await loadSessionPendingFileMutations(store, sessionId)).operations.map(({ cell }) => cell.items[cell.cursor]!.evidence)
 const reconcilePendingFileMutations = (options: Omit<Parameters<typeof reconcilePendingFileMutationsAsync>[0], "store"> & { store: RecoveryReader }) =>
   reconcilePendingFileMutationsAsync({ ...options, store: recoveryReader(options.store) })
 const reconcileWorkspacePendingFileMutations = (options: Omit<Parameters<typeof reconcileWorkspacePendingFileMutationsAsync>[0], "store"> & { store: RecoveryReader }) =>
   reconcileWorkspacePendingFileMutationsAsync({ ...options, store: recoveryReader(options.store) })
 
 describe("file mutation recovery", () => {
-  it("keeps legacy recovered changes readable without inventing endpoint access", async () => {
-    await withStore(async ({ root, store, writer, sessionId }) => {
-      const path = join(root, "legacy-published")
-      writeFileSync(path, "after")
-      await prepareLegacy(writer, path, "before", "after")
-      expect(await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })).toEqual([])
-      const changed = mutationFacts(store, sessionId).find(fact => fact.type === "file.changed")
-      expect(changed).toMatchObject({ version: 2, payload: { mutationId: "legacy-mutation" } })
-      expect(changed?.payload).not.toHaveProperty("beforeAccess")
-      expect(changed?.payload).not.toHaveProperty("afterAccess")
-      expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
-    })
-  })
-
-  it("reads v1, v2 and v3 operation cells and historical prepared facts together", async () => {
-    await withStore(async ({ root, store, writer, sessionId }) => {
-      const path = join(root, "old-and-new.txt")
-      writeFileSync(path, "before")
-      await prepare(writer, path, "before", "after")
-      const current = (await loadSessionPendingFileMutations(store, sessionId)).operations[0]!.cell
-      const item = current.items[0]!
-      if (!("origin" in item.evidence) || item.evidence.origin.kind !== "tool_call") throw new Error("expected current tool origin")
-      const { origin, operationId: _operationId, ...content } = item.evidence
-      const { kind: _kind, ...toolIdentity } = origin
-      const legacyPayload = { ...content, mutationId: "legacy-cell", ...toolIdentity }
-      const legacyCell = { ...current, version: 1 as const, operationId: "old-operation", items: [{ ...item, candidateEvidence: undefined, evidence: legacyPayload }] }
-      store.putInFlight(sessionId, "file.mutation", "old-operation", legacyCell)
-      const oldDiff = { version: 1 as const, files: [{ path: "old-and-new.txt", change: "modified" as const, unifiedDiff: "--- old-and-new.txt\n+++ old-and-new.txt\n@@ -1 +1 @@\n-before\n+after\n" }], omissions: [] }
-      const v2Cell = { ...current, version: 2 as const, operationId: "v2-operation", items: [{ ...item, candidateEvidence: undefined, evidence: { ...item.evidence, mutationId: "v2-cell" }, mutationDiff: oldDiff }] }
-      store.putInFlight(sessionId, "file.mutation", "v2-operation", v2Cell)
-      expect(parseFileMutationOperationCell(v2Cell).items[0]?.mutationDiff).toEqual(oldDiff)
-      const historical = { type: "file.mutation.prepared" as const, version: 1 as const, actor: "flywheel" as const, payload: { ...legacyPayload, mutationId: "old-fact" } }
-      await writer.record(historical)
-      const loaded = await loadSessionPendingFileMutations(store, sessionId)
-      expect(loaded.operations.map(operation => operation.cell.version).sort()).toEqual([1, 2, 3])
-      expect(loaded.unreadableCells).toEqual([])
-      expect(loaded.pending.map(fact => fact.payload.mutationId).sort()).toEqual([content.mutationId, "legacy-cell", "v2-cell", "old-fact"].sort())
-      expect(parseFileMutationOperationCell(legacyCell)).toEqual(legacyCell)
-      const missingProofCell = { ...legacyCell, items: [{ ...legacyCell.items[0]!, precondition: null, postcondition: null }] }
-      expect(parseFileMutationOperationCell(missingProofCell)).toEqual(missingProofCell)
-      expect(parseFileMutationFact({ ...historical, type: "file.changed", version: 2 })).toMatchObject({ version: 2, payload: { toolUseId: "tool-call" } })
-      expect(await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })).toEqual([])
-      expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
-    })
-  })
-
   it("round trips an operator origin and atomically completes runtime diffs", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const origin = { kind: "user_undo" as const, reviewRevision: 4, scope: "lastTurn" as const, fileId: "a", sourceMutationIds: ["source-a"] }
@@ -95,10 +51,10 @@ describe("file mutation recovery", () => {
         { change: { path: join(root, "a"), displayPath: "a", changeKind: "modified", beforeContent: "new\n", afterContent: "old\n" }, evidence: { beforeSnapshot: mutationSnapshot("new\n") } },
         { change: { path: join(root, "b"), displayPath: "b", changeKind: "deleted", beforeContent: "new\n", afterContent: null }, evidence: { beforeSnapshot: mutationSnapshot("new\n") } },
       ])
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending[0]).toMatchObject({ version: 2, payload: { origin } })
+      expect(await pendingEvidence(store, sessionId)).toMatchObject([{ origin }])
       expect(store.readInFlight(sessionId, "file.mutation")[0]?.key).toBe(first!.operationId)
       await settleFileMutation(operationContext, first!, snapshotToFileObjectProof(mutationSnapshot("old\n")))
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending[0]).toMatchObject({ version: 2, payload: { origin, displayPath: "b" } })
+      expect(await pendingEvidence(store, sessionId)).toMatchObject([{ origin, displayPath: "b" }])
       await settleFileMutation(operationContext, second!, { kind: "absent" })
       const facts = mutationFacts(store, sessionId)
       expect(facts.map(fact => fact.type)).toEqual(["file.changed", "file.artifact.recorded", "file.changed", "file.artifact.recorded"])
@@ -164,7 +120,6 @@ describe("file mutation recovery", () => {
         { type: "file.mutation.settled", payload: { outcome: "not_applied" } },
       ])
       expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending).toHaveLength(0)
     })
   })
 
@@ -199,8 +154,8 @@ describe("file mutation recovery", () => {
       publishReplacement(firstPath, "after")
       await settleFileMutation(context(writer), first, readBackProof(firstPath))
       const advanced = await loadSessionPendingFileMutations(store, sessionId)
-      expect(advanced.pending.map((fact) => fact.payload.mutationId)).toEqual([second.mutationId])
-      expect(advanced.operations[0]?.cell.cursor).toBe(1)
+      expect(advanced.operations.map(({ cell }) => cell.cursor)).toEqual([1])
+      expect((await pendingEvidence(store, sessionId)).map(({ mutationId }) => mutationId)).toEqual([second.mutationId])
 
       publishReplacement(secondPath, "after")
       await settleFileMutation(context(writer), second, readBackProof(secondPath))
@@ -248,19 +203,16 @@ describe("file mutation recovery", () => {
       const item = cell.items[0]!
       if (item.precondition?.kind !== "file" || item.postcondition?.kind !== "file") throw new Error("Expected file proofs")
 
-      expect(() => parseFileMutationOperationCell({
-        ...cell,
-        items: [{ ...item, precondition: { ...item.precondition, access: null } }],
-      })).toThrow("Invalid file access proof")
+      const reread = async (changed: { readonly precondition?: unknown; readonly postcondition?: unknown }) => {
+        // Stored JSON can hold shapes that the item type excludes, and the reader must refuse them.
+        const items: typeof cell.items = JSON.parse(JSON.stringify([{ ...item, ...changed }]))
+        const header = await stageFileMutationOperation({ ...cell, items }, nodes => writer.stageSessionContentNodes(nodes))
+        return readFileMutationOperation(header, async hash => store.readSessionContentNode!(sessionId, hash))
+      }
+      await expect(reread({ precondition: { ...item.precondition, access: null } })).rejects.toThrow("Invalid file access proof")
       const { access: _access, ...postconditionWithoutAccess } = item.postcondition
-      expect(() => parseFileMutationOperationCell({
-        ...cell,
-        items: [{ ...item, postcondition: postconditionWithoutAccess }],
-      })).toThrow("Invalid file access proof")
-      expect(parseFileMutationOperationCell({
-        ...cell,
-        items: [{ ...item, postcondition: { ...item.postcondition, access: null } }],
-      }).items[0]?.postcondition).toEqual({ ...item.postcondition, access: null })
+      await expect(reread({ postcondition: postconditionWithoutAccess })).rejects.toThrow("Invalid file access proof")
+      expect((await reread({ postcondition: { ...item.postcondition, access: null } })).items[0]?.postcondition).toEqual({ ...item.postcondition, access: null })
     })
   })
 
@@ -330,7 +282,6 @@ describe("file mutation recovery", () => {
       expect(mutationFacts(store, sessionId)).toEqual([
         expect.objectContaining({ type: "file.mutation.settled", payload: { mutationId: move.destinationMutation.mutationId, outcome: "indeterminate" } }),
       ])
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending).toEqual([])
       expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
     })
   })
@@ -351,7 +302,6 @@ describe("file mutation recovery", () => {
       expect(facts.filter((fact) => fact.type === "file.changed" && "mutationId" in fact.payload && fact.payload.mutationId === move.sourceMutation.mutationId)).toHaveLength(0)
       expect(facts.flatMap((fact) => fact.type === "file.mutation.settled" && fact.payload.mutationId === move.sourceMutation.mutationId ? [fact.payload.outcome] : [])).toEqual(["not_applied"])
       expect(existsSync(move.source.canonicalPath)).toBe(true)
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending).toHaveLength(0)
       expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
     })
   })
@@ -372,7 +322,7 @@ describe("file mutation recovery", () => {
       expect(facts.filter((fact) => fact.type === "file.mutation.settled")).toEqual([
         expect.objectContaining({ payload: { mutationId: prepared.mutationId, outcome: "indeterminate" } }),
       ])
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending).toEqual([])
+      expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
     })
   })
 
@@ -381,14 +331,16 @@ describe("file mutation recovery", () => {
       const target = join(root, "target.txt")
       const link = join(root, "link.txt")
       writeFileSync(target, "before")
+      writeFileSync(link, "before")
+      await prepare(writer, link, "before", "after")
+      rmSync(link)
       symlinkSync(target, link)
-      await prepareLegacy(writer, link, "before", "after")
 
       const failures = await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })
 
       expect(failures).toHaveLength(1)
       expect(failures[0]?.message).toContain("Cannot safely reconcile")
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending).toHaveLength(1)
+      expect(await pendingEvidence(store, sessionId)).toHaveLength(1)
     })
   })
 
@@ -404,7 +356,7 @@ describe("file mutation recovery", () => {
       const failures = await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })
 
       expect(failures).toHaveLength(1)
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending).toHaveLength(1)
+      expect(await pendingEvidence(store, sessionId)).toHaveLength(1)
     })
   })
 
@@ -428,8 +380,8 @@ describe("file mutation recovery", () => {
 
       expect(result.map(({ sessionId }) => sessionId)).toEqual(["a-dead"])
       expect(result[0]?.failures).toEqual([])
-      expect((await loadSessionPendingFileMutations(store, "a-dead")).pending).toEqual([])
-      expect((await loadSessionPendingFileMutations(store, "z-live")).pending).toHaveLength(1)
+      expect(await pendingEvidence(store, "a-dead")).toEqual([])
+      expect(await pendingEvidence(store, "z-live")).toHaveLength(1)
       deadWriter.dispose()
       liveWriter.dispose()
     })
@@ -452,7 +404,6 @@ describe("file mutation recovery", () => {
         expect.objectContaining({ type: "file.mutation.settled", payload: { mutationId: prepared.mutationId, outcome: "indeterminate" } }),
       ])
       expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending).toEqual([])
     })
   })
 
@@ -506,8 +457,7 @@ describe("file mutation recovery", () => {
 
       const projection = await loadSessionPendingFileMutations(store, sessionId)
 
-      expect(projection.pending).toHaveLength(1)
-      expect(projection.pending[0]?.payload.path).toBe(path)
+      expect(projection.operations.map(({ cell }) => cell.items[0]?.evidence.path)).toEqual([path])
       expect(projection.unreadableCells).toEqual([{ key: "corrupt-cell", reason: expect.any(String) }])
       expect(store.readInFlight(sessionId, "file.mutation").find(row => row.key === "corrupt-cell")?.payload).toEqual(payload)
       expect(store.readInFlight(sessionId, "file.mutation")).toHaveLength(2)

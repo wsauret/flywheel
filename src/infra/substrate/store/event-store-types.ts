@@ -465,8 +465,7 @@ export interface EventReader {
    *  that reconciles interrupted operations needs to find them without a fact
    *  to scan for. */
   sessionsWithInFlight(kind: string): string[]
-  /** Keys of the cells whose payload.profileId or payload.entry.profileId names the profile, without reading
-   *  session cells. */
+  /** Keys of the cells whose payload.entry.profileId names the profile, without reading session cells. */
   inFlightProfileKeys(kind: string, profileId: string): string[]
   currentPosition(): number
   countByAggregate(aggregateId: string): number

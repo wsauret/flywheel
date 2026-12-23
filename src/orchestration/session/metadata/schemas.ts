@@ -156,7 +156,6 @@ const conversationFields = {
   /** Provider-side continuation/cache token (OpenAI thread, Anthropic
    *  conversation). Adapter metadata only; never the tree key. */
   providerConversationId: Schema.optionalKey(Schema.String),
-  seedContext: Schema.optionalKey(Schema.String),
 };
 
 const chatFields = {

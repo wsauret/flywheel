@@ -60,7 +60,6 @@ export function chatRunnerDeps(input: {
     generateTitleForNextMessage: input.generateTitleForNextMessage,
     suppressTitleGeneration: durableSession?.userNamed === true,
     providerConversationId: shell.providerConversationId,
-    seedContext: shell.seedContext,
     conversationId,
     recall: capabilities.recall,
     rootChatCompletion: capabilities.rootChatCompletion?.(sessionId),

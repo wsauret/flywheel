@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { join } from "node:path"
-import { randomUUID } from "node:crypto"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, CorruptEventRowError, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
@@ -10,7 +9,6 @@ import { MutationEvidenceSchema } from "../../../../../src/infra/substrate/file-
 import { ManagedRuntime, Schema } from "effect"
 import { Database } from "bun:sqlite"
 import { createMutationEvidenceRecovery } from "../../../../../src/orchestration/session/history/mutation-evidence-recovery.js"
-import { parseFileMutationOperationHeader, readFileMutationOperation } from "../../../../../src/orchestration/session/file-mutations/file-mutation-operation.js"
 import { parseStoredSessionRuntimeFact } from "../../../../../src/infra/substrate/runtime-facts/runtime-fact-parser.js"
 import { parseConversationTreeFact } from "../../../../../src/orchestration/session/conversation/conversation-facts.js"
 import { parseFileMutationFact } from "../../../../../src/orchestration/session/file-mutations/file-mutation-facts.js"
@@ -33,15 +31,8 @@ function fixture() {
   const store = createSqliteEventStore(path)
   stores.push(store)
   const reader = asAsyncEventReadSurface(store)
-  const writer = asAsyncEventWriter(store)
-  let stages = 0
-  let swaps = 0
-  const recovery = createMutationEvidenceRecovery(reader, {
-    ...writer,
-    async stageSessionContentNodes(sessionId, nodes) { stages += 1; await writer.stageSessionContentNodes(sessionId, nodes) },
-    async swapInFlight(...args) { swaps += 1; return writer.swapInFlight(...args) },
-  })
-  return { store, path, reader: recovery.reader, recovery, counts: () => ({ stages, swaps }) }
+  const recovery = createMutationEvidenceRecovery(reader, asAsyncEventWriter(store))
+  return { store, path, reader: recovery.reader, recovery }
 }
 
 const mutation = buildMutationDiff([{ path: "/root/a", before: { kind: "text", text: "old\n" }, after: { kind: "text", text: "new\n" } }])
@@ -50,11 +41,6 @@ const changed = {
   mutationId: "m", path: "/root/a", displayPath: "a", changeKind: "modified",
   before: endpoint("old\n"), after: endpoint("new\n"), toolUseId: "tool",
 }
-const checkpoint = {
-  conversationId: "c", toolUseId: "tool", toolName: "edit", budgetExempt: false, registrationOrdinal: 7,
-  content: [{ type: "text", text: "changed" }], outcome: "error", details: { mutation }, executionOutputTail: "tail",
-}
-
 function value(fact: StoredFact | CorruptEventRowError): StoredFact {
   if (fact instanceof Error) throw fact
   expect(encodeProjectStateResponse({ id: 1, result: { kind: "fact-slice", facts: [fact], contentRows: [], encodedBytes: 0 } }).byteLength).toBeLessThan(65_536)
@@ -88,11 +74,9 @@ describe("state-local mutation evidence recovery", () => {
   test("local composition shares the canonical channel view while retaining the raw connection and service identity", async () => {
     const channel = await stateChannelFixture()
     const original = channel.store.append(row(1, "tool.result.recorded", { toolUseId: "t", outcome: "ok", details: { mutation } }))
-    channel.store.putInFlight("s", "finalized-tool-result", "c:tool", checkpoint)
     let factoryCalls = 0
     let reads = 0
     let stages = 0
-    let swaps = 0
     let recovery: ReturnType<typeof createMutationEvidenceRecovery> | undefined
     const runtime = ManagedRuntime.make(EventStoreLive(channel.path, (raw, writer) => {
       factoryCalls += 1
@@ -100,17 +84,12 @@ describe("state-local mutation evidence recovery", () => {
         ...raw,
         readSlice: (...args: Parameters<typeof raw.readSlice>) => { reads += 1; return raw.readSlice(...args) },
         readPage: (...args: Parameters<typeof raw.readPage>) => { reads += 1; return raw.readPage(...args) },
-        readInFlight: (...args: Parameters<typeof raw.readInFlight>) => { reads += 1; return raw.readInFlight(...args) },
       }
       recovery = createMutationEvidenceRecovery(observed, {
         ...writer,
         async stageSessionContentNodes(sessionId, nodes) {
           stages += 1
           await writer.stageSessionContentNodes(sessionId, nodes)
-        },
-        async swapInFlight(...args) {
-          swaps += 1
-          return writer.swapInFlight(...args)
         },
       })
       return recovery.reader
@@ -121,12 +100,10 @@ describe("state-local mutation evidence recovery", () => {
       const raw = await runtime.runPromise(LocalEventStoreService)
       expect(reads).toBe(0)
       expect(stages).toBe(0)
-      expect(swaps).toBe(0)
       const current = row(2, "tool.result.recorded", { toolUseId: "current", outcome: "ok" }, 3)
       expect(await recovery!.normalizeFact(current)).toBe(current)
       expect(reads).toBe(0)
       expect(stages).toBe(0)
-      expect(swaps).toBe(0)
       expect(reader).toBe(state)
       expect(raw.read({ types: ["tool.result.recorded"] })).toEqual([original])
       const query = { aggregateId: "session:s", types: ["tool.result.recorded"] }
@@ -137,9 +114,6 @@ describe("state-local mutation evidence recovery", () => {
       expect((await state.readPage(query, original.position, 0)).facts).toEqual(selected.facts)
       expect(await reader.readLatestByAggregateAndTypes(query.aggregateId, query.types)).toEqual(selected.facts.map(value))
       expect(value(selected.facts[0]!).payload).toEqual(JSON.parse((await reader.readLatestPayloadByAggregateAndType(query.aggregateId, query.types[0]!))!))
-      expect((await reader.readInFlight("s", "finalized-tool-result"))[0]?.payload).toMatchObject({ version: 2, details: { mutationEvidence: { retainedFiles: 1 } } })
-      expect(swaps).toBe(1)
-      expect(await channel.client.readInFlight("s", "finalized-tool-result")).toEqual(await reader.readInFlight("s", "finalized-tool-result"))
       expect(raw.read({ types: ["tool.result.recorded"] })).toEqual([original])
       expect(await reader.capturePosition()).toBe(original.position)
     } finally {
@@ -217,11 +191,9 @@ describe("state-local mutation evidence recovery", () => {
     expect(store.read({ types: ["file.artifact.recorded"] })[0]).toEqual(old)
   })
 
-  test("normalizes historical review notices and conversation entries without changing provider text or entry identity", async () => {
+  test("normalizes historical review notices in conversation entries without changing provider text or entry identity", async () => {
     const { recovery } = fixture()
     const reviewMutations = [{ name: "skill", action: "updated", reach: "project", mutation }]
-    const system = value(await recovery.normalizeFact(row(1, "agent.system_message.recorded", { message: "review complete", reviewMutations })))
-    expect(system).toMatchObject({ version: 2, payload: { message: "review complete", mutationEvidence: { retainedFiles: 1 } } })
     const original = row(2, "chat.entries.appended", { conversationId: "c", entries: [
       { id: "parent", parentId: null, timestamp, kind: "message", message: { kind: "user", content: "inspect" } },
       { id: "notice", parentId: "parent", timestamp, kind: "message", displayOnly: true, message: { kind: "system", content: "review complete", reviewMutations } },
@@ -234,23 +206,6 @@ describe("state-local mutation evidence recovery", () => {
     ] } })
     expect(JSON.stringify(next)).not.toContain("unifiedDiff")
     expect(JSON.stringify(next)).not.toContain("reviewMutations")
-  })
-
-  test("CAS-converts finalized cells once and keeps registration order, identity and recovery fields", async () => {
-    const { store, reader, counts } = fixture()
-    store.putInFlight("s", "finalized-tool-result", "c:tool", checkpoint)
-    const original = store.readInFlight("s", "finalized-tool-result")[0]!
-    const first = (await reader.readInFlight("s", "finalized-tool-result"))[0]!
-    expect(first.payload).toMatchObject({ ...checkpoint, version: 2, details: { mutationEvidence: { retainedFiles: 1 } } })
-    expect(first.payload).not.toHaveProperty("details.mutation")
-    expect(first.raw).toBe(JSON.stringify(first.payload))
-    expect(first.raw).not.toBe(original.raw)
-    expect(encodeProjectStateResponse({ id: 1, result: { kind: "in-flight", records: [first] } }).byteLength).toBeLessThan(4096)
-    const before = counts()
-    expect(await reader.readInFlight("s", "finalized-tool-result")).toEqual([first])
-    expect(counts()).toEqual(before)
-    expect(before.swaps).toBe(1)
-    expect(store.currentPosition()).toBe(0)
   })
 
   test("repeated immutable reads reuse the same content rows and manifest root", async () => {
@@ -266,105 +221,9 @@ describe("state-local mutation evidence recovery", () => {
     } finally { db.close() }
   })
 
-  test("a losing finalized-cell CAS returns the current winner without overwriting it", async () => {
-    const { store } = fixture()
-    store.putInFlight("s", "finalized-tool-result", "c:tool", checkpoint)
-    const writer = asAsyncEventWriter(store)
-    const winner = { ...checkpoint, version: 2, outcome: "ok", details: {} }
-    const recovery = createMutationEvidenceRecovery(asAsyncEventReadSurface(store), {
-      ...writer,
-      async swapInFlight(...args) {
-        store.putInFlight("s", "finalized-tool-result", "c:tool", winner)
-        return writer.swapInFlight(...args)
-      },
-    })
-    const result = await recovery.reader.readInFlight("s", "finalized-tool-result")
-    expect(result[0]?.payload).toEqual(winner)
-    expect(store.readInFlight("s", "finalized-tool-result")[0]?.payload).toEqual(winner)
-  })
-
-  test("leaves literal per-file preparation cells readable by the existing recovery boundary", async () => {
-    const { store, reader, counts } = fixture()
-    store.putInFlight("s", "file.mutation", "m", changed)
-    const old = store.readInFlight("s", "file.mutation")
-    expect(await reader.readInFlight("s", "file.mutation")).toEqual(old)
-    expect(counts()).toEqual({ stages: 0, swaps: 0 })
-  })
-
-  for (const version of [1, 2, 3]) test(`preserves a legacy v${version} file operation's ordered plan and cursor while converting candidate evidence`, async () => {
-    const { store, reader } = fixture()
-    const { toolUseId: _toolUseId, ...content } = changed
-    const evidence = version === 1 ? changed : { ...content, operationId: "op", origin: { kind: "user_undo", reviewRevision: 0, fileId: "file", sourceMutationIds: Array.from({ length: 2_000 }, () => randomUUID()) } }
-    const proofs = [0, 1].map(index => {
-      const access = index === 0 ? { kind: "posix", mode: 0o640 } : { kind: "win32", daclBase64: "AQIDBA==" }
-      const proof = { kind: "file", sha256: "a".repeat(64), bytes: 4, linkCount: 1, executable: false, access }
-      return { precondition: { ...proof, identity: `file-${index}` }, postcondition: { ...proof, identity: { kind: "new", replaced: `file-${index}` } } }
-    })
-    const cell = { version, operationId: "op", cursor: 1, items: [0, 1].map(index => ({
-      evidence: { ...evidence, mutationId: `m-${index}` }, ...proofs[index], mayCreateMissingParents: index === 1,
-      ...(version === 3 ? {} : { mutationDiff: mutation }),
-    })) }
-    store.putInFlight("s", "file.mutation", "op", cell)
-    const next = (await reader.readInFlight("s", "file.mutation"))[0]!
-    expect(encodeProjectStateResponse({ id: 1, result: { kind: "in-flight", records: [next] } }).byteLength).toBeLessThan(65_536)
-    const header = parseFileMutationOperationHeader(next.payload)
-    const parsed = await readFileMutationOperation(header, hash => reader.readSessionContentNode!("s", hash))
-    expect(parsed).toMatchObject({ version: 3, operationId: "op", cursor: 1, items: [
-      { evidence: { mutationId: "m-0" }, ...(version === 3 ? {} : { candidateEvidence: { mutationId: "m-0" } }) },
-      { evidence: { mutationId: "m-1" }, ...(version === 3 ? {} : { candidateEvidence: { mutationId: "m-1" } }) },
-    ] })
-    expect<unknown>(parsed.items.map(item => item.evidence)).toEqual(cell.items.map(item => item.evidence))
-    expect<unknown>(parsed.items.map(({ precondition, postcondition }) => ({ precondition, postcondition }))).toEqual(proofs)
-    expect(parsed.items.map(item => item.mayCreateMissingParents)).toEqual([false, true])
-    expect(header.plan.entries).toBe(2)
-    expect(next.payload).not.toHaveProperty("items")
-    expect(JSON.stringify(next)).not.toContain("unifiedDiff")
-    expect(store.readInFlight("s", "file.mutation")[0]?.raw).toBe(next.raw)
-  })
-
-  test.each(["before-stage", "before-swap", "after-swap"] as const)("recovers a conversion interrupted %s without losing the original plan", async point => {
-    const { store, reader } = fixture()
-    const cell = { version: 1, operationId: "op", cursor: 1, items: [0, 1].map(index => ({
-      evidence: { ...changed, mutationId: `m-${index}` }, precondition: null, postcondition: null,
-      mayCreateMissingParents: false, mutationDiff: mutation,
-    })) }
-    store.putInFlight("s", "file.mutation", "op", cell)
-    const oldRaw = store.readInFlight("s", "file.mutation")[0]!.raw
-    const writer = asAsyncEventWriter(store)
-    const interrupted = createMutationEvidenceRecovery(asAsyncEventReadSurface(store), {
-      ...writer,
-      async stageSessionContentNodes(...args) {
-        if (point === "before-stage") throw new Error("crash")
-        await writer.stageSessionContentNodes(...args)
-      },
-      async swapInFlight(...args) {
-        if (point === "before-swap") throw new Error("crash")
-        await writer.swapInFlight(...args)
-        throw new Error("crash")
-      },
-    })
-    await expect(interrupted.reader.readInFlight("s", "file.mutation")).rejects.toThrow("crash")
-    if (point === "after-swap") expect(store.readInFlight("s", "file.mutation")[0]!.raw).not.toBe(oldRaw)
-    else expect(store.readInFlight("s", "file.mutation")[0]!.raw).toBe(oldRaw)
-    const recovered = (await reader.readInFlight("s", "file.mutation"))[0]!
-    const header = parseFileMutationOperationHeader(recovered.payload)
-    const plan = await readFileMutationOperation(header, hash => reader.readSessionContentNode!("s", hash))
-    expect(plan.cursor).toBe(1)
-    expect<unknown>(plan.items.map(item => item.evidence)).toEqual(cell.items.map(item => item.evidence))
-    expect(plan.items.every(item => item.candidateEvidence?.patch.kind === "retained")).toBe(true)
-    expect(await reader.readInFlight("s", "file.mutation")).toEqual([recovered])
-  })
-
   test("keeps unknown and malformed bytes local, exposes bounded gaps, and leaves other sessions writable", async () => {
     const { store, reader, recovery } = fixture()
-    const old = { ...checkpoint, details: { mutation: { wrong: "x".repeat(80_000) } } }
-    store.putInFlight("s", "finalized-tool-result", "c:tool", old)
-    const raw = store.readInFlight("s", "finalized-tool-result")[0]!.raw
-    const rows = await reader.readInFlight("s", "finalized-tool-result")
-    expect(rows[0]).toMatchObject({ raw: "", payload: { kind: "degraded" } })
-    expect(Buffer.byteLength(JSON.stringify(rows))).toBeLessThan(1024)
-    expect(encodeProjectStateResponse({ id: 1, result: { kind: "in-flight", records: rows } }).byteLength).toBeLessThan(1024)
-    expect(store.readInFlight("s", "finalized-tool-result")[0]!.raw).toBe(raw)
+    const old = { toolUseId: "tool", outcome: "error", details: { mutation: { wrong: "x".repeat(80_000) } } }
     const invalid = store.append(row(1, "tool.result.recorded", old))
     const gap = await recovery.normalizeFact(invalid)
     expect(gap).toBeInstanceOf(CorruptEventRowError)

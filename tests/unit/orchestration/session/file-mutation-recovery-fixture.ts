@@ -8,7 +8,6 @@ import { RetainedFileEditAuthority } from "../../../../src/orchestration/agent-r
 import { prepareFileMutationOperation } from "../../../../src/orchestration/session/file-mutations/file-mutation-fact-writers.js"
 import { parseFileMutationFact } from "../../../../src/orchestration/session/file-mutations/file-mutation-facts.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import { snapshotToFileObjectProof } from "../../../../src/orchestration/session/file-mutations/file-mutation-operation.js"
 
 const MUTATION_TYPES = ["file.mutation.prepared", "file.mutation.settled", "file.changed", "file.artifact.recorded"] as const
@@ -53,13 +52,6 @@ export async function prepare(writer: ReturnType<typeof createSessionFactWriter>
   } finally {
     authority.close()
   }
-}
-
-export async function prepareLegacy(writer: ReturnType<typeof createSessionFactWriter>, path: string, beforeContent: string, afterContent: string) {
-  await writer.putInFlight("file.mutation", "legacy-mutation", {
-    mutationId: "legacy-mutation", path, displayPath: path, changeKind: "modified",
-    before: contentEvidence(beforeContent), after: contentEvidence(afterContent), toolUseId: "legacy-tool",
-  })
 }
 
 export function readBackProof(path: string) {

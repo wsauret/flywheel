@@ -161,8 +161,8 @@ export interface BuildSystemPromptOptions {
   envBlock?: string;
   /** Session-scoped scratchpad directory; renders the scratchpad section. */
   scratchDir?: string;
-  /** The Markdown note location of this conversation. It renders in the
-   *  conversation tier. */
+  /** Whether this conversation has a store-backed checkpoint. Its guidance
+   *  renders in the conversation tier. */
   checkpointAvailable?: boolean;
   promptKind: PromptKind;
   /** Runtime purpose controls private-context placement. Prompt tooling that

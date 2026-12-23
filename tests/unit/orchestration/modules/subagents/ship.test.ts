@@ -121,7 +121,7 @@ test("configuring the missing remote clears the original failure even when unrea
       if (!outcome.ok) throw new Error(outcome.issues.join("\n"))
       if (attempt) {
         const delivery = { manager: harness.manager, projectionReader: harness.reader, eventWriter: harness.writer }
-        await deliverSessionInput(delivery, child, { text: "unread note", producer: { kind: "session", ...root, toolUseId: "question", hop: 0 } })
+        await deliverSessionInput(delivery, child, { text: "unread note", producer: { kind: "session", ...root, toolUseId: "question", hop: 0, envelope: { name: "Root", relation: "parent", waits: false } } })
       }
       handoff.onContent(outcome.payload)
       held.results[attempt]?.resolve({ servedRequests: 1, durationMs: 1, terminal: { kind: "completed" } })

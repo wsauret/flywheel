@@ -21,11 +21,10 @@ import { readRepositoryRefs, readReftableStack } from "./bash-copy-refs.js";
 import { readCopyRepositoryState, readIndexDigest, type RepositoryState } from "./bash-copy-repository-state.js";
 import { digestStateEntries, type StateDigest } from "./bash-copy-state-digest.js";
 import { PrivateCopyStateDropped, type PrivateCopyJobs } from "./bash-private-copy-jobs.js";
-import type { RecordedCopy } from "./bash-private-copy-record.js";
 import { PRIVATE_COPY_RECORD } from "../../../../../infra/platform/files/paths.js";
 import { firstReplaced, homeChain } from "./bash-private-copy-home.js";
 import type { CopyGeometry, PrivateCopyPool, ReusableCopy } from "./bash-private-copy-pool.js";
-import { rootAtPathBoundary, type CopyRecordRead, type CopyTopologyRequest, type ScannedChanges } from "./bash-private-copy-tree.js";
+import { rootAtPathBoundary, type CopyRecordRead, type CopyTopologyRequest, type FinalizedCopy, type ScannedChanges } from "./bash-private-copy-tree.js";
 import { BEFORE_IMAGE, type SessionFolderSnapshot } from "./bash-session-observation.js";
 
 const log = Log.create({ service: "bash-private-copy" });
@@ -37,7 +36,7 @@ const GIT_LISTING_MAX_BYTES = 64 * 1024 * 1024;
  *  it, from its record in a later build that adopted its command. Its entries
  *  (one per copied file and link) stay on the private copy Worker, which
  *  holds them or reads them from the record. */
-export type LandableCopy = Extract<CopyRecordRead, { readonly kind: "recorded" }>["copy"] & {
+export type LandableCopy = FinalizedCopy & {
   /** The directory that holds everything this copy owns, its record included; deleting it deletes the copy. */
   readonly home: string;
   readonly observedSession?: SessionFolderSnapshot;
@@ -47,7 +46,6 @@ export type LandableCopy = Extract<CopyRecordRead, { readonly kind: "recorded" }
 export type LandableCopyRead = { readonly kind: "recorded"; readonly copy: LandableCopy } | Exclude<CopyRecordRead, { readonly kind: "recorded" }>;
 
 export interface PrivateProjectCopy extends LandableCopy {
-  readonly git: RecordedCopy["git"];
   readonly scratchDir: string;
   /** What a pool keeps of this copy for the next take of its session. */
   readonly reuse: ReusableCopy;

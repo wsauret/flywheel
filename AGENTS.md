@@ -262,7 +262,7 @@ No package owns these; they are this system's own substrate rules.
 
 ## 9. Session Folder Layout and Debugging
 
-Durable per-session state, including each conversation's typed checkpoint and every earlier version, lives in `.flywheel/flywheel.sqlite` as facts; diagnostics are JSONL records under `.flywheel/log/`. The session directory holds only the `owner.pid` lock and disposable `scratch/`. Legacy Markdown notes are imported into checkpoint Working notes on first use. When debugging a session, start with `flywheel events search` (`bun run events:search` in the source tree).
+Durable per-session state, including each conversation's typed checkpoint and every earlier version, lives in `.flywheel/flywheel.sqlite` as facts; diagnostics are JSONL records under `.flywheel/log/`. The session directory holds only the `owner.pid` lock and disposable `scratch/`. When debugging a session, start with `flywheel events search` (`bun run events:search` in the source tree).
 
 ### Restarting the Dev Service
 

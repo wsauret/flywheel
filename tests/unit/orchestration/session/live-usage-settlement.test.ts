@@ -198,13 +198,13 @@ test.each([2, 20])("usage completeness uses one owner request with %s unsettled 
   }).usageIncomplete
   try {
     await writer.putInFlight("session-a", USAGE_SETTLEMENT_IN_FLIGHT_KIND, "attempt-a", {
-      profileId: "profile-a",
+      entry: { profileId: "profile-a" },
     })
     await writer.putInFlight("session-b", USAGE_SETTLEMENT_IN_FLIGHT_KIND, "attempt-b", {
       entry: { profileId: "profile-b" },
     })
     for (let index = 2; index < members; index += 1) {
-      await writer.putInFlight(`session-${index}`, USAGE_SETTLEMENT_IN_FLIGHT_KIND, `attempt-${index}`, { profileId: "profile-a" })
+      await writer.putInFlight(`session-${index}`, USAGE_SETTLEMENT_IN_FLIGHT_KIND, `attempt-${index}`, { entry: { profileId: "profile-a" } })
     }
     expect(await usageIncomplete("absent-profile")).toBe(false)
     expect(counter.take()).toHaveLength(1)

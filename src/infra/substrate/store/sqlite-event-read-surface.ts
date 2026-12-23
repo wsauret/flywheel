@@ -172,9 +172,6 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
   )
   const selectInFlightProfileKeys = db.query<{ key: string }, { $kind: string; $profileId: string }>(`
     select key from in_flight where kind = $kind
-      and json_extract(case when json_valid(payload) then payload else '{}' end, '$.profileId') = $profileId
-    union
-    select key from in_flight where kind = $kind
       and json_extract(case when json_valid(payload) then payload else '{}' end, '$.entry.profileId') = $profileId
   `)
   const selectAggregateSeq = db.query<{ seq: number } | null, { $aggregateId: string }>(

@@ -6,8 +6,8 @@ import type { SessionRuntimeOptions } from "../../../session-store/types.js"
  * DISPLAY with a bounded tail of durable history (never the whole history).
  * outputSequenceStart and visibleMessageCountPrefix are the absolute block and
  * visible-message coordinates represented by priorBlocks[0].
- * Model context never flows through here - it comes from seedContext plus
- * the SQLite chat tree. Numeric fields pass through unchanged. */
+ * Model context never flows through here - it comes from the SQLite chat
+ * tree. Numeric fields pass through unchanged. */
 export function reactivationShellOptions(
   view: ChatSessionView,
   priorBlocks: AnyBlock[],
@@ -26,7 +26,6 @@ export function reactivationShellOptions(
     contextPercent: view.contextPercent,
     accumulatedActiveMs: view.accumulatedActiveMs,
     providerConversationId: view.providerConversationId,
-    seedContext: view.seedContext,
     ...(priorBlocks.length > 0 ? { priorBlocks } : {}),
     outputSequenceStart: durableBlockCount - priorBlocks.length,
     visibleMessageCountPrefix: durableVisibleMessageCount,

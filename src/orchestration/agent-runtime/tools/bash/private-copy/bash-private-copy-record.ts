@@ -8,8 +8,7 @@
  * record, through the same landing. The record is written and read on the
  * private copy Worker, because it holds one entry per copied project file.
  *
- * Version 4 binds the file-only policy and its finalized repository baseline.
- * Older records retain their Git identity without gaining the current policy.
+ * The record binds the file-only policy and its finalized repository baseline.
  * A reader that meets a record of another version, or one it
  * cannot parse, answers why and leaves the record and the copy exactly as they
  * are.
@@ -49,15 +48,8 @@ export interface CopiedProject {
   readonly links: ReadonlyMap<string, string>;
 }
 
-/** The index filename, in the private Git directory or the home of a version 2 copy. */
+/** The index filename in the private Git directory. */
 export const PRIVATE_INDEX = "index";
-/** Legacy Git identity is retained for recovery, not promoted to the current execution policy. */
-type CopyGit =
-  | { readonly kind: "none" }
-  | { readonly kind: "repository"; readonly gitDir: string; readonly privateGitDir: string; readonly commonDir: string; readonly workTrees: readonly string[] }
-  | { readonly kind: "shared-repository"; readonly gitDir: string }
-  | { readonly kind: "unrecorded" };
-
 /** A taken copy as its record holds it: the copy the change scan reads, the
  *  base a rebase merges against, the guard the command ran under, and the
  *  repository whose state the landing checks. */
@@ -73,26 +65,18 @@ export interface RecordedCopy extends CopiedProject {
     | { readonly kind: "repository"; readonly gitDir: string; readonly privateGitDir: string; readonly commonDir: string; readonly workTrees: readonly string[] };
 }
 
-type CopyObservations = Omit<RecordedCopy, "git" | "execution"> & { readonly git: CopyGit };
-/** A copy as a landing reads it, with explicit current-policy or legacy eligibility. */
-export type ReadCopy = CopyObservations & {
-  readonly execution: RecordedCopy["execution"]
-    | { readonly kind: "legacy-non-git"; readonly version: 2 | 3 }
-    | { readonly kind: "legacy-unlandable"; readonly version: 1 | 2 | 3 };
-};
-
 /** What reading the record in a copy's home found. `unreadable` completes the
  *  sentence "the copy's record ...": a version this build does not know, or
  *  bytes it cannot read or parse. */
 export type PrivateCopyRecordRead =
-  | { readonly kind: "recorded"; readonly copy: ReadCopy }
+  | { readonly kind: "recorded"; readonly copy: RecordedCopy }
   | { readonly kind: "missing" }
   | { readonly kind: "unreadable"; readonly reason: string };
 
 /** Every guard kind a record can name; the check fails the build when a kind is added without it here. */
 const GUARDS = { seatbelt: true, "mount-namespace": true, none: true } satisfies { readonly [kind in MutationGuardKind]: true };
 
-/** A fingerprint as version 1 stores it: its nanosecond times as decimal text, which JSON carries exactly. */
+/** A fingerprint as the record stores it: its nanosecond times as decimal text, which JSON carries exactly. */
 interface StoredFingerprint {
   readonly identity: string;
   readonly size: number;
@@ -100,8 +84,9 @@ interface StoredFingerprint {
   readonly ctimeNs: string;
 }
 
-interface StoredCopyV2 {
-  readonly version: 2;
+interface StoredCopy {
+  readonly version: 4;
+  readonly execution: RecordedCopy["execution"];
   readonly realRoot: string;
   readonly copyRoot: string;
   readonly baseRoot: string;
@@ -109,25 +94,16 @@ interface StoredCopyV2 {
   readonly shared: readonly string[];
   readonly files: ReadonlyArray<{ readonly path: string; readonly real: StoredFingerprint & { readonly sha256?: string }; readonly copy: StoredFingerprint; readonly mode: number }>;
   readonly links: ReadonlyArray<{ readonly path: string; readonly target: string }>;
-  /** The real Git directory; null outside Git. */
+  /** The real Git directory; null outside Git, as are the two directories after it. */
   readonly gitDir: string | null;
-}
-
-interface StoredCopyV3 extends Omit<StoredCopyV2, "version"> {
-  readonly version: 3;
   readonly privateGitDir: string | null;
   readonly commonDir: string | null;
   readonly workTrees: readonly string[];
 }
 
-interface StoredCopyV4 extends Omit<StoredCopyV3, "version"> {
-  readonly version: 4;
-  readonly execution: RecordedCopy["execution"];
-}
-
 /** Writes the record of `copy` into `home`. Throws when it cannot be written. */
 export function writePrivateCopyRecord(home: string, copy: RecordedCopy): void {
-  const stored: StoredCopyV4 = {
+  const stored: StoredCopy = {
     version: 4,
     execution: copy.execution,
     realRoot: copy.realRoot,
@@ -150,8 +126,8 @@ export function writePrivateCopyRecord(home: string, copy: RecordedCopy): void {
   writeFileSync(join(home, PRIVATE_COPY_RECORD), JSON.stringify(stored));
 }
 
-/** Reads the record in `home` strictly as version 4, 3, 2, or 1. Never
- *  throws, and never changes the record or the copy. */
+/** Reads the record in `home` strictly. Never throws, and never changes the
+ *  record or the copy. */
 export function readPrivateCopyRecord(home: string): PrivateCopyRecordRead {
   let text: string;
   try {
@@ -167,70 +143,14 @@ export function readPrivateCopyRecord(home: string): PrivateCopyRecordRead {
     return { kind: "unreadable", reason: "is not valid JSON" };
   }
   if (!isObject(value)) return { kind: "unreadable", reason: "is not a JSON object" };
-  if (value.version === 4) return recorded(decodeV4(value), 4);
-  // Copies written before 2026-10-16 have no file-only execution policy. Remove this conversion after 2027-04-16.
-  if (value.version === 3) return recorded(legacy(decodeV3(value), 3), 3);
-  if (value.version === 2) return recorded(legacy(decodeV2(value), 2), 2);
-  if (value.version === 1) return recorded(legacy(decodeV1(value), 1), 1);
-  return { kind: "unreadable", reason: `has version ${String(value.version)}, which this build cannot read` };
+  if (value.version !== 4) return { kind: "unreadable", reason: `has version ${String(value.version)}, which this build cannot read` };
+  const copy = decodeCopy(value);
+  return copy === undefined ? { kind: "unreadable", reason: "does not have the shape of version 4" } : { kind: "recorded", copy };
 }
 
-function recorded(copy: ReadCopy | undefined, version: 1 | 2 | 3 | 4): PrivateCopyRecordRead {
-  return copy === undefined ? { kind: "unreadable", reason: `does not have the shape of version ${version}` } : { kind: "recorded", copy };
-}
-
-function legacy(copy: CopyObservations | undefined, version: 1 | 2 | 3): ReadCopy | undefined {
-  if (!copy) return undefined;
-  return { ...copy, execution: version !== 1 && copy.git.kind === "none" ? { kind: "legacy-non-git", version } : { kind: "legacy-unlandable", version } };
-}
-
-function decodeV4(value: { readonly [key: string]: unknown }): ReadCopy | undefined {
-  const { execution, ...v3 } = value;
-  const copy = decodeV3(v3);
-  if (!copy || !isObject(execution) || !hasExactly(execution, ["kind", "treeRoot", "baseline"]) || execution.kind !== "file-only-v4" || !isAbsolutePath(execution.treeRoot)) return undefined;
-  const baseline = execution.baseline;
-  if (!isObject(baseline) || !hasExactly(baseline, ["repository", "topology"]) || !isDigest(baseline.topology)) return undefined;
-  if (copy.git.kind !== "none" && copy.git.kind !== "repository") return undefined;
-  const repository = baseline.repository;
-  if (repository !== null && !isRepositoryState(repository)) return undefined;
-  if ((copy.git.kind === "none") !== (repository === null)) return undefined;
-  return { ...copy, execution: { kind: "file-only-v4", treeRoot: execution.treeRoot, baseline: { topology: baseline.topology, repository } } };
-}
-
-function isDigest(value: unknown): value is StateDigest {
-  return isObject(value) && hasExactly(value, ["sha256", "count"]) && typeof value.sha256 === "string" && /^[0-9a-f]{64}$/.test(value.sha256) && isCount(value.count);
-}
-
-function isRepositoryState(value: unknown): value is RepositoryState {
-  if (!isObject(value) || !hasExactly(value, ["head", "refs", "stash", "index"]) || !isDigest(value.refs) || !isDigest(value.stash) || !isDigest(value.index) || !isObject(value.head)) return false;
-  const head = value.head;
-  const object = head.object === null || (typeof head.object === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head.object));
-  return object && (head.kind === "direct"
-    ? hasExactly(head, ["kind", "object"]) && head.object !== null
-    : head.kind === "symbolic" && hasExactly(head, ["kind", "object", "target"]) && typeof head.target === "string" && /^refs\/\S+$/.test(head.target) && !head.target.includes("\0"));
-}
-
-function decodeV3(value: { readonly [key: string]: unknown }): CopyObservations | undefined {
-  const { privateGitDir, commonDir, workTrees, ...v2 } = value;
-  if (!Array.isArray(workTrees) || !workTrees.every(isAbsolutePath)) return undefined;
-  const copy = decodeV2(v2);
-  if (!copy) return undefined;
-  if (copy.git.kind === "none") return privateGitDir === null && commonDir === null && workTrees.length === 0 ? copy : undefined;
-  if (copy.git.kind !== "shared-repository" || !isAbsolutePath(privateGitDir) || !isAbsolutePath(commonDir)) return undefined;
-  return { ...copy, git: { kind: "repository", gitDir: copy.git.gitDir, privateGitDir, commonDir, workTrees } };
-}
-
-/** Exactly the keys of version 2, each of its type. */
-function decodeV2(value: { readonly [key: string]: unknown }): CopyObservations | undefined {
-  const { gitDir, ...v1 } = value;
-  if (gitDir !== null && !isAbsolutePath(gitDir)) return undefined;
-  const copy = decodeV1(v1);
-  return copy && { ...copy, git: gitDir === null ? { kind: "none" } : { kind: "shared-repository", gitDir } };
-}
-
-/** Exactly the keys of version 1, each of its type. Version 1 did not record the Git directory. */
-function decodeV1(value: { readonly [key: string]: unknown }): CopyObservations | undefined {
-  if (!hasExactly(value, ["version", "realRoot", "copyRoot", "baseRoot", "guard", "shared", "files", "links"])) return undefined;
+/** Exactly the keys of `StoredCopy`, each of its type. */
+function decodeCopy(value: { readonly [key: string]: unknown }): RecordedCopy | undefined {
+  if (!hasExactly(value, ["version", "execution", "realRoot", "copyRoot", "baseRoot", "guard", "shared", "files", "links", "gitDir", "privateGitDir", "commonDir", "workTrees"])) return undefined;
   const { realRoot, copyRoot, baseRoot, guard, shared, files, links } = value;
   if (!isAbsolutePath(realRoot) || !isAbsolutePath(copyRoot) || !isAbsolutePath(baseRoot)) return undefined;
   if (!isGuard(guard) || !Array.isArray(shared) || !Array.isArray(files) || !Array.isArray(links)) return undefined;
@@ -246,7 +166,38 @@ function decodeV1(value: { readonly [key: string]: unknown }): CopyObservations 
     if (!isObject(entry) || !hasExactly(entry, ["path", "target"]) || !isRelativePath(entry.path) || typeof entry.target !== "string" || copiedLinks.has(entry.path)) return undefined;
     copiedLinks.set(entry.path, entry.target);
   }
-  return { realRoot, copyRoot, baseRoot, guard, shared, files: copiedFiles, links: copiedLinks, git: { kind: "unrecorded" } };
+  const git = decodeGit(value);
+  const execution = decodeExecution(value.execution);
+  if (!git || !execution || (git.kind === "none") !== (execution.baseline.repository === null)) return undefined;
+  return { realRoot, copyRoot, baseRoot, guard, shared, files: copiedFiles, links: copiedLinks, git, execution };
+}
+
+function decodeGit({ gitDir, privateGitDir, commonDir, workTrees }: { readonly [key: string]: unknown }): RecordedCopy["git"] | undefined {
+  if (!Array.isArray(workTrees) || !workTrees.every(isAbsolutePath)) return undefined;
+  if (gitDir === null) return privateGitDir === null && commonDir === null && workTrees.length === 0 ? { kind: "none" } : undefined;
+  return isAbsolutePath(gitDir) && isAbsolutePath(privateGitDir) && isAbsolutePath(commonDir) ? { kind: "repository", gitDir, privateGitDir, commonDir, workTrees } : undefined;
+}
+
+function decodeExecution(value: unknown): RecordedCopy["execution"] | undefined {
+  if (!isObject(value) || !hasExactly(value, ["kind", "treeRoot", "baseline"]) || value.kind !== "file-only-v4" || !isAbsolutePath(value.treeRoot)) return undefined;
+  const { baseline } = value;
+  if (!isObject(baseline) || !hasExactly(baseline, ["repository", "topology"]) || !isDigest(baseline.topology)) return undefined;
+  const { repository, topology } = baseline;
+  if (repository !== null && !isRepositoryState(repository)) return undefined;
+  return { kind: "file-only-v4", treeRoot: value.treeRoot, baseline: { repository, topology } };
+}
+
+function isDigest(value: unknown): value is StateDigest {
+  return isObject(value) && hasExactly(value, ["sha256", "count"]) && typeof value.sha256 === "string" && /^[0-9a-f]{64}$/.test(value.sha256) && isCount(value.count);
+}
+
+function isRepositoryState(value: unknown): value is RepositoryState {
+  if (!isObject(value) || !hasExactly(value, ["head", "refs", "stash", "index"]) || !isDigest(value.refs) || !isDigest(value.stash) || !isDigest(value.index) || !isObject(value.head)) return false;
+  const head = value.head;
+  const object = head.object === null || (typeof head.object === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head.object));
+  return object && (head.kind === "direct"
+    ? hasExactly(head, ["kind", "object"]) && head.object !== null
+    : head.kind === "symbolic" && hasExactly(head, ["kind", "object", "target"]) && typeof head.target === "string" && /^refs\/\S+$/.test(head.target) && !head.target.includes("\0"));
 }
 
 function decodeFile(entry: unknown): { readonly path: string; readonly file: CopiedFile } | undefined {

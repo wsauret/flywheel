@@ -83,10 +83,10 @@ async function applyLoopInput(
     case "message":
       return effects.consumeMessage(input, startLogicalTurn, preserveRequestContext);
     case "compact": {
-      // This early gate reads the last pinned request surface. The note tools
-      // it needs are kernel tools of the runner's notes directory, so a park
-      // does not change them. The checkpoint request writes its instruction
-      // and checks the gate again on its own surface.
+      // This early gate reads the last pinned request surface. The checkpoint
+      // tools it needs are kernel tools, so a park does not change them. The
+      // checkpoint request writes its instruction and checks the gate again on
+      // its own surface.
       if (!effects.canCompact()) {
         effects.refuseCompaction();
         return "empty";

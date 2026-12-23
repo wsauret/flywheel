@@ -37,7 +37,7 @@ Not: Placing a version-control ignore file inside the state directory.
 
 ## ARCH-DIRECTORIES-006: The execution owner records its directory
 
-A chat or subagent records its canonical execution directory in its own session metadata when it starts, and a chat records each later move in its conversation where the move takes effect. A chat's current directory derives from that record. A workflow run records its directory in its run settings. Workflow members read the run's directory through immutable membership and keep no copy. Runtime records carry the resolved directory only as a projection for their consumers, and session resource identities such as notes and scratch never change the execution directory.
+A chat or subagent records its canonical execution directory in its own session metadata when it starts, and a chat records each later move in its conversation where the move takes effect. A chat's current directory derives from that record. A workflow run records its directory in its run settings. Workflow members read the run's directory through immutable membership and keep no copy. Runtime records carry the resolved directory only as a projection for their consumers, and session resource identities such as scratch never change the execution directory.
 
 ## ARCH-DIRECTORIES-007: One use-time resolution gives paths their meaning
 

@@ -149,17 +149,14 @@ describe("subagent durable conversation", () => {
       await harness.close()
     }
   })
-  // A build before 2026-10-14 held the child's task in the system prompt, so
-  // its tree has only the assignment. Remove with the restatement after
-  // 2027-04-13.
-  it("restates the task once when a child that an earlier build started resumes", async () => {
+  it("commits the task once when a child that was cut before its task committed resumes", async () => {
     const harness = createDurableHarness(temporaryDirectory("flywheel-subagent-durable-"))
     const reader = asAsyncEventReadSurface(harness.store)
     const writer = asAsyncEventWriter(harness.store)
     const manager = createSessionManager({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, projectionReader: reader, writer })
     await manager.createChat({ id: "root", conversationId: "root-conversation", name: "Root" })
     const authority = createSubagentSessionAuthority({ manager, reader, projectionReader: reader, writer, projectRoot: harness.projectRoot })
-    const earlierBuild = {
+    const cutBeforeTask = {
       ...authority,
       async publish(publication: Parameters<typeof authority.publish>[0]) {
         const published = await authority.publish(publication)
@@ -177,7 +174,7 @@ describe("subagent durable conversation", () => {
     const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: "root-conversation" })
     const tool = createSubagentDispatch(makeDeps({ ...shared, subagentSessions: authority }))
     try {
-      const launched = JSON.parse((await createSubagentDispatch(makeDeps({ ...shared, subagentSessions: earlierBuild })).execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "inspect" }, context)).content)
+      const launched = JSON.parse((await createSubagentDispatch(makeDeps({ ...shared, subagentSessions: cutBeforeTask })).execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "inspect" }, context)).content)
       const opening = attempts[0]!
       if (opening.conversation.kind !== "durable-tree") throw new Error("expected durable context")
       expect(opening.conversation.priorMessages).toEqual([expect.objectContaining({ kind: "user", content: "inspect" })])
@@ -187,8 +184,8 @@ describe("subagent durable conversation", () => {
       }
       const resumed = attempts.at(-1)!
       if (resumed.conversation.kind !== "durable-tree") throw new Error("expected durable context")
-      const restatements = resumed.conversation.priorMessages.filter((message) => message.kind === "user" && message.origin === "system" && typeof message.content === "string" && message.content.startsWith("Your task follows."))
-      expect(restatements).toEqual([{ kind: "user", origin: "system", content: expect.stringContaining("# Delegated Subtask") }])
+      const tasks = resumed.conversation.priorMessages.filter((message) => message.kind === "user" && message.origin === "system" && typeof message.content === "string" && message.content.includes("# Delegated Subtask"))
+      expect(tasks).toHaveLength(1)
       await liveChildRun(reader, launched.session_id)!.child.interrupt("person")
     } finally {
       await authority.settleReconciliation()

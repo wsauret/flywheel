@@ -122,14 +122,13 @@ describe("SessionMetadataStore", () => {
       conversationId: "tree-key-1",
     });
 
-    await store.updateChatMetadata(id, { providerConversationId: "provider-1", seedContext: "seed" });
+    await store.updateChatMetadata(id, { providerConversationId: "provider-1" });
 
     const read = await store.readOrThrow(id);
     expect(read.kind).toBe("chat");
     if (read.kind !== "chat") throw new Error("expected chat");
     expect(read.conversationId).toBe("tree-key-1");
     expect(read.providerConversationId).toBe("provider-1");
-    expect(read.seedContext).toBe("seed");
     const childId = await store.create({
       ...minimalSession(), kind: "subagent", command: "subagent",
       launchedFrom: { parentSessionId: id, conversationId: "tree-key-1", toolUseId: "dispatch" },

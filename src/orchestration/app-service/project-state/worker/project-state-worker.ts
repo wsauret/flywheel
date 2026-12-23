@@ -219,15 +219,6 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
       const result = await ports.appendWriteItem({ sessionId, events: [], sessionContentNodes: nodes })
       if (result.kind !== "stored") throw new Error("Historical evidence staging conflicted")
     },
-    swapInFlight: async (sessionId, kind, key, expectedRaw, payload) => {
-      try {
-        const result = await ports.appendWriteItem({ sessionId, events: [], inFlight: [{ op: "swap", kind, key, expectedRaw, payload }] })
-        return result.kind === "stored"
-      } catch (error) {
-        if (error instanceof InFlightSwapConflictError) return false
-        throw error
-      }
-    },
   })
   let storedNotifications = Promise.resolve()
   const log = Log.create({ service: "project-state-worker" })
@@ -343,7 +334,7 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
         case "facts.latest-by-types":
           return { kind: "fact-list", facts: await recovery.reader.readLatestByAggregateAndTypes(operation.aggregateId, operation.types) }
         case "in-flight.read":
-          return { kind: "in-flight", records: await recovery.reader.readInFlight(operation.sessionId, operation.kinds, operation.keyPrefix) }
+          return { kind: "in-flight", records: reader.readInFlight(operation.sessionId, operation.kinds, operation.keyPrefix) }
         case "in-flight.sessions":
           return { kind: "session-ids", sessionIds: reader.sessionsWithInFlight(operation.inFlightKind) }
         case "in-flight.profile":

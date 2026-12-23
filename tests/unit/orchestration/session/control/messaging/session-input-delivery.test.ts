@@ -23,7 +23,7 @@ afterEach(() => {
 })
 
 function fromSession(sessionId: string, hop = 0, toolUseId = "call-1"): SessionInputProducer {
-  return { kind: "session", sessionId, conversationId: `${sessionId}-conversation`, toolUseId, hop }
+  return { kind: "session", sessionId, conversationId: `${sessionId}-conversation`, toolUseId, hop, envelope: { name: sessionId, relation: "parent", waits: false } }
 }
 
 describe("messageDisposition", () => {
@@ -320,7 +320,7 @@ describe("deliverSessionInput", () => {
     const session = await manager.read(member)
     if (session?.kind !== "workflow-agent") throw new Error("Expected an agent member")
     const child = await publishTestSubagent(manager, root, "child", parent, "parent-conversation")
-    const producer: SessionInputProducer = { kind: "session", sessionId: member, conversationId: session.conversationId, toolUseId: "call-1", hop: 0 }
+    const producer: SessionInputProducer = { kind: "session", sessionId: member, conversationId: session.conversationId, toolUseId: "call-1", hop: 0, envelope: { name: "Agent", relation: "other", waits: false } }
     await holdQueuedUserInput(writer, child, { target: "conversation", conversationId: "child-conversation" }, { text: "workflow asks", producer })
     await finalizeTestSessionDeletion(manager, child)
     expect(await readConversationBackgroundNotifications(reader, member, session.conversationId)).toMatchObject([{ text: expect.stringContaining("workflow asks") }])

@@ -571,9 +571,8 @@ export class ConversationTreeStorage {
   /** Records the correction that the history owner plans for this
    *  conversation's stored damage (ARCH-SUBSTRATE-048), guarded on the state
    *  it planned from, so a racing append replans. Returns the plan that
-   *  committed, or the clean or unclassified plan that recorded nothing. */
-  /** Records the corrections that the history needs. `checkedThrough` is the
-   *  position through which a correction pass already checked the history,
+   *  committed, or the clean or unclassified plan that recorded nothing.
+   *  `checkedThrough` is the position through which a correction pass already checked the history,
    *  so only the exchanges of later entries are read. */
   correctHistory(checkedThrough = 0): Promise<ConversationCorrectionPlan> {
     return recoverProjectionPages(async () => {
@@ -582,7 +581,7 @@ export class ConversationTreeStorage {
         await this.refresh()
         const plan = planConversationCorrection(this.state, checkedThrough)
         if (plan.kind !== "correct") return plan
-        const result = await this.appendGuardedFacts(plan.corrections.map((correction) => conversationCorrectionFact(this.conversationId, correction)), expectedSeq)
+        const result = await this.appendGuardedFacts([conversationCorrectionFact(this.conversationId, plan.correction)], expectedSeq)
         if (result.kind === "conflict") continue
         for (const event of result.events) this.state = await this.projection.apply(event)
         return plan

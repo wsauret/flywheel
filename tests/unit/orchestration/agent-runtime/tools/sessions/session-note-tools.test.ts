@@ -1,19 +1,16 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NO_MODULE_RUNTIMES } from "../../../../../../src/infra/definitions/modules/module-runtime.js";
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js";
 import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { createConversationCheckpointOwner, emptyConversationCheckpoint, readConversationCheckpoint, readInheritedCheckpointIntent, renderConversationCheckpoint } from "../../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js";
-import { importLegacyCheckpointNotes } from "../../../../../../src/orchestration/session/conversation-records/checkpoint-note-conversion.js";
 import { planToolExposure } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import { testKernelToolDeps, admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { prepareToolCall, executePreparedTool } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
 import { makeContext } from "../_fixtures.js";
 import { promptCapabilities } from "../../../../../helpers/prompt-capabilities.js";
-import { resolveConversationResources } from "../../../../../../src/orchestration/session/conversation-records/conversation-resources.js";
 import { ConversationTreeStorage } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-storage.js";
 import { ConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree.js";
 
@@ -244,17 +241,12 @@ describe("conversation checkpoint tools", () => {
     ]);
     storage.dispose();
   });
-  it("imports every legacy Markdown file verbatim once, even above the write limit", async () => {
-    const { root, reader, writer, owner, plan } = fixture();
-    const notes = resolveConversationResources(join(root, "session"), "conversation").notesDirectory!;
-    mkdirSync(join(notes, "nested"), { recursive: true });
+  it("pages a stored checkpoint above the write limit byte-exact, and lets only a write that shrinks it through", async () => {
+    const { root, writer, owner, plan } = fixture();
     const first = "\uFEFF# Original\n\nDo not change  spaces.\r\n";
-    const second = `${"\0é\u{1D11E}".repeat(6_000)}unique middle${"x".repeat(30_000)}`;
-    writeFileSync(join(notes, "one.md"), first);
-    writeFileSync(join(notes, "nested", "two.md"), second);
-    await importLegacyCheckpointNotes(reader, writer, { kind: "session", sessionId: "session" }, "conversation", notes);
-    const imported = `## nested/two.md\n\n${second}\n\n## one.md\n\n${first}`;
-    expect((await owner.read())?.workingNotes).toBe(imported);
+    const stored = `${"\0é\u{1D11E}".repeat(6_000)}unique middle${"x".repeat(30_000)}\n\n${first}`;
+    await writer.record({ type: "conversation.checkpoint.updated", version: 1, actor: "flywheel", payload: { conversationId: "conversation", checkpoint: { ...emptyConversationCheckpoint(), workingNotes: stored } } });
+    expect((await owner.read())?.workingNotes).toBe(stored);
     const tools = (await plan()).tools;
     const context = makeContext({ executionCwd: root, capabilities: promptCapabilities([]) });
     const read = (input: { [key: string]: unknown }) => executePreparedTool(prepareToolCall({ id: "read", name: "checkpoint_read", input }, tools, admitEveryTool), context);
@@ -262,7 +254,7 @@ describe("conversation checkpoint tools", () => {
     expect(overview.outcome).toBe("ok");
     if (typeof overview.content !== "string") throw new Error("expected a text checkpoint overview");
     expect(overview.content).toContain('checkpoint_read({ "section": "workingNotes", "offset": 0 })');
-    expect(overview.content).toContain(`${Buffer.byteLength(imported, "utf8")} bytes`);
+    expect(overview.content).toContain(`${Buffer.byteLength(stored, "utf8")} bytes`);
     expect(overview.content).not.toContain("unique middle");
     expect(Buffer.byteLength(overview.content, "utf8")).toBeLessThan(30_000);
     let recovered = "";
@@ -278,16 +270,11 @@ describe("conversation checkpoint tools", () => {
       recovered += page.content;
       offset = page.nextOffset;
     }
-    expect(recovered).toBe(imported);
-    expect(recovered).toContain("unique middle");
+    expect(recovered).toBe(stored);
     expect((await read({ section: "workingNotes", offset: -1 })).outcome).toBe("error");
-    expect(readFileSync(join(notes, "one.md"), "utf8")).toBe(first);
-    writeFileSync(join(notes, "one.md"), "changed old file");
-    await importLegacyCheckpointNotes(reader, writer, { kind: "session", sessionId: "session" }, "conversation", notes);
-    expect((await owner.read())?.workingNotes).toContain(first);
     // A write that grows the oversized part is refused, one that shrinks it succeeds, and the other part stays writable.
     await expect(owner.replace("nextStep", "too large until curated")).rejects.toThrow(/Cut at least 23 bytes from this write\. Sections of the working state, largest first: workingNotes [\d,]+, nextStep 36, /);
-    await owner.replace("workingNotes", imported.replace("unique middle", ""));
+    await owner.replace("workingNotes", stored.replace("unique middle", ""));
     await owner.replace("designIntent", "Writable while the working state is over its limit.");
     await owner.replace("workingNotes", first);
     expect((await owner.read())?.workingNotes).toBe(first);

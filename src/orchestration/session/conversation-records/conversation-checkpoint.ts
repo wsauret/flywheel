@@ -178,9 +178,9 @@ const shownTo = (checkpoint: ConversationCheckpoint, has: CapabilityCheck) => (s
 
 /** Renders the agent's own checkpoint for it, with the capabilities `has`, within `maxBytes` when the reader's output
  *  has a cap. The design intent is always whole; the decisions show the newest that fit the intent limit and name how
- *  to read the older ones (ARCH-CONTEXT-027). While the shown working state is over its limit, such as an imported
- *  legacy note, or the rendering would not fit `maxBytes`, working sections become size and read pointers, largest
- *  first, each only when its pointer is shorter. */
+ *  to read the older ones (ARCH-CONTEXT-027). While the shown working state is over its limit, or the rendering would
+ *  not fit `maxBytes`, working sections become size and read pointers, largest first, each only when its pointer is
+ *  shorter. */
 export function renderConversationCheckpoint(checkpoint: ConversationCheckpoint, has: CapabilityCheck, maxBytes = Number.POSITIVE_INFINITY): string {
   const designIntent = SECTION_RENDERERS.designIntent(checkpoint);
   const entries = checkpoint.decisions.map(renderDecision);
@@ -206,7 +206,7 @@ export function renderWholeConversationCheckpoint(checkpoint: ConversationCheckp
 }
 
 /** Refuses a write that grows the part it changes and leaves it over that part's limit (ARCH-SESSIONS-008). A part that
- *  is already over its limit, such as an imported legacy note, a fork, or decisions that outgrew the intent limit,
+ *  is already over its limit, such as a fork or decisions that outgrew the intent limit,
  *  accepts every write that does not grow it, and the other part stays writable. The bytes to cut are the smallest cut
  *  that lets the write succeed. */
 function refuseGrowthOverLimit(before: ConversationCheckpoint, checkpoint: ConversationCheckpoint, section: CheckpointSection): void {

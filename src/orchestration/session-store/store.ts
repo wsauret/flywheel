@@ -146,7 +146,6 @@ export function createSessionStore(runtime: EventStoreRuntime, projectionReader:
       billedCost: opts.initialBilledCost ?? 0,
       contextPercent: opts.contextPercent ?? 0,
       providerConversationId: opts.providerConversationId,
-      seedContext: opts.seedContext,
     }
     const entry: ConversationSessionEntry = opts.kind === "workflow-agent"
       ? { ...base, kind: "workflow-agent", workflowId: opts.workflowId, operations: null }

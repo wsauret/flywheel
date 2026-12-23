@@ -84,13 +84,12 @@ describe("session view loading", () => {
     expect(view.contextPercent).toBe(1)
   })
 
-  it("returns no view before a chat exists or before its first user turn, then loads seed context and duration", async () => {
+  it("returns no view before a chat exists or before its first user turn, then loads its duration", async () => {
     const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store: reader })
     const conversationId = "conv-1"
     const sessionId = "chat-1"
     expect(await loadView(sessionId)).toBeNull()
     await manager.createChat({ id: sessionId, conversationId, initialState: "inactive" })
-    await manager.updateChatMetadata(sessionId, { seedContext: "Workflow summary" })
     expect(await loadView(sessionId)).toBeNull()
 
     const tree = await openExistingTree({ conversationId, sessionId, store: reader })
@@ -110,7 +109,6 @@ describe("session view loading", () => {
     expect(view?.kind).toBe("chat")
     if (view?.kind !== "chat") throw new Error("expected chat view")
     expect(view.conversationId).toBe(conversationId)
-    expect(view.seedContext).toBe("Workflow summary")
     // The chat loads because its tree has a user turn; the view carries no blocks.
     expect(view.outputBlocks).toEqual([])
     expect(view.activity).toBe("absent")

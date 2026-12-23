@@ -4,10 +4,9 @@ import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/inf
 import { createConversationTreeWriter } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-writer";
 import { createConversationTree, tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle";
 import type { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree";
-import { recoverFinalizedToolResultCheckpoints, retireLegacyFinalizedToolResultCheckpoints } from "../../../../src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint";
+import { recoverFinalizedToolResultCheckpoints } from "../../../../src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint";
 import { buildMutationEvidence, buildMutationFileEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-evidence";
 import { hydrateToolContentFact } from "../../../../src/infra/substrate/store/tool-content-hydration";
-import { buildMutationDiff } from "../../../../src/infra/substrate/file-mutations/mutation-diff";
 import { retireRecordedFinalizedToolResultCheckpointPage } from "../../../../src/orchestration/workspace-state/migrations/finalized-tool-result-checkpoints";
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
 import { planStoredImage } from "../../../../src/infra/substrate/stored-images";
@@ -104,7 +103,7 @@ describe("finalized tool result checkpoint recovery", () => {
     await writer.flushSavePoint(new Set(["current"]));
     ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:current`, {
       version: 2, conversationId: ctx.conversationId, toolUseId: "current", toolName: "read",
-      budgetExempt: true, registrationOrdinal: 0, content: [{ type: "text", text: "recovered output" }], outcome: "ok",
+      budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "recovered output" }], outcome: "ok",
     });
     ctx.store.append({
       aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "tool.result.recorded",
@@ -134,7 +133,7 @@ describe("finalized tool result checkpoint recovery", () => {
     ctx.store.stageSessionContentNodes(ctx.sessionId, planned.nodes);
     ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:current`, {
       version: 3, conversationId: ctx.conversationId, toolUseId: "current", toolName: "read",
-      budgetExempt: true, registrationOrdinal: 0, content: [{ type: "text", text: "shot" }, planned.stored], outcome: "ok",
+      budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "shot" }, planned.stored], outcome: "ok",
     });
     const resumed = await attachingProcess();
     try {
@@ -162,7 +161,7 @@ describe("finalized tool result checkpoint recovery", () => {
     for (const toolUseId of ["recorded", "unrecorded", "unknown-result", "missing-output", "nested"]) {
       ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:${toolUseId}`, {
         version: 2, conversationId: ctx.conversationId, toolUseId, toolName: "read",
-        budgetExempt: true, registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",
+        budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",
         ...(toolUseId === "missing-output" ? { executionOutputTail: "evidence" } : {}),
         ...(toolUseId === "nested" ? { parentToolUseId: "parent" } : {}),
       });
@@ -195,39 +194,6 @@ describe("finalized tool result checkpoint recovery", () => {
     expect(retireRecordedFinalizedToolResultCheckpointPage(resolveEventStoreDbFile(ctx.baseDir)).retired).toBe(0);
   });
 
-  it("retires completed bare-key historical cells without discarding incomplete or unknown cells", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("read"));
-    writer.beginTurn();
-    await writer.enqueueMessage(assistantToolUseMessage("recorded", "missing-output"));
-    await writer.enqueueMessage(toolResultMessage("recorded", "output"));
-    await writer.enqueueMessage(toolResultMessage("missing-output", "output"));
-    await writer.flushSavePoint();
-    for (const toolUseId of ["recorded", "unrecorded", "missing-output"]) {
-      ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", toolUseId, {
-        toolUseId, content: [{ type: "text", text: "output" }], outcome: "ok",
-        ...(toolUseId === "missing-output" ? { executionOutputTail: "tail" } : {}),
-      });
-      ctx.store.append({
-        aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "tool.result.recorded",
-        version: 1, actor: "flywheel", timestamp: Date.now(), payload: { toolUseId, outcome: "ok" },
-      });
-    }
-    ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", "unknown", { version: 999 });
-    await recoverFinalizedToolResultCheckpoints({
-      conversationId: ctx.conversationId, sessionId: ctx.sessionId,
-      store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree,
-    });
-    expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result").map(row => row.key))
-      .toEqual(["recorded", "unrecorded", "missing-output", "unknown"]);
-    await retireLegacyFinalizedToolResultCheckpoints({
-      sessionId: ctx.sessionId, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
-      conversationIds: new Set([ctx.conversationId]),
-      openConversation: () => attachingProcess(),
-    });
-    expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result").map(row => row.key)).toEqual(["unrecorded", "missing-output", "unknown"]);
-  });
-
   it("commits bounded pages and completes a pass restarted after withdrawal", async () => {
     const writer = createConversationTreeWriter({ tree });
     await writer.commitUserTurn(userMessage("read"));
@@ -239,7 +205,7 @@ describe("finalized tool result checkpoint recovery", () => {
       const toolUseId = `nested-${index}`;
       ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:${toolUseId}`, {
         version: 2, conversationId: ctx.conversationId, toolUseId, parentToolUseId: "parent", toolName: "read",
-        budgetExempt: true, registrationOrdinal: index, content: [{ type: "text", text: "output" }], outcome: "ok",
+        budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: index, content: [{ type: "text", text: "output" }], outcome: "ok",
       });
       ctx.store.append({
         aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "tool.result.recorded",
@@ -274,7 +240,7 @@ describe("finalized tool result checkpoint recovery", () => {
         await writer.flushSavePoint();
         ctx.store.putInFlight(sessionId, "finalized-tool-result", `${conversationId}:recorded`, {
           version: 2, conversationId, toolUseId: "recorded", toolName: "read",
-          budgetExempt: true, registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",
+          budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",
         });
         ctx.store.append({
           aggregateId: `session:${sessionId}`, sessionId, type: "tool.result.recorded",
@@ -319,7 +285,7 @@ describe("finalized tool result checkpoint recovery", () => {
       const key = `${conversationId}:nested`;
       ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", key, {
         version: 2, conversationId, toolUseId: "nested", parentToolUseId: "parent", toolName: "read",
-        budgetExempt: true, registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",
+        budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",
       });
       ctx.store.append({
         aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "tool.result.recorded",
@@ -337,35 +303,6 @@ describe("finalized tool result checkpoint recovery", () => {
     }
   });
 
-  it("converts an unversioned finalized result before the current result mapper runs", async () => {
-    const mutation = buildMutationDiff([{ path: "old.ts", before: { kind: "text", text: "old\n" }, after: { kind: "text", text: "new\n" } }]);
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("change the file"));
-    writer.beginTurn();
-    writer.enqueueMessage(assistantToolUseMessage("current"));
-    await writer.flushSavePoint(new Set(["current"]));
-    ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:current`, {
-      conversationId: ctx.conversationId, toolUseId: "current", toolName: "edit",
-      registrationOrdinal: 0, budgetExempt: false, content: [{ type: "text", text: "changed" }],
-      outcome: "interrupted", details: { mutation }, executionOutputTail: "partial output",
-    });
-    const resumed = await attachingProcess();
-    await recoverFinalizedToolResultCheckpoints({
-      conversationId: ctx.conversationId, sessionId: ctx.sessionId,
-      store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree: resumed,
-    });
-    expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result")).toEqual([]);
-    const result = ctx.store.read({ types: ["tool.result.recorded"] })[0];
-    const output = ctx.store.read({ types: ["tool.execution_output.recorded"] })[0];
-    expect(result).toMatchObject({ version: 3, payload: { outcome: "interrupted", details: { mutationEvidence: { retainedFiles: 1 } } } });
-    expect(output).toMatchObject({ version: 3, payload: { output: "partial output", mutationEvidence: { retainedFiles: 1 } } });
-    expect(result?.payload.details).not.toHaveProperty("mutation");
-    const messages = (await resumed.getBranch()).filter(entry => entry.kind === "message" && entry.message.kind === "toolResult");
-    expect(messages).toHaveLength(1);
-    expect(JSON.stringify(messages)).toContain("changed");
-    expect(JSON.stringify(messages)).not.toContain("mutationEvidence");
-    expect(JSON.stringify(messages)).not.toContain("unifiedDiff");
-  });
   it.each(["ok", "error", "interrupted"] as const)("recovers %s reference evidence without putting display patches in provider history", async outcome => {
       const stage = async (nodes: Parameters<typeof ctx.store.stageSessionContentNodes>[1]) => {
         ctx.store.stageSessionContentNodes(ctx.sessionId, nodes);
@@ -389,7 +326,7 @@ describe("finalized tool result checkpoint recovery", () => {
       ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:current`, {
         version: 2,
         conversationId: ctx.conversationId,
-        toolUseId: "current", toolName: "edit", registrationOrdinal: 0, budgetExempt: false,
+        toolUseId: "current", toolName: "edit", registrationOrdinal: 0, budgetExempt: false, turnBudgetChars: 200_000,
         content: [{ type: "text", text: "Changed the file" }],
         outcome, details,
         executionOutputTail: "process output\n".repeat(300),
@@ -425,12 +362,7 @@ describe("finalized tool result checkpoint recovery", () => {
       expect(JSON.stringify(results)).not.toContain("unifiedDiff");
   });
 
-  it.each([
-    ["the recorded bound", { turnBudgetChars: 30_000 }, ["first"]],
-    // A cell written before 2026-10-27 records the window: a 20,000-token window has a 24,000-character share.
-    ["the window of a cell written before the bound was recorded", { contextWindowTokens: 20_000 }, ["first"]],
-    ["a cell that records neither, under the default share", {}, []],
-  ])("replays %s over the recovered batch", async (_case, bound, persisted) => {
+  it("replays the recorded bound over the recovered batch", async () => {
     const writer = createConversationTreeWriter({ tree });
     await writer.commitUserTurn(userMessage("run both"));
     writer.beginTurn();
@@ -438,7 +370,7 @@ describe("finalized tool result checkpoint recovery", () => {
     await writer.flushSavePoint(new Set(["first", "second"]));
     for (const [index, toolUseId] of ["first", "second"].entries()) {
       ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:${toolUseId}`, {
-        version: 2, conversationId: ctx.conversationId, toolUseId, toolName: "bash", budgetExempt: false, ...bound,
+        version: 2, conversationId: ctx.conversationId, toolUseId, toolName: "bash", budgetExempt: false, turnBudgetChars: 30_000,
         registrationOrdinal: index, content: [{ type: "text", text: `${toolUseId}\n${"x".repeat(index === 0 ? 21_000 : 20_000)}` }], outcome: "ok",
       });
     }
@@ -449,7 +381,7 @@ describe("finalized tool result checkpoint recovery", () => {
         store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree: resumed,
       });
       const results = (await resumed.getBranch()).flatMap((entry) => entry.kind === "message" && entry.message.kind === "toolResult" ? [entry.message] : []);
-      expect(results.filter((message) => JSON.stringify(message.content).includes("<persisted-output>")).map((message) => message.toolUseId)).toEqual(persisted);
+      expect(results.filter((message) => JSON.stringify(message.content).includes("<persisted-output>")).map((message) => message.toolUseId)).toEqual(["first"]);
     } finally {
       resumed.dispose();
     }
@@ -462,19 +394,23 @@ describe("finalized tool result checkpoint recovery", () => {
     writer.enqueueMessage(assistantToolUseMessage("current"));
     await writer.flushSavePoint(new Set(["current"]));
     ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:stale`, {
+      version: 2,
       conversationId: ctx.conversationId,
       toolUseId: "stale",
       toolName: "read_old",
       budgetExempt: true,
+      turnBudgetChars: 200_000,
       registrationOrdinal: 0,
       content: [{ type: "text", text: "stale output" }],
       outcome: "ok",
     });
     ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:current`, {
+      version: 2,
       conversationId: ctx.conversationId,
       toolUseId: "current",
       toolName: "read_current",
       budgetExempt: true,
+      turnBudgetChars: 200_000,
       registrationOrdinal: 1,
       content: [{ type: "text", text: "current output" }],
       outcome: "ok",
@@ -484,7 +420,7 @@ describe("finalized tool result checkpoint recovery", () => {
     const base = asAsyncEventReadSurface(ctx.store);
     ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", "other:untouched", {
       version: 2, conversationId: "other", toolUseId: "untouched", toolName: "read",
-      budgetExempt: true, registrationOrdinal: 0, content: [{ type: "text", text: "other output" }], outcome: "ok",
+      budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "other output" }], outcome: "ok",
     });
     const readKeys: string[][] = [];
     const reader = {

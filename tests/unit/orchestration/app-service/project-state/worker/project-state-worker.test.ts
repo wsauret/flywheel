@@ -435,7 +435,7 @@ describe("project state read and write boundary", () => {
     expect(store.read({}).map((event) => event.position)).toEqual([live.position])
     const checkpoint = {
       version: 2, conversationId: "c", toolUseId: "nested", parentToolUseId: "parent", toolName: "read",
-      budgetExempt: true, registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",
+      budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",
     }
     store.putInFlight("s", "finalized-tool-result", "c:nested", checkpoint)
     store.append({ ...fact(), actor: "flywheel", type: "tool.result.recorded", payload: { toolUseId: "nested", outcome: "ok" } })

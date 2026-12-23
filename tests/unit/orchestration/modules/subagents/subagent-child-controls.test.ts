@@ -170,8 +170,8 @@ describe("durable child controls", () => {
     await holdQueuedBackgroundNotification(writer, childSessionId, childConversationId, "a notice for the child", "notice-1");
     const conversation = { target: "conversation" as const, conversationId: childConversationId };
     await holdQueuedUserInput(writer, childSessionId, conversation, "the person's note");
-    await holdQueuedUserInput(writer, childSessionId, conversation, { text: "the parent's question", producer: { kind: "session", sessionId: parentSessionId, conversationId: parentConversationId, toolUseId: "ask-1", hop: 0 } });
-    await holdQueuedUserInput(writer, childSessionId, conversation, { text: "the sibling's question", producer: { kind: "session", sessionId: sibling, conversationId: "sibling-conversation", toolUseId: "ask-2", hop: 0 } });
+    await holdQueuedUserInput(writer, childSessionId, conversation, { text: "the parent's question", producer: { kind: "session", sessionId: parentSessionId, conversationId: parentConversationId, toolUseId: "ask-1", hop: 0, envelope: { name: "Parent", relation: "parent", waits: false } } });
+    await holdQueuedUserInput(writer, childSessionId, conversation, { text: "the sibling's question", producer: { kind: "session", sessionId: sibling, conversationId: "sibling-conversation", toolUseId: "ask-2", hop: 0, envelope: { name: "Sibling", relation: "sibling", waits: false } } });
 
     const answer = await stopSubagentSession({
       eventStore: asAsyncEventReadSurface(store),
@@ -218,8 +218,8 @@ describe("durable child controls", () => {
     const sibling = await manager.createChat({ name: "Sibling" });
     const writer = asAsyncEventWriter(store);
     const conversation = { target: "conversation" as const, conversationId: childConversationId };
-    await holdQueuedUserInput(writer, childSessionId, conversation, { text: "the parent's question", producer: { kind: "session", sessionId: parentSessionId, conversationId: parentConversationId, toolUseId: "ask-1", hop: 0 } });
-    await holdQueuedUserInput(writer, childSessionId, conversation, { text: "the sibling's question", producer: { kind: "session", sessionId: sibling, conversationId: "sibling-conversation", toolUseId: "ask-2", hop: 0 } });
+    await holdQueuedUserInput(writer, childSessionId, conversation, { text: "the parent's question", producer: { kind: "session", sessionId: parentSessionId, conversationId: parentConversationId, toolUseId: "ask-1", hop: 0, envelope: { name: "Parent", relation: "parent", waits: false } } });
+    await holdQueuedUserInput(writer, childSessionId, conversation, { text: "the sibling's question", producer: { kind: "session", sessionId: sibling, conversationId: "sibling-conversation", toolUseId: "ask-2", hop: 0, envelope: { name: "Sibling", relation: "sibling", waits: false } } });
 
     // The kind owner's settlement, then the kernel's tombstone, as a person's delete runs them.
     await settleDeletedSubagent({
@@ -270,7 +270,7 @@ async function dispatchChild(harness: SubagentChildHarness): Promise<{ parent: s
 }
 
 function fromSession(sessionId: string, conversationId: string, toolUseId: string): SessionInputProducer {
-  return { kind: "session", sessionId, conversationId, toolUseId, hop: 0 };
+  return { kind: "session", sessionId, conversationId, toolUseId, hop: 0, envelope: { name: sessionId, relation: "other", waits: false } };
 }
 
 function drained(options: AgentOptions): AgentLoopInput[] {

@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
-import { asAsyncEventWriter, type InFlightRecord } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import {
@@ -18,14 +18,9 @@ afterEach(() => {
   for (const close of closers.splice(0)) close()
 })
 
-function row(kind: string, key = "run"): InFlightRecord {
-  return { kind, key, payload: { state: "running" }, raw: "{\"state\":\"running\"}" }
-}
-
-// The in-flight kinds that released runners hold their work under: a reopened
+// The in-flight kind that released runners hold their work under: a reopened
 // runner must still read these exact rows.
 const EXPERIMENT_OPERATION_KIND = "experiment.operation"
-const EXPERIMENT_GIT_SETTLEMENT_KIND = "experiment.git_settlement"
 const experimentInterruptionMessage = "Experiment work was interrupted with an unresolved operation. Inspect the experiment worktree, then run /experiment clear discard to discard the operation and leave the worktree as it is. The runtime will not rerun, revert, commit, or discard it by itself."
 
 type PendingExperimentResult = Parameters<ExperimentOperation["measured"]>[0]
@@ -33,17 +28,6 @@ type PendingExperimentResult = Parameters<ExperimentOperation["measured"]>[0]
 const unexpectedRecord = async () => { throw new Error("unexpected experiment fact") }
 const admit = (command = "measure") => async () => ({ command })
 const result = (latency: number): PendingExperimentResult => ({ status: "passed", metrics: { latency }, durationMs: 10, measuredTree: "tree", resultTree: "tree" })
-
-test("legacy Git settlement evidence also blocks a rebuilt owner", async () => {
-  const owner = createExperimentOperation({
-    dropInFlight: async () => {},
-    listInFlight: async () => [row(EXPERIMENT_GIT_SETTLEMENT_KIND, "0:1")],
-    putInFlight: async () => {},
-    record: unexpectedRecord,
-  })
-
-  expect(await owner.blocker()).toBe(experimentInterruptionMessage)
-})
 
 test("one owner writes its hold before running, holds one result, and refuses work that is not idle", async () => {
   const writes: Array<{ kind: string; key: string; payload: unknown }> = []

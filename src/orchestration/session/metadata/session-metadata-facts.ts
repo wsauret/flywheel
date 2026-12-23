@@ -61,7 +61,6 @@ const SessionChatMetadataUpdatedSchema = defineFact({
   actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
     providerConversationId: Schema.optionalKey(Schema.String),
-    seedContext: Schema.optionalKey(Schema.String),
     lastUpdated: DateTimeStringSchema,
   }),
 })

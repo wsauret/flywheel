@@ -15,11 +15,13 @@ export function human(id: string, parentId: string | null = null): ConversationE
 export function entries(position: number, values: readonly unknown[], conversationId = "c") {
   return row(position, "chat.entries.appended", { conversationId, entries: values }, 3, `conversation:${conversationId}`)
 }
+const access = { kind: "posix", mode: 0o644 }
 export function mutation(position: number, requestId: string) {
   return row(position, "file.changed", {
     mutationId: `m-${position}`, operationId: `op-${position}`, origin: { kind: "tool_call", toolUseId: `tool-${position}`, modelRequestId: requestId },
     path: "/root/a", displayPath: "a", changeKind: "created", before: null, after: { bytes: 1, sha256: "a".repeat(64), preview: "a" },
-  }, 3)
+    beforeAccess: null, afterAccess: access,
+  }, 4)
 }
 /** Deterministic endpoint digests: equal text yields equal bytes and sha256. */
 export function digest(text: string) {
@@ -32,6 +34,8 @@ export function edit(position: number, path: string, before: string | null, afte
   event.payload.changeKind = before === null ? "created" : after === null ? "deleted" : "modified"
   event.payload.before = before === null ? null : digest(before)
   event.payload.after = after === null ? null : digest(after)
+  event.payload.beforeAccess = before === null ? null : access
+  event.payload.afterAccess = after === null ? null : access
   return event
 }
 export function fixture(initial: StoredFact[]) {

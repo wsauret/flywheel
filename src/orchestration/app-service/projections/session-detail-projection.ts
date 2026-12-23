@@ -272,7 +272,6 @@ function projectLiveHistorySessionView(
       ...base,
       conversationId: view.conversationId,
       ...(view.providerConversationId !== undefined ? { providerConversationId: view.providerConversationId } : {}),
-      ...(view.seedContext !== undefined ? { seedContext: view.seedContext } : {}),
     }
     return view.kind === "chat"
       ? { ...conversation, kind: "chat", row: completeRow(projectSessionView(view, executionCwd, evidence).row) }
@@ -376,7 +375,6 @@ async function projectDurableHistorySessionView(sessionId: string, session: Excl
       ...base,
       conversationId: session.conversationId,
       ...(session.providerConversationId !== undefined ? { providerConversationId: session.providerConversationId } : {}),
-      ...(session.seedContext !== undefined ? { seedContext: session.seedContext } : {}),
     }
     const { kind: _kind, workflowMembership: _membership, ...catalog } = catalogSource
     return session.kind === "chat"

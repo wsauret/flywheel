@@ -153,8 +153,6 @@ describe("explicit human input provenance", () => {
     await controller.commitUserTurn("initial request");
     await controller.holdQueuedUserInput({ text: "held human", attachments: [{ marker: "image", mediaType: "image/png", data: "abc" }], submissionIds: ["held-1"] });
     ctx.store.putInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND, "old-held", { conversationId: ctx.conversationId, text: "old held input" });
-    // A cell held before attachments had their name spelled the field `images`.
-    ctx.store.putInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND, "old-image", { conversationId: ctx.conversationId, text: "old image", images: [{ marker: "[Image #1]", mediaType: "image/png", data: "old" }] });
     await controller.dispose();
     controller = createConversationTreeWriterController({
       conversationId: ctx.conversationId, sessionId: ctx.sessionId,
@@ -167,7 +165,6 @@ describe("explicit human input provenance", () => {
       { type: "text", text: "held human" }, { type: "image", mediaType: "image/png", data: "abc" },
     ] });
     expect(messages).toContainEqual({ kind: "user", content: "old held input" });
-    expect(messages).toContainEqual({ kind: "user", content: [{ type: "text", text: "old image" }, { type: "image", mediaType: "image/png", data: "old" }] });
     expect(ctx.store.readInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toEqual([]);
   });
 
@@ -198,18 +195,17 @@ describe("explicit human input provenance", () => {
     expect(ctx.store.readInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toEqual([]);
   });
 
-  test("a stored parent-agent entry and a held parent-agent cell read as the session producer with hop 0", async () => {
+  test("a stored parent-agent entry reads as the session producer with hop 0", async () => {
     await controller.commitUserTurn("initial request");
     const leaf = await controller.getLeafId();
     await controller.dispose();
-    // The shapes a build before 2026-10-03 wrote for a parent's steering.
+    // The shape a build before 2026-10-03 wrote for a parent's steering.
     const oldProducer = { kind: "parent-agent", parentSessionId: "parent-session", parentConversationId: "parent-conversation", authorizingToolCallId: "tool-old" };
     ctx.store.append({
       aggregateId: `conversation:${ctx.conversationId}`, type: "chat.entries.appended", version: 3, actor: "flywheel",
       sessionId: ctx.sessionId, timestamp: Date.now(),
       payload: { conversationId: ctx.conversationId, entries: [{ id: "old-steer", parentId: leaf, timestamp: new Date().toISOString(), kind: "message", message: { kind: "user", content: "stored steering", producer: oldProducer } }] },
     });
-    ctx.store.putInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND, "old-held", { conversationId: ctx.conversationId, text: "held steering", producer: { ...oldProducer, authorizingToolCallId: "tool-held" } });
     controller = createConversationTreeWriterController({
       conversationId: ctx.conversationId, sessionId: ctx.sessionId,
       projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
@@ -217,17 +213,15 @@ describe("explicit human input provenance", () => {
     });
     await controller.commitUserTurn("resume");
 
-    const converted = { kind: "session" as const, sessionId: "parent-session", conversationId: "parent-conversation", hop: 0 };
-    const messages = await reopenedMessages();
-    expect(messages).toContainEqual({ kind: "user", content: "stored steering", producer: { ...converted, toolUseId: "tool-old" } });
-    expect(messages).toContainEqual({ kind: "user", content: "held steering", producer: { ...converted, toolUseId: "tool-held" } });
+    const converted = { kind: "session" as const, sessionId: "parent-session", conversationId: "parent-conversation", toolUseId: "tool-old", hop: 0 };
+    expect(await reopenedMessages()).toContainEqual({ kind: "user", content: "stored steering", producer: converted });
   });
 
-  test("a stored version 4 session message and a held cell without an envelope read as plain session messages", async () => {
+  test("a stored version 4 session message without an envelope reads as a plain session message", async () => {
     await controller.commitUserTurn("initial request");
     const leaf = await controller.getLeafId();
     await controller.dispose();
-    // The shapes a build before 2026-10-03 wrote for a session message: a
+    // The shape a build before 2026-10-03 wrote for a session message: a
     // session producer with no envelope.
     const producer = { kind: "session" as const, sessionId: "sender-session", conversationId: "sender-conversation", toolUseId: "tool-v4", hop: 1 };
     ctx.store.append({
@@ -235,7 +229,6 @@ describe("explicit human input provenance", () => {
       sessionId: ctx.sessionId, timestamp: Date.now(),
       payload: { conversationId: ctx.conversationId, entries: [{ id: "msg:sender-session:tool-v4", parentId: leaf, timestamp: new Date().toISOString(), kind: "message", message: { kind: "user", content: "stored message", producer } }] },
     });
-    ctx.store.putInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND, "msg:sender-session:tool-held", { conversationId: ctx.conversationId, text: "held message", producer: { ...producer, toolUseId: "tool-held" } });
     controller = createConversationTreeWriterController({
       conversationId: ctx.conversationId, sessionId: ctx.sessionId,
       projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
@@ -243,9 +236,7 @@ describe("explicit human input provenance", () => {
     });
     await controller.commitUserTurn("resume");
 
-    const messages = await reopenedMessages();
-    expect(messages).toContainEqual({ kind: "user", content: "stored message", producer });
-    expect(messages).toContainEqual({ kind: "user", content: "held message", producer: { ...producer, toolUseId: "tool-held" } });
+    expect(await reopenedMessages()).toContainEqual({ kind: "user", content: "stored message", producer });
   });
 
   test("a stored version 5 session message and an assignment without a producer read as they were stored", async () => {

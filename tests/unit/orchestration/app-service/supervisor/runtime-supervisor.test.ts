@@ -203,7 +203,6 @@ describe("RuntimeSupervisor", () => {
           accumulatedActiveMs: 100_000,
           conversationId,
           providerConversationId: "provider-1",
-          seedContext: "seed",
         }),
       },
     })

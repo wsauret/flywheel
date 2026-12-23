@@ -20,7 +20,7 @@ import { FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND } from "../../../../../src/orchest
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
 import {
   QUEUED_USER_INPUT_IN_FLIGHT_KIND, decodeQueuedUserInput, decodeQueuedUserInputCell,
-  holdQueuedUserInput, hydrateHeldAttachments, queuedInputPayload, queuedUserInputPut, readWorkflowQueuedUserInputs,
+  holdQueuedUserInput, hydrateHeldAttachments, queuedUserInputPut, readWorkflowQueuedUserInputs,
 } from "../../../../../src/orchestration/session/conversation/queued-user-inputs"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { createWorkerCallback } from "../../../../../src/orchestration/workflow-host/execution/agent-callback"
@@ -29,7 +29,7 @@ import { createWorkflowAgentInputs } from "../../../../../src/orchestration/work
 import { publishSkillRevision } from "../../../../../src/workflows/skills/skill-schema"
 import type { AttemptRow } from "../../../../../src/workflows/view/types"
 import { initializedWorkflowFacts } from "../../../../helpers/workflow-root-fixtures"
-import { ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND, holdAddressedWorkflowMessage } from "../../../../../src/orchestration/session/conversation/addressed-workflow-messages"
+import { holdAddressedWorkflowMessage } from "../../../../../src/orchestration/session/conversation/addressed-workflow-messages"
 import { queueFactsForState } from "../../../../../src/workflows/view/view-diff"
 import { flattenWorkflowView } from "../../../../../src/workflows/vm/view/view-flatten"
 import { buildWorkflowControlInitializedFact } from "../../../../../src/workflows/control-facts/family"
@@ -539,7 +539,7 @@ test("a message a step did not drain reaches the next step exactly once, and a h
 // A step that resumes keeps its conversation, so its prompt predates every
 // message addressed to its lane since it started. A restart loses the live
 // delivery, so the resumed step takes the held message itself.
-test("a resumed step takes a held message addressed to its lane that its conversation does not hold, once, and a step of another lane never does, also when a build before the agent lexicon held it", async () => {
+test("a resumed step takes a held message addressed to its lane that its conversation does not hold, once, and a step of another lane never does", async () => {
   const reader = asAsyncEventReadSurface(store)
   const control = fourLaneControl()
   const view = flattenWorkflowView(control, wideBindings)
@@ -551,11 +551,7 @@ test("a resumed step takes a held message addressed to its lane that its convers
   }
   const lane = (ordinal: number) => ({ addressedTo: [{ _tag: "item" as const, listNodeId: group, itemNodeId: `${group}:item:${ordinal}`, key: `t${ordinal}` }] as const, leafIds: [], label: `lane t${ordinal}` })
   const parent = { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "send-1", hop: 0, envelope: { name: "Planner", relation: "parent" as const, waits: false } }
-  // A build before the agent lexicon held this cell with a `branch` address.
-  await writer.putInFlight(sessionId, ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND, "msg:parent:send-1", {
-    ...queuedInputPayload({ text: "Keep the old flag names.", producer: parent }),
-    addressedTo: [{ _tag: "branch", groupNodeId: group, branchNodeId: `${group}:item:2`, key: "t2" }],
-  })
+  await holdAddressedWorkflowMessage(writer, sessionId, "msg:parent:send-1", { text: "Keep the old flag names.", producer: parent }, lane(2))
   await holdAddressedWorkflowMessage(writer, sessionId, "for-t3", { text: "Start with the tests." }, lane(3))
   const running = { attemptId: attemptOf(`${group}:item:2:phase:1`), conversationId: "step-t2" }
   const writerFor = (conversationId: string) => createConversationTreeWriterController({ sessionId, conversationId, projectRoot: baseDir, store: reader, projectionReader: reader, writer })

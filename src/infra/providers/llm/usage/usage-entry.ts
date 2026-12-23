@@ -52,7 +52,7 @@ export type UsageEntry = typeof UsageEntrySchema.Type;
 export type MeasuredUsageEntry = typeof MeasuredUsageEntrySchema.Type;
 
 // Remove after 2027-04-30. Entries written before coverage existed: every one held the provider's final report,
-// with numeric cache reads. `model.usage.measured` v5 facts and settlement checkpoints carry this shape.
+// with numeric cache reads. `model.usage.measured` v5 facts carry this shape.
 export const UncoveredUsageEntrySchema = Schema.Struct({
   ...UsageAttemptFields,
   tokens: Schema.Struct({ input: NonNegativeInteger, output: NonNegativeInteger, cacheRead: NonNegativeInteger, cacheWrite: NonNegativeInteger, reasoning: NonNegativeInteger }),

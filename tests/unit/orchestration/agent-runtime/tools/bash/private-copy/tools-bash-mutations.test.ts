@@ -529,44 +529,6 @@ describe("bash tool: mutation commands", () => {
     expect(warnings.filter((warning) => warning.includes("private copy cannot be landed"))).toEqual([expect.stringContaining(`"reason":"${state === "missing" ? "missing" : "unreadable"}"`)]);
   });
 
-  it.each([1, 2, 3] as const)("retains a literal V%i Git-backed copy and its original record even when interrupted", async version => {
-    const root = project([["a.txt", "a\n"]]);
-    let home = "";
-    let originalRecord = "";
-    const run = await runHandedOverMutation(root, (cwd) => fs.writeFileSync(path.join(cwd, "a.txt"), "mine\n"), {
-      crossing: copyHome => {
-        home = copyHome;
-        const { execution: _execution, ...record } = JSON.parse(fs.readFileSync(path.join(home, "copy.json"), "utf8"));
-        originalRecord = JSON.stringify({
-          ...record, version,
-          ...(version === 1 ? { gitDir: undefined, privateGitDir: undefined, commonDir: undefined, workTrees: undefined }
-            : version === 2 ? { gitDir: path.join(root, ".git"), privateGitDir: undefined, commonDir: undefined, workTrees: undefined }
-              : { gitDir: path.join(root, ".git"), privateGitDir: path.join(home, "git"), commonDir: path.join(root, ".git"), workTrees: [root] }),
-        });
-        fs.writeFileSync(path.join(home, "copy.json"), originalRecord);
-      },
-      endedBetween: { kind: "record", record: { version: 1, handedOverAtMs: Date.now(), outcome: { code: 143, signal: "SIGTERM", deadlineExpired: false, endedAtMs: Date.now() } } },
-    });
-    const report = `The runtime moved to a newer build while this command ran in a private copy of the project, and the newer build cannot land that copy, because a build that still landed Git changes took it and its changes cannot be proven to be only the command's own file edits. None of the command's changes were applied to the project. The changed files and the copy's record remain at ${home}. Inspect that copy and apply the changes you need. Run Git commands as separate calls without mutates.`;
-    expect(run.recorded.map(({ output }) => output)).toEqual([report]);
-    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a\n");
-    expect(run.fileChanges).toEqual([]);
-    expect(fs.readFileSync(path.join(home, "copy.json"), "utf8")).toBe(originalRecord);
-    expect(fs.readFileSync(path.join(home, "tree", path.basename(root), "a.txt"), "utf8")).toBe("mine\n");
-  });
-
-  it.each([2, 3] as const)("lands file changes from a literal V%i record explicitly outside Git", async version => {
-    const root = project([["a.txt", "a\n"]]);
-    const run = await runHandedOverMutation(root, cwd => fs.writeFileSync(path.join(cwd, "a.txt"), "mine\n"), {
-      crossing: home => {
-        const { execution: _execution, ...record } = JSON.parse(fs.readFileSync(path.join(home, "copy.json"), "utf8"));
-        fs.writeFileSync(path.join(home, "copy.json"), JSON.stringify({ ...record, version, ...(version === 2 ? { privateGitDir: undefined, commonDir: undefined, workTrees: undefined } : {}) }));
-      },
-    });
-    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("mine\n");
-    expect(run.fileChanges).toHaveLength(1);
-  });
-
   it("lands a background command's mutation at exit, records them against the original call, notifies, then removes the copy, and a watch's last notice reports its landing", async () => {
     const root = project([["a.txt", "a\n"]]);
     const run = await runManagedMutation(root, (cwd) => fs.writeFileSync(path.join(cwd, "a.txt"), "mine\n"), { background: true });

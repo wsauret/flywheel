@@ -1,10 +1,10 @@
 import { Schema } from "effect"
 import { InFlightSwapConflictError } from "../../../infra/substrate/store/event-store-types.js"
-import type { AsyncEventStateReadSurface, InFlightPayload, InFlightRecord, InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, InFlightPayload, InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
 import type { UsageAuthority } from "../../../infra/providers/llm/usage/usage-authority.js"
-import { decodeUsageEntry, migrateUncoveredUsageEntry, UsageEntrySchema } from "../../../infra/providers/llm/usage/usage-entry.js"
+import { decodeUsageEntry, UsageEntrySchema } from "../../../infra/providers/llm/usage/usage-entry.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { isRecord } from "../../../infra/guards/record.js"
+import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import { ProviderRequestIdentitySchema } from "../runtime-facts/provider-request-audit-types.js"
 import type { SessionFactWriter } from "../persistence/session-fact-writer.js"
 import { durableOwnerId, type DurableOwner } from "../../../infra/substrate/facts/durable-owner.js"
@@ -13,10 +13,19 @@ export const USAGE_SETTLEMENT_IN_FLIGHT_KIND = "usage.settlement"
 
 const log = Log.create({ service: "usage-settlement" })
 
+/** A cell that does not decode stays in place and is read again on every recovery, so its warning records once per
+ *  window with a count. */
+const unreadable = coalesceRepeats<{ readonly ownerId: string; readonly attemptId: string }>({
+  windowMs: 60_000,
+  first: (_key, cell) => log.warn("unreadable usage settlement left in place; its usage is not counted", cell),
+  repeated: (_key, repeats) => log.warn("unreadable usage settlement left in place; its usage is not counted", { ...repeats.events[0], repeats: repeats.count, windowMs: repeats.windowMs }),
+})
+
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
 
-const UsageSettlementDraftFields = {
+const UsageSettlementDraftSchema = Schema.Struct({
+  entry: UsageEntrySchema,
   budgetStreamId: NonEmptyString,
   requestId: NonEmptyString,
   identity: ProviderRequestIdentitySchema,
@@ -24,58 +33,18 @@ const UsageSettlementDraftFields = {
   /** The attempt of an agent of a workflow that made the request. */
   workflowAttemptId: Schema.optionalKey(NonEmptyString),
   parentToolUseId: Schema.optionalKey(NonEmptyString),
-} as const
-
-const UsageSettlementDraftSchema = Schema.Struct({ entry: UsageEntrySchema, ...UsageSettlementDraftFields })
+})
 
 /** One attempt's settlement record: the entry it settles as, with the request identity its session facts need. */
 export type UsageSettlementDraft = typeof UsageSettlementDraftSchema.Type
 
-// Remove after 2027-04-30. Earlier builds wrote `pending` cells with no serving attribution before the wire attempt,
-// and `measured` or unstated cells whose entry predates coverage.
-const PendingCheckpointV1Schema = Schema.Struct({
-  state: Schema.Literal("pending"),
-  attemptId: NonEmptyString,
-  requestId: NonEmptyString,
-  profileId: NonEmptyString,
-  budgetStreamId: NonEmptyString,
-  identity: ProviderRequestIdentitySchema,
-  turn: PositiveInt,
-})
-const MeasuredCheckpointV1Schema = Schema.Struct({ entry: Schema.Unknown, ...UsageSettlementDraftFields })
-
-/** A durable settlement cell: a draft, or an older build's pending cell, which names no serving candidate and so can
- *  only be retired. */
-type UsageSettlementCheckpoint =
-  | { readonly kind: "draft"; readonly draft: UsageSettlementDraft }
-  | { readonly kind: "legacy-pending"; readonly attemptId: string; readonly identity: UsageSettlementDraft["identity"] }
-
 const decodeDraftFields = Schema.decodeUnknownSync(UsageSettlementDraftSchema, { onExcessProperty: "error" })
-function decodeDraft(value: unknown): UsageSettlementDraft {
+/** Reads a settlement cell without settling or charging it. Throws on unreadable evidence. */
+function decodeUsageSettlementDraft(value: unknown): UsageSettlementDraft {
   const draft = decodeDraftFields(value)
   return { ...draft, entry: decodeUsageEntry(draft.entry) }
 }
 
-/** Reads current or retained settlement cells without settling or charging them, converting older shapes.
- *  Throws on unreadable evidence. */
-function decodeUsageSettlementCheckpoint(stored: unknown): UsageSettlementCheckpoint {
-  let value = stored
-  // Remove after 2027-04-30. Earlier checkpoints named the workflow attempt stepId.
-  if (isRecord(stored) && "stepId" in stored) {
-    const { stepId, ...rest } = stored
-    value = { ...rest, workflowAttemptId: stepId }
-  }
-  if (isRecord(value) && value.state === "pending") {
-    const pending = Schema.decodeUnknownSync(PendingCheckpointV1Schema, { onExcessProperty: "error" })(value)
-    return { kind: "legacy-pending", attemptId: pending.attemptId, identity: pending.identity }
-  }
-  if (isRecord(value) && (value.state === "measured" || (isRecord(value.entry) && !("coverage" in value.entry)))) {
-    const { state: _state, ...fields } = value
-    const legacy = Schema.decodeUnknownSync(MeasuredCheckpointV1Schema, { onExcessProperty: "error" })(fields)
-    return { kind: "draft", draft: { ...legacy, entry: migrateUncoveredUsageEntry(legacy.entry) } }
-  }
-  return { kind: "draft", draft: decodeDraft(value) }
-}
 type UsageSettlementRetirement = Extract<InFlightWrite, { readonly op: "drop" }>
 
 export interface UsageAuthorityGeneration {
@@ -110,7 +79,7 @@ export interface UsageSettlement {
   settle(attemptId: string, outcome: { readonly served: boolean }): Promise<void>
   /** Resumes an already durable record without rerunning provider work. Skips an attempt that is still running in
    *  this process. */
-  recover(payload: InFlightRecord["payload"]): Promise<void>
+  recover(draft: UsageSettlementDraft): Promise<void>
 }
 
 interface SessionUsageSettlementOptions {
@@ -212,16 +181,26 @@ export function createProcessUsageSettlement(options: {
   })
 }
 
-/** Replays all interrupted settlements for this session before new provider work starts. */
+/** Replays all interrupted settlements for this session before new provider work starts. An unreadable cell stays in
+ *  place with a warning, because a throw would refuse every later write to its session (ARCH-SUBSTRATE-013). */
 export async function recoverSessionUsageSettlements(options: SessionUsageSettlementOptions, settlement: UsageSettlement): Promise<void> {
   // A cell of an attempt that is live at any time during this recovery belongs to that attempt, which can settle while
   // recovery awaits an earlier cell and so leave the read payload stale. Every other cell is current: a live settle
   // leaves `liveAttempts` only after its cell is retired.
   const excluded = new Set(liveAttempts)
   recoveryExclusions.add(excluded)
+  const ownerId = durableOwnerId(options.owner)
   try {
-    for (const { key, payload } of await options.reader.readInFlight(durableOwnerId(options.owner), USAGE_SETTLEMENT_IN_FLIGHT_KIND)) {
-      if (!excluded.has(key)) await settlement.recover(payload)
+    for (const { key, payload } of await options.reader.readInFlight(ownerId, USAGE_SETTLEMENT_IN_FLIGHT_KIND)) {
+      if (excluded.has(key)) continue
+      let draft: UsageSettlementDraft
+      try {
+        draft = decodeUsageSettlementDraft(payload)
+      } catch {
+        unreadable.observe(`${ownerId}:${key}`, { ownerId, attemptId: key })
+        continue
+      }
+      await settlement.recover(draft)
     }
   } finally {
     recoveryExclusions.delete(excluded)
@@ -260,7 +239,7 @@ function createUsageSettlement(options: UsageSettlementOptions): UsageSettlement
   }
 
   const record = async (value: UsageSettlementDraft): Promise<void> => {
-    const draft = decodeDraft(value)
+    const draft = decodeUsageSettlementDraft(value)
     await options.putInFlight(USAGE_SETTLEMENT_IN_FLIGHT_KIND, draft.entry.attemptId, draft)
     drafts.set(draft.entry.attemptId, draft)
   }
@@ -284,15 +263,8 @@ function createUsageSettlement(options: UsageSettlementOptions): UsageSettlement
         liveAttempts.delete(attemptId)
       }
     },
-    async recover(payload): Promise<void> {
-      const checkpoint = decodeUsageSettlementCheckpoint(payload)
-      if (checkpoint.kind === "legacy-pending") {
-        log.warn("usage settlement retired a pending checkpoint from an earlier build; its usage is unknown", { attemptId: checkpoint.attemptId })
-        await options.retire(retirement(checkpoint.attemptId))
-        return
-      }
-      if (liveAttempts.has(checkpoint.draft.entry.attemptId)) return
-      await appendAndPublish(checkpoint.draft)
+    async recover(draft): Promise<void> {
+      if (!liveAttempts.has(draft.entry.attemptId)) await appendAndPublish(draft)
     },
   }
 }

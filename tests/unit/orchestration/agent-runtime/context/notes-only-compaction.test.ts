@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { buildSessionContext } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-context.js";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
@@ -19,11 +19,10 @@ import { CompactionEntrySchema, MessageEntrySchema } from "../../../../../src/or
 import { renderSessionNotesGuidance } from "../../../../../src/infra/definitions/agent-assets/session-notes.js";
 import { withSessionNotes } from "./_loop-fixtures.js";
 import { renderSystemPrompt, stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
-import { createConversationCheckpointOwner } from "../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js";
+import { createConversationCheckpointOwner, emptyConversationCheckpoint } from "../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js";
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { executePreparedTool, prepareToolCall } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
 import { makeContext } from "../tools/_fixtures.js";
-import { importLegacyCheckpointNotes } from "../../../../../src/orchestration/session/conversation-records/checkpoint-note-conversion.js";
 import { branchBlocks } from "../../../../helpers/branch-blocks.js";
 import { promptCapabilities } from "../../../../helpers/prompt-capabilities.js";
 
@@ -43,12 +42,12 @@ test("notes-only system guidance does not promise a retained summary", () => {
 });
 
 // All triggers use the same opening renderer. Cover a saved update, a bounded
-// save round with no write, a migrated checkpoint, and a reset without a save round.
+// save round with no write, a checkpoint above the write limit, and a reset without a save round.
 for (const [trigger, checkpointState] of [
   ["manual", "complete"],
   ["automatic", "present"],
   ["overflow", "absent"],
-  ["automatic", "legacy-oversized"],
+  ["automatic", "oversized"],
   ["overflow", "present"],
   ["idle", "present"],
 ] as const) {
@@ -77,11 +76,8 @@ for (const [trigger, checkpointState] of [
         execute: async () => ({ content: "", outcome: "ok" }),
       }]]), checkpoint).tools;
       const tools = await assemblyPinned(noteTools);
-      if (checkpointState === "legacy-oversized") {
-        const notes = join(projectRoot, "legacy-notes");
-        mkdirSync(notes);
-        writeFileSync(join(notes, "checkpoint.md"), "legacy working notes ".repeat(2_000));
-        await importLegacyCheckpointNotes(asAsyncEventReadSurface(store), factWriter, { kind: "session", sessionId: "session" }, "conversation", notes);
+      if (checkpointState === "oversized") {
+        await factWriter.record({ type: "conversation.checkpoint.updated", version: 1, actor: "flywheel", payload: { conversationId: "conversation", checkpoint: { ...emptyConversationCheckpoint(), workingNotes: "oversized working notes ".repeat(2_000) } } });
       } else if (checkpointState === "present") {
         await checkpoint.replace("nextStep", "Next\n");
       } else if (checkpointState === "complete") {
@@ -104,14 +100,14 @@ for (const [trigger, checkpointState] of [
           id: "outside", name: "checkpoint_replace", input: { section: "nextStep", value: "no", conversationId: "outside" },
         }, noteTools, admitEveryTool), context)).outcome).toBe("error");
       }
-      const beforeCompaction = checkpointState === "legacy-oversized" ? await checkpoint.read() : undefined;
+      const beforeCompaction = checkpointState === "oversized" ? await checkpoint.read() : undefined;
       const client = asModelClient({
         accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: trigger === "automatic" ? 10_000 : 100_000,
         outputLimit: 8000, supportsReasoning: false, toolPresentation: FUNCTION_TOOL_PRESENTATION,
         async *streamWithTools(request) {
           requests.push({ ...request, messages: [...request.messages] });
           if (trigger === "overflow" && requests.length === 1) throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
-          if (trigger !== "overflow" && checkpointState !== "legacy-oversized" && requests.length === (trigger === "idle" ? 2 : 1)) {
+          if (trigger !== "overflow" && checkpointState !== "oversized" && requests.length === (trigger === "idle" ? 2 : 1)) {
             yield { kind: "tool_use", toolCall: { id: "latest", name: "checkpoint_replace", input: { section: "nextStep", value: "Saved immediately before compaction." } } } as const;
             yield { kind: "done", stopReason: "tool_use" } as const;
             return;
@@ -163,13 +159,13 @@ for (const [trigger, checkpointState] of [
         }
         expect(opening.content).toContain(trigger === "overflow" ? "# Next step\n\nNext\n" : "# Next step\n\nSaved immediately before compaction.");
         expect(opening.content).not.toContain("checkpoint_read");
-      } else if (checkpointState === "legacy-oversized") {
+      } else if (checkpointState === "oversized") {
         for (const section of ["# Design intent (draft)", "# Decisions", "# Current state", "# Open questions", "# Next step", "# References", "# Working notes"]) expect(opening.content).toContain(section);
         // The agent has no skill tool, so the empty skills section stays out of its opening.
         expect(opening.content).not.toContain("# Relevant skills");
         expect(opening.content).toContain("Working notes is too large to include");
         expect(opening.content).toContain('checkpoint_read({ "section": "workingNotes", "offset": 0 })');
-        expect(opening.content).not.toContain("legacy working notes");
+        expect(opening.content).not.toContain("oversized working notes");
         expect(await checkpoint.read()).toEqual(beforeCompaction);
       } else {
         expect(opening.content).toContain("No checkpoint has been saved.");
@@ -183,7 +179,7 @@ for (const [trigger, checkpointState] of [
       expect(requests.every((request) => renderSystemPrompt(request.systemPrompt) === "normal system")).toBe(true);
       // A save round that never writes asks until its bound of four requests before it resets unsaved.
       const checkpointRequests = requests.filter((request) => JSON.stringify(request.messages).includes("Save the checkpoint now:"));
-      expect(checkpointRequests.length).toBe(trigger === "overflow" ? 0 : checkpointState === "legacy-oversized" ? 4 : 1);
+      expect(checkpointRequests.length).toBe(trigger === "overflow" ? 0 : checkpointState === "oversized" ? 4 : 1);
       if (trigger === "idle") expect(requests).toHaveLength(2);
       else if (trigger !== "manual") {
         expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain("old task");

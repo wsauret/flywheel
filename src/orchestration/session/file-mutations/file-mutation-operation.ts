@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto"
 import { Schema } from "effect"
-import { MutationDiffSchema, type MutationDiff } from "../../../infra/substrate/file-mutations/mutation-diff.js"
 import { MutationFileEvidenceSchema } from "../../../infra/substrate/file-mutations/mutation-evidence-schema.js"
 import type { MutationFileEvidence } from "../../../infra/substrate/file-mutations/mutation-evidence.js"
 import type { InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
@@ -10,7 +9,8 @@ import { fileAccessProof, parseFileAccessProof, type FileAccessProof } from "./f
 import { buildSessionContent, buildSessionContentManifest, readSessionContentRange, readSessionContentRecords, type ReadSessionContentNode, type StageSessionContentNodes, type SessionContentManifestReference } from "../../../infra/substrate/session-content.js"
 import { SESSION_CONTENT_WINDOW_BYTES, SessionContentManifestReferenceSchema, SessionContentReferenceSchema } from "../../../infra/substrate/session-content-schema.js"
 
-type FileMutationPreparedFact = Extract<FileMutationFact, { type: "file.mutation.prepared" }>
+/** What a mutation will do, as its operation cell records it before any byte is published. */
+export type FileMutationPreparedFact = Extract<FileMutationFact, { type: "file.mutation.prepared"; version: 2 }>
 
 export interface FileObjectProof {
   readonly kind: "file"
@@ -32,17 +32,14 @@ type FilePostconditionProof =
 
 export interface FileMutationOperationItem {
   readonly evidence: FileMutationPreparedFact["payload"]
-  readonly precondition: FilePreconditionProof | null
-  readonly postcondition: FilePostconditionProof | null
+  readonly precondition: FilePreconditionProof
+  readonly postcondition: FilePostconditionProof
   readonly mayCreateMissingParents: boolean
-  readonly mutationDiff?: MutationDiff
   readonly candidateEvidence?: MutationFileEvidence
 }
 
-/** Hydrated recovery plan, also the historical inline-cell shape. Only the header
- * is mutable in storage. Historical inline evidence crosses the writer's conversion boundary. */
+/** The hydrated recovery plan. The cell in storage holds only its header. */
 export interface FileMutationOperationCell {
-  readonly version: 1 | 2 | 3
   readonly operationId: string
   readonly cursor: number
   readonly items: readonly FileMutationOperationItem[]
@@ -58,7 +55,7 @@ export type FileMutationOperationHeader = {
 
 export function parseFileMutationOperationHeader(value: unknown): FileMutationOperationHeader {
   if (!isRecord(value) || value.version !== 3 || typeof value.operationId !== "string" || !value.operationId
-    || !integer(value.cursor) || "items" in value) throw new Error("Invalid file mutation operation header")
+    || !integer(value.cursor)) throw new Error("Invalid file mutation operation header")
   const plan = Schema.decodeUnknownSync(SessionContentManifestReferenceSchema, { onExcessProperty: "error" })(value.plan)
   if (plan.entries === 0 || value.cursor >= plan.entries) throw new Error("Invalid file mutation operation cursor")
   return { version: 3, operationId: value.operationId, plan, cursor: value.cursor }
@@ -91,11 +88,11 @@ export async function readFileMutationOperation(header: FileMutationOperationHea
       } while (byteOffset < reference.bytes)
       const bytes = Buffer.concat(parts)
       if (createHash("sha256").update(bytes).digest("hex") !== reference.sha256) throw new Error("File mutation plan item hash mismatch")
-      items.push(parseItem(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), 3))
+      items.push(parseItem(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))))
     }
     offset = page.nextOffset ?? header.plan.entries
   }
-  return { version: 3, operationId: header.operationId, cursor: header.cursor, items }
+  return { operationId: header.operationId, cursor: header.cursor, items }
 }
 
 export interface FileMutationOperationEvidence {
@@ -107,8 +104,7 @@ export interface FileMutationOperationEvidence {
 export function createFileMutationOperationItem(
   prepared: FileMutationPreparedFact,
   evidence: FileMutationOperationEvidence,
-  mutationDiff?: MutationDiff,
-): FileMutationOperationItem & { readonly precondition: FilePreconditionProof } {
+): FileMutationOperationItem {
   const snapshot = evidence.beforeSnapshot
   if ((snapshot === null) !== (prepared.payload.before === null)) throw new Error("File mutation before snapshot does not match content presence")
   return {
@@ -116,10 +112,8 @@ export function createFileMutationOperationItem(
     precondition: snapshot ? snapshotToFileObjectProof(snapshot) : { kind: "absent" },
     postcondition: expectedPostcondition(prepared, snapshot, evidence.postconditionAccess),
     mayCreateMissingParents: evidence.mayCreateMissingParents === true,
-    ...(mutationDiff ? { mutationDiff } : {}),
   }
 }
-
 
 export function operationCellSwap(
   key: string,
@@ -129,25 +123,10 @@ export function operationCellSwap(
   return { op: "swap", kind: "file.mutation", key, expectedRaw, payload: next }
 }
 
-/** Strict decoder for historical inline operation cells. Call only at the reviewed
- * recovery boundary; malformed or newer cells remain stored unchanged. */
-export function parseFileMutationOperationCell(value: unknown): FileMutationOperationCell {
-  if (!isRecord(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3) || typeof value.operationId !== "string" || value.operationId.length === 0
-    || !integer(value.cursor) || !Array.isArray(value.items)) {
-    throw new Error("Invalid file mutation operation cell")
-  }
-  const cursor = value.cursor
-  const version = value.version
-  const items = value.items.map(item => parseItem(item, version))
-  if (items.length === 0 || cursor >= items.length) throw new Error("Invalid file mutation operation cursor")
-  return { version, operationId: value.operationId, cursor, items }
-}
-
-function parseItem(value: unknown, version: 1 | 2 | 3): FileMutationOperationItem {
+function parseItem(value: unknown): FileMutationOperationItem {
   if (!isRecord(value)) throw new Error("Invalid file mutation operation item")
-  if (version === 3 && value.mutationDiff !== undefined) throw new Error("Current file mutation cells cannot contain inline evidence")
-  const fact = parseFileMutationFact({ type: "file.mutation.prepared", version: version === 3 ? (isRecord(value.evidence) && "origin" in value.evidence ? 2 : 1) : version, actor: "flywheel", payload: value.evidence })
-  if (fact.type !== "file.mutation.prepared") throw new Error("Invalid file mutation evidence")
+  const fact = parseFileMutationFact({ type: "file.mutation.prepared", version: 2, actor: "flywheel", payload: value.evidence })
+  if (fact.type !== "file.mutation.prepared" || fact.version !== 2) throw new Error("Invalid file mutation evidence")
   const candidateEvidence = value.candidateEvidence === undefined ? undefined
     : Schema.decodeUnknownSync(MutationFileEvidenceSchema, { onExcessProperty: "error" })(value.candidateEvidence)
   if (candidateEvidence && (candidateEvidence.mutationId !== fact.payload.mutationId || candidateEvidence.path !== fact.payload.path)) {
@@ -159,19 +138,15 @@ function parseItem(value: unknown, version: 1 | 2 | 3): FileMutationOperationIte
     postcondition: parsePostcondition(value.postcondition),
     mayCreateMissingParents: value.mayCreateMissingParents === true,
     ...(candidateEvidence ? { candidateEvidence } : {}),
-    // Inline mutation evidence written before 2026-10-16 is normalized at the family recovery boundary. Remove this conversion after 2027-04-16.
-    ...(value.mutationDiff === undefined ? {} : { mutationDiff: Schema.decodeUnknownSync(MutationDiffSchema, { onExcessProperty: "error" })(value.mutationDiff) }),
   }
 }
 
-function parsePrecondition(value: unknown): FilePreconditionProof | null {
-  if (value === null) return null
+function parsePrecondition(value: unknown): FilePreconditionProof {
   if (isRecord(value) && value.kind === "absent") return { kind: "absent" }
   return parseObjectProof(value)
 }
 
-function parsePostcondition(value: unknown): FilePostconditionProof | null {
-  if (value === null) return null
+function parsePostcondition(value: unknown): FilePostconditionProof {
   if (isRecord(value) && value.kind === "absent") return { kind: "absent" }
   if (!isRecord(value) || !isRecord(value.identity) || value.identity.kind !== "new") {
     throw new Error("Invalid file mutation postcondition")
@@ -184,7 +159,6 @@ function parsePostcondition(value: unknown): FilePostconditionProof | null {
     access: value.access === null ? null : parseFileAccessProof(value.access),
   }
 }
-
 
 function parseObjectProof(value: unknown): FileObjectProof {
   if (!isRecord(value) || typeof value.identity !== "string") throw new Error("Invalid file object proof")

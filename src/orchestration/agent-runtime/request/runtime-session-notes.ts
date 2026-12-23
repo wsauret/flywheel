@@ -1,8 +1,6 @@
 import { canUseCheckpoint, renderSessionNotesGuidance } from "../../../infra/definitions/agent-assets/session-notes.js";
 import type { DurableOwner } from "../../../infra/substrate/facts/durable-owner.js";
 import { createConversationCheckpointOwner } from "../../session/conversation-records/conversation-checkpoint.js";
-import { importLegacyCheckpointNotes } from "../../session/conversation-records/checkpoint-note-conversion.js";
-import type { ConversationResources } from "../../session/conversation-records/conversation-resources.js";
 import type { AgentOptions, HeadlessPrompt } from "../types.js";
 import type { AgentLoopOptions } from "../agent-loop-types.js";
 import type { RequestToolSurfaceOwner } from "./request-tool-surface.js";
@@ -17,18 +15,6 @@ export function createRuntimeSessionNotes(
 ): AgentLoopOptions["checkpoint"] {
   if (!conversationId || !owner || !options.sessionEventWriter) return undefined;
   return createConversationCheckpointOwner(options.sessionEventReader, options.sessionEventWriter, owner, conversationId);
-}
-
-/** Imports the conversation's checkpoint notes that a build before the checkpoint kept as Markdown files, once. It
- *  writes durable facts, so only a send runs it. */
-export async function importLegacyRuntimeSessionNotes(
-  resources: ConversationResources,
-  options: AgentOptions,
-  conversationId: string | undefined,
-  owner: DurableOwner | undefined,
-): Promise<void> {
-  if (!conversationId || !owner || !options.sessionEventWriter || !resources.notesDirectory) return;
-  await importLegacyCheckpointNotes(options.sessionEventReader, options.sessionEventWriter, owner, conversationId, resources.notesDirectory);
 }
 
 export function assembleInitialRequestContextWithSessionNotes(

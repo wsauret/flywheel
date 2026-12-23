@@ -23,21 +23,18 @@ type RuntimeSessionDetailKind =
     readonly row: Extract<SessionRow, { readonly kind: "chat" }>
     readonly conversationId: string
     readonly providerConversationId?: string
-    readonly seedContext?: string
   }
   | {
     readonly kind: "subagent"
     readonly row: Extract<SessionRow, { readonly kind: "subagent" }>
     readonly conversationId: string
     readonly providerConversationId?: string
-    readonly seedContext?: string
   }
   | {
     readonly kind: "workflow-agent"
     readonly row: Extract<SessionRow, { readonly kind: "workflow-agent" }>
     readonly conversationId: string
     readonly providerConversationId?: string
-    readonly seedContext?: string
   }
 
 interface RuntimeSessionDetailBase {

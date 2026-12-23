@@ -16,7 +16,7 @@ export async function readCheckpointedImages(store: AsyncEventStateReadSurface, 
   const cell = (await store.readInFlight(sessionId, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, key)).find((row) => row.key === key);
   if (!cell) return undefined;
   const checkpoint = decodeRecoverableCheckpoint(cell.payload);
-  const images = resultImages("version" in checkpoint && checkpoint.version === 3 ? await readStoredImages(store, sessionId, checkpoint.content) : checkpoint.content);
+  const images = resultImages(checkpoint.version === 3 ? await readStoredImages(store, sessionId, checkpoint.content) : checkpoint.content);
   const shown = toolUseId === call ? images : nestedCallImages(toolUseId, resultImageCalls(checkpoint.details), images);
   return shown.map(({ mediaType, data }) => ({ mediaType, data }));
 }

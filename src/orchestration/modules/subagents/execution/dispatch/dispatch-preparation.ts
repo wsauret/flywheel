@@ -71,13 +71,11 @@ export async function prepareSubagentTools(input: {
   // refused. `process` is ambient, so the grant withholds it by name.
   const withheldTools = allowNestedDispatch ? [] : ["process"]
   // A continuation reopens the recorded run: its tool surface and task are
-  // the durable ones, never re-derived from the parent's live surface. The
-  // checkpoint tools are part of every child's surface, not a grant, so a run
-  // recorded without them still compacts; the recorded list stays as it is.
+  // the durable ones, never re-derived from the parent's live surface.
   if (continuation) {
     return {
       ok: true,
-      toolNames: [...new Set([...continuation.toolNames, ...CHECKPOINT_TOOL_NAMES])],
+      toolNames: [...continuation.toolNames],
       withheldTools,
       promptKind,
       task: continuation.task,

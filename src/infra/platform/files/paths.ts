@@ -338,13 +338,6 @@ export const PRIVATE_COPY_RECORD = "copy.json";
 /** The scratch child that holds one Git shim folder per runtime that ran a bash `mutates` command. */
 export const SCRATCH_MUTATION_GIT_DIR = "mutation-git";
 
-/** The name `SCRATCH_MUTATIONS_DIR` had before its rename. Private copies created before the rename remain under it.
- *  Remove this name after 2027-04-15. */
-export const LEGACY_SCRATCH_MUTATIONS_DIR = "edits";
-
-/** The scratch child that holds the session-lifetime notes, which outlive compaction. */
-export const SCRATCH_NOTES_DIR = "notes";
-
 /** The scratch child that holds the workflow files that a chat agent writes and launches by path. */
 export const SCRATCH_WORKFLOWS_DIR = "workflows";
 
@@ -358,7 +351,7 @@ export const SCRATCH_SEARCH_SHIMS_DIR = "search-shims";
 export const BACKGROUND_COMMAND_FILE_PREFIX = "flywheel-agent-bg-";
 
 const RUNTIME_SCRATCH_DIRS: ReadonlySet<string> = new Set([
-  SCRATCH_MUTATIONS_DIR, LEGACY_SCRATCH_MUTATIONS_DIR, SCRATCH_MUTATION_GIT_DIR, SCRATCH_NOTES_DIR, SCRATCH_WORKFLOWS_DIR, SCRATCH_BIN_DIR, SCRATCH_SEARCH_SHIMS_DIR,
+  SCRATCH_MUTATIONS_DIR, SCRATCH_MUTATION_GIT_DIR, SCRATCH_WORKFLOWS_DIR, SCRATCH_BIN_DIR, SCRATCH_SEARCH_SHIMS_DIR,
 ]);
 
 /** Whether the top-level scratch entry `name` is one that the runtime writes and manages, not one that an agent

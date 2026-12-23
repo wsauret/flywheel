@@ -165,9 +165,7 @@ export function decodeQueuedUserInputCell(row: InFlightRecord, sessionId: string
  *  `hydrateHeldAttachments`. */
 export function decodeHeldInput(row: InFlightRecord): QueuedUserInput | { readonly unreadable: "text" | "producer" } {
   if (typeof row.payload.text !== "string") return { unreadable: "text" }
-  // A cell held before attachments had a name for text files spelled the
-  // field `images`; it decodes as the same attachments.
-  const attachments = decodeAttachments(row.payload.attachments ?? row.payload.images)
+  const attachments = decodeAttachments(row.payload.attachments)
   const invocation = decodeInvocation(row.payload.invocation)
   const submissionIds = Array.isArray(row.payload.submissionIds)
     ? row.payload.submissionIds.filter((value): value is string => typeof value === "string" && value.length > 0)
@@ -188,27 +186,14 @@ export function decodeHeldInput(row: InFlightRecord): QueuedUserInput | { readon
 function decodeProducer(value: unknown): UserInputProducer | undefined {
   if (typeof value !== "object" || value === null || !("kind" in value)) return undefined
   if (value.kind === "human") return { kind: "human" }
-  if (value.kind === "session") {
-    const sessionId = "sessionId" in value ? value.sessionId : undefined
-    const conversationId = "conversationId" in value ? value.conversationId : undefined
-    const toolUseId = "toolUseId" in value ? value.toolUseId : undefined
-    const hop = "hop" in value ? value.hop : undefined
-    if (!nonEmpty(sessionId) || !nonEmpty(conversationId) || !nonEmpty(toolUseId) || typeof hop !== "number" || !Number.isInteger(hop) || hop < 0) return undefined
-    // A cell held before the message tool carries no envelope.
-    if (!("envelope" in value)) return { kind: "session", sessionId, conversationId, toolUseId, hop }
-    const envelope = decodeEnvelope(value.envelope)
-    return envelope ? { kind: "session", sessionId, conversationId, toolUseId, hop, envelope } : undefined
-  }
-  // A cell held before session messages names a parent's message with a
-  // `parent-agent` producer. It reads as the session producer of that parent
-  // with hop 0. Remove this conversion after 2027-04-03, when no store holds
-  // such a cell.
-  if (value.kind !== "parent-agent") return undefined
-  const parentSessionId = "parentSessionId" in value ? value.parentSessionId : undefined
-  const parentConversationId = "parentConversationId" in value ? value.parentConversationId : undefined
-  const authorizingToolCallId = "authorizingToolCallId" in value ? value.authorizingToolCallId : undefined
-  if (!nonEmpty(parentSessionId) || !nonEmpty(parentConversationId) || !nonEmpty(authorizingToolCallId)) return undefined
-  return { kind: "session", sessionId: parentSessionId, conversationId: parentConversationId, toolUseId: authorizingToolCallId, hop: 0 }
+  if (value.kind !== "session") return undefined
+  const sessionId = "sessionId" in value ? value.sessionId : undefined
+  const conversationId = "conversationId" in value ? value.conversationId : undefined
+  const toolUseId = "toolUseId" in value ? value.toolUseId : undefined
+  const hop = "hop" in value ? value.hop : undefined
+  const envelope = "envelope" in value ? decodeEnvelope(value.envelope) : undefined
+  if (!nonEmpty(sessionId) || !nonEmpty(conversationId) || !nonEmpty(toolUseId) || typeof hop !== "number" || !Number.isInteger(hop) || hop < 0 || !envelope) return undefined
+  return { kind: "session", sessionId, conversationId, toolUseId, hop, envelope }
 }
 
 function decodeEnvelope(value: unknown): SessionMessageEnvelope | undefined {

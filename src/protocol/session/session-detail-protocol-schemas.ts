@@ -29,7 +29,6 @@ export function runtimeSessionDetailResultSchema<
   const conversationFields = {
     conversationId: Schema.String,
     providerConversationId: Schema.optionalKey(Schema.String),
-    seedContext: Schema.optionalKey(Schema.String),
   }
   const chat = Schema.Struct({ kind: Schema.Literal("chat"), row: input.chatRow, ...conversationFields })
   const subagent = Schema.Struct({ kind: Schema.Literal("subagent"), row: input.subagentRow, ...conversationFields })

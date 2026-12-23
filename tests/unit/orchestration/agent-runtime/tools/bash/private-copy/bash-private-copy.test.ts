@@ -71,9 +71,9 @@ describe("private project copy", () => {
     fs.unlinkSync(path.join(home, "scratch-source"));
     expect(await jobs.run({ kind: "session", home, projectRoot: root })).toEqual(observed);
     fs.rmSync(path.join(home, "session-before"), { recursive: true });
-    expect(await jobs.run({ kind: "session", home, projectRoot: root })).toEqual({ kind: "observed", changes: [], removedDirectories: [] });
-    const old = await copyOf(fs.realpathSync(createDirectory("bash-private-copy-no-image-")));
-    expect(await jobs.run({ kind: "session", home: old.home, projectRoot: old.realRoot })).toEqual({ kind: "observed", changes: [], removedDirectories: [] });
+    expect(await jobs.run({ kind: "session", home, projectRoot: root })).toEqual({ kind: "damaged" });
+    const outsideSession = await copyOf(fs.realpathSync(createDirectory("bash-private-copy-no-image-")));
+    expect(await jobs.run({ kind: "session", home: outsideSession.home, projectRoot: outsideSession.realRoot })).toEqual({ kind: "observed", changes: [], removedDirectories: [] });
   });
 
   it.each(["replaced", "symlink", "missing"] as const)("reports a %s before image as damaged instead of trusting its bytes", async tamper => {
@@ -376,61 +376,6 @@ describe("private project copy", () => {
     }
   });
 
-  it.each([1, 2] as const)("reads a version %s record as a later release must read these bytes", async (version) => {
-    const home = createDirectory("bash-private-copy-record-v1-");
-    const real = { identity: "16777233:4242", size: 7, mtimeNs: "1758800000123456789", ctimeNs: "1758800000123456790" };
-    fs.writeFileSync(path.join(home, "copy.json"), JSON.stringify({
-      version,
-      ...(version === 2 ? { gitDir: path.join(home, "real-git") } : {}),
-      realRoot: "/work/app",
-      copyRoot: path.join(home, "tree", "app"),
-      baseRoot: path.join(home, "base"),
-      guard: "seatbelt",
-      shared: ["node_modules", ".flywheel"],
-      files: [
-        { path: "src/a.ts", real, copy: { ...real, identity: "16777233:5151" }, mode: 420 },
-        { path: "src/b.ts", real: { ...real, identity: "16777233:4343", sha256: "a".repeat(64) }, copy: { ...real, identity: "16777233:5252" }, mode: 493 },
-      ],
-      links: [{ path: "alias", target: "src/a.ts" }],
-    }));
-    const fingerprint = (identity: string) => ({ kind: "file" as const, identity, size: 7, mtimeNs: 1758800000123456789n, ctimeNs: 1758800000123456790n });
-
-    expect(readPrivateCopyRecord(home)).toEqual({
-      kind: "recorded",
-      copy: {
-        realRoot: "/work/app",
-        copyRoot: path.join(home, "tree", "app"),
-        baseRoot: path.join(home, "base"),
-        guard: "seatbelt",
-        shared: ["node_modules", ".flywheel"],
-        files: new Map([
-          ["src/a.ts", { real: fingerprint("16777233:4242"), copy: fingerprint("16777233:5151"), mode: 420 }],
-          ["src/b.ts", { real: { ...fingerprint("16777233:4343"), sha256: "a".repeat(64) }, copy: fingerprint("16777233:5252"), mode: 493 }],
-        ]),
-        links: new Map([["alias", "src/a.ts"]]),
-        git: version === 2 ? { kind: "shared-repository", gitDir: path.join(home, "real-git") } : { kind: "unrecorded" },
-        execution: { kind: "legacy-unlandable", version },
-      },
-    });
-  });
-
-  it.each([2, 3] as const)("classifies literal V%s records by recorded Git identity without rewriting or fabricating a baseline", async version => {
-    const home = createDirectory("bash-copy-legacy-");
-    const record = path.join(home, "copy.json");
-    for (const inGit of [true, false]) {
-      const bytes = JSON.stringify({
-        version, realRoot: path.join(home, "real"), copyRoot: path.join(home, "tree"), baseRoot: path.join(home, "base"),
-        guard: "none", shared: [], files: [], links: [], gitDir: inGit ? path.join(home, "real-git") : null,
-        ...(version === 3 ? { privateGitDir: inGit ? path.join(home, "git") : null, commonDir: inGit ? path.join(home, "real-git") : null, workTrees: [] } : {}),
-      });
-      fs.writeFileSync(record, bytes);
-      const read = await readPrivateProjectCopy(home, jobs);
-      expect(read).toMatchObject({ kind: "recorded", copy: { execution: { kind: inGit ? "legacy-unlandable" : "legacy-non-git", version } } });
-      if (read.kind === "recorded") expect("baseline" in read.copy.execution).toBe(false);
-      expect(fs.readFileSync(record, "utf8")).toBe(bytes);
-    }
-  });
-
   it("binds the tree-root pointer above a project prefix and detects new nested registrations without following shared or link targets", async () => {
     const root = createDirectory("bash-copy-topology-");
     const copy = await copyOf(root);
@@ -599,11 +544,6 @@ describe("private project copy", () => {
 
     fs.writeFileSync(record, "{ half");
     expect(await readPrivateProjectCopy(home, jobs)).toEqual({ kind: "unreadable", reason: "is not valid JSON" });
-    fs.writeFileSync(record, JSON.stringify({ version: 1, realRoot: "/work/app" }));
-    expect(await readPrivateProjectCopy(home, jobs)).toEqual({ kind: "unreadable", reason: "does not have the shape of version 1" });
-    fs.writeFileSync(record, JSON.stringify({ version: 2, realRoot: "/work/app" }));
-    expect(await readPrivateProjectCopy(home, jobs)).toEqual({ kind: "unreadable", reason: "does not have the shape of version 2" });
-    expect(fs.existsSync(record)).toBe(true);
   });
 
   it("reports what only regular file contents cannot carry, and never turns a file replaced by another kind into a deletion", async () => {

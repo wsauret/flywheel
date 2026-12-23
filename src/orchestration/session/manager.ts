@@ -113,7 +113,7 @@ export interface SessionManager extends SessionMetadataReader {
   publishActivation(id: string, facts: readonly EventStoreAppend[], expectedSeq: number): Promise<void>
   /** Returns whether the label write was accepted (see SessionMetadataStore.updateLabel). */
   updateLabel(id: string, labels: { label?: string; shortLabel?: string }, source: SessionLabelSource): Promise<boolean>
-  updateChatMetadata(id: string, patch: { providerConversationId?: string; seedContext?: string }): Promise<void>
+  updateChatMetadata(id: string, patch: { providerConversationId?: string }): Promise<void>
   captureRolesIfAbsent(id: string, roles: RoleAssignments): Promise<boolean>
   captureAuthProfileIfAbsent(id: string, authProfileId: string): Promise<boolean>
   selectAuthProfile(id: string, authProfileId: string): Promise<boolean>
@@ -486,7 +486,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
     return notifyIfChanged(id, await metadata.updateLabel(id, labels, source))
   }
 
-  async function updateChatMetadata(id: string, patch: { providerConversationId?: string; seedContext?: string }): Promise<void> {
+  async function updateChatMetadata(id: string, patch: { providerConversationId?: string }): Promise<void> {
     if (await metadata.updateChatMetadata(id, patch)) notifyChanged([id])
   }
 

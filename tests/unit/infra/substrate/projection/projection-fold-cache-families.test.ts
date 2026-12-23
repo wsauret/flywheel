@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { join } from "node:path"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type EventStoreAppend, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, type AsyncEventStateReadSurface, type EventStoreAppend, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { attachProjectionFoldCache, openProjectionFoldCache, type FoldSavePolicy, type ProjectionFoldCache } from "../../../../../src/infra/substrate/projection/projection-fold-cache.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createSessionMetadataProjection, createSessionPlacementProjection } from "../../../../../src/orchestration/session/metadata/session-metadata-projection.js"
@@ -8,17 +8,13 @@ import { sessionMessageSources } from "../../../../../src/orchestration/session/
 import { createBudgetProjection } from "../../../../../src/orchestration/session/runtime-facts/budget-projection.js"
 import { createToolExecutionProjection } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
 import { loadAgentInputProjection } from "../../../../../src/orchestration/session/agent-input/agent-input-projection.js"
-import { loadSessionPendingFileMutations } from "../../../../../src/orchestration/session/file-mutations/file-mutation-recovery.js"
 import { workflowMembershipReader } from "../../../../../src/orchestration/session/metadata/workflow-membership.js"
 import { sessionParentage } from "../../../../../src/orchestration/session/metadata/catalog/session-parentage.js"
-import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { createChildMeasureReader } from "../../../../../src/orchestration/modules/subagents/history/child-measures.js"
 import { createWorkflowQueueProjection } from "../../../../../src/workflows/view/view-projection.js"
 import { readTerminalHandoff } from "../../../../../src/workflows/vm/recovery/workflow-completion.js"
 import { buildHandoffWrittenFact } from "../../../../../src/workflows/output-contract/facts.js"
 import { initializedWorkflowFacts, initializedWorkflowRoot, recoveredWorkflowRoot } from "../../../../helpers/workflow-root-fixtures.js"
-import { fileMutationCompletionFacts, type FileMutationPreparedFact } from "../../../../../src/orchestration/session/file-mutations/file-mutation-fact-writers.js"
-import { contentEvidence } from "../../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { createStoredSession } from "../../../orchestration/session/_session-metadata-test-helpers.js"
 import { minimalSession } from "../../../orchestration/session/_session-manager-fixtures.js"
@@ -106,23 +102,6 @@ function workflowFact(draft: { readonly type: string; readonly version: number; 
   clock += 1
   return { aggregateId: "workflow:wf", sessionId: "wf", type: draft.type, version: draft.version, actor: draft.actor, timestamp: clock, payload: draft.payload }
 }
-/** A mutation of `name` that the session prepared and, when `applied`, settled. */
-async function mutateFile(store: LocalSqliteEventStore, root: string, name: string, applied: boolean): Promise<void> {
-  const writer = createSessionFactWriter({ sessionId: "chat", writer: asAsyncEventWriter(store) })
-  try {
-    const path = join(root, name)
-    const prepared: FileMutationPreparedFact = {
-      type: "file.mutation.prepared", version: 1, actor: "flywheel",
-      payload: { mutationId: name, path, displayPath: path, changeKind: "modified", toolUseId: "tool", before: contentEvidence("before"), after: contentEvidence("after") },
-    }
-    await writer.record(prepared)
-    if (!applied) return
-    for (const completion of fileMutationCompletionFacts(prepared, "applied", null)) await writer.record(completion)
-    await writer.record({ type: "file.mutation.settled", version: 1, actor: "flywheel", payload: { mutationId: name, outcome: "applied" } })
-  } finally {
-    writer.dispose()
-  }
-}
 const appended = (store: LocalSqliteEventStore, facts: readonly EventStoreAppend[]): StoredFact[] => store.appendBatch(facts)
 
 // Every family that the cache admits, folded from facts that their writers
@@ -179,15 +158,6 @@ const families: Family[] = [
     seed: (store) => { appended(store, [question("q1"), answer("q1")]) },
     after: (store) => appended(store, [question("q2")]),
     read: (reader) => loadAgentInputProjection(reader, "chat"),
-  },
-  {
-    name: "file mutation history",
-    seed: async (store, root) => {
-      await mutateFile(store, root, "settled.txt", true)
-      await mutateFile(store, root, "pending.txt", false)
-    },
-    after: async (store, root) => { await mutateFile(store, root, "later.txt", true); return [] },
-    read: (reader) => loadSessionPendingFileMutations(reader, "chat"),
   },
   {
     name: "workflow queue view, across a reset boundary",

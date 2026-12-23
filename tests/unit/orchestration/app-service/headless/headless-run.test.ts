@@ -44,7 +44,7 @@ describe("runHeadlessTask ownership", () => {
               const key = `${conversation.conversationId}:finished-tool`
               store.putInFlight(conversation.sessionId, "finalized-tool-result", key, {
                 version: 2, conversationId: conversation.conversationId, toolUseId: "finished-tool", toolName: "read",
-                budgetExempt: true, registrationOrdinal: 0, content: [{ type: "text", text: "done" }], outcome: "ok",
+                budgetExempt: true, turnBudgetChars: 200_000, registrationOrdinal: 0, content: [{ type: "text", text: "done" }], outcome: "ok",
               })
               const raw = store.readInFlight(conversation.sessionId, "finalized-tool-result")[0]!.raw
               await conversation.append({ kind: "assistant", content: [{ type: "tool_use", id: "finished-tool", name: "read", input: {} }] })

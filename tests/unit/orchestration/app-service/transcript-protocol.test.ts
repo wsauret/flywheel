@@ -513,7 +513,6 @@ function durableSession() {
     kind: "chat" as const,
     command: "chat" as const,
     conversationId: "conv-durable",
-    seedContext: "resume context",
   }
 }
 

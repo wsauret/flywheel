@@ -538,7 +538,6 @@ function createInFlightTable(db: Database): void {
       primary key (session_id, kind, key)
     )
   `)
-  db.exec(`create index if not exists in_flight_profile_idx on in_flight(kind, json_extract(case when json_valid(payload) then payload else '{}' end, '$.profileId'))`)
   db.exec(`create index if not exists in_flight_entry_profile_idx on in_flight(kind, json_extract(case when json_valid(payload) then payload else '{}' end, '$.entry.profileId'))`)
 }
 

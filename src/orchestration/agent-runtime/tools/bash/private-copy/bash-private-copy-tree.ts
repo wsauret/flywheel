@@ -27,7 +27,7 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileFingerprint, observeFileState, sameObservedState, type ExpectedFileState } from "../../file-edits/file-state.js";
 import type { MutationGuardKind } from "./bash-mutation-guard.js";
 import { cloneEntry, entryKind, mirrorTree, PERMISSION_BITS, readListing, type CloneEntry, type EntryKind, type HeldListing, type MirrorPlan, type MirrorState, type MirrorTally } from "./bash-private-copy-mirror.js";
-import { PRIVATE_INDEX, writePrivateCopyRecord, type CopiedProject, type PrivateCopyRecordRead, type ReadCopy, type RecordedCopy } from "./bash-private-copy-record.js";
+import { PRIVATE_INDEX, writePrivateCopyRecord, type CopiedProject, type PrivateCopyRecordRead, type RecordedCopy } from "./bash-private-copy-record.js";
 import type { RepositoryState } from "./bash-copy-repository-state.js";
 import { digestStateEntries, type StateDigest } from "./bash-copy-state-digest.js";
 import type { SessionFolderObservation, SessionFolderSnapshot } from "./bash-session-observation.js";
@@ -80,11 +80,11 @@ export type CopiedEntries = Pick<CopiedProject, "files" | "links">;
 /** What a copy job answers: the take without its mirror state and entries, which the private copy Worker holds. */
 export type TakenTree = Omit<CopiedTree, "state" | keyof CopiedEntries>;
 
-/** What a finalize job answers: the record it wrote, without the entries. */
+/** A copy's record without the entries, which a finalize job answers once it wrote the record. */
 export type FinalizedCopy = Omit<RecordedCopy, keyof CopiedEntries>;
 
 /** What a read job answers: what it found of a copy's record, without the entries. */
-export type CopyRecordRead = { readonly kind: "recorded"; readonly copy: Omit<ReadCopy, keyof CopiedEntries> } | Exclude<PrivateCopyRecordRead, { readonly kind: "recorded" }>;
+export type CopyRecordRead = { readonly kind: "recorded"; readonly copy: FinalizedCopy } | Exclude<PrivateCopyRecordRead, { readonly kind: "recorded" }>;
 
 /** What a scan job answers: the changes without the listings, which the private copy Worker holds. A scan asked for the
  *  copy's topology answers it, derived from the scan's own listings; one whose topology could not be observed

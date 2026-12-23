@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { join } from "node:path"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type InFlightPayload } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
@@ -62,7 +62,7 @@ function harness(options: {
   openStores.push(() => { writer.dispose(); store.close() })
   const calls: string[] = []
   const opened: string[] = []
-  const settlement = createSessionUsageSettlement({
+  const session: Parameters<typeof createSessionUsageSettlement>[0] = {
     owner: { kind: "session", sessionId: "parent" },
     reader: asAsyncEventReadSurface(store),
     writer: {
@@ -95,11 +95,13 @@ function harness(options: {
         release: async () => { calls.push("dispose") },
       }
     },
-  })
+  }
+  const settlement = createSessionUsageSettlement(session)
   return {
     settlement, calls, opened,
     /** Writes a settlement cell as an earlier process left it. */
-    leaveCell: (payload: InFlightPayload) => writer.putInFlight("usage.settlement", entry.attemptId, payload),
+    leaveCell: (attemptId: string, payload: InFlightPayload) => writer.putInFlight("usage.settlement", attemptId, payload),
+    recoverSession: () => recoverSessionUsageSettlements(session, settlement),
     cells: () => store.readInFlight("parent", "usage.settlement").map(({ kind, key, payload }) => ({ kind, key, payload })),
     facts: () => store.read({ sessionId: "parent" }),
   }
@@ -129,17 +131,16 @@ describe("usage settlement", () => {
       const recovery = createSessionUsageSettlement(options)
       await live.begin(unmeasuredDraft)
       await live.checkpoint(draft)
-      const checkpoint = store.readInFlight("parent", "usage.settlement")[0]!
       if (mode === "ledger-committed") expect(authority.append(entry)).toEqual({ kind: "appended" })
       if (mode === "concurrent") {
-        await Promise.all([recovery.recover(checkpoint.payload), live.settle(entry.attemptId, { served: true })])
+        await Promise.all([recovery.recover(draft), live.settle(entry.attemptId, { served: true })])
       } else {
         // A side question's next run recovers its parent's cells while the question's own attempt is still live.
-        await recovery.recover(checkpoint.payload)
+        await recovery.recover(draft)
         if (mode === "recovery-during-live") expect(store.read({ sessionId: "parent" }).filter((fact) => fact.type === "model.usage.measured")).toHaveLength(0)
         await live.settle(entry.attemptId, { served: true })
       }
-      await recovery.recover(checkpoint.payload)
+      await recovery.recover(draft)
       const facts = store.read({ sessionId: "parent" })
       expect(facts.filter((fact) => fact.type === "model.usage.recorded")).toHaveLength(1)
       expect(facts.filter((fact) => fact.type === "model.usage.measured")).toHaveLength(1)
@@ -233,42 +234,38 @@ describe("usage settlement", () => {
     expect(facts()).toEqual([])
   })
 
-  test("recovers a measured checkpoint from a build before coverage, which named the workflow attempt stepId", async () => {
-    const { settlement, leaveCell, cells, facts } = harness()
-    const { workflowAttemptId: _current, ...rest } = draft
-    const { coverage: _coverage, ...uncovered } = entry
-    const earlier = { state: "measured", ...rest, entry: uncovered, stepId: "step-1" }
-    await leaveCell(earlier)
-    await settlement.recover(earlier)
-    const published = facts()
-    expect(published.find((fact) => fact.type === "model.usage.recorded")?.payload).toMatchObject({
-      requestId: draft.requestId, attemptId: entry.attemptId, identity: draft.identity, turn: draft.turn,
-      workflowAttemptId: draft.workflowAttemptId, parentToolUseId: draft.parentToolUseId, coverage: "complete",
-    })
-    expect(published.find((fact) => fact.type === "model.usage.measured")?.payload).toEqual({ ...entry, parentToolUseId: draft.parentToolUseId, budgetStreamId: draft.budgetStreamId })
-    expect(cells()).toEqual([])
-  })
+  test("session recovery leaves each cell that it cannot read in place with one warning across recoveries, and settles the others", async () => {
+    using warn = spyOn(Log.create({ service: "usage-settlement" }), "warn").mockImplementation(() => {})
+    const { calls, leaveCell, recoverSession, cells, facts } = harness()
+    const unreadable = {
+      // The last release that wrote this shape is v0.1.1.
+      pending: { state: "pending", attemptId: "pending", requestId: "pending", profileId: entry.profileId, budgetStreamId: draft.budgetStreamId, identity: draft.identity, turn: draft.turn },
+      excess: { ...draft, unexpected: true },
+      turn: { ...draft, turn: 0 },
+      timestamp: { ...draft, entry: { ...entry, occurredAt: "2025-01-15T12:00:00+00:00" } },
+      classification: { ...draft, entry: { ...entry, spendMode: "included", classification: "real_spend" } },
+    } satisfies { readonly [attemptId: string]: InFlightPayload }
+    for (const [attemptId, payload] of Object.entries(unreadable)) await leaveCell(attemptId, payload)
+    await leaveCell(entry.attemptId, draft)
 
-  test("recovery retires a pending checkpoint from a build before coverage with one warning and no ledger work", async () => {
-    const warn = spyOn(Log.create({ service: "usage-settlement" }), "warn").mockImplementation(() => {})
+    const records = Object.keys(unreadable).map((attemptId) => ({ ownerId: "parent", attemptId }))
+    jest.useFakeTimers()
     try {
-      const { settlement, calls, opened } = harness()
-      await settlement.recover({
-        state: "pending",
-        attemptId: entry.attemptId,
-        requestId: entry.attemptId,
-        profileId: entry.profileId,
-        budgetStreamId: draft.budgetStreamId,
-        identity: draft.identity,
-        turn: draft.turn,
-      })
-      expect(calls).toEqual(["retire"])
-      expect(opened).toEqual([])
-      expect(warn).toHaveBeenCalledTimes(1)
-      expect(warn.mock.calls[0]?.[1]).toEqual({ attemptId: entry.attemptId })
+      await recoverSession()
+      await recoverSession()
+      expect(warn.mock.calls.map(([, fields]) => fields)).toEqual(records)
+      warn.mockClear()
+      jest.advanceTimersByTime(60_000)
+      expect(warn.mock.calls.map(([, fields]) => fields)).toEqual(records.map((record) => expect.objectContaining({ ...record, repeats: 1 })))
     } finally {
-      warn.mockRestore()
+      // A window without repeats ends each episode, so no state reaches another test.
+      jest.advanceTimersByTime(60_000)
+      jest.useRealTimers()
     }
+
+    expect(calls).toEqual(["open", "append", "publish", "dispose"])
+    expect(facts().find((fact) => fact.type === "model.usage.measured")?.payload).toEqual({ ...entry, parentToolUseId: draft.parentToolUseId, budgetStreamId: draft.budgetStreamId })
+    expect(Object.fromEntries(cells().map(({ key, payload }) => [key, payload]))).toEqual(unreadable)
   })
 
   test("does not retain a draft when checkpoint persistence fails", async () => {
@@ -297,14 +294,7 @@ describe("usage settlement", () => {
     expect(facts()).toEqual([])
   })
 
-  test("rejects invalid durable payload before opening an authority", async () => {
-    const { settlement, calls } = harness()
-    await expect(settlement.recover({ ...draft, unexpected: true })).rejects.toThrow()
-    await expect(settlement.recover({ ...draft, turn: 0 })).rejects.toThrow()
-    expect(calls).toEqual([])
-  })
-
-  test("rejects noncanonical entries before checkpointing or recovery", async () => {
+  test("rejects noncanonical entries before checkpointing", async () => {
     const invalidEntries: UsageEntry[] = [
       { ...entry, occurredAt: "2025-01-15T12:00:00+00:00" },
       { ...entry, spendMode: "included", classification: "real_spend" },
@@ -313,9 +303,6 @@ describe("usage settlement", () => {
       const normal = harness()
       await expect(normal.settlement.checkpoint({ ...draft, entry: invalidEntry })).rejects.toThrow()
       expect(normal.calls).toEqual([])
-      const recovery = harness()
-      await expect(recovery.settlement.recover({ ...draft, entry: invalidEntry })).rejects.toThrow()
-      expect(recovery.calls).toEqual([])
     }
   })
 

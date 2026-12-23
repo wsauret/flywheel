@@ -606,7 +606,7 @@ function emptyPrune(dbPath: string): RetiredFamilyPruneResult {
  *  readiness for seconds on a large workspace, so startup maintenance asks the
  *  store's writer to retire them after readiness: the drop holds the write
  *  lock for under a second once, then no-ops forever. */
-const RETIRED_EVENT_INDEXES = ["event_stream_request_position_idx", "event_parent_tool_fact_idx"] as const
+const RETIRED_EVENT_INDEXES = ["event_stream_request_position_idx", "event_parent_tool_fact_idx", "in_flight_profile_idx"] as const
 
 export function dropRetiredEventStoreIndexes(dbPath: string): string[] {
   const db = openMaintenanceDb(dbPath, { readonly: false })
