@@ -1,0 +1,42 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 195
+src/protocol/client/chat/context-compaction.ts
+  h_4b47e9e4a8b456 39,51,54,63
+src/protocol/client/session/header/session-readings.ts
+  h_4b47e9e4a8b456 1,65-113,117,128-133
+src/protocol/protocol-module.ts
+  h_4b47e9e4a8b456 183-186
+src/tui/components/chrome/reading-popup.tsx
+  h_4b47e9e4a8b456 3,5,9,12,15-25,28,30,34-35,44-53,57,64-97
+src/tui/hooks/state/create-header-display.ts
+  h_4b47e9e4a8b456 6,50-51,138,170
+src/tui/shell/shell-header.tsx
+  h_4b47e9e4a8b456 5,27-34,37-46
+tests/unit/protocol/client/session/header/header-composition.test.ts
+  h_4b47e9e4a8b456 4,35,88-124,163,165
+tests/unit/tui/shell/shell-header.test.tsx
+  h_4b47e9e4a8b456 33-34,50,57,68,73,96,101-103,189-243
+webview/src/app/toolbar/readings/context-reading.tsx
+  h_4b47e9e4a8b456 31-33
+webview/src/app/toolbar/readings/header-readings.tsx
+  h_4b47e9e4a8b456 6,12-15,29,59-60,62-63,71,75-76,98,105,124,141-142,145,164,166
+webview/src/app/toolbar/readings/total-value-reading.tsx
+  h_4b47e9e4a8b456 1-15
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 132,134,204,208,217-275
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 9,66-70,105-108,163-167
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 213,235-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3af39abb079e0ef0642a7446202d3f0a9927c418",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
