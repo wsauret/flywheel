@@ -1,0 +1,99 @@
+tests/unit/orchestration/session/control/owed-work.test.ts
+  h_4b47e9e4a8b456 173-200
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 11,57,322,335,418-423,425,434-436,440-442,533-536,542,669,732
+src/orchestration/workflow-host/execution/agent-prior-context.ts
+  h_4b47e9e4a8b456 5,97-102
+src/orchestration/session/control/children/restored-child-work.ts
+  h_4b47e9e4a8b456 1-2,5,8,10,14-17,21-43,45,48-49,53-88,90-91,100,102,107,109-111,116
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 293-296
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 21,259,264,334,338
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-watch.test.ts
+  h_4b47e9e4a8b456 165,180-187
+src/orchestration/agent-runtime/background-execution/command-handover.ts
+  h_4b47e9e4a8b456 17
+src/orchestration/modules/subagents/execution/result/run-end.ts
+  h_4b47e9e4a8b456 35-37,65-72,76,79-80
+tests/unit/orchestration/app-service/runtime-supervisor-disposal.test.ts
+  h_4b47e9e4a8b456 74
+src/orchestration/chat/controls.ts
+  h_4b47e9e4a8b456 6,10,80
+tests/unit/orchestration/session/turn-end-record.test.ts
+  h_4b47e9e4a8b456 83-92,118,252-255,257
+tests/integration/local/replacement-continuation.test.ts
+  h_4b47e9e4a8b456 555
+  h_4b47e9e4a8b456 15,515-521,530,532-533,536,541,546-547,566,569-571,575-578,580-583,586
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 87
+tests/unit/orchestration/app-service/runtime/command-keeper.test.ts
+  h_4b47e9e4a8b456 84,106-118
+tests/unit/orchestration/session/control/children/restored-child-work.test.ts
+  h_4b47e9e4a8b456 8,11,81-133
+tests/unit/orchestration/workflow-host/_workflow-agent-interruption-fixture.ts
+  h_4b47e9e4a8b456 28-30,32-34,51,107,111,190
+src/orchestration/app-service/supervisor/runtime-supervisor.ts
+  h_4b47e9e4a8b456 41
+src/orchestration/workflow-host/lifecycle/launch-lifecycle.ts
+  h_4b47e9e4a8b456 121
+tests/unit/orchestration/session/control/background-work/background-command-records.test.ts
+  h_4b47e9e4a8b456 70,74,80-81,84-86,88
+src/orchestration/agent-runtime/runner/session-run-observation.ts
+  h_4b47e9e4a8b456 70
+tests/unit/orchestration/modules/subagents/subagent-pause.test.ts
+  h_4b47e9e4a8b456 1-66
+src/orchestration/chat/runner-wait-state.ts
+  h_4b47e9e4a8b456 11-13,22,52
+tests/unit/orchestration/chat/chat-session-agent-runtime-background-notification.test.ts
+  h_4b47e9e4a8b456 178,181,196-197
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 188
+src/orchestration/agent-runtime/loop/agent-loop-input-consumer.ts
+  h_4b47e9e4a8b456 127,272
+src/orchestration/app-service/supervisor/runtime-supervisor-types.ts
+  h_4b47e9e4a8b456 140
+src/orchestration/session/control/background-work/background-work-types.ts
+  h_4b47e9e4a8b456 103-106
+tests/unit/orchestration/workflow-host/workflow-agent-interruption.test.ts
+  h_4b47e9e4a8b456 28-31,413-502
+tests/fixtures/runtime-supervisor-fixtures.ts
+  h_4b47e9e4a8b456 119
+src/orchestration/session/conversation/turn-end-record.ts
+  h_4b47e9e4a8b456 253,263-267,274,277-279,288-289,309,319-325,349,357,390-395,406-407,500-502,797,871,967,985-986,1006-1007,1078-1080
+tests/unit/orchestration/session/control/background-work/background-task-registry.test.ts
+  h_4b47e9e4a8b456 594-636
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 190
+src/orchestration/session/control/owed-work.ts
+  h_4b47e9e4a8b456 29,145-147,202-203,205,211,225-239,296
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 163-165
+src/orchestration/chat/host-ports.ts
+  h_4b47e9e4a8b456 7,70
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 218,518-519,521
+src/orchestration/modules/subagents/execution/child-background.ts
+  h_4b47e9e4a8b456 20-21,35-36,53,64
+src/orchestration/session/control/background-work/background-work-outcome.ts
+  h_4b47e9e4a8b456 7,21-25
+tests/unit/orchestration/modules/subagents/_subagent-child-fixtures.ts
+  h_4b47e9e4a8b456 39,99,115
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 194-202,283-287,306-311,434,462,492-493,495,609-621,788-789
+src/orchestration/app-service/runtime/command-keeper.ts
+  h_4b47e9e4a8b456 8-9,69-71,260-262
+tests/integration/local/_replacement-provider.ts
+  h_4b47e9e4a8b456 60-61,71,248-253,320-321
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f5bb5f09320d5481885163dc637266aeb6a16a95",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
