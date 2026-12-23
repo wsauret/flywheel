@@ -137,9 +137,11 @@ describe("flywheel remote pair", () => {
     await runPair([], { directories, accountRequest: service.accountRequest }, io)
 
     expect(service.received).toEqual([{ type: "remote.pair.open" }])
-    expect(lines).toContain(pairing.code)
+    // The relay refuses a device until the machine is attached, so a link shown
+    // earlier fails for a reader as fast as setup.
+    expect(lines.filter((line) => line === pairing.code || line.startsWith("Relay: ") || line.startsWith("Attached"))).toEqual(["Relay: connecting", pairing.code, "Attached to the relay; waiting for a device..."])
     expect(lines).toContain("If Flywheel is on your phone's Home Screen, open it, open Machines, and tap Scan a code.")
-    expect(lines.slice(-3)).toEqual(["Relay: connecting", "Attached to the relay; waiting for a device...", "Paired Laptop."])
+    expect(lines.at(-1)).toBe("Paired Laptop.")
     expect(errors).toEqual([])
   })
 

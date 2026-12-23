@@ -134,8 +134,10 @@ export async function runProjects(args: readonly string[], context: RemoteComman
   }
 }
 
-/** Opens the account service's pairing window, shows its code, and waits
- *  until a device pairs or the window expires. The window closes when this
+/** Opens the account service's pairing window, shows its code once the relay
+ *  knows the window, and waits until a device pairs or the window expires.
+ *  The relay refuses a device before then, and a machine that was not paired
+ *  yet attaches only for the window. The window closes when this
  *  command ends, by any exit or signal, because the service withdraws a
  *  request whose connection closes. */
 export async function runPair(args: readonly string[], context: RemoteCommandContext, io: RemoteCliIo = defaultIo): Promise<void> {
@@ -157,10 +159,15 @@ export async function runPair(args: readonly string[], context: RemoteCommandCon
   }
   let end: Extract<RemoteAccountAnswer, { readonly type: "paired" | "expired" | "stopped" }> | undefined
   let lastConnection: string | undefined
+  let unshown: Extract<RemoteAccountAnswer, { readonly type: "pairing" }> | undefined
   const answered = await requestRemote(context, { type: "remote.pair.open", ...(relayUrl === undefined ? {} : { relayUrl }) }, io, (answer) => {
-    if (answer.type === "pairing") showCode(answer, io)
+    if (answer.type === "pairing") unshown = answer
     else if (answer.type === "relay" && answer.connection !== lastConnection) {
       lastConnection = answer.connection
+      if (answer.connection === "connected" && unshown !== undefined) {
+        showCode(unshown, io)
+        unshown = undefined
+      }
       io.log(answer.connection === "connected" ? "Attached to the relay; waiting for a device..." : `Relay: ${answer.connection}${answer.lastError ? ` (${answer.lastError})` : ""}`)
     } else if (answer.type === "paired" || answer.type === "expired" || answer.type === "stopped") end = answer
   })
