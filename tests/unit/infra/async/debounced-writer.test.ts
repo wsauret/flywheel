@@ -102,7 +102,9 @@ describe("createDebouncedWriter", () => {
     expect(jest.getTimerCount()).toBe(0);
     writer.dispose();
     writer.schedule("after");
-    jest.runAllTimers();
+    // Not runAllTimers: the event-loop lag sampler, which an earlier file can
+    // leave running, re-arms itself forever under fake timers.
+    jest.runOnlyPendingTimers();
     expect(write).not.toHaveBeenCalled();
   });
 });

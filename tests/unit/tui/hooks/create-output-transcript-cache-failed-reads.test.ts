@@ -167,7 +167,9 @@ describe("createOutputTranscriptCache failed reads", () => {
           jest.advanceTimersByTime(20)
           if (attempt === 2) {
             expect(fake.rangeCalls()).toHaveLength(3)
-            jest.runAllTimers()
+            // Not runAllTimers: the event-loop lag sampler, which an earlier file
+            // can leave running, re-arms itself forever under fake timers.
+            jest.runOnlyPendingTimers()
           }
         }
       } finally { jest.useRealTimers() }

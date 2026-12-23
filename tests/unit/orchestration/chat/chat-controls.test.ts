@@ -460,7 +460,9 @@ describe("createChatControls", () => {
     try {
       const ending = controls.end().then(() => { ended = true })
       await turn()
-      jest.runAllTimers()
+      // Not runAllTimers: the event-loop lag sampler, which an earlier file can
+      // leave running, re-arms itself forever under fake timers.
+      jest.runOnlyPendingTimers()
       await turn()
 
       expect(calls).toEqual(["runnerAbort", "settle"])

@@ -371,7 +371,9 @@ describe("transcript history read ahead", () => {
           await settle()
           assert.equal(backgroundReads(fake.connection).failing, true)
           if (!visible) store.readAhead(false)
-          jest.runAllTimers()
+          // Not runAllTimers: the event-loop lag sampler, which an earlier file
+          // can leave running, re-arms itself forever under fake timers.
+          jest.runOnlyPendingTimers()
           await settle()
           assert.equal(backgroundReads(fake.connection).failing, false)
           assert.deepEqual(fake.anchors, visible ? ["text:b240", "text:b240", "text:b120"] : ["text:b240"])
